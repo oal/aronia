@@ -14,7 +14,7 @@ namespace Aronia.Plans;
     Summary = "Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back.")]
 [HttpEndpoint("POST", "plans/apply")]
 [OperationExample("Seed an author and an article", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]
-[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, ValidationReason.FieldInvalid, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
+[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.TooComplex, UsageReason.UnknownType, ValidationReason.FieldInvalid, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, ConflictReason.TooManyRuns, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions, IValidatableOperation
 {
@@ -61,7 +61,7 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
     Summary = "Run a registered content migration: its changes to every published entry of its type go into a migration changeset, published when asked. A migration that was applied before writes nothing.")]
 [HttpEndpoint("POST", "migrations/{migration}/run")]
 [OperationExample("Run a content migration into its changeset", """{ "migration": "2027-03-split-author-name" }""")]
-[OperationReasons(NotFoundReason.Migration, ValidationReason.FieldInvalid, RefusedReason.MissingPermission, UsageReason.NotSupported)]
+[OperationReasons(NotFoundReason.Migration, ConflictReason.TooManyRuns, ValidationReason.FieldInvalid, RefusedReason.MissingPermission, UsageReason.NotSupported)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RunContentMigration : IOperation<PlanApplyResult>, IRequiresPermissions
 {
@@ -401,11 +401,10 @@ internal static class PlanExecutor
     /// run (ADR 0020). Steps upsert by deterministic id, so a chunk applied twice changes nothing the second time.
     /// Returns the steps' results and the warnings of this chunk (for the entries its steps wrote).
     /// </summary>
-    public static async ValueTask<(List<PlanStepResult> Steps, IReadOnlyList<WriteWarning> Warnings)> ApplyStepsAsync(OperationContext ctx, PlanDocument plan, Guid changesetId, int offset,
+    public static async ValueTask<(List<PlanStepResult> Steps, IReadOnlyList<WriteWarning> Warnings)> ApplyStepsAsync(OperationContext ctx, PlanDocument plan, PlanNames names, Guid changesetId, int offset,
         int count, CancellationToken ct)
     {
         var chunk = plan with { Steps = [.. plan.Steps.Skip(offset).Take(count)] };
-        var names = new PlanNames(plan);
         Guid IdOf(string key) => names.IdOf(key);
         var keyless = KeylessIds(ctx, plan, offset, chunk.Steps.Count);
         // The entries of later chunks that this chunk makes first (CreateFirstAsync) are written here too, and may replace an
@@ -849,6 +848,10 @@ internal static class PlanExecutor
     /// <summary>The first create step of each entry the plan creates with a known id (a key or an id), by that id.</summary>
     private static Dictionary<Guid, int> CreateSteps(PlanDocument plan, PlanNames names)
     {
+        if (names.Creates is { } known)
+        {
+            return known;
+        }
         var creates = new Dictionary<Guid, int>();
         for (var i = 0; i < plan.Steps.Count; i++)
         {
@@ -858,6 +861,7 @@ internal static class PlanExecutor
                 creates.TryAdd(id, i);
             }
         }
+        names.Creates = creates;
         return creates;
     }
 
@@ -1339,10 +1343,13 @@ internal static class PlanExecutor
 /// other. Register it with <c>AddContentMigration&lt;T&gt;()</c>; run it with <c>migrations.run</c>.
 /// </summary>
 /// <summary>A plan's ids by key (UUIDv5 in its namespace), and the other way, so problems name keys as the plan does.</summary>
-internal sealed class PlanNames
+internal sealed partial class PlanNames
 {
     private readonly PlanDocument _plan;
     private readonly Dictionary<Guid, string> _keys = [];
+
+    /// <summary>The first create step of each entry the plan creates, once it is worked out (<c>PlanExecutor.CreateSteps</c>).</summary>
+    public Dictionary<Guid, int>? Creates { get; set; }
 
     /// <summary>Keys whose create step names its entry's id too (an entry made elsewhere, kept under a key: 08).</summary>
     private readonly Dictionary<string, Guid> _explicit = new(StringComparer.Ordinal);
@@ -1428,13 +1435,12 @@ internal sealed class PlanNames
     /// <summary>The problem with the step named, and every id of the plan's keys in it shown with its key.</summary>
     public ProblemException Annotate(ProblemException ex, PlanStep step, int index)
     {
-        var detail = ex.Problem.Detail ?? "";
-        foreach (var (id, key) in _keys)
-        {
-            detail = detail.Replace(id.ToString(), $"{key} ({id})", StringComparison.OrdinalIgnoreCase);
-        }
+        var detail = Ids().Replace(ex.Problem.Detail ?? "", match => Guid.Parse(match.ValueSpan) is var id && _keys.TryGetValue(id, out var key) ? $"{key} ({id})" : match.Value);
         return new ProblemException(ex.Problem with { Detail = $"{Describe(step, index)}: {detail}" });
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")]
+    private static partial System.Text.RegularExpressions.Regex Ids();
 
     private string Name(Guid id) => _keys.TryGetValue(id, out var key) ? key : id.ToString();
 }

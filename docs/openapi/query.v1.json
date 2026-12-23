@@ -3077,6 +3077,7 @@
               "tooComplex",
               "tooManyEmails",
               "tooManyRequests",
+              "tooManyRuns",
               "tooManyStreams",
               "treeCycle",
               "trustedDocument",
@@ -3730,6 +3731,12 @@
             "reason": "runFinished",
             "description": "The run has finished, so it can't be cancelled.",
             "hint": "Read the run's result instead."
+          },
+          {
+            "code": "conflict",
+            "reason": "tooManyRuns",
+            "description": "You have as many unfinished runs as one actor may have at once.",
+            "hint": "Wait until one of them ends (runs.list), or cancel one (runs.cancel), then start this one."
           },
           {
             "code": "conflict",

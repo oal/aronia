@@ -107,7 +107,7 @@ public sealed class OperationContext
                 entries.Forget(update.Entry.Id);
                 return;
             case ({ } entries, _, _):
-                entries.Clear();
+                entries.Clear(created: input is Entries.CreateEntry);
                 return;
         }
     }

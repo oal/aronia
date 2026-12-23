@@ -128,9 +128,9 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
             failures.Add("Aronia:Worker:ScheduledPublishingInterval, Aronia:Worker:RunInterval and Aronia:Worker:SearchIndexInterval must be positive.");
         }
         failures.AddRange(options.Access.GrantProblems());
-        if (options.Plans.DryRunStepLimit < 1 || options.Plans.ChunkSize < 1)
+        if (options.Plans.DryRunStepLimit < 1 || options.Plans.ChunkSize < 1 || options.Plans.MaxUnfinishedRuns < 1)
         {
-            failures.Add("Aronia:Plans:DryRunStepLimit and Aronia:Plans:ChunkSize must be at least 1.");
+            failures.Add("Aronia:Plans:DryRunStepLimit, Aronia:Plans:ChunkSize and Aronia:Plans:MaxUnfinishedRuns must be at least 1.");
         }
         if (configuration is not null)
         {

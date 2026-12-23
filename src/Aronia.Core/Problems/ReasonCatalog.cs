@@ -168,6 +168,7 @@ public static class ReasonCatalog
         Info(ConflictReason.IdempotencyKeyReused, "The Idempotency-Key was used for a different request in the last 24 hours.", "Use a new key for a new request; reuse a key only to retry the same request."),
         Info(ConflictReason.ApprovalStale, "What was confirmed or approved has changed since: the confirm token's dry run, or the changeset or plan a person approved (an edit after approval drops it).", "Run the dry run again and confirm with its new token; for an approval, request a review again and have it approved as it is now."),
         Info(ConflictReason.RunFinished, "The run has finished, so it can't be cancelled.", "Read the run's result instead."),
+        Info(ConflictReason.TooManyRuns, "You have as many unfinished runs as one actor may have at once.", "Wait until one of them ends (runs.list), or cancel one (runs.cancel), then start this one."),
         Info(ConflictReason.SchemaMismatch, "The sync source runs another schema than this environment: sync moves content, not schema.",
             "Deploy the same content model to both environments (apply the schema plan on the older one), then sync again."),
         Info(ConflictReason.SyncSourceChanged, "The sync source is another environment or database than the one the stored cursor was read from (it was restored or replaced).",

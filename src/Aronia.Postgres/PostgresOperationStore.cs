@@ -177,10 +177,26 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         r.GetObject(6), r.IsDBNull(7) ? null : JsonNode.Parse(r.GetString(7)), r.IsDBNull(8) ? null : r.GetObject(8), r.GetBoolean(9), r.GetInt32(10),
         r.GetTimeOrNull(11), r.GetTime(12), r.GetTime(13), r.GetTimeOrNull(14));
 
-    public async ValueTask InsertRunAsync(RunRow run, CancellationToken ct) =>
+    public async ValueTask InsertRunAsync(RunRow run, string? plan, CancellationToken ct)
+    {
         await ExecuteAsync(
             "INSERT INTO runs (id, operation, actor, state, input, checkpoint, progress, result, problem, cancel_requested, attempts, lease_until, created_at, updated_at, finished_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
             ct, RunParameters(run)).ConfigureAwait(false);
+        if (plan is not null)
+        {
+            await ExecuteAsync("INSERT INTO run_plans (run_id, plan) VALUES ($1, $2)", ct, Sql.Uuid(run.Id), Sql.Jsonb(plan)).ConfigureAwait(false);
+        }
+    }
+
+    public ValueTask<string?> GetRunPlanAsync(Guid id, CancellationToken ct) =>
+        SingleAsync("SELECT plan::text FROM run_plans WHERE run_id = $1", r => r.GetString(0), ct, Sql.Uuid(id));
+
+    public async ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken ct) =>
+        (await ListAsync("SELECT count(*)::int FROM runs WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')", r => r.GetInt32(0), ct, Sql.Text(actorId)).ConfigureAwait(false))[0];
+
+    public async ValueTask<IReadOnlyList<RunRow>> FindRunsOfPlanAsync(string actorId, string planHash, CancellationToken ct) =>
+        await ListAsync($"SELECT {RunColumns} FROM runs WHERE actor ->> 'id' = $1 AND input ->> 'planHash' = $2 AND state <> 'succeeded' ORDER BY created_at DESC, id DESC LIMIT 10",
+            MapRun, ct, Sql.Text(actorId), Sql.Text(planHash)).ConfigureAwait(false);
 
     public ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {RunColumns} FROM runs WHERE id = $1", MapRun, ct, Sql.Uuid(id));
@@ -205,8 +221,12 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
             $"""
             UPDATE runs SET state = 'running', lease_until = $2, attempts = attempts + 1, updated_at = $1
             WHERE id = (
-                SELECT id FROM runs WHERE state IN ('queued', 'running') AND (lease_until IS NULL OR lease_until <= $1)
-                ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+                SELECT r.id FROM runs r WHERE r.state IN ('queued', 'running') AND (r.lease_until IS NULL OR r.lease_until <= $1)
+                ORDER BY
+                    (SELECT count(*) FROM runs o WHERE o.actor ->> 'id' = r.actor ->> 'id' AND o.state = 'running' AND o.lease_until > $1),
+                    (SELECT max(o.finished_at) FROM runs o WHERE o.actor ->> 'id' = r.actor ->> 'id') NULLS FIRST,
+                    r.created_at, r.id
+                LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
             RETURNING {RunColumns}
             """,
             MapRun, ct, Sql.Time(now), Sql.Time(now + lease));

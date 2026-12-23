@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations;
 using Aronia.Plans;
 using Aronia.Storage;
 using Aronia.Testing;
@@ -110,6 +111,100 @@ public sealed class PlanLimitTests
                 }
                 host.Clock.Advance(RunProcessor.Lease + TimeSpan.FromSeconds(1));
             }
+        }
+    }
+
+    private static JsonObject Authors(string prefix) =>
+        Plan([.. Enumerable.Range(0, 5).Select(i => (JsonNode)new JsonObject { ["create"] = "author", ["key"] = $"{prefix}{i}", ["fields"] = new JsonObject { ["name"] = $"Author {i}" } })]);
+
+    [Fact]
+    public async Task An_actor_has_at_most_five_unfinished_runs()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "3" });
+        var runs = new List<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            runs.Add((string)(await host.Authoring.PostJson("plans/apply", Authors($"r{i}-"))).Expect(HttpStatusCode.Accepted).Json["run"]!["id"]!);
+        }
+        (await host.Authoring.PostJson("plans/apply", Authors("more-"))).Problem(HttpStatusCode.Conflict, "conflict", "tooManyRuns");
+        // Nothing is left of the refused one, and a plan whose run waits already still answers with that run.
+        Assert.Equal(5, (await host.Authoring.GetJson("changesets")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Count);
+        Assert.Equal(runs[0], (string?)(await host.Authoring.PostJson("plans/apply", Authors("r0-"))).Expect(HttpStatusCode.Accepted).Json["run"]!["id"]);
+
+        // One that ended makes room, for a new run or for one to go on; there isn't room for both.
+        (await host.Authoring.PostJson($"runs/{runs[0]}/cancel")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson("plans/apply", Authors("more-"))).Expect(HttpStatusCode.Accepted);
+        (await host.Authoring.PostJson("plans/apply", Authors("r0-"))).Problem(HttpStatusCode.Conflict, "conflict", "tooManyRuns");
+
+        Assert.Equal(5, await WorkAsync(host));
+        Assert.Equal(runs[0], (string?)(await host.Authoring.PostJson("plans/apply", Authors("r0-"))).Expect(HttpStatusCode.Accepted).Json["run"]!["id"]);
+    }
+
+    [Fact]
+    public async Task Actors_take_turns_with_their_runs()
+    {
+        await using var host = await Hosts.StartAsync();
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            // Kari's three were first; Ola's two and Nora's one came after.
+            foreach (var (name, i) in new[] { "kari", "kari", "kari", "ola", "ola", "nora" }.Select((n, i) => (n, i)))
+            {
+                var at = host.Clock.GetUtcNow().AddMinutes(i - 10);
+                await session.Operations.InsertRunAsync(new RunRow(Guid.CreateVersion7(at), "example.none", Actor.LocalDeveloper(name) with { Id = name }, RunStates.Queued, [], [], [],
+                    null, null, false, 0, null, at, at, null), null, Ct);
+            }
+            await session.CommitAsync(Ct);
+        }
+
+        // Three workers at once: one of each person's, the oldest first.
+        var first = new[] { await ClaimAsync(), await ClaimAsync(), await ClaimAsync() };
+        Assert.Equal(["kari", "ola", "nora"], first.Select(r => r.Actor.Id));
+        // As they end, whoever waited longest since theirs did is next.
+        await EndAsync(first[1]);
+        await EndAsync(first[0]);
+        Assert.Equal("ola", (await ClaimAsync()).Actor.Id);
+        Assert.Equal("kari", (await ClaimAsync()).Actor.Id);
+        Assert.Equal("kari", (await ClaimAsync()).Actor.Id);
+
+        async Task<RunRow> ClaimAsync()
+        {
+            await using var session = await storage.BeginAsync(Ct);
+            var run = await session.Operations.ClaimRunAsync(host.Clock, RunProcessor.Lease, Ct);
+            await session.CommitAsync(Ct);
+            return run!;
+        }
+
+        async Task EndAsync(RunRow run)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            await using var session = await storage.BeginAsync(Ct);
+            Assert.True(await session.Operations.UpdateOwnedRunAsync(run with { State = RunStates.Succeeded, LeaseUntil = null, FinishedAt = host.Clock.GetUtcNow() }, run.Attempts, Ct));
+            await session.CommitAsync(Ct);
+        }
+    }
+
+    [Fact]
+    public async Task A_runs_plan_is_kept_beside_it_and_goes_with_it()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "3" });
+        var id = Guid.Parse((string)(await host.Authoring.PostJson("plans/apply", Authors("a"))).Expect(HttpStatusCode.Accepted).Json["run"]!["id"]!);
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            var row = Assert.Single(await session.Operations.ListRunsAsync(null, 10, Ct));
+            Assert.Equal(["changeset", "kind", "migration", "planHash"], row.Input.Select(p => p.Key).Order());
+            Assert.Contains("\"Author 4\"", await session.Operations.GetRunPlanAsync(id, Ct), StringComparison.Ordinal);
+        }
+        await WorkAsync(host);
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.Equal(1, await session.Operations.PruneRunsAsync(host.Clock.GetUtcNow().AddDays(1), Ct));
+            await session.CommitAsync(Ct);
+        }
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.Null(await session.Operations.GetRunPlanAsync(id, Ct));
         }
     }
 }

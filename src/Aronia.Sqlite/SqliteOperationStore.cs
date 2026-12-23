@@ -96,7 +96,13 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
         return (await WriteListAsync(
             $"""
             UPDATE runs SET state = 'running', lease_until = $2, attempts = attempts + 1, updated_at = $3
-            WHERE id = (SELECT id FROM runs WHERE {due} ORDER BY created_at, id LIMIT 1)
+            WHERE id = (
+                SELECT r.id FROM runs r WHERE {due}
+                ORDER BY
+                    (SELECT count(*) FROM runs o WHERE o.actor ->> 'id' = r.actor ->> 'id' AND o.state = 'running' AND o.lease_until > $1),
+                    (SELECT max(o.finished_at) FROM runs o WHERE o.actor ->> 'id' = r.actor ->> 'id') NULLS FIRST,
+                    r.created_at, r.id
+                LIMIT 1)
             RETURNING {RunColumns}
             """,
             MapRun, ct, Sql.Time(asked), Sql.Time(now + lease), Sql.Time(now)).ConfigureAwait(false)).FirstOrDefault();
@@ -181,8 +187,24 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
         Sql.Time(run.UpdatedAt), Sql.Time(run.FinishedAt),
     ];
 
-    public async ValueTask InsertRunAsync(RunRow run, CancellationToken ct) =>
+    public async ValueTask InsertRunAsync(RunRow run, string? plan, CancellationToken ct)
+    {
         await ExecuteAsync($"INSERT INTO runs ({RunColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)", ct, RunParameters(run)).ConfigureAwait(false);
+        if (plan is not null)
+        {
+            await ExecuteAsync("INSERT INTO run_plans (run_id, plan) VALUES ($1, $2)", ct, Sql.Uuid(run.Id), Sql.Jsonb(plan)).ConfigureAwait(false);
+        }
+    }
+
+    public ValueTask<string?> GetRunPlanAsync(Guid id, CancellationToken ct) =>
+        SingleAsync("SELECT plan FROM run_plans WHERE run_id = $1", r => r.GetString(0), ct, Sql.Uuid(id));
+
+    public async ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken ct) =>
+        (await ListAsync("SELECT count(*) FROM runs WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')", r => r.GetInt32(0), ct, Sql.Text(actorId)).ConfigureAwait(false))[0];
+
+    public async ValueTask<IReadOnlyList<RunRow>> FindRunsOfPlanAsync(string actorId, string planHash, CancellationToken ct) =>
+        await ListAsync($"SELECT {RunColumns} FROM runs WHERE actor ->> 'id' = $1 AND input ->> 'planHash' = $2 AND state <> 'succeeded' ORDER BY created_at DESC, id DESC LIMIT 10",
+            MapRun, ct, Sql.Text(actorId), Sql.Text(planHash)).ConfigureAwait(false);
 
     public ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {RunColumns} FROM runs WHERE id = $1", MapRun, ct, Sql.Uuid(id));

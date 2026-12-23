@@ -254,6 +254,9 @@ public enum ConflictReason
     /// <summary>The run has finished, so it can't be cancelled.</summary>
     RunFinished,
 
+    /// <summary>The caller has as many unfinished runs as one actor may have: another starts when one of them ends.</summary>
+    TooManyRuns,
+
     /// <summary>The address is a user who has signed in already (or is disabled), so there is nobody to invite.</summary>
     UserExists,
 

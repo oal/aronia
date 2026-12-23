@@ -24,6 +24,9 @@ public sealed class PlanOptions
 
     /// <summary>Steps per transaction when a plan applies as a run. Default 100.</summary>
     public int ChunkSize { get; set; } = 100;
+
+    /// <summary>How many unfinished runs (waiting or running) one actor may have; another is refused (<c>tooManyRuns</c>). Default 5.</summary>
+    public int MaxUnfinishedRuns { get; set; } = 5;
 }
 
 /// <summary>
@@ -64,8 +67,8 @@ internal static class PlanRuns
         var names = new PlanNames(plan);
         PlanExecutor.ValidatePublishedTimes(plan, names);
         PlanExecutor.ValidateParentOrder(ctx, plan, names);
-        var planJson = JsonSerializer.SerializeToNode(plan, AroniaJson.Context.PlanDocument)!;
-        var planHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + migration + "\n" + planJson.ToJsonString())));
+        var planJson = JsonSerializer.SerializeToNode(plan, AroniaJson.Context.PlanDocument)!.ToJsonString();
+        var planHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + migration + "\n" + planJson)));
         if (plan.Publish && ctx.ConfirmsPublishedChanges)
         {
             // The run publishes in the worker, where nobody can confirm: an agent confirms when the run starts. Its dry run
@@ -91,15 +94,16 @@ internal static class PlanRuns
         }
 
         // The same plan applied again after its run failed or was cancelled resumes that run from its checkpoint.
-        foreach (var earlier in await ctx.Session.Operations.ListRunsAsync(ctx.Actor.Id, 50, ct).ConfigureAwait(false))
+        foreach (var earlier in await ctx.Session.Operations.FindRunsOfPlanAsync(ctx.Actor.Id, planHash, ct).ConfigureAwait(false))
         {
-            if ((string?)earlier.Input["planHash"] == planHash && earlier.State is RunStates.Failed or RunStates.Cancelled)
+            if (earlier.State is RunStates.Failed or RunStates.Cancelled)
             {
                 if (await ctx.Content.GetChangesetAsync(Guid.Parse((string)earlier.Input["changeset"]!), ct).ConfigureAwait(false) is not { State: ChangesetStates.Open })
                 {
                     // Its changeset was published or abandoned since: there is nothing to resume into, so the plan starts afresh.
                     break;
                 }
+                await EnsureMayStartAsync(ctx, options, ct).ConfigureAwait(false);
                 if (await ctx.Session.Operations.LockRunAsync(earlier.Id, ct).ConfigureAwait(false) is not { State: RunStates.Failed or RunStates.Cancelled } locked)
                 {
                     continue;
@@ -113,11 +117,9 @@ internal static class PlanRuns
                 await ctx.Session.Operations.UpdateRunAsync(resumed, ct).ConfigureAwait(false);
                 return Accepted(resumed, migration);
             }
-            if ((string?)earlier.Input["planHash"] == planHash && earlier.State is RunStates.Queued or RunStates.Running)
-            {
-                return Accepted(earlier, migration);
-            }
+            return Accepted(earlier, migration);
         }
+        await EnsureMayStartAsync(ctx, options, ct).ConfigureAwait(false);
 
         Guid changesetId;
         if (plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { } open)
@@ -141,12 +143,26 @@ internal static class PlanRuns
         }
 
         var run = new RunRow(ctx.NewId(), ApplyOperation, ctx.Actor, RunStates.Queued,
-            new JsonObject { ["plan"] = planJson, ["kind"] = kind, ["migration"] = migration, ["changeset"] = changesetId.ToString(), ["planHash"] = planHash },
+            new JsonObject { ["kind"] = kind, ["migration"] = migration, ["changeset"] = changesetId.ToString(), ["planHash"] = planHash },
             new JsonObject { ["next"] = 0 },
             new JsonObject { ["done"] = 0, ["total"] = plan.Steps.Count },
             null, null, false, 0, null, ctx.Now, ctx.Now, null);
-        await ctx.Session.Operations.InsertRunAsync(run, ct).ConfigureAwait(false);
+        await ctx.Session.Operations.InsertRunAsync(run, planJson, ct).ConfigureAwait(false);
         return Accepted(run, migration);
+    }
+
+    /// <summary>
+    /// Refuses another run when the actor has as many unfinished ones as one may have. Counted, not locked: calls at the same
+    /// moment may go a little over, which costs no more than the runs themselves.
+    /// </summary>
+    private static async ValueTask EnsureMayStartAsync(OperationContext ctx, PlanOptions options, CancellationToken ct)
+    {
+        var most = options.MaxUnfinishedRuns;
+        if (await ctx.Session.Operations.CountUnfinishedRunsAsync(ctx.Actor.Id, ct).ConfigureAwait(false) is var unfinished && unfinished >= most)
+        {
+            throw Fail.Conflict(ConflictReason.TooManyRuns, $"You have {unfinished} unfinished runs, and one actor may have {most} at once (Aronia:Plans:MaxUnfinishedRuns).",
+                "Wait until one of them ends (runs.list), or cancel one (runs.cancel), then apply the plan again.");
+        }
     }
 
     private static PlanApplyResult Accepted(RunRow run, string? migration) =>
@@ -193,7 +209,9 @@ internal static class PlanRuns
     /// </summary>
     public static async Task ContinueAsync(OperationExecutor executor, RunRow run, PlanOptions options, TimeProvider clock, CancellationToken ct)
     {
-        var plan = run.Input["plan"].Deserialize(AroniaJson.Context.PlanDocument)!;
+        var plan = await PlanOfAsync(executor, run, ct).ConfigureAwait(false);
+        // What is worked out from the whole plan (its ids by key, its create steps) is worked out once, not for every chunk.
+        var names = new PlanNames(plan);
         var changesetId = Guid.Parse((string)run.Input["changeset"]!);
         var migration = (string?)run.Input["migration"];
         var operation = executor.Catalog.Find(ApplyOperation)!;
@@ -224,7 +242,7 @@ internal static class PlanRuns
                         return;
                     }
                     var next = (int)row.Checkpoint["next"]!;
-                    (var results, var warned) = await PlanExecutor.ApplyStepsAsync(ctx, plan, changesetId, next, chunk, token).ConfigureAwait(false);
+                    (var results, var warned) = await PlanExecutor.ApplyStepsAsync(ctx, plan, names, changesetId, next, chunk, token).ConfigureAwait(false);
                     chunkWarnings = [.. warned];   // set, not added: the transaction can start over
                     var progress = (JsonObject)row.Progress.DeepClone();
                     progress["done"] = next + results.Count;
@@ -317,6 +335,13 @@ internal static class PlanRuns
             // The changeset keeps what the committed chunks wrote, never published; applying the plan again resumes.
             await FailAsync(executor, run, TreeCycles.ToStored(ex.Problem), clock, ct).ConfigureAwait(false);
         }
+    }
+
+    private static async Task<PlanDocument> PlanOfAsync(OperationExecutor executor, RunRow run, CancellationToken ct)
+    {
+        await using var session = await executor.Storage.BeginAsync(ct).ConfigureAwait(false);
+        var json = await session.Operations.GetRunPlanAsync(run.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException($"The run '{run.Id}' has no plan.");
+        return JsonSerializer.Deserialize(json, AroniaJson.Context.PlanDocument)!;
     }
 
     /// <summary>The run's row while it is still this worker's: running, and not claimed by another worker since.</summary>

@@ -373,7 +373,9 @@ publish: true
     open transaction for minutes and stall every event consumer. The unpublished changeset is then the reviewable
     result: its diff, validation and preview show what publishing will do. A failed run leaves the changeset partly
     applied, never published, and applying the plan again resumes it
-    ([ADR 0020](../adr/0020-chunked-plan-application.md)).
+    ([ADR 0020](../adr/0020-chunked-plan-application.md)). A plan of 50,000 small entries is about 6 MB of
+    JSON, within the 30 MB a plan may have; larger entries need `Aronia:Plans:MaxRequestBytes` raised or several plans
+    ([06](06-api.md#input-limits)).
 - As built (M3): `plans.apply` over `Aronia:Plans:DryRunStepLimit` steps returns `202` with a run, applied by the
   worker in chunks of `Aronia:Plans:ChunkSize` steps with the checkpoint in each chunk's transaction; `runs.get` polls
   it, `runs.cancel` stops it, and applying the same plan again resumes it. Content migrations do the same.

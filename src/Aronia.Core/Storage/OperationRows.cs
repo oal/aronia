@@ -38,7 +38,7 @@ public sealed record ConfirmTokenRow(
     DateTimeOffset? UsedAt,
     string? ResultJson);
 
-/// <summary>A run: a long-running operation, applied in chunks from its checkpoint.</summary>
+/// <summary>A run: a long-running operation, applied in chunks from its checkpoint. A plan it applies is stored beside it (<see cref="IOperationStore.GetRunPlanAsync"/>).</summary>
 public sealed record RunRow(
     Guid Id,
     string Operation,
@@ -131,7 +131,17 @@ public interface IOperationStore
     /// <summary>Claims an unused, unexpired token with the call's result; false when it was used (or has expired) meanwhile.</summary>
     ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string resultJson, CancellationToken cancellationToken);
 
-    ValueTask InsertRunAsync(RunRow run, CancellationToken cancellationToken);
+    /// <summary>Stores a run, and the plan it applies (its JSON), if any.</summary>
+    ValueTask InsertRunAsync(RunRow run, string? plan, CancellationToken cancellationToken);
+
+    /// <summary>The JSON of the plan a run applies: as large as an import, so only its worker reads it, once.</summary>
+    ValueTask<string?> GetRunPlanAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>How many of an actor's runs wait or run.</summary>
+    ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken cancellationToken);
+
+    /// <summary>An actor's runs of the plan with a hash (<c>input.planHash</c>) that haven't succeeded, newest first.</summary>
+    ValueTask<IReadOnlyList<RunRow>> FindRunsOfPlanAsync(string actorId, string planHash, CancellationToken cancellationToken);
 
     ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken cancellationToken);
 
@@ -141,7 +151,9 @@ public interface IOperationStore
     ValueTask UpdateRunAsync(RunRow run, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Claims the oldest queued or running run whose lease has expired (FOR UPDATE SKIP LOCKED); null when there is none.
+    /// Claims a queued run, or a running one whose lease has expired (FOR UPDATE SKIP LOCKED); null when there is none. Actors take
+    /// turns: the one with the fewest runs being worked on comes first, then the one whose last run ended longest ago (or who
+    /// had none), and of one actor's runs the oldest.
     /// The lease begins when the claim gets to write, which may be after a wait (SQLite has one writer), so the store reads
     /// the clock; which runs are due is decided as of when the claim asked, so that it never takes a run whose worker's
     /// heartbeat waits behind it.

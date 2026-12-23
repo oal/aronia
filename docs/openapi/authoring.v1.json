@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:68bfcd7914333ae61b882331f9bc82bd31a52356ba5a2cf087cbcaf9dc5002b5"
+    "x-aronia-catalog-hash": "sha256:6839acf36b03ce0254dd276388ea52fb3aeb00b065b8a788c82ee5b869f27587"
   },
   "servers": [
     {
@@ -7154,6 +7154,7 @@
         "x-aronia-long-running": true,
         "x-aronia-reasons": [
           "not_found/migration",
+          "conflict/tooManyRuns",
           "validation/fieldInvalid",
           "refused/missingPermission",
           "usage/notSupported"
@@ -7612,6 +7613,7 @@
           "conflict/entryExists",
           "conflict/entryInAnotherChangeset",
           "conflict/changesetNotOpen",
+          "conflict/tooManyRuns",
           "not_found/entry",
           "refused/missingPermission",
           "refused/approvalRequired",
@@ -48398,6 +48400,7 @@
               "tooComplex",
               "tooManyEmails",
               "tooManyRequests",
+              "tooManyRuns",
               "tooManyStreams",
               "treeCycle",
               "trustedDocument",
@@ -49051,6 +49054,12 @@
             "reason": "runFinished",
             "description": "The run has finished, so it can't be cancelled.",
             "hint": "Read the run's result instead."
+          },
+          {
+            "code": "conflict",
+            "reason": "tooManyRuns",
+            "description": "You have as many unfinished runs as one actor may have at once.",
+            "hint": "Wait until one of them ends (runs.list), or cancel one (runs.cancel), then start this one."
           },
           {
             "code": "conflict",
