@@ -1489,10 +1489,11 @@ that needs approval. In a changeset the rows are as it has them, and it is publi
   nothing answers, **Create redirect** opens the form with the address filled in, unless one from there waits to be published: then that
   one is offered.
 - **New redirect** opens a form at the top of the table (`RedirectForm.tsx`): the address, where it leads (a typed address, or a page from the entry
-  picker), and the type; the locale too on a site with a host per locale. It is an ordinary entry, drafted where the tab's edits go
+  picker), and the type; the locale too on a site with a host per locale. A full URL may be pasted as the address: the core says whether it is the
+  site's, and in which locale (`redirects.check`). It is an ordinary entry, drafted where the tab's edits go
   (`createRedirect.ts`, shared with Statistics' Create redirect). The core's refusal shows in the form with what was typed kept, and its warnings when it is made.
 - **Filters** are in the address, with the search: all, added by people, from moved pages, a status, deleted, and Edited by me. Links to the plain list's
-  filters work as before.
+  filters work as before. The list is by address: unlike the other lists it isn't sorted by title or last edit.
 - The view is one site's: under All sites the redirect type isn't offered, as before.
 
 What an address does, what may be made and what may be published are the core's answers; the view has no rule about redirects.

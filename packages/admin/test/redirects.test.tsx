@@ -1,11 +1,15 @@
 // The Redirects view (13, #redirects) against the fake host: what it asks the core for, how it shows the answers, and that
 // it makes, publishes and deletes through the operations every entry goes through. It holds no rule about redirects.
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathOfAddress, readsAsAddress } from "../src/model/redirects.js";
+import { useContentModel } from "../src/pages/content/ContentLayout.js";
+import { RedirectForm } from "../src/pages/content/RedirectForm.js";
 import { redirectsInput } from "../src/pages/content/Redirects.js";
+import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { redirectIds, redirectsHost, type RedirectsOptions } from "../testing/redirectFixtures.js";
-import { axeViolations, fakeHost, renderAt, type Call, type Handler, type Json } from "./harness.js";
+import { StoryRouter } from "../testing/StoryRouter.js";
+import { axeViolations, fakeHost, renderAt, servicesFor, type Call, type Handler, type Json } from "./harness.js";
 
 afterEach(() => {
   cleanup();
@@ -106,7 +110,7 @@ describe("looking an address up", () => {
   it("knows an address from words", () => {
     expect(["/a", "https://example.com", "HTTP://example.com/a"].every(readsAsAddress)).toBe(true);
     expect(["a", "garden talk", "https://", "example.com/a", ""].some(readsAsAddress)).toBe(false);
-    expect(pathOfAddress(" https://example.com/a%20b?c=1#d ")).toBe("/a%20b");
+    expect(pathOfAddress(" https://example.com/a%20b?c=1#d ")).toBe("/a%20b?c=1#d");
     expect(pathOfAddress("/a")).toBe("/a");
   });
 
@@ -192,12 +196,54 @@ describe("a new redirect", () => {
     const { host } = open(`?changeset=${CS}`);
     fireEvent.click(await screen.findByRole("button", { name: "New redirect" }));
     const form = await screen.findByTestId("redirect-add");
-    fireEvent.change(within(form).getByLabelText("From"), { target: { value: "https://library.example.com/old%20page?x=1" } });
+    fireEvent.change(within(form).getByLabelText("From"), { target: { value: "https://library.example.com/old%20page" } });
     fireEvent.change(within(form).getByLabelText("Leads to"), { target: { value: "https://example.org/new" } });
     fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
     expect(within(await screen.findByTestId("redirect-made")).getByRole("link", { name: "Open /old%20page" })).toBeTruthy();
     const body = host.calls.find((c) => c.path === `${BASE}/entries` && c.method === "POST")!.body as { [key: string]: Json };
     expect(body["fields"]).toEqual({ from: "/old%20page", to: { kind: "external", href: "https://example.org/new" } });
+  });
+
+  it("asks the core whose address a pasted URL is, and makes nothing from another site's", async () => {
+    const { host } = open("", {}, (inner) => (call) =>
+      call.path.startsWith(`${BASE}/redirects/check`) ? { status: 404, body: { code: "not_found", reason: "host", title: "Refused", status: 404, detail: "No site served here has the host 'other.example.net'.", hint: null } } : inner(call),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "New redirect" }));
+    const form = await screen.findByTestId("redirect-add");
+    fireEvent.change(within(form).getByLabelText("From"), { target: { value: "https://other.example.net/a" } });
+    fireEvent.change(within(form).getByLabelText("Leads to"), { target: { value: "/b" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
+    await within(form).findByText(/No site served here has the host/);
+    expect(asked(host.calls, "/redirects/check")).toEqual([{ address: "https://other.example.net/a", site: "main" }]);
+    expect(host.calls.some((c) => c.path === `${BASE}/entries` && c.method === "POST")).toBe(false);
+    expect(within(form).getByLabelText<HTMLInputElement>("From").value).toBe("https://other.example.net/a");
+  });
+
+  it("takes the locale a URL's host says, not the one chosen", async () => {
+    const made = vi.fn();
+    const host = fakeHost((call) =>
+      call.path.startsWith(`${BASE}/redirects/check`)
+        ? { status: 200, body: { site: "journal", outcome: "nothing", steps: [{ address: "https://example.se/a", locale: "sv", redirect: { origin: "alias", from: "https://example.se", status: 308, location: "https://journal.example.se/a" } }, { address: "/a", locale: "sv" }] } }
+        : redirectsHost()(call),
+    );
+    const Form = () => {
+      const { model } = useContentModel();
+      const type = model?.types.get("redirect");
+      return model && type ? <RedirectForm model={model} type={type} site="journal" locales={["en", "sv"]} from="" locale={null} onCreated={made} onCancel={() => {}} /> : null;
+    };
+    render(
+      <FakeAdmin services={servicesFor(host)} queries={testQueryClient()}>
+        <StoryRouter path="/content/types/redirect">
+          <Form />
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    const form = await screen.findByTestId("redirect-add");
+    fireEvent.change(within(form).getByLabelText("From"), { target: { value: "https://example.se/a" } });
+    fireEvent.change(within(form).getByLabelText("Leads to"), { target: { value: "/b" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
+    await waitFor(() => expect(made).toHaveBeenCalled());
+    expect(host.calls.find((c) => c.path === `${BASE}/entries` && c.method === "POST")!.body).toMatchObject({ site: "journal", fields: { from: "/a", fromLocale: "sv" } });
   });
 
   it("keeps what was typed when the core refuses, and Escape closes the form", async () => {

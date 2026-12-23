@@ -14,12 +14,18 @@ export function readsAsAddress(text: string): boolean {
   return /^(\/|https?:\/\/[^/\s])/i.test(text.trim());
 }
 
-/** The path of an address pasted as a full URL, as a redirect's `from` has it; anything else as it was typed. */
+/** Whether an address is a full URL, whose host says which site it is on. */
+export function isFullUrl(text: string): boolean {
+  return /^https?:\/\//i.test(text.trim());
+}
+
+/** An address as a redirect's `from`: a full URL without its host, anything else as it was typed. A query or fragment stays, for the core to answer. */
 export function pathOfAddress(text: string): string {
   const typed = text.trim();
-  if (!/^https?:\/\//i.test(typed)) return typed;
+  if (!isFullUrl(typed)) return typed;
   try {
-    return new URL(typed).pathname;
+    const url = new URL(typed);
+    return url.pathname + url.search + url.hash;
   } catch {
     return typed;
   }

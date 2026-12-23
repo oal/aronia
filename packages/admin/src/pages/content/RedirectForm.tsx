@@ -44,9 +44,8 @@ export function RedirectForm({
   const pages = [...model.types.values()].filter((ty) => (ty.kind === "page" || ty.hasRoute) && allowedIn(ty, site)).map((ty) => ty.key);
   const ready = from.trim().length > 0 && (page !== null || href.trim().length > 0);
   const submit = async () => {
-    const at = pathOfAddress(from);
-    const made = await create({ from: at, to: page ? { id: page.id, type: page.type } : { href: href.trim() }, status: Number(status), fromLocale: locales.length > 0 ? locale : null });
-    if (made) onCreated(made, at);
+    const made = await create({ from, to: page ? { id: page.id, type: page.type } : { href: href.trim() }, status: Number(status), fromLocale: locales.length > 0 ? locale : null });
+    if (made) onCreated(made, pathOfAddress(from));
   };
   return (
     <form

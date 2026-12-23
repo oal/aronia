@@ -1052,7 +1052,7 @@ at its address wins over it, and answers again without that one. `origin` says w
 the page (`entry`, `type`, `title`, `url`, and `live`, whether it is published where the redirect leads) or the address somebody wrote (`url` alone).
 Only the asked site's are given, and each entry's `rights` for an actor with a limited grant.
 
-- `q` looks, case-insensitively, in the address and in the target's title and URL, which is what the answer shows. No index holds
+- `q` looks, case-insensitively, in the address (as it was written, and as a request for it is read, so `/blå` finds `/bl%C3%A5`) and in the target's title and URL, which is what the answer shows. No index holds
   that, so a page looks through at most 1 000 redirects: one can be short, or empty, while `next` is set, and a reader goes on with it.
 - `origin`, `status` (as in `entries.find`, `deleted` included) and `editedBy` filter. What a page left has no status and no editor: with either
   it is left out, and `origin: moved` with either is `badInput`.
@@ -1073,7 +1073,7 @@ two can't disagree; a query string and a fragment aren't looked at. `steps` has 
 | `nothing` | Nothing answers there. |
 
 What is asked is always the published site. A step's `waiting` is a redirect from that address that is drafted in the layer read and
-not published as it is there: the one that would answer once published.
+not published as it is there: the one that would answer once published. There is none where a page answers, which comes before every redirect.
 
 ## Query API
 

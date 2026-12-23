@@ -2032,7 +2032,7 @@ export const nb: Catalog = {
   "redirects.search": "Søk, eller slå opp en adresse",
   "redirects.show": "Vis",
   "redirects.show.all": "Alle omdirigeringer",
-  "redirects.show.manual": "Lagt til av noen",
+  "redirects.show.manual": "Lagt til manuelt",
   "redirects.show.moved": "Fra flyttede sider",
   "redirects.col.from": "Fra",
   "redirects.col.to": "Fører til",

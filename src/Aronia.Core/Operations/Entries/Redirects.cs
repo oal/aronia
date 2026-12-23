@@ -386,6 +386,9 @@ internal static class RedirectReads
     /// <summary>The address a redirect's route is from, as a person writes one.</summary>
     public static string From(RouteRow route) => route.Kind == RouteRow.PrefixRedirect ? RouteRow.Join(route.Path, "*") : route.Path;
 
+    /// <summary>The address a redirect entry is from as a request for it is read, so decoded; null when it isn't a path.</summary>
+    public static string? From(Routing.RedirectSource source) => source is { Prefix: true, Path: { } path } ? RouteRow.Join(path, "*") : source.Path;
+
     public static RedirectItem Item(RouteRow history, Targets targets) => new(RedirectOrigins.Moved, From(history), history.Locale, history.Status ?? 301, targets.Of(history))
     {
         MovedAt = history.CreatedAt, ExpiresAt = history.ExpiresAt,
@@ -444,7 +447,7 @@ internal sealed class ListRedirectsHandler(IUrlSites? hosts = null) : IOperation
         var texts = Texts(site, op.Q);
         var type = RedirectReads.TypeOf(ctx.Schema);
         var history = op.Origin != RedirectOrigins.Manual && op.Status is null && op.EditedBy is null;
-        var position = Position.Decode(op.Cursor, history);
+        var position = Position.Decode(op.Cursor, op.Origin != RedirectOrigins.Moved, history);
         var manual = position?.Moved is null && op.Origin != RedirectOrigins.Moved && type is not null;
 
         var entries = new List<RedirectReads.Written>();
@@ -452,8 +455,9 @@ internal sealed class ListRedirectsHandler(IUrlSites? hosts = null) : IOperation
         var moved = new List<RouteRow>();
         var (found, scanned) = (0, 0);
         string? next = null;
-        bool Matches(string? from, RedirectDestination to) => texts.Count == 0
-            || texts.Any(t => new[] { from, to.Title, to.Url }.Any(v => v?.Contains(t, StringComparison.OrdinalIgnoreCase) == true));
+        // An entry's address is looked in as it was written and as a request for it is read.
+        bool Matches(string? from, string? read, RedirectDestination to) => texts.Count == 0
+            || texts.Any(t => new[] { from, read, to.Title, to.Url }.Any(v => v?.Contains(t, StringComparison.OrdinalIgnoreCase) == true));
 
         while (next is null && (manual || history))
         {
@@ -474,7 +478,7 @@ internal sealed class ListRedirectsHandler(IUrlSites? hosts = null) : IOperation
                 var targets = texts.Count == 0 ? null : await RedirectReads.Targets.LoadAsync(ctx, site, op.Changeset, written.Values.Select(w => w.Target).OfType<Guid>(), ct).ConfigureAwait(false);
                 foreach (var row in rows)
                 {
-                    if (written.TryGetValue(row.Id, out var redirect) && (targets is null || Matches(redirect.From, targets.Of(redirect))))
+                    if (written.TryGetValue(row.Id, out var redirect) && (targets is null || Matches(redirect.From, RedirectReads.From(redirect.Source), targets.Of(redirect))))
                     {
                         if (found == limit)
                         {
@@ -500,7 +504,7 @@ internal sealed class ListRedirectsHandler(IUrlSites? hosts = null) : IOperation
                 var targets = texts.Count == 0 ? null : await RedirectReads.Targets.LoadAsync(ctx, site, op.Changeset, rows.Select(r => r.EntryId), ct).ConfigureAwait(false);
                 foreach (var row in rows)
                 {
-                    if (targets is null || Matches(RedirectReads.From(row), targets.Of(row)))
+                    if (targets is null || Matches(RedirectReads.From(row), null, targets.Of(row)))
                     {
                         if (found == limit)
                         {
@@ -548,7 +552,7 @@ internal sealed class ListRedirectsHandler(IUrlSites? hosts = null) : IOperation
             ? new JsonArray("moved", m.Locale, m.Path, m.Id.ToString("N"))
             : new JsonArray("manual", Entry!.Title, Entry.Id.ToString("N"))).ToJsonString())).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-        public static Position? Decode(string? cursor, bool history)
+        public static Position? Decode(string? cursor, bool manual, bool history)
         {
             if (cursor is null)
             {
@@ -558,9 +562,15 @@ internal sealed class ListRedirectsHandler(IUrlSites? hosts = null) : IOperation
             {
                 var base64 = cursor.Replace('-', '+').Replace('_', '/');
                 var bytes = Convert.FromBase64String(base64.PadRight(base64.Length + ((4 - (base64.Length % 4)) % 4), '='));
-                return RequestJson.Parse(Encoding.UTF8.GetString(bytes)) switch
+                var json = RequestJson.Parse(Encoding.UTF8.GetString(bytes));
+                if (json is JsonArray parts && parts.Any(p => ((string?)p)?.Contains('\0') == true))
                 {
-                    JsonArray { Count: 3 } a when (string?)a[0] == "manual" => new Position(new EntryFindPosition(null, (string?)a[1], Guid.ParseExact((string)a[2]!, "N")), null),
+                    // Postgres takes no U+0000 in a text.
+                    throw new FormatException();
+                }
+                return json switch
+                {
+                    JsonArray { Count: 3 } a when manual && (string?)a[0] == "manual" => new Position(new EntryFindPosition(null, (string?)a[1], Guid.ParseExact((string)a[2]!, "N")), null),
                     JsonArray { Count: 4 } a when history && (string?)a[0] == "moved" => new Position(null, new HistoryRedirectPosition((string)a[1]!, (string)a[2]!, Guid.ParseExact((string)a[3]!, "N"))),
                     _ => throw new FormatException(),
                 };
@@ -737,12 +747,13 @@ internal sealed class CheckAddressHandler(ReadScopes scopes, QueryEngine engine,
 
     /// <summary>
     /// By step, the unpublished redirect entry that would answer there: one from the address itself, else the longest prefix, unless
-    /// something that comes before a prefix redirect answers already. They are found by what their <c>from</c> can be written as, and judged by how
+    /// something that comes before it answers already: a page before every redirect, a redirect from the address before a prefix. They are found by what their <c>from</c> can be written as, and judged by how
     /// publishing reads it.
     /// </summary>
     private static async ValueTask<Dictionary<int, RedirectReads.Written>> WaitingAsync(OperationContext ctx, ContentTypeSchema type, SiteDefinition site, Guid? layer, List<Stop> stops, CancellationToken ct)
     {
-        var asked = stops.Select((s, i) => (Index: i, s.Answer)).Where(s => s.Answer?.Path is not null).ToList();
+        var asked = stops.Select((s, i) => (Index: i, s.Answer))
+            .Where(s => s.Answer is { Path: not null, Route: not { Kind: RouteRow.Canonical or RouteRow.Fallback } }).ToList();
         var patterns = asked.SelectMany(s => Spellings(s.Answer!.Path!)).Distinct(StringComparer.Ordinal).Select(FindEntriesHandler.Escape).ToList();
         var found = new List<RedirectReads.Written>();
         foreach (var status in patterns.Count == 0 ? [] : new[] { EntryFindStatuses.Draft, EntryFindStatuses.Changed })

@@ -51,8 +51,9 @@ internal sealed partial class SqliteContentStore
             {
                 return "true";
             }
-            var numbers = patterns.Select(pattern => Param(Sql.Text(pattern))).ToList();
-            string Like(string text) => numbers.Count == 0 ? "false" : "(" + string.Join(" OR ", numbers.Select(n => $"fold({text}) LIKE fold({n}) ESCAPE '\\'")) + ")";
+            // One parameter for all of them: a condition for each would make an expression deeper than SQLite takes.
+            var list = Param(Sql.TextArray(patterns));
+            string Like(string text) => $"EXISTS (SELECT 1 FROM json_each({list}) tp WHERE fold({text}) LIKE fold(tp.value) ESCAPE '\\')";
             var layers = $"d.layer_id IN ({Param(Sql.Uuid(SharedLayer))}, {changeset ?? "''"})";
             return $"""
                 (EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND {Like("d.head -> 'sys' ->> 'title'")})

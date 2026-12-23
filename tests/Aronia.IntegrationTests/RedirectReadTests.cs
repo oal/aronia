@@ -144,8 +144,14 @@ public sealed class RedirectReadTests
         Assert.Equal(["manual /loan > /prices", "moved /rates > /prices"], await FindAsync("/PRICES"));
         Assert.Equal(["manual /bl%C3%A5 > https://partner.example.org/LOAN"], await FindAsync("partner"));
         Assert.Equal(["moved /rates > /prices"], await FindAsync("https://www.example.com/rates?utm=1#top"));
+        foreach (var spelling in new[] { "blå", "/blå", "/BLÅ", "/bl%C3%A5", "/bl%c3%a5", "https://www.example.com/bl%c3%a5" })
+        {
+            Assert.Equal((spelling, "manual /bl%C3%A5 > https://partner.example.org/LOAN"), (spelling, Assert.Single(await FindAsync(spelling))));
+        }
+        await Entries.CreateAsync(host, Redirect("/gr%C3%B8nn/*", Href("/x")));
+        Assert.Equal(["manual /gr%C3%B8nn/* > /x"], await FindAsync("/grønn/*"));
         Assert.Empty(await FindAsync("_"));
-        Assert.Equal(4, (await FindAsync("  ")).Count);
+        Assert.Equal(5, (await FindAsync("  ")).Count);
     }
 
     [Fact]
@@ -416,6 +422,11 @@ public sealed class RedirectReadTests
         // A prefix redirect answers nothing at a page.
         await Entries.CreateAsync(host, Redirect("/news/*", Href("/x")));
         Assert.Null(Waiting(await CheckAsync(host, "/news")));
+        // Nor does one from the page's own address: it can't be published while the page is there.
+        await Entries.CreateAsync(host, Redirect("/news", Href("/x")));
+        var page = await CheckAsync(host, "/news");
+        Assert.Equal("/news: page", Trail(page));
+        Assert.Null(Waiting(page));
         // The published redirect stays the answer; its change is what waits.
         var changed = await CheckAsync(host, "/live", $"site=main&changeset={changeset}");
         Assert.Equal("/live (manual 301) > /: page", Trail(changed));
@@ -431,6 +442,34 @@ public sealed class RedirectReadTests
         Assert.Contains("manual /live > /", Items(await ListAsync(host, "site=main")));
         (await AskAsync(host, "/live", $"site=main&changeset={Guid.NewGuid()}")).Problem(HttpStatusCode.NotFound, "not_found", "changeset");
         (await host.Authoring.GetJson($"redirects?site=main&changeset={Guid.NewGuid()}")).Problem(HttpStatusCode.NotFound, "not_found", "changeset");
+    }
+
+    [Fact]
+    public async Task A_path_of_many_segments_is_looked_up_too()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var above = await Entries.CreateAsync(host, Redirect("/å/å/*", To(root)));
+        var check = await CheckAsync(host, string.Concat(Enumerable.Repeat("/å", 1000)));
+        Assert.Equal(("nothing", above), ((string?)check["outcome"], (string?)check["steps"]![0]!["waiting"]!["entry"]!["id"]));
+    }
+
+    [Fact]
+    public async Task A_cursor_of_another_list_is_refused()
+    {
+        await using var host = await Routes.StartAsync();
+        static string Cursor(string json) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var id = Guid.NewGuid().ToString("N");
+        foreach (var query in new[]
+        {
+            "origin=moved&cursor=" + Cursor($"""["manual","/a","{id}"]"""),
+            "origin=manual&cursor=" + Cursor($"""["moved","en","/a","{id}"]"""),
+            "cursor=" + Cursor($"""["manual","/\u0000","{id}"]"""),
+            "cursor=" + Cursor($"""["moved","en","/\u0000","{id}"]"""),
+        })
+        {
+            (await host.Authoring.GetJson("redirects?site=main&" + query)).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        }
     }
 
     [Fact]
