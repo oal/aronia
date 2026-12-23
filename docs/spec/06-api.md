@@ -1827,8 +1827,8 @@ preview token and when `Aronia:Preview:Stega` is `false` (default `true`). The f
 codec are in [07](07-frontend.md#stega); the engine's encoder is `Aronia.Content.Stega`. *As built (M17-A)*: the
 header must be exactly `1`; the scope carries it (`ReadScope.Stega`, never true outside a preview stack), and
 `DocumentShaper` marks with `StegaMarker`. A batch or GraphQL response says `Aronia-Stega: on` when any of its reads
-marked. Tests: `StegaTests`. *Since M17-B*: writes (the Authoring API, every surface) drop well-formed marks from text
-and rich text before they are stored (`Stega.Unmark`), so text dragged out of the preview pane can't carry addresses
+marked. Tests: `StegaTests`. *Since M17-B*: writes (the Authoring API, every surface) drop well-formed marks from text,
+links and rich text (its attributes too) before they are stored (`Stega.Unmark`), so text dragged out of the preview pane can't carry addresses
 into content. *Since M17-C*: a rich-text text node that held nothing but marks is dropped rather than refused as empty
 (its neighbours joined when their marks are the same), and a rich-text block's mark is written before its first text
 (`Stega.MarkBefore`), a plain value's after it ([07](07-frontend.md#stega)). A shared component's fields (in a component

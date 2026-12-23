@@ -424,6 +424,180 @@
         ]
       },
       "html": "<p><em><strong><a href=\"/x\" title=\"Title\">a</a></strong></em><br><code><sup>b</sup></code></p><hr><p></p>"
+    },
+    {
+      "description": "Numbers that aren't whole ones are left out, and a heading of no level there is renders nothing.",
+      "doc": {
+        "type": "doc",
+        "attrs": {
+          "schemaVersion": 1
+        },
+        "content": [
+          {
+            "type": "heading",
+            "attrs": {
+              "level": "2 id=\"a\""
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "attrs": {
+              "level": "2"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 7
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 0
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 2.5
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 2
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "orderedList",
+            "attrs": {
+              "start": "3\" id=\"a"
+            },
+            "content": [
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "a"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "orderedList",
+            "attrs": {
+              "start": 3
+            },
+            "content": [
+              {
+                "type": "listItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "b"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "table",
+            "content": [
+              {
+                "type": "tableRow",
+                "content": [
+                  {
+                    "type": "tableCell",
+                    "attrs": {
+                      "colspan": "2\"><b>",
+                      "rowspan": 1.5
+                    },
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "c"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "tableHeader",
+                    "attrs": {
+                      "colspan": 2,
+                      "rowspan": 3
+                    },
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "d"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "html": "<h2>x</h2><ol><li><p>a</p></li></ol><ol start=\"3\"><li><p>b</p></li></ol><table><tbody><tr><td><p>c</p></td><th colspan=\"2\" rowspan=\"3\"><p>d</p></th></tr></tbody></table>"
     }
   ]
 }

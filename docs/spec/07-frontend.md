@@ -1624,8 +1624,9 @@ frame without a confirmed admin origin never carry it.
 - **Marks never reach stored content.** A drag out of the frame (`dragstart`) carries the selection cleaned as text and
   HTML, as a copy does, and both drop the tail of a mark a selection starts inside (its digits up to the closing
   `U+2064`, which `stegaClean` can't tell from text: `cleanSelectedText` in `marks.ts`). As a safety net the core drops
-  every well-formed mark (one that decodes to an address) from text and rich-text text nodes on every write
-  (`Stega.Unmark` in `FieldValues` and `RichTextValidator`, free for a value without `U+2064`); junk is kept, as text
+  every well-formed mark (one that decodes to an address) from text, link fields, rich-text text nodes and rich text's
+  attributes (a link's `title`, `href`, `anchor` and `query`, a heading's `id`, a code block's `language`) on every write
+  (`Stega.Unmark` in `FieldValues`, `ValueNormalizer` and `RichTextValidator`, free for a value without `U+2064`); junk is kept, as text
   someone may have meant.
 - **The codec** keeps a byte order mark at an address's start in both copies (the TS decoder with `ignoreBOM`; a
   fixture case). The client's own clean rule (`withoutMarks`, `packages/client/src/marks.ts`; the client can't import
@@ -2046,14 +2047,16 @@ against it. TipTap's own export format is not the contract.
     rows) or copying (a long link target over thousands of text nodes) can't blow up. Whitespace is one explicit class in both
     implementations (`isMarkdownSpace`: tab to carriage return, space, U+0085, the Unicode space separators, U+2028 and
     U+2029; not U+FEFF), and `isSafeHref` is the validator's rule (an empty destination isn't a link; a
-    protocol-relative one needs a host). `fromMarkdown` also returns `issues`: each unsupported construct with its
+    protocol-relative one needs a host; one that browsers read as something else than it looks like, another host's
+    written with `\` for a `/`, or a control character before it, isn't a link; `tests/fixtures/links/cases.json`, run by both). `fromMarkdown` also returns `issues`: each unsupported construct with its
     line, column (a tab counts as four) and top-level block. `markdown/adversarial/cases.json` builds inputs up to the
     server's 200 000-character limit from repeated parts (nested markers, unclosed brackets and destinations, delimiter
     runs, long whitespace, nested images and links, table padding), and both parsers must agree on each and parse it
     in time linear in its size. Rich text nests at most 20 levels and holds at most 50 000 nodes by default (the server's validator refuses deeper or larger documents).
     `RichText<C>` takes the union of component types a field allows, and has no `component` nodes when it allows
-    none. `toHtml` also renders a link with an unsafe scheme as plain text, a second line of defence behind the
-    validator.
+    none. `toHtml` also renders a link with an unsafe scheme as plain text, leaves out a span or list start that isn't a
+    whole number, and renders no heading of a level other than 1 to 6, a second line of defence behind the
+    validator (React's and Razor's `RichText` do the same).
 
   As built (M6-B), `@aronia-cms/react`'s `<RichText value components marks nodes className>` renders React elements, the
   same markup as `toHtml` (checked against the shared fixtures): `components` maps each component type the field allows
