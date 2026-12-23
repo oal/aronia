@@ -164,6 +164,7 @@ async function acquireAllSlots(sharedDir, count, stop) {
   } catch (e) { release(); throw e; }
   return { release };
 }
+const releaseEverySlot = (ctx) => { const held = ctx.everySlot; ctx.everySlot = null; held?.release(); };
 async function acquireSlot(sharedDir, count, stop) {
   const waiters = [];
   for (let i = 0; i < count; i++) {
@@ -448,9 +449,10 @@ async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
       for (const item of v.trx?.failed || []) stillFailed.add(item.name);
       continue;
     }
-    const names = v.trx.results.map((r) => r.name);
-    if (names.length !== expected.size || !names.every((n) => expected.has(n)) || !v.trx.results.every((r) => r.outcome === "passed")) {
-      allPassed = false; reason = "rerun did not run exactly the failed tests";
+    // The filter finds names that contain the failed one's words, so another case of the same theory can run with it: that one must pass too.
+    const names = new Set(v.trx.results.map((r) => r.name));
+    if (![...expected].every((n) => names.has(n)) || !v.trx.results.every((r) => r.outcome === "passed")) {
+      allPassed = false; reason = "rerun did not run every failed test";
     }
   }
   if (allPassed) return finish("flaky", { flakyTests: failed.map((f) => f.name) });
@@ -473,7 +475,15 @@ async function executeStep(ctx, state) {
     releases.push(ports.release);
     for (;;) {
       if (!(await waitForMemory(ctx, step.name))) return { aborted: true };
-      const slot = await (step.allSlots ? acquireAllSlots : acquireSlot)(ctx.sharedDir, ctx.slots, ctx.stop);
+      // Steps that want every slot follow each other on one hold: waiting for all of them again each time would leave slots idle each time.
+      if (step.allSlots) {
+        ctx.everySlot ??= await acquireAllSlots(ctx.sharedDir, ctx.slots, ctx.stop);
+        if (!ctx.everySlot) return { aborted: true };
+        if (memoryOk(ctx)) break;
+        releaseEverySlot(ctx);
+        continue;
+      }
+      const slot = await acquireSlot(ctx.sharedDir, ctx.slots, ctx.stop);
       if (!slot) return { aborted: true };
       if (memoryOk(ctx)) { releases.push(slot.release); break; }
       slot.release();
@@ -724,6 +734,7 @@ async function runGate(options) {
           }
         } else if (running === 0) {
           const next = states.find((s) => s.status === "pending" && s.step.exclusive && depsOk(s));
+          if (!next?.step.allSlots) releaseEverySlot(ctx);
           if (next) { startState(next); started = true; }
         }
         if (states.every((s) => s.status === "done")) break;
@@ -734,6 +745,7 @@ async function runGate(options) {
         await waitChange();
       }
     } finally {
+      releaseEverySlot(ctx);
       if (options.handleSignals !== false) {
         process.off("SIGINT", onSigint); process.off("SIGTERM", onSigterm); process.off("SIGHUP", onSighup);
       }

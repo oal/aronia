@@ -404,7 +404,7 @@ test("flaky: <=3 clean individual failures retried alone 3 times, named loudly, 
   assert.equal(Number(fs.readFileSync(count, "utf8")), 8);
 });
 
-test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, extra reruns and seed failures are failures, never flaky", async (t) => {
+test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, missing reruns and seed failures are failures, never flaky", async (t) => {
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
   const fake = writeFakeDotnet(aux);
   const count = path.join(aux, "count.txt");
@@ -429,8 +429,7 @@ test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, extra 
   await expectFailed(scenario("cleanup"), 1, /run-level error/);
   await expectFailed(scenario("missing"), 1, /missing TRX/);
   await expectFailed(scenario("no-tests"), 1, /no executed tests/);
-  await expectFailed(scenario("rerun-extra"), 4, /exactly the failed tests/);
-  await expectFailed(scenario("rerun-missing"), 4, /exactly the failed tests/);
+  await expectFailed(scenario("rerun-missing"), 4, /every failed test/);
   await expectFailed(scenario("persistent", { suffix: "-check", kind: "check" }), 1, /test failure/);
   fs.writeFileSync(count, "0");
   const oneNamed = step("required-one", `node '${fake}' current-one`, {
@@ -622,6 +621,27 @@ test("a step that wants every slot runs with nothing beside it, and leaves the s
   assert.equal(fs.readFileSync(log, "utf8"), "start\nend\nstart\nend\n");
   const after = await runFake(repo, [mk("x"), mk("y")], { t, aux, sharedDir: shared, slots: 2, fresh: true });
   assert.equal(after.result.exitCode, 0);
+});
+
+test("a rerun that also finds another case of the theory is flaky when both pass", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), fake = writeFakeDotnet(aux);
+  const s = dotnetStep("dt-extra", fake, "rerun-extra", { env: { FAKE_COUNT: path.join(aux, "count") } });
+  const run = await runFake(repo, [s], { t, aux });
+  assert.equal(run.result.exitCode, 0, run.out);
+  assert.equal(run.result.rows[0].result, "flaky");
+});
+
+test("steps that want every slot share one hold, and a step after them gives it back", async (t) => {
+  const repo = makeRepo(t), repoB = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), log = path.join(aux, "log.txt");
+  const mk = (name, extra = {}) => step(name, `echo ${name} >> '${log}'; sleep 0.4`, { exclusive: true, ...extra });
+  const first = runFake(repo, [mk("a1", { allSlots: true }), mk("a2", { allSlots: true }), mk("a3")], { t, aux, sharedDir: shared, slots: 2 });
+  while (!fs.existsSync(log)) await new Promise((r) => setTimeout(r, 20));
+  const other = await runFake(repoB, [mk("other")], { t, aux, sharedDir: shared, slots: 2 });
+  assert.equal(other.result.exitCode, 0);
+  assert.equal((await first).result.exitCode, 0);
+  const order = fs.readFileSync(log, "utf8").trim().split("\n");
+  assert.deepEqual(order.slice(0, 2), ["a1", "a2"]);
+  assert.deepEqual(order.slice(2).sort(), ["a3", "other"]);
 });
 
 test("exclusive steps never overlap; different worktrees' gates share the slot queue and honour it", async (t) => {

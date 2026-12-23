@@ -74,8 +74,8 @@ export const STEPS = [
       after: "git diff --exit-code -- docs/reference/ samples/.claude/", env: { ...TEST_ENV } }),
   row("cli-aot-publish", `rm -rf ${NATIVE_CLI} && dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror`, { retryClr: true }),
   row("codegen-check", "cd samples && dotnet run --no-build --project ../src/Aronia.Cli -- codegen --check --text"),
-  // Vitest's timing tests have [timing] in their names; pnpm hands the pattern to each project's vitest.
-  row("pnpm-test", "pnpm -r test -t '^(?!.*\\[timing\\])'"),
+  // Vitest's timing tests have [timing] in their names; pnpm hands the pattern to each project's vitest, and goes on past a project that fails.
+  row("pnpm-test", "pnpm -r --no-bail test -t '^(?!.*\\[timing\\])'"),
   row("storybook", "pnpm --filter @aronia-cms/admin build-storybook"),
   row("admin-demo-shots", "pnpm --filter @aronia-cms/admin build:demo && scripts/admin-demo-shots.sh"),
   row("gate-tests", "node --test scripts/gate.test.mjs", { deps: [] }),

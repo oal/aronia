@@ -366,7 +366,7 @@ content or storage, and no .NET suite for a change to the npm projects alone (`Q
 When a batch fails, the branch at fault is fixed or taken out, and the quick check, the failed steps and those the fix can have changed run again (`--only`).
 
 Tests with a tight time bound (`[Trait("Timing", "true")]`, `[timing]` in a Vitest name) fail on a busy machine for nothing. The suites leave them out, and the full gate runs them in steps
-of their own (`timing-*`), which take every slot and run one test at a time.
+of their own (`timing-*`), which take every slot once for all of them and run one test at a time.
 
 Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
 and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`
@@ -392,7 +392,7 @@ finish time and after checking HEAD/tree/clean, keyed by tree, exact command/env
 if a later check finds a change, what the run recorded is removed. Only clean passes are reused. Native AOT steps
 delete that project and RID's `native` intermediate before every attempt. A `.NET` test step passes only with a
 completed TRX with at least one executed test and no crash, abort or run-level error; `*-current` steps require every
-named test to have run, and a rerun must execute exactly the named tests. At most three clean individual example-test
+named test to have run, and a rerun must execute every named test (another case the filter finds with it must pass too). At most three clean individual example-test
 failures retry alone three times and pass as `flaky` (named in the summary and JSON, never reused, exit 0 unless
 another step failed); property or seed-based tests, E2E scripts, `pnpm test` and builds are never retried. The SDK's
 Internal CLR error during build/AOT publish is retried at most 3 times, only when that attempt died from the crash
