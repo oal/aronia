@@ -91,6 +91,14 @@ public sealed class ResolveUrlTests
         (await host.Query.GetJson(Url("https://cms.example.net/"))).Problem(HttpStatusCode.NotFound, "not_found", "host");
         (await host.Query.GetJson(Url("ftp://example.com/"))).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         (await host.Query.GetJson(Url("/just/a/path"))).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        // Two that .NET throws on, one of them only once its host is read.
+        foreach (var malformed in new[] { "\\\\\u202E", "https://\u200E\u200E\u200E\u2066/" })
+        {
+            (await host.Query.GetJson(Url(malformed))).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+            (await host.Authoring.GetJson("entries/" + Uri.EscapeDataString(malformed))).Problem(HttpStatusCode.BadRequest, "usage", "badRef");
+            (await host.Authoring.PostJson("webhooks", new JsonObject { ["name"] = "Malformed", ["url"] = malformed, ["events"] = new JsonArray("entry.published") }))
+                .Problem(HttpStatusCode.BadRequest, "usage", "unsafeUrl");
+        }
         (await host.Query.GetJson("resolve")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
     }
 

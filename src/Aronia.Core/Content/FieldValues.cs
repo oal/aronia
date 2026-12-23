@@ -529,7 +529,7 @@ public static partial class FieldValues
                     text.IndexOf('.', at) is var dot && dot > at + 1 && dot < text.Length - 1 && !text.EndsWith('.');
                 return ok ? null : "isn't an email address (name@example.com)";
             case TextFormats.Url:
-                return Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" && uri.Host.Length > 0 && !text.Any(char.IsWhiteSpace)
+                return RequestUrl.TryParse(text, out var uri) && uri.Scheme is "https" or "http" && uri.Host.Length > 0 && !text.Any(char.IsWhiteSpace)
                     ? null
                     : "isn't an absolute https or http URL (https://example.com/page)";
             case TextFormats.Color:

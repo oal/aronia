@@ -979,6 +979,11 @@ internal static class Routing
         else
         {
             target = RouteRow.CleanLocation((string?)(values["to"] as JsonObject)?["href"]);
+            if (publishing && prefix && target is not null && !target.StartsWith('/') && !target.StartsWith('\\') && !Uri.CheckSchemeName(target[..Math.Max(0, target.IndexOf(':'))]))
+            {
+                // It would lead somewhere else from each depth below the prefix, and back below it from most.
+                throw Invalid("/fields/to", $"'to' is '{target}'; a redirect from everything below a path leads to a path that starts with '/' or to a full URL.");
+            }
             row = row with { Location = target };
         }
 
@@ -994,14 +999,11 @@ internal static class Routing
             throw RedirectFromPage(path, holder);
         }
 
-        // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects. What a
-        // person wrote is compared as the path a visitor sent there asks for, resolved against where they were as a browser does (a
-        // backslash is a slash to it, and .NET throws on some addresses with two; the host stands for the site's own); a page's path is one already.
-        static string? Led(string? address, string from) =>
-            Uri.TryCreate(new Uri("https://site.invalid" + RequestedPath.OfServer(from, null).Written), address?.Replace('\\', '/'), out var url) && url.Host == "site.invalid"
-                ? RequestedPath.OfUrl(url).Normalized : null;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var next = row.Location is { } written ? Led(written, prefix ? RouteRow.Join(path, "*") : path) : target; next is not null && seen.Add(next);)
+        // A loop: the redirect leads to the redirected path (or below a redirected prefix), directly or through other manual redirects, which
+        // are followed as they are served. One from a prefix is followed from a path below it that nothing else is from.
+        // Checked when the redirect is published: one that is live already keeps its route. Browsers give up after about 20.
+        var at = Led(row, row.Location ?? Written(target), RequestedPath.OfServer(prefix ? RouteRow.Join(path, "*") : path, null));
+        for (var hops = 0; publishing && hops < 20 && at?.Normalized is { } next; hops++)
         {
             if (next == path || (prefix && next.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal)))
             {
@@ -1012,11 +1014,36 @@ internal static class Routing
             // A relative target stays on the redirect's host: in its locale when paths don't name one.
             var hopLocale = site.PathsNameLocale ? site.LocaleOfPath(next) : locale;
             var hop = await state.ManualRedirectAsync(site.Id, hopLocale, next, prefix: false, entry.Id, ct).ConfigureAwait(false);
-            next = hop is null ? null : hop.Location is not null ? Led(RouteRow.CleanLocation(hop.Location), next) : (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
+            if (hop is null)
+            {
+                // The longest prefix, where no page is.
+                foreach (var above in RoutePaths.Prefixes(next).Reverse())
+                {
+                    hop ??= await state.ManualRedirectAsync(site.Id, hopLocale, above, prefix: true, entry.Id, ct).ConfigureAwait(false);
+                }
+                if (hop is null || await state.RouteHolderAsync(site.Id, hopLocale, next, Guid.Empty, ct).ConfigureAwait(false) is not null)
+                {
+                    break;
+                }
+            }
+            at = Led(hop, RouteRow.CleanLocation(hop.Location) ?? Written((await FirstLiveRouteAsync(state, site, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path), at);
         }
         IReadOnlyList<RouteRow> rows = [row];
         state.SetRedirects(entry.Id, rows);
         return rows;
+
+        static string? Written(string? page) => page is null ? null : RequestedPath.OfServer(page, null).Written;
+
+        // The path a visitor at one is sent to, as a request for it is matched, or null on another host. What a person wrote is resolved
+        // against where the visitor was as a browser does it (a backslash is a slash to it, and .NET throws on some addresses with two; the host
+        // stands for the site's own), with what a prefix redirect keeps of the path at its end, as resolve adds it.
+        static RequestedPath? Led(RouteRow redirect, string? to, RequestedPath from)
+        {
+            var rest = redirect.Kind == RouteRow.PrefixRedirect ? from.Below(redirect.Path) : "";
+            var address = rest.Length > 0 ? to?.TrimEnd('/') + "/" + rest : to;
+            return to is not null && Uri.TryCreate(new Uri("https://site.invalid" + from.Written), address!.Replace('\\', '/'), out var url) && url.Host == "site.invalid"
+                ? RequestedPath.OfUrl(url) : null;
+        }
     }
 
     /// <summary>

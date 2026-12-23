@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
+using Aronia.Content;
 
 namespace Aronia.Razor;
 
@@ -47,7 +48,7 @@ internal static partial class PreviewRules
 
     /// <summary>An origin as the browser writes it, or null for anything else (a path, user info, another scheme).</summary>
     public static string? NormalizeOrigin(string? value) =>
-        value is { Length: > 0 and <= 512 } && Uri.TryCreate(value, UriKind.Absolute, out var uri) && OriginOf(uri) is { } origin &&
+        value is { Length: > 0 and <= 512 } && RequestUrl.TryParse(value, out var uri) && OriginOf(uri) is { } origin &&
         (value.EndsWith('/') ? value[..^1] : value) == origin ? origin : null;
 
     /// <summary>An http(s) URL's origin as a browser serializes it, or null.</summary>
@@ -136,7 +137,7 @@ internal static partial class PreviewRules
         {
             return asked;
         }
-        return header("Referer") is { } referer && Uri.TryCreate(referer, UriKind.Absolute, out var from) && OriginOf(from) == OriginOf(url) &&
+        return header("Referer") is { } referer && RequestUrl.TryParse(referer, out var from) && OriginOf(from) == OriginOf(url) &&
             Parameter(from, parameter) is { } earlier && valid(earlier) ? earlier : null;
     }
 
@@ -163,7 +164,7 @@ internal static partial class PreviewRules
         {
             return true;
         }
-        if (!Uri.TryCreate(origin, UriKind.Absolute, out var from))
+        if (!RequestUrl.TryParse(origin, out var from))
         {
             return false;
         }

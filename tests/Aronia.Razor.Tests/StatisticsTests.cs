@@ -58,6 +58,8 @@ public sealed class StatisticsTests
             ("no Sec-Fetch-Site, its own Origin", PostAsync(host, Json(view), ("Origin", "https://www.example.com")), 204),
             ("another origin", PostAsync(host, Json(view), ("Origin", "https://evil.example.net")), 403),
             ("another port", PostAsync(host, Json(view), ("Origin", "https://www.example.com:8443")), 403),
+            ("a malformed origin", PostAsync(host, Json(view), ("Origin", "\\\\\u202E")), 403),
+            ("an origin with a malformed host", PostAsync(host, Json(view), ("Origin", "https://\u200E\u200E\u200E\u2066/")), 403),
             ("an opaque origin", PostAsync(host, Json(view), ("Origin", "null")), 403),
             ("neither", PostAsync(host, Json(view)), 403),
             ("another site, whatever its Origin", PostAsync(host, Json(view), ("Sec-Fetch-Site", "same-site"), ("Origin", "https://www.example.com")), 403),

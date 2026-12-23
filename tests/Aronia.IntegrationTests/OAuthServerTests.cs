@@ -81,6 +81,26 @@ public sealed partial class RemoteMcpTests
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_redirect_uri"), (status, (string?)refused["error"]));
         Assert.False(Aronia.Identity.AuthorizationServer.RedirectMatches("http://127.0.0.1/callback", "http://127.0.0.1:4711/callback\n"));
 
+        // Nor an address that .NET throws on, wherever one is read.
+        foreach (var malformed in new[] { "\\\\\u202E", "https://\u200E\u200E\u200E\u2066/" })
+        {
+            (status, refused) = await RegisterClientAsync(setup, new JsonObject { ["client_name"] = "Malformed", ["redirect_uris"] = new JsonArray(malformed) });
+            Assert.Equal((HttpStatusCode.BadRequest, "invalid_redirect_uri"), (status, (string?)refused["error"]));
+            (status, refused) = await RegisterClientAsync(setup, new JsonObject { ["client_name"] = "Malformed", ["redirect_uris"] = new JsonArray("http://127.0.0.1/callback"), ["client_uri"] = malformed });
+            Assert.Equal((HttpStatusCode.BadRequest, "invalid_client_metadata"), (status, (string?)refused["error"]));
+            Assert.False(Aronia.Identity.AuthorizationServer.RedirectMatches("http://127.0.0.1/callback", malformed));
+            Assert.Null(Aronia.Identity.AuthorizationServer.AudienceOf("https://cms.example.com", malformed));
+            using var http = new HttpClient();
+            using var authorize = await http.GetAsync(AuthorizeFor(setup, malformed, "http://127.0.0.1/callback").Url, Ct);
+            Assert.Equal(HttpStatusCode.BadRequest, authorize.StatusCode);
+            using var signOut = new HttpRequestMessage(HttpMethod.Post, new Uri(setup.Host.Address!, "/auth/signout"));
+            signOut.Headers.TryAddWithoutValidation("Origin", malformed);
+            using var handler = new SocketsHttpHandler { RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8 };
+            using var utf8 = new HttpClient(handler);
+            using var signedOut = await utf8.SendAsync(signOut, Ct);
+            Assert.InRange((int)signedOut.StatusCode, 400, 499);
+        }
+
         // An allowed host registers: a public client, no secret, no registration access token.
         var (created, registered) = await RegisterClientAsync(setup, new JsonObject
         {

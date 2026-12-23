@@ -1110,7 +1110,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   to the page that publishing the preview's changes would.
 - **Manual redirects** are entries of the built-in `Redirect` type (in every model with pages): `from` (a path with the
   locale prefix, or a prefix ending in `/*` whose rest is kept; a path only, with no query or fragment), `to` (a `Link`:
-  a page's current URL, or an external or relative URL) and `status` (301 by default, 302, 307 or 308). They belong to a
+  a page's current URL, or an external or relative URL; one from a prefix leads to a full URL or a path from the root, as a relative one would mean
+  another address at each depth: `fieldInvalid` on `/fields/to`) and `status` (301 by default, 302, 307 or 308). They belong to a
   site: its redirects collide and loop only with its own, so two sites can each redirect one path, and a `from` with a
   query or fragment is refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a
   redirect whose route is only worked out again, as by a schema plan, keeps its route). Publishing one writes its route;
@@ -1120,7 +1121,11 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   Unicode form. So `/bl%C3%A5b%C3%A6r` and `/blåbær` are one path, which every front end finds, and `%3F`, `%23` and `%25` write a `?`, a `#`
   and a `%` of the path. One with a dot segment or `%00` in it is no path (`fieldInvalid`). The entry keeps what the editor wrote. All the
   rules here go by the decoded path, and for loops a path in `to` is read the same way (its query and fragment left out),
-  resolved against `from` as a browser does it: from `/x`, `x`, `?page=2` and `/a/../x` all lead back to `/x`. Visitors are sent to it as it
+  resolved against `from` as a browser does it: from `/x`, `x`, `?page=2` and `/a/../x` all lead back to `/x`. The
+  other manual redirects are followed in the order they are served: an exact one before one from a prefix, the longest prefix first, with the rest of the path kept,
+  and one from a prefix only where no page is (redirects from history and pages shown by a locale's fallback aren't looked at). A redirect from a prefix never leads below that prefix, whatever is there, and is followed for a path below it that no
+  other redirect is from. So one that sends only some of its paths back isn't found when the prefix's is published last: with `/q/a` to `/p/a`
+  published, `/p/*` to `/q` is taken and `/p/a` loops, while in the other order `/q/a` is refused. Visitors are sent to it as it
   was written, without control characters (a line break at its end) and the spaces around it. Only the publish of the redirect is refused, an edit of a live one included: a
   page can come to a path that is redirected already, by itself or along with what moves above it, and is served there, while the redirect
   waits until the page leaves. One from a prefix is for what no page is at, so pages can be below it. A manual redirect wins over one

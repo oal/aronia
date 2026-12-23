@@ -340,9 +340,8 @@ public sealed class RedirectTests
     [InlineData("/n", " /n")]
     [InlineData("/n", "/n ")]
     [InlineData("/n", "https:/n")]
-    [InlineData("/n/*", "x")]
-    [InlineData("/n/*", "?a=1")]
     [InlineData("/n/*", "/n\\a")]
+    [InlineData("/n/*", "https:/n")]
     [InlineData("/n/m", "m")]
     [InlineData("/n/m", "../n/m")]
     [InlineData("/r%C3%B8d", "rød")]
@@ -360,6 +359,95 @@ public sealed class RedirectTests
         }
         var entry = await Entries.CreateAsync(host, Redirect(from, Href(to)));
         var refused = (await host.Authoring.PostJson($"entries/{entry}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+        Assert.Equal("/fields/to", (string?)refused["errors"]![0]!["pointer"]);
+    }
+
+    /// <summary>Redirects are followed as they are served: an exact one before one from a prefix, the longest prefix first, with the rest of the path kept.</summary>
+    [Theory]
+    [InlineData("/p1/*", "/p2", "/p2/*", "/p1")]
+    [InlineData("/p1/*", "/p2/", "/p2/*", "/p1/")]
+    [InlineData("/r%C3%B8d/*", "/bl%C3%A5", "/blå/*", "/rød")]
+    [InlineData("/p1/*", "/p2", "/p2/*", "/p3/a", "/p3/*", "/p1")]
+    [InlineData("/p1/*", "/p2", "/p2/x", "/other", "/p2/*", "/p1")]
+    [InlineData("/p1/*", "/p2", "/p1/a/*", "/other", "/p2/*", "/p1")]
+    [InlineData("/p/*", "/q", "/q/a", "/p/a")]
+    [InlineData("/p/*", "/q", "/q/a/*", "/p/a")]
+    [InlineData("/p/*", "/top?q=1", "/top", "/p/a")]
+    [InlineData("/p/*", "/", "/a", "/p/a")]
+    public async Task Redirects_from_prefixes_that_lead_to_each_other_are_a_loop(params string[] redirects)
+    {
+        await using var host = await Routes.StartAsync();
+        await Routes.PageAsync(host, "home");
+        for (var i = 0; i < redirects.Length - 2; i += 2)
+        {
+            await Entries.CreateAndPublishAsync(host, Redirect(redirects[i], Href(redirects[i + 1])));
+        }
+        var last = await Entries.CreateAsync(host, Redirect(redirects[^2], Href(redirects[^1])));
+        (await host.Authoring.PostJson($"entries/{last}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+    }
+
+    [Theory]
+    [InlineData("/p/x", "/q/x", "/p/*", "/q", "/q/x", "/other", "/q/*", "/r")]
+    [InlineData("/p/x", "/q/x/y", "/q/x/*", "/other", "/q/*", "/p", "/p/x", "/q/x/y")]
+    [InlineData("/p/x", "/q/x", "/q/x", "/other", "/q/*", "/p", "/p/x", "/q/x")]
+    [InlineData("/p/a", "/q/a", "/q/*", "/p/b", "/p/a", "/q/a")]
+    [InlineData("/p", "/q", "/q/*", "/p", "/p", "/q")]
+    [InlineData("/p/a", "/q/a", "/q/*", "https://example.com/p", "/p/*", "/q")]
+    public async Task Redirects_from_prefixes_that_end_are_no_loop(string asked, string location, params string[] redirects)
+    {
+        await using var host = await Routes.StartAsync();
+        await Routes.PageAsync(host, "home");
+        for (var i = 0; i < redirects.Length; i += 2)
+        {
+            await Entries.CreateAndPublishAsync(host, Redirect(redirects[i], Href(redirects[i + 1])));
+        }
+        Assert.Equal((location, 301), await Routes.RedirectAsync(host, asked));
+        for (var hops = 0; location.StartsWith('/') && await Routes.ResolveAsync(host, location) is { Status: HttpStatusCode.OK } next; hops++)
+        {
+            Assert.True(hops < 10, "The redirects never end.");
+            location = (string)next.Json["location"]!;
+        }
+    }
+
+    /// <summary>A page below a prefix is served there, so a redirect to it doesn't come back.</summary>
+    [Fact]
+    public async Task A_redirect_to_a_page_below_a_redirected_prefix_is_no_loop()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "section", root);
+        var page = await Routes.PageAsync(host, "x", section);
+        await Entries.CreateAndPublishAsync(host, Redirect("/section/*", Href("/")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/x", To(page)));
+        Assert.Equal(("/section/x", 301), await Routes.RedirectAsync(host, "/x"));
+        var gone = await Entries.CreateAsync(host, Redirect("/y", Href("/section/y")));
+        (await host.Authoring.PostJson($"entries/{gone}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+    }
+
+    /// <summary>Redirects stored before they were refused, which make each path longer: following them ends.</summary>
+    [Fact]
+    public async Task Following_redirects_that_never_come_back_to_a_path_ends()
+    {
+        await using var host = await Routes.StartAsync();
+        await Routes.PageAsync(host, "home");
+        await Entries.CreateAndPublishAsync(host, Redirect("/x/*", Href("/y/a")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/y/*", Href("/z")));
+        await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = '/x/b' WHERE path = '/y'");
+        await Entries.CreateAndPublishAsync(host, Redirect("/start", Href("/x/1")));
+        Assert.Equal(("/x/1", 301), await Routes.RedirectAsync(host, "/start"));
+    }
+
+    [Theory]
+    [InlineData("../y")]
+    [InlineData("y")]
+    [InlineData("?a=1")]
+    [InlineData("#top")]
+    public async Task A_redirect_from_a_prefix_to_a_relative_address_is_refused(string to)
+    {
+        await using var host = await Routes.StartAsync();
+        await Routes.PageAsync(host, "home");
+        var entry = await Entries.CreateAsync(host, Redirect("/n/*", Href(to)));
+        var refused = (await host.Authoring.PostJson($"entries/{entry}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
         Assert.Equal("/fields/to", (string?)refused["errors"]![0]!["pointer"]);
     }
 
@@ -437,7 +525,11 @@ public sealed class RedirectTests
         var cs = await Cs.CreateAsync(host);
         await Entries.CreateAsync(host, Redirect("/a", Href("/b")).With("changeset", cs));
         await Entries.CreateAsync(host, Redirect("/b", Href("/a")).With("changeset", cs));
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
 
+        cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Redirect("/c/*", Href("/d")).With("changeset", cs));
+        await Entries.CreateAsync(host, Redirect("/d/*", Href("/c")).With("changeset", cs));
         (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
     }
 
@@ -497,6 +589,13 @@ public sealed class RedirectTests
             "UPDATE aronia.versions SET data = jsonb_set(data, '{from}', '\"/archive?page=1\"') WHERE entry_id = $1::uuid", redirect);
         await Database.ExecuteAsync(host,
             "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,from}', '\"/archive?page=1\"') WHERE entry_id = $1::uuid", redirect);
+        // So do one stored with a relative address from a prefix, and one that leads back to itself.
+        foreach (var (from, to) in new[] { ("/n/*", "../y"), ("/m/*", "/m") })
+        {
+            var stored = await Entries.CreateAndPublishAsync(host, Redirect(from, Href("https://example.com/")));
+            await Database.ExecuteAsync(host, $"UPDATE aronia.versions SET data = jsonb_set(data, '{{to,href}}', '\"{to}\"') WHERE entry_id = $1::uuid", stored);
+            await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{{fields,to,href}}', '\"{to}\"') WHERE entry_id = $1::uuid", stored);
+        }
 
         await SchemaPlanTests.PretendAppliedAsync(host, m =>
         {

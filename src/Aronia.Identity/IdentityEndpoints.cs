@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Aronia.Content;
 using Aronia.AspNetCore;
 using Aronia.Json;
 using Aronia.Localization;
@@ -502,7 +503,7 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
             return true;
         }
         var self = new Uri(issuer);
-        return Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Scheme == self.Scheme && string.Equals(uri.Authority, self.Authority, StringComparison.OrdinalIgnoreCase);
+        return RequestUrl.TryParse(origin, out var uri) && uri.Scheme == self.Scheme && string.Equals(uri.Authority, self.Authority, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task TokenAsync(HttpContext context)
