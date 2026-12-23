@@ -1,3 +1,9 @@
+using System.Text.RegularExpressions;
+using Aronia.Cli;
+using Aronia.Cli.Manifest;
+using Aronia.Cli.Output;
+using Aronia.Cli.Skill;
+
 namespace Aronia.Cli.Tests;
 
 /// <summary>
@@ -52,6 +58,35 @@ public sealed class SkillGeneratorTests
         [Asset("photo")]
         public sealed partial record Photo : IImage { [Invariant] public AssetBlob? Blob { get; init; } [Title] public string? Alt { get; init; } }
         """;
+
+
+    [Fact]
+    public void The_fixed_examples_match_their_committed_fixtures()
+    {
+        var manifest = ManifestLoader.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")), "sample");
+        var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root };
+        var root = AroniaCli.Build(context, () => null!);
+        string Fixture(params string[] parts) => File.ReadAllText(Repo.PathOf(parts)).TrimEnd('\n');
+        string Joined(string separator, params string[] paths) => string.Join(separator, paths.Select(path => File.ReadAllText(Repo.PathOf(path.Split('/'))).TrimEnd('\n')));
+        var expected = new Dictionary<SkillFrontEnd, string>
+        {
+            [SkillFrontEnd.TanStack] = Fixture("samples", "web", "src", "components", "SkillExample.tsx"),
+            [SkillFrontEnd.Astro] = Joined("\n",
+                "packages/astro/test/skill-example/src/HeroView.astro",
+                "packages/astro/test/skill-example/src/ArticleTemplate.astro",
+                "packages/astro/test/skill-example/src/Layout.astro"),
+            [SkillFrontEnd.Razor] = Joined("\n\n",
+                "tests/Aronia.Razor.Tests/SkillExamples/HeroView.razor",
+                "tests/Aronia.Razor.Tests/SkillExamples/ArticleTemplate.razor",
+                "tests/Aronia.Razor.Tests/SkillExamples/Layout.razor"),
+        };
+        foreach (var (frontend, fixture) in expected)
+        {
+            var skill = SkillGenerator.Generate(root, [], manifest, hasModel: true, frontend).SkillMd;
+            var code = Regex.Match(skill, "```(?:tsx|astro|razor)\n(.*?)\n```", RegexOptions.Singleline).Groups[1].Value.TrimEnd('\n');
+            Assert.Equal(fixture, code);
+        }
+    }
 
     [Fact]
     public void The_accepted_field_types_compile_to_every_kind_the_table_names()

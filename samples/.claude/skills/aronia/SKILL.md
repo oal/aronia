@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:8eeaf7bcc9f4c8afc6b464b508e6457d
+aronia-skill-hash: sha256:617c9f2fddf98b670fc116bdbeaa648b
 ---
 # Aronia
 
@@ -44,22 +44,19 @@ Field types (choose the C# type; a non-nullable field needs a default or `requir
 
 | C# field type | Kind | Not allowed / use instead |
 |---|---|---|
-| `string` | `text` |  |
-| `Slug` | `slug` |  |
-| `int`, `long`, `double` | `number` | `long` past 2^53 is returned as a string |
-| `decimal` | `decimal` | a string on the wire; `[Range]` compares exactly |
-| `bool` | `boolean` |  |
+| `string`, `Slug` | `text`, `slug` |  |
+| `int`, `long`, `double` | `number` | `long` is accepted within ±2^53; use `decimal` or `string` beyond |
+| `decimal`, `bool` | `decimal`, `boolean` | `decimal` is a string on the wire; `[Range]` compares exactly |
 | `DateOnly`, `TimeOnly`, `DateTimeOffset` | `date`, `time`, `instant` | never `DateTime`; instants are UTC |
-| enum | `enum` | `[Flags]` is refused: use `IReadOnlyList<TEnum>`; members need distinct values |
+| enum | `enum` | no `[Flags]`: use `IReadOnlyList<TEnum>`; members need distinct values |
 | `GeoPoint` | `geo` |  |
 | `RichText`, `RichText<T>`, `[AllowComponents<…>]` | `richText` |  |
 | `Link` | `link` | a list of links is `IReadOnlyList<LinkRecord>`: a plain record with a `Link` and a text, not `IReadOnlyList<Link>` |
-| `Ref<T>`, `Refs<T>` | `ref`, `refs` | never `IReadOnlyList<Ref<T>>`; `T` is an entry, asset type or interface; several assets are `Refs<T>` |
-| `Asset<T>` | `asset` | one asset; several assets are `Refs<T>` |
+| `Ref<T>`, `Refs<T>` | `ref`, `refs` | `T` is a page, entry, asset type or interface; never `IReadOnlyList<Ref<T>>`; several assets are `Refs<T>` |
+| `Asset<T>`, `AssetBlob` | `asset`, `blob` | one asset; `AssetBlob` is only the invariant `Blob` field on an `[Asset]` type |
 | `Component<T>`, `Components<T>` | `component`, `components` | never `IReadOnlyList<Component<T>>`; components are not `Ref<T>` targets |
 | plain record, `IReadOnlyList<PlainRecord>` | `object`, `objects` | lists of records get keys; declare list fields `= []`, never nullable |
-| `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); no links, refs, assets, components, rich text or JSON; never null, items never null |
-| `AssetBlob` (only on an `[Asset]` type) | `blob` | the invariant `Blob` field; only asset entries hold one |
+| `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null |
 | `JsonElement` | `json` | escape hatch with no schema or typed front-end shape (warns `ARN0023`); prefer a plain record |
 
 For the whole story read [The content model](https://getaronia.com/docs/topics/content-model.md), [Field types and attributes](https://getaronia.com/docs/ref/field-types.md) and [Schema migrations](https://getaronia.com/docs/topics/schema-migrations.md).
@@ -68,22 +65,23 @@ For the whole story read [The content model](https://getaronia.com/docs/topics/c
 
 Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields.
 
-In this TanStack Start / React project, for example (a component view gets `fields`, `componentKey` and `edit` from `componentEdit(of, field, key, sys, active)` through the list; `usePage()` is the resolved page, or null; `sys.alternates` maps other locales to URLs):
+In this TanStack Start / React project, for example (made-up types; a component view's `edit` comes from `componentEdit`, and `usePage`/`useEditable` are typed):
 
 ```tsx
-import { ComponentList, useEditable, usePage, type ComponentViewProps, type ComponentViews } from "@aronia-cms/tanstack-start";
-import type { Hero, Quote, Article } from "./aronia.gen";
-const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null }; // null leaves a type out on purpose
+// Example: made-up types; yours come from ../aronia.gen.
+import type { AroniaClient } from "@aronia-cms/client";
+import { ComponentList, useEditable, usePage, type ComponentViewProps, type ComponentViews } from "@aronia-cms/react";
+import type { Article, Hero, Locale, Quote, Schema } from "../aronia.gen";
+const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
 function HeroView({ fields, edit }: ComponentViewProps<Hero>) {
-  const page = usePage(); // resolved page or null; page?.entry.sys.alternates: locale -> URL
-  return <h2 {...edit("headline")}>{fields.headline}</h2>;
+  const page = usePage(); // the resolved page, or null
+  return <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>;
 }
-function ArticleTemplate({ entry }: { entry: Article }) {
+export function ArticleTemplate({ entry }: { entry: Article }) {
   const editable = useEditable();
   return <><h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} /></>;
 }
-// layout loader (server): client is bound to the request's site; settings and menus are singletons
-const { menu, siteSettings } = await client.batch({
+export const layoutChrome = (client: AroniaClient<Schema>, locale: Locale) => client.batch({
   menu: client.q.singleton("menu", { key: "main", locale }),
   siteSettings: client.q.singleton("siteSettings", { locale }),
 });

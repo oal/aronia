@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:838b68eafe5083185cc461ec18e835db
+aronia-skill-hash: sha256:603c59099fa0798029c6554e06a0ee4a
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:523891b417878438b3607250b99aa99b
+aronia-skill-hash: sha256:79276a3bf88c3ede7a80f8fc96bf1fb8
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:1c80fab3921833b8dbfc53a3c54594da
+aronia-skill-hash: sha256:30dfe32bd62396079fe979555ed5eb7f
 <!--#else -->
-aronia-skill-hash: sha256:f0f266f5820ea5eaba0a9f7f10f6a416
+aronia-skill-hash: sha256:ad8f02b500d9ae85da900dab7f115126
 <!--#endif -->
 ---
 # Aronia
@@ -52,22 +52,19 @@ Field types (choose the C# type; a non-nullable field needs a default or `requir
 
 | C# field type | Kind | Not allowed / use instead |
 |---|---|---|
-| `string` | `text` |  |
-| `Slug` | `slug` |  |
-| `int`, `long`, `double` | `number` | `long` past 2^53 is returned as a string |
-| `decimal` | `decimal` | a string on the wire; `[Range]` compares exactly |
-| `bool` | `boolean` |  |
+| `string`, `Slug` | `text`, `slug` |  |
+| `int`, `long`, `double` | `number` | `long` is accepted within ±2^53; use `decimal` or `string` beyond |
+| `decimal`, `bool` | `decimal`, `boolean` | `decimal` is a string on the wire; `[Range]` compares exactly |
 | `DateOnly`, `TimeOnly`, `DateTimeOffset` | `date`, `time`, `instant` | never `DateTime`; instants are UTC |
-| enum | `enum` | `[Flags]` is refused: use `IReadOnlyList<TEnum>`; members need distinct values |
+| enum | `enum` | no `[Flags]`: use `IReadOnlyList<TEnum>`; members need distinct values |
 | `GeoPoint` | `geo` |  |
 | `RichText`, `RichText<T>`, `[AllowComponents<…>]` | `richText` |  |
 | `Link` | `link` | a list of links is `IReadOnlyList<LinkRecord>`: a plain record with a `Link` and a text, not `IReadOnlyList<Link>` |
-| `Ref<T>`, `Refs<T>` | `ref`, `refs` | never `IReadOnlyList<Ref<T>>`; `T` is an entry, asset type or interface; several assets are `Refs<T>` |
-| `Asset<T>` | `asset` | one asset; several assets are `Refs<T>` |
+| `Ref<T>`, `Refs<T>` | `ref`, `refs` | `T` is a page, entry, asset type or interface; never `IReadOnlyList<Ref<T>>`; several assets are `Refs<T>` |
+| `Asset<T>`, `AssetBlob` | `asset`, `blob` | one asset; `AssetBlob` is only the invariant `Blob` field on an `[Asset]` type |
 | `Component<T>`, `Components<T>` | `component`, `components` | never `IReadOnlyList<Component<T>>`; components are not `Ref<T>` targets |
 | plain record, `IReadOnlyList<PlainRecord>` | `object`, `objects` | lists of records get keys; declare list fields `= []`, never nullable |
-| `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); no links, refs, assets, components, rich text or JSON; never null, items never null |
-| `AssetBlob` (only on an `[Asset]` type) | `blob` | the invariant `Blob` field; only asset entries hold one |
+| `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null |
 | `JsonElement` | `json` | escape hatch with no schema or typed front-end shape (warns `ARN0023`); prefer a plain record |
 
 For the whole story read [The content model](https://getaronia.com/docs/topics/content-model.md), [Field types and attributes](https://getaronia.com/docs/ref/field-types.md) and [Schema migrations](https://getaronia.com/docs/topics/schema-migrations.md).
@@ -77,81 +74,74 @@ For the whole story read [The content model](https://getaronia.com/docs/topics/c
 Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). Pages are chosen by a template per page type, and components by a view per component type; a missing one is a type error unless the adapter provides a fallback. Read an entry through the adapter's page loader (`resolvePage` in Astro, `loadPage` in TanStack Start), selecting its fields.
 
 <!--#if (tanstack) -->
-In this TanStack Start / React project, for example (a component view gets `fields`, `componentKey` and `edit` from `componentEdit(of, field, key, sys, active)` through the list; `usePage()` is the resolved page, or null; `sys.alternates` maps other locales to URLs):
+In this TanStack Start / React project, for example (made-up types; a component view's `edit` comes from `componentEdit`, and `usePage`/`useEditable` are typed):
 
 ```tsx
-import { RichText, useEditable, usePage, type ComponentViewProps, type ComponentViews } from "@aronia-cms/tanstack-start";
-import type { Box, Post } from "./aronia.gen";
-const views: ComponentViews<Box> = { box: BoxView };
-function BoxView({ fields, edit }: ComponentViewProps<Box>) {
-  const page = usePage(); // resolved page or null; page?.entry.sys.alternates: locale -> URL
-  return <h2 {...edit("title")}>{fields.title}</h2>;
+// Example: made-up types; yours come from ../aronia.gen.
+import type { AroniaClient } from "@aronia-cms/client";
+import { ComponentList, useEditable, usePage, type ComponentViewProps, type ComponentViews } from "@aronia-cms/react";
+import type { Article, Hero, Locale, Quote, Schema } from "../aronia.gen";
+const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
+function HeroView({ fields, edit }: ComponentViewProps<Hero>) {
+  const page = usePage(); // the resolved page, or null
+  return <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>;
 }
-function PostTemplate({ entry }: { entry: Post }) {
+export function ArticleTemplate({ entry }: { entry: Article }) {
   const editable = useEditable();
-  return <><h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><RichText value={entry.fields.body} of={entry} field="body" components={views} /></>;
+  return <><h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} /></>;
 }
-// layout loader (server): client is bound to the request's site; settings and menus are singletons
-const { menu, siteSettings } = await client.batch({
+export const layoutChrome = (client: AroniaClient<Schema>, locale: Locale) => client.batch({
   menu: client.q.singleton("menu", { key: "main", locale }),
-  // siteSettings: client.q.singleton("<settingsType>", { locale }),
+  siteSettings: client.q.singleton("siteSettings", { locale }),
 });
 ```
 
 <!--#elseif (astro) -->
-In this Astro project, for example (a component view gets `fields`, `componentKey` and `edit` from `componentEdit(of, field, key, sys, active)` through the list; `pageOf(Astro.locals)` is the resolved page or null; `sys.alternates` maps other locales to URLs):
+In this Astro project, for example (made-up types; `ComponentList` gives each view `edit` from `componentEdit`, and `pageOf`/`editableFor` are typed):
 
 ```astro
-<!-- src/components/BoxView.astro: the view; edit(...) addresses its fields -->
 ---
 import { pageOf, type ComponentViewProps } from "@aronia-cms/astro";
-import type { Box } from "../aronia.gen";
-type Props = ComponentViewProps<Box>;
-const { fields, edit } = Astro.props;
-const page = pageOf(Astro.locals); // resolved page or null
+import type { Hero } from "./aronia.gen";
+const { fields, edit } = Astro.props as ComponentViewProps<Hero>; const page = pageOf(Astro.locals);
 ---
-<h2 {...edit("title")}>{fields.title}</h2>
-
-<!-- src/templates/PostTemplate.astro -->
+<h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>
 ---
 import { editableFor, type ComponentViews } from "@aronia-cms/astro";
-import RichText from "@aronia-cms/astro/RichText.astro";
-import BoxView from "../components/BoxView.astro";
-import type { Box, Post } from "../aronia.gen";
-const { entry } = Astro.props;
-const editable = editableFor(Astro.locals.aronia.preview);
-const views: ComponentViews<Box> = { box: BoxView };
-const { client } = Astro.locals.aronia; // layout: menus and settings from singletons
-const { menu, siteSettings } = await client.batch({
-  menu: client.q.singleton("menu", { key: "main", locale: entry.locale }),
-  // siteSettings: client.q.singleton("<settingsType>", { locale: entry.locale }),
-});
+import ComponentList from "@aronia-cms/astro/ComponentList.astro"; import HeroView from "./HeroView.astro";
+import type { Article, Hero, Quote } from "./aronia.gen";
+const { entry } = Astro.props as { entry: Article }; const editable = editableFor(Astro.locals.aronia.preview);
+const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
 ---
 <h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1>
-<RichText value={entry.fields.body} of={entry} field="body" components={views} />
+<ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} />
+---
+const { client } = Astro.locals.aronia; const locale = Astro.currentLocale as import("./aronia.gen").Locale;
+const { menu, siteSettings } = await client.batch({ menu: client.q.singleton("menu", { key: "main", locale }), siteSettings: client.q.singleton("siteSettings", { locale }) });
+---
 ```
 
 <!--#elseif (razor) -->
-In this Razor project, for example (`ComponentView<T>` registers the view, `Edit` addresses fields, `Page` is the resolved page, and layouts read singletons through `SiteRequest`):
+In this Razor project, for example (made-up types; `ComponentView<T>` registers a view, `Edit` addresses fields, and `Page` is the current page):
 
 ```razor
+@inherits ComponentView<Hero>
+<h2 @attributes="Edit(h => h.Headline)" data-page="@Page?.Page.Id">@Value.Headline</h2>
+
+@inherits PageTemplate<Article>
+<h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
+<ComponentList Items="Entry.Sections" Field="@nameof(Entry.Sections)" />
+
 @using Aronia.Navigation
-@* Components/BoxView.razor: ComponentView<T> is the view; Edit addresses its fields; Page is the current page *@
-@inherits ComponentView<Box>
-<h2 @attributes="Edit(v => v.Title)">@Value.Title</h2>
-
-@* Templates/PostTemplate.razor: @inherits PageTemplate<Post> *@
-<h1 @attributes="Edit(e => e.Heading)">@Entry.Heading</h1>
-@* a listing item or singleton: @attributes="Edit(item, e => e.Heading)"; page context: Page?.Page.Id *@
-<RichTextView Value="Entry.Body" Field="@nameof(Post.Body)" />
-
-@* Layouts/MainLayout.razor: @inherits LayoutComponentBase; @inject SiteRequest Request *@
+@inherits LayoutComponentBase
+@inject SiteRequest Request
+<nav>@_menu?.Items.Count</nav> <footer>@_settings?.Title</footer>
 @code {
-    private Menu? _menu;
+    private Menu? _menu; private SiteSettings? _settings;
     protected override async Task OnInitializedAsync()
     {
         _menu = (await Request.Site.SingletonAsync<Menu>("main"))?.Entry;
-        // _settings = (await Request.Site.SingletonAsync<Settings>())?.Entry;
+        _settings = (await Request.Site.SingletonAsync<SiteSettings>())?.Entry;
     }
 }
 ```

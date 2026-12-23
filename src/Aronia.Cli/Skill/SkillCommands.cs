@@ -1,5 +1,7 @@
 using System.CommandLine;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Aronia.Cli.Commands;
 using Aronia.Cli.Config;
 using Aronia.Cli.Host;
@@ -29,6 +31,10 @@ internal static class SkillCommands
             if (result.GetValue(outDir) is not null && (result.GetValue(user) || result.GetValue(repo)))
             {
                 result.AddError("--out names the folder itself: pass it instead of --user or --repo.");
+            }
+            if (result.GetValue(outDir) is { } folder && string.IsNullOrWhiteSpace(folder))
+            {
+                result.AddError("--out needs a folder.");
             }
         });
         Verb.Connected(install, context, output, async (parse, connection, ct) =>
@@ -81,42 +87,51 @@ internal static class SkillCommands
         return SkillGenerator.Generate(root, catalog.Operations, schema, connection.Config?.ModelDirectory is not null, FrontEnd(connection.Config));
     }
 
-    /// <summary>The project's front end from its files: TanStack Start/React or Astro from package.json, Razor from the host project; null config is Unknown.</summary>
+    /// <summary>The project's front end from its files: package.json dependencies as JSON and csproj reference items;
+    /// more than one or a malformed package.json is Unknown rather than a guess.</summary>
     public static SkillFrontEnd FrontEnd(ProjectConfig? config)
     {
         if (config is null)
         {
             return SkillFrontEnd.Unknown;
         }
+        var root = GitRootAbove(config.Directory) ?? config.Directory;
         var directories = new List<string>();
+        void AddWithin(string path)
+        {
+            if (Within(root, path) && Directory.Exists(path) && !directories.Contains(path, StringComparer.Ordinal))
+            {
+                directories.Add(path);
+            }
+        }
         if (config.DevWeb is not null)
         {
-            directories.Add(config.DevWeb);
+            AddWithin(config.DevWeb);
         }
-        directories.Add(Path.Combine(config.Directory, "web"));
-        directories.Add(Path.Combine(config.Directory, "web-astro"));
+        AddWithin(Path.Combine(config.Directory, "web"));
+        AddWithin(Path.Combine(config.Directory, "web-astro"));
         if (config.CodegenOutput is not null)
         {
             var start = new DirectoryInfo(Path.GetDirectoryName(config.CodegenOutput) ?? config.Directory);
-            var root = Path.GetFullPath(config.Directory);
             for (var dir = start; dir is not null; dir = dir.Parent)
             {
-                directories.Add(dir.FullName);
-                if (string.Equals(dir.FullName, root, StringComparison.Ordinal))
+                AddWithin(dir.FullName);
+                if (SamePath(dir.FullName, root))
                 {
                     break;
                 }
             }
         }
-        var found = false;
-        foreach (var directory in directories.Distinct(StringComparer.Ordinal))
+        var found = new HashSet<SkillFrontEnd>();
+        var foundPackage = false;
+        foreach (var directory in directories)
         {
             var package = Path.Combine(directory, "package.json");
             if (!File.Exists(package))
             {
                 continue;
             }
-            found = true;
+            foundPackage = true;
             string text;
             try
             {
@@ -124,56 +139,105 @@ internal static class SkillCommands
             }
             catch (IOException)
             {
-                continue;
+                return SkillFrontEnd.Unknown;
             }
-            if (text.Contains("\"@aronia-cms/astro\"", StringComparison.Ordinal))
+            catch (UnauthorizedAccessException)
             {
-                return SkillFrontEnd.Astro;
+                return SkillFrontEnd.Unknown;
             }
-            if (text.Contains("\"@aronia-cms/tanstack-start\"", StringComparison.Ordinal))
+            try
             {
-                return SkillFrontEnd.TanStack;
+                using var document = JsonDocument.Parse(text);
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return SkillFrontEnd.Unknown;
+                }
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var section in new[] { "dependencies", "devDependencies", "peerDependencies", "optionalDependencies" })
+                {
+                    if (document.RootElement.TryGetProperty(section, out var dependencies) && dependencies.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var property in dependencies.EnumerateObject())
+                        {
+                            names.Add(property.Name);
+                        }
+                    }
+                }
+                if (names.Contains("@aronia-cms/astro"))
+                {
+                    found.Add(SkillFrontEnd.Astro);
+                }
+                if (names.Contains("@aronia-cms/tanstack-start") || names.Contains("@aronia-cms/react"))
+                {
+                    found.Add(SkillFrontEnd.TanStack);
+                }
             }
-            if (text.Contains("\"@aronia-cms/react\"", StringComparison.Ordinal))
+            catch (JsonException)
             {
-                return SkillFrontEnd.React;
+                return SkillFrontEnd.Unknown;
             }
         }
-        if (HostIsRazor(config))
+        if (HostIsRazor(config, root))
         {
-            return SkillFrontEnd.Razor;
+            found.Add(SkillFrontEnd.Razor);
         }
-        if (found || config.DevWeb is not null || config.CodegenOutput is not null)
+        if (found.Count != 1)
         {
-            return SkillFrontEnd.Unknown;
+            if (found.Count > 1 || foundPackage || config.DevWeb is not null || config.CodegenOutput is not null)
+            {
+                return SkillFrontEnd.Unknown;
+            }
+            return SkillFrontEnd.None;
         }
-        return SkillFrontEnd.None;
+        return found.First();
     }
 
-    private static bool HostIsRazor(ProjectConfig config)
+    private static bool HostIsRazor(ProjectConfig config, string root)
     {
         var directories = new List<string>();
+        void AddWithin(string path)
+        {
+            if (Within(root, path) && Directory.Exists(path) && !directories.Contains(path, StringComparer.Ordinal))
+            {
+                directories.Add(path);
+            }
+        }
         if (config.DevHost is not null)
         {
-            directories.Add(config.DevHost);
+            AddWithin(config.DevHost);
         }
-        directories.Add(config.Directory);
+        else
+        {
+            AddWithin(config.Directory);
+            try
+            {
+                if (Directory.Exists(config.Directory) && Within(root, config.Directory))
+                {
+                    foreach (var child in Directory.EnumerateDirectories(config.Directory))
+                    {
+                        if (Path.GetFileName(child) is not ("bin" or "obj" or "node_modules"))
+                        {
+                            AddWithin(child);
+                        }
+                    }
+                }
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
         try
         {
-            if (Directory.Exists(config.Directory))
+            foreach (var directory in directories)
             {
-                directories.AddRange(Directory.EnumerateDirectories(config.Directory).Where(d => Path.GetFileName(d) is not ("bin" or "obj" or "node_modules")));
-            }
-            foreach (var directory in directories.Distinct(StringComparer.Ordinal).Where(Directory.Exists))
-            {
-                if (Path.GetFileName(directory) is "bin" or "obj" or "node_modules")
-                {
-                    continue;
-                }
                 foreach (var file in Directory.EnumerateFiles(directory, "*.csproj", SearchOption.TopDirectoryOnly))
                 {
-                    var text = File.ReadAllText(file);
-                    if (text.Contains("Aronia.Razor", StringComparison.Ordinal) || text.Contains("AroniaRazorProject", StringComparison.Ordinal))
+                    if (CsprojIsRazor(file))
                     {
                         return true;
                     }
@@ -191,28 +255,109 @@ internal static class SkillCommands
         return false;
     }
 
-    /// <summary>When the skill isn't at a git repository root above aronia.json: the warning with the exact command that would write one there.</summary>
-    public static string? OutsideRepositoryRoot(CliContext context, ProjectConfig? config, string folder)
+    private static bool CsprojIsRazor(string file)
+    {
+        try
+        {
+            var project = XDocument.Load(file);
+            foreach (var element in project.Descendants())
+            {
+                if (element.Name.LocalName == "AroniaRazorProject" && string.Equals(element.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+                if (element.Name.LocalName is not ("PackageReference" or "ProjectReference"))
+                {
+                    continue;
+                }
+                var include = ((string?)element.Attribute("Include") ?? (string?)element.Attribute("Update"))?.Trim();
+                if (string.IsNullOrEmpty(include))
+                {
+                    continue;
+                }
+                if (element.Name.LocalName == "PackageReference" && string.Equals(include, "Aronia.Razor", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+                if (element.Name.LocalName == "ProjectReference"
+                    && (string.Equals(Path.GetFileNameWithoutExtension(include.Replace('\\', '/')), "Aronia.Razor", StringComparison.OrdinalIgnoreCase)
+                        || include.Contains("Aronia.Razor", StringComparison.Ordinal)))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+        catch (System.Xml.XmlException)
+        {
+        }
+        return false;
+    }
+
+    private static bool Within(string root, string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var boundary = TrimPath(root);
+            var candidate = TrimPath(full);
+            return string.Equals(candidate, boundary, StringComparison.Ordinal)
+                || candidate.StartsWith(boundary + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                || candidate.StartsWith(boundary + Path.AltDirectorySeparatorChar, StringComparison.Ordinal);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static bool SamePath(string left, string right) =>
+        string.Equals(TrimPath(left), TrimPath(right), StringComparison.Ordinal);
+
+    private static string TrimPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var trimmed = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return trimmed.Length == 0 ? full : trimmed;
+    }
+
+    /// <summary>The repository root's skill folder when aronia.json is in a subfolder of a git repository; null otherwise.</summary>
+    public static string? GitRootSkillFolder(ProjectConfig? config)
     {
         if (config is null)
         {
             return null;
         }
         var root = GitRootAbove(config.Directory);
-        if (root is null || string.Equals(Path.GetFullPath(root), Path.GetFullPath(config.Directory), StringComparison.Ordinal))
+        return root is null || SamePath(root, config.Directory) ? null : Path.Combine(root, ".claude", "skills", "aronia");
+    }
+
+    /// <summary>When the skill isn't at a git repository root above aronia.json (and none is there already): the warning with the exact command that would write one there.</summary>
+    public static string? OutsideRepositoryRoot(CliContext context, ProjectConfig? config, string folder)
+    {
+        if (config is null || GitRootSkillFolder(config) is not { } rootSkill)
         {
             return null;
         }
-        var rootSkill = Path.Combine(root, ".claude", "skills", "aronia");
-        if (string.Equals(Path.GetFullPath(rootSkill), Path.GetFullPath(folder), StringComparison.Ordinal))
+        if (SamePath(rootSkill, folder) || File.Exists(Path.Combine(rootSkill, "SKILL.md")))
         {
             return null;
         }
         var relative = Path.GetRelativePath(context.WorkingDirectory, rootSkill).Replace('\\', '/');
-        return $"aronia.json is in {context.Display(config.Directory)}, a subfolder of the git repository at {context.Display(root)}: an agent started at the repository root won't find the skill in {context.Display(folder)}. Write it at the root too with: {Invocation.Command($"skill install --out {QuoteArgument(relative)}")}";
+        var repository = Path.GetDirectoryName(Path.GetDirectoryName(rootSkill))!;
+        return $"aronia.json is in {context.Display(config.Directory)}, a subfolder of the git repository at {context.Display(Path.GetDirectoryName(repository)!)}: an agent started at the repository root won't find the skill in {context.Display(folder)}. Write it at the root too with: {Invocation.Command($"skill install --out {QuoteArgument(relative)}")}";
     }
 
-    private static string QuoteArgument(string value) =>
+    internal static string QuoteArgument(string value) =>
         value.Length > 0 && value.All(c => char.IsAsciiLetterOrDigit(c) || "-_./".Contains(c, StringComparison.Ordinal))
             ? value
             : $"'{value.Replace("'", "'\\''", StringComparison.Ordinal)}'";

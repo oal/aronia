@@ -17,7 +17,6 @@ internal enum SkillFrontEnd
     Unknown,
     None,
     TanStack,
-    React,
     Astro,
     Razor,
 }
@@ -55,22 +54,19 @@ internal static class SkillGenerator
     {
         public static readonly IReadOnlyList<FieldTypeRow> Rows =
         [
-            new("`string`", ["text"], ""),
-            new("`Slug`", ["slug"], ""),
-            new("`int`, `long`, `double`", ["number"], "`long` past 2^53 is returned as a string"),
-            new("`decimal`", ["decimal"], "a string on the wire; `[Range]` compares exactly"),
-            new("`bool`", ["boolean"], ""),
+            new("`string`, `Slug`", ["text", "slug"], ""),
+            new("`int`, `long`, `double`", ["number"], "`long` is accepted within ±2^53; use `decimal` or `string` beyond"),
+            new("`decimal`, `bool`", ["decimal", "boolean"], "`decimal` is a string on the wire; `[Range]` compares exactly"),
             new("`DateOnly`, `TimeOnly`, `DateTimeOffset`", ["date", "time", "instant"], "never `DateTime`; instants are UTC"),
-            new("enum", ["enum"], "`[Flags]` is refused: use `IReadOnlyList<TEnum>`; members need distinct values"),
+            new("enum", ["enum"], "no `[Flags]`: use `IReadOnlyList<TEnum>`; members need distinct values"),
             new("`GeoPoint`", ["geo"], ""),
             new("`RichText`, `RichText<T>`, `[AllowComponents<…>]`", ["richText"], ""),
             new("`Link`", ["link"], "a list of links is `IReadOnlyList<LinkRecord>`: a plain record with a `Link` and a text, not `IReadOnlyList<Link>`"),
-            new("`Ref<T>`, `Refs<T>`", ["ref", "refs"], "never `IReadOnlyList<Ref<T>>`; `T` is an entry, asset type or interface; several assets are `Refs<T>`"),
-            new("`Asset<T>`", ["asset"], "one asset; several assets are `Refs<T>`"),
+            new("`Ref<T>`, `Refs<T>`", ["ref", "refs"], "`T` is a page, entry, asset type or interface; never `IReadOnlyList<Ref<T>>`; several assets are `Refs<T>`"),
+            new("`Asset<T>`, `AssetBlob`", ["asset", "blob"], "one asset; `AssetBlob` is only the invariant `Blob` field on an `[Asset]` type"),
             new("`Component<T>`, `Components<T>`", ["component", "components"], "never `IReadOnlyList<Component<T>>`; components are not `Ref<T>` targets"),
             new("plain record, `IReadOnlyList<PlainRecord>`", ["object", "objects"], "lists of records get keys; declare list fields `= []`, never nullable"),
-            new("`IReadOnlyList<T>` of a primitive", ["list"], "primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); no links, refs, assets, components, rich text or JSON; never null, items never null"),
-            new("`AssetBlob` (only on an `[Asset]` type)", ["blob"], "the invariant `Blob` field; only asset entries hold one"),
+            new("`IReadOnlyList<T>` of a primitive", ["list"], "primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null"),
             new("`JsonElement`", ["json"], "escape hatch with no schema or typed front-end shape (warns `ARN0023`); prefer a plain record"),
         ];
     }
@@ -79,204 +75,91 @@ internal static class SkillGenerator
 
     private static string FrontEndExample(SkillFrontEnd frontEnd, SchemaManifest schema)
     {
-        if (frontEnd is not (SkillFrontEnd.TanStack or SkillFrontEnd.React or SkillFrontEnd.Astro or SkillFrontEnd.Razor))
+        _ = schema;
+        if (frontEnd is not (SkillFrontEnd.TanStack or SkillFrontEnd.Astro or SkillFrontEnd.Razor))
         {
             return "";
         }
-        var types = schema.Types.Where(t => !t.Retired).ToList();
-        var components = types.Where(t => t.IsComponent).ToList();
-        ManifestType? page = null;
-        ManifestField? holder = null;
-        foreach (var candidate in types.Where(t => t.IsPage))
+        var heading = frontEnd switch
         {
-            foreach (var kind in new[] { "components", "component", "richText" })
-            {
-                var field = candidate.Fields.FirstOrDefault(f => !f.Retired && f.Kind == kind && f.Components is { Count: > 0 } keys && keys.Any(k => k != "menuItem"));
-                if (field is not null)
-                {
-                    page = candidate;
-                    holder = field;
-                    break;
-                }
-            }
-            if (holder is not null)
-            {
-                break;
-            }
-        }
-        page ??= types.FirstOrDefault(t => t.IsPage && t.Fields.Any(f => f.Key == t.TitleField && f.Kind == "text")) ?? types.FirstOrDefault(t => t.IsPage);
-        var pageName = page?.Name ?? "Page";
-        var pageTitle = page?.Fields.FirstOrDefault(f => f.Key == page.TitleField && f.Kind == "text")?.Key
-            ?? page?.Fields.FirstOrDefault(f => !f.Retired && f.Kind == "text")?.Key ?? "heading";
-        var allowed = new List<(string Key, string Name)>();
-        foreach (var key in holder?.Components ?? [])
-        {
-            if (types.FirstOrDefault(t => t.Key == key && t.IsComponent) is { } component)
-            {
-                allowed.Add((component.Key, component.Name));
-            }
-        }
-        if (allowed.Count == 0)
-        {
-            if ((components.FirstOrDefault(t => t.Key != "menuItem") ?? components.FirstOrDefault()) is { } component)
-            {
-                allowed.Add((component.Key, component.Name));
-            }
-        }
-        if (allowed.Count == 0)
-        {
-            allowed.Add(("menuItem", "MenuItem"));
-        }
-        var primary = allowed.FirstOrDefault(a => a.Key != "menuItem");
-        if (primary.Name is null)
-        {
-            primary = allowed[0];
-        }
-        var primaryType = types.FirstOrDefault(t => t.Key == primary.Key);
-        var editKey = primaryType?.Fields.FirstOrDefault(f => f.Key == primaryType.TitleField && f.Kind == "text")?.Key
-            ?? primaryType?.Fields.FirstOrDefault(f => !f.Retired && f.Kind == "text")?.Key
-            ?? primaryType?.Fields.FirstOrDefault(f => !f.Retired)?.Key ?? "title";
-        var editPascal = Pascal(editKey);
-        var titleKey = pageTitle;
-        var titlePascal = Pascal(titleKey);
-        var map = string.Join(", ", allowed.Select(a => $"{a.Key}: {(a.Key == primary.Key ? primary.Name + "View" : "null")}"));
-        var union = string.Join(" | ", allowed.Select(a => a.Name));
-        var typeImports = string.Join(", ", allowed.Select(a => a.Name).Append(pageName).Distinct(StringComparer.Ordinal));
-        var viewsLine = allowed.Count > 1
-            ? $"const views: ComponentViews<{union}> = {{ {map} }}; // null leaves a type out on purpose"
-            : $"const views: ComponentViews<{union}> = {{ {map} }};";
-        var settings = types.FirstOrDefault(t => t.IsEntryType && t.Singleton && t.Key != "menu");
-        var menu = types.FirstOrDefault(t => t.Key == "menu") ?? types.FirstOrDefault(t => t.Name == "Menu");
-        var menuName = menu?.Name ?? "Menu";
-        var fieldKey = holder?.Key ?? "";
-        var fieldPascal = fieldKey.Length > 0 ? Pascal(fieldKey) : "";
-        var placementReact = holder?.Kind switch
-        {
-            "components" => $"<ComponentList items={{entry.fields.{fieldKey}}} of={{entry}} field=\"{fieldKey}\" components={{views}} />",
-            "component" => $"<ComponentItem value={{entry.fields.{fieldKey}}} of={{entry}} field=\"{fieldKey}\" components={{views}} />",
-            "richText" => $"<RichText value={{entry.fields.{fieldKey}}} of={{entry}} field=\"{fieldKey}\" components={{views}} />",
-            _ => "",
+            SkillFrontEnd.TanStack => "In this TanStack Start / React project, for example (made-up types; a component view's `edit` comes from `componentEdit`, and `usePage`/`useEditable` are typed):",
+            SkillFrontEnd.Astro => "In this Astro project, for example (made-up types; `ComponentList` gives each view `edit` from `componentEdit`, and `pageOf`/`editableFor` are typed):",
+            _ => "In this Razor project, for example (made-up types; `ComponentView<T>` registers a view, `Edit` addresses fields, and `Page` is the current page):",
         };
-        var viewsNote = holder is null ? "// pass views to ComponentList, ComponentItem or RichText for a field that allows the type\n" : "";
-        var placementAstro = holder?.Kind switch
+        var language = frontEnd == SkillFrontEnd.TanStack ? "tsx" : frontEnd == SkillFrontEnd.Astro ? "astro" : "razor";
+        var code = frontEnd switch
         {
-            "components" => $"<ComponentList items={{entry.fields.{fieldKey}}} of={{entry}} field=\"{fieldKey}\" components={{views}} />",
-            "component" => $"<ComponentItem value={{entry.fields.{fieldKey}}} of={{entry}} field=\"{fieldKey}\" components={{views}} />",
-            "richText" => $"<RichText value={{entry.fields.{fieldKey}}} of={{entry}} field=\"{fieldKey}\" components={{views}} />",
-            _ => "<!-- pass views to ComponentList, ComponentItem or RichText for a field that allows the type -->",
+            SkillFrontEnd.TanStack => ReactExample,
+            SkillFrontEnd.Astro => AstroExample,
+            _ => RazorExample,
         };
-        var placementRazor = holder?.Kind switch
-        {
-            "components" => $"<ComponentList Items=\"Entry.{fieldPascal}\" Field=\"@nameof({pageName}.{fieldPascal})\" />",
-            "component" => $"<ComponentItem Value=\"Entry.{fieldPascal}\" Field=\"@nameof({pageName}.{fieldPascal})\" />",
-            "richText" => $"<RichTextView Value=\"Entry.{fieldPascal}\" Field=\"@nameof({pageName}.{fieldPascal})\" />",
-            _ => "@* pass ComponentList, ComponentItem or RichTextView the field; each component type has its own view *@",
-        };
-        if (frontEnd is SkillFrontEnd.TanStack or SkillFrontEnd.React)
-        {
-            var reactPackage = frontEnd == SkillFrontEnd.React ? "@aronia-cms/react" : "@aronia-cms/tanstack-start";
-            var componentImport = holder?.Kind switch { "component" => "ComponentItem, ", "richText" => "RichText, ", _ => "ComponentList, " };
-            var settingsLine = settings is not null
-                ? $"  siteSettings: client.q.singleton(\"{settings.Key}\", {{ locale }}),"
-                : "  // siteSettings: client.q.singleton(\"<settingsType>\", { locale }),";
-            return $$"""
-                In this TanStack Start / React project, for example (a component view gets `fields`, `componentKey` and `edit` from `componentEdit(of, field, key, sys, active)` through the list; `usePage()` is the resolved page, or null; `sys.alternates` maps other locales to URLs):
-
-                ```tsx
-                import { {{componentImport}}useEditable, usePage, type ComponentViewProps, type ComponentViews } from "{{reactPackage}}";
-                import type { {{typeImports}} } from "./aronia.gen";
-                {{viewsLine}}
-                {{viewsNote}}function {{primary.Name}}View({ fields, edit }: ComponentViewProps<{{primary.Name}}>) {
-                  const page = usePage(); // resolved page or null; page?.entry.sys.alternates: locale -> URL
-                  return <h2 {...edit("{{editKey}}")}>{fields.{{editKey}}}</h2>;
-                }
-                function {{pageName}}Template({ entry }: { entry: {{pageName}} }) {
-                  const editable = useEditable();
-                  return <><h1 {...editable(entry, "{{titleKey}}")}>{entry.fields.{{titleKey}}}</h1>{{placementReact}}</>;
-                }
-                // layout loader (server): client is bound to the request's site; settings and menus are singletons
-                const { menu, siteSettings } = await client.batch({
-                  menu: client.q.singleton("menu", { key: "main", locale }),
-                {{settingsLine}}
-                });
-                ```
-
-                """;
-        }
-        if (frontEnd == SkillFrontEnd.Astro)
-        {
-            var componentImport = holder?.Kind switch { "component" => "ComponentItem.astro", "richText" => "RichText.astro", _ => "ComponentList.astro" };
-            var componentName = componentImport.Split('.')[0];
-            var settingsLine = settings is not null
-                ? $"  siteSettings: client.q.singleton(\"{settings.Key}\", {{ locale: entry.locale }}),"
-                : "  // siteSettings: client.q.singleton(\"<settingsType>\", { locale: entry.locale }),";
-            return $$"""
-                In this Astro project, for example (a component view gets `fields`, `componentKey` and `edit` from `componentEdit(of, field, key, sys, active)` through the list; `pageOf(Astro.locals)` is the resolved page or null; `sys.alternates` maps other locales to URLs):
-
-                ```astro
-                <!-- src/components/{{primary.Name}}View.astro: the view; edit(...) addresses its fields -->
-                ---
-                import { pageOf, type ComponentViewProps } from "@aronia-cms/astro";
-                import type { {{primary.Name}} } from "../aronia.gen";
-                type Props = ComponentViewProps<{{primary.Name}}>;
-                const { fields, edit } = Astro.props;
-                const page = pageOf(Astro.locals); // resolved page or null
-                ---
-                <h2 {...edit("{{editKey}}")}>{fields.{{editKey}}}</h2>
-
-                <!-- src/templates/{{pageName}}Template.astro -->
-                ---
-                import { editableFor, type ComponentViews } from "@aronia-cms/astro";
-                import {{componentName}} from "@aronia-cms/astro/{{componentImport}}";
-                import {{primary.Name}}View from "../components/{{primary.Name}}View.astro";
-                import type { {{typeImports}} } from "../aronia.gen";
-                const { entry } = Astro.props;
-                const editable = editableFor(Astro.locals.aronia.preview);
-                {{viewsLine}}
-                const { client } = Astro.locals.aronia; // layout: menus and settings from singletons
-                const { menu, siteSettings } = await client.batch({
-                  menu: client.q.singleton("menu", { key: "main", locale: entry.locale }),
-                {{settingsLine}}
-                });
-                ---
-                <h1 {...editable(entry, "{{titleKey}}")}>{entry.fields.{{titleKey}}}</h1>
-                {{placementAstro}}
-                ```
-
-                """;
-        }
-        var menuRead = menuName;
-        var settingsRead = settings is not null
-            ? $"        _settings = (await Request.Site.SingletonAsync<{settings.Name}>())?.Entry;\n"
-            : "        // _settings = (await Request.Site.SingletonAsync<Settings>())?.Entry;\n";
-        return $$"""
-            In this Razor project, for example (`ComponentView<T>` registers the view, `Edit` addresses fields, `Page` is the resolved page, and layouts read singletons through `SiteRequest`):
-
-            ```razor
-            @using Aronia.Navigation
-            @* Components/{{primary.Name}}View.razor: ComponentView<T> is the view; Edit addresses its fields; Page is the current page *@
-            @inherits ComponentView<{{primary.Name}}>
-            <h2 @attributes="Edit(v => v.{{editPascal}})">@Value.{{editPascal}}</h2>
-
-            @* Templates/{{pageName}}Template.razor: @inherits PageTemplate<{{pageName}}> *@
-            <h1 @attributes="Edit(e => e.{{titlePascal}})">@Entry.{{titlePascal}}</h1>
-            @* a listing item or singleton: @attributes="Edit(item, e => e.{{titlePascal}})"; page context: Page?.Page.Id *@
-            {{placementRazor}}
-
-            @* Layouts/MainLayout.razor: @inherits LayoutComponentBase; @inject SiteRequest Request *@
-            @code {
-                private Menu? _menu;
-            {{(settings is not null ? $"    private {settings.Name}? _settings;\n" : "")}}    protected override async Task OnInitializedAsync()
-                {
-                    _menu = (await Request.Site.SingletonAsync<{{menuRead}}>("main"))?.Entry;
-            {{settingsRead}}    }
-            }
-            ```
-
-            """;
+        return $"{heading}\n\n```{language}\n{code}\n```\n";
     }
 
-    private static string Pascal(string key) => char.ToUpperInvariant(key[0]) + key[1..];
+    internal const string ReactExample = """
+        // Example: made-up types; yours come from ../aronia.gen.
+        import type { AroniaClient } from "@aronia-cms/client";
+        import { ComponentList, useEditable, usePage, type ComponentViewProps, type ComponentViews } from "@aronia-cms/react";
+        import type { Article, Hero, Locale, Quote, Schema } from "../aronia.gen";
+        const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
+        function HeroView({ fields, edit }: ComponentViewProps<Hero>) {
+          const page = usePage(); // the resolved page, or null
+          return <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>;
+        }
+        export function ArticleTemplate({ entry }: { entry: Article }) {
+          const editable = useEditable();
+          return <><h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1><ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} /></>;
+        }
+        export const layoutChrome = (client: AroniaClient<Schema>, locale: Locale) => client.batch({
+          menu: client.q.singleton("menu", { key: "main", locale }),
+          siteSettings: client.q.singleton("siteSettings", { locale }),
+        });
+        """;
+
+    internal const string AstroExample = """
+        ---
+        import { pageOf, type ComponentViewProps } from "@aronia-cms/astro";
+        import type { Hero } from "./aronia.gen";
+        const { fields, edit } = Astro.props as ComponentViewProps<Hero>; const page = pageOf(Astro.locals);
+        ---
+        <h2 {...edit("headline")} data-page={page?.entry.id}>{fields.headline}</h2>
+        ---
+        import { editableFor, type ComponentViews } from "@aronia-cms/astro";
+        import ComponentList from "@aronia-cms/astro/ComponentList.astro"; import HeroView from "./HeroView.astro";
+        import type { Article, Hero, Quote } from "./aronia.gen";
+        const { entry } = Astro.props as { entry: Article }; const editable = editableFor(Astro.locals.aronia.preview);
+        const views: ComponentViews<Hero | Quote> = { hero: HeroView, quote: null };
+        ---
+        <h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1>
+        <ComponentList items={entry.fields.sections} of={entry} field="sections" components={views} />
+        ---
+        const { client } = Astro.locals.aronia; const locale = Astro.currentLocale as import("./aronia.gen").Locale;
+        const { menu, siteSettings } = await client.batch({ menu: client.q.singleton("menu", { key: "main", locale }), siteSettings: client.q.singleton("siteSettings", { locale }) });
+        ---
+        """;
+
+    internal const string RazorExample = """
+        @inherits ComponentView<Hero>
+        <h2 @attributes="Edit(h => h.Headline)" data-page="@Page?.Page.Id">@Value.Headline</h2>
+
+        @inherits PageTemplate<Article>
+        <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
+        <ComponentList Items="Entry.Sections" Field="@nameof(Entry.Sections)" />
+
+        @using Aronia.Navigation
+        @inherits LayoutComponentBase
+        @inject SiteRequest Request
+        <nav>@_menu?.Items.Count</nav> <footer>@_settings?.Title</footer>
+        @code {
+            private Menu? _menu; private SiteSettings? _settings;
+            protected override async Task OnInitializedAsync()
+            {
+                _menu = (await Request.Site.SingletonAsync<Menu>("main"))?.Entry;
+                _settings = (await Request.Site.SingletonAsync<SiteSettings>())?.Entry;
+            }
+        }
+        """;
+
     public static GeneratedSkill Generate(Command root, IReadOnlyList<CatalogOperation> catalog, SchemaManifest schema, bool hasModel = false, SkillFrontEnd frontEnd = SkillFrontEnd.Unknown)
     {
         var reference = Reference(catalog, schema);
