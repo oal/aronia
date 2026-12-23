@@ -9,6 +9,7 @@ using Aronia.AspNetCore;
 using Aronia.Query;
 using Aronia.RateLimits;
 using Aronia.Reading;
+using Aronia.Schema;
 
 namespace Aronia.Razor;
 
@@ -82,6 +83,7 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
         var engine = services.GetRequiredService<QueryEngine>();
         var query = services.GetRequiredService<QueryOptions>();
         var options = services.GetRequiredService<RazorSiteOptions>();
+        var registry = services.GetRequiredService<SchemaRegistry>();
         // Published pages anyone may see: a preview and a visitor's own pages have no place in it.
         var readers = services.GetRequiredService<SiteReaders>();
         var scope = await services.GetRequiredService<ReadScopes>().CreateAsync(new ReadRequest { Site = request.Site.Scope.Site.Id }, context.RequestAborted).ConfigureAwait(false);
@@ -89,11 +91,13 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
         var routes = new List<SeoRules.Route>();
         // Every locale's, also where the sitemap has one: a page points to its other locales.
         var hidden = new HashSet<(string Locale, Guid Entry)>();
+        var failed = false;
         foreach (var locale in options.HiddenFromSearch is null ? [] : scope.Site.Locales)
         {
             var reader = readers.Open(scope, locale);
             hidden.UnionWith((await options.HiddenFromSearch!(reader, context.RequestAborted).ConfigureAwait(false)).Select(entry => (locale, entry)));
             tags.AddRange(reader.CacheTags);
+            failed |= reader.Failed;
         }
         foreach (var locale in target.Locale is { } only ? [only] : scope.Site.Locales)
         {
@@ -122,7 +126,7 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
             context.Response.Headers["X-Robots-Tag"] = "noindex";
         }
         await WriteAsync(context, request, "application/xml; charset=utf-8", SeoRules.Sitemap(routes, locale => OriginOf(context, request, locale)),
-            scope.Personal ? "private, max-age=0" : "public, max-age=0, s-maxage=3600, stale-while-revalidate=60").ConfigureAwait(false);
+            scope.Personal ? "private, max-age=0" : failed || registry.IsOutdated ? "no-store" : "public, max-age=0, s-maxage=3600, stale-while-revalidate=60").ConfigureAwait(false);
     }
 
     [LoggerMessage(LogLevel.Warning, "The site {Site} has more than {Limit} pages, the most a sitemap takes: sitemap.xml has the first. Map an endpoint of the app's own at /sitemap.xml that answers a sitemap index.")]

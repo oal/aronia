@@ -31,6 +31,9 @@ export const ENTRY_HEADER = "Aronia-Entry";
 /** The most hosts a cache remembers as rendering an origin's pages rather than redirecting. */
 const MAX_SHARED_HOSTS = 64;
 
+/** The most purged tags remembered for renders under way; past it those renders aren't kept. */
+const MAX_PURGED = 20_000;
+
 /**
  * Whether a host name is a machine's rather than a site's: an IP address (a pod's, a load balancer's health check) or
  * `localhost` (and `*.localhost`).
@@ -188,6 +191,63 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
   const varyByKey = new Map<string, string[]>();
   let bytes = 0;
 
+  /** Purges remembered while renders are under way: tag or site to the generation they were purged at. */
+  const purgedTags = new Map<string, number>();
+  const purgedSites = new Map<string, number>();
+  let lastSitePurge = 0;
+  let generation = 0;
+  let oldestTicket = 0;
+  let rendering = 0;
+
+  /** A ticket for a page about to be rendered, before its first read. */
+  function beginRender(): number {
+    rendering++;
+    return generation;
+  }
+
+  function endRender(): void {
+    rendering--;
+    if (rendering === 0) {
+      // Nothing under way can store an older page; only renders that start later matter.
+      purgedTags.clear();
+      purgedSites.clear();
+      lastSitePurge = 0;
+      oldestTicket = generation;
+    }
+  }
+
+  /** Notes a purge for the renders already under way; when the memory is full they are refused instead. */
+  function rememberPurge(tags: readonly string[]): void {
+    if (rendering === 0 || tags.length === 0) return;
+    generation++;
+    if (purgedTags.size + purgedSites.size + tags.length > MAX_PURGED) {
+      purgedTags.clear();
+      purgedSites.clear();
+      lastSitePurge = 0;
+      oldestTicket = generation;
+    }
+    for (const tag of tags) {
+      if (purgedTags.size + purgedSites.size >= MAX_PURGED) break;
+      if (tag.startsWith("s:")) {
+        purgedSites.set(tag.slice(2), generation);
+        lastSitePurge = generation;
+      } else {
+        purgedTags.set(tag, generation);
+      }
+    }
+  }
+
+  /** Whether one of the page's tags, or its site, was purged after its render's ticket. */
+  function purgedSince(ticket: number, tags: readonly string[], site: string | null): boolean {
+    if (ticket < oldestTicket) return true;
+    // A page whose site isn't known is dropped by any s: purge, as purge() drops stored ones.
+    if (site === null ? lastSitePurge > ticket : (purgedSites.get(site) ?? 0) > ticket) return true;
+    for (const tag of tags) {
+      if ((purgedTags.get(tag) ?? 0) > ticket) return true;
+    }
+    return false;
+  }
+
   function drop(key: string): void {
     const page = pages.get(key);
     if (!page) return;
@@ -291,59 +351,67 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         return new Response(head ? null : hit.body.slice(0), { status: hit.status, headers });
       }
       if (hit) drop(key);
-      const response = await render(request);
-      const fullTags = parseTags(response);
-      const site = boundSite(request, response);
-      const shippedTags = budgetTags(fullTags, site ? [site] : [], maxTags);
-      // A HEAD's empty body must never stand in for the page.
-      if (head) return withHeader(response, fullTags, shippedTags);
-      const cacheControl = response.headers.get("Cache-Control") ?? "";
-      const vary = varyOf(response);
-      if (
-        response.status !== 200 ||
-        fullTags.length === 0 ||
-        vary === null ||
-        response.headers.has("Set-Cookie") ||
-        /\b(private|no-store)\b/i.test(cacheControl)
-      ) {
-        return withHeader(response, fullTags, shippedTags);
+      const ticket = head ? 0 : beginRender();
+      try {
+        const response = await render(request);
+        const fullTags = parseTags(response);
+        const site = boundSite(request, response);
+        const shippedTags = budgetTags(fullTags, site ? [site] : [], maxTags);
+        // A HEAD's empty body must never stand in for the page.
+        if (head) return withHeader(response, fullTags, shippedTags);
+        const cacheControl = response.headers.get("Cache-Control") ?? "";
+        const vary = varyOf(response);
+        if (
+          response.status !== 200 ||
+          fullTags.length === 0 ||
+          vary === null ||
+          response.headers.has("Set-Cookie") ||
+          /\b(private|no-store)\b/i.test(cacheControl)
+        ) {
+          return withHeader(response, fullTags, shippedTags);
+        }
+        const storeKey = fullKey(base, vary, request);
+        const variants = byPath.get(url.pathname);
+        const known = pages.has(storeKey);
+        const length = Number(response.headers.get("Content-Length") ?? "0");
+        if ((!known && variants !== undefined && variants.size >= maxVariants) || length > maxBytes / 4) {
+          return withHeader(response, fullTags, shippedTags);
+        }
+        const body = await response.arrayBuffer();
+        const fresh = new Headers(response.headers);
+        fresh.set("X-Aronia-Cache", "miss");
+        if (shippedTags.length > 0) fresh.set(tagHeader, shippedTags.join(","));
+        else fresh.delete(tagHeader);
+        // Both the full set (for precise purges) and the tags the response carries (so purge("x:{site}") drops it).
+        const tags = [...new Set([...fullTags, ...shippedTags])];
+        const pageSite = siteOf(fullTags) ?? siteOf(shippedTags);
+        if (body.byteLength <= maxBytes / 4 && !purgedSince(ticket, tags, pageSite)) {
+          const stored = new Headers(response.headers);
+          if (shippedTags.length > 0) stored.set(tagHeader, shippedTags.join(","));
+          else stored.delete(tagHeader);
+          const headers: [string, string][] = [];
+          stored.forEach((value, name) => headers.push([name, value]));
+          // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
+          if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
+          varyByKey.set(base, vary);
+          keep(storeKey, {
+            body,
+            status: response.status,
+            headers,
+            tags,
+            site: pageSite,
+            storedAt: now(),
+            path: url.pathname,
+            origin: response.headers.get(ORIGIN_HEADER),
+          });
+        }
+        return new Response(body.slice(0), { status: response.status, headers: fresh });
+      } finally {
+        if (!head) endRender();
       }
-      const storeKey = fullKey(base, vary, request);
-      const variants = byPath.get(url.pathname);
-      const known = pages.has(storeKey);
-      const length = Number(response.headers.get("Content-Length") ?? "0");
-      if ((!known && variants !== undefined && variants.size >= maxVariants) || length > maxBytes / 4) {
-        return withHeader(response, fullTags, shippedTags);
-      }
-      const body = await response.arrayBuffer();
-      const fresh = new Headers(response.headers);
-      fresh.set("X-Aronia-Cache", "miss");
-      if (shippedTags.length > 0) fresh.set(tagHeader, shippedTags.join(","));
-      else fresh.delete(tagHeader);
-      if (body.byteLength <= maxBytes / 4) {
-        const stored = new Headers(response.headers);
-        if (shippedTags.length > 0) stored.set(tagHeader, shippedTags.join(","));
-        else stored.delete(tagHeader);
-        const headers: [string, string][] = [];
-        stored.forEach((value, name) => headers.push([name, value]));
-        // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
-        if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
-        varyByKey.set(base, vary);
-        keep(storeKey, {
-          body,
-          status: response.status,
-          headers,
-          // Both the full set (for precise purges) and the tags the response carries (so purge("x:{site}") drops it).
-          tags: [...new Set([...fullTags, ...shippedTags])],
-          site: siteOf(fullTags) ?? siteOf(shippedTags),
-          storedAt: now(),
-          path: url.pathname,
-          origin: response.headers.get(ORIGIN_HEADER),
-        });
-      }
-      return new Response(body.slice(0), { status: response.status, headers: fresh });
     },
     purge(tags) {
+      rememberPurge(tags);
       const keys = new Set<string>();
       for (const tag of tags) {
         if (tag.startsWith("s:")) {
@@ -363,6 +431,13 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
       return bytes;
     },
     clear() {
+      if (rendering > 0) {
+        generation++;
+        oldestTicket = generation;
+      }
+      purgedTags.clear();
+      purgedSites.clear();
+      lastSitePurge = 0;
       pages.clear();
       byTag.clear();
       byPath.clear();

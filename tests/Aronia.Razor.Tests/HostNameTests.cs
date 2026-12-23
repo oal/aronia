@@ -289,6 +289,8 @@ public sealed class HostNameTests
         Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
         await using var host = await SiteHost.StartAsync(configuration: Apart).SeededAsync();
         await using var site = await host.StartReplicaAsync(LiveSiteOnly);
+        var shared = await site.GetAsync(Www + "/sitemap.xml");
+        Assert.Equal((HttpStatusCode.OK, "public, max-age=0, s-maxage=3600, stale-while-revalidate=60"), (shared.Status, shared.Header("Cache-Control")));
         Assert.Equal(HttpStatusCode.OK, (await site.GetAsync(Www + "/en/chutney")).Status);
 
         // The other host is deployed with a type this one doesn't have, and a page of it.
@@ -314,6 +316,8 @@ public sealed class HostNameTests
              FROM jsonb_array_elements(manifest -> 'types') t)
             """));
         await site.UntilAsync("/en/relish", r => r.Status == HttpStatusCode.OK && r.Header("Cache-Control") is "no-store" or "private, no-store");
+        var unshared = await site.GetAsync(Www + "/sitemap.xml");
+        Assert.Equal((HttpStatusCode.OK, "no-store"), (unshared.Status, unshared.Header("Cache-Control")));
     }
 
     /// <summary>The newest model as the other host applies it next, edited, with a person's values stored the way it stores them.</summary>

@@ -343,6 +343,52 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(prerendered.locals.aronia?.preview).toBeNull();
   });
 
+  it("keeps Astro's URL, no-store and answers a health check when the single site's origins can't be read", async () => {
+    const offline: typeof fetch = async () => Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 });
+    const offlineClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: offline, retries: 0 });
+    const cache = createTagCache();
+    const middleware = aroniaMiddleware(offlineClient, { ...options, fetch: offline, cache });
+    const context = contextFor(new Request("http://localhost:4321/healthz", { headers: { host: "10.0.0.3:4321" } }));
+    const response = (await middleware(context, async () => new Response("ok", { headers: { "content-type": "text/html", "Cache-Tag": "e:0195-home" } }))) as Response;
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("ok");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(cache.size).toBe(0);
+  });
+
+  it("answers revalidation on a probe Host before reading sites", async () => {
+    let reads = 0;
+    const offline: typeof fetch = async () => {
+      reads++;
+      return Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 });
+    };
+    const offlineClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: offline, retries: 0 });
+    const middleware = aroniaMiddleware(offlineClient, { ...options, fetch: offline, revalidateSecret: secret, cache: null });
+    const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:0195-home"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
+    const now = Math.floor(Date.now() / 1000);
+    const request = new Request("http://localhost:4321/__aronia/revalidate", {
+      method: "POST", body, headers: { host: "10.0.0.3:4321", "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) },
+    });
+    const response = (await middleware(contextFor(request), async () => new Response("app"))) as Response;
+    expect(response.status).toBe(204);
+    expect(reads).toBe(0);
+  });
+
+  it("doesn't read sites when the probe Host is Astro's URL host", async () => {
+    let reads = 0;
+    const offline: typeof fetch = async () => {
+      reads++;
+      return Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 });
+    };
+    const offlineClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: offline, retries: 0 });
+    const middleware = aroniaMiddleware(offlineClient, { ...options, fetch: offline, cache: null });
+    const context = contextFor(new Request("http://localhost:4321/healthz", { headers: { host: "localhost:4321" } }));
+    const response = (await middleware(context, async () => new Response("ok"))) as Response;
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("ok");
+    expect(reads).toBe(0);
+  });
+
   it("serves pages from the cache until a signed revalidate webhook purges their tags", async () => {
     const cache = createTagCache();
     const middleware = aroniaMiddleware(client, { ...options, revalidateSecret: secret, cache });
@@ -631,13 +677,19 @@ describe("templates, the head and rich text", () => {
     expect(seoHead(home, { ...pageHead<Schema>(indexable, home), noIndex: true }).noIndex).toBe(true);
   });
 
-  it("writes the share image on the site's origin, leaves it out without one, and cleans its text", () => {
+  it("writes the share image on the site's origin, keeps an absolute one, leaves it out without an origin, and cleans its text", () => {
     const origin = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
     expect(seoHead(home, { site: origin, image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 } }).image).toEqual({
       url: "https://www.example.com/share.jpg",
       alt: "A lake",
       width: 1200,
       height: 800,
+    });
+    expect(seoHead(home, { site: origin, image: { url: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12", alt: "A lake" } }).image).toEqual({
+      url: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12",
+      alt: "A lake",
+      width: null,
+      height: null,
     });
     expect(seoHead(home, { image: { url: "/share.jpg", alt: "A lake" } }).image).toBeUndefined();
     expect(seoHead(home, { site: { origin: null, origins: {} }, image: { url: "/share.jpg" } }).image).toBeUndefined();
