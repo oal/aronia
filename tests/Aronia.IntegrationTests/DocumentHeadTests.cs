@@ -161,10 +161,10 @@ public sealed class DocumentHeadTests
         await using var host = await Hosts.StartAsync();
         await using var database = Own(host.ConnectionString);
         await FillAsync(database);
-        var stub = Postgres.Referenced.Sql.Replace("$7::uuid[] IS NULL OR e.id = ANY($7::uuid[])", "false", StringComparison.Ordinal)
+        var stub = Postgres.Referenced.Sql.Replace("$6::uuid[] IS NULL OR e.id = ANY($6::uuid[])", "false", StringComparison.Ordinal)
             .Replace("$1::uuid[]", "ARRAY(SELECT id FROM entries)", StringComparison.Ordinal).Replace("$2::text", "'main'", StringComparison.Ordinal).Replace("$2 ", "'main' ", StringComparison.Ordinal)
             .Replace("$3::text[]", "'{en}'::text[]", StringComparison.Ordinal).Replace("$4::text", "NULL::text", StringComparison.Ordinal)
-            .Replace("$5::text[]", "NULL::text[]", StringComparison.Ordinal).Replace("$6::text[]", "NULL::text[]", StringComparison.Ordinal).Replace("$7::uuid[]", "NULL::uuid[]", StringComparison.Ordinal);
+            .Replace("$5::text[]", "NULL::text[]", StringComparison.Ordinal).Replace("$6::uuid[]", "NULL::uuid[]", StringComparison.Ordinal);
         await using var command = database.CreateCommand(stub);
         var stubs = new List<JsonNode>();
         await using (var reader = await command.ExecuteReaderAsync(Ct))

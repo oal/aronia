@@ -300,7 +300,7 @@ public sealed class Component<T> : IEquatable<Component<T>>, IComponentValue whe
 
     /// <summary>
     /// The locale of a shared component's document as read (its <c>sys.locale</c>: the reading locale, or one from its
-    /// fallback chain); null for one being authored. Not part of equality, never written back.
+    /// reading chain); null for one being authored. Not part of equality, never written back.
     /// </summary>
     [JsonIgnore]
     public string? SharedLocale { get; private init; }

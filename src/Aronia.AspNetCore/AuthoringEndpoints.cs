@@ -374,13 +374,13 @@ internal static partial class AuthoringEndpoints
             throw Fail.Usage(UsageReason.BadInput, "POST /auth/local takes 'Content-Type: application/json'.", "Send a JSON body, such as {\"client\": \"aronia-cli\"}.");
         }
         var body = await ReadBodyAsync(context).ConfigureAwait(false);
-        var client = (string?)body["client"] is { Length: > 0 and <= 64 } name ? name : "aronia-cli";
+        var client = AgentTools.Words(body["client"], "client") is { Length: > 0 and <= 64 } name ? name : "aronia-cli";
         var executor = context.RequestServices.GetRequiredService<OperationExecutor>();
         var created = await executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken
         {
             Name = $"Local login ({client})",
             Client = client,
-            Agent = (bool?)body["agent"] ?? false,
+            Agent = AgentTools.Flag(body["agent"], "agent"),
         }, new ExecutionOptions(Actor.LocalDeveloper(client)), context.RequestAborted).ConfigureAwait(false);
         context.Response.StatusCode = StatusCodes.Status201Created;
         context.Response.Headers.CacheControl = "no-store";

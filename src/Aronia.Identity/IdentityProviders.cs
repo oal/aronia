@@ -91,9 +91,9 @@ internal sealed class ProviderOidcOptions(IOptions<AroniaIdentityOptions> identi
         }
         oidc.CorrelationCookie.SameSite = SameSiteMode.Lax;
         oidc.NonceCookie.SameSite = SameSiteMode.Lax;
-        // Secure over https (always, in production), and still usable on http://localhost in development.
-        oidc.CorrelationCookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-        oidc.NonceCookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        // Secure over https and with an https issuer, and still usable on http://localhost in development.
+        oidc.CorrelationCookie.SecurePolicy = oidc.NonceCookie.SecurePolicy =
+            IdentityCookies.HttpsIssuer(identity.Value) ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
         oidc.Events.OnTicketReceived = IdentityEndpoints.OnTicketReceivedAsync;
         oidc.Events.OnRemoteFailure = IdentityEndpoints.OnRemoteFailureAsync;
     }

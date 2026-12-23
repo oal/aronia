@@ -53,7 +53,8 @@ internal static class AgentTools
         _ => throw Fail.Usage(UsageReason.BadInput, $"'{name}' is true or false.", $"Send {name} as a JSON boolean, or leave it out."),
     };
 
-    private static string? Words(JsonNode? value, string name) => value switch
+    /// <summary>A tool's text: a JSON string or absent; anything else is a usage problem.</summary>
+    public static string? Words(JsonNode? value, string name) => value switch
     {
         null => null,
         JsonValue v when v.TryGetValue<string>(out var text) => text,

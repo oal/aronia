@@ -1381,11 +1381,13 @@ export interface PeopleOptions {
   empty?: boolean;
   /** Setting roles is refused: Ola would take roles.manage from himself. */
   refuseOwn?: boolean;
+  /** The session hasn't stepped up: what gives or changes access, and a deletion, is refused with stepUpRequired. */
+  needsStepUp?: boolean;
   /** The host has no email sender: invitations and recovery links by email fail with emailUnavailable. */
   noEmail?: boolean;
 }
 
-const peopleOperations = [...operations, "users.list", "users.invite", "users.recover", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
+const peopleOperations = [...operations, "users.list", "users.get", "users.invite", "users.recover", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
 
 /** A link handed back (delivery=link): a dry run answers with its confirm token and no link, the real call with the link. */
 function handedLinkAnswer(dry: boolean, kind: "invitation" | "recovery", body: { [key: string]: Json }): Answer {
@@ -1409,6 +1411,13 @@ export function peopleHost(options: PeopleOptions = {}): Handler {
       const state = url.searchParams.get("state");
       return ok({ items: peopleRows().filter((p) => (q === "" || JSON.stringify(p).toLowerCase().includes(q)) && (state === null || (p as { state: string }).state === state)), next: null });
     }
+    if (path.startsWith(`${BASE}/users/`) && call.method === "GET") {
+      const id = decodeURIComponent(path.slice(`${BASE}/users/`.length));
+      const found = peopleRows().find((p) => (p as { id: string }).id === id);
+      if (found) return ok(found);
+    }
+    if (options.needsStepUp && path.startsWith(`${BASE}/users`) && call.method !== "GET" && !/\/(disable|invitation\/revoke)$/.test(path))
+      return problemOf(403, "refused", "stepUpRequired", "Changing someone's access from a session needs a step-up.", "Confirm it's you, then try again.", { stepUp: "/auth/step-up?return=%2Fadmin%2Fpeople" });
     if (path.endsWith("/roles") && path.startsWith(`${BASE}/users/`) && options.refuseOwn)
       return problemOf(409, "refused", "ownUser", "You can't take roles.manage from yourself.", "Ask another administrator.");
     if (path.endsWith("/disable")) return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_disable" }, body: { user: peopleRows()[1] ?? null, sessions: 2, tokens: 1, connections: 1 } } : ok({ user: peopleRows()[1] ?? null, sessions: 2, tokens: 1, connections: 1 });

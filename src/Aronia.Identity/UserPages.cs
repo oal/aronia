@@ -35,7 +35,7 @@ internal sealed partial class IdentityEndpoints
     private static CookieOptions FlowCookieOptions(HttpContext context, TimeSpan lifetime) => new()
     {
         HttpOnly = true,
-        Secure = context.Request.IsHttps,
+        Secure = IdentityCookies.Secure(context),
         SameSite = SameSiteMode.Strict,
         Path = $"{context.Request.PathBase}/auth",
         MaxAge = lifetime,
@@ -54,6 +54,12 @@ internal sealed partial class IdentityEndpoints
         catch (UserAccountException ex)
         {
             var t = PageText.Of(context);
+            if (ex.Reason == UserAccountException.SignedIn)
+            {
+                await AuthPage.WriteAsync(context, t, t["Link.BrokenTitle"], $"<h1>{Encode(t["Link.BrokenTitle"])}</h1><p>{Encode(t.Of(ex))}</p>" +
+                    $"<p><a class=\"button\" href=\"{Encode($"{context.Request.PathBase}/auth/signin")}\">{Encode(t["SignIn.Submit"])}</a></p>", 400, null).ConfigureAwait(false);
+                return;
+            }
             await AuthPage.ErrorAsync(context, t, t["Link.BrokenTitle"], $"{t.Of(ex)} {t[kind == UserAccounts.InvitationKind ? "Link.AskInvitation" : "Link.AskLink"]}", 400)
                 .ConfigureAwait(false);
             return;
@@ -141,8 +147,8 @@ internal sealed partial class IdentityEndpoints
 
     private static async Task PasskeyCreationOptionsAsync(HttpContext context)
     {
-        var body = await ReadJsonAsync(context).ConfigureAwait(false);
-        if (await FlowAsync(context, (string?)body?["flow"], (string?)body?["csrf"], json: true).ConfigureAwait(false) is not { } flow)
+        var body = await ReadTextsAsync(context).ConfigureAwait(false);
+        if (await FlowAsync(context, body?["flow"], body?["csrf"], json: true).ConfigureAwait(false) is not { } flow)
         {
             return;
         }
@@ -153,8 +159,8 @@ internal sealed partial class IdentityEndpoints
 
     private static async Task PasskeyRegisterAsync(HttpContext context)
     {
-        var body = await ReadJsonAsync(context).ConfigureAwait(false);
-        if (await FlowAsync(context, (string?)body?["flow"], (string?)body?["csrf"], json: true).ConfigureAwait(false) is not { } flow)
+        var body = await ReadTextsAsync(context).ConfigureAwait(false);
+        if (await FlowAsync(context, body?["flow"], body?["csrf"], json: true).ConfigureAwait(false) is not { } flow)
         {
             return;
         }
@@ -164,9 +170,9 @@ internal sealed partial class IdentityEndpoints
         try
         {
             var clock = context.RequestServices.GetRequiredService<TimeProvider>();
-            var passkey = await Passkeys.AttestAsync(context, flow.User, (string?)body!["credential"] ?? "", ceremony, clock.GetUtcNow()).ConfigureAwait(false);
+            var passkey = await Passkeys.AttestAsync(context, flow.User, body!["credential"] ?? "", ceremony, clock.GetUtcNow()).ConfigureAwait(false);
             var signedIn = await accounts.CompleteFlowAsync(flow.Row.Id, context.Request.Cookies[FlowCookie + flow.Row.Id.ToString("N")], new NewCredential(passkey, null),
-                (string?)body["revokeOthers"] == "on", context.RequestAborted).ConfigureAwait(false);
+                body["revokeOthers"] == "on", context.RequestAborted).ConfigureAwait(false);
             Finish(context, flow, signedIn);
             await WriteJsonAsync(context, new JsonObject { ["redirect"] = $"{context.Request.PathBase}/auth/done" }, "no-store").ConfigureAwait(false);
         }

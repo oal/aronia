@@ -3,9 +3,11 @@
 // setting the roles configuration defines (those granted in configuration or by an identity provider read-only);
 // resending or revoking a pending invitation; a link handed to you instead of an email (an invitation or a recovery
 // link, shown once, after the dry run's confirm token); disabling, enabling and deleting, each after a dry run where
-// the core offers one. Every rule (roles within your own permissions, the target-permissions rule, your own role management) is
+// the core offers one. Whatever gives or changes access (or deletes someone) may ask the person to confirm it's them: they
+// come back to the form as they left it, and finish it themselves (peopleIntent.ts). Every rule (roles within your own permissions, the target-permissions rule, your own role management) is
 // the core's: a refusal shows as it comes.
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button as AriaButton, Dialog, Heading, Label, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover, Radio, RadioGroup, Text } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
@@ -17,6 +19,8 @@ import { Badge, Button, CheckboxField, EmptyState, Notice, PageHeader, RelativeT
 import { useDocumentTitle, useI18n, type I18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 import { GrantLimitsText, grantInput, isLimited, LimitedGrants, useLimitNames, type Grant } from "./Grants.js";
+import { keepPeopleIntent, takePeopleIntent, type InviteForm, type PeopleIntent, type RolesForm } from "./peopleIntent.js";
+import { stepUpLink, stepUpWithResume, useResume } from "../stepUp.js";
 
 type User = AuthoringResult<"users.list">["items"][number];
 type Role = AuthoringResult<"roles.list">["items"][number];
@@ -75,7 +79,32 @@ export type Action = { kind: "roles" | "disable" | "enable" | "delete" | "resend
 /** How an invitation or a recovery link reaches the person: by email, or handed to you to pass on. */
 export type Delivery = "email" | "link";
 
-export function PeoplePage() {
+/** Sends the person to the step-up page when that is what a refusal asks for, keeping what they were doing; says whether it did. */
+function useConfirmFirst(): (error: unknown, intent: PeopleIntent) => boolean {
+  const { session, navigate: go } = useApp();
+  return (error, intent) => {
+    const stepUp = stepUpLink(error);
+    if (stepUp === null) return false;
+    go(stepUpWithResume(stepUp, keepPeopleIntent(session.info?.user.id ?? null, intent), window.location.origin));
+    return true;
+  };
+}
+
+/** Before a form is sent: that the person may be asked to confirm it's them. Back from there: that it is still theirs to finish. */
+function StepUpNote({ resumed }: { resumed: boolean }) {
+  const { t } = useI18n();
+  return resumed ? (
+    <Notice tone="info" title={t("people.resumedTitle")} testId="people-resumed" role="status">
+      <p>{t("people.resumedText")}</p>
+    </Notice>
+  ) : (
+    <p className="muted" data-testid="people-step-up">
+      {t("people.stepUpText")}
+    </p>
+  );
+}
+
+export function PeoplePage({ resume = null }: { resume?: string | null }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -87,6 +116,36 @@ export function PeoplePage() {
   const [inviting, setInviting] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
   const [announcement, setAnnouncement] = useState<string | null>(null);
+  // Back from the step-up page: the form this tab left, open again and filled in. Nothing is sent until the person does.
+  const [resumed, setResumed] = useState<PeopleIntent | null>(null);
+  const [problem, setProblem] = useState<unknown>(null);
+  const navigate = useNavigate();
+  useResume(resume, true, (nonce, me) => {
+    void navigate({ to: "/people", search: {}, replace: true });
+    const intent = takePeopleIntent(me, nonce);
+    if (intent === null) return;
+    if (intent.kind === "invite") {
+      setResumed(intent);
+      setInviting(true);
+      return;
+    }
+    // The person as they are now, who may be on no page of the list read so far.
+    api
+      .call("users.get", { user: intent.user })
+      .then((user) => {
+        setResumed(intent);
+        setAction({ kind: intent.kind, user });
+      })
+      .catch((err: unknown) => setProblem(err));
+  });
+  const closeInvite = () => {
+    setInviting(false);
+    setResumed(null);
+  };
+  const closeAction = () => {
+    setAction(null);
+    setResumed(null);
+  };
   const searchId = useId();
   useEffect(() => {
     const timer = setTimeout(() => setQuery(text.trim()), 250);
@@ -153,6 +212,7 @@ export function PeoplePage() {
           <p>{announcement}</p>
         </Notice>
       ) : null}
+      {problem ? <ProblemNotice error={problem} /> : null}
       {list.isPending ? (
         <Loading label={t("common.loading")} />
       ) : list.isError ? (
@@ -176,10 +236,10 @@ export function PeoplePage() {
           ) : null}
         </>
       )}
-      <InviteDialog isOpen={inviting} onClose={() => setInviting(false)} roles={roles.data?.items ?? []} access={access.data} onDone={done} />
-      <RolesDialog action={action?.kind === "roles" ? action.user : null} roles={roles.data?.items ?? []} onClose={() => setAction(null)} onDone={done} />
-      <AccessDialog action={action !== null && !["roles", "resend", "recover"].includes(action.kind) ? action : null} onClose={() => setAction(null)} onDone={done} />
-      <LinkDialog action={action !== null && (action.kind === "resend" || action.kind === "recover") ? { kind: action.kind, user: action.user } : null} onClose={() => setAction(null)} onDone={done} />
+      <InviteDialog isOpen={inviting} onClose={closeInvite} roles={roles.data?.items ?? []} access={access.data} onDone={done} resumed={resumed?.kind === "invite" ? resumed : null} />
+      <RolesDialog action={action?.kind === "roles" ? action.user : null} roles={roles.data?.items ?? []} onClose={closeAction} onDone={done} resumed={resumed?.kind === "roles" ? resumed : null} />
+      <AccessDialog action={action !== null && !["roles", "resend", "recover"].includes(action.kind) ? action : null} onClose={closeAction} onDone={done} resumed={resumed !== null} />
+      <LinkDialog action={action !== null && (action.kind === "resend" || action.kind === "recover") ? { kind: action.kind, user: action.user } : null} onClose={closeAction} onDone={done} resumed={resumed !== null} />
     </div>
   );
 }
@@ -442,7 +502,7 @@ export function HandedLink({ shown }: { shown: ShownLink }) {
   );
 }
 
-export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpen: boolean; onClose: () => void; roles: readonly Role[]; access: Access | undefined; onDone: (message: string) => void }) {
+export function InviteDialog({ isOpen, onClose, roles, access, onDone, resumed = null }: { isOpen: boolean; onClose: () => void; roles: readonly Role[]; access: Access | undefined; onDone: (message: string) => void; resumed?: InviteForm | null }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api, config } = useApp();
@@ -459,16 +519,17 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
   const key = useRef(newKey());
   useEffect(() => {
     if (!isOpen) return;
-    setEmail("");
-    setName("");
-    setChosen([]);
-    setGrants([]);
-    setLanguage(i18n.lang);
-    setDelivery("email");
+    setEmail(resumed?.email ?? "");
+    setName(resumed?.name ?? "");
+    setChosen(resumed?.roles ?? []);
+    setGrants(resumed?.grants ?? []);
+    setLanguage(resumed?.language || i18n.lang);
+    setDelivery(resumed?.delivery ?? "email");
     setError(null);
     setShown(null);
     key.current = newKey();
   }, [isOpen]);
+  const confirmFirst = useConfirmFirst();
   // Granting roles with an invitation needs roles.manage (the core checks each role against the inviter's permissions).
   const mayGrant = access === undefined || access.permissions.includes("roles.manage");
   const languages: Option<string>[] = config.languages.map((l) => ({ id: l, label: i18n.languageName(l) }));
@@ -505,6 +566,7 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
       .catch((err: unknown) => {
         // Changed input is a new request: the next try gets a new key.
         key.current = newKey();
+        if (confirmFirst(err, { kind: "invite", email, name, roles: chosen, grants, language, delivery })) return;
         // No email sender here: the link is the way, chosen for them (the notice says why).
         if (delivery === "email" && emailUnavailable(err)) setDelivery("link");
         setError(err);
@@ -538,6 +600,7 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
             ) : (
               <>
                 <div className="dialog-body">
+                  {resumed ? <StepUpNote resumed /> : null}
                   <p>{t("people.inviteText")}</p>
                   <TextInputField label={t("people.email")} value={email} onChange={setEmail} maxLength={254} />
                   <TextInputField label={t("people.name")} value={name} onChange={setName} maxLength={100} />
@@ -552,6 +615,7 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
                   ) : (
                     <p className="muted">{t("people.inviteNoRoles")}</p>
                   )}
+                  {resumed ? null : <StepUpNote resumed={false} />}
                   {error ? <ProblemNotice error={error} /> : null}
                 </div>
                 <div className="dialog-actions">
@@ -604,12 +668,13 @@ function DeliveryChoice({ label, value, onChange, isDisabled, emailText, linkTex
  * by email or as a link to share. The link comes after the dry run's confirm token and is shown here, once; closing
  * then says what was done.
  */
-export function LinkDialog({ action, onClose, onDone }: { action: { kind: "resend" | "recover"; user: User } | null; onClose: () => void; onDone: (message: string) => void }) {
+export function LinkDialog({ action, onClose, onDone, resumed = false }: { action: { kind: "resend" | "recover"; user: User } | null; onClose: () => void; onDone: (message: string) => void; resumed?: boolean }) {
   const { t } = useI18n();
   const { api } = useApp();
   const client = useQueryClient();
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState<Delivery | null>(null);
+  const confirmFirst = useConfirmFirst();
   const [shown, setShown] = useState<ShownLink | null>(null);
   const key = useRef(newKey());
   useEffect(() => {
@@ -654,6 +719,7 @@ export function LinkDialog({ action, onClose, onDone }: { action: { kind: "resen
       .catch((err: unknown) => {
         // Another try is a new request.
         key.current = newKey();
+        if (confirmFirst(err, { kind, user: user.id })) return;
         setError(err);
       })
       .finally(() => setBusy(null));
@@ -689,8 +755,10 @@ export function LinkDialog({ action, onClose, onDone }: { action: { kind: "resen
         <HandedLink shown={shown} />
       ) : (
         <>
+          {resumed ? <StepUpNote resumed /> : null}
           {kind === "resend" ? <p>{t("people.resendText", { email })}</p> : <p>{t("people.recoverText", { name, email })}</p>}
           <p className="muted">{t("people.linkText")}</p>
+          {resumed ? null : <StepUpNote resumed={false} />}
           {error ? <ProblemNotice error={error} /> : null}
         </>
       )}
@@ -698,7 +766,7 @@ export function LinkDialog({ action, onClose, onDone }: { action: { kind: "resen
   );
 }
 
-export function RolesDialog({ action: user, roles, onClose, onDone }: { action: User | null; roles: readonly Role[]; onClose: () => void; onDone: (message: string) => void }) {
+export function RolesDialog({ action: user, roles, onClose, onDone, resumed = null }: { action: User | null; roles: readonly Role[]; onClose: () => void; onDone: (message: string) => void; resumed?: RolesForm | null }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -710,10 +778,11 @@ export function RolesDialog({ action: user, roles, onClose, onDone }: { action: 
   useEffect(() => {
     if (user === null) return;
     // Roles everywhere are checkboxes; grants with limits are listed (and given) apart.
-    setChosen(user.roles.filter((r) => r.source === "assigned" && !isLimited(r.limits)).map((r) => r.role));
-    setGrants(user.roles.filter((r) => r.source === "assigned" && isLimited(r.limits)).map((r) => ({ role: r.role, ...r.limits })));
+    setChosen(resumed?.roles ?? user.roles.filter((r) => r.source === "assigned" && !isLimited(r.limits)).map((r) => r.role));
+    setGrants(resumed?.grants ?? user.roles.filter((r) => r.source === "assigned" && isLimited(r.limits)).map((r) => ({ role: r.role, ...r.limits })));
     setError(null);
   }, [user?.id]);
+  const confirmFirst = useConfirmFirst();
   const others = (user?.roles ?? []).filter((r) => r.source !== "assigned");
   const fixed = others.filter((r) => !isLimited(r.limits));
   const save = () => {
@@ -728,7 +797,9 @@ export function RolesDialog({ action: user, roles, onClose, onDone }: { action: 
         onClose();
         onDone(t("people.rolesSaved", { name: userName(user) }));
       })
-      .catch((err: unknown) => setError(err))
+      .catch((err: unknown) => {
+        if (!confirmFirst(err, { kind: "roles", user: user.id, roles: chosen, grants })) setError(err);
+      })
       .finally(() => setBusy(false));
   };
   return (
@@ -750,6 +821,7 @@ export function RolesDialog({ action: user, roles, onClose, onDone }: { action: 
         </>
       }
     >
+      {resumed ? <StepUpNote resumed /> : null}
       <p>{t("people.rolesText")}</p>
       {fixed.length > 0 ? (
         <Notice tone="info" testId="roles-fixed">
@@ -762,6 +834,7 @@ export function RolesDialog({ action: user, roles, onClose, onDone }: { action: 
       ) : null}
       <RoleChoices roles={roles} chosen={chosen} onChange={setChosen} fixed={fixed} isDisabled={busy} />
       <LimitedGrants roles={roles} grants={grants} held={others} onChange={setGrants} isDisabled={busy} roleLabel={(r) => roleLabel(r, i18n)} />
+      {resumed ? null : <StepUpNote resumed={false} />}
       {error ? <ProblemNotice error={error} /> : null}
     </DialogFrame>
   );
@@ -779,9 +852,10 @@ export function revokesText(revokes: { tokens: number; connections: number; sess
 
 /**
  * Revoke, disable, enable and delete: each says what it does; disabling and deleting run their dry run first
- * (what disabling would revoke; a deletion's confirm token), and the real call carries the dry run's token.
+ * (what disabling would revoke; a deletion's confirm token), and the real call carries the dry run's token. Enabling and
+ * deleting may need the person to confirm it's them first: a deletion's dry run already says so, and Delete then goes there.
  */
-export function AccessDialog({ action, onClose, onDone }: { action: Action | null; onClose: () => void; onDone: (message: string) => void }) {
+export function AccessDialog({ action, onClose, onDone, resumed = false }: { action: Action | null; onClose: () => void; onDone: (message: string) => void; resumed?: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -789,12 +863,16 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
   const [dry, setDry] = useState<{ token: string | null; revokes: { tokens: number; connections: number; sessions: number } | null } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  // The dry run's refusal when it asks for a step-up: the person reads the confirmation first, and goes there from it.
+  const [asked, setAsked] = useState<unknown>(null);
+  const confirmFirst = useConfirmFirst();
   const kind = action?.kind ?? null;
   const user = action?.user ?? null;
   useEffect(() => {
     if (action === null) return;
     let live = true;
     setDry(null);
+    setAsked(null);
     setError(null);
     let token: string | null = null;
     const onConfirmToken = (tk: string) => (token = tk);
@@ -809,7 +887,9 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
         if (live) setDry({ token, revokes });
       })
       .catch((err: unknown) => {
-        if (live) setError(err);
+        if (!live) return;
+        if (stepUpLink(err) !== null) setAsked(err);
+        else setError(err);
       });
     return () => {
       live = false;
@@ -818,6 +898,7 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
   if (action === null || user === null || kind === null) return <DialogFrame isOpen={false} onClose={onClose} busy={false} testId="access-dialog" title="" actions={null}>{null}</DialogFrame>;
   const name = userName(user);
   const confirm = () => {
+    if (kind === "delete" && asked !== null && confirmFirst(asked, { kind, user: user.id })) return;
     setBusy(true);
     setError(null);
     const options = dry?.token ? { confirmToken: dry.token } : {};
@@ -835,7 +916,10 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
         onClose();
         onDone(message);
       })
-      .catch((err: unknown) => setError(err))
+      .catch((err: unknown) => {
+        if ((kind === "enable" || kind === "delete") && confirmFirst(err, { kind, user: user.id })) return;
+        setError(err);
+      })
       .finally(() => setBusy(false));
   };
   const danger = kind === "disable" || kind === "delete" || kind === "revoke";
@@ -871,12 +955,13 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
           <Button onPress={onClose} isDisabled={busy}>
             {t("common.cancel")}
           </Button>
-          <Button variant={danger ? "danger" : "primary"} onPress={confirm} isDisabled={busy || (needsDry && dry === null)} data-testid={`${kind}-confirm`}>
+          <Button variant={danger ? "danger" : "primary"} onPress={confirm} isDisabled={busy || (needsDry && dry === null && asked === null)} data-testid={`${kind}-confirm`}>
             {t(confirmLabels[kind])}
           </Button>
         </>
       }
     >
+      {resumed ? <StepUpNote resumed /> : null}
       {kind === "disable" ? (
         <>
           <p>{t("people.disableText", { name })}</p>
@@ -889,7 +974,8 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
       ) : (
         <p>{t("people.revokeText", { name })}</p>
       )}
-      {needsDry && dry === null && !error ? <Loading label={t("content.action.checking")} /> : null}
+      {!resumed && (kind === "enable" || kind === "delete") ? <StepUpNote resumed={false} /> : null}
+      {needsDry && dry === null && asked === null && !error ? <Loading label={t("content.action.checking")} /> : null}
       {error ? <ProblemNotice error={error} /> : null}
     </DialogFrame>
   );

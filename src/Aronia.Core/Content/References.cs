@@ -113,7 +113,7 @@ public static class ReferenceResolver
 /// <summary>
 /// What a read knows about a referenced entry in the locale it reads: its type, its title and URL (and the locale the URL
 /// is in: with a host per locale, the origin it is on), whether it is live (has a published document in the locale's
-/// fallback chain), and its published fields (for shared components and asset stubs).
+/// reading chain), and its published fields (for shared components and asset stubs).
 /// </summary>
 public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string? Url, bool Live, JsonObject? Fields, string? UrlLocale = null)
 {
@@ -121,7 +121,7 @@ public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string
     public string Visibility { get; init; } = Query.Reader.PublicVisibility;
 
     /// <summary>
-    /// The locale of the document read (the reading locale's, or one from its fallback chain): a shared component carries
+    /// The locale of the document read (the reading locale's, or one from its reading chain): a shared component carries
     /// it as <c>sys.locale</c>, so its fields can be addressed in its own entry. Null for one that isn't live.
     /// </summary>
     public string? Locale { get; init; }
