@@ -87,6 +87,34 @@
       "path": "/"
     },
     {
+      "value": "/.//evil.example.net",
+      "path": "/"
+    },
+    {
+      "value": "/%2E//evil.example.net",
+      "path": "/"
+    },
+    {
+      "value": "/a/..//evil.example.net",
+      "path": "/"
+    },
+    {
+      "value": "/a/.%2e/b",
+      "path": "/"
+    },
+    {
+      "value": "/a/..",
+      "path": "/"
+    },
+    {
+      "value": "/a//b",
+      "path": "/a//b"
+    },
+    {
+      "value": "/.well-known/a..b/...?c=/../d#/./e",
+      "path": "/.well-known/a..b/...?c=/../d#/./e"
+    },
+    {
       "value": "/å?b=c#d",
       "path": "/å?b=c#d"
     }
@@ -311,6 +339,25 @@
   ],
   "enter": [
     {
+      "name": "a slot and a locale with a path that names another host once normalized",
+      "cookies": null,
+      "form": {
+        "token": "arp_0123456789abcdef",
+        "path": "/.//evil.example.net",
+        "slot": "AAAAbbbb1111",
+        "locale": "nb"
+      },
+      "hostAdmin": null,
+      "expiresAt": null,
+      "secure": false,
+      "location": "/?aronia_locale=nb&aronia_slot=AAAAbbbb1111",
+      "setCookies": [
+        "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; Path=/; HttpOnly; SameSite=Lax",
+        "aronia_preview_admin_s_AAAAbbbb1111=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+        "aronia_preview_slot=AAAAbbbb1111; Path=/; SameSite=Lax"
+      ]
+    },
+    {
       "name": "a link opened by itself",
       "cookies": null,
       "form": {
@@ -496,6 +543,18 @@
     }
   ],
   "redirects": [
+    {
+      "name": "another locale in preview, a path with a dot segment",
+      "location": "/.//evil.example.net",
+      "redirectLocale": "nb",
+      "locale": "en",
+      "preview": true,
+      "origins": {
+        "en": "https://example.com",
+        "nb": "https://example.no"
+      },
+      "to": "/?aronia_locale=nb"
+    },
     {
       "name": "the same locale",
       "location": "/a",

@@ -1280,7 +1280,7 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
 - The token travels in the URL **fragment**, which browsers never send to servers, so it doesn't end up in server,
   proxy or CDN logs. A tiny bootstrap page posts it to the adapter route, which swaps it for an HttpOnly cookie
   straight away. It never sits in client-readable storage. The redirect target must be a same-origin relative
-  path. Preview links use the site's `preview` host when one is configured. The cookie is partitioned (CHIPS) so the preview also works inside the admin's iframe.
+  path without dot segments, so it stays one whatever is done to it afterwards. Preview links use the site's `preview` host when one is configured. The cookie is partitioned (CHIPS) so the preview also works inside the admin's iframe.
 - **Live preview through server re-rendering.** When a draft changes, the bridge receives an SSE event and asks the
   framework to refresh. The server re-renders with the new draft data, so it works the same with server components,
   islands and plain SSR, and no client-side data patching is needed. Since M17-B the admin's pane also
@@ -1308,7 +1308,7 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
     `#token=arp_…`, removes it from the address bar and posts it with the path as a form;
   - `POST /__aronia/preview` checks the token with the CMS, sets `aronia_preview` (`HttpOnly; Secure; SameSite=None;
     Partitioned; Path=/; Expires=` the token's expiry) and answers 303 to the path (`safeRedirectPath`: one leading
-    `/`, no scheme, host, backslash or control character; anything else goes to `/`); an invalid token is 401 and sets
+    `/`, no scheme, host, backslash, control character or dot segment (`.`, `..`, `%2e` included); anything else goes to `/`); an invalid token is 401 and sets
     nothing;
   - `GET /__aronia/preview/exit?path=…` clears the cookie and redirects; a browser that says the request comes from another site
     (`Sec-Fetch-Site: cross-site`) gets a 403, since only the site's own badge links there (`Aronia.Razor`'s does the same);
