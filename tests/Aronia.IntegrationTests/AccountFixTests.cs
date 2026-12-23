@@ -93,4 +93,135 @@ public sealed partial class RemoteMcpTests
         await Task.WhenAll(Enumerable.Range(2, 12).Select(i => Task.Run(() => RegisterAsync($"192.0.2.{i}"), Ct)));
         Assert.Equal(4, await Database.ScalarAsync(setup.Host, "SELECT count(*) FROM aronia.clients WHERE kind = 'dynamic'"));
     }
+
+    [Theory]
+    [InlineData("provider")]
+    [InlineData("recovery")]
+    public async Task An_invitation_stops_working_once_its_person_has_signed_in_another_way(string way)
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        var invitation = LinkIn(LastTo(setup, "ola@example.com"), "invitation");
+
+        // Someone has the page open, too.
+        using var opened = new SignInBrowser();
+        await opened.FollowAsync(invitation, cancellationToken: Ct);
+        var flow = Regex.Match(opened.Html!, "name=\"flow\" value=\"([^\"]+)\"").Groups[1].Value;
+        var csrf = Regex.Match(opened.Html!, "name=\"csrf\" value=\"([^\"]+)\"").Groups[1].Value;
+
+        // Asking for a recovery link, which anyone can, doesn't end the invitation; signing in does.
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        using (var stillOpens = new SignInBrowser())
+        {
+            await stillOpens.FollowAsync(invitation, cancellationToken: Ct);
+            Assert.Contains("name=\"flow\"", stillOpens.Html!, StringComparison.Ordinal);
+        }
+        using var phone = new SignInBrowser();
+        if (way == "provider")
+        {
+            setup.Oidc.User = new FakeOidcUser("ola-1", "ola@example.com", "Ola");
+            using var browser = new Browser();
+            await SignInAsync(setup, browser);
+        }
+        else
+        {
+            await phone.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "recovery"), cancellationToken: Ct);
+        }
+        var passkeys = (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!;
+
+        using var late = new SignInBrowser();
+        var refused = await Assert.ThrowsAsync<SignInBrowserException>(() => late.RegisterPasskeyAsync(invitation, cancellationToken: Ct));
+        Assert.Equal(400, refused.Status);
+        Assert.Contains("You have signed in since", refused.Body, StringComparison.Ordinal);
+        Assert.Contains("/auth/signin", refused.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Ask for a new invitation", refused.Body, StringComparison.Ordinal);
+        // Nor does the page opened before go on.
+        using var http = new HttpClient(new SocketsHttpHandler { CookieContainer = opened.Cookies, UseCookies = true });
+        var (status, text) = await PostJsonAsync(http, new Uri(host.Address!, "/auth/passkeys/options"), new JsonObject { ["flow"] = flow, ["csrf"] = csrf }.ToJsonString());
+        Assert.True(status == HttpStatusCode.BadRequest, text);
+        Assert.Equal(passkeys, (int)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["passkeys"]!);
+    }
+
+    [Fact]
+    public async Task An_invitation_being_completed_waits_for_a_sign_in_under_way_and_then_refuses()
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        var accounts = host.Services.GetRequiredService<UserAccounts>();
+        var secret = LinkIn(LastTo(setup, "ola@example.com"), "invitation").Query["?token=".Length..];
+        var (flow, binding) = await accounts.BeginFlowAsync(secret, Ct);
+
+        // A sign-in holds the user's row, as every one does.
+        var signIn = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct);
+        await signIn.Identity.LockUserAsync("ola@example.com", Ct);
+        // Another request, not one inside the sign-in's (which on SQLite would join its transaction).
+        Task<SignedIn> completing;
+        using (ExecutionContext.SuppressFlow())
+        {
+            completing = Task.Run(() => accounts.CompleteFlowAsync(flow.Row.Id, binding, new NewCredential(null, "hash"), false, Ct), Ct);
+        }
+        await Task.Delay(200, Ct);
+        await signIn.Identity.RecordSignInAsync("ola@example.com", null, null, host.Clock.GetUtcNow(), Ct);
+        await signIn.CommitAsync(Ct);
+        await signIn.DisposeAsync();
+        Assert.Equal("signedIn", (await Assert.ThrowsAsync<UserAccountException>(() => completing.WaitAsync(TimeSpan.FromSeconds(30), Ct))).Reason);
+        Assert.False((bool)(await host.Authoring.GetJson("users/ola@example.com")).Json["signIn"]!["password"]!);
+    }
+
+    [Fact]
+    public async Task Disabling_a_user_ends_their_links_and_enabling_them_again_does_not_bring_them_back()
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        var invitation = LinkIn(LastTo(setup, "ola@example.com"), "invitation");
+        await InviteAsync(setup, "nora@example.com", "Nora", "editor");
+        using (var laptop = new SignInBrowser())
+        {
+            await laptop.RegisterPasskeyAsync(LinkIn(LastTo(setup, "nora@example.com"), "invitation"), cancellationToken: Ct);
+        }
+        await RequestRecoveryAsync(setup, "nora@example.com");
+        var recovery = LinkIn(LastTo(setup, "nora@example.com"), "recovery");
+        foreach (var user in new[] { "ola@example.com", "nora@example.com" })
+        {
+            (await host.Authoring.PostJson($"users/{user}/disable")).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"users/{user}/enable")).Expect(HttpStatusCode.OK);
+        }
+        foreach (var link in new[] { invitation, recovery })
+        {
+            using var late = new SignInBrowser();
+            Assert.Equal(400, (await Assert.ThrowsAsync<SignInBrowserException>(() => late.RegisterPasskeyAsync(link, cancellationToken: Ct))).Status);
+        }
+
+        // Each gets back in with a new link.
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        await RequestRecoveryAsync(setup, "nora@example.com");
+        using var ola = new SignInBrowser();
+        await ola.RegisterPasskeyAsync(LinkIn(LastTo(setup, "ola@example.com"), "invitation"), cancellationToken: Ct);
+        using var nora = new SignInBrowser();
+        await nora.RegisterPasskeyAsync(LinkIn(LastTo(setup, "nora@example.com"), "recovery"), cancellationToken: Ct);
+    }
+
+    [Fact]
+    public async Task Completing_a_link_ends_the_persons_other_links()
+    {
+        await using var setup = await StartAsync();
+        await InviteAsync(setup, "ola@example.com", "Ola", "editor");
+        await RequestRecoveryAsync(setup, "ola@example.com");
+        var recovery = LinkIn(LastTo(setup, "ola@example.com"), "recovery");
+        using var laptop = new SignInBrowser();
+        await laptop.RegisterPasskeyAsync(LinkIn(Mail(setup).Sent.Last(m => m.Text.Contains("/auth/invitation?", StringComparison.Ordinal)), "invitation"), cancellationToken: Ct);
+        using var late = new SignInBrowser();
+        Assert.Equal(400, (await Assert.ThrowsAsync<SignInBrowserException>(() => late.RegisterPasskeyAsync(recovery, cancellationToken: Ct))).Status);
+    }
+
+    private static async Task<(HttpStatusCode Status, string Text)> PostJsonAsync(HttpClient http, Uri url, string body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        request.Headers.Add("Origin", url.GetLeftPart(UriPartial.Authority));
+        using var response = await http.SendAsync(request, Ct);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
+    }
 }

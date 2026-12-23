@@ -449,6 +449,9 @@
   <data name="Account.LinkUsedOrExpired" xml:space="preserve">
     <value>This link was used already or has expired.</value>
   </data>
+  <data name="Account.InvitationDone" xml:space="preserve">
+    <value>You have signed in since this invitation was sent, so it no longer works. Sign in the way you usually do.</value>
+  </data>
   <data name="Account.Disabled" xml:space="preserve">
     <value>This user can't sign in here. Ask an administrator.</value>
   </data>

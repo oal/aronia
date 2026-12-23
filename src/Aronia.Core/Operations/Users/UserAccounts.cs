@@ -125,7 +125,10 @@ public sealed class UserAccountException : Exception
     /// </summary>
     public const string SignInElsewhere = "signInElsewhere";
 
-    /// <summary><c>disabled</c>, <c>notInvited</c>, <c>badLink</c>, <c>locked</c>, <c>badPassword</c>, <c>throttled</c>, <c>unavailable</c>, <c>badPasskey</c>, <c>signInElsewhere</c>, <c>conflict</c>.</summary>
+    /// <summary>The invitation's person has signed in since it was sent, so it has done its job: they sign in as they do now.</summary>
+    public const string SignedIn = "signedIn";
+
+    /// <summary><c>disabled</c>, <c>notInvited</c>, <c>badLink</c>, <c>locked</c>, <c>badPassword</c>, <c>throttled</c>, <c>unavailable</c>, <c>badPasskey</c>, <c>signInElsewhere</c>, <c>signedIn</c>, <c>conflict</c>.</summary>
     public string Reason { get; }
 
     /// <summary>The message in the host's text, which the pages show in the person's language (<see cref="MessageIn"/>).</summary>
@@ -600,7 +603,7 @@ public sealed partial class UserAccounts(
         {
             throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
         }
-        await EnsureRecoverableAsync(store, link, user, ct).ConfigureAwait(false);
+        await EnsureStillMeantAsync(store, link, user, ct).ConfigureAwait(false);
         EnsureNotLocalDeveloperInvitation(link);
         return (link, user);
     }
@@ -643,18 +646,34 @@ public sealed partial class UserAccounts(
         {
             throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
         }
-        await EnsureRecoverableAsync(store, link, user, ct).ConfigureAwait(false);
+        await EnsureStillMeantAsync(store, link, user, ct).ConfigureAwait(false);
         EnsureNotLocalDeveloperInvitation(link);
         return new UserFlow(row, link, user);
     }
 
-    /// <summary>A recovery link stops working when the user was linked to an identity provider since (unless that is allowed).</summary>
-    private async ValueTask EnsureRecoverableAsync(IIdentityStore store, UserLinkRow link, UserRow user, CancellationToken ct)
+    /// <summary>
+    /// A link stops working when what it was sent for has changed: an invitation once its person has signed in, whichever
+    /// way they did (it lets in someone who has no way in yet; later it would add one beside theirs), and a recovery link when
+    /// the user was linked to an identity provider since (unless that is allowed).
+    /// </summary>
+    private async ValueTask EnsureStillMeantAsync(IIdentityStore store, UserLinkRow link, UserRow user, CancellationToken ct)
     {
+        if (link.Kind == InvitationKind && user.LastSignInAt is not null)
+        {
+            throw new UserAccountException(UserAccountException.SignedIn, new HostMessage("Account.InvitationDone"));
+        }
         if (link.Kind == RecoveryKind && !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
         {
             throw new UserAccountException("disabled", new HostMessage("Account.RecoverAtProvider"));
         }
+    }
+
+    /// <summary>Ends a user's unused invitation and recovery links and the queued emails that would make one. The user's row is locked first.</summary>
+    internal static async ValueTask EndLinksAsync(IIdentityStore store, string userId, CancellationToken ct)
+    {
+        await store.DeleteUnusedLinksAsync(userId, InvitationKind, ct).ConfigureAwait(false);
+        await store.DeleteUnusedLinksAsync(userId, RecoveryKind, ct).ConfigureAwait(false);
+        await store.DeletePendingEmailsAsync(userId, PendingEmailKinds, ct).ConfigureAwait(false);
     }
 
     /// <summary>Keeps a flow's passkey ceremony state (between the creation options and the browser's answer).</summary>
@@ -733,17 +752,21 @@ public sealed partial class UserAccounts(
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
         var flow = await GetFlowAsync(store, id, binding, now, ct).ConfigureAwait(false);
-        if (!await store.ClaimLinkAsync(flow.Link.TokenHash, now, ct).ConfigureAwait(false))
-        {
-            throw new UserAccountException("badLink", new HostMessage("Account.LinkUsed"));
-        }
+        // The user before their link, as whoever replaces or ends a user's links locks them (ADR 0022).
         var user = await store.LockUserAsync(flow.User.Id, ct).ConfigureAwait(false);
         if (user is null || user.DisabledAt is not null)
         {
             throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
         }
-        // Checked again under the user's lock: a provider linked to them since the flow was read stops a recovery.
-        await EnsureRecoverableAsync(store, flow.Link, user, ct).ConfigureAwait(false);
+        // Checked again under the user's lock: a sign-in since the flow was read ends an invitation, a provider linked since a recovery.
+        await EnsureStillMeantAsync(store, flow.Link, user, ct).ConfigureAwait(false);
+        if (!await store.ClaimLinkAsync(flow.Link.TokenHash, now, ct).ConfigureAwait(false))
+        {
+            throw new UserAccountException("badLink", new HostMessage("Account.LinkUsed"));
+        }
+        // The person has their way in: no recovery link sent to them before, or queued, adds another. (Signing in ends their invitation.)
+        await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
+        await store.DeletePendingEmailsAsync(user.Id, PendingEmailKinds, ct).ConfigureAwait(false);
         var method = credential.Passkey is not null ? "passkey" : "password";
         if (credential.Passkey is { } passkey)
         {

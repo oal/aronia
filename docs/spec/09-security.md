@@ -101,7 +101,12 @@ below). The principles below hold in both.
     stored, 7 days, single use, replaced by a new invitation); the page registers a passkey (or sets a password where allowed) and signs the person in. At most
     5 invitations to an address an hour (`rateLimited`/`tooManyEmails`). An OIDC-only installation
     (`Aronia:Identity:BuiltInUsers: false`) emails no link: the invitee signs in through the provider, and their
-    verified email finds the invited user (with `Provisioning: false` too).
+    verified email finds the invited user (with `Provisioning: false` too). **An invitation ends at its person's first
+    sign-in**, whichever way they signed in: it lets in someone who has no way in yet, and the page then says to sign in
+    as usual. Asking for a recovery link, which anyone can do for any address, doesn't end it.
+  - **One link, one way in.** Completing an invitation or a recovery link ends the person's other unused ones, and the
+    queued emails that would make one. Disabling a user ends theirs too, so enabling them again brings none back:
+    `users.recover` makes a new one.
   - **Links handed back** (`delivery: link` on `users.invite` and `users.recover`): the link is the credential and
     email only carries it, so a host without an email sender (or an administrator who would rather pass it on in
     person) gets the link in the operation's result instead: the same single-use link, valid for

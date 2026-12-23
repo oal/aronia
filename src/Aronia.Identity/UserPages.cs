@@ -54,6 +54,12 @@ internal sealed partial class IdentityEndpoints
         catch (UserAccountException ex)
         {
             var t = PageText.Of(context);
+            if (ex.Reason == UserAccountException.SignedIn)
+            {
+                await AuthPage.WriteAsync(context, t, t["Link.BrokenTitle"], $"<h1>{Encode(t["Link.BrokenTitle"])}</h1><p>{Encode(t.Of(ex))}</p>" +
+                    $"<p><a class=\"button\" href=\"{Encode($"{context.Request.PathBase}/auth/signin")}\">{Encode(t["SignIn.Submit"])}</a></p>", 400, null).ConfigureAwait(false);
+                return;
+            }
             await AuthPage.ErrorAsync(context, t, t["Link.BrokenTitle"], $"{t.Of(ex)} {t[kind == UserAccounts.InvitationKind ? "Link.AskInvitation" : "Link.AskLink"]}", 400)
                 .ConfigureAwait(false);
             return;

@@ -448,6 +448,9 @@
   <data name="Account.LinkUsedOrExpired" xml:space="preserve">
     <value>Denne lenken er allerede brukt eller har utløpt.</value>
   </data>
+  <data name="Account.InvitationDone" xml:space="preserve">
+    <value>Du har logget inn etter at denne invitasjonen ble sendt, så den virker ikke lenger. Logg inn slik du pleier.</value>
+  </data>
   <data name="Account.Disabled" xml:space="preserve">
     <value>Denne brukeren kan ikke logge inn her. Spør en administrator.</value>
   </data>
