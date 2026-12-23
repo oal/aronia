@@ -38,6 +38,8 @@ public static class AroniaQueryableExtensions
         ArgumentException.ThrowIfNullOrEmpty(locale);
         var bridge = db.GetService<IDbContextOptions>().FindExtension<AroniaOptionsExtension>()
             ?? throw new InvalidOperationException("The DbContext isn't configured with UseAronia().");
+        // As every read of content: not by a model this version of Aronia can't read (docs/spec/02-architecture.md#hosts-on-an-older-model).
+        bridge.Registry.View.EnsureReadable();
         var (_, type) = bridge.Types.Find(typeof(T));
         var definition = bridge.Registry.FindServedSite(site)
             ?? throw new ArgumentException($"'{site}' isn't a site this host serves.", nameof(site));

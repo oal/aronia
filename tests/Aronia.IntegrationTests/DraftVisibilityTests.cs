@@ -76,6 +76,26 @@ public sealed class DraftVisibilityTests
     }
 
     [Fact]
+    public async Task A_changed_minimum_reaches_the_drafts_below_a_page_that_was_taken_down()
+    {
+        EditedModel.Use(_ => { });
+        await using var host = await EditedModel.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", "main"));
+        var down = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("down", "Down", "main", home));
+        (await host.Authoring.PostJson($"entries/{down}/unpublish")).Expect(HttpStatusCode.OK);
+        var draft = await Entries.CreateAsync(host, Entries.LandingPage("draft", "Draft", "main", down));
+
+        EditedModel.Use(m => SchemaPlanTests.Type(m, "landingPage")["visibility"] = new JsonArray("members"));
+        await using var newer = await host.RestartAsync();
+
+        foreach (var entry in new[] { down, draft })
+        {
+            Assert.Equal("members", await Database.ScalarTextAsync(newer, "SELECT min(visibility) FROM aronia.draft_documents WHERE entry_id = $1::uuid", entry));
+        }
+        Assert.Equal("public", await Database.ScalarTextAsync(newer, "SELECT effective_visibility FROM aronia.entries WHERE id = $1::uuid", down));
+    }
+
+    [Fact]
     public async Task A_plan_that_changes_the_minimum_of_shared_entries_reaches_their_drafts()
     {
         EditedModel.Use(_ => { });
@@ -112,6 +132,43 @@ public sealed class DraftVisibilityTests
         await AssertAsync(host, at, "members");
         await SetAsync(host, at.Section, "public");
         await AssertAsync(host, at, "public");
+    }
+
+    /// <summary>Below a page that isn't live too: taken down whole or by its locale, or never published, set now or in a changeset.</summary>
+    [Theory]
+    [InlineData("unpublished", false)]
+    [InlineData("unpublished", true)]
+    [InlineData("byLocale", false)]
+    [InlineData("byLocale", true)]
+    [InlineData("new", false)]
+    public async Task Setting_the_visibility_of_a_page_that_isnt_live_reaches_the_drafts_below(string how, bool inChangeset)
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var down = await Entries.CreateAsync(host, Entries.Article("down", "Down", author, parent: root));
+        if (how != "new")
+        {
+            (await host.Authoring.PostConfirmed($"entries/{down}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostConfirmed($"entries/{down}/unpublish", how == "byLocale" ? new JsonObject { ["locales"] = new JsonArray("en") } : new JsonObject())).Expect(HttpStatusCode.OK);
+        }
+        var other = await Cs.CreateAsync(host);
+        string[] drafts = [await Entries.CreateAsync(host, Entries.Article("draft", "Draft", author, parent: down)),
+            await Entries.CreateAsync(host, Entries.Article("layered", "Layered", author, parent: down).With("changeset", other))];
+        var changeset = inChangeset ? await Cs.CreateAsync(host) : null;
+
+        foreach (var visibility in new[] { "members", "public" })
+        {
+            await SetAsync(host, down, visibility, changeset);
+            if (changeset is not null)
+            {
+                (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+                changeset = await Cs.CreateAsync(host);
+            }
+            foreach (var draft in drafts)
+            {
+                Assert.Equal(visibility, await Database.ScalarTextAsync(host, "SELECT max(visibility) FROM aronia.draft_documents WHERE entry_id = $1::uuid", draft));
+            }
+        }
     }
 
     [Theory]

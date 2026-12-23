@@ -24,30 +24,35 @@ internal static partial class AuthoringEndpoints
 {
     public const string BasePath = "/api/authoring/v1";
 
+    /// <summary>The headers of an API that answers JSON. An endpoint that serves something else (an asset's file) sets its own over them.</summary>
+    internal static void HardenJson(RouteGroupBuilder group) => ((IEndpointConventionBuilder)group).Finally(endpoint =>
+    {
+        var next = endpoint.RequestDelegate ?? throw new InvalidOperationException("An API endpoint needs its request delegate.");
+        endpoint.RequestDelegate = context =>
+        {
+            var headers = context.Response.Headers;
+            headers.XContentTypeOptions = "nosniff";
+            headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
+            headers["Referrer-Policy"] = "no-referrer";
+            return next(context);
+        };
+    });
+
     public static RouteGroupBuilder Map(IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup(BasePath);
         group.RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.Authoring);
         // JSON for bearer tokens, never a page: nothing may sniff, frame or render it, and no referrer leaves it (09: web
         // hardening). Set before the handler writes, on every answer (problems and rate-limit refusals too).
-        ((IEndpointConventionBuilder)group).Finally(endpoint =>
-        {
-            var next = endpoint.RequestDelegate ?? throw new InvalidOperationException("An Authoring API endpoint needs its request delegate.");
-            endpoint.RequestDelegate = context =>
-            {
-                var headers = context.Response.Headers;
-                headers.XContentTypeOptions = "nosniff";
-                headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
-                headers["Referrer-Policy"] = "no-referrer";
-                return next(context);
-            };
-        });
+        HardenJson(group);
         var catalog = endpoints.ServiceProvider.GetRequiredService<OperationCatalog>();
+
+        var openApi = new Lazy<byte[]>(() => DocumentBytes(OpenApiDocument.Build(catalog)));
 
         group.MapGet("meta", (HttpContext context) => Run(context, () => MetaAsync(context)));
         group.MapGet("operations", (HttpContext context) => Run(context, () => DescribeAllAsync(context, catalog)));
         group.MapGet("operations/{name}", (HttpContext context) => Run(context, () => DescribeAsync(context, catalog, (string)context.Request.RouteValues["name"]!)));
-        group.MapGet("openapi.json", (HttpContext context) => Run(context, () => OpenApiAsync(context)));
+        group.MapGet("openapi.json", (HttpContext context) => Run(context, () => WriteDocumentAsync(context, openApi.Value)));
         group.MapPost("auth/local", (HttpContext context) => Run(context, () => LocalLoginAsync(context)));
 
         foreach (var operation in catalog.Operations)
@@ -269,22 +274,30 @@ internal static partial class AuthoringEndpoints
         return staged ?? throw Fail.Usage(UsageReason.BadUpload, "The multipart body has no part named 'file'.", "Send the file as the 'file' part (curl -F file=@hero.jpg).");
     }
 
-    private static ProblemException TooLarge(int max) =>
-        Fail.Usage(UsageReason.TooComplex, $"The request body is larger than {max} bytes (Aronia:Query:MaxRequestBytes).", "Send a smaller request: fewer queries, a shorter document or smaller variables.");
+    /// <summary>The most bytes a JSON body may have, and the setting that says so, if one does.</summary>
+    internal readonly record struct BodyLimit(int Bytes, string? Setting)
+    {
+        public static BodyLimit Query(Aronia.Query.QueryOptions options) => new(options.MaxRequestBytes, "Aronia:Query:MaxRequestBytes");
 
-    internal static async Task<JsonObject> ReadBodyAsync(HttpContext context, int? maxBytes = null)
+        public ProblemException Exceeded() => Fail.Usage(UsageReason.TooComplex, $"The request body is larger than {Bytes} bytes{(Setting is null ? "" : $" ({Setting})")}.", "Send a smaller request.");
+    }
+
+    /// <summary>What <c>auth/local</c> reads: it answers without a token, and its body is a name and a flag.</summary>
+    private static readonly BodyLimit LocalLoginBody = new(64 * 1024, null);
+
+    internal static async Task<JsonObject> ReadBodyAsync(HttpContext context, BodyLimit? limit = null)
     {
         var request = context.Request;
         if (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method) || request.ContentLength == 0)
         {
             return [];
         }
-        if (maxBytes is { } declared && request.ContentLength > declared)
+        if (limit is { } declared && request.ContentLength > declared.Bytes)
         {
-            throw TooLarge(declared);
+            throw declared.Exceeded();
         }
         using var buffer = new MemoryStream();
-        if (maxBytes is { } max)
+        if (limit is { } max)
         {
             // Read at most one byte past the cap, so a body without a Content-Length can't make us buffer more.
             var chunk = new byte[8192];
@@ -292,9 +305,9 @@ internal static partial class AuthoringEndpoints
             while ((read = await request.Body.ReadAsync(chunk, context.RequestAborted).ConfigureAwait(false)) > 0)
             {
                 buffer.Write(chunk, 0, read);
-                if (buffer.Length > max)
+                if (buffer.Length > max.Bytes)
                 {
-                    throw TooLarge(max);
+                    throw max.Exceeded();
                 }
             }
         }
@@ -373,7 +386,7 @@ internal static partial class AuthoringEndpoints
         {
             throw Fail.Usage(UsageReason.BadInput, "POST /auth/local takes 'Content-Type: application/json'.", "Send a JSON body, such as {\"client\": \"aronia-cli\"}.");
         }
-        var body = await ReadBodyAsync(context).ConfigureAwait(false);
+        var body = await ReadBodyAsync(context, LocalLoginBody).ConfigureAwait(false);
         var client = AgentTools.Words(body["client"], "client") is { Length: > 0 and <= 64 } name ? name : "aronia-cli";
         var executor = context.RequestServices.GetRequiredService<OperationExecutor>();
         var created = await executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken
@@ -387,11 +400,14 @@ internal static partial class AuthoringEndpoints
         await JsonSerializer.SerializeAsync(context.Response.Body, created, AroniaJson.Context.CreatedToken, context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static async Task OpenApiAsync(HttpContext context)
+    /// <summary>An OpenAPI document as it is sent. It is the same for as long as the host runs, so each is written once.</summary>
+    internal static byte[] DocumentBytes(JsonObject document) => System.Text.Encoding.UTF8.GetBytes(document.ToJsonString(OpenApiDocument.WriteOptions));
+
+    internal static async Task WriteDocumentAsync(HttpContext context, byte[] document)
     {
-        var document = OpenApiDocument.Build(context.RequestServices.GetRequiredService<OperationCatalog>());
         context.Response.ContentType = "application/json; charset=utf-8";
-        await context.Response.WriteAsync(document.ToJsonString(OpenApiDocument.WriteOptions), context.RequestAborted).ConfigureAwait(false);
+        context.Response.ContentLength = document.Length;
+        await context.Response.Body.WriteAsync(document, context.RequestAborted).ConfigureAwait(false);
     }
 
     private static async Task MetaAsync(HttpContext context)

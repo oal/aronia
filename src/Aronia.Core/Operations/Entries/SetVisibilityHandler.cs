@@ -34,23 +34,25 @@ internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibilit
         // Grant limits: content.write and content.visibility where the entry is (ADR 0033).
         await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
         var info = await AffectedAsync(ctx, loaded, rule, ct).ConfigureAwait(false);
-        var live = loaded.AllParts.Any(p => p.Published is not null);
-        if (live)
+        if (loaded.AllParts.Any(p => p.Published is not null))
         {
             // Applies now, through publishing: the documents, the subtree's effective visibility, events and cache tags.
             await Publisher.RunAsync(ctx, [new EntryPlan(loaded) { Visibility = rule.Encoded }], ct).ConfigureAwait(false);
         }
         else
         {
-            // Not live: it takes the visibility when it publishes. The draft documents show it now.
+            // Not live: it takes the visibility when it publishes. The draft documents show it now, and those of the pages drafted below it.
+            var below = (await ctx.Content.GetDraftedChildrenAsync([loaded.Entry.Id], ct).ConfigureAwait(false)).Where(id => id != loaded.Entry.Id).ToList();
+            await ctx.Content.LockEntriesAsync(below, ct).ConfigureAwait(false);
             await ctx.Content.SetEntryVisibilityAsync(loaded.Entry.Id, rule.Encoded, ct).ConfigureAwait(false);
             ctx.Emit(EventTypes.EntryVisibilityChanged, loaded.Entry.Id, null,
-                new EntryVisibilityChangedPayload(loaded.Entry.Type, loaded.Entry.SiteId, rule.ToNames(), VisibilityRule.Parse(loaded.Entry.EffectiveVisibility).Requirements),
+                new EntryVisibilityChangedPayload(loaded.Entry.Type, loaded.Entry.SiteId, rule.ToNames(), VisibilityRule.Parse(loaded.Entry.EffectiveVisibility).Requirements,
+                    loaded.WasEverLive ? VisibilityRule.Parse(loaded.Entry.EffectiveVisibility).Requirements : null),
                 AroniaJson.Context.EntryVisibilityChangedPayload);
-            await DraftProjection.RefreshAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false);
+            await DraftProjection.RefreshAsync(ctx, [loaded.Entry.Id, .. below], ct).ConfigureAwait(false);
             ctx.RecordSharedStateChange(loaded.Entry.Id);
         }
-        Confirm(ctx, info, live);
+        Confirm(ctx, info, live: Publishing.LiveKeys(ctx.Schema, loaded).Count > 0);
         var after = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);
         return Unpublishing.Result(ctx, await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false), unchanged: false) with { Visibility = info };
     }
