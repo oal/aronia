@@ -68,6 +68,13 @@ internal static partial class AuthoringEndpoints
 
     private static async Task ExecuteAsync(HttpContext context, OperationDescriptor operation)
     {
+        if (context.Request.Headers.ContainsKey("webhook-id") && context.Request.Headers.ContainsKey("webhook-signature"))
+        {
+            // Before anything runs or is recorded: a refusal is an event, and a webhook that gets those events would be sent the
+            // refusal of its own delivery, and so on. No operation takes a delivery's body.
+            throw Fail.Usage(UsageReason.NotSupported, "A webhook delivery can't call an operation of the Authoring API.",
+                "Point the webhook at a receiver of your own, which checks its signature and calls the API with a request of its own.");
+        }
         var services = context.RequestServices;
         var actor = await services.GetRequiredService<IAuthoringAuthenticator>().AuthenticateAsync(context).ConfigureAwait(false);
         var executor = services.GetRequiredService<OperationExecutor>();

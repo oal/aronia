@@ -122,6 +122,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   `Content-Range`, `Expires`, `Last-Modified`): `badInput` on
   `/headers`. Its value is printable ASCII and tabs: a line break, another
   control character or a character outside ASCII is refused (`badInput` on `/headers/{name}`, without the value).
+  Header values are write-only, and go only to the server they were given for: a `webhooks.update` that changes the URL's scheme, host or port gives the
+  headers again (`{}` for none), or is `badInput` on `/headers`, naming them. The signing secret is never sent, so it stays.
 - Deliveries are signed with HMAC-SHA256 following the Standard Webhooks convention (`webhook-id`,
   `webhook-timestamp`, `webhook-signature`), so common libraries verify them.
 - A delivery worker sends them with exponential backoff and a dead-letter state. SSRF guards are checked at connect
@@ -160,6 +162,9 @@ As built (M6-A):
   `webhook-timestamp` (Unix seconds) and `webhook-signature: v1,<base64 HMAC-SHA256 of "{id}.{timestamp}.{body}">`
   keyed by the secret's bytes (the base64 after `whsec_`). `WebhookSignature.Verify` is the reference check; a receiver
   should also refuse timestamps more than five minutes off.
+- **A delivery calls no operation.** The Authoring API answers a request with `webhook-id` and `webhook-signature` with `usage`/`notSupported`
+  before it is authenticated and before anything runs or is recorded, whatever host name it came by: a refused operation is an event
+  (`operation.refused`), which a webhook calling this API would be sent again and again.
 - **Outcomes.** A 2xx succeeds. The status is the receiver's answer: a body that isn't finished within `Aronia:Webhooks:Timeout`
   (default 10 s, for the whole attempt), or whose connection ends first, is kept as far as it came and fails nothing. Any other status (or none within the timeout) is
   retried after 30 s, doubling (±10% jitter, at most 6 h) until `Aronia:Webhooks:MaxAttempts` (default 8), then the
