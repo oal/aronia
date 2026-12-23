@@ -129,16 +129,16 @@ public sealed class M10C2FixTests
         try
         {
             // What the local developer makes on a development host: every kind of token, and a service client.
-            var personal = (await host.ExecuteAsync(new CreateToken { Name = "aronia login", Scopes = ["content:read", "admin"] })).Secret;
-            var agent = (await host.ExecuteAsync(new CreateToken { Name = "Claude", Scopes = ["content:read"], Agent = true })).Secret;
-            var service = (await host.ExecuteAsync(new CreateToken { Name = "Deploy", Kind = "service", Scopes = ["content:read", "admin"], Roles = ["admin"] })).Secret;
-            var read = (await host.ExecuteAsync(new CreateToken { Name = "Front end", Kind = "read", Site = "main" })).Secret;
-            var preview = (await host.ExecuteAsync(new CreatePreviewToken { Site = "main", Shared = true })).Secret;
+            var personal = (await host.ExecuteAsync(new CreateToken { Name = "aronia login", Scopes = ["content:read", "admin"] })).Secret!;
+            var agent = (await host.ExecuteAsync(new CreateToken { Name = "Claude", Scopes = ["content:read"], Agent = true })).Secret!;
+            var service = (await host.ExecuteAsync(new CreateToken { Name = "Deploy", Kind = "service", Scopes = ["content:read", "admin"], Roles = ["admin"] })).Secret!;
+            var read = (await host.ExecuteAsync(new CreateToken { Name = "Front end", Kind = "read", Site = "main" })).Secret!;
+            var preview = (await host.ExecuteAsync(new CreatePreviewToken { Site = "main", Shared = true })).Secret!;
             // A read token made with the service token (a credential made through the local developer's).
             var chained = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["name"] = "Made by Deploy", ["kind"] = "read", ["site"] = "main" }, Bearer(service)))
                 .Expect(HttpStatusCode.Created).Json["secret"]!;
             var client = await host.ExecuteAsync(new CreateClient { Name = "CI", Roles = ["admin"] });
-            var (issued, clientToken) = await ClientTokenAsync(host, client.Client.Id, client.Secret);
+            var (issued, clientToken) = await ClientTokenAsync(host, client.Client.Id, client.Secret!);
             Assert.Equal(HttpStatusCode.OK, issued);
             foreach (var token in new[] { personal, agent, service, clientToken! })
             {
@@ -162,7 +162,7 @@ public sealed class M10C2FixTests
                 (await host.Query.GetJson("sites/main/routes", Bearer(token))).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "invalidToken");
             }
             // The client the local developer registered still gets a token, which signs in to nothing.
-            var (again, fresh) = await ClientTokenAsync(host, client.Client.Id, client.Secret);
+            var (again, fresh) = await ClientTokenAsync(host, client.Client.Id, client.Secret!);
             Assert.Equal(HttpStatusCode.OK, again);
             (await host.Authoring.GetJson("status", Bearer(fresh!))).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "invalidToken");
 

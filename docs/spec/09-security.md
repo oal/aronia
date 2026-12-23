@@ -110,7 +110,9 @@ below). The principles below hold in both.
     without a user yet (an email would have kept the first administrator's address with its owner; a link handed to
     someone with `users.manage` alone must not make them an administrator). The result is never stored with the link:
     a result implementing `IShownOnceResult` is kept without its secret wherever the executor keeps results for a retry
-    (idempotency keys, a confirm token's claim), so a replay answers without it. Events record the delivery
+    (idempotency keys, a confirm token's claim), so a replay answers without it. Every result with a secret does so: new
+    tokens and preview tokens (their link, which carries the token, included), service clients' secrets and webhooks'
+    signing secrets. A caller whose first answer was lost makes another and revokes that one. Events record the delivery
     (`user.invited`'s `delivery`, `user.recoveryLinkMade`), never the link. The CLI's `aronia users invite --link` and
     `aronia users recover --link` print it, `--open` opens it in the browser (to set up your own passkey); the admin's
     People page shows it with a copy button.
@@ -1399,7 +1401,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   pseudonym too, and the throttles and queued recovery requests keyed by their address are removed. Content records
   (versions, drafts, changesets) and platform rows (`job_runs.actor`, `webhooks.created_by`, `blobs.created_by`) keep
   the actor reference they were written with, and an idempotency key's stored result (24 hours) keeps the response
-  as sent.
+  as sent, without a secret it showed once.
 
 ## Threats and where they are handled
 

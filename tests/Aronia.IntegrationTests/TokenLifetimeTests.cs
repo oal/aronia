@@ -142,4 +142,41 @@ public sealed class TokenLifetimeTests
         await work.Operations.LockTokensAsync(Ct);
         await work.CommitAsync(Ct);
     }
+
+    [Fact]
+    public async Task A_secret_shown_once_is_not_kept_for_a_retry()
+    {
+        await using var host = await Hosts.StartAsync();
+        async Task<JsonObject> TwiceAsync(string path, JsonObject? body, string key)
+        {
+            var first = (await host.Authoring.PostJson(path, body?.DeepClone(), r => r.Headers.Add("Idempotency-Key", key))).Json;
+            var secret = (string)first["secret"]!;
+            Assert.NotEmpty(secret);
+            var again = await host.Authoring.PostJson(path, body?.DeepClone(), r => r.Headers.Add("Idempotency-Key", key));
+            Assert.Equal("true", again.Header("Aronia-Idempotent-Replay"));
+            Assert.Null(again.Json["secret"]);
+            Assert.Null(again.Json["url"]);
+            Assert.Equal(0, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.idempotency_keys WHERE result::text LIKE '%{secret}%'"));
+            foreach (var name in new[] { "token", "client", "webhook" })
+            {
+                Assert.Equal((string?)first[name]?["id"], (string?)again.Json[name]?["id"]);
+            }
+            return first;
+        }
+        await TwiceAsync("tokens", new JsonObject { ["name"] = "Script" }, "k-token");
+        await TwiceAsync("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true }, "k-preview");
+        var client = await TwiceAsync("clients", new JsonObject { ["name"] = "Pipeline", ["roles"] = new JsonArray("viewer") }, "k-client");
+        await TwiceAsync($"clients/{client["client"]!["id"]}/rotate-secret", null, "k-rotate");
+        await TwiceAsync("webhooks", new JsonObject { ["name"] = "Site", ["url"] = "https://www.example.com/hooks", ["events"] = new JsonArray("entry.published") }, "k-webhook");
+    }
+
+    [Fact]
+    public async Task Every_result_with_a_secret_says_so()
+    {
+        await using var host = await Hosts.StartAsync();
+        var results = host.Services.GetRequiredService<OperationCatalog>().Operations.Select(o => o.ResultType).Distinct()
+            .Where(t => t.GetProperty("Secret") is not null && t != typeof(ClientView)).ToList();   // a client's view has the start of it, to tell it by
+        Assert.Contains(typeof(CreatedToken), results);
+        Assert.All(results, t => Assert.True(typeof(IShownOnceResult).IsAssignableFrom(t), $"{t.Name} carries a secret and is stored with it for a retry"));
+    }
 }

@@ -211,6 +211,8 @@ export class AroniaSession {
     });
     const expiresAt = new Date(Date.now() + (this.options.previewLifetimeMs ?? 2 * 60 * 60 * 1000)).toISOString();
     const preview = await this.call("preview.createToken", { site: this.site, changesets: [changeset.id], shared: false, expiresAt });
+    // Only a repeated call's answer has no secret, and this call has no idempotency key to be repeated by.
+    if (preview.secret === null) throw new Error("The host answered without the preview token's secret.");
     return new WorkerSpace(this, label, changeset.id, preview.secret, preview.token.id, sandboxRoot);
   }
 }
