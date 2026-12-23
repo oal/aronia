@@ -52,10 +52,11 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    after the publish lock: nothing holding a user's lock exclusively ever waits for the publish lock, changeset or
    entry locks, so this can't close a cycle.
    Then a sync source's lock (advisory, `aronia.sync:{name}`, M10-B): `sync.pull` and `sync.push` take their
-   source's first, and hold it while a pull reads the source over HTTP. `system.reset`'s real call (not its dry run, nor
+   source's first; a pull reads the source over HTTP before its transaction, holding nothing, and checks under the lock that its
+   cursor is still the one it read from. `system.reset`'s real call (not its dry run, nor
    a call that stops for its confirm token) takes every source's, configured or stored, in name order, then its table
-   locks (`entries` and `events`, ACCESS EXCLUSIVE, which its `TRUNCATE` takes anyway) before any write: so a pull in
-   flight commits first and the reset then clears what it wrote, or waits and reads the source from the start. No
+   locks (`entries` and `events`, ACCESS EXCLUSIVE, which its `TRUNCATE` takes anyway) before any write: so a pull that is
+   writing commits first and the reset then clears what it wrote, or waits and reads the source from the start. No
    transaction waiting for the reset's tables holds a sync source's lock (a sync holding one makes the reset wait before
    it takes them), and the reset takes no advisory lock after them.
 2. The publish lock (advisory), then the changeset lock (advisory; shared for a write into it, exclusive to publish,

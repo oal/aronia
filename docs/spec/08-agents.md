@@ -303,7 +303,11 @@ need none. Agents also confirm every destructive operation whatever it changes (
 draft-only entry or recorded in their changeset, and `schema.apply`. `changesets.abandon` is confirmed by everyone, people and
 scripts too, as `system.reset` is: nothing it removes can be restored, so its dry run always issues a token and the call
 without one is `needs_confirmation`/`confirmTokenRequired` (`aronia cs abandon` asks on a terminal and wants
-`--confirm` elsewhere). The operation metadata MCP tool annotations will use (`effect`, `idempotent`, `destructive`, `dryRun`,
+`--confirm` elsewhere). `aronia dev --reset`, which is local rather than an operation, follows the same rule: on a
+terminal it asks with what will be lost; elsewhere it stops before changing or starting anything with
+`needs_confirmation`/`confirmTokenRequired`, what will be lost and the `fix` command carrying `--confirm <token>`
+(`--dry-run` returns the token without failing). Its stateless token binds that database and its state for ten minutes;
+it is a confirmation, not a security boundary. The operation metadata MCP tool annotations will use (`effect`, `idempotent`, `destructive`, `dryRun`,
 `longRunning`, permissions, examples and reasons) is published by `GET /operations` and the OpenAPI document.
 
 ## Plans
@@ -623,7 +627,7 @@ v1 completes it as described here:
     content:write"`. The issuer is `Aronia:Identity:Issuer`, required outside development (the host doesn't start without
     it); in development, unset, it is the request's origin.
   - `/oauth/authorize` takes a client id that is an https URL to a Client ID Metadata Document (http on loopback in
-    development only), fetched through the SSRF guard (addresses checked at connect time, no redirects, 16 KB, 10
+    development only; its redirect URIs carry no user name, fragment or control character), fetched through the SSRF guard (addresses checked at connect time, no redirects, 16 KB, 10
     seconds), validated (`client_id` exactly the URL, `client_name`, `redirect_uris`, public client) and cached in
     `client_metadata_cache` as its `Cache-Control` allows (5 minutes to a day; it must be served as `application/json`,
     and `retention.expired` deletes documents past their lifetime). The redirect URI must be one of the
@@ -1269,7 +1273,8 @@ are built so the provider's prompt cache hits:
 - **Rate limit:** the `assistant` policy counts turns per person.
 - **Storage:** `assistant_usage` (user, day, model, the four token counts, turns), made by the package's startup task
   in plain SQL as `Aronia.Search.Vector` makes its tables ([10](10-platform.md#modules)). The `assistant.usage.prune`
-  job (destructive, daily) removes rows older than 90 days. No content, prompt or answer is stored or logged,
+  job (destructive, daily) removes rows older than 90 days, and `users.delete` a deleted person's at once (`IUserRecords`, which a
+  module that keeps rows by user registers). No content, prompt or answer is stored or logged,
   except what a provider's own error message repeats: its first 300 characters go to the log, without the key.
 
 *As built (M22-B):* the budget is checked before the turn (refused with `budgetSpent`, unless it answers a confirmation:

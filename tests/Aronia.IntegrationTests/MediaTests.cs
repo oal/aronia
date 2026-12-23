@@ -138,6 +138,13 @@ public sealed class MediaTests : IDisposable
         (await host.Authoring.GetJson($"uploads/{sha}")).Expect(HttpStatusCode.OK);
         (await host.Authoring.GetJson($"uploads/{new string('0', 64)}")).Problem(HttpStatusCode.NotFound, "not_found", "blob");
         (await host.Authoring.PostJson("uploads", new JsonObject())).Problem(HttpStatusCode.BadRequest, "usage", "badUpload");
+        foreach (var type in new[] { "multipart/form-data", "multipart/form-data; boundary", "multipart/form-data; boundary=\"x", "multipart/form-data;;=" })
+        {
+            using var malformed = new ByteArrayContent([1, 2, 3]);
+            malformed.Headers.TryAddWithoutValidation("Content-Type", type);
+            var answer = await host.Authoring.PostAsync(new Uri("uploads", UriKind.Relative), malformed, Ct);
+            new Reply(answer.StatusCode, JsonNode.Parse(await answer.Content.ReadAsStringAsync(Ct)), answer).Problem(HttpStatusCode.BadRequest, "usage", "badUpload");
+        }
 
         var (asset, _) = await PublishedImageAsync(host, jpeg, new JsonObject { ["x"] = 0.25, ["y"] = 0.5 });
         var stored = (await host.Authoring.GetJson($"entries/{asset}")).Expect(HttpStatusCode.OK).Json["fields"]!["blob"]!;

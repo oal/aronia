@@ -81,9 +81,14 @@ internal static class PreviewRoutes
         Redirect(context, PreviewRules.Enter(CookieHeader(context), token, posted("path"), posted("admin"), posted("slot"), posted("locale"), AdminOrigin(context), row.ExpiresAt, secure));
     }
 
-    public static void Exit(HttpContext context)
+    public static async Task ExitAsync(HttpContext context)
     {
         context.Response.Headers.CacheControl = NoStore;
+        if (!PreviewRules.MayExit(context.Request.Headers["Sec-Fetch-Site"].FirstOrDefault()))
+        {
+            await RefuseAsync(context, StatusCodes.Status403Forbidden, "Preview is left from this site's own pages only.").ConfigureAwait(false);
+            return;
+        }
         Redirect(context, PreviewRules.Exit(context.Request.Query["path"].FirstOrDefault(), context.Request.Query["slot"].FirstOrDefault(),
             context.RequestServices.GetRequiredService<RazorSiteOptions>().SecurePreviewCookies));
     }

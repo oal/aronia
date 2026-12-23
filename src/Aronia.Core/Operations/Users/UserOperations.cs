@@ -1048,7 +1048,7 @@ internal sealed class RevokeInvitationHandler(AccessOptions access, UserOptions 
     }
 }
 
-internal sealed class DeleteUserHandler(AccessOptions access, TokenAuthenticator authenticator) : IOperationHandler<DeleteUser, UserDeleted>
+internal sealed class DeleteUserHandler(AccessOptions access, TokenAuthenticator authenticator, IEnumerable<IUserRecords> records) : IOperationHandler<DeleteUser, UserDeleted>
 {
     public async ValueTask<UserDeleted> Handle(DeleteUser op, OperationContext ctx, CancellationToken ct)
     {
@@ -1091,6 +1091,10 @@ internal sealed class DeleteUserHandler(AccessOptions access, TokenAuthenticator
             }
             authenticator.ForgetUser(user.Id);
         });
+        foreach (var kept in records)
+        {
+            ctx.OnCommitted(token => kept.DeleteUserAsync(user.Id, token));
+        }
         return new UserDeleted(user.Id, true);
     }
 }

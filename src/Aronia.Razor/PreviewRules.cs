@@ -206,6 +206,12 @@ internal static partial class PreviewRules
         return (target, set);
     }
 
+    /// <summary>
+    /// Whether a request may leave preview: only the site's own pages link there, so one a browser says comes from another
+    /// site (<c>Sec-Fetch-Site: cross-site</c>) doesn't. A browser that doesn't say, an address typed by hand and curl do.
+    /// </summary>
+    public static bool MayExit(string? fetchSite) => fetchSite != "cross-site";
+
     /// <summary>What leaving preview sends back: the slot's cookies cleared, or the plain ones.</summary>
     public static (string Location, IReadOnlyList<string> Cookies) Exit(string? path, string? slot, bool secure) => (SafeRedirectPath(path), IsSlot(slot)
         ? [Clear(SlotTokenCookie(slot!), secure), Clear(SlotAdminCookie(slot!), secure), Clear(SlotCookie, secure, httpOnly: false)]

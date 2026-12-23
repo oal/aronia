@@ -29,7 +29,7 @@ public sealed record HostInfo(string Environment, IReadOnlyList<string> Roles)
 }
 
 [Operation("system.status", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, and the storage provider's own findings (SQLite: backups, the file's size and where it is).")]
+    Summary = "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), the connections this process may open beside the database's max_connections, the storage provider's own findings (SQLite: backups, the file's size and where it is), and published redirects of the sites the actor may read whose from has a query or fragment (with redirectsTruncated when there are more than 50).")]
 [HttpEndpoint("GET", "status")]
 [OperationExample("The host's status", "{}")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -53,7 +53,7 @@ public sealed record SystemStatus(
     /// <summary>The database's environment identity and this host's configured one (M10-B).</summary>
     public EnvironmentView? Identity { get; init; }
 
-    /// <summary>The site addresses this host's CMS has too, and what is published at one of them.</summary>
+    /// <summary>The site addresses this host's CMS has too, and what is published at one of them, only for sites the actor may read.</summary>
     public AddressStatus? Addresses { get; init; }
 
     /// <summary>The connections this process may open beside the database's limit (null where storage keeps no pools).</summary>
@@ -61,7 +61,22 @@ public sealed record SystemStatus(
 
     /// <summary>The storage provider's findings on its own database (null where it has none to give).</summary>
     public Storage.StorageStatus? Storage { get; init; }
+
+    /// <summary>
+    /// Published manual redirects of the sites the actor may read whose <c>from</c> holds a query or a fragment, stored before
+    /// publishing refused them: the first <see cref="StoredRedirectLimit"/> by site and entry id. Publishing one again is refused
+    /// until those characters are left out.
+    /// </summary>
+    public IReadOnlyList<StoredRedirect>? Redirects { get; init; }
+
+    /// <summary>Whether there are more matching published redirects than <see cref="StoredRedirectLimit"/> shown in <see cref="Redirects"/>.</summary>
+    public bool? RedirectsTruncated { get; init; }
+
+    public const int StoredRedirectLimit = 50;
 }
+
+/// <summary>A published manual redirect whose <c>from</c> holds a query or a fragment (docs/spec/03-content-model.md#routes).</summary>
+public sealed record StoredRedirect(Guid Entry, string Site, string From);
 
 /// <summary>
 /// Where sites and the CMS share an address here (docs/spec/03-content-model.md#reserved-addresses-m19), and the published
@@ -247,6 +262,7 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
             await environment.RefreshAsync(ctx.Session, ct).ConfigureAwait(false);
         }
         var consumers = await ctx.Session.Events.GetConsumersAsync(CountLimit, ct).ConfigureAwait(false);
+        var (redirects, redirectsTruncated) = await StoredRedirectsAsync(ctx, ct).ConfigureAwait(false);
         return new SystemStatus(
             host?.Environment ?? "production",
             roles,
@@ -261,7 +277,24 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
             Addresses = await Entries.ReservedAddresses.StatusAsync(ctx, ct).ConfigureAwait(false),
             Connections = await storage.GetConnectionBudgetAsync(ctx.Session, ct).ConfigureAwait(false),
             Storage = await storage.GetStatusAsync(ctx.Session, ct).ConfigureAwait(false),
+            Redirects = redirects,
+            RedirectsTruncated = redirectsTruncated,
         };
+    }
+
+    private static async ValueTask<(IReadOnlyList<StoredRedirect> Items, bool Truncated)> StoredRedirectsAsync(OperationContext ctx, CancellationToken ct)
+    {
+        if (ctx.Schema.Types.FirstOrDefault(t => t.IsRedirect) is not { } redirect)
+        {
+            return ([], false);
+        }
+        var sites = ctx.Schema.Sites.Where(s => ctx.Actor.ReadsSite(s.Id)).Select(s => s.Id).ToList();
+        if (sites.Count == 0)
+        {
+            return ([], false);
+        }
+        var found = await ctx.Content.FindRedirectsWithQueryOrFragmentAsync(redirect.Key, sites, SystemStatus.StoredRedirectLimit + 1, ct).ConfigureAwait(false);
+        return ([.. found.Take(SystemStatus.StoredRedirectLimit).Select(r => new StoredRedirect(r.Entry, r.Site, r.From))], found.Count > SystemStatus.StoredRedirectLimit);
     }
 }
 

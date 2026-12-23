@@ -125,7 +125,7 @@ describe("the template registry", () => {
   });
 
   it("writes the front end's own words in the page's locale", () => {
-    const nb = { ...page, entry: { ...article, locale: "nb" } };
+    const nb = { ...page, entry: { ...article, locale: "nb" as const } };
     const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={nb} />);
     expect(html).toContain('<p class="eyebrow kind kind-guide">Veiledning</p>');
     expect(html).toContain('<span class="author">av Ingrid</span>');

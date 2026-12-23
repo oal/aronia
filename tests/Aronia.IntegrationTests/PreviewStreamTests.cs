@@ -110,6 +110,15 @@ public sealed class PreviewStreamTests
         // A shared draft changes all of them.
         (await Cs.PatchAsync(host, pages[0], null, new JsonObject { ["heading"] = "Shared" })).Expect(HttpStatusCode.OK);
         Assert.Equal("shared,mine,stack", await ChangedAsync(theirs));
+        // A refused write is recorded in the event log and changes none.
+        var secret = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["name"] = "Reader", ["scopes"] = new JsonArray("content:read") })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        var after = await CheckAsync();
+        using (var reader = host.CreateAuthoringClient(secret))
+        {
+            (await reader.PatchJson($"entries/{pages[0]}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "No" } })).Problem(HttpStatusCode.Forbidden, "refused", "missingScope");
+        }
+        Assert.Equal(1, await Database.CountEventsAsync(host, "operation.refused"));
+        Assert.Equal("", await ChangedAsync(after));
         // Without a cursor the stream starts now.
         Assert.False((await ReadyAsync(host, tokens["shared"], null, timeout.Token)).Changed);
         Assert.False((await ReadyAsync(host, tokens["shared"], "", timeout.Token)).Changed);

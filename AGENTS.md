@@ -200,6 +200,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   operation once as many run at once as the pool has connections (#427). The two tests that run every operation do so with one connection
   (`OneOperationsConnection`), where such a wait fails with "The connection pool has been exhausted". They see the passkeys'
   only refused, and no restored database: `A_passkey_is_added_with_one_connection_for_operations` and `RestoredModeTests` have those (#441).
+- Every `refused` problem an operation ends with is recorded as `operation.refused` by the executor (`RecordRefusalAsync`, as often as `RefusalLimit` takes it):
+  never record one in a handler. A module that keeps rows by user registers an `IUserRecords` (`users.delete` calls it), and one that sends anything to an address
+  from configuration an `IUnencryptedConnections` (the startup warning, [09](docs/spec/09-security.md#unencrypted-connections)).
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
@@ -243,7 +246,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   web assets under `/admin-demo/` (`MapStaticAssets` serves them), for the site to take at Aronia's version. The site's
   docs open it at one part of the admin with `?scene=<name>` (`demo/scenes.ts`; the library scenes run on the stories'
   fixtures) and show screenshots of those scenes: `scripts/admin-demo-shots.mjs` captures them, with named pins found by
-  selector, into `artifacts/admin-demo/shots` when packing with `-p:AdminDemoShots=true` (nuget.yml does). A pin's
+  selector, into `artifacts/admin-demo/shots` when packing with `-p:AdminDemoShots=true` (nuget.yml does). Every shot is
+  also saved at the script's `WIDTHS` and listed under `sources` in `shots.json`, the site's `srcset`. A pin's
   selector must find exactly one visible element, or that pack (and CI, which captures them too) fails: move the pin (and
   tell the site if it is renamed). The scenes' own actions work on content kept in memory (`test/demo-scenes.test.ts`).
   The app never imports `demo/`;
@@ -523,7 +527,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   publishes (`sync_pending_bases`, computed with `Publisher.Prepare`); settling one a person published takes those as
   the bases, never the entries' state when the next sync runs (an edit made after that publish must stay a conflict).
 - Images (M10-A): every upload and render checks `ImageLimits.Check` on the header the processor's `Probe` reads
-  (frames, decoded bytes); keep new decoding paths behind it. AVIF encodes take an `AvifBudget` slot (non-blocking for
+  (frames, decoded bytes), after `ImageParts.Check` counted the file's segments, chunks or boxes; keep new decoding paths behind both. AVIF encodes take an `AvifBudget` slot (non-blocking for
   requests, which fall back to WebP with `no-store`; blocking for the `transforms.avif` job). Tests: `MediaAvifTests`
   (hold the budget with `AvifBudget.TryEnter()` to force the fallback; run the job with `JobScheduler.RunPendingAsync`).
 - The EF Core bridge (`src/Aronia.EntityFrameworkCore`, [10](docs/spec/10-platform.md#ef-core-beside-aronia)) reads the

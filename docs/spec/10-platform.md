@@ -186,7 +186,9 @@ As built (M6-A):
   are refused, redirects are never followed, no proxy is used, and response reads are capped. A webhook URL must be
   absolute http(s) without credentials, https outside development, and not a private literal address.
   `Aronia:Webhooks:AllowPrivateTargets` allows private targets; unset, it allows them in development only (where the
-  front end runs on localhost).
+  front end runs on localhost). A webhook from configuration can be allowed one by itself, over http too:
+  `Aronia:Webhooks:Endpoints:{name}:AllowPrivateTargets`, for a front end on the host's own network. Webhooks made through the API
+  stay with public targets.
 - **Revalidation payload** (the contract `@aronia-cms/tanstack-start` and the other adapters implement in
   `handleRevalidate(request)`): one message per publish, `{ "type": "aronia.revalidate", "timestamp",
   "data": { "tags": ["e:…", "l:main:article:en", "a:…", "r:main:en", …], "event": { "id", "type", "at" },
@@ -385,7 +387,8 @@ A small scheduler kept in the database, with no external dependency.
   nothing until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
   Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
   the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
-  `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `blobs.collect` (04:00,
+  `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `runs.prune` (03:20, destructive: runs that finished more than
+  `Aronia:Retention:Runs` ago, 30 days, with their plans), `blobs.collect` (04:00,
   destructive: blobs nothing references, after a day's grace, and their cached transforms), `transforms.cleanup`
   (04:15: cached transforms unused for 30 days, except AVIF preset renders the background job made) and `transforms.avif` (M10-A, every 15 minutes and queued with the
   trigger `request` by an AVIF fallback: AVIF renders in the background, [media](#media)). `AddIdentity()` adds `users.recovery` (M8-A2: queued account emails —
@@ -550,7 +553,8 @@ public sealed class NotifySlack : IEventHandler
   - chunking for long rich text;
   - an HNSW index, with the dimension taken from configuration and checked at startup;
   - **hybrid** ranking by reciprocal rank fusion of full-text and vector results.
-- Query API search (`GET /search`) respects site, locale, visibility and preview overlays. Authoring search also
+- Query API search (`GET /search`) respects site, locale, visibility, a listing's `where` (applied before candidates
+  are chosen, in full text and vector search) and preview overlays. Authoring search also
   includes drafts and is filtered by permissions.
 - As built (M4-B): `search_documents` holds one row per published document (shared entries once per locale, like
   published documents). The **search indexer** (`SearchIndexer`, consumer `search`, the worker role's
@@ -611,7 +615,10 @@ public sealed class NotifySlack : IEventHandler
     idempotent. Vector search trails publishing as full text does. Every build, the first included, runs under the
     consumer's claim (M10-B), so two workers never build at once and an older build can't overwrite fresher chunks.
   - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search)):
-    the query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
+    `where` filters the documents inside the nearest-chunk scan (and in full text before its candidate cap), so a
+    filtered search chooses its candidates from those it admits. If the approximate HNSW scan returns fewer chunks
+    than its limit (the iterative scan stops at `hnsw.max_scan_tuples`), the statement ranks every filtered chunk
+    exactly in a second branch instead; the exact branch is skipped when the approximate scan is full. The query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
     one within the request's `search` rate policy and this replica's own query budget, `MaxQueryEmbeddingsPerMinute`
     120 and `MaxConcurrentQueryEmbeddings` 4, apart from the indexer's pace; without room the search ranks by full
     text with a `searchFallback` warning, M10-B), the nearest chunks in the site and locale that the reader may see
@@ -639,7 +646,7 @@ public sealed class NotifySlack : IEventHandler
   are content-addressed by SHA-256, so uploading the same file twice stores it once. Uploads stream as multipart in v1. Resumable
   [tus](https://tus.io/) uploads for very large files come after v1.
 - **Images.**
-  - Probed on upload: dimensions, media type, a ThumbHash placeholder, and EXIF location stripped.
+  - Probed on upload: dimensions, media type, a ThumbHash placeholder, and coordinates stripped from its metadata.
   - **Decompression bombs are refused before decoding:** the dimensions are read from the header and checked against
     a pixel limit (default 64 megapixels) and the maximum output size.
   - Transforms with NetVips (MIT, over libvips). ImageSharp was rejected because of its licence: see
@@ -663,7 +670,8 @@ decompression-bomb checks):
 - **Blob store.** `IBlobStore` with the built-in `FileSystemBlobStore` (`cms.UseFileSystemBlobs("./data/blobs")`):
   keys `blobs/ab/cd/<sha256>.<id>` and `transforms/ab/<sha256>/<params hash>.<id>.<ext>`, written to a temporary file and moved
   into place. The id is new each time a file is stored ([removing files](#removing-files)), so a file is found by its row's
-  `storage_key`, never by its hash alone; files stored by earlier versions have keys without one, and keep them. So copying
+  `storage_key`, never by its hash alone. The folder is made for the host's user only (mode 0700 outside Windows), since it holds
+  files that aren't published; one that is there keeps its access. Files stored by earlier versions have keys without one, and keep them. So copying
   another host's folder of blobs gives this host no file: a site moved by environment sync fetches its files from the old one
   with `aronia sync files` ([11](11-dx-testing.md#environment-sync)), whatever its blob store is. A store that doesn't take a file (a folder that isn't writable, a bucket or container out of
   reach), or a host that can't stage the upload (`Aronia:Media:StagingDirectory` full or not writable), fails the upload as `unavailable`/`blobStoreUnavailable` (503; the blob row rolls back, the cause goes to the
@@ -697,15 +705,31 @@ decompression-bomb checks):
     Blobs already stored move with any copy tool: a file's key is in its row, and is the same in every store.
 - **Uploads.** `uploads.create` (`POST /api/authoring/v1/uploads`, multipart/form-data with one part named `file`,
   permission `assets.upload`) is the catalog operation whose endpoint streams: `BlobUploads` stages the part in a
-  temporary file (in `Aronia:Media:StagingDirectory`, default a `aronia-uploads` folder in the system's temp folder;
+  temporary file only the host's user may read (in `Aronia:Media:StagingDirectory`, default an `aronia-uploads` folder in the system's temp folder,
+  which is made that user's alone; when another user of the machine has it, or a file or a link has its name, the host makes one with a random name instead;
   a host that dies mid-upload leaves its file there, and every start removes staged files older than an hour) while
   hashing it, sniffs the media type from the first bytes (never the name or the client's type),
   cuts the stream off at that type's limit (`Aronia:Media:MaxImageBytes` 30 MB, `MaxVideoBytes` 1 GB,
-  `MaxAudioBytes` 200 MB, `MaxFileBytes` 100 MB), reads an image's header (no decoding) and refuses one over
-  `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose EXIF has a location without its metadata (the
-  stripped file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). An image the processor
+  `MaxAudioBytes` 200 MB, `MaxFileBytes` 100 MB), refuses an image made of too many parts (below), reads an image's header (no decoding) and refuses one over
+  `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose metadata has coordinates (the
+  re-encoded file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). Coordinates are EXIF's GPS latitude and
+  longitude, XMP's GPS properties (UTF-8 or UTF-16, and the same names in a content credential's JSON or CBOR), and the position of a
+  video a phone keeps behind a photo; empty ones don't count. The name of a place (a city, a country, a sublocation) is text someone wrote for the photo, not
+  a coordinate, and an image without coordinates is stored byte for byte. Metadata that a file has in parts is put together
+  first (a JPEG's extended XMP and content credentials, over several segments), and a PNG is read to its end: its EXIF and its texts, by name and by
+  value, compressed or in hexadecimal, before the picture or behind it. The check takes time that follows the file's size: a file whose EXIF
+  has more fields than any photo's (100 000 in all), or whose parts and texts take more than 64 MB unpacked, counts as one with coordinates.
+  - **What a re-encoded image keeps:** it is upright, with its color profile and, for an animated WebP or GIF, its frames and timing. Its
+    credits are written anew, and all other metadata goes, place names included: EXIF's `Artist`, `Copyright` and `ImageDescription`; XMP's `dc:creator`,
+    `dc:rights`, `dc:description` (in every language) and `photoshop:Credit`; IPTC's by-line, credit, copyright notice and caption. JPEG carries all three
+    kinds; PNG, WebP and AVIF carry EXIF and XMP but no IPTC; a GIF carries none, so its credits go. A kind that can't be read, that is
+    longer than 60 000 bytes, or whose texts hold coordinates, is left out whole. The new file is checked again, and refused (`usage`/`badUpload`) if coordinates are left.
+  - **Images already stored keep what they have.** The rule holds when a file is uploaded; upload an older image again to have its coordinates removed.
+
+  An image the processor
   can't read can't be checked for a location, so it is refused (`usage`/`badUpload`): HEIC, since `NetVips.Native` has
-  no HEVC decoder. The endpoint checks the scope and permission before it reads the file, and probing and stripping
+  no HEVC decoder. So a host without an image processor takes no raster image (`usage`/`notSupported`: JPEG, PNG, GIF, WebP, AVIF, HEIC), only
+  other files. Those are stored as they come: a TIFF or a camera's raw file is a file here, not an image, and it, a video or a PDF keeps its metadata. The endpoint checks the scope and permission before it reads the file, and probing and stripping
   share the transform concurrency cap. The blob is recorded once per SHA-256 (`created: false` for bytes already
   there, which starts the blob's grace period over, and puts its file again if it has gone missing: one existence check per such upload,
   a `HEAD` request on S3 and Azure). The file is put before the operation's transaction opens (its key recorded pending
@@ -788,6 +812,11 @@ decompression-bomb checks):
     are **pregenerated**, which `transforms.cleanup` keeps (they go with their blob, through `blobs.collect`), so the
     sweep and the cleanup don't render and remove the same files in turn; renders a request queued go before the
     sweep's backlog (a request for one the sweep queued moves it up), and the sweep fills at most half the queue.
+- **The parts of an image file.** Before the image library opens a file, for an upload and for every render, its parts are counted: what a library does
+  for each is work before any pixel is looked at, and for some kinds it grows with the parts before it. A JPEG may have 4 096 segments
+  (one holds up to 64 KB, so 30 MB of depth map, extended XMP or content credentials take 480), a PNG 100 000 chunks, a WebP 16 384 chunks (a frame of an
+  animation takes two or three) and an AVIF or HEIC 4 096 outermost boxes (libheif limits the inner ones). A file with more can't be read as an image
+  (`usage`/`badUpload`, `usage`/`badTransform` for a render). A GIF's blocks aren't counted: they cost next to nothing.
 - **Decompression bombs** (M10-A, beyond the pixel cap): every upload and every render reads the image's header (no
   decoding) and refuses (`usage`/`imageTooLarge`) more than `Aronia:Media:MaxPixels` (64 megapixels), a side longer
   than `MaxInputSide` (32 768), more than `MaxFrames` frames (256; animated and multi-page images), frames whose pixels
@@ -804,7 +833,7 @@ decompression-bomb checks):
   renders larger than the source (the whole box shrinks by one factor, so a crop keeps its aspect; a 64×64 upload asked
   for at `w=3840&dpr=2` comes back 64×64). Everything else (`h`, `fit`, `q`, `fp`, `png`, `dpr=3`, enlarging) needs
   `sig`: base64url of the first 16 bytes of HMAC-SHA256 over `{assetId}?{the other parameters sorted by name, as
-  name=value joined by &}` (leaving out `preview` and, since M20-C, `access`, which grant the file rather than the transform), keyed by `Aronia:Media:SigningKey` (base64) or a key the system keeps in `system_keys`
+  name=value joined by &}` (leaving out `preview` and, since M20-C, `access`, which grant the file rather than the transform), keyed by `Aronia:Media:SigningKey` (base64, at least 32 bytes; the host doesn't start with another) or a key the system keeps in `system_keys`
   (`media.signing`). A missing or wrong signature is `refused`/`signatureRequired`. `GET /api/query/v1/media/policy`
   publishes the unsigned set (`widths`, `formats`, `dpr`, `enlarge: false`, `presets`, `defaultQuality`,
   `maxDimension`) and what a signature adds (`signed`: parameters, formats, fits, the quality range, `dpr`, `enlarge`,
@@ -825,7 +854,8 @@ through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates
   Microsoft recommends against for new code and which has no implicit TLS.
 
 `AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
-development environment, and none otherwise (`Sender: none` forces it); without a sender `users.invite` and recovery are
+development environment, and none otherwise (`Sender: none` forces it; `Sender: development` outside development stops the host at startup, since it
+writes the links to the log); without a sender `users.invite` and recovery are
 `unavailable`/`emailUnavailable` by email, and work with `delivery: link` instead, the link handed to the person who
 asked ([09](09-security.md#identity)), or the host's `recovery-link` command for the first administrator. Every account email — an invitation, a recovery link an administrator made, a recovery link someone asked for on `/auth/recover` — is queued in the operation's transaction and sent by the `users.recovery` job after commit, outside any request or transaction: the operation doesn't wait for SMTP and no email goes out for a write that rolled back. The job makes the link for an invitation or administrator recovery link when it sends it (no secret is stored in the queue), and a send that fails fails the job's run and is logged (the administrator invites again or makes a new link, the person asks again); neither `users.invite`'s answer nor a recovery request says, by its answer or its timing, whether an address is a user's. Without jobs (`Aronia:Jobs:Enabled: false`), invitation and recovery emails are `unavailable`/`emailUnavailable`. One message per connection: these are rare.
 

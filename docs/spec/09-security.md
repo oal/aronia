@@ -648,7 +648,8 @@ As built (M21-A):
   `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
   limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
   tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
-  reads: another is `not_found`. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
+  reads: another is `not_found`. `system.status` lists reserved pages, shared host names and stored redirects only for
+  sites the actor may read. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
   type only, and a problem about one (in `changesets.validate`, a publish, `breaksScheduled`, or kept on a failed changeset
   or a run, where the site is stored with it) keeps its code and reason, without its detail, errors and addresses (a `treeCycle` keeps its pages, by
   id and type).
@@ -1258,15 +1259,17 @@ lists files finds it: make the asset restricted too).
 - **Uploads:**
   - the media type is detected from the bytes, not the name;
   - SVG is sanitized or served as an attachment;
-  - EXIF location data is stripped by default;
+  - coordinates are stripped, from whichever metadata carries them;
   - size limits apply per type.
 - **Assets are served with** `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`, plus
   `Content-Disposition: attachment` for active types. A separate asset host name is recommended. Serving
   uploads from the site's own origin makes HTML and SVG uploads an XSS vector.
 - As built (M6-A): the media type is sniffed from the first bytes; uploads are cut off at their type's size limit as
-  they stream; an image's header is checked against the pixel limit before anything decodes it (the v0 subset of
-  decompression-bomb checks); EXIF location data is stripped by re-encoding without metadata (and transforms never carry
-  metadata), and an image the processor can't read for its location (HEIC, without an HEVC decoder) is refused; the
+  they stream; an image made of more parts than any real one is refused before the image library opens it ([10](10-platform.md#media)), and its header is checked against the pixel limit before anything decodes it (the v0 subset of
+  decompression-bomb checks); coordinates (EXIF, XMP, a content credential) are stripped by re-encoding without metadata but the credits (and transforms never carry
+  metadata; [10](10-platform.md#media) has the rule), and an image that can't be checked for it is refused: HEIC, without an HEVC
+  decoder, and every raster image on a host without an image processor; staged uploads and the file system store's folder are
+  readable by the host's user only; the
   scope and permission are checked before the upload is read; served names are ASCII in `filename` with the UTF-8
   name in `filename*`; unsigned transforms never enlarge the source, so the unsigned space stays small; SVG is never transformed and is served as an attachment; every asset response has `nosniff` and
   `Content-Security-Policy: sandbox`. Sanitizing SVG is not built (it is served as an attachment instead).
@@ -1278,10 +1281,20 @@ lists files finds it: make the asset restricted too).
 
   As built (M6-A) for webhooks: `SafeHttp` resolves the host in its connect callback and connects only to an address it
   checked (so the answer can't change between check and connect), refuses private, loopback, link-local, CGNAT,
-  multicast, documentation and reserved ranges (IPv4-mapped and NAT64 addresses by their IPv4 address), follows no
+  multicast, documentation and reserved ranges (IPv4-mapped and NAT64 addresses by their IPv4 address; of IPv6, only what is
+  routed on the internet is allowed, so neither Teredo nor 6to4), follows no
   redirect, uses no proxy, times out after 10 seconds and reads at most 2 KB of a response. Outside development a
-  webhook URL must be https and not a private literal; `Aronia:Webhooks:AllowPrivateTargets` changes that.
+  webhook URL must be https and not a private literal; `Aronia:Webhooks:AllowPrivateTargets` changes that for all,
+  and `Aronia:Webhooks:Endpoints:{name}:AllowPrivateTargets` for one from configuration.
 
+- <a id="unencrypted-connections"></a>**Unencrypted connections.** Outside development a host logs one warning at startup that names the
+  settings whose connections may go unencrypted to somewhere that isn't clearly a private network (`UnencryptedConnectionsWarning`): a sync
+  source, a webhook from configuration, an assistant model, the embedding provider, an S3 or Azure store, an identity provider or a statistics `Forward:Url` on `http:`,
+  `Aronia:Email:Smtp:Security=none`, and a Postgres connection string whose `SSL Mode` is `Disable`, `Allow` or `Prefer` (Npgsql's default, which
+  goes on without TLS when the server offers none). It gives the setting and the host name, never a URL or a connection string. Private and loopback addresses,
+  Unix sockets, names without a dot (a container's or a service's) and names under `.localhost`, `.local`, `.internal`, `.lan`, `.home.arpa`, `.svc` and the like are
+  quiet. It is a warning because a host can't tell a tunnel or a VPN from the internet by a name. A module that sends anything to
+  an address from configuration registers an `IUnencryptedConnections`.
 - **The review and approval UI** (M8-C, `Aronia.Admin`'s `AddAdmin()`, [ADR 0024](../adr/0024-admin-on-react-and-tanstack.md);
   since M11-B part of the admin's shell, [13](13-admin.md#structure)): `/admin/changesets` lists every changeset the
   actor can see, filtered by whose (waiting for my review, owned by me, written to by me), state and kind;
@@ -1409,12 +1422,16 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 ## Audit
 
 - **The event log is the audit trail** ([10 Platform](10-platform.md#event-log)). Every operation that changes
-  something writes events with the full actor: user, client id and name, connection, IP, and the changeset. Each
+  something writes events with its actor (user, client id and name) and the changeset. Each
   event references the versions it created. Refusals are recorded too (as `operation.refused`, rate-limited), so
   attempts to get around a rule are visible. As built (M3): writes' events carry the actor and its client; tokens
-  write `token.created` and `token.revoked` (audit class, never the secret); refusals by the policy write
-  `operation.refused`. As built (M7): connections write `authorization.created` and `authorization.revoked`, and an
-  OAuth client's writes carry it as the actor's client; recording the IP is v1. As built (M8-A): `user.invited`,
+  write `token.created` and `token.revoked` (audit class, never the secret); refusals
+  write `operation.refused`: the policy's, and the rules' in handlers (a grant's limit, four-eyes, a missing step-up; every `refused` problem), a run's chunks included,
+  with the operation, the reason, and the entry and changeset the call names. They are limited so nobody can fill the log
+  (`RefusalLimit`, per process): the same refusal once a minute, and 30 a minute for an actor; the `aronia.operation.executions` metric counts every one.
+  A call without a valid token is no refusal of an operation, and writes nothing. As built (M7): connections write `authorization.created` and `authorization.revoked`, and an
+  OAuth client's writes carry it as the actor's client. An event's actor is the user, the client and the assistant's mark: the IP address, the token, the
+  session and the connection aren't recorded. As built (M8-A): `user.invited`,
   `user.joined` (an invitation accepted), `user.provisioned` (just in time), `user.rolesChanged` (assigned or from a
   provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (M11-A2 adds `user.preferencesChanged`, M15-B `user.invitationRevoked`, and
   handed links `user.invited`'s `delivery` and `user.recoveryLinkMade`); a sign-in itself writes no event. M8-B1 adds
@@ -1428,7 +1445,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 - It is queryable (`GET /events`, `aronia events`) and retained forever by default. An audit that is only a log
   category disappears at the Warning log level.
 - When a user is deleted, their name and email are redacted from events. A pseudonymous id stays. As built (M8-A):
-  `users.delete` replaces the user's id with `deleted-user:{random}` as the actor and as `user` in payloads (and
+  `users.delete` removes the assistant's usage rows, and replaces the user's id with `deleted-user:{random}` as the actor and as `user` in payloads (and
   wherever an actor's or a payload's `client` spells it, as a personal token named after them would), and removes
   `email`, `name` and `userName` from those payloads (by index). Since M12-A the actor references inside payloads get
   the pseudonym the same way, without a `name` or `email`: since M12-A2 exactly the members that hold one

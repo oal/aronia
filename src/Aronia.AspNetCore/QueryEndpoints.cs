@@ -579,6 +579,7 @@ internal static class QueryEndpoints
 
     private static async Task OpenApiAsync(HttpContext context)
     {
+        QueryApi.CheckKnown(context, []);
         context.Response.ContentType = "application/json; charset=utf-8";
         await context.Response.WriteAsync(QueryOpenApi.Build().ToJsonString(OpenApiDocument.WriteOptions), context.RequestAborted).ConfigureAwait(false);
     }
@@ -726,6 +727,7 @@ internal static class QueryApi
              new("locale", "query", "string", "The locale the path is in: required with a host per locale, where the path doesn't say it; otherwise the path's prefix says it (a locale given is the one looked in)."), SelectQuery], "Resolved",
             async context =>
             {
+                CheckKnown(context, ["path", "locale", "select"]);
                 var scope = await QueryEndpoints.ScopeAsync(context, Route(context, "site")).ConfigureAwait(false);
                 var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
                 var result = await Engine(context).ResolveAsync(scope, context.Request.Query["path"].ToString(), Query(context, "locale"), Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
@@ -735,6 +737,7 @@ internal static class QueryApi
             [new("url", "query", "string", "The absolute http or https URL, with the locale prefix in its path (none with a host per locale). Its fragment is ignored, and its query string too unless it redirects from an alias.", Required: true), SelectQuery], "Resolved",
             async context =>
             {
+                CheckKnown(context, ["url", "select"], hint: "Percent-encode the URL in url=; a URL's own query string otherwise arrives as this request's parameters.");
                 var target = UrlTargets.Match(context.RequestServices.GetRequiredService<SiteOrigins>(), Query(context, "url"));
                 var scope = await QueryEndpoints.ScopeAsync(context, target.Site.Id).ConfigureAwait(false);
                 if (target.Redirect is { } redirect)
@@ -857,15 +860,16 @@ internal static class QueryApi
                 await QueryEndpoints.WriteAsync(context, scope,
                     await Engine(context).FeedAsync(scope, Query(context, "since"), Int(context, "limit"), context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
             }),
-        new("search", "search", "Search in a locale: { items, next }, best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search).",
+        new("search", "search", "Search in a locale: { items, next }, best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search). where filters the documents before the ranked candidates are chosen.",
             [SiteQuery, new("q", "query", "string", "What to search for (1 to 256 characters).", Required: true), new("type", "query", "string", "A content type (or several, separated by commas)."),
-             LocaleQuery, new("mode", "query", "string", "fts (the default), semantic (by meaning) or hybrid (both, fused by reciprocal rank); semantic and hybrid need vector search (Aronia.Search.Vector)."), SelectQuery, LimitQuery, CursorQuery,
+             LocaleQuery, WhereQuery,
+             new("mode", "query", "string", "fts (the default), semantic (by meaning) or hybrid (both, fused by reciprocal rank); semantic and hybrid need vector search (Aronia.Search.Vector)."), SelectQuery, LimitQuery, CursorQuery,
              new("snippet", "query", "string", "true adds meta.snippet to each item: an excerpt of its searchable text, { text, matches: [{ start, end }] } with the matches as UTF-16 offsets, and section, the heading above the first match in a rich text field."),
              new("prefix", "query", "string", "true searches as you type: the last word of q, when q doesn't end in a space, also finds the words it begins (full text only).")], "SearchList",
             async context =>
             {
                 var scope = await QueryEndpoints.ScopeAsync(context, Query(context, "site")).ConfigureAwait(false);
-                CheckKnown(context, ["site", "q", "type", "locale", "mode", "select", "limit", "cursor", "snippet", "prefix"]);
+                CheckKnown(context, ["site", "q", "type", "locale", "mode", "select", "limit", "cursor", "snippet", "prefix"], allowWhere: true);
                 var snippet = Query(context, "snippet");
                 if (snippet is not (null or "true" or "false"))
                 {
@@ -878,7 +882,7 @@ internal static class QueryApi
                 }
                 var request = new SearchRequest
                 {
-                    Q = Query(context, "q"), Type = Query(context, "type"), Locale = Query(context, "locale"), Mode = Query(context, "mode"),
+                    Q = Query(context, "q"), Type = Query(context, "type"), Locale = Query(context, "locale"), Where = Where(context), Mode = Query(context, "mode"),
                     Select = Query(context, "select"), Limit = Int(context, "limit"), Cursor = Query(context, "cursor"), Snippet = snippet == "true",
                     Prefix = prefix == "true",
                 };
@@ -915,7 +919,11 @@ internal static class QueryApi
             ResultDescription = "{ data, errors, extensions.cacheTags }, as for GET (Cache-Control: no-store or private).",
         },
         new("graphql.schema", "graphql/schema", "The GraphQL schema as SDL: what the model build commits as aronia.graphql (introspection is answered in development only).", [], "GraphQLSchema",
-            GraphQLEndpoint.SchemaAsync)
+            context =>
+            {
+                CheckKnown(context, []);
+                return GraphQLEndpoint.SchemaAsync(context);
+            })
         {
             ResultContentType = "application/graphql", ResultDescription = "The SDL, with an ETag of the read schema's manifest hash.",
         },
@@ -935,18 +943,37 @@ internal static class QueryApi
             ResultDescription = "The file (range requests, ETag), with nosniff, Content-Security-Policy: sandbox, an attachment disposition for active types, and immutable caching when v names the current blob.",
         },
         new("media.policy", "media/policy", "The transform policy: what an asset URL may ask for without a signature (widths, formats, dpr, presets; never enlarged), and what a signed one may add.", [], "MediaPolicy",
-            QueryEndpoints.MediaPolicyAsync),
+            context =>
+            {
+                CheckKnown(context, []);
+                return QueryEndpoints.MediaPolicyAsync(context);
+            }),
         new("preview", "preview", "The preview handshake's check: send a preview token (Authorization: Bearer arp_…) and get its site, the changesets of its stack, whether shared drafts are under them, whether it reads what is published only or a published changeset's version overlay (versions: changeset and side), when it expires, and the origin the host serves its admin at (null without one); private, no-store.",
-            [], "PreviewSession", QueryEndpoints.PreviewSessionAsync)
+            [], "PreviewSession",
+            context =>
+            {
+                CheckKnown(context, []);
+                return QueryEndpoints.PreviewSessionAsync(context);
+            })
         {
             ResultDescription = "The token's preview session (Cache-Control: private, no-store).",
         },
         new("preview.stream", "preview/stream", "The preview bridge's feed, as server-sent events for a preview token (Authorization: Bearer arp_…): ready, then change (with the event log position) whenever shared drafts, publishing or the stack's changesets record an event; expired when the token does. Adapters proxy it to the browser.",
-            [new("since", "query", "string", "The cursor of the preview session the page was rendered with: ready then says whether the stack has changed since (changed). A Last-Event-ID header (each event's id is a cursor) goes before it. One this host can't read, or longer than 1000 characters, is refused (badCursor).")], "EventStream", QueryEndpoints.PreviewStreamAsync)
+            [new("since", "query", "string", "The cursor of the preview session the page was rendered with: ready then says whether the stack has changed since (changed). A Last-Event-ID header (each event's id is a cursor) goes before it. One this host can't read, or longer than 1000 characters, is refused (badCursor).")], "EventStream",
+            context =>
+            {
+                CheckKnown(context, ["since"]);
+                return QueryEndpoints.PreviewStreamAsync(context);
+            })
         {
             ResultContentType = "text/event-stream", ResultDescription = "An event stream (Cache-Control: private, no-store).",
         },
-        new("schema", "schema", "The applied schema manifest (what codegen reads with --from), with an ETag of its hash and the Aronia-Schema header.", [], "Manifest", QueryEndpoints.SchemaAsync),
+        new("schema", "schema", "The applied schema manifest (what codegen reads with --from), with an ETag of its hash and the Aronia-Schema header.", [], "Manifest",
+            context =>
+            {
+                CheckKnown(context, []);
+                return QueryEndpoints.SchemaAsync(context);
+            }),
         new("health", "health", "Whether the host serves reads: { status: ready | schemaPending, schema, readSchema }. Always 200.", [], "Health", QueryEndpoints.HealthAsync)
         {
             ResultDescription = "The status (Cache-Control: no-store).",
@@ -969,13 +996,16 @@ internal static class QueryApi
         : throw Fail.Usage(UsageReason.BadInput, $"{name} must be a whole number.", null, [new ProblemError("/" + name, "badInput", text)]);
 
     /// <summary>Unknown query parameters are a usage error naming the known ones (silently ignoring them hides typos).</summary>
-    private static void CheckKnown(HttpContext context, IReadOnlyCollection<string> known, bool allowWhere = false)
+    internal static void CheckKnown(HttpContext context, IReadOnlyCollection<string> known, bool allowWhere = false, string? hint = null)
     {
         foreach (var name in context.Request.Query.Keys)
         {
             if (!known.Contains(name) && !(allowWhere && name.StartsWith("where", StringComparison.Ordinal)))
             {
-                throw Fail.Usage(UsageReason.BadInput, $"'{name}' isn't a parameter of this endpoint.", $"Its parameters: {string.Join(", ", known)}{(allowWhere ? ", where[…]" : "")}.",
+                var parameters = known.Count == 0 && !allowWhere
+                    ? "It takes no parameters."
+                    : $"Its parameters: {string.Join(", ", known)}{(allowWhere ? ", where[…]" : "")}.";
+                throw Fail.Usage(UsageReason.BadInput, $"'{name}' isn't a parameter of this endpoint.", hint is null ? parameters : $"{parameters} {hint}",
                     [new ProblemError("/" + name, "badInput", "unknown parameter")]);
             }
         }

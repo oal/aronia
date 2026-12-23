@@ -32,6 +32,9 @@ public interface IAssistantUsageStore
     /// <summary>The person's tokens on a day, per model.</summary>
     Task<IReadOnlyDictionary<string, AssistantTokens>> ReadAsync(string userId, DateOnly day, CancellationToken ct);
 
+    /// <summary>Removes all that is kept about a person, whose user was deleted.</summary>
+    Task DeleteUserAsync(string userId, CancellationToken ct);
+
     /// <summary>Removes the days before <paramref name="before"/>; returns how many rows went.</summary>
     Task<int> PruneAsync(DateOnly before, CancellationToken ct);
 }

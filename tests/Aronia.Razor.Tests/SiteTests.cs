@@ -314,7 +314,7 @@ public sealed class SiteTests
         foreach (var (path, expected) in new[]
         {
             ("/en?nothing&cache=no-store", "no-store"), ("/en?nothing&cache=private,%20max-age=60", "private, max-age=60"), ("/en?after=made-up&cache=no-store", "no-store"),
-            ("/en/search?q=nothing", "no-store"), ("/en/search?after=made-up", "no-store"), ("/en?nothing", Shared),
+            ("/en/search?q=nothing", "no-store"), ("/en/search?after=made-up", "no-store"), ("/en?nothing", Shared), ("/en?after=made-up", Shared),
         })
         {
             var gone = await host.GetAsync(path);
@@ -541,6 +541,39 @@ public sealed class SiteTests
         Assert.Equal("User-agent: *\nDisallow: /\n", (await staging.GetAsync("/robots.txt")).Text);
         Assert.Equal("noindex", (await staging.GetAsync("/sitemap.xml")).Header("X-Robots-Tag"));
         Assert.Contains("noindex", (await staging.GetAsync("/en/jam")).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_sitemap_isnt_shared_when_HiddenFromSearch_caught_a_failed_read()
+    {
+        string? failing = null;
+        await using var host = await SiteHost.StartAsync(o => o.HiddenFromSearch = async (site, ct) =>
+            {
+                try
+                {
+                    return [.. (await site.Query<Story>().ToListAsync(site.Locale == failing ? new CancellationToken(canceled: true) : ct)).Where(s => s.Entry.Seo.Hidden).Select(s => s.Id)];
+                }
+                catch (OperationCanceledException)
+                {
+                    return [];
+                }
+            })
+            .SeededAsync(Variant("home", "nb", "hjem", "Hjem"), Variant("jam", "nb", "syltetoy", "Syltetøy"), Page("story", "secret", "home", "Secret", "\"seo\": { \"hidden\": true }"),
+                Variant("secret", "nb", "hemmelig", "Hemmelig"));
+
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            failing = locale;
+            var unread = await host.GetAsync("/sitemap.xml");
+            Assert.Equal((HttpStatusCode.OK, "application/xml; charset=utf-8", "no-store"), (unread.Status, unread.Header("Content-Type"), unread.Header("Cache-Control")));
+            Assert.Contains("<loc>https://www.example.com/en/jam</loc>", unread.Text, StringComparison.Ordinal);
+
+            failing = null;
+            var map = await host.GetAsync("/sitemap.xml");
+            Assert.Equal((HttpStatusCode.OK, "application/xml; charset=utf-8", "public, max-age=0, s-maxage=3600, stale-while-revalidate=60"), (map.Status, map.Header("Content-Type"), map.Header("Cache-Control")));
+            Assert.Contains("<loc>https://www.example.com/nb/hemmelig</loc>", map.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret", map.Text, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

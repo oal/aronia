@@ -19,12 +19,15 @@ internal static class DoctorCommand
 {
     /// <summary>A consumer this many events behind, or with an event waiting this long, is lagging.</summary>
     private const long LagEvents = 1000;
+
+    /// <summary>How many matching published redirects <c>system.status</c> shows at most (<c>StoredRedirectLimit</c> in the core).</summary>
+    private const int RedirectLimit = 50;
     private static readonly TimeSpan LagAge = TimeSpan.FromMinutes(5);
 
     public static Command Create(CliContext context, Func<CliOutput> output, Func<Command> root)
     {
         var command = new Command("doctor",
-            "Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API and preview URLs. Each finding has a severity and a fix.");
+            "Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API, preview URLs and stored redirects. Each finding has a severity and a fix.");
         Verb.Local(command, output, async (parse, ct) =>
         {
             var findings = new JsonArray();
@@ -256,6 +259,19 @@ internal static class DoctorCommand
                     add("reservedAddress", "warning",
                         $"The page {page!["entry"]} is published at {page["path"]} in '{page["site"]}' ({page["locale"]}), but {page["address"]} belongs to {((string?)page["address"] == "/__aronia" ? "the site's front end" : "the CMS there")}: visitors don't get the page, and publishing it again is refused.",
                         "give the page another slug and publish it" + ((string?)page["address"] == "/__aronia" ? "" : ", or give the CMS a host name of its own (Aronia:Admin:Origin and Aronia:Identity:Issuer)"), name);
+                }
+                var redirects = status["redirects"]?.AsArray() ?? [];
+                foreach (var redirect in redirects)
+                {
+                    add("redirectFrom", "warning",
+                        $"The redirect {redirect!["entry"]} in '{redirect["site"]}' is from '{redirect["from"]}', which has a query or fragment: a redirect is from a path only, and publishing it again is refused until those characters are left out.",
+                        "edit the redirect's from to the path without the query or fragment and publish it", name);
+                }
+                if ((bool?)status["redirectsTruncated"] == true)
+                {
+                    add("redirectFrom", "warning",
+                        $"Only the first {RedirectLimit} published redirects whose 'from' has a query or fragment are shown.",
+                        "edit and publish these redirects without the query or fragment, then run doctor again to see the rest", name);
                 }
                 if (status["connections"] is JsonObject pools)
                 {

@@ -1,6 +1,7 @@
 # The public demo of the sample site: Postgres, the sample host and its front end, on one domain behind Dokploy's
 # Traefik. The host serves /admin, /api, /auth, /oauth, /mcp and /.well-known; every other path goes to the front end,
 # which also serves the second site (the help centre, docs) on DOCS_DOMAIN when it is set.
+# TLS must end in front of Traefik's HTTP entrypoint (web), which the routers below use: every origin here is https.
 # README.md beside this file has the steps: first deploy, first sign-in, seeding, resetting.
 #
 # Set these in Dokploy (Environment tab), or in a .env file beside this one:
@@ -57,8 +58,9 @@ services:
       # The front end's server-side reads come from the internal network: keep them out of the per-IP rate limits.
       Aronia__RateLimits__ExemptNetworks__0: 172.31.241.0/24
       # Every publish (and a reset) posts a signed revalidate webhook to the front end, which purges its page cache.
-      Aronia__Webhooks__AllowPrivateTargets: "true"
       Aronia__Webhooks__Endpoints__web__Url: http://kitchensink-web:3000/__aronia/revalidate
+      # Only this webhook may post to the internal network, not the ones made in the admin.
+      Aronia__Webhooks__Endpoints__web__AllowPrivateTargets: "true"
       Aronia__Webhooks__Endpoints__web__Kind: revalidate
       Aronia__Webhooks__Endpoints__web__Secret: whsec_${REVALIDATE_SECRET:?set REVALIDATE_SECRET}
       # Invitations go out as links to pass on. To send them by email, add Aronia__Email__From and
