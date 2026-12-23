@@ -69,17 +69,38 @@ public sealed class HostileImageTests : IDisposable
             "xmp-utf16" => Encoding.Unicode.GetBytes("GPSLatitude=''"),
             _ => [0xA9, .. "xyz"u8],
         };
-        var bytes = new byte[8 * 1024 * 1024];
-        Jpeg(32, 32).CopyTo(bytes, 0);
-        for (var at = 4096; at + unit.Length <= bytes.Length; at += unit.Length)
+        byte[] Of(int size)
         {
-            unit.CopyTo(bytes, at);
+            var bytes = new byte[size];
+            Jpeg(32, 32).CopyTo(bytes, 0);
+            for (var at = 4096; at + unit.Length <= bytes.Length; at += unit.Length)
+            {
+                unit.CopyTo(bytes, at);
+            }
+            return bytes;
         }
         var uploads = new Aronia.Media.BlobUploads(new Aronia.Media.MediaOptions { StagingDirectory = _blobs }, new Aronia.Media.FileSystemBlobStore(_blobs), new NetVipsImageProcessor());
         var watch = Stopwatch.StartNew();
-        using var upload = await uploads.StageAsync(new MemoryStream(bytes), "photo.jpg", Ct);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"{kind}: {watch.Elapsed}");
+        using var upload = await uploads.StageAsync(new MemoryStream(Of(8 * 1024 * 1024)), "photo.jpg", Ct);
+        Assert.True(watch.Elapsed < RequestBudget, $"{kind}: {watch.Elapsed}");
         Assert.Equal(located, upload.LocationStripped);
+
+        // In one piece, the best of a few runs, so a busy machine counts for little: a scan that starts over takes 16 times as long for 4 times the bytes.
+        var (small, large) = (Of(1024 * 1024), Of(4 * 1024 * 1024));
+        var (quarter, whole) = (double.MaxValue, double.MaxValue);
+        for (var i = 0; i < 5; i++)
+        {
+            quarter = Math.Min(quarter, Took(small));
+            whole = Math.Min(whole, Took(large));
+        }
+        Assert.True(whole / Math.Max(quarter, 5) <= 10, $"{kind}: {quarter} ms, then {whole} ms");
+
+        static double Took(byte[] data)
+        {
+            var clock = Stopwatch.StartNew();
+            Aronia.Media.LocationMetadata.IsIn(data);
+            return clock.Elapsed.TotalMilliseconds;
+        }
 
         using var stopped = new CancellationTokenSource();
         await stopped.CancelAsync();
