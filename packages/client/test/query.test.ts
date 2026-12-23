@@ -715,6 +715,18 @@ describe("trees and navigation", () => {
     await expect(client.tree({ maxNodes: 0 })).rejects.toThrow(/maxNodes/);
   });
 
+  it("asks for as many pages at a time as pageSize says", async () => {
+    const { impl, calls } = fakeFetch([() => json(page([item("0", null, 0, true), item("1", "0", 1)], "c1")), () => json(page([item("2", "0", 1)], null))]);
+    const client = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+    const tree = await client.tree({ pageSize: 2, maxNodes: 3 });
+    expect(tree.truncated).toBe(false);
+    expect(shape(tree.root)).toEqual({ "0": ["1", "2"] });
+    const params = calls.map((c) => new URL(c.url).searchParams);
+    expect(params.map((p) => p.get("limit"))).toEqual(["2", "1"]);
+    expect(params.some((p) => p.has("pageSize"))).toBe(false);
+    for (const pageSize of [0, 1.5, 501]) await expect(client.tree({ pageSize })).rejects.toThrow(/pageSize/);
+  });
+
   it("starts over once when the tree changes between pages, then keeps the first copy of a page and drops orphans", async () => {
     const { impl, calls } = fakeFetch([
       () => json(page([item("0", null, 0, true), item("1", "0", 1)], "c1", "7")),

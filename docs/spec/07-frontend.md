@@ -1170,13 +1170,15 @@ Pick the read by what the navigation is:
     each with `hasChildren`, which says whether to draw an arrow that opens it. A section of thousands of children
     pages by `next` (`cms.pages(...)`), so a long list can load as it scrolls.
   - *A whole structure* (a site's or section's whole menu, a mega-menu, a client-side tree, a static build's
-    navigation): `cms.tree({ root, depth, maxNodes })` walks every page of the walk and returns `{ root, truncated }`,
+    navigation): `cms.tree({ root, depth, maxNodes, pageSize })` walks every page of the walk and returns `{ root, truncated }`,
     `root` nested (each page with `children`, siblings in order). It stops at `maxNodes` pages (10 000 by default),
     and then `truncated` is true. The tree may change while it reads: when a page's `meta.treeVersion` differs from
     the first page's, it starts over once; if it changes again, it keeps what it read and drops pages it saw twice and
     pages whose parent it didn't see. A walk whose root stopped being live is a `not_found` error. Each page is up to
     500 pages of the tree in one request, a few milliseconds at the host, so even 100 000 pages are 201 requests
-    (about 3 s); read a tree that size at build time or behind a cache rather than per request. `nestTree(items)`
+    (about 3 s); read a tree that size at build time or behind a cache rather than per request. `pageSize` (1 to 500) asks
+    for fewer at a time, for a `select` that costs more than a request may at 500 (`usage`/`tooComplex`,
+    [06](06-api.md#query-api)). `nestTree(items)`
     nests pages read by hand, such as from `cms.pages(cms.q.tree(...))`.
 - **A huge section listed as content** (an archive of thousands of articles under one parent, sorted by date):
   `cms.entries(type, { where: { parent: id }, sort, limit })`, paged by `next` (`count: "exact"` gives the number of

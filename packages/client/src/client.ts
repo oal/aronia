@@ -435,10 +435,12 @@ export interface TreeOptions<S extends SchemaShape, X> extends SiteOption<S> {
   cursor?: string;
 }
 
-/** `cms.tree`'s options: the tree's, and how many pages to collect at most. */
+/** `cms.tree`'s options: the tree's, how many pages to collect at most, and how many to ask for at a time. */
 export interface TreeWalkOptions<S extends SchemaShape, X> extends Omit<TreeOptions<S, X>, "limit" | "cursor"> {
   /** The most pages to collect (default 10 000): the walk stops there and the result says `truncated`. */
   maxNodes?: number;
+  /** The most pages one request asks for, 1 to 500 (default 500): fewer for a `select` the host refuses as `tooComplex` at this many. */
+  pageSize?: number;
 }
 
 export interface SingletonOptions<S extends SchemaShape, X> extends SiteOption<S> {
@@ -984,6 +986,10 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
   async function tree<X>(options?: TreeWalkOptions<S, X> & RequestOptions): Promise<Tree<unknown>> {
     const max = options?.maxNodes ?? DEFAULT_TREE_NODES;
     if (!Number.isInteger(max) || max < 1) throw new TypeError(`maxNodes must be a whole number of at least 1; it is ${String(max)}.`);
+    const pageSize = options?.pageSize ?? MAX_PAGE;
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE) {
+      throw new TypeError(`pageSize must be a whole number from 1 to ${MAX_PAGE}; it is ${String(pageSize)}.`);
+    }
     const base = q.tree(options as TreeOptions<S, Select<S, PageKeyOf<S>> | undefined>);
     type Page = { id: string; sys: { parent: string | null } };
     for (let attempt = 0; ; attempt++) {
@@ -994,7 +1000,7 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       let restart = false;
       for (;;) {
         const page = await run<TreePage<Page>>(
-          { ...base, args: { ...base.args, limit: Math.min(MAX_PAGE, max - items.length), ...(cursor === undefined ? {} : { cursor }) } } as unknown as Query<TreePage<Page>, "tree">,
+          { ...base, args: { ...base.args, limit: Math.min(pageSize, max - items.length), ...(cursor === undefined ? {} : { cursor }) } } as unknown as Query<TreePage<Page>, "tree">,
           options,
         );
         if (version !== undefined && page.meta.treeVersion !== version && attempt === 0) {
