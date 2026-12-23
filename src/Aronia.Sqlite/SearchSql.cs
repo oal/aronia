@@ -260,7 +260,11 @@ internal static class SearchSql
     private static (string Vector, string? Words) Vectors(SearchDocumentText text, string config) =>
         (SearchText.Vector(text, config), WordForms.Has(config) ? SearchText.Vector(text, SearchText.Simple) : null);
 
-    /// <summary>Brings the search documents of entries, published and drafted in every layer, in line with their documents.</summary>
+    /// <summary>
+    /// Brings the search documents of entries, published and drafted in every layer, in line with their documents. This
+    /// runs inside the caller's single-writer transaction, so no other writer can change a document between its read and
+    /// its write (unlike Postgres, where the indexer guards the etag and rereads a changed document).
+    /// </summary>
     public static void Index(SqliteDb db, IReadOnlyCollection<Guid> ids, SearchRules fields, DateTimeOffset now)
     {
         var configs = new Dictionary<string, string>(StringComparer.Ordinal);

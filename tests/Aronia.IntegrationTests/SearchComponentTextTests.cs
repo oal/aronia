@@ -662,4 +662,46 @@ public sealed class SearchComponentTextTests
         Assert.Empty(await IdsAsync(objectHidden, "search?site=docs&type=article&q=Zebraobjsecret"));
         EditedModel.Use(_ => { });
     }
+
+    [Fact]
+    public async Task Nested_text_is_capped_at_100000_characters_per_entry_in_document_order()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        const string before = "Zebracapbefore";
+        const string pairMark = "Zebracapemoji";
+        var filler = SearchTexts.NestedTextLimit - before.Length - 1 - 1 - pairMark.Length;
+        var first = before + " " + new string('a', filler) + "\U0001F992" + pairMark + " Zebracapafter";
+        var own = new string('o', SearchTexts.NestedTextLimit + 100) + " Zebraownuncapped";
+        JsonObject Item(string key, string question) => new()
+        {
+            ["key"] = key,
+            ["type"] = "faqItem",
+            ["fields"] = new JsonObject { ["question"] = question, ["answer"] = Doc(Para("x")) },
+        };
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("cap", "Cap page", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = own,
+            ["sections"] = new JsonArray(new JsonObject
+            {
+                ["key"] = "f",
+                ["type"] = "faq",
+                ["fields"] = new JsonObject
+                {
+                    ["items"] = new JsonArray(Item("i1", first), Item("i2", "Zebracapaftersecond")),
+                },
+            }),
+        }));
+        await IndexAsync(host);
+        // The entry's own text is not capped, and the nested text keeps the emoji and the marker at the 100,000 code-point boundary.
+        foreach (var found in new[] { before, pairMark, "Zebraownuncapped" })
+        {
+            Assert.Equal([article], await IdsAsync(host, $"search?site=docs&type=article&q={found}"));
+        }
+        // Cut in document order after the cap: neither the rest of the first question nor the second one is indexed.
+        foreach (var absent in new[] { "Zebracapafter", "Zebracapaftersecond" })
+        {
+            Assert.Empty(await IdsAsync(host, $"search?site=docs&type=article&q={absent}"));
+        }
+    }
 }

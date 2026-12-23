@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Postgres;
 using Aronia.Query;
 using Aronia.Search;
 using Aronia.Storage;
@@ -306,11 +307,150 @@ public sealed class SearchSnippetTests
         var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
         const int Depth = 1100;
         var body = """{"type":"doc","content":[""" + string.Concat(Enumerable.Repeat("""{"type":"blockquote","content":[""", Depth)) + string.Concat(Enumerable.Repeat("]}", Depth)) + "]}";
-        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,body}', $1::jsonb) WHERE entry_id = $2", body, Guid.Parse(guide));
+        await Database.ExecuteAsync(host,
+            "UPDATE aronia.published_documents SET doc = jsonb_set(jsonb_set(doc, '{fields,body}', $1::jsonb), '{sys,title}', '\"Zebradeeptitle\"') WHERE entry_id = $2",
+            body, Guid.Parse(guide));
         var later = await Entries.CreateAndPublishAsync(host, Entries.Article("later", "Later", author, parent: root, extra: new JsonObject { ["summary"] = "A zebra." }));
         await IndexAsync(host);
         Assert.Contains("zebra", (string?)Snippet(await SearchAsync(host, "q=zebra&select=sys"), later)["text"], StringComparison.Ordinal);
         Assert.Equal(1, await UnusedAsync(host));
+        // The document couldn't be parsed, but its title from head is still indexed.
+        var found = (await SearchAsync(host, "q=Zebradeeptitle&select=sys"))["items"]!.AsArray();
+        Assert.Equal([guide], [.. found.Select(i => (string)i!["id"]!)]);
+    }
+
+    [Fact]
+    public async Task A_document_changing_during_indexing_is_reread_before_its_text_is_written()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite reads and writes an index batch in one single-writer transaction, so a document cannot change between them.");
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("reread", "Reread page", author, extra: new JsonObject { ["summary"] = "Zebrabeforechange" }));
+        await IndexAsync(host);
+        Assert.Equal([article], [.. (await SearchAsync(host, "q=Zebrabeforechange&select=sys"))["items"]!.AsArray().Select(i => (string)i!["id"]!)]);
+        var store = (PostgresQueryStore)host.Services.GetRequiredService<IStorage>().Query;
+        var changes = 0;
+        store.AfterPublishedRead = async () =>
+        {
+            if (Interlocked.Exchange(ref changes, 1) == 0)
+            {
+                await Database.ExecuteAsync(host,
+                    "UPDATE aronia.published_documents SET etag = etag || '-changed', doc = jsonb_set(doc, '{fields,summary}', to_jsonb($1::text)) WHERE entry_id = $2",
+                    "Zebranewafterchange", Guid.Parse(article));
+            }
+        };
+        try
+        {
+            await IndexAsync(host);
+        }
+        finally
+        {
+            store.AfterPublishedRead = null;
+        }
+        Assert.Equal([article], [.. (await SearchAsync(host, "q=Zebranewafterchange&select=sys"))["items"]!.AsArray().Select(i => (string)i!["id"]!)]);
+        Assert.Contains("Zebranewafterchange", (string?)Snippet(await SearchAsync(host, "q=Zebranewafterchange&select=sys"), article)["text"], StringComparison.Ordinal);
+        Assert.Empty((await SearchAsync(host, "q=Zebrabeforechange"))["items"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task A_new_document_changing_during_indexing_still_gets_a_row_and_is_reread()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite reads and writes an index batch in one single-writer transaction.");
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("newchanging", "New changing", author, extra: new JsonObject { ["summary"] = "Zebraoldnew" }));
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.search_documents WHERE entry_id = $1", Guid.Parse(article));
+        var store = (PostgresQueryStore)host.Services.GetRequiredService<IStorage>().Query;
+        var changes = 0;
+        store.AfterPublishedRead = async () =>
+        {
+            if (Interlocked.Exchange(ref changes, 1) == 0)
+            {
+                await Database.ExecuteAsync(host,
+                    "UPDATE aronia.published_documents SET etag = etag || '-changed', doc = jsonb_set(doc, '{fields,summary}', to_jsonb($1::text)) WHERE entry_id = $2",
+                    "Zebraafternew", Guid.Parse(article));
+            }
+        };
+        try
+        {
+            await IndexAsync(host);
+        }
+        finally
+        {
+            store.AfterPublishedRead = null;
+        }
+        Assert.Equal([article], [.. (await SearchAsync(host, "q=Zebraafternew&select=sys"))["items"]!.AsArray().Select(i => (string)i!["id"]!)]);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1 AND snippet_etag = ''", Guid.Parse(article)));
+    }
+
+    [Fact]
+    public async Task A_document_that_keeps_changing_keeps_its_existing_tsv_and_clears_only_snippets_or_gets_a_title_row()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite reads and writes an index batch in one single-writer transaction.");
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("churn", "Churn title", author, parent: root, extra: new JsonObject { ["summary"] = "Zebraoriginal" }));
+        var bare = await Entries.CreateAndPublishAsync(host, Entries.Article("barechurn", "Bare churn title", author, parent: root, extra: new JsonObject { ["summary"] = "Zebrabare" }));
+        await IndexAsync(host);
+        await Database.ExecuteAsync(host, "DELETE FROM aronia.search_documents WHERE entry_id = $1", Guid.Parse(bare));
+        var store = (PostgresQueryStore)host.Services.GetRequiredService<IStorage>().Query;
+        var changes = 0;
+        store.AfterPublishedRead = async () =>
+        {
+            var n = Interlocked.Increment(ref changes);
+            await Database.ExecuteAsync(host,
+                "UPDATE aronia.published_documents SET etag = etag || '-' || $1::text, doc = jsonb_set(doc, '{fields,summary}', to_jsonb($2::text)) WHERE entry_id = ANY($3)",
+                n.ToString(System.Globalization.CultureInfo.InvariantCulture), "Zebrachurn" + n.ToString(System.Globalization.CultureInfo.InvariantCulture), new[] { Guid.Parse(article), Guid.Parse(bare) });
+        };
+        try
+        {
+            await IndexAsync(host);
+        }
+        finally
+        {
+            store.AfterPublishedRead = null;
+        }
+        // The existing row kept its tsv and words; only snippets were cleared.
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1 AND tsv @@ websearch_to_tsquery('english', 'Zebraoriginal') AND words @@ to_tsquery('simple', 'Zebraoriginal') AND snippet_etag = '' AND snippet_text = ''",
+            Guid.Parse(article)));
+        // The entry that had no row got a title row from head, so it is still found.
+        Assert.Equal([bare], [.. (await SearchAsync(host, "q=Bare&select=sys"))["items"]!.AsArray().Select(i => (string)i!["id"]!)]);
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1 AND tsv @@ websearch_to_tsquery('english', 'Bare') AND snippet_etag = ''",
+            Guid.Parse(bare)));
+    }
+
+    [Fact]
+    public async Task A_draft_changing_during_indexing_is_reread_for_the_draft_search_documents()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite reads and writes an index batch in one single-writer transaction.");
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("draftchanging", "Draft changing", author, extra: new JsonObject { ["summary"] = "Zebradraftbefore" }));
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["summary"] = "Zebradraftmid" })).Expect(HttpStatusCode.OK);
+        await IndexAsync(host);
+        var store = (PostgresQueryStore)host.Services.GetRequiredService<IStorage>().Query;
+        var changes = 0;
+        store.AfterDraftRead = async () =>
+        {
+            if (Interlocked.Exchange(ref changes, 1) == 0)
+            {
+                await Database.ExecuteAsync(host,
+                    "UPDATE aronia.draft_documents SET etag = etag || '-changed', doc = jsonb_set(doc, '{fields,summary}', to_jsonb($1::text)) WHERE entry_id = $2 AND NOT tombstone",
+                    "Zebradraftafter", Guid.Parse(article));
+            }
+        };
+        try
+        {
+            await IndexAsync(host);
+        }
+        finally
+        {
+            store.AfterDraftRead = null;
+        }
+        var found = (await host.Authoring.GetJson("entries/search?q=Zebradraftafter")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([article], [.. found["items"]!.AsArray().Select(i => (string)i!["entry"]!["id"]!)]);
     }
 
     [Fact]

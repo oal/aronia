@@ -1606,9 +1606,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `[Searchable(Weight)]` fields at theirs, rich text by its text nodes, including those of a page's embedded components and
   plain objects at any depth and inside rich text, where the outer rich text stops at embedded components and a
   component's rich text is searched only through the component's own searchable fields; a shared component is not
-  followed; a field with a visibility, a nested field that asks for a permission, or withheld personal data, and
-  everything below it, stays out — an entry's own searchable field that asks for an edit permission is indexed) in the
-  locale's text-search configuration,
+  followed; a field with a visibility, a nested field that asks for a permission, and everything below such a field stay
+  out — an entry's own searchable field that asks for an edit permission is indexed, and personal data is indexed too;
+  only a snippet read as an actor that withholds personal data leaves it out) in the locale's text-search configuration,
   ties by id, keyset-paged. Ranking is capped: a query matching more than 1 000 documents ranks the newest 1 000
   (by entry id, which is time-ordered) and returns only those, so a common word costs what a selective one does. `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),

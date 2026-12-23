@@ -194,4 +194,42 @@ public sealed class SearchFieldsTests
         holder["box"] = five;
         Assert.Empty(SearchTexts.Collect(deep, rules, "article").Parts);
     }
+
+    [Fact]
+    public void Nested_text_cap_cuts_in_document_order_and_keeps_a_surrogate_pair_whole()
+    {
+        var leaf = new SearchRuleSet("leaf", [new SearchRule("text", new SearchField("text", "C", false), null)]);
+        var article = new SearchRuleSet("article", [
+            new SearchRule("own", new SearchField("own", "B", false), null),
+            new SearchRule("box", null, new SearchChild("box", SearchChildKind.Components, ["leaf"])),
+        ]);
+        var rules = new SearchRules(
+            new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal) { ["article"] = article },
+            new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal) { ["leaf"] = leaf });
+        const string before = "Zebracapbefore";
+        const string pairMark = "Zebracapemoji";
+        var filler = SearchTexts.NestedTextLimit - before.Length - 1 - 1 - pairMark.Length;
+        var nested0 = before + " " + new string('a', filler) + "\U0001F992" + pairMark + " Zebracapafter";
+        var own = new string('o', SearchTexts.NestedTextLimit + 10) + " Zebraown";
+        JsonObject Box(string key, string text) => new() { ["key"] = key, ["type"] = "leaf", ["fields"] = new JsonObject { ["text"] = text } };
+        var document = new JsonObject
+        {
+            ["sys"] = new JsonObject { ["title"] = "Cap" },
+            ["fields"] = new JsonObject
+            {
+                ["own"] = own,
+                ["box"] = new JsonArray(Box("a", nested0), Box("b", "Zebracapaftersecond")),
+            },
+        };
+        var text = SearchTexts.Collect(document, rules, "article");
+        // The entry's own field isn't capped.
+        Assert.Equal(own, Assert.Single(text.Parts, p => p.FieldKey == "own").Text);
+        // Nested text is cut at the cap in document order; the emoji at the boundary is whole, so the marker after it fits.
+        var nested = Assert.Single(text.Parts, p => p.FieldKey == "text");
+        Assert.EndsWith("\U0001F992" + pairMark, nested.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Zebracapafter", nested.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Zebracapaftersecond", text.Parts.Select(p => p.Text).Aggregate(string.Empty, (a, b) => a + b), StringComparison.Ordinal);
+        Assert.DoesNotContain("\uFFFD", nested.Text, StringComparison.Ordinal);
+        Assert.Equal(SearchTexts.NestedTextLimit, nested.Text.EnumerateRunes().Count());
+    }
 }

@@ -563,10 +563,18 @@ public sealed class NotifySlack : IEventHandler
   `SearchIndexService`, every `Aronia:Worker:SearchIndexInterval`, default 2 s) claims the events after its cursor (in
   transaction order, so a late-committing publish is still indexed), recomputes the search documents of every entry
   they name (a changeset's publish names its entries) from the published documents, removes those no longer published,
-  and rebuilds everything after `schema.applied` and whenever a locale's `locales.fts_config` differs from the
-  configurations the search documents were built with (recorded in `system_keys` as `search.fts`, checked at the start
-  of every pass). Indexing is idempotent, so a batch processed twice after a crash does
-  no harm. The search text is read once in C# (`SearchTexts`) from the document: the title at weight A, each
+  and rebuilds everything after `schema.applied` and whenever a locale's `locales.fts_config` or the search rules'
+  stamp differs from the configurations the search documents were built with (recorded in `system_keys` as
+  `search.fts`, checked at the start of every pass; in a rolling deploy an old host disagrees with the new fingerprint,
+  so both rebuild until the old host stops — stop old hosts first). Indexing is idempotent, so a batch processed twice after a crash does
+  no harm. The indexer writes a document's text only beside the document at the etag it read; an entry whose document
+  changes meanwhile is read again a bounded number of times, and one that keeps changing keeps its existing row's `tsv`
+  and `words` with only its snippet columns cleared (its own event follows), while an entry without a row gets a
+  title-only row from `head` until its event indexes the whole document. A document too deep to parse is still indexed
+  by its title from `head`, without a kept snippet text. On Postgres the draft search documents have the same etag guard
+  and bounded reread; SQLite reads and writes a batch in one single-writer transaction, so no gap exists there. A
+  preview stack's search reads only the candidates the reader may see and the query's filter admits (newest 1 000),
+  cut to their searchable roots, instead of every drafted document whole. The search text is read once in C# (`SearchTexts`) from the document: the title at weight A, each
   `[Searchable]` field at its weight (rich text by its text blocks), and the weighted texts are sent to Postgres per
   weight, where `to_tsvector` in `locales.fts_config` of the document's locale turns them into the search vector and
   words; SQLite runs the same C# definition. Rules are keyed by component/object type and field, never by whole path, so
@@ -574,13 +582,18 @@ public sealed class NotifySlack : IEventHandler
   field inside an embedded component or plain object (any depth, also a component embedded in rich text) contributes its
   occurrences at its own weight; a shared component is not followed. Rich text stops at embedded components, so a
   component's rich text is searched only through the component's own `[Searchable]` fields. A field with a visibility, a
-  nested field that asks for a permission, withheld personal data for the reader, or the applied model's restriction
-  takes its branch out (an entry's own searchable field that asks for an edit permission is indexed). Nested components
-  and plain objects contribute at most 100 000 characters per entry, cut in document order
-  (`SearchTexts.NestedTextLimit`), so a page of many components stays bounded. There is no separate SQL path walk: a
-  document without a kept snippet text, and a preview stack's drafted documents, have their text read by the same C#
-  definition (the stack's drafted documents' texts sent per weight with the query); Postgres only runs `ts_headline`
-  over the text, in one statement after the search when no kept text is available. Since v1 a search can return snippets (`snippet=true`,
+  nested field that asks for a permission, or the applied model's restriction takes its branch out (an entry's own
+  searchable field that asks for an edit permission is indexed). Personal data is indexed: an entry is still found by a
+  searchable personal field; only a snippet read as an actor that withholds personal data is cut from the other
+  searchable fields ([08](08-agents.md#personal-data)). Nested components and plain objects contribute at most 100 000
+  characters per entry, cut in document order (`SearchTexts.NestedTextLimit`), so a page of many components stays bounded.
+  Rich-text text nodes within a block are joined as written: a word split by a mark (`Half**word**`) is indexed as
+  `Halfword`, not `Half` and `word`, on both storages and also in models without components (Postgres used to join a
+  block's text nodes with spaces; SQLite already joined them as written). There is no separate SQL path walk: a document
+  without a kept snippet text, and a preview stack's drafted documents, have their text read by the same C# definition
+  (the stack's drafted documents are cut to their searchable roots, filtered by the reader's visibility and `where`, and
+  capped at the search candidate limit before their texts are sent per weight with the query); Postgres only runs
+  `ts_headline` over the text, in one statement after the search when no kept text is available. Since v1 a search can return snippets (`snippet=true`,
   [06](06-api.md#query-api)): `ts_headline` over the hits' searchable text, computed when read for the page's hits
   only, from the text kept with the search document (below), each with the heading above its first match when it has one (`section`), and
   with `prefix=true` the last word of the query also finds the words it begins, for search as you type (both since

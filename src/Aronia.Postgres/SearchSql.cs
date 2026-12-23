@@ -108,7 +108,7 @@ internal static class SearchSql
         var sql = $"""
             SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, d.rank::text,
                    CASE WHEN s.src IS NULL THEN NULL ELSE ts_headline({config}, s.src, {ts.Headline}, {options}) END,
-                   CASE WHEN s.src IS NULL THEN NULL ELSE {Tags("s.src", config)} END,
+                   CASE WHEN k.text IS NOT NULL THEN k.tags ELSE NULL END,
                    {snippetDocument}, k.outline, CASE WHEN k.outline <> '{SnippetSource.NoOutline}' THEN k.text END,
                    (d.n <= {shown} AND k.text IS NULL)
             FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
