@@ -2,7 +2,8 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import { explainProblem } from "../src/api.js";
-import { INTENT_LIFETIME_MS, saveIntent, stepUpWithResume, takeIntent } from "../src/pages/ChangesetReview.js";
+import { saveIntent, takeIntent } from "../src/pages/ChangesetReview.js";
+import { INTENT_LIFETIME_MS, stepUpWithResume } from "../src/stepUp.js";
 import { accessOf, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
 
 afterEach(() => {

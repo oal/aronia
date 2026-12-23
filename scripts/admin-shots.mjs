@@ -3622,6 +3622,33 @@ function flowKit({ browser, host, out, asDev, written }) {
     }
     await waitState(id, "approved", "after approving");
   };
+  /** Waits until a step-up made before now is older than the host's window, so the next one is asked for. */
+  const stepUpLapses = () => new Promise((r) => setTimeout(r, (Number(process.env.E2E_STEP_UP_SECONDS ?? fail("E2E_STEP_UP_SECONDS isn't set")) + 1) * 1000));
+  /**
+   * Finishes a dialog in People with its `confirm` button. When the host asks for a step-up, the person confirms with their
+   * passkey, comes back to the dialog as they left it (`kept` checks what they filled in; nothing is done yet, and the address
+   * has lost its nonce) and finishes it there. `asked: true` fails when the host didn't ask.
+   */
+  const finishInPeople = async (page, dialogId, confirmId, { asked = false, kept = async () => {}, stepUp = "Confirm with your passkey" } = {}) => {
+    const dialog = page.getByTestId(dialogId);
+    await dialog.getByTestId(confirmId).and(page.locator(":enabled")).click({ timeout: 15_000 });
+    const outcome = await Promise.race([
+      page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
+      dialog.waitFor({ state: "detached", timeout: 15_000 }).then(() => "done"),
+    ]).catch(async () => fail(`${dialogId} neither finished nor asked for a step-up: ${await dialog.innerText().catch(() => "")}`));
+    // Leaving for the step-up page takes the dialog away too.
+    if (outcome === "done" && !page.url().includes("/auth/step-up")) {
+      if (asked) fail(`${dialogId} went through in a session that hadn't stepped up recently`);
+      return;
+    }
+    await page.getByRole("button", { name: stepUp }).click();
+    await page.waitForURL(/\/admin\/people/, { timeout: 15_000 });
+    await dialog.getByTestId("people-resumed").waitFor({ timeout: 15_000 });
+    if (page.url().includes("resume=")) fail(`the resume nonce stayed in the address: ${page.url()}`);
+    await kept(dialog);
+    await dialog.getByTestId(confirmId).and(page.locator(":enabled")).click({ timeout: 15_000 });
+    await dialog.waitFor({ state: "detached", timeout: 15_000 });
+  };
   const publish = async (page, id) => {
     await page.getByTestId("manage-publish").and(page.locator(":enabled")).click({ timeout: 15_000 });
     const dialog = page.getByTestId("publish-changeset");
@@ -3650,7 +3677,7 @@ function flowKit({ browser, host, out, asDev, written }) {
     fail(`no email to ${address} in ${mailDir}`);
   };
   const invitationLink = (mail) => mail.body.match(/https?:\/\/\S+\/auth\/invitation\?token=[A-Za-z0-9_-]+/)?.[0] ?? fail(`no invitation link in the email to ${mail.headers.to}`);
-  return { open, check, shoot, until, changesetOf, waitState, approve, publish, mailTo, invitationLink };
+  return { open, check, shoot, until, changesetOf, waitState, approve, publish, stepUpLapses, finishInPeople, mailTo, invitationLink };
 }
 
 /**
@@ -3715,13 +3742,13 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   const written = [];
   const asDev = caller(host, dev);
   const kit = flowKit({ browser, host, out, asDev, written });
-  const { open, check, shoot, until, changesetOf, waitState, approve, publish, mailTo, invitationLink } = kit;
+  const { open, check, shoot, until, changesetOf, waitState, approve, publish, stepUpLapses, finishInPeople, mailTo, invitationLink } = kit;
   const user = (id) => asDev("GET", `users/${encodeURIComponent(id)}`);
   const homeId = (await asDev("GET", "entries?type=landingPage&site=main&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
 
   // 1. People in English (light, desktop): Kari (an editor in configuration, signed in through the identity provider
   // as Claude's user) is listed with her configured role.
-  const a = await open({ storageState });
+  const a = await open({ storageState, passkeys });
   await a.page.goto(`${host}/admin/people`);
   await a.page.getByRole("heading", { level: 1, name: "People" }).waitFor({ timeout: 15_000 });
   const list = a.page.getByTestId("people-list");
@@ -3734,7 +3761,8 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await shoot(a.page, "people-en-light-desktop", { fullPage: true });
   ok("People lists who can sign in, with state, roles and where they come from, how they sign in and when they last did");
 
-  // 2. Invite Nora in Norwegian, as an editor: the dialog's language, the email in Norwegian.
+  // 2. Invite Nora in Norwegian, as an editor: the dialog's language, the email in Norwegian. The host asks Ola to confirm
+  // it's her first; she comes back to the form as she filled it in, nothing sent, and sends it herself.
   await a.page.getByTestId("people-invite").click();
   const invite = a.page.getByTestId("invite-dialog");
   await invite.getByRole("textbox", { name: "Email" }).fill("nora@example.com");
@@ -3744,13 +3772,31 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await invite.locator('.role-choice[data-role="editor"] .checkbox').click();
   await check(a.page, a.errors, "Invite dialog", { strict: true });
   await shoot(a.page, "invite-language-en-light-desktop");
-  await invite.getByTestId("invite-confirm").click();
+  // Further down, beside the button: that Ola may be asked to confirm it's her.
+  await invite.getByTestId("people-step-up").scrollIntoViewIfNeeded();
+  await shoot(a.page, "invite-step-up-note-en-light-desktop");
+  await stepUpLapses();
+  await finishInPeople(a.page, "invite-dialog", "invite-confirm", {
+    asked: true,
+    kept: async (dialog) => {
+      const back = {
+        email: await dialog.getByRole("textbox", { name: "Email" }).inputValue(),
+        name: await dialog.getByRole("textbox", { name: "Name (optional)" }).inputValue(),
+        language: await dialog.getByRole("button", { name: /Language of the email/ }).innerText(),
+        editor: await dialog.locator('.role-choice[data-role="editor"] input[type="checkbox"]').isChecked(),
+      };
+      if (back.email !== "nora@example.com" || back.name !== "Nora Berg" || !back.language.includes("Norwegian Bokmål") || !back.editor) fail(`the invitation didn't come back as it was filled in: ${JSON.stringify(back)}`);
+      if ((await asDev("GET", "users?q=nora@example.com")).items.length !== 0) fail("Nora was invited before Ola finished the form");
+      await check(a.page, a.errors, "Invite dialog after confirming it's you", { strict: true });
+      await shoot(a.page, "invite-resumed-en-light-desktop");
+    },
+  });
   await a.page.getByTestId("people-done").filter({ hasText: "nora@example.com" }).waitFor({ timeout: 15_000 });
   const nora = await user("nora@example.com");
   if (nora.state !== "invited" || !nora.roles.some((r) => r.role === "editor" && r.source === "assigned") || nora.preferences?.language !== "nb") fail(`Nora isn't an invited editor with Norwegian: ${JSON.stringify(nora)}`);
   const noraMail = await mailTo(mailDir, "nora@example.com");
   if (noraMail.headers["content-language"] !== "nb") fail(`Nora's invitation isn't in Norwegian (${noraMail.headers["content-language"]})`);
-  ok("Nora is invited as an editor in Norwegian: her email is in Norwegian");
+  ok("Nora is invited as an editor in Norwegian, after Ola confirmed it's her and finished the form she came back to: her email is in Norwegian");
 
   // 3. Kari's roles: configuration's editor read-only beside the roles stored here; Author added.
   const kariActions = kariRow.getByRole("button", { name: /^Actions for (Kari Nordmann|kari@example\.com)$/ });
@@ -3765,7 +3811,11 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await roles.locator('.role-choice[data-role="author"] .checkbox').click();
   await check(a.page, a.errors, "Set roles with a configuration grant", { strict: true });
   await shoot(a.page, "set-roles-configuration-en-light-desktop");
-  await roles.getByTestId("roles-save").click();
+  await finishInPeople(a.page, "roles-dialog", "roles-save", {
+    kept: async (dialog) => {
+      if (!(await dialog.locator('.role-choice[data-role="author"] input[type="checkbox"]').isChecked())) fail("Kari's roles didn't come back as they were chosen");
+    },
+  });
   await a.page.getByTestId("people-done").filter({ hasText: /Roles saved for/ }).waitFor({ timeout: 15_000 });
   const kari = await user("kari@example.com");
   if (!kari.roles.some((r) => r.role === "author" && r.source === "assigned") || !kari.roles.some((r) => r.role === "editor" && r.source === "configuration")) fail(`Kari's roles: ${JSON.stringify(kari.roles)}`);
@@ -3796,20 +3846,46 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await until("Kari isn't disabled", async () => (await user("kari@example.com")).state === "disabled");
   await kariActions.click();
   await a.page.getByRole("menuitem", { name: "Enable…" }).click();
-  await a.page.getByTestId("enable-dialog").getByTestId("enable-confirm").click();
+  await stepUpLapses();
+  await finishInPeople(a.page, "enable-dialog", "enable-confirm", {
+    asked: true,
+    kept: async () => {
+      if ((await user("kari@example.com")).state !== "disabled") fail("Kari was enabled before Ola finished it");
+      await a.page.emulateMedia({ colorScheme: "dark" });
+      await check(a.page, a.errors, "Enable after confirming it's you (dark)", { strict: true });
+      await shoot(a.page, "enable-resumed-en-dark-desktop");
+      await a.page.emulateMedia({ colorScheme: "light" });
+    },
+  });
   await until("Kari is still disabled", async () => (await user("kari@example.com")).state !== "disabled");
   await a.page.getByTestId("people-search").fill("nora");
   await until("searching for nora doesn't narrow the list", async () => (await list.locator("tbody tr").count()) === 1);
-  ok("Kari disabled after the dry run said what it revokes, then enabled; the search narrows the list");
+  ok("Kari disabled at once after the dry run said what it revokes, then enabled after a step-up; the search narrows the list");
   await a.context.close();
 
   // 6. People in Norwegian (dark) and at phone width.
-  const nbDark = await open({ storageState, lang: "nb", theme: "dark" });
+  const nbDark = await open({ storageState, lang: "nb", theme: "dark", passkeys });
   await nbDark.page.goto(`${host}/admin/people`);
   await nbDark.page.getByRole("heading", { level: 1, name: "Personer" }).waitFor({ timeout: 15_000 });
   await nbDark.page.getByTestId("people-list").getByText("Nora Berg").waitFor({ timeout: 15_000 });
   await check(nbDark.page, nbDark.errors, "People (nb, dark, desktop)", { strict: true });
   await shoot(nbDark.page, "people-nb-dark-desktop", { fullPage: true });
+  // Nora's roles changed in Norwegian, through the step-up page and back, and then cancelled: nothing was saved.
+  await stepUpLapses();
+  await nbDark.page.locator('tr[data-user="nora@example.com"]').getByTestId("user-actions").click();
+  await nbDark.page.getByRole("menuitem", { name: "Velg roller …" }).click();
+  const nbRoles = nbDark.page.getByTestId("roles-dialog");
+  await nbRoles.locator('.role-choice[data-role="author"] .checkbox').click();
+  await nbRoles.getByTestId("roles-save").click();
+  await nbDark.page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 });
+  await nbDark.page.getByRole("button", { name: "Bekreft med passnøkkelen din" }).click();
+  await nbRoles.getByTestId("people-resumed").filter({ hasText: "Ingenting er gjort ennå" }).waitFor({ timeout: 15_000 });
+  if (!(await nbRoles.locator('.role-choice[data-role="author"] input[type="checkbox"]').isChecked())) fail("Nora's roles didn't come back as they were chosen (nb)");
+  await check(nbDark.page, nbDark.errors, "Set roles after confirming it's you (nb, dark)", { strict: true });
+  await shoot(nbDark.page, "set-roles-resumed-nb-dark-desktop");
+  await nbRoles.getByRole("button", { name: "Avbryt" }).click();
+  await nbRoles.waitFor({ state: "detached", timeout: 10_000 });
+  if ((await user("nora@example.com")).roles.some((r) => r.role === "author")) fail("Nora's roles were saved though Ola cancelled");
   await nbDark.context.close();
   const phone = await open({ storageState, device: "phone" });
   await phone.page.goto(`${host}/admin/people`);
@@ -4489,11 +4565,11 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
  * read-only with the reason and takes no lease, and her own section's page editable. Dark too.
  * Screenshots in artifacts/admin-shots/m21-b/.
  */
-export async function m21bFlow({ browser, host, storageState, out, dev, mailDir }) {
+export async function m21bFlow({ browser, host, storageState, out, dev, mailDir, passkeys }) {
   mkdirSync(out, { recursive: true });
   const written = [];
   const asDev = caller(host, dev);
-  const { open, check, shoot, until, mailTo, invitationLink } = flowKit({ browser, host, out, asDev, written });
+  const { open, check, shoot, until, stepUpLapses, finishInPeople, mailTo, invitationLink } = flowKit({ browser, host, out, asDev, written });
   const site = (await asDev("GET", "sites")).items[0]?.id ?? fail("no site");
   const top = (await asDev("GET", `sites/${site}/tree?depth=2&limit=200`)).items;
   const home = top.find((p) => p.depth === 0) ?? fail("the site has no front page");
@@ -4503,7 +4579,7 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir 
   const email = `liv.${Date.now()}@example.com`;
 
   // 1. Ola invites Liv: no role everywhere, an author grant under the section.
-  const a = await open({ storageState });
+  const a = await open({ storageState, passkeys });
   await a.page.goto(`${host}/admin/people`);
   await a.page.getByRole("heading", { level: 1, name: "People" }).waitFor({ timeout: 15_000 });
   await a.page.getByTestId("people-invite").click();
@@ -4526,7 +4602,14 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir 
   });
   await check(a.page, a.errors, "Invite with a limited grant", { strict: true });
   await shoot(a.page, "invite-limited-grant-en-light-desktop");
-  await invite.getByTestId("invite-confirm").click();
+  // The limited grant comes back from the step-up page with the rest of the form.
+  await stepUpLapses();
+  await finishInPeople(a.page, "invite-dialog", "invite-confirm", {
+    asked: true,
+    kept: async (dialog) => {
+      await dialog.getByTestId("grant-item").filter({ hasText: `under ${section.title}` }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the limited grant didn't come back: ${await dialog.innerText()}`));
+    },
+  });
   await a.page.getByTestId("people-done").filter({ hasText: email }).waitFor({ timeout: 15_000 });
   const liv = await asDev("GET", `users/${encodeURIComponent(email)}`);
   const held = liv.roles.find((r) => r.role === "author");

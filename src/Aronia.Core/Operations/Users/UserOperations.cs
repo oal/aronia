@@ -277,7 +277,7 @@ public sealed record GetUser : IOperation<UserView>
 [OperationExample("Invite an editor", """{ "email": "ola@example.com", "name": "Ola Nordmann", "roles": ["editor"] }""")]
 [OperationExample("Get the link to pass on yourself", """{ "email": "ola@example.com", "roles": ["editor"], "delivery": "link" }""")]
 [OperationReasons(ConflictReason.UserExists, ConflictReason.ConcurrentChange, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails, RefusedReason.MissingPermission,
-    RefusedReason.PersonRequired, UsageReason.NotSupported)]
+    RefusedReason.PersonRequired, RefusedReason.StepUpRequired, UsageReason.NotSupported)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation, IRequiresPermissions
 {
@@ -354,7 +354,7 @@ public sealed record SetUserPreferences : IOperation<UserPreferences>, IValidata
 [HttpEndpoint("PUT", "users/{user}/roles")]
 [OperationExample("Make a user an editor", """{ "user": "ola@example.com", "roles": ["editor"] }""")]
 [OperationExample("An author of the blog, who also keeps the authors and tags", """{ "user": "ola@example.com", "roles": [], "grants": [{ "role": "author", "site": "main", "subtree": "0190a8c4-7c1e-7a4d-9b2f-3e5d6c7b8a91" }, { "role": "author", "types": ["author", "tag"] }] }""")]
-[OperationReasons(NotFoundReason.User, RefusedReason.MissingPermission, RefusedReason.OwnUser, RefusedReason.LastRoleManager, UsageReason.BadInput)]
+[OperationReasons(NotFoundReason.User, RefusedReason.MissingPermission, RefusedReason.OwnUser, RefusedReason.LastRoleManager, RefusedReason.StepUpRequired, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SetUserRoles : IOperation<UserView>
 {
@@ -386,7 +386,7 @@ public sealed record DisableUser : IOperation<UserDisabled>
     Summary = "Enable a disabled user: they can sign in again (their old tokens stay revoked). You need every permission the user has.")]
 [HttpEndpoint("POST", "users/{user}/enable")]
 [OperationExample("Enable a user", """{ "user": "ola@example.com" }""")]
-[OperationReasons(NotFoundReason.User, RefusedReason.MissingPermission)]
+[OperationReasons(NotFoundReason.User, RefusedReason.MissingPermission, RefusedReason.StepUpRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EnableUser : IOperation<UserView>
 {
@@ -410,7 +410,7 @@ public sealed record RevokeInvitation : IOperation<UserView>
 [OperationExample("Email a recovery link", """{ "user": "ola@example.com" }""")]
 [OperationExample("Get the link to pass on yourself", """{ "user": "ola@example.com", "delivery": "link" }""")]
 [OperationReasons(NotFoundReason.User, ConflictReason.UserExists, ConflictReason.ConcurrentChange, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails,
-    RefusedReason.MissingPermission, RefusedReason.PersonRequired, UsageReason.NotSupported)]
+    RefusedReason.MissingPermission, RefusedReason.PersonRequired, RefusedReason.StepUpRequired, UsageReason.NotSupported)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RecoverUser : IOperation<UserRecoveryLink>, IValidatableOperation
 {
@@ -434,7 +434,7 @@ public sealed record RecoverUser : IOperation<UserRecoveryLink>, IValidatableOpe
     Summary = "Delete a user: their grants, passkeys, password, identity provider links, tokens, connections and sessions go, and their events keep a pseudonymous id instead of theirs, without their name or email. It can't be undone (agents confirm it with their dry run's token; the CLI asks first). You need every permission the user has, and the last user who has signed in and holds roles.manage through stored roles can't be deleted when no configuration grant gives it to someone who isn't disabled. Roles granted in configuration stay there.")]
 [HttpEndpoint("POST", "users/{user}/delete")]
 [OperationExample("Delete a user", """{ "user": "ola@example.com" }""")]
-[OperationReasons(NotFoundReason.User, RefusedReason.OwnUser, RefusedReason.ConfiguredInCode, RefusedReason.MissingPermission, RefusedReason.LastRoleManager)]
+[OperationReasons(NotFoundReason.User, RefusedReason.OwnUser, RefusedReason.ConfiguredInCode, RefusedReason.MissingPermission, RefusedReason.LastRoleManager, RefusedReason.StepUpRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DeleteUser : IOperation<UserDeleted>
 {
@@ -775,6 +775,7 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
             // Inviting again renames them, replaces who invited them and their pending link: acting on their access.
             await UserViews.CheckManageableAsync(ctx, access, user, "invite them again", ct).ConfigureAwait(false);
         }
+        await StepUps.RequireForAccessAsync(ctx, "Inviting someone", ct).ConfigureAwait(false);
         if (handed && !ctx.Actor.IsAronia)
         {
             ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Handing back an invitation link needs confirming",
@@ -876,6 +877,7 @@ internal sealed class RecoverUserHandler(AccessOptions access, UserOptions users
             throw Fail.Usage(UsageReason.NotSupported, $"An identity provider signs '{user.Id}' in, so they recover their sign-in there.",
                 "Aronia:Identity:Recovery:AllowLinkedUsers lets them recover a passkey here too.");
         }
+        await StepUps.RequireForAccessAsync(ctx, "Making a recovery link", ct).ConfigureAwait(false);
         if (handed && !ctx.Actor.IsAronia)
         {
             ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Handing back a recovery link needs confirming",
@@ -949,6 +951,7 @@ internal sealed class SetUserRolesHandler(AccessOptions access, UserOptions user
             }
         }
         await UserViews.GuardRoleManagersAsync(ctx, access, user, RoleManagerChange.SetRoles, roles, ct).ConfigureAwait(false);
+        await StepUps.RequireForAccessAsync(ctx, "Changing someone's roles", ct).ConfigureAwait(false);
         await store.SetGrantsAsync(user.Id, UserAccounts.AssignedSource, roles, ctx.Now, ct, ctx.Actor.ToRef(),
             await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false)).ConfigureAwait(false);
         UserViews.EmitRolesChanged(ctx, user.Id, UserAccounts.AssignedSource, before, roles);
@@ -1011,6 +1014,7 @@ internal sealed class EnableUserHandler(AccessOptions access, UserOptions users,
     {
         var user = await UserViews.GetAsync(ctx, op.User, lockIt: true, ct).ConfigureAwait(false);
         await UserViews.CheckManageableAsync(ctx, access, user, "enable them", ct).ConfigureAwait(false);
+        await StepUps.RequireForAccessAsync(ctx, "Enabling a user", ct).ConfigureAwait(false);
         ctx.Observe("user:" + user.Id, UserStates.Of(user));
         if (user.DisabledAt is not null)
         {
@@ -1071,6 +1075,7 @@ internal sealed class DeleteUserHandler(AccessOptions access, TokenAuthenticator
         var store = ctx.Session.Identity;
         var methods = await store.GetSignInMethodsAsync(user.Id, ct).ConfigureAwait(false);
         ctx.Observe("user:" + user.Id, $"{UserStates.Of(user)};{methods.Passkeys};{methods.Password};{string.Join(",", methods.Providers)}");
+        await StepUps.RequireForAccessAsync(ctx, "Deleting a user", ct).ConfigureAwait(false);
         var revoked = await store.RevokeUserAccessAsync(user.Id, ctx.Now, keepSession: null, ct).ConfigureAwait(false);
         await Changesets.ChangesetReviews.VoidRevokedAsync(ctx, ct, moveState: false).ConfigureAwait(false);
         await ctx.Session.Operations.CancelRunsOfAsync(user.Id, ctx.Now, ct).ConfigureAwait(false);

@@ -1481,6 +1481,9 @@ export const en = {
   "people.recoverEmail": "Email a recovery link",
   "people.recovered": "A recovery link went to {email}.",
   "people.recoverLinkDone": "A recovery link for {name} was made.",
+  "people.stepUpText": "You may be asked to confirm it's you first; you come back here to finish.",
+  "people.resumedTitle": "Nothing has been done yet",
+  "people.resumedText": "You're back where you left off. Check that it's right, then finish it here.",
   // A file's details in a diff
   "diff.file.name": "File name",
   "diff.file.size": "Size",

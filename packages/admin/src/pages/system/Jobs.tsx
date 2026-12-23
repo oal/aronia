@@ -8,12 +8,11 @@ import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useApp } from "../../app.js";
 import { useBreadcrumbs } from "../../components/frame.js";
-import { describeProblem } from "../../api.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, EmptyState, Notice, RelativeTime, TextAreaField, type Tone } from "../../components/ui.js";
 import { useDocumentTitle, useI18n, type I18n } from "../../i18n/i18n.js";
 import { actorName } from "../../model/review.js";
-import { stepUpWithResume } from "../ChangesetReview.js";
+import { keepIntent, stepUpLink, stepUpWithResume, takeKept, useResume } from "../../stepUp.js";
 import { JsonText, NoTabAccess } from "./System.js";
 import { SystemDialog } from "./Webhooks.js";
 
@@ -52,39 +51,16 @@ interface RunIntent {
 }
 
 const INTENT_KEY = "aronia:job-intent";
-const INTENT_LIFETIME_MS = 15 * 60_000;
 
-function newNonce(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export function saveRunIntent(job: string, input: string, now: number = Date.now()): RunIntent {
-  const intent: RunIntent = { job, input, nonce: newNonce(), at: now };
-  try {
-    sessionStorage.setItem(INTENT_KEY, JSON.stringify(intent));
-  } catch {
-    // Without storage the person runs it again by hand after stepping up.
-  }
-  return intent;
+export function saveRunIntent(job: string, input: string, now?: number): RunIntent {
+  return keepIntent(INTENT_KEY, { job, input }, now);
 }
 
 /** The stored intent the nonce names, still recent; cleared either way, so a nonce runs a job at most once. */
-export function takeRunIntent(nonce: string, now: number = Date.now()): RunIntent | null {
-  let stored: unknown = null;
-  try {
-    const text = sessionStorage.getItem(INTENT_KEY);
-    sessionStorage.removeItem(INTENT_KEY);
-    stored = text ? JSON.parse(text) : null;
-  } catch {
-    return null;
-  }
-  if (typeof stored !== "object" || stored === null) return null;
-  const o = stored as Record<string, unknown>;
-  if (o["nonce"] !== nonce || typeof o["job"] !== "string" || typeof o["at"] !== "number") return null;
-  if (now - o["at"] > INTENT_LIFETIME_MS || o["at"] > now + 60_000) return null;
-  return { job: o["job"], input: typeof o["input"] === "string" ? o["input"] : "", nonce, at: o["at"] };
+export function takeRunIntent(nonce: string, now?: number): RunIntent | null {
+  const kept = takeKept(INTENT_KEY, nonce, now);
+  if (kept === null || typeof kept["job"] !== "string") return null;
+  return { job: kept["job"], input: typeof kept["input"] === "string" ? kept["input"] : "", nonce, at: kept.at };
 }
 
 /** The input text as JSON: undefined when empty, or why it isn't JSON. */
@@ -115,12 +91,9 @@ export function JobsPage({ resume }: { resume: string | null }) {
   const client = useQueryClient();
   // Back from the step-up page: run once what this tab asked to run.
   const [resumed, setResumed] = useState<RunIntent | null>(null);
-  const took = useRef(false);
-  useEffect(() => {
-    if (resume === null || took.current) return;
-    took.current = true;
+  useResume(resume, true, (nonce) => {
     void navigate({ to: "/system/jobs", search: {}, replace: true });
-    const intent = takeRunIntent(resume);
+    const intent = takeRunIntent(nonce);
     if (intent === null) return;
     setResumed(intent);
     const parsed = parseInput(intent.input);
@@ -131,7 +104,7 @@ export function JobsPage({ resume }: { resume: string | null }) {
         await client.invalidateQueries({ queryKey: ["jobs"] });
       })
       .catch((err: unknown) => setProblem(err));
-  }, [resume, navigate, api, client]);
+  });
   if (access.data !== undefined && !access.data.permissions.includes("jobs.run")) return <NoTabAccess />;
   return (
     <section className="system-tab" aria-labelledby="jobs-heading">
@@ -290,7 +263,7 @@ export function RunDialog({ job, onClose, onQueued }: { job: Job | null; onClose
         .call("jobs.run", { job: job.name, ...(job.destructive ? { allowDestructive: true } : {}), ...(parsed.value !== undefined ? { input: parsed.value } : {}) }, { dryRun: true })
         .then(() => live && setChecked(null))
         // A step-up is asked for when it runs; it says nothing about the input.
-        .catch((err: unknown) => live && setChecked(isAroniaError(err) && err.reason === "stepUpRequired" ? null : err));
+        .catch((err: unknown) => live && setChecked(stepUpLink(err) !== null ? null : err));
     }, 400);
     return () => {
       live = false;
@@ -308,10 +281,10 @@ export function RunDialog({ job, onClose, onQueued }: { job: Job | null; onClose
         onQueued(queued);
       })
       .catch((err: unknown) => {
-        const view = describeProblem(err, i18n);
-        if (isAroniaError(err, "refused") && err.reason === "stepUpRequired" && view.stepUp) {
+        const stepUp = stepUpLink(err);
+        if (stepUp !== null) {
           const intent = saveRunIntent(job.name, input);
-          go(stepUpWithResume(view.stepUp, intent.nonce, window.location.origin));
+          go(stepUpWithResume(stepUp, intent.nonce, window.location.origin));
           return;
         }
         setError(err);
