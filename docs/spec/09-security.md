@@ -1214,15 +1214,17 @@ lists files finds it: make the asset restricted too).
 - **Uploads:**
   - the media type is detected from the bytes, not the name;
   - SVG is sanitized or served as an attachment;
-  - EXIF location data is stripped by default;
+  - location data is stripped, from EXIF, XMP and IPTC alike;
   - size limits apply per type.
 - **Assets are served with** `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`, plus
   `Content-Disposition: attachment` for active types. A separate asset host name is recommended. Serving
   uploads from the site's own origin makes HTML and SVG uploads an XSS vector.
 - As built (M6-A): the media type is sniffed from the first bytes; uploads are cut off at their type's size limit as
   they stream; an image's header is checked against the pixel limit before anything decodes it (the v0 subset of
-  decompression-bomb checks); EXIF location data is stripped by re-encoding without metadata (and transforms never carry
-  metadata), and an image the processor can't read for its location (HEIC, without an HEVC decoder) is refused; the
+  decompression-bomb checks); location data (EXIF, XMP, IPTC) is stripped by re-encoding without metadata (and transforms never carry
+  metadata; [10](10-platform.md#media) has the rule), and an image that can't be checked for it is refused: HEIC, without an HEVC
+  decoder, and every raster image on a host without an image processor; staged uploads and the file system store's folder are
+  readable by the host's user only; the
   scope and permission are checked before the upload is read; served names are ASCII in `filename` with the UTF-8
   name in `filename*`; unsigned transforms never enlarge the source, so the unsigned space stays small; SVG is never transformed and is served as an attachment; every asset response has `nosniff` and
   `Content-Security-Policy: sandbox`. Sanitizing SVG is not built (it is served as an attachment instead).

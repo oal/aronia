@@ -1,6 +1,6 @@
 namespace Aronia.Media;
 
-/// <summary>What an image's header says: its size (as displayed, after EXIF orientation) and whether it carries a location.</summary>
+/// <summary>What an image's header says: its size (as displayed, after EXIF orientation) and whether its metadata carries a location (<see cref="LocationMetadata"/>).</summary>
 public sealed record ImageInfo(int Width, int Height, bool HasLocation)
 {
     /// <summary>The frames (pages) it declares: more than one for an animated or multi-page image.</summary>
@@ -25,14 +25,18 @@ public sealed class InvalidImageException(string message, Exception? inner = nul
 
 /// <summary>
 /// Image probing and transforms (docs/spec/10-platform.md#media), implemented by <c>Aronia.Media.NetVips</c>
-/// (<c>UseNetVips()</c>). Without one, uploads are stored without dimensions and transforms are refused.
+/// (<c>UseNetVips()</c>). Without one, raster images can't be checked for a location, so uploading one is refused, and so are
+/// transforms; documents, video, audio and SVG are stored as they are with one.
 /// </summary>
 public interface IImageProcessor
 {
     /// <summary>Reads the header only (no decoding), so the pixel limit is checked before anything is decoded.</summary>
     ImageInfo Probe(string path);
 
-    /// <summary>Writes the image to <paramref name="outputPath"/> upright and without metadata (EXIF location included), in its own format.</summary>
+    /// <summary>
+    /// Writes the image to <paramref name="outputPath"/> upright and without metadata (a location in any form included) but its
+    /// color profile, in its own format and with every frame.
+    /// </summary>
     void StripMetadata(string path, string mediaType, string outputPath);
 
     /// <summary>Renders a transform and returns the encoded bytes (no metadata).</summary>

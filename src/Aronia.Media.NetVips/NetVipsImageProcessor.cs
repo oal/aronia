@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using NetVips;
@@ -42,7 +43,7 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
             // sample format, so the decompression-bomb checks run before any decoding.
             using var image = Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error);
             var (width, height) = Oriented(image);
-            var hasLocation = image.GetFields().Any(f => f.StartsWith("exif-ifd3-GPS", StringComparison.Ordinal));
+            var hasLocation = HasLocation(image);
             var frames = image.Contains("n-pages") ? Math.Max(1, (int)image.Get("n-pages")) : 1;
             var bytesPerSample = image.Format switch
             {
@@ -66,25 +67,36 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
         {
             // Sequential access decodes rows top to bottom once, so rotating or flipping needs random access instead.
             using var header = Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error);
-            using Image? reopened = Orientation(header) is >= 3 and <= 8
-                ? Image.NewFromFile(path, access: Enums.Access.Random, failOn: Enums.FailOn.Error)
+            var animated = mediaType is "image/gif" or "image/webp" && header.Contains("n-pages") && (int)header.Get("n-pages") > 1;
+            if (animated && Orientation(header) > 1)
+            {
+                // The frames lie below each other in one tall image, which can't be turned as a whole.
+                throw new InvalidImageException("an animated image with an orientation can't be turned upright");
+            }
+            using Image? reopened = animated ? Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error, kwargs: new VOption { { "n", -1 } })
+                : Orientation(header) is >= 3 and <= 8 ? Image.NewFromFile(path, access: Enums.Access.Random, failOn: Enums.FailOn.Error)
                 : null;
-            using var upright = (reopened ?? header).Autorot();
+            using var upright = animated ? reopened!.Copy() : (reopened ?? header).Autorot();
+            // Without its color profile an image that isn't sRGB would show other colors.
+            const Enums.ForeignKeep Keep = Enums.ForeignKeep.Icc;
             switch (mediaType)
             {
                 case "image/jpeg":
-                    upright.Jpegsave(outputPath, q: 92, keep: Enums.ForeignKeep.None);
+                    upright.Jpegsave(outputPath, q: 92, keep: Keep);
                     break;
                 case "image/png":
-                    upright.Pngsave(outputPath, keep: Enums.ForeignKeep.None);
+                    upright.Pngsave(outputPath, keep: Keep);
                     break;
                 case "image/webp":
-                    upright.Webpsave(outputPath, q: 92, keep: Enums.ForeignKeep.None);
+                    upright.Webpsave(outputPath, q: 92, keep: Keep);
+                    break;
+                case "image/avif":
+                    upright.Heifsave(outputPath, q: 80, compression: Enums.ForeignHeifCompression.Av1, effort: _avifEffort, keep: Keep);
                     break;
                 default:
                     // libvips picks the saver by extension.
                     var temp = outputPath + Extension(mediaType);
-                    upright.WriteToFile(temp, new VOption { { "keep", Enums.ForeignKeep.None } });
+                    upright.WriteToFile(temp, new VOption { { "keep", Keep } });
                     File.Move(temp, outputPath, overwrite: true);
                     break;
             }
@@ -95,10 +107,43 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
         }
     }
 
+    /// <summary>
+    /// A location in the metadata libvips reads from the header: EXIF's fields, the XMP and IPTC blocks, and a PNG's text,
+    /// where ImageMagick keeps those blocks as hexadecimal ("Raw profile type").
+    /// </summary>
+    private static bool HasLocation(Image image)
+    {
+        foreach (var field in image.GetFields())
+        {
+            if (field.StartsWith("exif-ifd", StringComparison.Ordinal) ? LocationMetadata.IsExifPlace(field)
+                : field is "xmp-data" or "iptc-data" ? LocationMetadata.IsIn((byte[])image.Get(field))
+                : field.StartsWith("png-comment-", StringComparison.Ordinal) && InText((string)image.Get(field)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool InText(string text)
+    {
+        if (LocationMetadata.IsIn(Encoding.UTF8.GetBytes(text)))
+        {
+            return true;
+        }
+        // "\nexif\n    1234\n4578…": the kind, the length, and the bytes as hexadecimal in lines.
+        var parts = text.Split((char[]?)null, 3, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 3 || !int.TryParse(parts[1], out _))
+        {
+            return false;
+        }
+        var hex = string.Concat(parts[2].Where(c => !char.IsWhiteSpace(c)));
+        return hex.Length % 2 == 0 && hex.All(char.IsAsciiHexDigit) && LocationMetadata.IsIn(Convert.FromHexString(hex));
+    }
+
     private static string Extension(string mediaType) => mediaType switch
     {
         "image/gif" => ".gif",
-        "image/avif" => ".avif",
         "image/heic" => ".heic",
         _ => ".png",
     };

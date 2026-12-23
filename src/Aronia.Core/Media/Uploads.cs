@@ -72,9 +72,9 @@ public sealed partial class StagedUploadSweep(MediaOptions options, ILogger<Stag
             {
                 return Task.CompletedTask;
             }
-            foreach (var file in new DirectoryInfo(options.Staging).EnumerateFiles("*.upload*"))
+            foreach (var file in new DirectoryInfo(options.ReadyStaging()).EnumerateFiles())
             {
-                if (!(file.Name.EndsWith(".upload", StringComparison.Ordinal) || file.Name.EndsWith(".upload.clean", StringComparison.Ordinal)) || file.LastWriteTimeUtc > cutoff)
+                if (!IsStaged(file.Name) || file.LastWriteTimeUtc > cutoff)
                 {
                     continue;
                 }
@@ -101,7 +101,11 @@ public sealed partial class StagedUploadSweep(MediaOptions options, ILogger<Stag
         return Task.CompletedTask;
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Removed {Count} staged uploads ({Megabytes} MB) left behind in {Folder}")]
+    /// <summary>What the host stages: uploads (and one being written without its metadata), a stored image it renders from, a file fetched from a sync source.</summary>
+    private static bool IsStaged(string name) => name.EndsWith(".upload", StringComparison.Ordinal) || name.Contains(".upload.clean", StringComparison.Ordinal)
+        || name.EndsWith(".source", StringComparison.Ordinal) || name.EndsWith(".fallthrough", StringComparison.Ordinal);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Removed {Count} staged files ({Megabytes} MB) left behind in {Folder}")]
     private static partial void LogSwept(ILogger logger, int count, long megabytes, string folder);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Couldn't sweep the upload staging folder {Folder}")]
@@ -119,7 +123,7 @@ public interface IUploadInput
 /// The upload pipeline (docs/spec/10-platform.md#media, 09 content and upload safety): the body streams to a staging
 /// file (never buffered whole) while it is hashed; the media type comes from the first bytes, and the size limit of
 /// that type cuts the stream off; an image's header is checked against the pixel limit before anything decodes it, and
-/// a location in its metadata is stripped (the stripped file is the blob). Committing records the blob and puts it in
+/// a location in its metadata is stripped (the stripped file is the blob); without an image processor no raster image is taken. Committing records the blob and puts it in
 /// the blob store, once per SHA-256.
 /// </summary>
 public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store = null, IImageProcessor? images = null, ImageGate? gate = null,
@@ -135,10 +139,10 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
         {
             throw NoStore();
         }
-        var path = System.IO.Path.Combine(options.Staging, Guid.NewGuid().ToString("N") + ".upload");
+        var path = options.Staging;
         try
         {
-            Directory.CreateDirectory(options.Staging);
+            path = System.IO.Path.Combine(options.ReadyStaging(), Guid.NewGuid().ToString("N") + ".upload");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -151,7 +155,7 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
             string mediaType;
             long size = 0;
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            await using (var file = PrivateFiles.Create(path))
             {
                 var buffer = new byte[81920];
                 var head = 0;
@@ -169,8 +173,14 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
                     throw Fail.Usage(UsageReason.BadUpload, "The upload is empty.", "Send the file's bytes as the 'file' part.");
                 }
                 mediaType = MediaTypes.Sniff(buffer.AsSpan(0, head));
+                if (images is null && MediaTypes.IsRaster(mediaType))
+                {
+                    throw Fail.Usage(UsageReason.NotSupported, $"This host has no image processor, so it can't check a {mediaType} image for location data or its size, and takes none.",
+                        "Add one to the host: cms.UseNetVips() (Aronia.Media.NetVips). Files that aren't images need none.");
+                }
                 var limit = options.LimitFor(mediaType);
                 size = head;
+                CheckSize();
                 hash.AppendData(buffer, 0, head);
                 await file.WriteAsync(buffer.AsMemory(0, head), cancellationToken).ConfigureAwait(false);
                 while (true)
@@ -181,13 +191,18 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
                         break;
                     }
                     size += n;
+                    CheckSize();
+                    hash.AppendData(buffer, 0, n);
+                    await file.WriteAsync(buffer.AsMemory(0, n), cancellationToken).ConfigureAwait(false);
+                }
+
+                void CheckSize()
+                {
                     if (size > limit)
                     {
                         throw Fail.Usage(UsageReason.UploadTooLarge, $"The upload ({MediaTypes.Category(mediaType)}, {mediaType}) is larger than {limit / (1024 * 1024)} MB.",
                             "Upload a smaller file, or raise the limit for its kind (Aronia:Media).");
                     }
-                    hash.AppendData(buffer, 0, n);
-                    await file.WriteAsync(buffer.AsMemory(0, n), cancellationToken).ConfigureAwait(false);
                 }
             }
             var sha = Convert.ToHexStringLower(hash.GetHashAndReset());
@@ -195,9 +210,9 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
             int? width = null, height = null;
             var stripped = false;
             string? source = null;
-            if (images is not null && (MediaTypes.IsTransformable(mediaType) || mediaType == "image/heic"))
+            if (images is not null && MediaTypes.IsRaster(mediaType))
             {
-                var info = await _gate.RunAsync(() => Probe(path, mediaType), cancellationToken).ConfigureAwait(false);
+                var info = await _gate.RunAsync(() => ProbeWhole(path, mediaType), cancellationToken).ConfigureAwait(false);
                 if (info.HasLocation)
                 {
                     // The location goes before the bytes are stored anywhere: the stripped file is the blob.
@@ -213,7 +228,11 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
                     File.Move(clean, path, overwrite: true);
                     source = sha;
                     (sha, size) = await HashFileAsync(path, cancellationToken).ConfigureAwait(false);
-                    info = await _gate.RunAsync(() => Probe(path, mediaType), cancellationToken).ConfigureAwait(false);
+                    info = await _gate.RunAsync(() => ProbeWhole(path, mediaType), cancellationToken).ConfigureAwait(false);
+                    if (info.HasLocation)
+                    {
+                        throw Fail.Usage(UsageReason.BadUpload, "The image's location data couldn't be removed.", "Upload the image without its location data.");
+                    }
                     stripped = true;
                 }
                 (width, height) = (info.Width, info.Height);
@@ -250,6 +269,13 @@ public sealed partial class BlobUploads(MediaOptions options, IBlobStore? store 
             LogStagingFailed(logger, exception, path);
         }
         return StoreUnavailable();
+    }
+
+    /// <summary>The header's answer, and a location anywhere in the file that isn't compressed: an image library doesn't show every place one can be.</summary>
+    private ImageInfo ProbeWhole(string path, string mediaType)
+    {
+        var info = Probe(path, mediaType);
+        return info.HasLocation || !LocationMetadata.IsInFile(path) ? info : info with { HasLocation = true };
     }
 
     private ImageInfo Probe(string path, string mediaType)

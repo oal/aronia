@@ -323,14 +323,18 @@ public sealed class CrashFixTests
             // host sharing the folder, and a file that isn't a staged upload.
             var orphan = Staged("0f1e2d3c4b5a69788796a5b4c3d2e1f0.upload", TimeSpan.FromHours(3));
             var orphanClean = Staged("1f1e2d3c4b5a69788796a5b4c3d2e1f0.upload.clean", TimeSpan.FromHours(2));
+            var orphanSource = Staged("3f1e2d3c4b5a69788796a5b4c3d2e1f0.source", TimeSpan.FromHours(2));
+            var orphanFetch = Staged("4f1e2d3c4b5a69788796a5b4c3d2e1f0.fallthrough", TimeSpan.FromHours(2));
             var current = Staged("2f1e2d3c4b5a69788796a5b4c3d2e1f0.upload", TimeSpan.FromMinutes(5));
             var other = Staged("notes.txt", TimeSpan.FromDays(3));
 
             await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(
-                cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(Directory.CreateTempSubdirectory("aronia-blobs-").FullName),
+                cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(Directory.CreateTempSubdirectory("aronia-blobs-").FullName).UseNetVips(),
                 configuration: new Dictionary<string, string?> { ["Aronia:Media:StagingDirectory"] = staging });
             Assert.False(File.Exists(orphan));
             Assert.False(File.Exists(orphanClean));
+            Assert.False(File.Exists(orphanSource));
+            Assert.False(File.Exists(orphanFetch));
             Assert.True(File.Exists(current));
             Assert.True(File.Exists(other));
 

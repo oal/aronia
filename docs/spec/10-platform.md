@@ -640,7 +640,7 @@ public sealed class NotifySlack : IEventHandler
   are content-addressed by SHA-256, so uploading the same file twice stores it once. Uploads stream as multipart in v1. Resumable
   [tus](https://tus.io/) uploads for very large files come after v1.
 - **Images.**
-  - Probed on upload: dimensions, media type, a ThumbHash placeholder, and EXIF location stripped.
+  - Probed on upload: dimensions, media type, a ThumbHash placeholder, and location data (EXIF, XMP, IPTC) stripped.
   - **Decompression bombs are refused before decoding:** the dimensions are read from the header and checked against
     a pixel limit (default 64 megapixels) and the maximum output size.
   - Transforms with NetVips (MIT, over libvips). ImageSharp was rejected because of its licence: see
@@ -664,7 +664,8 @@ decompression-bomb checks):
 - **Blob store.** `IBlobStore` with the built-in `FileSystemBlobStore` (`cms.UseFileSystemBlobs("./data/blobs")`):
   keys `blobs/ab/cd/<sha256>.<id>` and `transforms/ab/<sha256>/<params hash>.<id>.<ext>`, written to a temporary file and moved
   into place. The id is new each time a file is stored ([removing files](#removing-files)), so a file is found by its row's
-  `storage_key`, never by its hash alone; files stored by earlier versions have keys without one, and keep them. So copying
+  `storage_key`, never by its hash alone. The folder is made for the host's user only (mode 0700 outside Windows), since it holds
+  files that aren't published; one that is there keeps its access. Files stored by earlier versions have keys without one, and keep them. So copying
   another host's folder of blobs gives this host no file: a site moved by environment sync fetches its files from the old one
   with `aronia sync files` ([11](11-dx-testing.md#environment-sync)), whatever its blob store is. A store that doesn't take a file (a folder that isn't writable, a bucket or container out of
   reach), or a host that can't stage the upload (`Aronia:Media:StagingDirectory` full or not writable), fails the upload as `unavailable`/`blobStoreUnavailable` (503; the blob row rolls back, the cause goes to the
@@ -698,15 +699,20 @@ decompression-bomb checks):
     Blobs already stored move with any copy tool: a file's key is in its row, and is the same in every store.
 - **Uploads.** `uploads.create` (`POST /api/authoring/v1/uploads`, multipart/form-data with one part named `file`,
   permission `assets.upload`) is the catalog operation whose endpoint streams: `BlobUploads` stages the part in a
-  temporary file (in `Aronia:Media:StagingDirectory`, default a `aronia-uploads` folder in the system's temp folder;
+  temporary file only the host's user may read (in `Aronia:Media:StagingDirectory`, default an `aronia-uploads` folder in the system's temp folder,
+  which is made that user's alone; when another user of the machine has it, or it is a link, the host makes one with a random name instead;
   a host that dies mid-upload leaves its file there, and every start removes staged files older than an hour) while
   hashing it, sniffs the media type from the first bytes (never the name or the client's type),
   cuts the stream off at that type's limit (`Aronia:Media:MaxImageBytes` 30 MB, `MaxVideoBytes` 1 GB,
   `MaxAudioBytes` 200 MB, `MaxFileBytes` 100 MB), reads an image's header (no decoding) and refuses one over
-  `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose EXIF has a location without its metadata (the
-  stripped file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). An image the processor
+  `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose metadata has a location without its metadata (the
+  stripped file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). A location is EXIF's GPS position,
+  XMP's GPS and place properties (`photoshop:City`, `Iptc4xmpCore:Location` and the like), IPTC's place fields, or the position of a
+  video a phone keeps behind a photo. The re-encoded image is upright and keeps its color profile and, for an animated WebP or GIF, its frames
+  and timing; the rest of its metadata goes (credits too). An image without a location is stored byte for byte. An image the processor
   can't read can't be checked for a location, so it is refused (`usage`/`badUpload`): HEIC, since `NetVips.Native` has
-  no HEVC decoder. The endpoint checks the scope and permission before it reads the file, and probing and stripping
+  no HEVC decoder. So a host without an image processor takes no raster image (`usage`/`notSupported`: JPEG, PNG, GIF, WebP, AVIF, HEIC), only
+  other files. Those are stored as they come: a TIFF or a camera's raw file is a file here, not an image, and it, a video or a PDF keeps its metadata. The endpoint checks the scope and permission before it reads the file, and probing and stripping
   share the transform concurrency cap. The blob is recorded once per SHA-256 (`created: false` for bytes already
   there, which starts the blob's grace period over, and puts its file again if it has gone missing: one existence check per such upload,
   a `HEAD` request on S3 and Azure). The file is put before the operation's transaction opens (its key recorded pending
@@ -805,7 +811,7 @@ decompression-bomb checks):
   renders larger than the source (the whole box shrinks by one factor, so a crop keeps its aspect; a 64×64 upload asked
   for at `w=3840&dpr=2` comes back 64×64). Everything else (`h`, `fit`, `q`, `fp`, `png`, `dpr=3`, enlarging) needs
   `sig`: base64url of the first 16 bytes of HMAC-SHA256 over `{assetId}?{the other parameters sorted by name, as
-  name=value joined by &}` (leaving out `preview` and, since M20-C, `access`, which grant the file rather than the transform), keyed by `Aronia:Media:SigningKey` (base64) or a key the system keeps in `system_keys`
+  name=value joined by &}` (leaving out `preview` and, since M20-C, `access`, which grant the file rather than the transform), keyed by `Aronia:Media:SigningKey` (base64, at least 32 bytes; the host doesn't start with another) or a key the system keeps in `system_keys`
   (`media.signing`). A missing or wrong signature is `refused`/`signatureRequired`. `GET /api/query/v1/media/policy`
   publishes the unsigned set (`widths`, `formats`, `dpr`, `enlarge: false`, `presets`, `defaultQuality`,
   `maxDimension`) and what a signature adds (`signed`: parameters, formats, fits, the quality range, `dpr`, `enlarge`,
