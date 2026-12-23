@@ -113,6 +113,13 @@ public sealed class OperationContext
     }
 
     /// <summary>
+    /// Environment sync applies its page: how deep a page may be isn't asked of its steps, only by the sync's publish, which sets aside the pages it refuses.
+    /// The source can have pages past the limit, and a page's steps go through trees that neither environment ever had. No input sets it, and it
+    /// ends with the page's steps: anyone else's write into the same changeset is checked.
+    /// </summary>
+    internal bool DepthCheckedByPublish { get; set; }
+
+    /// <summary>
     /// Whether another operation's handler is running as a step of this one (<see cref="StepAsync"/>): whoever runs it reads
     /// what it did, never the entry's view, which <see cref="Entries.EntryLoader.BuildViewAsync"/> then leaves empty.
     /// </summary>

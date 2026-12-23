@@ -327,6 +327,116 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
     }
 
+    /// <summary>Brings the source's changes over by push, or by pull, and returns what was reported and the last step.</summary>
+    private static async Task<(Dictionary<string, string> Reported, string? Last)> BringAsync(AroniaTestHost source, AroniaTestHost target, bool push, string? since)
+    {
+        if (!push)
+        {
+            var steps = await PullAsync(target);
+            return (steps.SelectMany(s => s["conflicts"]!.AsArray()).ToDictionary(c => (string)c!["entry"]!, c => (string)c!["reason"]!), (string?)steps[^1]["step"]);
+        }
+        var changes = await source.ExecuteAsync(new GetSyncChanges { Limit = 500, Since = since });
+        Assert.False(changes.More);
+        var results = new List<SyncResult> { await target.ExecuteAsync(new SyncPush { Changes = changes }) };
+        do
+        {
+            results.Add(await target.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true }));
+        }
+        while (results[^1].More);
+        return (results.SelectMany(r => r.Conflicts).ToDictionary(c => c.Entry.ToString(), c => c.Reason), results[^1].Step);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pages_deeper_than_one_may_be_are_set_aside_and_those_above_them_come_over(bool push)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        // 68 pages, one below the other: from before there was a limit.
+        var pages = new List<string> { root };
+        for (var i = 1; i < 68; i++)
+        {
+            pages.Add(await Routes.PageAsync(source, $"p{i}", i == 40 ? root : pages[^1]));
+        }
+        await DeepTreeTests.PutUnderAsync(source, pages[40], pages[39]);
+        await WaitForFeedAsync(source, items => pages.All(p => Shows(items, p)));
+        await using var target = await TargetAsync(source);
+
+        // The exemption is the sync's own: nobody else puts a page there, in its changeset either.
+        var first = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        await using (var other = await TargetAsync(source))
+        {
+            var changeset = (await other.ExecuteAsync(new SyncPush { Changes = first })).Changeset!.Value.ToString();
+            var below = Entries.LandingPage("below", site: "main", parent: pages[^1]);
+            below["changeset"] = changeset;
+            (await other.Authoring.PostJson("entries", below)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
+            (await other.Authoring.PostJson("plans/apply", new JsonObject
+            {
+                ["plan"] = new JsonObject
+                {
+                    ["version"] = 1, ["changeset"] = new JsonObject { ["id"] = changeset, ["title"] = "Below" },
+                    ["steps"] = new JsonArray(new JsonObject
+                    {
+                        ["create"] = "landingPage", ["id"] = Guid.NewGuid().ToString(), ["site"] = "main", ["parent"] = new JsonObject { ["id"] = pages[^1] },
+                        ["fields"] = new JsonObject { ["slug"] = "below", ["heading"] = "Below", ["publishedOn"] = "2027-03-01" },
+                    }),
+                },
+            })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
+        }
+
+        var (reported, last) = await BringAsync(source, target, push, null);
+        Assert.Equal("published", last);
+        Assert.Equal(pages[65..].Order(), reported.Keys.Order());
+        Assert.All(reported.Values, reason => Assert.Equal("invalid", reason));
+        Assert.Equal(pages[64], await Routes.EntryAtAsync(target, string.Concat(Enumerable.Range(1, 64).Select(i => $"/p{i}"))));
+        if (!push)
+        {
+            // They don't block later pulls.
+            Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Moves_that_only_pass_through_a_tree_that_is_too_deep_come_over(bool push)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        async Task<List<string>> ChainAsync(string name, int length, string parent)
+        {
+            var pages = new List<string>();
+            for (var i = 1; i <= length; i++)
+            {
+                pages.Add(await Routes.PageAsync(source, $"{name}{i}", pages.LastOrDefault() ?? parent));
+            }
+            return pages;
+        }
+        var chain = await ChainAsync("c", 40, root);
+        var x0 = await Routes.PageAsync(source, "x0", root);
+        var x1 = await Routes.PageAsync(source, "x1", x0);
+        var section = await ChainAsync("s", 30, x1);
+        await WaitForFeedAsync(source, items => Shows(items, section[^1]));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (await BringAsync(source, target, push, null)).Last);
+        var since = await CursorAsync(target);
+
+        // The feed has x0 first, for its edit, where it is in the end: below the chain, with x1's section below it still.
+        (await source.Authoring.PatchJson($"entries/{x0}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Edited" } })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(source, x0);
+        (await Routes.MoveAsync(source, x1, new JsonObject { ["parent"] = root })).Expect(HttpStatusCode.OK);
+        (await Routes.MoveAsync(source, x0, new JsonObject { ["parent"] = chain[^1] })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, x1) && Shows(items, x0, i => i.Parent == Guid.Parse(chain[^1])), since);
+        Assert.Equal(Guid.Parse(x0), (await source.ExecuteAsync(new GetSyncChanges { Limit = 500, Since = since })).Items[0].Entry);
+
+        var (reported, last) = await BringAsync(source, target, push, since);
+        Assert.Equal("published", last);
+        Assert.Empty(reported);
+        Assert.Equal(x0, await Routes.EntryAtAsync(target, string.Concat(Enumerable.Range(1, 40).Select(i => $"/c{i}")) + "/x0"));
+        Assert.Equal(section[^1], await Routes.EntryAtAsync(target, "/x1" + string.Concat(Enumerable.Range(1, 30).Select(i => $"/s{i}"))));
+    }
+
     [Fact]
     public async Task Entries_the_target_changed_are_conflicts_until_theirs_and_scrub_replaces_personal_data()
     {

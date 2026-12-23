@@ -1008,8 +1008,9 @@ their anchor ([Routes](#routes)).
     `treeTooDeep`, on every storage. Creating a page or moving one, with the pages below it, is `treeTooDeep` in the shared draft and in a
     changeset too; a draft whose path is too long is kept, without a URL in its layer, as those below it are. **A page that is beyond a
     limit already stays editable**: only a change that takes it further (deeper than it is, a longer path than it has, or had last
-    when it is taken down) is refused, so its text can be published, it can be moved up or taken down, and a slug above it can change to one no longer. A
-    schema plan that recomputes routes never refuses either, so an update of the model can't be stopped by a page that is there.
+    when it is taken down) is refused, so its text can be published, it can be moved up (in a changeset also back, no deeper than it is published) or taken down, and a slug above it can change to one no longer. A
+    schema plan that recomputes routes never refuses either, so an update of the model can't be stopped by a page that is there. Environment
+    sync's steps aren't refused for depth: its publish checks, and sets aside what is too deep ([11](11-dx-testing.md#environment-sync)).
   - **Anchored routes are stored relative to their anchor:** the anchor plus the rest of the path (`2027/hello`).
     An anchor is a mount page, or a prefix taken from a referenced entry, stored as a non-resolving `anchor` route
     keyed by that entry (`/en/products/bikes`). Resolving a path finds the longest anchor prefix, then looks up the

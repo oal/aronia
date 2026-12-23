@@ -45,9 +45,15 @@ internal static class Routing
         await state.PrefetchRoutesAsync(outcomes.Where(o => o.After.Type.IsPage).Select(o => o.After.Entry.Id), ct).ConfigureAwait(false);
         var follow = state.Entries.Count == outcomes.Count ? [] : Followers(state, outcomes);
         var depths = new Dictionary<Guid, int>();
-        foreach (var page in outcomes.Select(o => o.After).Concat(follow).Where(e => e.Type.IsTreePage))
+        var trees = outcomes.Select(o => o.After).Concat(follow).Where(e => e.Type.IsTreePage).ToList();
+        foreach (var page in trees)
         {
-            var depth = await state.DepthAsync(page.Entry.Id, depths, ct).ConfigureAwait(false);
+            await state.DepthAsync(page.Entry.Id, depths, ct).ConfigureAwait(false);
+        }
+        // From the top: the page named is the first that is too deep, not one below it.
+        foreach (var page in trees.OrderBy(e => depths[e.Entry.Id]))
+        {
+            var depth = depths[page.Entry.Id];
             if (depth > RoutePaths.MaxDepth && !state.Reroutes && !(depth <= await state.WasDepthAsync(page, ct).ConfigureAwait(false)))
             {
                 // Before any path is worked out from those above it, and the end of the phase as a path that can't be is.

@@ -950,7 +950,16 @@ internal static class SyncApplier
                 await ctx.StepAsync(new AddChangesetEntryHandler(), new AddChangesetEntry { Changeset = changeset!.Value, Entry = new EntryRef(entry), Parts = parts, From = Forking.FromShared }, ct)
                     .ConfigureAwait(false);
             }
-            var applied = await PlanExecutor.ApplyAsync(ctx, plan, ChangesetKinds.Sync, ct).ConfigureAwait(false);
+            PlanApplyResult applied;
+            ctx.DepthCheckedByPublish = true;
+            try
+            {
+                applied = await PlanExecutor.ApplyAsync(ctx, plan, ChangesetKinds.Sync, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                ctx.DepthCheckedByPublish = false;
+            }
             written = [.. restores.Select(e => new PlanStepResult(-1, "restore", e, "restored")), .. applied.Steps];
             changeset = applied.Changeset ?? changeset;
         }

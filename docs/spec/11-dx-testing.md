@@ -803,7 +803,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     left out of the page and reported (`invalid`, with the reason); entries that refer to one left out (or to an
     entry the target lacks) are reported `missingReference`. Before the changeset publishes or goes to review, it is
     validated as publishing would; an entry the validation names (its route taken here, a unique value another entry
-    here has, a computed value the code here can't compute) is removed from the changeset and reported (`invalid`), with the drafts in it that refer to an entry it
+    here has, a computed value the code here can't compute, a page deeper in its tree than one may be) is removed from the changeset and reported (`invalid`), with the drafts in it that refer to an entry it
     created, and the next step publishes the rest. The cursor has moved on: an entry set aside comes again when it
     changes there, or with `--reset` (it isn't marked a conflict, so `--theirs` doesn't read it again).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict

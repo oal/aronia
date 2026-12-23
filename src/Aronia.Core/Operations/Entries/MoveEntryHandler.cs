@@ -499,17 +499,19 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
 
     /// <summary>
     /// Refuses a move that puts the page, or one below it as the layer has the tree, more than <see cref="RoutePaths.MaxDepth"/> levels
-    /// below the root and deeper than it is there (publishing checks the published pages again).
+    /// below the root and deeper than it is there, or is published: a page past the limit that the layer moved up can go back. (Publishing
+    /// checks again, the pages the layer put below it meanwhile too.)
     /// </summary>
     private static async ValueTask CheckDepthAsync(OperationContext ctx, LoadedEntry loaded, Guid? parent, Guid? changeset, CancellationToken ct)
     {
-        if (parent is not { } above || above == loaded.CurrentParent)
+        if (ctx.DepthCheckedByPublish || parent is not { } above || above == loaded.CurrentParent)
         {
             return;
         }
         var id = loaded.Entry.Id;
         var depth = await ctx.Content.GetTreeDepthAsync(above, changeset, ct).ConfigureAwait(false) + 1;
-        if (depth <= await ctx.Content.GetTreeDepthAsync(id, changeset, ct).ConfigureAwait(false))
+        if (depth <= await ctx.Content.GetTreeDepthAsync(id, changeset, ct).ConfigureAwait(false) ||
+            (changeset is not null && depth <= await ctx.Content.GetTreeDepthAsync(id, null, ct).ConfigureAwait(false)))
         {
             return;
         }

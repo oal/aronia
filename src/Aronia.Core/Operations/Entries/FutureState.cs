@@ -227,18 +227,22 @@ internal sealed class FutureState
     public bool Reroutes { get; init; }
 
     /// <summary>
-    /// Where a page was in a site and locale before this change, as an address of the same kind as <paramref name="route"/>: in the state
-    /// it is laid over, or as stored; one that is taken down, where route history has it last. Null when it had none.
+    /// The longest path a page had in a site and locale before this change, in the state it is laid over or as stored: a fallback route takes the
+    /// place of the canonical one of a variant that is taken down, and the other way round. Of a page that is taken down, where route
+    /// history has it last. Null when it had none.
     /// </summary>
     public async ValueTask<string?> WasPathAsync(RouteRow route, CancellationToken ct)
     {
-        var fallback = route.Kind == RouteRow.Fallback;
-        var was = _before is { } before
-            ? fallback ? await before.FallbackRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false)
-                : await before.CanonicalRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false)
-            : fallback ? await StoredFallbackRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false)
-                : await StoredCanonicalRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false);
-        return was?.Path ?? (await _ctx.Content.GetRouteHistoryAsync(route.EntryId, ct).ConfigureAwait(false))
+        var (canonical, fallback) = _before is { } before
+            ? (await before.CanonicalRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false),
+                await before.FallbackRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false))
+            : (await StoredCanonicalRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false),
+                await StoredFallbackRouteAsync(route.SiteId, route.Locale, route.EntryId, ct).ConfigureAwait(false));
+        if (canonical is not null || fallback is not null)
+        {
+            return new[] { canonical?.Path, fallback?.Path }.OfType<string>().MaxBy(System.Text.Encoding.UTF8.GetByteCount);
+        }
+        return (await _ctx.Content.GetRouteHistoryAsync(route.EntryId, ct).ConfigureAwait(false))
             .Where(r => r.SiteId == route.SiteId && r.Locale == route.Locale).MaxBy(r => r.CreatedAt)?.Path;
     }
 

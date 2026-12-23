@@ -1337,11 +1337,18 @@ describe("saving under concurrent edits (property)", () => {
     Math.max(120_000, iterations * 5),
   );
 
-  it(
-    "Undo in a field open over the page takes back the person's changes only, whoever else writes there, and nothing it writes is refused",
-    async () => {
+  const small = fc.record({ ops: fc.integer({ min: 1, max: 3 }), values: fc.integer({ min: 1, max: 3 }) });
+  it.each([
+    { batches: "", limits: fc.constant(undefined) },
+    { batches: ", when one batch takes less than what waits", limits: small },
+  ])(
+    "Undo in a field open over the page takes back the person's changes only, whoever else writes there, and nothing it writes is refused$batches",
+    async ({ limits }) => {
       undone.mine = undone.besideOthers = 0;
-      await fc.assert(fc.asyncProperty(onField, (commands) => run(commands)), { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) });
+      await fc.assert(
+        fc.asyncProperty(onField, limits, (commands, most) => run(commands, most)),
+        { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
+      );
       // It was tried, alone and with another writer in the same field.
       expect(undone.mine).toBeGreaterThan(iterations / 20);
       expect(undone.besideOthers).toBeGreaterThan(iterations / 50);

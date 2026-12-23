@@ -62,17 +62,31 @@ public sealed class DeepTreeTests
             pages.Add(new Page(ids[i], pages[i - 1], Slug(i <= first ? $"a{i}" : $"b{i - first}", slug)));
         }
 
-        var top = pages[first + 1].Id;
-        var above = pages[first].Id;
-        var from = await Database.ScalarTextAsync(host, "SELECT tree_path FROM aronia.placements WHERE entry_id = $1::uuid", top);
-        var to = await Database.ScalarTextAsync(host, "SELECT tree_path FROM aronia.placements WHERE entry_id = $1::uuid", above) + "/" + top;
-        await Database.ExecuteAsync(host, "UPDATE aronia.placements SET tree_path = $1::text || substr(tree_path, length($2::text) + 1) WHERE tree_path LIKE $2::text || '%'", to, from!);
-        await Database.ExecuteAsync(host, "UPDATE aronia.placements SET parent_id = $1::uuid WHERE entry_id = $2::uuid", above, top);
-        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET parent_id = $1::uuid WHERE entry_id = $2::uuid", above, top);
-        await SchemaPlanTests.PretendAppliedAsync(host, m => m["sites"]!.AsArray().Single(s => (string?)s!["id"] == "main")!["urlStrategy"] = "localePrefix");
-        host = await host.RestartAsync();
+        await PutUnderAsync(host, pages[first + 1].Id, pages[first].Id);
+        host = await RerouteAsync(host, "main");
         Assert.Equal(pages[^1].Id, await EntryAtAsync(host, pages[^1].Path));
         return (host, pages);
+    }
+
+    /// <summary>Puts a published page, with those below it, under another in the database, where nothing asks how deep it gets.</summary>
+    internal static async Task PutUnderAsync(AroniaTestHost host, string page, string parent)
+    {
+        var from = await Database.ScalarTextAsync(host, "SELECT tree_path FROM aronia.placements WHERE entry_id = $1::uuid", page);
+        var to = await Database.ScalarTextAsync(host, "SELECT tree_path FROM aronia.placements WHERE entry_id = $1::uuid", parent) + "/" + page;
+        await Database.ExecuteAsync(host, "UPDATE aronia.placements SET tree_path = $1::text || substr(tree_path, length($2::text) + 1) WHERE tree_path LIKE $2::text || '%'", to, from!);
+        await Database.ExecuteAsync(host, "UPDATE aronia.placements SET parent_id = $1::uuid WHERE entry_id = $2::uuid", parent, page);
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET parent_id = $1::uuid WHERE entry_id = $2::uuid", parent, page);
+    }
+
+    /// <summary>A host started over the database, whose schema plan works a site's routes out again.</summary>
+    private static async Task<AroniaTestHost> RerouteAsync(AroniaTestHost host, string site)
+    {
+        await SchemaPlanTests.PretendAppliedAsync(host, m =>
+        {
+            var applied = m["sites"]!.AsArray().Single(s => (string?)s!["id"] == site)!;
+            applied["urlStrategy"] = (string?)applied["urlStrategy"] == "localePrefix" ? "localePrefixExceptDefault" : "localePrefix";
+        });
+        return await host.RestartAsync();
     }
 
     /// <summary>The page a path leads to: as a visitor finds it, or as stored where the path is longer than one that is looked up at all.</summary>
@@ -146,6 +160,60 @@ public sealed class DeepTreeTests
         var beside = await Routes.PageAsync(host, "beside", pages[0].Id);
         var further = await Entries.CreateAndPublishAsync(host, Entries.LandingPage(Slug("further", pages[1].Slug.Length), site: "main", parent: beside));
         (await Routes.MoveAsync(host, pages[2].Id, new JsonObject { ["parent"] = further })).Problem(HttpStatusCode.UnprocessableEntity, "validation", reason);
+    }
+
+    [Fact]
+    public async Task A_page_past_the_limit_that_a_changeset_moved_up_goes_back_in_it()
+    {
+        var (host, pages) = await DeepAsync();
+        await using var _ = host;
+        var page = pages[^2];
+        var changeset = await Cs.CreateAsync(host);
+        Task<Reply> Move(Page to) => Routes.MoveAsync(host, page.Id, new JsonObject { ["parent"] = to.Id, ["changeset"] = changeset });
+        (await Move(pages[1])).Expect(HttpStatusCode.OK);
+        // Not deeper than it is published, though deeper than the changeset has it; back again; and to its place.
+        (await Move(pages[^4])).Expect(HttpStatusCode.OK);
+        (await Move(pages[1])).Expect(HttpStatusCode.OK);
+        (await Move(page.Parent!)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal(pages[^1].Id, await EntryAtAsync(host, pages[^1].Path));
+
+        // One that is published further up doesn't go as deep.
+        changeset = await Cs.CreateAsync(host);
+        page = pages[^6];
+        (await Move(pages[1])).Expect(HttpStatusCode.OK);
+        (await Move(page.Parent!)).Expect(HttpStatusCode.OK);
+        page = pages[2];
+        (await Move(pages[0])).Expect(HttpStatusCode.OK);
+        page = new Page(await Routes.PageAsync(host, "beside", pages[0].Id), pages[0], "beside");
+        (await Move(pages[^2])).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeTooDeep");
+    }
+
+    [Fact]
+    public async Task A_locale_of_a_page_whose_path_is_too_long_is_taken_down_and_published_again_with_fallback_routing()
+    {
+        var host = await Routes.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        async Task<string> PageAsync(string slug, string? parent)
+        {
+            var id = await Entries.CreateAndPublishAsync(host, Entries.Article(slug, "Heading", author, parent).With("site", "redirecting"));
+            (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = "Overskrift" } })).Expect(HttpStatusCode.Created);
+            await Routes.PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("nb") });
+            return id;
+        }
+        var root = await PageAsync("home", null);
+        var above = await PageAsync(Slug("a", 1100), root);
+        var page = await PageAsync(Slug("b", 1100), root);
+        await PutUnderAsync(host, page, above);
+        host = await RerouteAsync(host, "redirecting");
+        await using var _ = host;
+        Task<string?> KindAsync() => Database.ScalarTextAsync(host, "SELECT kind FROM aronia.routes WHERE entry_id = $1::uuid AND locale = 'nb' AND kind IN ('canonical', 'fallback') AND length(path) > 2100", page);
+        Assert.Equal("canonical", await KindAsync());
+
+        (await host.Authoring.PostConfirmed($"entries/{page}/unpublish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        Assert.Equal("fallback", await KindAsync());
+        await Routes.PublishAsync(host, page, new JsonObject { ["locales"] = new JsonArray("nb") });
+        Assert.Equal("canonical", await KindAsync());
     }
 
     [Theory]
