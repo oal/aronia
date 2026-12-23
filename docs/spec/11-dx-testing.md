@@ -815,8 +815,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   fetches nothing, and the admin assistant (M22, designed) is off; content, the Query API, publishing, scheduled publishing, runs and the full-text indexer work as
   usual (they touch only this database). Per the policy table ([09](09-security.md#environments-and-policies)) a
   `production` host reports a restored database (`restoredOutboundOn`) and keeps outbound work on (a restore there is a
-  recovery). Loops read the identity again while restored (every 5 seconds at most), so an adoption on one replica is
-  seen by the others. **`aronia env adopt`** (`environment.adopt`, `settings.manage`) stamps the database with this
+  recovery). Loops, the assistant and the admin's page read the identity again while restored (every 5 seconds at most),
+  and `system.status` and `GET /meta` whenever they are asked, so an adoption on one replica is seen by the others. **`aronia env adopt`** (`environment.adopt`, `settings.manage`) stamps the database with this
   host's name and kind and a new id (so a sync source can tell the copy from the original), records `environment.adopted`,
   and, outside production, quiets what came with the copy: webhooks made through the API are disabled
   (`disabledReason` names the source; their URLs were the other environment's; enable them again with

@@ -22,13 +22,13 @@ public interface IAroniaEndpoints
 
 /// <summary>
 /// What the admin's page learns about the admin assistant (<c>Aronia.Assistant</c>, M22) for its <c>aronia-config</c>:
-/// registered by <c>AddAssistant()</c>, so <c>Aronia.Admin</c> needs no reference to it. Null from <see cref="ForAdmin"/>
+/// registered by <c>AddAssistant()</c>, so <c>Aronia.Admin</c> needs no reference to it. Null from <see cref="ForAdminAsync"/>
 /// while the assistant is off.
 /// </summary>
 public interface IAdminAssistantInfo
 {
     /// <summary>The models' names (the default first) and whether a daily budget applies; null while the assistant is off.</summary>
-    AdminAssistantConfig? ForAdmin();
+    ValueTask<AdminAssistantConfig?> ForAdminAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>The assistant as the admin's <c>aronia-config</c> carries it (docs/spec/08-agents.md#the-admin-assistant-m22).</summary>
