@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+
 namespace Aronia.Content;
 
 /// <summary>Builds and normalises route paths.</summary>
@@ -48,6 +51,38 @@ public static class RoutePaths
             }
         }
         return trimmed;
+    }
+
+    /// <summary>
+    /// A path lower-cased with the invariant culture, the same in both storage providers: what a path is looked up as
+    /// when a request for it differs only in letter case (docs/spec/06-api.md#resolve). A percent escape that decoding
+    /// left in the path (an encoded slash, or a byte that isn't UTF-8) is a byte, not letters, and keeps its spelling.
+    /// Never fold in SQL.
+    /// </summary>
+    public static string LowerInvariant(string path)
+    {
+        var start = 0;
+        StringBuilder? folded = null;
+        for (var i = 0; i < path.Length; i++)
+        {
+            if (path[i] != '%' || i + 2 >= path.Length || !Uri.IsHexDigit(path[i + 1]) || !Uri.IsHexDigit(path[i + 2]))
+            {
+                continue;
+            }
+            folded ??= new StringBuilder(path.Length);
+            folded.Append(path[start..i].ToLower(CultureInfo.InvariantCulture)).Append(path, i, 3);
+            i += 2;
+            start = i + 1;
+        }
+        if (folded is null)
+        {
+            return path.ToLower(CultureInfo.InvariantCulture);
+        }
+        if (start < path.Length)
+        {
+            folded.Append(path[start..].ToLower(CultureInfo.InvariantCulture));
+        }
+        return folded.ToString();
     }
 
     /// <summary>

@@ -1074,7 +1074,7 @@ Only the asked site's are given, and each entry's `rights` for an actor with a l
 `redirects.check` follows one address as a visitor would: a path, or a full URL whose host names the site (and with a host per
 locale, the locale, which a path there needs as `locale`). Each step is the query engine's own answer, the one `resolve` gives, so the
 two can't disagree; a query string and a fragment aren't looked at. `steps` has every address on the way, the end included, each with the
-`redirect` that answers there (its `origin` is `manual`, `moved`, `fallback` for a page shown in another locale, or `alias` for another host name) or the
+`redirect` that answers there (its `origin` is `manual`, `moved`, `fallback` for a page shown in another locale, `alias` for another host name, or `letterCase` when the address differs only in letter case) or the
 `page`, with its `visibility` when only some may read it. A manual redirect with status 410 is a `redirect` step with status 410 and no `location`. `outcome` is how it ends:
 
 | `outcome` | |
@@ -1087,7 +1087,7 @@ two can't disagree; a query string and a fragment aren't looked at. `steps` has 
 
 What is asked is always the published site. A step's `waiting` is a redirect from that address that is drafted in the layer read and
 not published as it is there: the one that would answer once published. There is none where a page answers, which
-comes before every redirect, unless the changeset read takes that page away and has a redirect from that very address. A prefix of more than 50 segments isn't looked for.
+comes before every redirect, unless the changeset read takes that page away and has a redirect from that very address. A prefix of more than 50 segments isn't looked for. A `letterCase` step names the address that answered as `from` and has no `entry` for a page: the page's canonical address (or the fallback locale's URL) is its `location`.
 
 ## Query API
 
@@ -1187,7 +1187,7 @@ with `Cache-Tag` naming the target entry and `r:{site}:{locale}`; a manual redir
 entry, `e:{id}`, so removing it purges the answer). A manual redirect with status 410 is `{ "kind": "gone", "locale": "en" }`
 (HTTP 200, tagged `e:{id}` and `r:{site}:{locale}`), not a 404 problem and not a redirect; a page published at its path
 is served there, as for any manual redirect. A prefix redirect's location ends with what the visitor's URL
-has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
+has below the prefix, as it was written there (lower-cased when the path matched only by letter case): `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
 byte that isn't UTF-8 is left. What can't stand in a URL's path (a control character, a space, a letter outside ASCII, a
 backslash) is percent-encoded. Every way to resolve (`resolve?path=`, `resolve?url=`, a batch's `resolve`, GraphQL's, the typed reads'
 and the Razor front end) matches the path **decoded once**, as a web server decodes it, a query string or fragment cut off:
@@ -1211,9 +1211,29 @@ a prefix redirect at `/` (another locale's old root would catch every miss); whe
 the site's order of locales wins. The redirect carries the locale it was found in, and a miss is tagged with every
 locale's `r:{site}:{locale}`.
 
+A path that matches nothing exactly, and has an upper-case letter, is looked up a second time lower-cased with the
+invariant culture, in C# on both storages and never in SQL, with the same indexed lookup and the same rules: `/About`
+answers a 301 to a page's canonical address `/about` (`{ "kind": "redirect", "location": "/about", "status": 301 }`), and
+`/Old-Page` after `/old-page` moved leads straight to the new address in one redirect. The second lookup follows what it
+finds as an exact lookup would: a manual redirect keeps its status and target, a 410 stays gone, and a prefix redirect
+keeps the rest below its prefix (lower-cased here, with what decoding left percent-encoded as written) so it sends the
+visitor where the exact lower-case address would. A fallback route's canonical address is the fallback locale's URL, as
+`route.canonical` gives it. It runs only after the exact lookup found nothing: a live page, a manual redirect or a 410
+(exact or prefix), and an earlier address in route history all win first, so `/About` with a manual redirect from `/About`
+goes where the editor said. A page is never served under the other case, and the answer carries `r:{site}:{locale}` for
+every locale involved (and `e:{entry}` for a page) so a publish there purges it; a miss with upper case carries the tags
+of both the exact and the lower-cased lookup, including both locales on a site whose paths name them. A stored path that
+itself has upper case (a manual redirect's `from`, an old address, a locale prefix written that way) is only found as
+written: the second lookup compares against stored paths as they are, so `/old` does not find a redirect from `/Old`.
+The lookup is the same on `resolve?path=`, `resolve?url=`, a batch, GraphQL, the typed reads, preview stacks (draft routes
+and a stack whose page moved included) and `LeadsSomewhereAsync`, so statistics' missing pages leave such an address out;
+`redirects.check` marks the step `letterCase` without an entry when a page answered, and the admin and CLI say so. The
+CMS's reserved addresses are unaffected: `/Admin` is still the CMS's where it shares a host name with a site.
+
 A page takes three round trips to Postgres and one connection at a time: its route; its document with its routes (and the route of the
 page it is mounted on); then what it references with its breadcrumbs. Each deeper `select` of a reference adds one, and a preview
-stack a few to match the path. A listing takes two: its documents, then what they reference with their routes. On a site with field
+stack a few to match the path. A miss with upper case does the same lookup twice, so it costs its lower-case miss plus one
+more indexed lookup; a normal hit costs nothing more. A listing takes two: its documents, then what they reference with their routes. On a site with field
 fallback either takes one more when a localized field of a document is empty (and so does each deeper level where one is): the documents it
 falls back to are read before the references, which can be theirs. With `count=exact` a listing takes one more, the end of the transaction that gives the documents and the count one
 snapshot, and so does a search with snippets or by vectors, whose settings need one. Preparing a lookup takes one too, once per

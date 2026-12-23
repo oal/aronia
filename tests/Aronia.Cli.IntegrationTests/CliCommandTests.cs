@@ -91,6 +91,14 @@ public sealed class CliCommandTests
         Assert.EndsWith("Ends at a page.", text.TrimEnd(), StringComparison.Ordinal);
         Assert.Contains("/about-us → ", (await cli.RunAsync("redirects", "ls", "--site", "main", "--text")).Out, StringComparison.Ordinal);
 
+        // Another letter case says so, and which address it found.
+        var caseCheck = (await cli.RunAsync("redirects", "check", "/ABOUT-US", "--site", "main")).Ok().Data!;
+        Assert.Equal(("page", "letterCase", "/about-us", "/about"), ((string?)caseCheck["outcome"], (string?)caseCheck["steps"]![0]!["redirect"]!["origin"],
+            (string?)caseCheck["steps"]![0]!["redirect"]!["from"], (string?)caseCheck["steps"]![0]!["redirect"]!["location"]));
+        var caseText = (await cli.RunAsync("redirects", "check", "/ABOUT-US", "--site", "main", "--text")).Out;
+        Assert.Contains("/ABOUT-US  301 (letterCase, from /about-us, ", caseText, StringComparison.Ordinal);
+        Assert.EndsWith("Ends at a page.", caseText.TrimEnd(), StringComparison.Ordinal);
+
         // A 410 (gone) has no target: listed without one, and followed to a gone answer.
         var goneId = (string)(await cli.RunAsync("create", "redirect", "from=/gone-forever", "status=410", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
         (await cli.RunAsync("publish", goneId, "--confirm", await ConfirmTokenAsync(cli, "publish", goneId))).Ok();

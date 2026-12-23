@@ -110,6 +110,21 @@ describe("the redirects view", () => {
 });
 
 describe("looking an address up", () => {
+  it("says when an address differs only in letter case from the one that answered", async () => {
+    open("?q=%2FABOUT-US", {}, (inner) => (call) =>
+      call.path.startsWith(`${BASE}/redirects/check`)
+        ? { status: 200, body: { site: "main", outcome: "page", steps: [
+          { address: "/ABOUT-US", locale: "en", redirect: { origin: "letterCase", from: "/about-us", status: 301, location: "/about-us" } },
+          { address: "/about-us", locale: "en", page: { id: "0195f3b0-0000-7000-8000-000000000009", type: "landingPage", title: "About us", url: "/about-us", locale: "en", visibility: [] } },
+        ] } }
+        : inner(call),
+    );
+    const trace = await screen.findByTestId("address-trace");
+    expect(within(trace).getByRole("heading").textContent).toBe("Leads to About us");
+    expect(trace.textContent).toContain("The same address as /about-us in another letter case, 301.");
+    expect(within(trace).getAllByRole("listitem").map((li) => li.querySelector("code")?.textContent)).toEqual(["/ABOUT-US", "/about-us"]);
+  });
+
   it("knows an address from words", () => {
     expect(["/a", "/Old_Dir/v1.2", "https://example.com", "HTTP://example.com/a"].every(readsAsAddress)).toBe(true);
     expect(["a", "garden talk", "https://", "example.com/a", ""].some(readsAsAddress)).toBe(false);

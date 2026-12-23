@@ -2085,6 +2085,7 @@ export const nb: Catalog = {
   "redirects.step.kept": "Flyttet {from}, og beholdes til {until}.",
   "redirects.step.fallback": "Siden er ikke publisert på dette språket, så besøkende sendes til et der den er det, {status}.",
   "redirects.step.alias": "Et annet vertsnavn for nettstedet, {status}.",
+  "redirects.step.letterCase": "Samme adresse som {from}, men med andre store og små bokstaver, {status}.",
   "redirects.step.below": "Den er fra alt under {from}.",
   "redirects.step.page": "Siden «{title}».",
   "redirects.step.restricted": "Bare noen besøkende kan lese den.",

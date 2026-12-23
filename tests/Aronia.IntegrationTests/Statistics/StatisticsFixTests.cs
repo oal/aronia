@@ -201,6 +201,22 @@ public sealed class StatisticsFixTests
     }
 
     [Fact]
+    public async Task A_wrong_case_missing_address_is_off_the_list_once_it_leads_somewhere()
+    {
+        await using var host = await StartAsync();
+        var home = await PageAsync(host, "home");
+        await CountAsync(host, [.. Missing("/OLD").Times(4), .. Missing("/ABOUT").Times(3), .. Missing("/Never").Times(2)]);
+        async Task<IReadOnlyList<string>> MissingPathsAsync() =>
+            [.. (await ReadAsync(host, "missing", "site=main"))["items"]!.AsArray().Select(m => $"{m!["path"]}:{m["requests"]}")];
+        Assert.Equal(["/OLD:4", "/ABOUT:3", "/Never:2"], await MissingPathsAsync());
+        await PageAsync(host, "about", home);
+        await RedirectAsync(host, "/old", home);
+        Assert.Equal(["/Never:2"], await MissingPathsAsync());
+        var (_, _, differences) = await LeadsSomewhere.CompareAsync(host, "main", "/ABOUT", "/OLD", "/Never");
+        Assert.True(differences.Count == 0, string.Join('\n', differences));
+    }
+
+    [Fact]
     public async Task Many_addresses_get_the_answer_each_gets_alone()
     {
         await using var host = await StartAsync(configure: cms => cms.AddSite<RedirectingSite>().AddSite<CanonicalSite>());

@@ -1491,7 +1491,9 @@ that needs approval. In a changeset the rows are as it has them, and it is publi
   `redirects.check`, and the answer shows above the table (`AddressTrace.tsx`): how it ends, then each step with the redirect that sends a visitor on.
   Two redirects or more on the way to a page, from one a person made, get a hint that it could lead straight there. Where
   nothing answers, **Create redirect** opens the form with the address filled in, unless one from there waits to be published: then that
-  one is offered. An address that ends at a live 410 (gone) redirect isn't offered one.
+  one is offered. An address that ends at a live 410 (gone) redirect isn't offered one. A step that answers because the address
+  differs only in letter case says so (`origin: letterCase`), in the admin's language, and has no entry to open when it leads
+  to a page.
 - **New redirect** opens a form at the top of the table (`RedirectForm.tsx`): the address, where it leads (a typed address, or a page from the entry
   picker), and the type; the locale too on a site with a host per locale. A type of 410 (gone) asks for no target and sends none. A full URL may be pasted as the address: the core says whether it is the
   site's, and in which locale (`redirects.check`). It is an ordinary entry, drafted where the tab's edits go

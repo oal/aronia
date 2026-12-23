@@ -91,6 +91,13 @@ public sealed record AddressAnswer(string Locale, string? Path)
     /// <summary>A route matched, and what it led to isn't live any more.</summary>
     public bool Gone => Route is not null && Page is null && Location is null;
 
+    /// <summary>
+    /// This answer was found by looking the path up a second time lower-cased (docs/spec/06-api.md#resolve): it is a redirect
+    /// because the address differs only in letter case from the one that answered. <see cref="Route"/> is then the route at the
+    /// lower-cased path, or a 301 to a page's canonical address when the page's own route answered.
+    /// </summary>
+    public bool LetterCase { get; init; }
+
     internal IReadOnlyList<string> Tags { get; init; } = [];
 
     /// <summary>The tags of an answer that finds nothing there.</summary>
@@ -1009,15 +1016,59 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 $"Send ?locale= ({string.Join(", ", site.Locales)}) with the path, or resolve the full URL with GET /resolve?url=.",
                 [new ProblemError("/locale", "missingLocale", "missing")]);
         }
-        var (match, locale, path, miss) = await LookUpAsync(scope, written.Normalized, requestedLocale, now, ct).ConfigureAwait(false);
+        var normalized = written.Normalized;
+        var (match, locale, path, miss) = await LookUpAsync(scope, normalized, requestedLocale, now, ct).ConfigureAwait(false);
+        var letterCase = false;
+        if (match is null && path is not null && Folded(path) is { } foldedPath)
+        {
+            // Only a miss is looked up again, lower-cased, through the same indexed lookup: a hit costs nothing more, and a
+            // path with no upper-case letter is not looked up twice (docs/spec/06-api.md#resolve).
+            var folded = await LookUpAsync(scope, foldedPath, requestedLocale, now, ct).ConfigureAwait(false);
+            miss = [.. miss.Concat(folded.Miss).Distinct(StringComparer.Ordinal)];
+            if (folded.Match is not null)
+            {
+                match = folded.Match;
+                locale = folded.Locale;
+                letterCase = true;
+            }
+        }
         var tags = new List<string>();
-        var answer = new AddressAnswer(locale, path) { Tags = tags, Miss = miss };
+        var answer = new AddressAnswer(locale, path) { Tags = tags, Miss = miss, LetterCase = letterCase };
         if (match is null || path is null)
         {
             return answer;
         }
         var route = match.Route;
         answer = answer with { Route = route };
+        if (letterCase && route.Kind is RouteRow.Canonical or RouteRow.Fallback)
+        {
+            // A page's address matched when letter case is ignored: send the visitor to the page's canonical address with a
+            // permanent redirect, never serve the page under the other case. A fallback route's canonical address is the
+            // fallback locale's URL (what route.canonical gives on an exact request).
+            var canonical = route.Kind == RouteRow.Canonical ? route
+                : FallbackTarget(site, locale, await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false));
+            if (canonical is not null)
+            {
+                tags.Add($"r:{site.Id}:{locale}");
+                if (route.Locale != locale)
+                {
+                    tags.Add($"r:{site.Id}:{route.Locale}");
+                }
+                if (route.Kind == RouteRow.Fallback && canonical.Locale != locale)
+                {
+                    tags.Add($"r:{site.Id}:{canonical.Locale}");
+                }
+                tags.Add($"e:{route.EntryId}");
+                var redirect = new RouteRow(site.Id, locale, route.Path, route.EntryId, RouteRow.Redirect, now) { Status = 301, Location = canonical.Path };
+                return answer with
+                {
+                    Route = redirect,
+                    Location = canonical.Path,
+                    Status = 301,
+                    LocationLocale = canonical.Locale,
+                };
+            }
+        }
         switch (route.Kind)
         {
             case RouteRow.Canonical:
@@ -1060,6 +1111,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 // location stays in the route's locale, an absolute one names none.
                 string? targetLocale = route.Locale;
                 var rest = route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 } ? written.Below(route.Path) : "";
+                // A prefix redirect found only by folding letter case keeps the rest of the lower-cased address, so it
+                // sends the visitor to the same place as the exact lower-case address would.
+                if (letterCase && rest.Length > 0)
+                {
+                    rest = RoutePaths.LowerInvariant(rest);
+                }
                 if (route.Kind == RouteRow.PrefixRedirect && match.TargetPrefix is { } anchor)
                 {
                     location = RouteRow.Join(anchor, rest);
@@ -1143,6 +1200,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             asked.Add((i, locale ?? site.LocaleOfPath(normalized), normalized, locale is not null));
         }
         var found = asked.Count == 0 ? [] : (await Store.FindRoutesAsync(site.Id, [.. asked.Select(a => (a.Locale, a.Path))], now, ct).ConfigureAwait(false)).ToArray();
+        var locales = asked.Select(a => a.Locale).ToArray();
+        var caseFound = new bool[asked.Count];
         var missed = !site.PathsNameLocale || site.Locales.Count == 1 ? [] : Enumerable.Range(0, asked.Count).Where(i => found[i] is null && !asked[i].Named).ToList();
         if (missed.Count > 0)
         {
@@ -1152,12 +1211,44 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 found[missed[i]] = OfAnotherLocale(site, asked[missed[i]].Locale, redirects[i]);
             }
         }
-        var matches = new List<(int Index, string Locale, RouteMatch Match)>();
+        // A miss with an upper-case letter is looked up again lower-cased, as resolve does, in the same few statements for all.
+        var folded = new List<(int Index, string Locale, string Path, bool Named)>();
+        for (var i = 0; i < asked.Count; i++)
+        {
+            if (found[i] is null && Folded(asked[i].Path) is { } lower)
+            {
+                var locale = asked[i].Named ? asked[i].Locale : site.LocaleOfPath(lower);
+                folded.Add((i, locale, lower, asked[i].Named));
+            }
+        }
+        if (folded.Count > 0)
+        {
+            var foldedFound = (await Store.FindRoutesAsync(site.Id, [.. folded.Select(a => (a.Locale, a.Path))], now, ct).ConfigureAwait(false)).ToArray();
+            var foldedMissed = !site.PathsNameLocale || site.Locales.Count == 1 ? [] : Enumerable.Range(0, folded.Count).Where(i => foldedFound[i] is null && !folded[i].Named).ToList();
+            if (foldedMissed.Count > 0)
+            {
+                var redirects = await Store.FindRedirectsAsync(site.Id, [.. foldedMissed.Select(i => ((IReadOnlyList<string>)[.. site.Locales.Where(l => l != folded[i].Locale)], folded[i].Path))], now, ct).ConfigureAwait(false);
+                for (var i = 0; i < foldedMissed.Count; i++)
+                {
+                    foldedFound[foldedMissed[i]] = OfAnotherLocale(site, folded[foldedMissed[i]].Locale, redirects[i]);
+                }
+            }
+            for (var i = 0; i < folded.Count; i++)
+            {
+                if (foldedFound[i] is { } match)
+                {
+                    found[folded[i].Index] = match;
+                    caseFound[folded[i].Index] = true;
+                    locales[folded[i].Index] = folded[i].Locale;
+                }
+            }
+        }
+        var matches = new List<(int Index, string Locale, RouteMatch Match, bool Case)>();
         for (var i = 0; i < asked.Count; i++)
         {
             if (found[i] is { } match)
             {
-                matches.Add((asked[i].Index, asked[i].Locale, match));
+                matches.Add((asked[i].Index, locales[i], match, caseFound[i]));
             }
             else
             {
@@ -1171,15 +1262,25 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var entries = matches.Select(m => m.Match).Where(ByEntry).Select(m => m.Route.EntryId).Distinct().ToList();
         var routes = (entries.Count == 0 ? [] : await Store.GetCanonicalRoutesAsync(scope.Source, site.Id, entries, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var pages = new List<(int Index, string Locale, Guid Entry)>();
-        foreach (var (index, locale, match) in matches)
+        foreach (var (index, locale, match, wasCase) in matches)
         {
             switch (match)
             {
+                case { Route: { Kind: RouteRow.Canonical } } when wasCase:
+                    // Resolve sends a wrong-case path to the page's canonical address with a permanent redirect: it leads somewhere.
+                    leads[index] = true;
+                    break;
                 case { Route: { Kind: RouteRow.Canonical } route }:
                     pages.Add((index, route.Locale, route.EntryId));
                     break;
                 case { Route: { Kind: RouteRow.Fallback } route }:
                     var target = FallbackTarget(site, locale, [.. routes[route.EntryId]]);
+                    if (wasCase)
+                    {
+                        // Likewise a wrong-case fallback path redirects to the fallback locale's URL, or leads nowhere when that isn't live.
+                        leads[index] = target is not null;
+                        break;
+                    }
                     if (target is null || route.Status is not null)
                     {
                         leads[index] = target is not null;
@@ -1208,6 +1309,13 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>What was found for a path, in which locale, and the tags an answer that finds nothing there carries.</summary>
     private sealed record PathLookup(RouteMatch? Match, string Locale, string? Path, List<string> Miss);
+
+    /// <summary>The path lower-cased with the invariant culture, or null when it has no upper-case letter.</summary>
+    private static string? Folded(string path)
+    {
+        var lower = RoutePaths.LowerInvariant(path);
+        return string.Equals(lower, path, StringComparison.Ordinal) ? null : lower;
+    }
 
     /// <summary>Looks one normalised path up, in the locale named or the path's own; null, a path that can never match, finds nothing.</summary>
     private async ValueTask<PathLookup> LookUpAsync(ReadScope scope, string? path, string? requestedLocale, DateTimeOffset now, CancellationToken ct)

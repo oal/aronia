@@ -43,6 +43,7 @@ const cms: typeof fetch = async (input, init) => {
     );
   }
   if (path === "/old") return Response.json({ kind: "redirect", location: "/", status: 301, meta: { cacheTags: ["r:main:en"] } });
+  if (path === "/About") return Response.json({ kind: "redirect", location: "/about", status: 301, meta: { cacheTags: ["r:main:en", "e:0195-about"] } });
   if (path === "/gone") return Response.json({ kind: "gone", locale: "en", meta: { cacheTags: ["r:main:en", "e:0195-gone"] } });
   if (path !== "/") return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": "r:main:en" } });
   const heading = preview ? "Draft home" : "Home";
@@ -332,6 +333,12 @@ describe("aroniaMiddleware and resolvePage", () => {
     const moved = (await middleware(old, () => page(old))) as Response;
     expect(moved.status).toBe(301);
     expect(moved.headers.get("Location")).toBe("/");
+    // A wrong letter case is the same redirect the CMS answers: permanent, with the CMS's cache tags.
+    const wrong = contextFor(new Request("https://www.example.com/About"));
+    const caseRedirect = (await middleware(wrong, () => page(wrong))) as Response;
+    expect(caseRedirect.status).toBe(301);
+    expect(caseRedirect.headers.get("Location")).toBe("/about");
+    expect(caseRedirect.headers.get("Cache-Tag")).toBe("r:main:en,e:0195-about");
     const missing = contextFor(new Request("https://www.example.com/missing"));
     const gone = (await middleware(missing, () => page(missing))) as Response;
     expect(gone.status).toBe(404);

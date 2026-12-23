@@ -1017,6 +1017,9 @@ their anchor ([Routes](#routes)).
   - A published change of path keeps the old route as a **redirect** (301) for a retention period.
   - Each layer keeps its own draft routes, written with its draft documents. Preview resolves paths through the
     stack's layers first.
+- **Exact matching, then one lower-case retry.** Paths are matched as they are; a miss with an upper-case letter is
+  looked up once lower-cased, and a page's address there answers a 301 to its canonical address ([06](06-api.md#endpoints)).
+  Exact routes, manual redirects (410 included) and earlier addresses win before it.
 - **Some addresses belong to the CMS.** A site that shares a host name with it can't publish a page there
   ([Reserved addresses](#reserved-addresses-m19)).
 - **Both directions are first-class.** URL → entry is `resolve`. Entry → URL is `sys.url` plus `sys.alternates`,
@@ -1153,7 +1156,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   would enforce) and refused when its draft is published (`validation` with that code on that field, while a redirect
   whose route is only worked out again, as by a schema plan, keeps its route). Published redirects stored with one keep their routes and are listed by `system.status` (`redirects`, up to 50: entry, site and `from`, for sites the actor may read) and by `aronia doctor` (`redirectFrom`; when there are more than 50, it says only the first 50 are shown). Publishing one writes its route;
   one from the path of a page that is live once the publish is done is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
-  back to its own path, directly or through other manual redirects, is `redirectLoop`; a 410 is where a chain ends, not a step in it. A `from` is from **the path a request
+  back to its own path, directly or through other manual redirects, is `redirectLoop`; a 410 is where a chain ends, not a step in it. A
+  path matched only after lower-casing is followed too, so a redirect from `/old` to `/OLD` is a loop. A `from` is from **the path a request
   for it is matched on** ([06](06-api.md#endpoints)): decoded once, with `%2F` and bytes that aren't UTF-8 left encoded and no change of
   Unicode form. So `/bl%C3%A5b%C3%A6r` and `/blåbær` are one path, which every front end finds, and `%3F`, `%23` and `%25` write a `?`, a `#`
   and a `%` of the path. One with a dot segment or `%00` in it is no path (`fieldInvalid`). The entry keeps what the editor wrote. All the
@@ -1166,7 +1170,8 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   was written, without control characters (a line break at its end) and the spaces around it. Only the publish of the redirect is refused, an edit of a live one included: a
   page can come to a path that is redirected or gone already, by itself or along with what moves above it, and is served there, while the redirect
   waits until the page leaves. One from a prefix is for what no page is at, so pages can be below it. A manual redirect wins over one
-  from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that
+  from history at the same path. A path in another letter case is matched only when nothing exact matches, as `resolve`
+  does ([06](06-api.md#endpoints)), so a manual redirect from `/About` still wins over the page at `/about`. A redirect's `to` is checked against the locale its `from` path is among and that
   locale's fallback chain, not the site's default locale: a target live only in that locale (or a fallback) publishes,
   goes to its URL there at publish and at resolve alike, and is required while the redirect is live unless it is 410.
   A 410 route answers `resolve` with `{ kind: "gone", locale }` and a front end with HTTP 410 and its not-found page; it

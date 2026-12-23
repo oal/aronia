@@ -178,6 +178,14 @@ public sealed class RoutePathsTests
     [InlineData("/a/../b", null)]
     public void Requested_paths_are_normalised(string input, string? expected) =>
         Assert.Equal(expected, RoutePaths.Normalize(input));
+
+    [Theory]
+    [InlineData("/About", "/about")]
+    [InlineData("/BLÅBÆR", "/blåbær")]
+    [InlineData("/ÜBER", "/über")]
+    [InlineData("/enc%2FODED/å%FF", "/enc%2Foded/å%FF")]
+    public void Lower_casing_is_invariant_and_leaves_decoded_percent_escapes_as_they_are(string input, string expected) =>
+        Assert.Equal(expected, RoutePaths.LowerInvariant(input));
 }
 
 public sealed class EntryRefTests
