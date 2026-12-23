@@ -339,6 +339,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   older manifest (`SchemaPlanTests.PretendAppliedAsync`), with content stored the old way, then apply. Destructive
   steps need `allowDestructive` (and a confirm token from the dry run). Schema actions reshape storage under the
   publish lock without changing published values; anything that changes routes or values goes through `Publisher`.
+  What a step finds stored is asked once the plan's entries are locked (`SchemaApplication.LockAsync`): draft writes don't take the publish lock (`SchemaConcurrentDraftTests`).
   Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
   transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
 - A stored key can have changed hands (#345, [04](docs/spec/04-schema.md#reading-old-versions)): whatever reads a version's stored `Data` runs `SchemaHistory.Rekey`
@@ -975,7 +976,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Approvals (M8-B2): the gate is `ChangesetReviews.EnsureApprovedAsync`, called from `ChangesetPublishing.PublishAsync`
   (every changeset publish: the operation, scheduled publishes, plans) and the schedule handler; direct publishes go
   through `ChangesetReviews.EnsureDirectAllowed` in `Publisher.RunAsync` (and restore). Don't add a publish path that
-  skips them. A write into a changeset goes through `ChangesetRules.ForWriteAsync` (via `WriteTargets.ResolveAsync`,
+  skips them. Whether the approvals given are enough is `ApprovalCoverage`'s to say, wherever it is asked (the gate, what a view shows, unschedule). A write into a changeset goes through `ChangesetRules.ForWriteAsync` (via `WriteTargets.ResolveAsync`,
   `AgentChangesetAsync`, add/remove entry) before its entry locks: it records the author and, for an approved
   changeset, takes its lock exclusively so `ChangesetReviews.FlushWritesAsync` (run by the executor after the handler)
   can drop the approval. Review steps are ordered by `changeset_reviews.seq` (times can be equal under a fake clock).
