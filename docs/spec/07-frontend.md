@@ -2264,7 +2264,8 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   known site) and `x:{site}` the collapsed ones. It is bounded by entries (1000) and bytes (64 MiB; a body over a quarter of
   that isn't kept), the default key is the path, without the host (made-up `Host` headers share the path's one page),
   drops tracking parameters (`utm_*`, `gclid`, `fbclid`, …) and sorts the rest, and
-  at most 8 variants of a path are kept (query strings and the headers it varies on). `Vary: Host` puts the URL's host
+  at most 8 variants of a path are kept (query strings and the headers it varies on): one more takes the place of an expired
+  one, else of the one with a query used longest ago, never of the address without a query. `Vary: Host` puts the URL's host
   in the key: the adapters send it on a site with a host per locale, which serves a different page at `/` on each
   host, and send pages for a host that is no origin of the site `no-store`, so made-up hosts never take a variant. On
   other sites the adapters name the page's origin (`Aronia-Origin`, `ORIGIN_HEADER`): a kept page is served on that
