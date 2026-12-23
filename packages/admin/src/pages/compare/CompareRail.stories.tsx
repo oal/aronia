@@ -3,19 +3,19 @@ import { useState } from "react";
 import { ComparePicker, CompareRail, type RailEntry, type RailPage, type TickWording } from "./CompareRail.js";
 
 const entries: RailEntry[] = [
-  { id: "a", title: "Five ways to plan a small garden", meta: "Article · 4 fields", badges: [], fingerprint: "en@3" },
-  { id: "b", title: "Kari Nordmann", meta: "Author · 2 fields", badges: [], fingerprint: "-@2" },
-  { id: "c", title: "About us", meta: "Page · Created", badges: [{ tone: "success", label: "New entry" }], fingerprint: "en@1" },
-  { id: "d", title: "Composting in winter", meta: "Article · Unpublished", badges: [{ tone: "danger", label: "Taken down" }], fingerprint: "en@7" },
+  { id: "a", title: "Five ways to plan a small garden", type: "Article", badges: [], fingerprint: "en@3" },
+  { id: "b", title: "Kari Nordmann", type: "Author", badges: [], fingerprint: "-@2" },
+  { id: "c", title: "About us", type: "Page", badges: [{ tone: "success", label: "New entry" }], fingerprint: "en@1" },
+  { id: "d", title: "Composting in winter", type: "Article", badges: [{ tone: "danger", label: "Taken down" }], fingerprint: "en@7" },
 ];
 
 /** A published changeset's entries (M24-B2): changed again since, its before missing, moved, created, unpublished. */
 const publishedEntries: RailEntry[] = [
-  { id: "a", title: "Five ways to plan a small garden", meta: "Article · Changed", badges: [{ tone: "warning", label: "Changed again since" }], fingerprint: "changed,en@v7" },
-  { id: "b", title: "Kari Nordmann", meta: "Author · Changed", badges: [{ tone: "neutral", label: "Before missing" }], fingerprint: "changed,-@v3" },
-  { id: "e", title: "Contact", meta: "Page · Moved", badges: [{ tone: "neutral", label: "Moved" }], fingerprint: "moved,en@v4" },
-  { id: "c", title: "Spring checklist", meta: "Article · Created", badges: [{ tone: "success", label: "New entry" }], fingerprint: "created,en@v1" },
-  { id: "d", title: "Composting in winter", meta: "Article · Unpublished", badges: [{ tone: "danger", label: "Taken down" }], fingerprint: "unpublished,en@-" },
+  { id: "a", title: "Five ways to plan a small garden", type: "Article", badges: [{ tone: "warning", label: "Changed again since" }], fingerprint: "changed,en@v7" },
+  { id: "b", title: "Kari Nordmann", type: "Author", badges: [{ tone: "neutral", label: "Before missing" }], fingerprint: "changed,-@v3" },
+  { id: "e", title: "Contact", type: "Page", badges: [{ tone: "neutral", label: "Moved" }], fingerprint: "moved,en@v4" },
+  { id: "c", title: "Spring checklist", type: "Article", badges: [{ tone: "success", label: "New entry" }], fingerprint: "created,en@v1" },
+  { id: "d", title: "Composting in winter", type: "Article", badges: [{ tone: "danger", label: "Taken down" }], fingerprint: "unpublished,en@-" },
 ];
 
 const pages: RailPage[] = [
