@@ -56,6 +56,16 @@ public sealed partial class RequestedPath
     public string Written => Escape(_written);
 
     /// <summary>
+    /// Where a visitor at this path is sent by a redirect's location, resolved as a browser does it (a backslash is a slash to it, and .NET
+    /// throws on some addresses with two). A location on the visitor's own host has <see cref="OwnHost"/> as its host. Null for one that is no address.
+    /// </summary>
+    internal Uri? Follow(string location) =>
+        Uri.TryCreate(new Uri("https://" + OwnHost + Written), location.Replace('\\', '/'), out var url) ? url : null;
+
+    /// <summary>The host that stands for the visitor's own in <see cref="Follow"/>.</summary>
+    internal const string OwnHost = "site.invalid";
+
+    /// <summary>
     /// What was written below <paramref name="prefix"/>, a path that <see cref="Path"/> is below: a percent-encoded character stays
     /// one, and what would end the path, be read as a slash or can't be in a URL is encoded. It never starts or ends with a slash.
     /// </summary>

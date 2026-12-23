@@ -897,6 +897,28 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.entry_id = $1 AND r.kind = 'canonical' ORDER BY r.site_id, r.locale", MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<RouteRow>> GetHistoryRedirectsAsync(string siteId, HistoryRedirectPosition? after, int limit, DateTimeOffset now, CancellationToken ct)
+    {
+        // Each kind has an index of its own (site, locale, path): a range of each, cut at the limit.
+        var position = after is null ? "" : "AND (r.locale, r.path, r.id) > ($4, $5, $6)";
+        string Of(string kind, string index) => $"""
+            SELECT * FROM (
+                SELECT r.* FROM routes r INDEXED BY {index}
+                WHERE r.site_id = $1 AND r.kind = '{kind}' AND r.source_entry_id IS NULL AND (r.expires_at IS NULL OR r.expires_at > $2) {position}
+                ORDER BY r.locale, r.path, r.id LIMIT $3) {index}
+            """;
+        SqliteParameter[] parameters = [Sql.Text(siteId), Sql.Time(now), Sql.Int(limit),
+            .. after is null ? (SqliteParameter[])[] : [Sql.Text(after.Locale), Sql.Text(after.Path), Sql.Uuid(after.Id)]];
+        return await ListAsync(
+            $"""
+            SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, a.path, r.status, r.location, r.source_entry_id,
+                   r.expires_at, r.id, r.anchor_route_id
+            FROM ({Of(RouteRow.Redirect, "routes_redirect")} UNION ALL {Of(RouteRow.PrefixRedirect, "routes_prefix_redirect")}) r
+            LEFT JOIN routes a ON a.id = r.anchor_route_id
+            ORDER BY r.locale, r.path, r.id LIMIT $3
+            """, MapRoute, ct, parameters).ConfigureAwait(false);
+    }
+
     public async ValueTask<IReadOnlyList<RouteRow>> GetRouteHistoryAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"{RouteSelect} WHERE r.entry_id = $1 AND r.kind = 'redirect' ORDER BY r.created_at DESC, r.id DESC",
             MapRoute, ct, Sql.Uuid(entryId)).ConfigureAwait(false);

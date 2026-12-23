@@ -135,6 +135,10 @@ export function toolWords(tool: string, input: JsonObject, title: string | null,
         return t("assistant.tool.get_changeset");
       case "validate_changeset":
         return t("assistant.tool.validate_changeset");
+      case "list_redirects":
+        return t("assistant.tool.list_redirects");
+      case "check_address":
+        return t("assistant.tool.check_address", { address: textOf(input["address"]) ?? "…" });
       case "request_review":
         return t("assistant.tool.request_review");
       case "create_entry":

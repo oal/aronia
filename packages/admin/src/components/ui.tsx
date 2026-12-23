@@ -321,6 +321,7 @@ export function TextInputField({
   description,
   errorMessage,
   isDisabled,
+  autoFocus,
 }: {
   label: string;
   value: string;
@@ -331,9 +332,11 @@ export function TextInputField({
   /** Marks the field invalid and says why. */
   errorMessage?: string;
   isDisabled?: boolean;
+  /** Takes the keyboard when it appears (the first field of a form somebody just opened). */
+  autoFocus?: boolean;
 }) {
   return (
-    <TextField className="field" value={value} onChange={onChange} isDisabled={isDisabled ?? false} isInvalid={errorMessage !== undefined} {...(maxLength !== undefined ? { maxLength } : {})}>
+    <TextField className="field" value={value} onChange={onChange} isDisabled={isDisabled ?? false} autoFocus={autoFocus ?? false} isInvalid={errorMessage !== undefined} {...(maxLength !== undefined ? { maxLength } : {})}>
       <Label className="field-label">{label}</Label>
       <Input className="input" {...(placeholder !== undefined ? { placeholder } : {})} />
       {description ? (
