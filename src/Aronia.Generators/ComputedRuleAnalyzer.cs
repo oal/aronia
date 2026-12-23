@@ -45,18 +45,25 @@ public sealed class ComputedRuleAnalyzer : DiagnosticAnalyzer
             return;
         }
         var reported = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var read in context.OperationBlocks.SelectMany(b => b.DescendantsAndSelf()).OfType<IPropertyReferenceOperation>())
+        foreach (var read in context.OperationBlocks.SelectMany(b => b.DescendantsAndSelf()))
         {
-            if (read.Instance is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } || Named(read)
+            // Calling another computed value's method reads that value, past its rule.
+            var (instance, source) = read switch
+            {
+                IPropertyReferenceOperation property => (property.Instance, property.Property),
+                IInvocationOperation call => (call.Instance, ComputedBy(call.TargetMethod)),
+                _ => (null, null),
+            };
+            if (source is null || instance is not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } || Named(read)
                 || (computed.Type.SpecialType == SpecialType.System_Boolean && OnlyTestedForNull(read)))
             {
                 continue;
             }
             foreach (var rule in missing)
             {
-                if (Has(read.Property, rule) && reported.Add(rule + " " + read.Property.Name))
+                if (Has(source, rule) && reported.Add(rule + " " + source.Name))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(RuleNotDeclared, computed.Locations.FirstOrDefault(), computed.Name, read.Property.Name, rule));
+                    context.ReportDiagnostic(Diagnostic.Create(RuleNotDeclared, computed.Locations.FirstOrDefault(), computed.Name, source.Name, rule));
                 }
             }
         }

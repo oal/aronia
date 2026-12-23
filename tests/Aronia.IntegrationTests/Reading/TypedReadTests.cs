@@ -1531,10 +1531,12 @@ public sealed class TypedReadTests : IDisposable
         Assert.Null(copy.InsideLine);
         var listed = Assert.Single(await anonymous.Query<Essay>().Where("id", Id("ridge")).ToListAsync(Ct));
         Assert.Null(listed.Entry.InsideLine);
+        Assert.Null(listed.Entry.InsideCount);
 
         var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
         var admitted = (await signedIn.EntryAsync<Essay>(Id("ridge"), cancellationToken: Ct))!;
         Assert.Equal("Inside: The ridge", admitted.Entry.InsideLine);
+        Assert.Equal("The ridge".Length, admitted.Entry.InsideCount);
         Assert.Equal(["The", "ridge"], admitted.Entry.InsideWords);
         Assert.True(signedIn.Personal);
 

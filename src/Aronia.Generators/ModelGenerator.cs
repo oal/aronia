@@ -723,7 +723,8 @@ public sealed class ModelGenerator : IIncrementalGenerator
         foreach (var field in type.Computed.Where(c => c.GuardedType is not null))
         {
             sb.Append("\n    public partial ").Append(field.GuardedType).Append(' ').Append(field.PropertyName).Append(" =>\n        __computedAccess.Hides(").Append(Literal(field.Key)).Append(") ? ")
-                .Append(field.Kind == "list" ? "[]" : "default").Append(" : ").Append(ModelParser.ComputeMethod(field.PropertyName)).Append("();\n");
+                // Typed: beside a method that gives an int, a bare default would be 0 for an int?.
+                .Append(field.Kind == "list" ? "[]" : $"default({field.GuardedType})").Append(" : ").Append(ModelParser.ComputeMethod(field.PropertyName)).Append("();\n");
         }
         sb.Append("}\n");
         return sb.ToString();

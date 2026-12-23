@@ -41,6 +41,8 @@ public sealed class ComputedRuleAnalyzerTests
         "ARN0041 Warning Line Email PersonalData", "ARN0041 Warning Line Phone Visibility")]
     // One rule doesn't stand for the other.
     [InlineData("[Computed, Visibility(\"members\")] public partial string? Line { get; } private string? ComputeLine() => Email + Phone + Email;", "ARN0041 Warning Line Email PersonalData")]
+    // Another value's method, which is past its rule; the property itself is a read like any other.
+    [InlineData("[Computed, Visibility(\"members\")] public partial string? Inner { get; } private string? ComputeInner() => Name; [Computed] public string? Line => ComputeInner();", "ARN0041 Warning Line Inner Visibility")]
     // More than whether there is a value, or a value of another kind than bool.
     [InlineData("[Computed] public bool Line => Email != null && Email.Length > 3;", "ARN0041 Warning Line Email PersonalData")]
     [InlineData("[Computed] public bool Line => Email == Name;", "ARN0041 Warning Line Email PersonalData")]

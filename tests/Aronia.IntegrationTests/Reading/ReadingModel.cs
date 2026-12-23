@@ -138,6 +138,12 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
 
     private string[] ComputeInsideWords() => Heading.Split(' ');
 
+    /// <summary>Its method gives an int: hidden, it is null all the same, not 0.</summary>
+    [Computed, Visibility(Visibility.SignedIn)]
+    public partial int? InsideCount { get; }
+
+    private int ComputeInsideCount() => Heading.Length;
+
     [Invariant, Filterable, Sortable]
     public EssayKind Kind { get; init; } = EssayKind.Story;
 
