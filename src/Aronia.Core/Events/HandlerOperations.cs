@@ -174,12 +174,12 @@ internal static class HandlerViews
     }
 }
 
-internal sealed class ListHandlersHandler(EventHandlers handlers, IStorage storage, HostInfo? host = null, Hosting.EnvironmentState? environment = null)
+internal sealed class ListHandlersHandler(EventHandlers handlers, HostInfo? host = null, Hosting.EnvironmentState? environment = null)
     : IOperationHandler<ListHandlers, HandlerList>
 {
     public async ValueTask<HandlerList> Handle(ListHandlers op, OperationContext ctx, CancellationToken ct)
     {
-        var consumers = (await storage.EventLog.GetConsumersAsync(1000, ct).ConfigureAwait(false))
+        var consumers = (await ctx.Session.Events.GetConsumersAsync(1000, ct).ConfigureAwait(false))
             .Where(c => c.Name.StartsWith(EventHandlers.ConsumerPrefix, StringComparison.Ordinal))
             .ToDictionary(c => c.Name[EventHandlers.ConsumerPrefix.Length..], StringComparer.Ordinal);
         var counts = await ctx.Session.Events.CountHandlerFailuresAsync(ct).ConfigureAwait(false);

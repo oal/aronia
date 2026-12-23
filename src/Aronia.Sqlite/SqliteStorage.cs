@@ -196,7 +196,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
         }, cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
     }
 
-    public async ValueTask<StorageStatus?> GetStatusAsync(CancellationToken cancellationToken)
+    public async ValueTask<StorageStatus?> GetStatusAsync(IStorageSession session, CancellationToken cancellationToken)
     {
         await _connections.OpenAsync(cancellationToken).ConfigureAwait(false);
         var db = await _connections.RentAsync(cancellationToken).ConfigureAwait(false);
