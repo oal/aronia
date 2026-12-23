@@ -779,7 +779,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   removal itself, at what it removes: something made since the plan was judged rolls the whole plan back, and it is
   judged again from the start, up to four times, then `conflict`/`concurrentChange` with nothing changed. A field whose
   removal was allowed goes from new entries too. A step that only reshapes what is stored (a rename, at any depth, a key
-  that isn't served any more) takes new entries along, and never has the plan judged again.
+  that isn't served any more) takes new entries along, and never has the plan judged again. The plan can't lock such an entry
+  any more, so it reads its drafts for update: an edit that is being saved is waited for, and kept.
 - **Rolling deploys.** The first replica with new code applies the allowed steps under an advisory lock. (This is about the content model; for a new version of Aronia itself, see
   [02](02-architecture.md#rolling-back-aronia).) A replica
   whose code manifest is an **ancestor** of the applied manifest (an older replica restarting mid-deploy) starts
