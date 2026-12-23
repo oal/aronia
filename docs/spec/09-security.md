@@ -105,8 +105,9 @@ below). The principles below hold in both.
     sign-in**, whichever way they signed in: it lets in someone who has no way in yet, and the page then says to sign in
     as usual. Asking for a recovery link, which anyone can do for any address, doesn't end it.
   - **One link, one way in.** Completing an invitation or a recovery link ends the person's other unused ones, and the
-    queued emails that would make one. Disabling a user ends theirs too, so enabling them again brings none back:
-    `users.recover` makes a new one.
+    emails to them that are queued. Disabling a user ends theirs too, so enabling them again brings none back:
+    `users.recover` makes a new one. What someone asked for on `/auth/recover` a moment before and the job hasn't taken up yet
+    is still answered, to the user's own address.
   - **Links handed back** (`delivery: link` on `users.invite` and `users.recover`): the link is the credential and
     email only carries it, so a host without an email sender (or an administrator who would rather pass it on in
     person) gets the link in the operation's result instead: the same single-use link, valid for
