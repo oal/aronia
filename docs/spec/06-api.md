@@ -136,7 +136,7 @@ The catalog today:
 | `changesets.create` | Write | `POST /changesets` (201, `Location`) |
 | `changesets.get` | Read | `GET /changesets/{changeset}` |
 | `changesets.list` | Read | `GET /changesets` (`state`, `kind`, `limit`, `after`: the `next` of the page before; M10-D. M11-A: `owner` and `author`, each `me` or an actor's id, and `awaitingMyReview`: in review, not written to by the caller (in any way, four-eyes or not), and the caller may approve, by the approve gate's rules: a person (a user, not an agent) whom the executor's policy lets run `changesets.approve`; empty for anyone else. `kind` must be a changeset kind. M11-C: `sort=publishAt`, the changesets with a publish time (scheduled ones), soonest first, paged the same way; the default stays the most recently updated first. Each changeset's `owner` and its review's authors carry the actor's display `name`, and an agent's changeset has an empty `title`: surfaces name it from its owner and client. `finished`: `false` for the changesets still under way (every state but `published` and `abandoned`; what `aronia cs ls` lists by default), `true` for those two; not with `state`, and `true` not with `awaitingMyReview`. M22-B: `authorClient`, the changesets written to through a client (`aronia-assistant`: the admin assistant's), by `author` when one is named; writes recorded before M22-B have no client). `site`: the changesets that touch an entry of the site (a draft, a structural change or a published version of one, which a published changeset leaves; checkpoints don't count, so an entry taken out of a changeset no longer ties it to the site; shared entries belong to no site, so a changeset of shared entries alone matches none), refused for a site the model doesn't have; every item, and `changesets.get`, names the sites its entries belong to in `sites` (sorted, empty for shared entries only) |
-| `changesets.update` | Write | `PATCH /changesets/{changeset}` |
+| `changesets.update` | Write | `PATCH /changesets/{changeset}` (`title`, `description`, `version`; only in a state that takes writes: open, in review or approved, else `changesetNotOpen`) |
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` |
 | `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` |
 | `changesets.diff` | Read | `GET /changesets/{changeset}/diff` |
@@ -1843,8 +1843,8 @@ preview token and when `Aronia:Preview:Stega` is `false` (default `true`). The f
 codec are in [07](07-frontend.md#stega); the engine's encoder is `Aronia.Content.Stega`. *As built (M17-A)*: the
 header must be exactly `1`; the scope carries it (`ReadScope.Stega`, never true outside a preview stack), and
 `DocumentShaper` marks with `StegaMarker`. A batch or GraphQL response says `Aronia-Stega: on` when any of its reads
-marked. Tests: `StegaTests`. *Since M17-B*: writes (the Authoring API, every surface) drop well-formed marks from text
-and rich text before they are stored (`Stega.Unmark`), so text dragged out of the preview pane can't carry addresses
+marked. Tests: `StegaTests`. *Since M17-B*: writes (the Authoring API, every surface) drop well-formed marks from text,
+links and rich text (its attributes too) before they are stored (`Stega.Unmark`), so text dragged out of the preview pane can't carry addresses
 into content. *Since M17-C*: a rich-text text node that held nothing but marks is dropped rather than refused as empty
 (its neighbours joined when their marks are the same), and a rich-text block's mark is written before its first text
 (`Stega.MarkBefore`), a plain value's after it ([07](07-frontend.md#stega)). A shared component's fields (in a component

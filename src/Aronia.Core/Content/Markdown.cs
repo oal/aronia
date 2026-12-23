@@ -184,7 +184,9 @@ public static partial class Markdown
 
     /// <summary>
     /// True for <c>https</c>, <c>http</c>, <c>mailto</c> and <c>tel</c> URLs and for relative paths: the links rich text
-    /// keeps (the validator's rule, and <c>isSafeHref</c> in <c>@aronia-cms/richtext</c>).
+    /// keeps (the validator's rule, and <c>isSafeHref</c> in <c>@aronia-cms/richtext</c>). What a browser would read as
+    /// something else than it looks like is neither: it takes <c>\</c> for <c>/</c> (so <c>/\host</c> is another host) and
+    /// drops tabs and line breaks. tests/fixtures/links/cases.json holds both.
     /// </summary>
     public static bool IsSafeHref(string href)
     {
@@ -200,14 +202,21 @@ public static partial class Markdown
             end--;
         }
         var trimmed = href[start..end];
-        if (trimmed.Length == 0)
+        if (trimmed.Length == 0 || trimmed[0] < ' ')
         {
+            // Browsers skip control characters before an address.
             return false;
         }
-        if (trimmed.StartsWith('/') || trimmed.StartsWith('#') || trimmed.StartsWith('?'))
+        if (trimmed[0] is '/' or '\\')
         {
-            // Protocol-relative (//host/…): https, when a host follows. @aronia-cms/richtext's isSafeHref is the same rule.
-            return !trimmed.StartsWith("//", StringComparison.Ordinal) || (trimmed.Length > 2 && trimmed[2] is not ('/' or '\\'));
+            var read = trimmed.AsSpan().IndexOfAny('\t', '\n', '\r') < 0 ? trimmed : string.Concat(trimmed.Where(c => c is not ('\t' or '\n' or '\r')));
+            // Protocol-relative (//host/…): https, when a host follows and no \ hides it. @aronia-cms/richtext's isSafeHref is the same rule.
+            return read.Length < 2 || read[1] is not ('/' or '\\')
+                || (read.StartsWith("//", StringComparison.Ordinal) && read.Length > 2 && read[2] is not ('/' or '\\'));
+        }
+        if (trimmed[0] is '#' or '?')
+        {
+            return true;
         }
         var colon = trimmed.IndexOf(':');
         if (colon < 0)

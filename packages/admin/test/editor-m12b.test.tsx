@@ -676,7 +676,7 @@ describe("working in a changeset", () => {
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
     expect((await within(panel).findByRole("link", { name: "The other page" })).getAttribute("href")).toBe(`/admin/entries/${other}?changeset=${CS}`);
-    expect(within(panel).getByText("The pages would be under each other")).toBeTruthy();
+    expect(within(panel).getByText("Circular page hierarchy")).toBeTruthy();
     expect(panel.querySelector(".problem-item")?.getAttribute("data-code")).toBe("treeCycle");
     expect(panel.textContent).not.toContain("The changeset puts");
   });

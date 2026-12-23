@@ -202,6 +202,29 @@ public sealed class M14AFixTests
         _ = Ct;
     }
 
+    [Theory]
+    [InlineData("test", "https://cms.example.com", true)]
+    [InlineData("test", "https://www.example.com", false)]
+    [InlineData("development", "https://cms.example.com", false)]
+    public async Task The_host_warns_outside_development_when_a_site_it_renders_shares_the_admins_address(string environment, string origin, bool warned)
+    {
+        var sink = new WarningSink();
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddAdmin();
+            cms.Services.AddSingleton(new Aronia.AspNetCore.RenderedSite("main"));
+            cms.Services.AddSingleton<ILoggerProvider>(sink);
+        }, configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = environment,
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:Identity:Issuer"] = "https://cms.example.com",
+            ["Aronia:Admin:Origin"] = "https://cms.example.com",
+            ["Aronia:Sites:main:Origin"] = origin,
+        });
+        Assert.Equal(warned, sink.Messages.Any(m => m.Contains("The site 'main' shares the admin's address", StringComparison.Ordinal)));
+    }
+
     private sealed class WarningSink : ILoggerProvider
     {
         public List<string> Messages { get; } = [];

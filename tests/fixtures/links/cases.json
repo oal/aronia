@@ -1,0 +1,155 @@
+{
+  "description": "Which link addresses rich text and link fields keep: Aronia.Content.Markdown.IsSafeHref and isSafeHref in @aronia-cms/richtext, which both run this.",
+  "cases": [
+    {
+      "href": "https://example.com",
+      "safe": true
+    },
+    {
+      "href": "HTTPS://example.com/a",
+      "safe": true
+    },
+    {
+      "href": "http://example.com",
+      "safe": true
+    },
+    {
+      "href": "mailto:a@example.com",
+      "safe": true
+    },
+    {
+      "href": "tel:+4712345678",
+      "safe": true
+    },
+    {
+      "href": "/",
+      "safe": true
+    },
+    {
+      "href": "/relative",
+      "safe": true
+    },
+    {
+      "href": "guide/intro",
+      "safe": true
+    },
+    {
+      "href": "#top",
+      "safe": true
+    },
+    {
+      "href": "?page=2",
+      "safe": true
+    },
+    {
+      "href": " /relative ",
+      "safe": true,
+      "why": "space around an address is dropped"
+    },
+    {
+      "href": "//example.com/a",
+      "safe": true,
+      "why": "protocol-relative, with a host"
+    },
+    {
+      "href": "/a\\b",
+      "safe": true,
+      "why": "a backslash further on is part of the path"
+    },
+    {
+      "href": "/a//b",
+      "safe": true
+    },
+    {
+      "href": "?q=\\\\a",
+      "safe": true
+    },
+    {
+      "href": "",
+      "safe": false
+    },
+    {
+      "href": "  ",
+      "safe": false
+    },
+    {
+      "href": "javascript:alert(1)",
+      "safe": false
+    },
+    {
+      "href": " JavaScript:alert(1)",
+      "safe": false
+    },
+    {
+      "href": "java\tscript:alert(1)",
+      "safe": false
+    },
+    {
+      "href": "\u0001javascript:alert(1)",
+      "safe": false
+    },
+    {
+      "href": "data:text/html,x",
+      "safe": false
+    },
+    {
+      "href": "ftp://example.com",
+      "safe": false
+    },
+    {
+      "href": "//",
+      "safe": false,
+      "why": "no host"
+    },
+    {
+      "href": "///a",
+      "safe": false,
+      "why": "no host"
+    },
+    {
+      "href": "//\\a",
+      "safe": false
+    },
+    {
+      "href": "/\\example.com/a",
+      "safe": false,
+      "why": "browsers read \\ as /: another host"
+    },
+    {
+      "href": "\\/example.com/a",
+      "safe": false
+    },
+    {
+      "href": "\\\\example.com/a",
+      "safe": false
+    },
+    {
+      "href": "\\a",
+      "safe": true,
+      "why": "read as /a, on the same site"
+    },
+    {
+      "href": "/\t\\example.com/a",
+      "safe": false,
+      "why": "browsers drop tabs and line breaks"
+    },
+    {
+      "href": "/\n/\t/a",
+      "safe": false
+    },
+    {
+      "href": "/\t/example.com/a",
+      "safe": true,
+      "why": "read as //example.com/a"
+    },
+    {
+      "href": "\u0001/\\example.com/a",
+      "safe": false
+    },
+    {
+      "href": "\u0001//example.com/a",
+      "safe": false,
+      "why": "a control character first is dropped"
+    }
+  ]
+}

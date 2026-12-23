@@ -335,7 +335,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         if (kind == "external")
         {
             CheckKeys(field, pointer, link, ["kind", "href", "url"]);
-            var href = link["href"] is JsonValue h && h.GetValueKind() == JsonValueKind.String ? h.GetValue<string>() : null;
+            var href = link["href"] is JsonValue h && h.GetValueKind() == JsonValueKind.String ? Stega.Unmark(h.GetValue<string>()) : null;
             if (string.IsNullOrWhiteSpace(href) || !RichTextValidator.IsSafeHref(href) || href.Contains('\0', StringComparison.Ordinal))
             {
                 throw FieldValues.Invalid(field, pointer + "/href", "must have an href with a safe scheme (https, http, mailto, tel) or a relative path");
@@ -396,7 +396,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         {
             return (null, LinkTextError.NotString);
         }
-        var text = value.GetValue<string>().TrimStart(prefix);
+        var text = Stega.Unmark(value.GetValue<string>()).TrimStart(prefix);
         if (!Markdown.IsSafeLinkPart(text))
         {
             return (null, LinkTextError.Invalid);

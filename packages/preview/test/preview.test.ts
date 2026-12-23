@@ -105,6 +105,54 @@ describe("the preview handshake", () => {
     expect((await post({ Origin: "https://cms-front.example.com", "X-Forwarded-Host": "cms-front.example.com" }))!.status).toBe(303);
   });
 
+  it("reads no more of an entering POST than a preview link needs", async () => {
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 4096;
+        controller.enqueue(new Uint8Array(4096).fill(97));
+      },
+    });
+    const url = "https://www.example.com/__aronia/preview";
+    const streamed = new Request(url, { method: "POST", body: endless, headers: { "Content-Type": "application/x-www-form-urlencoded" }, duplex: "half" } as RequestInit);
+    expect((await handlePreviewRequest(streamed, options))!.status).toBe(413);
+    expect(sent).toBeLessThan(64 * 1024);
+    for (const type of ["application/json", "application/x-www-form-urlencoded"]) {
+      const large = new Request(url, { method: "POST", body: "a".repeat(16 * 1024 + 1), headers: { "Content-Type": type } });
+      expect((await handlePreviewRequest(large, options))!.status).toBe(413);
+    }
+    const fits = new Request(url, { method: "POST", body: new URLSearchParams({ token, path: `/${"a".repeat(16_000)}` }) });
+    expect((await handlePreviewRequest(fits, options))!.status).toBe(303);
+  });
+
+  it("answers its other routes to GET only", async () => {
+    for (const path of ["exit", "stream"]) {
+      for (const method of ["POST", "HEAD", "DELETE"]) {
+        const response = (await handlePreviewRequest(new Request(`https://www.example.com/__aronia/preview/${path}`, { method }), options))!;
+        expect([response.status, response.headers.get("allow"), response.headers.getSetCookie()]).toEqual([405, "GET", []]);
+      }
+    }
+  });
+
+  it("gives up on a CMS that doesn't answer", async () => {
+    const hangs: typeof fetch = (_, init) => new Promise((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason as Error)));
+    const away = { ...options, fetch: hangs, timeoutMs: 20 };
+    const cookie = `${PREVIEW_COOKIE}=${token}`;
+    await expect(previewSessionOf(cookie, away)).rejects.toMatchObject({ code: "unavailable", reason: "timeout" });
+    const entering = new Request("https://www.example.com/__aronia/preview", { method: "POST", body: new URLSearchParams({ token, path: "/" }) });
+    expect((await handlePreviewRequest(entering, away))!.status).toBe(503);
+    expect((await handlePreviewRequest(new Request("https://www.example.com/__aronia/preview/stream", { headers: { cookie } }), away))!.status).toBe(502);
+    // A stream that started stays open for as long as it lasts.
+    let signal: AbortSignal | undefined;
+    const answers: typeof fetch = (_, init) => {
+      signal = init!.signal!;
+      return Promise.resolve(new Response("event: ready\ndata: {}\n\n"));
+    };
+    await handlePreviewRequest(new Request("https://www.example.com/__aronia/preview/stream", { headers: { cookie } }), { ...away, fetch: answers });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(signal!.aborted).toBe(false);
+  });
+
   it("exits by clearing the cookie, proxies the stream with the cookie's token, and ignores other paths", async () => {
     const exit = (await handlePreviewRequest(new Request("https://www.example.com/__aronia/preview/exit?path=/en"), options))!;
     expect(exit.status).toBe(303);

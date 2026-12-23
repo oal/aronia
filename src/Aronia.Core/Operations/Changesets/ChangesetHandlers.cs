@@ -43,7 +43,7 @@ internal static class ChangesetViews
         var hash = done && row.ContentHash is { } stored
             ? stored
             : await ChangesetRules.ContentHashAsync(ctx, row.Id, drafts, changes, inputs, ct).ConfigureAwait(false);
-        var review = await ChangesetReviews.ViewAsync(ctx, row.Id, hash, ct).ConfigureAwait(false);
+        var review = await ChangesetReviews.ViewAsync(ctx, row, hash, ct).ConfigureAwait(false);
         var names = await ActorNames.LoadAsync(ctx, [row.Owner.Id], ct).ConfigureAwait(false);
         var sites = await ctx.Content.GetChangesetSitesAsync([row.Id], ct).ConfigureAwait(false);
         return new ChangesetView
@@ -204,6 +204,8 @@ internal sealed class UpdateChangesetHandler : IOperationHandler<UpdateChangeset
     {
         var row = await ChangesetRules.LockAsync(ctx, op.Changeset, exclusive: true, ct).ConfigureAwait(false);
         ChangesetRules.CheckVersion(row, op.Version);
+        // What a changeset is called is part of what was scheduled, published or abandoned: it changes only while its content can.
+        ChangesetRules.EnsureWritable(row);
         var title = op.Title?.Trim() ?? row.Title;
         var description = op.Description ?? row.Description;
         if (title == row.Title && description == row.Description)
@@ -422,7 +424,7 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
         var hash = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned && changeset.ContentHash is { } stored
             ? stored
             : await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
-        var review = await ChangesetReviews.ViewAsync(ctx, changeset.Id, hash, ct).ConfigureAwait(false);
+        var review = await ChangesetReviews.ViewAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
         return new ChangesetDiff(changeset.Id, hash, entries)
         {
             Total = total,
@@ -561,7 +563,7 @@ internal sealed class UnscheduleChangesetHandler : IOperationHandler<UnscheduleC
         }
         // Back to approved when an approval of its content still counts (scheduling didn't use it up), else open.
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
-        var reopened = ChangesetReviews.Approvals(await ctx.Content.GetReviewsAsync(changeset.Id, ct).ConfigureAwait(false), hash).Valid.Count > 0
+        var reopened = await ChangesetReviews.IsApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false)
             ? ChangesetStates.Approved : ChangesetStates.Open;
         var open = ChangesetRules.Touch(ctx, changeset) with { State = reopened, PublishAt = null, ScheduledBy = null, Failure = null, Attempts = 0, RetryAt = null };
         await ctx.Content.UpdateChangesetAsync(open, ct).ConfigureAwait(false);

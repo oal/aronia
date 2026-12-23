@@ -143,7 +143,7 @@ describe("jobs", () => {
 
     const stepped = fakeHost(systemHost());
     renderAt(back.replace("/admin", ""), stepped);
-    expect(await screen.findByText(/You confirmed it's you: versions.prune is queued/)).toBeTruthy();
+    expect(await screen.findByText(/Identity verified\. versions\.prune is queued/)).toBeTruthy();
     expect(stepped.calls.filter((c) => c.path === `${BASE}/jobs/versions.prune/run`).map((c) => c.body)).toEqual([{ allowDestructive: true }]);
   });
 
@@ -167,7 +167,7 @@ describe("jobs", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(sessionStorage.getItem("aronia:job-intent")).not.toBeNull();
     signIn();
-    expect(await screen.findByText(/You confirmed it's you: versions.prune is queued/)).toBeTruthy();
+    expect(await screen.findByText(/Identity verified. versions.prune is queued/)).toBeTruthy();
     expect(host.calls.filter((c) => c.path.endsWith("/run"))).toHaveLength(1);
   });
 

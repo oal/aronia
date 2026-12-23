@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:7a056bc6c3865aa10ff150d1fd5790d7ccbb9a5911cbc579817ce54360baf654"
+    "x-aronia-catalog-hash": "sha256:03fa96e826fc2767f6c55fa846a0a15e02d445a1bf530cdfe470b7c8cdeec3b8"
   },
   "servers": [
     {
@@ -8159,6 +8159,7 @@
           "needs_confirmation/destructiveSteps",
           "conflict/revisionMismatch",
           "conflict/approvalStale",
+          "conflict/concurrentChange",
           "refused/approvalRequired",
           "usage/notSupported",
           "unavailable/schemaAhead"

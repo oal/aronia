@@ -169,8 +169,8 @@ internal static class Exec
         }
         if (context.IsInteractive && !context.IsAgent && !output.IsJson)
         {
-            context.Error.WriteLine($"{operation.Name} would do this ({connection.Name}{(output.Environment?.Kind is { } kind ? ", " + kind : "")}):");
-            context.Error.WriteLine(Render.Text(dry.Data, indent: "  "));
+            context.Say($"{operation.Name} would do this ({connection.Name}{(output.Environment?.Kind is { } kind ? ", " + kind : "")}):");
+            context.Say(Render.Text(dry.Data, indent: "  "));
             context.Error.Write("Go ahead? [y/N] ");
             var answer = (await context.In.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim().ToLowerInvariant();
             if (answer is not ("y" or "yes"))

@@ -70,7 +70,9 @@ internal sealed partial class PostgresContentStore
     {
         // FOR UPDATE: a reference to one of them that another transaction is writing takes FOR KEY SHARE on the entry's row (its
         // foreign key check), so this waits for it to end and then sees it; one written later waits for the removal, and then
-        // finds the entry gone. A draft write doesn't take the publish lock, nor the referred entry's lock.
+        // finds the entry gone. A draft write doesn't take the publish lock, nor the referred entry's lock. The site's own row does the
+        // same for an entry made in it.
+        await ListAsync("SELECT id FROM sites WHERE id = $1 FOR UPDATE", r => r.GetString(0), ct, Sql.Text(site)).ConfigureAwait(false);
         await ListAsync("SELECT id FROM entries WHERE site_id = $1 ORDER BY id FOR UPDATE", r => r.GetGuid(0), ct, Sql.Text(site)).ConfigureAwait(false);
         var referencing = await ReferencingAsync(site, ct).ConfigureAwait(false);
         return ([.. referencing.Take(sample)], referencing.Count);

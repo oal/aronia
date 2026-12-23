@@ -234,7 +234,7 @@ describe("the compare route", () => {
     const { router } = open(at());
     const rail = await screen.findByTestId("compare-rail");
     const pages = await within(rail).findAllByTestId("compare-page");
-    expect(pages.map((p) => p.textContent)).toEqual(["/garden-talk-in-april", "/uses it: Welcome to the library"]);
+    expect(pages.map((p) => p.textContent)).toEqual(["/garden-talk-in-april", "/Used by Welcome to the library"]);
     expect(within(rail).getByTestId("compare-without-page").textContent).toBe("Used by 1 entry without a page.");
     fireEvent.click(pages[1]!);
     await waitFor(() => expect((router.state.location.search as { path?: string }).path).toBe("/"));

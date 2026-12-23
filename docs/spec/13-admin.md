@@ -2014,7 +2014,7 @@ the dry run answers.
   the admin makes neither today). The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
   it once, if the nonce is this tab's, the same person's and under 15 minutes old (the approval page's pattern); the address loses the
-  nonce at once.
+  nonce at once. Signing out forgets it.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
   catching up, waiting on a failing event, no longer declared), events, kinds, lag and oldest pending event, what it does on
   failure, the event it waits on with its error and next attempt, and its parked events (`handlers.failures` with

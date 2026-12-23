@@ -89,7 +89,7 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
         if (!IsJson)
         {
             Banner();
-            TextOut.WriteLine(text);
+            TextOut.WriteLine(TerminalText.Safe(text));
             WriteTextWarnings();
             return;
         }
@@ -108,10 +108,10 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
         if (!IsJson)
         {
             Banner();
-            TextOut.WriteLine(text);
+            TextOut.WriteLine(TerminalText.Safe(text));
             if (DryRun)
             {
-                context.Error.WriteLine("dry run: nothing was kept." + (ConfirmToken is { } token ? $" Confirm with --confirm {token}" : ""));
+                context.Say("dry run: nothing was kept." + (ConfirmToken is { } token ? $" Confirm with --confirm {token}" : ""));
             }
             WriteTextWarnings();
             return;
@@ -143,7 +143,7 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
         if (!_bannerShown && Environment is { Kind: "production" } environment)
         {
             _bannerShown = true;
-            context.Error.WriteLine($"*** PRODUCTION ({environment.Name}) ***");
+            context.Say($"*** PRODUCTION ({environment.Name}) ***");
         }
     }
 
@@ -151,7 +151,7 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
     {
         foreach (var warning in Warnings)
         {
-            context.Error.WriteLine("warning: " + (warning is JsonValue value && value.TryGetValue<string>(out var text) ? text
+            context.Say("warning: " + (warning is JsonValue value && value.TryGetValue<string>(out var text) ? text
                 : (string?)warning["message"] ?? warning.ToJsonString()));
         }
     }
@@ -161,21 +161,20 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
         if (!IsJson)
         {
             Banner();
-            var error = context.Error;
-            error.WriteLine("error: " + problem.Message);
+            context.Say("error: " + problem.Message);
             if (problem.Hint is not null)
             {
-                error.WriteLine("  hint: " + problem.Hint);
+                context.Say("  hint: " + problem.Hint);
             }
             if (problem.Fix?["command"] is JsonValue command)
             {
-                error.WriteLine("  fix:  " + command.GetValue<string>());
+                context.Say("  fix:  " + command.GetValue<string>());
             }
             else if (problem.Fix is not null)
             {
-                error.WriteLine("  fix:  " + problem.Fix.ToJsonString());
+                context.Say("  fix:  " + problem.Fix.ToJsonString());
             }
-            error.WriteLine($"  ({problem.Code}/{problem.Reason})");
+            context.Say($"  ({problem.Code}/{problem.Reason})");
             WriteTextWarnings();
             return;
         }
@@ -199,7 +198,7 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
     {
         if (!IsJson)
         {
-            context.Error.WriteLine(text);
+            context.Say(text);
         }
     }
 

@@ -262,6 +262,25 @@ public sealed class OperationContext
         _writtenChangesets[changesetId] = approved || _writtenChangesets.GetValueOrDefault(changesetId);
 
     /// <summary>
+    /// Entries are loaded whichever sites the actor reads: while something about them is worked out that isn't about the
+    /// actor (where an approver's grants must reach). Nothing loaded so is shown.
+    /// </summary>
+    internal bool ReadsEverySite { get; private set; }
+
+    /// <summary>Sets <see cref="ReadsEverySite"/> until it is disposed.</summary>
+    internal IDisposable ReadEverySite()
+    {
+        var before = ReadsEverySite;
+        ReadsEverySite = true;
+        return new Restore(() => ReadsEverySite = before);
+    }
+
+    private sealed class Restore(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
+    }
+
+    /// <summary>
     /// Changesets a write of this operation locked for sharing (<see cref="Changesets.WriteTargets.ResolveAsync"/>), found
     /// writable and noted (<see cref="RecordChangesetWrite"/>), as it read them: the lock is held to the end of the
     /// transaction, so later writes into one (a plan's steps) neither lock nor read it again. Not an approved changeset,

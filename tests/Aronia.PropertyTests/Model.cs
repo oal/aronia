@@ -551,6 +551,30 @@ public sealed class NoteModel
     }
 
     /// <summary>
+    /// drafts.checkpoint: refused where the layer drafts neither the invariant part nor the variant, and for a foreign entry.
+    /// It saves versions of the drafts and leaves them as they are, so nothing else in the model changes.
+    /// </summary>
+    public string? Checkpoint(int? slot, int entry, int part)
+    {
+        if (slot is { } c && Slots[c].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        if (new[] { 0, part }.All(i => (slot is { } s ? Entries[entry].Parts[i].Changesets.GetValueOrDefault(s) : Entries[entry].Parts[i].Shared) is null))
+        {
+            return "draft";
+        }
+        return Foreign.Contains(entry) ? Limited : null;
+    }
+
+    /// <summary>changesets.update: a scheduled, failed or closed changeset keeps its title.</summary>
+    public string? Rename(int slot) => Slots[slot].State == SlotState.Open ? null : "changesetNotOpen";
+
+    /// <summary>
     /// changesets.addEntry with move: every part that is published or drafted (shared, or in the changeset) and that the
     /// changeset doesn't draft yet forks from the shared draft (its changes and conflicts) into the changeset, and the
     /// shared draft is discarded as <see cref="Discard"/> does. A changeset that records the entry's delete can't draft it.

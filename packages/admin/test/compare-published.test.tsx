@@ -65,7 +65,7 @@ describe("comparing a published changeset", () => {
     expect(new URL(before.src).searchParams.get("path")).toBe("/garden-talk-in-april");
     expect(new URL(after.src).searchParams.get("path")).toBe("/garden-talk-in-april");
     expect(within(screen.getByTestId("compare-frame-before")).getByText("Before this changeset")).toBeTruthy();
-    expect(within(screen.getByTestId("compare-frame-after")).getByText("As it published it")).toBeTruthy();
+    expect(within(screen.getByTestId("compare-frame-after")).getByText("Published version")).toBeTruthy();
     expect(screen.getByTestId("compare-published").textContent).toMatch(/^Published .+ by Kari Nilsen$/);
     expect(screen.queryByTestId("compare-approve")).toBeNull();
     expect(screen.queryByTestId("compare-reject")).toBeNull();
@@ -94,7 +94,7 @@ describe("comparing a published changeset", () => {
     cleanup();
     open(at(`?entry=${ids.readingRoom}`));
     const placeholder = await screen.findByTestId("compare-placeholder-after");
-    expect(placeholder.textContent).toContain("Not on the site after it");
+    expect(placeholder.textContent).toContain("Removed from the site");
     expect(placeholder.textContent).toContain("/news/new-reading-room-opens");
     expect(new URL((await iframeOf("before")).src).searchParams.get("path")).toBe("/news/new-reading-room-opens");
   });
@@ -128,10 +128,10 @@ describe("comparing a published changeset", () => {
     open(at());
     const rail = await screen.findByTestId("compare-rail");
     await waitFor(() => expect(within(rail).getAllByTestId("compare-entry")).toHaveLength(5));
-    expect(screen.getByTestId("compare-progress").textContent).toBe("Looked at 0 of 5");
+    expect(screen.getByTestId("compare-progress").textContent).toBe("Checked 0 of 5");
     fireEvent.click(within(rail).getAllByRole("checkbox")[0]!);
-    await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Looked at 1 of 5"));
-    expect(within(screen.getByTestId("compare-drawer")).getByText("Looked at")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Checked 1 of 5"));
+    expect(within(screen.getByTestId("compare-drawer")).getByText("Checked")).toBeTruthy();
     const kept = JSON.parse(localStorage.getItem(`aronia:reviewed:ola@example.com:${CS}`) ?? "{}") as Record<string, string>;
     expect(kept[ids.gardenTalk]).toBe(publishedFingerprint(entryOf(ids.gardenTalk)));
     expect(publishedFingerprint(entryOf(ids.gardenTalk))).toContain(entryOf(ids.gardenTalk).parts[0]!.after!);
