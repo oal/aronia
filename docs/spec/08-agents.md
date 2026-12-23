@@ -831,6 +831,27 @@ metadata.
   - what this environment allows (publishing, deleting, approvals);
   - the site's own additions from configuration.
 
+### Sessions
+
+A client's `initialize` starts a session, which one replica keeps in memory (elicitation needs its stream). What a session may take
+is bounded:
+
+- **What a session keeps of its client is small.** A message to `/mcp` has at most 64 KiB beside a tool call's
+  `arguments`, which no session keeps, and at most 64 KiB in all where it names no session of the caller's own. `initialize` is held to that whether
+  it starts a session or comes again within one. The arguments may have the 16 MiB an entry's content may have. Anything
+  larger is 400 `usage`/`tooComplex`, before it is read as a message (404 where it names a session that ended or is another's). A
+  message takes the memory of what has arrived of it, not of the length it announces. `clientInfo`'s `name` and `version` have at most 200
+  characters each (the protocol's `invalid params` otherwise), since every line logged about a session has them.
+- **An idle session ends** after `Aronia:Mcp:SessionIdleTimeout` (`00:30:00`). A session with a request running or its event stream
+  open isn't idle.
+- **A person has at most `Aronia:Mcp:MaxSessionsPerPerson` sessions** (50) on a replica, over all their clients. One more ends their own
+  that was idle longest; where none is idle, the one used longest ago that has only its event stream open, since a client that
+  vanished can leave one behind. A session with a request or a tool call running, such as one that waits for the person's
+  confirmation, is never ended for another, nor is another person's. With one running in each, the new session is
+  refused: 429 `rate_limited`/`tooManySessions`.
+- **A session that ended is answered 404**, as the protocol says, however it ended, and the client starts a new one with `initialize`.
+  Nothing of the work is lost with it: changesets, drafts and confirm tokens aren't the session's.
+
 ### Module tools
 
 Modules expose operations as MCP tools with `[McpTool]`. As built (M5-B, M7): `[McpTool("send_newsletter", Title = …,

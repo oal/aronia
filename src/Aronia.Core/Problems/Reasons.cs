@@ -426,6 +426,9 @@ public enum RateLimitedReason
 
     /// <summary>The person has spent the admin assistant's daily budget (M22, <c>Aronia:Assistant:DailyBudget</c>, a day in UTC).</summary>
     BudgetSpent,
+
+    /// <summary>The person has as many MCP sessions as one may (<c>Aronia:Mcp:MaxSessionsPerPerson</c>), none of them idle.</summary>
+    TooManySessions,
 }
 
 /// <summary>Builds problem exceptions with typed reasons: <c>throw Fail.Validation(...)</c>.</summary>

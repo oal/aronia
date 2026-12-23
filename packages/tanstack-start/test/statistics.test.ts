@@ -114,6 +114,16 @@ describe.each<[string, () => TagCache | null]>([["without a page cache", () => n
     expect(authorization).toBe("Bearer ars_secret");
   });
 
+  it("takes an error out of shared caches though its reads made the page public, and leaves a redirect and a not-found as they were", async () => {
+    const handler = make();
+    const caching = async (path: string) => (await ask(handler, path)).headers.get("Cache-Control");
+    expect(await caching("/?fails")).toBe("no-store");
+    expect(await caching("/")).toContain("s-maxage");
+    expect(await caching("/old")).toContain("s-maxage");
+    expect(await caching("/gone")).toContain("s-maxage");
+    expect(await caching("/members")).toBe("private, no-store");
+  });
+
   it("counts no person, HEAD, prefetch, preview, redirect, refusal, error or navigation's data", async () => {
     const handler = make();
     await ask(handler, "/", { agent: firefox });
