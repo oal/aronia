@@ -301,7 +301,7 @@ internal static class DraftProjection
             return await Routing.ReferencePrefixAsync(ctx, new FutureState(ctx), site, locale, key, target, ct).ConfigureAwait(false);
         }
         var value = await ctx.Content.GetLayerFieldAsync(layerId, target, site.Id, locale, reference.TargetField!, ct).ConfigureAwait(false);
-        if (Routing.Slugify(value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null) is not { } segment)
+        if (Routing.ReferenceSegment(Routing.ReferenceField(ctx, type, reference), value) is not { } segment)
         {
             return null;
         }

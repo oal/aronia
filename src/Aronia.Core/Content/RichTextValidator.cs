@@ -219,6 +219,10 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, basePath, "takes Markdown only as { \"$markdown\": \"…\" } with nothing beside it; otherwise send the ProseMirror-shaped document");
         }
+        if (doc.ContainsKey("$html"))
+        {
+            throw Invalid(fieldKey, basePath, "takes HTML only as { \"$html\": \"…\" } with nothing beside it; otherwise send the ProseMirror-shaped document");
+        }
         if ((string?)doc["type"] != "doc")
         {
             throw Invalid(fieldKey, basePath + "/type", "must have \"type\": \"doc\" at the top");
@@ -625,6 +629,17 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, path.With("/title"), "must have a string link title (omit it when there is none)");
         }
+        if (obj.TryGetPropertyValue("newTab", out var newTab))
+        {
+            if (newTab is not JsonValue flag || flag.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                throw Invalid(fieldKey, path.With("/newTab"), "must have a boolean link newTab (omit it when false)");
+            }
+            if (flag.GetValueKind() == JsonValueKind.False)
+            {
+                obj.Remove("newTab");
+            }
+        }
         if (Unmark(obj, "title") && (string?)obj["title"] == "")
         {
             obj.Remove("title");
@@ -708,9 +723,9 @@ public static class RichTextValidator
     private static readonly string[] TextKeys = ["type", "text", "marks"];
     private static readonly string[] MarkKeys = ["type"];
     private static readonly string[] LinkMarkKeys = ["type", "attrs"];
-    private static readonly string[] InternalLinkWriteKeys = ["kind", "ref", "title", "anchor", "query"];
+    private static readonly string[] InternalLinkWriteKeys = ["kind", "ref", "title", "anchor", "query", "newTab"];
     private static readonly string[] InternalLinkKeys = [.. InternalLinkWriteKeys, "url"];
-    private static readonly string[] ExternalLinkKeys = ["kind", "href", "title"];
+    private static readonly string[] ExternalLinkKeys = ["kind", "href", "title", "newTab"];
 
     private static void CheckKeys(string fieldKey, Pointer path, JsonObject obj, string[] allowed, string[]? listed = null)
     {

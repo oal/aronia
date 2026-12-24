@@ -94,6 +94,24 @@ export const Trace: Story = {
   ),
 };
 
+const letterCase: AddressCheck = {
+  site: "main",
+  outcome: "page",
+  steps: [
+    { address: "/ABOUT-US", locale: "en", redirect: { origin: "letterCase", from: "/about-us", status: 301, location: "/about-us" } },
+    { address: "/about-us", locale: "en", page: { id: "0195f3b0-0000-7000-8000-000000000009", type: "landingPage", title: "About us", url: "/about-us", locale: "en", visibility: [] } },
+  ],
+};
+
+/** Another letter case of an address answers a permanent redirect to the canonical one. */
+export const LetterCase: Story = {
+  render: () => (
+    <StoryRouter>
+      <AddressTrace check={letterCase} changeset={null} />
+    </StoryRouter>
+  ),
+};
+
 /** With a host per locale the address doesn't say its language, so the form asks. */
 export const Form: Story = {
   render: () => (

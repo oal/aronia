@@ -107,6 +107,28 @@ describe.each(["light", "dark"] as const)("contrast in the %s theme", (theme) =>
     expect(contrast(colour(a), colour(b))).toBeGreaterThanOrEqual(min);
   });
 });
+it("styles compare diffs safely: auto tables scroll in their own focusable box, current rows keep their colours, and fields pad their ring", () => {
+  const css = read("../src/styles.css");
+  const table = /\.rich-diff table,\s*\.diff-table \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(table).toContain("table-layout: auto");
+  expect(table).not.toContain("table-layout: fixed");
+  expect(table).toContain("min-width: 100%");
+  const cells = /\.rich-diff :where\(th, td\),\s*\.diff-table :where\(th, td\) \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(cells).toContain("min-width: 9rem");
+  expect(css).toContain(".diff-table-scroll:focus-visible");
+  // The current table row is outlined, not filled, so the removed/added colours stay visible.
+  const currentRow = /\.compare tr\[data-change-current\][^{]*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(currentRow).toContain("outline");
+  expect(currentRow).not.toContain("background");
+  expect(css).not.toContain(".compare tr[data-change-current] > *");
+  expect(css).not.toContain(".diff-table-row-removed");
+  expect(css).not.toContain("--accent-soft-hover");
+  // The text view gives every field the same padding, so the ring has room and nothing shifts when it moves.
+  const padded = /\.compare-diff-body \.field-diff \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(padded).toContain("padding:");
+  expect(css).toContain(".diff-mark-change");
+  expect(css).toContain(".diff-change-note");
+});
 
 it("keeps a link's address in its own direction, whatever the link's text holds", () => {
   const css = read("../src/styles.css");

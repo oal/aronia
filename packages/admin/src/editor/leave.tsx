@@ -97,18 +97,18 @@ function isRichText(value: JsonValue | undefined): value is JsonObject {
   return isObject(value) && value["type"] === "doc" && Array.isArray(value["content"]);
 }
 
-/** Rich text as Markdown, which pastes back into the editor as what it was (paste reads Markdown). */
-function richTextAsMarkdown(doc: JsonObject): string {
+/** Rich text as Markdown, which pastes back into the editor as what it was (paste reads Markdown); what Markdown drops goes to `warnings`. */
+function richTextAsMarkdown(doc: JsonObject, warnings?: string[]): string {
   try {
-    return toMarkdown(doc as unknown as RichText);
+    return toMarkdown(doc as unknown as RichText, warnings === undefined ? {} : { warnings });
   } catch {
     return toPlainText(doc as unknown as RichText);
   }
 }
 
 /** A value typed in the form as text to paste back: a string as it is, rich text as Markdown, anything else as JSON. */
-export function valueAsText(value: JsonValue | undefined): string {
-  return typeof value === "string" ? value : isRichText(value) ? richTextAsMarkdown(value) : JSON.stringify(value ?? null, null, 2);
+export function valueAsText(value: JsonValue | undefined, warnings?: string[]): string {
+  return typeof value === "string" ? value : isRichText(value) ? richTextAsMarkdown(value, warnings) : JSON.stringify(value ?? null, null, 2);
 }
 
 /** The places whose changes didn't arrive (waiting, or sent without an answer), each once. */
@@ -124,14 +124,14 @@ function unsentLabel(session: EditorSession, model: FormModel, type: TypeDef, pa
 }
 
 /** What isn't saved, as text to paste elsewhere: each place in words and the value typed there (rich text as Markdown). */
-export function unsavedText(session: EditorSession, model: FormModel, type: TypeDef): string {
+export function unsavedText(session: EditorSession, model: FormModel, type: TypeDef, warnings?: string[]): string {
   const values = session.values;
   const shape = session.buffer.shape;
-  const lines = session.heldAt().map((h) => `${pathLabel(model, type, values, shape, pathOf(h.change))}: ${valueAsText(h.change.kind === "op" ? (h.change.op.op === "insert" ? h.change.op.value : null) : h.change.value)}`);
-  for (const path of unsentPaths(session)) lines.push(`${unsentLabel(session, model, type, path)}: ${valueAsText(session.valueAt(path))}`);
+  const lines = session.heldAt().map((h) => `${pathLabel(model, type, values, shape, pathOf(h.change))}: ${valueAsText(h.change.kind === "op" ? (h.change.op.op === "insert" ? h.change.op.value : null) : h.change.value, warnings)}`);
+  for (const path of unsentPaths(session)) lines.push(`${unsentLabel(session, model, type, path)}: ${valueAsText(session.valueAt(path), warnings)}`);
   for (const c of session.conflictList()) {
     const where = pathLabel(model, type, values, shape, c.path) || pathLabel(model, type, session.buffer.server, shape, c.path);
-    lines.push(`${where}: ${valueAsText(c.mine)}`);
+    lines.push(`${where}: ${valueAsText(c.mine, warnings)}`);
   }
   return lines.join("\n\n");
 }
@@ -139,7 +139,7 @@ export function unsavedText(session: EditorSession, model: FormModel, type: Type
 const noForms: readonly OpenForm[] = [];
 
 /** Copies what forms hold that isn't saved, and says so; without the clipboard it shows the text to copy by hand. */
-function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>; feedback: ReactNode } {
+function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>; feedback: ReactNode; warning: ReactNode } {
   const { t } = useI18n();
   const id = useId();
   const [copied, setCopied] = useState<"no" | "yes" | "manual">("no");
@@ -147,7 +147,8 @@ function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>
   useEffect(() => {
     if (none) setCopied("no");
   }, [none]);
-  const text = forms.map((f) => [f.title, unsavedText(f.session, f.model, f.type)].filter(Boolean).join("\n\n")).join("\n\n");
+  const warnings: string[] = [];
+  const text = forms.map((f) => [f.title, unsavedText(f.session, f.model, f.type, warnings)].filter(Boolean).join("\n\n")).join("\n\n");
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -170,7 +171,12 @@ function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>
         <textarea id={id} className="input textarea leave-copy" readOnly value={text} rows={6} onFocus={(e) => e.currentTarget.select()} autoFocus />
       </div>
     ) : null;
-  return { copy, feedback };
+  const warning = warnings.includes("newTab") ? (
+    <p className="muted" data-testid="leave-markdown-warning">
+      {t("editor.leave.markdownNewTab")}
+    </p>
+  ) : null;
+  return { copy, feedback, warning };
 }
 
 /**
@@ -182,7 +188,7 @@ export function WaitingNotice({ form }: { form: OpenForm }) {
   const { session } = form;
   useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
   const forms = useMemo(() => [form], [form]);
-  const { copy, feedback } = useCopyUnsaved(forms);
+  const { copy, feedback, warning } = useCopyUnsaved(forms);
   const leaving = useLeaveQuestion("leave");
   useBlocker({
     shouldBlockFn: async () => {
@@ -198,6 +204,7 @@ export function WaitingNotice({ form }: { form: OpenForm }) {
       <Notice tone="danger" role="alert" testId="waiting-edit" title={form.title ? t("editor.waiting.title", { title: form.title }) : t("editor.leave.what")}>
         <p>{t("editor.waiting.text")}</p>
         <UnsavedList form={form} />
+        {warning}
         {feedback}
         <div className="buttons">
           <Button size="sm" icon="copy" onPress={() => void copy()}>
@@ -233,7 +240,7 @@ export function LeaveDialog({
   onDiscard: () => void;
 }) {
   const { t } = useI18n();
-  const { copy, feedback } = useCopyUnsaved(isOpen ? forms : noForms);
+  const { copy, feedback, warning } = useCopyUnsaved(isOpen ? forms : noForms);
   return (
     <ModalOverlay
       className="modal-overlay"
@@ -259,6 +266,7 @@ export function LeaveDialog({
                 <UnsavedList form={form} />
               </Fragment>
             ))}
+            {warning}
             {feedback}
           </div>
           <div className="dialog-actions">

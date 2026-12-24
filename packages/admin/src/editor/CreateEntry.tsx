@@ -13,7 +13,7 @@ import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, SelectField, TextInputField } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, parentTypesFor, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { slugify } from "../model/slug.js";
+import { isValidSlug, slugify } from "../model/slug.js";
 import { FormContext } from "./context.js";
 import type { Entry } from "./session.js";
 
@@ -212,6 +212,7 @@ export function CreateStep({
   const titleDef = type?.titleField ? type.fields.find((f) => f.key === type.titleField && f.kind === "text") : undefined;
   const slugDef = type?.fields.find((f) => f.kind === "slug");
   const slugValue = slug ?? slugify(title);
+  const slugInvalid = slugValue.length > 0 && !isValidSlug(slugValue);
   const locale = type?.localized ? (form.locale ?? sites.find((s) => s.id === site)?.defaultLocale ?? null) : null;
   const parentTypes = useMemo(() => (type ? parentTypesFor(model, type) : []), [model, type]);
   const rootAllowed = type ? type.tree && type.parentTypes === null : false;
@@ -261,7 +262,7 @@ export function CreateStep({
       data-testid="create-step"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!busy && (locked || !needsParent)) void create();
+        if (!busy && (locked || (!needsParent && !slugInvalid))) void create();
       }}
     >
       <fieldset className="create-fields" disabled={locked}>
@@ -271,7 +272,9 @@ export function CreateStep({
           <p className="muted">{t("picker.create.of", { type: typeLabel(model, type.key) })}</p>
         )}
         {titleDef ? <TextInputField label={fieldLabel(model, { type: type.key }, titleDef)} value={title} onChange={setTitle} /> : null}
-        {slugDef ? <TextInputField label={t("field.slug")} value={slugValue} onChange={(v) => setSlug(v)} /> : null}
+        {slugDef ? (
+          <TextInputField label={t("field.slug")} value={slugValue} onChange={(v) => setSlug(v)} {...(slugInvalid ? { errorMessage: t("editor.slug.invalid") } : {})} />
+        ) : null}
         {type.tree && fixed ? (
           <p className="muted" data-testid="create-fixed-parent">
             {t("picker.create.under", { parent: fixed.label })}
@@ -285,7 +288,7 @@ export function CreateStep({
       {error ? <ProblemNotice error={error} /> : null}
       <div className="dialog-actions">
         {locked ? null : <Button onPress={onBack}>{t("picker.create.back")}</Button>}
-        <Button type="submit" variant="primary" isDisabled={busy || (!locked && needsParent)}>
+        <Button type="submit" variant="primary" isDisabled={busy || (!locked && (needsParent || slugInvalid))}>
           {locked ? t("picker.create.openMade") : t("picker.create.confirm")}
         </Button>
       </div>

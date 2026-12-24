@@ -1546,6 +1546,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await picker.getByRole("button", { name: /About us/ }).first().click({ timeout: 15_000 });
   await dialog.getByText("About us").first().waitFor({ timeout: 10_000 });
   await dialog.getByLabel("Title (optional)").fill("Who we are");
+  await dialog.getByRole("checkbox", { name: "Open in a new tab" }).check();
   await check(a.page, a.errors, "link dialog (en, light, desktop)");
   await shoot(a.page, "link-dialog-en-light-desktop");
   await dialog.getByRole("button", { name: "Apply" }).click();
@@ -1587,6 +1588,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
       linkMark?.attrs?.kind === "internal" &&
       linkMark?.attrs?.ref?.id === about &&
       linkMark?.attrs?.title === "Who we are" &&
+      linkMark?.attrs?.newTab === true &&
       quoteNode?.attrs?.fields?.attribution === "Ingrid Berg" &&
       typeof quoteNode?.attrs?.key === "string" &&
       list
@@ -5757,14 +5759,16 @@ export async function m22Flow({ browser, host, storageState, out, dev, article, 
 
 /**
  * M24-A2: comparing an open changeset on its pages. A changeset with a long article's heading and summary changed, four
- * paragraphs inserted in its second section, and its author's bio changed, in review, opened from its page's Compare on
- * pages: Before (published now) and After (the changeset) side by side, both loaded with their overlays comparing, the
- * changed regions outlined in both (After solid, Before dashed), a wheel over After scrolling Before along, wheels over
- * either frame keeping the heading or paragraph both share nearest the reference line within 4 px, the author picked in
- * the rail bringing its card into view in both, the article ticked Reviewed (kept across a reload, cleared when it is
- * edited in the changeset), then approved from the bar (through the step-up page, which comes back to the compare route).
- * On a phone in Norwegian and dark: the entry and page selects above the frame, Phone by default, the author picked
- * there; flip mode, one frame shown, F flipping it. Axe and CSP clean; screenshots in m24.
+ * paragraphs inserted in its second section, a table cell changed, and its author's bio changed, in review, opened from its
+ * page's Compare on pages: Before (published now) and After (the changeset) side by side, both loaded with their overlays
+ * comparing, the changed regions outlined in both (After solid, Before dashed), a wheel over After scrolling Before along,
+ * wheels over either frame keeping the heading or paragraph both share nearest the reference line within 4 px, the author
+ * picked in the rail bringing its card into view in both, a one-sided added block outlined current only in After, the table
+ * row diffed by row with its current outline and scrolling inside its box at 320 px, the toolbar one row at 1440 and 1280 px
+ * in English and Norwegian, the article ticked Reviewed (kept across a reload, cleared when it is edited in the changeset),
+ * then approved from the bar (through the step-up page, which comes back to the compare route). On a phone in Norwegian and
+ * dark: the entry and page selects above the frame, Phone by default, the author picked there; flip mode, one frame shown, F
+ * flipping it. Axe and CSP clean; screenshots in m24.
  */
 export async function m24Flow({ browser, host, storageState, out, dev, page: under, passkeys }) {
   mkdirSync(out, { recursive: true });
@@ -5777,18 +5781,34 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const author = (await asDev("POST", "entries", { type: "author", fields: { name: "Hedda Compare", bio: "Walks the nursery's paths with a notebook." } })).entry.id;
   await asDev("POST", `entries/${author}/publish`, {});
   const section = (k, from) => [`## Section ${k}`, ...[0, 1, 2, 3].map((i) => `Paragraph ${from + i} of the compare walk: the nursery's beds, paths and greenhouses, described at length so the page scrolls and wraps.`)];
-  const blocks = (inserted = []) => {
+  // A markdown table at the foot of the article: the after side changes one cell (row diffed, not the table whole).
+  const table = (changed = false) =>
+    ["| Bed | What it needs |", "| --- | --- |", `| Lavender | Full sun${changed ? " and free-draining soil" : ""} |`, "| Rosemary | Well-drained soil |"].join("\n");
+  const blocks = (inserted = [], tableChanged = false) => {
     const out = ["The compare walk goes through the whole nursery, section by section."];
     for (let k = 1; k <= 6; k++) {
       out.push(...section(k, (k - 1) * 4 + 1));
       if (k === 2) out.push(...inserted);
     }
+    out.push(table(tableChanged));
     return out;
   };
   // A lead image and a banner: tall stretches no text of the page's own marks.
   const blob = await upload(host, dev, "autumn-fjord.jpg", readFileSync(join(root, "samples/seed/files/autumn-fjord.jpg")), "image/jpeg");
   const image = (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name: "autumn-fjord.jpg" }, alt: "Mountains reflected in a still fjord" } })).entry.id;
   await asDev("POST", `entries/${image}/publish`, {});
+  const factBox = (title) => ({
+    key: "facts",
+    type: "factBox",
+    fields: {
+      title,
+      facts: [
+        { key: "beds", fields: { text: "Every bed is planned with the ones around it." } },
+        { key: "paths", fields: { text: "The paths between the beds are step-free." } },
+      ],
+      source: { name: "The nursery team" },
+    },
+  });
   const made = await asDev("POST", "entries", {
     type: "article",
     site: "main",
@@ -5801,6 +5821,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
       publishedOn: "2026-12-12",
       author,
       hero: image,
+      factBox: factBox("The compare walk at a glance"),
       sections: [
         { key: "shop", type: "hero", fields: { headline: "Built in beds", text: "Every bed we plant is planned with the ones around it.", callToAction: { kind: "internal", ref: under } } },
         { key: "said", type: "quote", fields: { text: "Every bed tells you what it needs, if you walk past it often enough.", attribution: "The head gardener" } },
@@ -5816,20 +5837,79 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   // After has four paragraphs Before doesn't (in the second section), a longer summary and the author's new bio: the pages
   // differ in length, above and below content they share.
   const inserted = Array.from({ length: 4 }, (_, i) => `Inserted paragraph ${i + 1}, new in the changeset: a passage only After has, long enough to wrap onto a second line at a desktop's width.`);
-  await asDev("PATCH", `entries/${article}`, { changeset: cs, locale: "en", set: { heading: `${shared.heading} (compared)`, summary: "A summary written for the compare walk, longer than the one published, so the text starts lower.", body: md(blocks(inserted).join("\n\n")) } });
+  await asDev("PATCH", `entries/${article}`, {
+    changeset: cs,
+    locale: "en",
+    set: { heading: `${shared.heading} (compared)`, summary: "A summary written for the compare walk, longer than the one published, so the text starts lower.", body: md(blocks(inserted, true).join("\n\n")), factBox: factBox("The compare walk at a glance (updated)") },
+  });
   await asDev("PATCH", `entries/${author}`, { changeset: cs, set: { bio: "Walks the nursery's paths with a notebook, and writes down what each bed needs through the seasons." } });
   await asDev("POST", `changesets/${cs}/request-review`, { comment: "Please look at the pages." });
   const frameOf = (page, side) => page.getByTestId(`compare-frame-${side}`).locator('[data-testid="preview-frame"]');
   const siteOf = (page, side) => page.frameLocator(`[data-testid="compare-frame-${side}"] [data-testid="preview-frame"]`);
   const outlines = async (page, side) => siteOf(page, side).locator("#aronia-regions > .aronia-compare-outline").count().catch(() => 0);
   const scrollY = (page, side) => siteOf(page, side).locator("html").evaluate(() => window.scrollY).catch(() => -1);
+  /** The compare toolbar is one row at 1440 and 1280 in English and Norwegian: same height, no wrapped child, no overflow. */
+  const checkToolbarRow = async (page, width, words) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(250);
+    const info = await page.locator(".compare-toolbar").evaluate((el) => {
+      const row = el.querySelector(".compare-toolbar-row");
+      if (!row) return { missing: true };
+      const kids = [...row.children].filter((c) => c.getBoundingClientRect().width > 0).map((c) => c.getBoundingClientRect());
+      const centers = kids.map((r) => (r.top + r.bottom) / 2);
+      return {
+        height: row.getBoundingClientRect().height,
+        spread: Math.max(...centers) - Math.min(...centers),
+        rowWidth: row.clientWidth,
+        contentWidth: row.scrollWidth,
+        kids: kids.map((r) => Math.round(r.width)),
+      };
+    });
+    if (info.missing) fail(`no compare toolbar row at ${width} px (${words})`);
+    if (info.height > 50 || info.spread > 10) fail(`the compare toolbar wrapped at ${width} px (${words}): height ${info.height}, centers spread ${info.spread} px, widths ${info.kids.join(", ")}`);
+    if (info.contentWidth > info.rowWidth + 1) fail(`the compare toolbar overflows at ${width} px (${words}): ${info.contentWidth} > ${info.rowWidth} px`);
+    ok(`the compare toolbar is one row at ${width} px in ${words} (${Math.round(info.height)} px high, ${info.kids.length} controls)`);
+  };
+  /** At 320 and 360 px none of the compare route's chrome or its next button may scroll sideways, in either language or state. */
+  const checkNarrowCompare = async (page, label, width) => {
+    const info = await page.evaluate(() => {
+      const boxes = [".compare", ".compare-bar", ".compare-toolbar", ".compare-toolbar-row", ".compare-toolbar-end"]
+        .map((selector) => {
+          const el = document.querySelector(selector);
+          return el ? { selector, scroll: el.scrollWidth, client: el.clientWidth } : null;
+        })
+        .filter(Boolean);
+      const next = document.querySelector('[data-testid="compare-next-reviewed"]');
+      if (next) boxes.push({ selector: ".compare-next-reviewed", scroll: next.scrollWidth, client: next.clientWidth });
+      return {
+        boxes,
+        documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+    const wide = info.boxes.filter((box) => box.scroll > box.client + 1);
+    if (wide.length > 0 || info.documentOverflow > 1)
+      fail(`${label} scrolls sideways at ${width} px: ${wide.map((box) => `${box.selector} ${box.scroll}>${box.client}`).join(", ") || `document ${info.documentOverflow}px`}`);
+    ok(`${label} fits at ${width} px without sideways scrolling (${info.boxes.length} boxes)`);
+  };
 
   // 1. From the changeset's page: Compare on pages opens the route with both frames.
   const a = await open({ passkeys, storageState });
   const refreshesA = serverCalls(a.page);
   await a.page.goto(`${host}/admin/changesets/${cs}`);
+  // The changeset page itself, at 320 and 360 px in English: its header, cards, inline table diff and pictures stay in the viewport.
+  for (const width of [320, 360]) {
+    await a.page.setViewportSize({ width, height: 844 });
+    await a.page.waitForTimeout(300);
+    await noSidewaysScroll(a.page, `the changeset page at ${width} px (English)`);
+  }
+  await a.page.setViewportSize({ width: 1440, height: 900 });
+  await a.page.waitForTimeout(200);
   await a.page.getByTestId("changeset-compare").click();
   await a.page.waitForURL(new RegExp(`/admin/changesets/${cs}/compare`), { timeout: 15_000 });
+  // The article changed a component (its fact box) as well as text, so it opens on Pages; pick it explicitly (the first
+  // entry may be the author, which changed text only and opens on Text and page).
+  await a.page.getByTestId("compare-entry-pick").filter({ hasText: "The compare walk" }).click();
+  await until("the article didn't open on Pages", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
   for (const side of ["before", "after"]) await frameOf(a.page, side).and(a.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the ${side} frame didn't load`));
   if ((await a.page.locator(".app-rail, .app-top").count()) !== 0) fail("the compare route draws the admin's frame");
   const src = async (side) => new URL(await frameOf(a.page, side).getAttribute("src"));
@@ -5849,6 +5929,10 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const dashed = await siteOf(a.page, "before").locator("#aronia-regions > .aronia-compare-outline[data-style=dashed]").count();
   if (dashed === 0) fail("Before's outlines aren't dashed");
   ok(`After shows the changeset's heading and Before the published one; the changed regions are outlined in both (${dashed} dashed before)`);
+  await checkToolbarRow(a.page, 1440, "English");
+  await checkToolbarRow(a.page, 1280, "English");
+  await a.page.setViewportSize({ width: 1440, height: 900 });
+  await a.page.waitForTimeout(200);
 
   // 2. Scrolling together: a wheel over After scrolls Before along. (The rail lists the changeset's entries in its order:
   // picking the article by its title brings its heading into view.)
@@ -5961,12 +6045,151 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
       }, author)
       .catch(() => null);
   await pick(a.page, "Hedda Compare").click();
+  // The author changed text only: the entry opens on Text and page (the diff beside one frame, with a Before/After toggle).
+  await until("a text-only entry didn't open on Text and page", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "both");
+  if ((await a.page.getByTestId("compare-diff").count()) !== 1) fail("the text view has no diff");
+  await a.page.getByTestId("compare-side-before").waitFor({ timeout: 10_000 }).catch(() => fail("Text and page shows no Before/After toggle"));
+  if ((await a.page.getByTestId("compare-diff").locator("[data-change-current]").count()) !== 1) fail("the text view marks no current change");
+  // The rail: no type/meta line, and the uses disclosure opens by itself for an entry without a page of its own; it collapses.
+  const rail = a.page.getByTestId("compare-rail");
+  if ((await rail.locator(".compare-entry-meta").count()) !== 0) fail("the rail still shows a type and changes line");
+  const uses = rail.getByTestId("compare-uses-toggle");
+  await uses.waitFor({ timeout: 10_000 }).catch(() => fail("the selected entry has no uses disclosure"));
+  if ((await uses.getAttribute("aria-expanded")) !== "true") fail("the uses disclosure didn't open by itself for an entry without its own page");
+  const useItem = rail.getByTestId("compare-page").first();
+  const useText = await useItem.textContent();
+  if (!useText?.startsWith("The compare walk")) fail(`the disclosure's item doesn't lead with the page's title: ${useText}`);
+  await uses.click();
+  if ((await uses.getAttribute("aria-expanded")) !== "false" || (await rail.getByTestId("compare-page").count()) !== 0) fail("the uses disclosure didn't collapse");
+  await uses.click();
+  ok("a text-only entry opened on Text and page with its change marked; the collapsed rail shows no meta line and its uses disclosure toggles");
+  // Pages shows both frames (the frames stay loaded when the view changes); the pick brings the author's card into view in both.
+  await a.page.getByTestId("compare-view-pages").click();
+  await until("Pages didn't show both frames for the author", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
   await until(async () => `the author's card didn't come into view in both frames (${await inView("before")}, ${await inView("after")})`, async () => ((await inView("before")) ?? -1) >= 0 && ((await inView("after")) ?? -1) >= 0);
   ok(`picking the author brought its card into view in both frames (its outline ${await inView("before")} and ${await inView("after")} px from the top, the pages at ${await scrollY(a.page, "before")} and ${await scrollY(a.page, "after")} px)`);
   await shoot(a.page, "compare-author-card-en-light-desktop");
   const labels = await siteOf(a.page, "before").locator(".aronia-compare-label").allTextContents();
   if (labels.some((l) => l.endsWith("(compared)"))) fail(`Before labels an entry with the changeset's title: ${labels.join(", ")}`);
   await pick(a.page, "The compare walk").click();
+  await until("the article didn't show its pages", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
+
+  // 2d. Change by change: in Text and page the diff marks the current change, steps with the buttons and k/j, and the page
+  // follows it. The article's first change is its summary; the next are the four added paragraphs (far down the page).
+  await a.page.getByTestId("compare-view-both").click();
+  await until("Text and page didn't show the diff beside one frame", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "both");
+  if ((await a.page.getByTestId("compare-frame-after").getAttribute("data-hidden")) !== null) fail("Text and page shows After by default");
+  await siteOf(a.page, "after").locator("html").evaluate(() => window.scrollTo(0, 0));
+  const changeText = async () => (await a.page.getByTestId("compare-change-progress").textContent()) ?? "";
+  const changeCount = Number(/of (\d+)/.exec(await changeText())?.[1] ?? "0");
+  if (changeCount < 6 || (await changeText()) !== `Change 1 of ${changeCount}`) fail(`the article's changes aren't listed: ${await changeText()}`);
+  const currentKey = () => a.page.getByTestId("compare-diff").locator("[data-change-current]").getAttribute("data-change-key");
+  const firstKey = await currentKey();
+  // Step on to the first changed block in the body (the heading and summary changes come before it).
+  let bodyChange = "";
+  for (let i = 0; i < 8; i++) {
+    await a.page.getByTestId("compare-next-change").click();
+    await until("stepping to the next change didn't mark it", async () => (await currentKey()) !== firstKey && !/^Change 1 of/.test(await changeText()));
+    const key = (await currentKey()) ?? "";
+    if (key.includes(":body:")) {
+      bodyChange = await changeText();
+      break;
+    }
+  }
+  if (bodyChange === "") fail(`no changed body block among the article's ${changeCount} changes`);
+  let afterMoved = false;
+  for (let i = 0; i < 40 && !afterMoved; i++) {
+    afterMoved = (await scrollY(a.page, "after")) > 20;
+    if (!afterMoved) await a.page.waitForTimeout(150);
+  }
+  if (!afterMoved) fail(`the page didn't follow to the changed block (scroll ${await scrollY(a.page, "after")})`);
+  await until("the changed block isn't outlined stronger on the page", async () => (await siteOf(a.page, "after").locator("#aronia-regions > .aronia-compare-outline[data-block][data-current]").count()) > 0);
+  await a.page.keyboard.press("k");
+  await until("k didn't go back a change", async () => (await changeText()) !== bodyChange && !(await currentKey())?.includes(":body:"));
+  await a.page.keyboard.press("j");
+  await until("j didn't go forward a change", async () => (await changeText()) === bodyChange);
+  ok(`stepping changes moved the diff and the page (${bodyChange}, the page at ${await scrollY(a.page, "after")} px), k and j walked them`);
+
+  // 2d-ii. A one-sided change in Pages: only After outlines the added block as current; Before scrolls to its kept neighbour
+  // and marks nothing current.
+  await a.page.getByTestId("compare-view-pages").click();
+  await until("Pages didn't show both frames for the one-sided change", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
+  await until("a one-sided added block wasn't marked current only in After", async () =>
+    (await siteOf(a.page, "after").locator("#aronia-regions > .aronia-compare-outline[data-block][data-current]").count()) > 0 &&
+    (await siteOf(a.page, "before").locator("#aronia-regions > .aronia-compare-outline[data-current]").count()) === 0);
+  await shoot(a.page, "compare-onesided-en-light-desktop");
+  ok("in Pages a one-sided added block is outlined current only in After, while Before marks nothing current and stays on its kept neighbour");
+  await a.page.getByTestId("compare-view-both").click();
+  await until("Text and page didn't return for the table change", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "both");
+
+  // 2d-iii. The table change: step to the changed table row; the row is diffed cell by cell and outlined without losing its
+  // colours, and the table scrolls inside its own box at 320 px instead of widening the page.
+  let atTableRow = false;
+  for (let i = 0; i < 24 && !atTableRow; i++) {
+    const current = await a.page.getByTestId("compare-diff").locator("[data-change-current]").evaluate((el) => ({ tag: el.tagName, cls: typeof el.className === "string" ? el.className : "" })).catch(() => null);
+    if (current && (current.tag === "TR" || current.cls.includes("diff-table"))) {
+      atTableRow = true;
+      break;
+    }
+    const beforeText = await changeText();
+    await a.page.getByTestId("compare-next-change").click();
+    await until("stepping to the table row didn't change the current change", async () => (await changeText()) !== beforeText);
+  }
+  if (!atTableRow) fail("no changed table row among the article's changes");
+  await until("the changed table row isn't marked current", async () => (await a.page.getByTestId("compare-diff").locator(".diff-table-scroll tr[data-change-current]").count()) > 0);
+  const tableVisible = await a.page.getByTestId("compare-diff").evaluate((pane) => {
+    const row = pane.querySelector(".diff-table-scroll tr[data-change-current]");
+    if (!row) return false;
+    const box = pane.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    return rect.top >= box.top && rect.bottom <= box.bottom;
+  });
+  if (!tableVisible) await a.page.getByTestId("compare-diff").locator(".diff-table-scroll tr[data-change-current]").first().scrollIntoViewIfNeeded();
+  await a.page.waitForTimeout(250);
+  await shoot(a.page, "compare-table-en-light-desktop");
+  await check(a.page, a.errors, "the compare route with a table change (en, light)");
+  await a.page.setViewportSize({ width: 320, height: 844 });
+  await until("the page scrolls sideways at 320 px with a table diff", async () =>
+    a.page.evaluate(() => {
+      const scroller = document.querySelector(".diff-table-scroll");
+      return document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 && scroller !== null && scroller.scrollWidth > scroller.clientWidth;
+    }));
+  await checkNarrowCompare(a.page, "the English compare route with a table diff", 320);
+  await shoot(a.page, "compare-table-320-en-light-phone");
+  await a.page.setViewportSize({ width: 360, height: 844 });
+  await a.page.waitForTimeout(250);
+  await checkNarrowCompare(a.page, "the English compare route with a table diff", 360);
+  ok("the table change is diffed by row (current row outlined, colours kept) and scrolls inside its own box at 320 px without widening the page or the compare route (320 and 360 px fit)");
+  await a.page.setViewportSize({ width: 1440, height: 900 });
+  await a.page.waitForTimeout(250);
+
+  // 2e. A sticky element's outline follows the page when it scrolls: the article's fact box sticks beside the text, and its
+  // outlined heading stays inside it after a wheel scroll.
+  await siteOf(a.page, "after").locator("html").evaluate(() => window.scrollTo(0, 0));
+  await a.page.waitForTimeout(300);
+  const sticky = await siteOf(a.page, "after")
+    .locator("html")
+    .evaluate(async () => {
+      const box = document.querySelector(".fact-box");
+      const title = box?.querySelector("h2");
+      if (!box || !title) return { missing: true };
+      window.scrollTo(0, 1600);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const br = box.getBoundingClientRect();
+      const tr = title.getBoundingClientRect();
+      const hits = [...document.querySelectorAll("#aronia-regions > .aronia-compare-outline")].filter((o) => {
+        const r = o.getBoundingClientRect();
+        return r.top < tr.bottom + 8 && r.bottom > tr.top - 8 && r.left < tr.right + 8 && r.right > tr.left - 8;
+      }).length;
+      return { scrollY: window.scrollY, sticky: Math.round(br.top), title: Math.round(tr.top), hits };
+    })
+    .catch(() => ({ missing: true }));
+  if (sticky.missing) fail("the article shows no fact box to outline");
+  if (sticky.scrollY < 1000 || sticky.sticky > 120) fail(`the fact box isn't sticky after scrolling (top ${sticky.sticky}, scroll ${sticky.scrollY})`);
+  if (sticky.hits === 0) fail(`the sticky fact box's heading lost its outline after scrolling (top ${sticky.title})`);
+  ok(`the sticky fact box's outline followed the page scroll (box top ${sticky.sticky}, heading top ${sticky.title}, ${sticky.hits} outline box(es) over it at ${sticky.scrollY} px)`);
+  await a.page.getByTestId("compare-view-pages").click();
+  await until("Pages didn't show both frames again", async () => (await a.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
   await shoot(a.page, "compare-en-light-desktop");
   await check(a.page, a.errors, "the compare route (en, light)");
 
@@ -6009,19 +6232,20 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const refreshesB = serverCalls(b.page);
   await b.page.goto(`${host}/admin/changesets/${cs}/compare`);
   await b.page.getByTestId("compare").and(b.page.locator('[data-flip="true"]')).waitFor({ timeout: 15_000 }).catch(() => fail("the compare route isn't in flip mode at a phone's width"));
-  await frameOf(b.page, "after").and(b.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 });
   if ((await b.page.getByTestId("compare-rail").count()) !== 0) fail("the rail shows on a phone");
   await b.page.getByTestId("compare-picker").waitFor({ timeout: 10_000 }).catch(() => fail("no entry and page selects on a phone"));
+  // The author is selected at first and changed text only: on a phone it opens on the text alone.
+  await until("a text-only entry didn't open on the text on a phone", async () => (await b.page.locator(".compare-workspace").getAttribute("data-view")) === "text");
+  if ((await b.page.getByTestId("compare-diff").count()) !== 1 || (await b.page.getByTestId("compare-frame-after").count()) !== 0) fail("the phone's text view isn't the text alone");
+  await b.page.getByTestId("compare-view-pages").click();
+  await until("Pages didn't show the frame on a phone", async () => (await b.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
+  await frameOf(b.page, "after").and(b.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the phone's After frame didn't load in Pages"));
   if ((await b.page.locator(".compare-frames").getAttribute("data-device")) !== "phone") fail("the frames aren't drawn at a phone's width on a phone");
   const frameTop = (await b.page.getByTestId("compare-frame-after").boundingBox()).y;
   const tall = b.page.viewportSize().height;
-  if (frameTop > tall * 0.6) fail(`the frame starts ${Math.round(frameTop)} px down a ${tall} px screen`);
-  ok(`on a phone the rail is two selects and the frame starts ${Math.round(frameTop)} px down (of ${tall}), drawn at a phone's width`);
-  // The author from the entry select: its card comes into view. The author is the entry selected at first; the article,
-  // below, is the first pick. Both are on the page showing, so the frame stays (#458); the wait is as above.
+  if (frameTop > 310) fail(`the frame starts ${Math.round(frameTop)} px down a ${tall} px screen (was about 355 px: the phone's header must be compact)`);
+  ok(`on a phone the rail is two selects, a text-only entry opens on the text, and the frame starts ${Math.round(frameTop)} px down (of ${tall}), drawn at a phone's width`);
   await refreshesB.settled("the phone's frame before the first pick");
-  await b.page.locator(".compare-pick-entry .select-button").click();
-  await b.page.getByRole("option", { name: /Hedda Compare/ }).click();
   const phoneView = () =>
     siteOf(b.page, "after")
       .locator("html")
@@ -6053,7 +6277,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
 
   // 5b. M24-C on the changeset's page: an edit inside a paragraph diffed inline, word by word, and pictures of the article's
   // page before and after as static frames (no stream: no request to the preview stream while the page is open).
-  await asDev("PATCH", `entries/${article}`, { changeset: cs, locale: "en", set: { body: md(blocks(inserted).join("\n\n").replace("The compare walk goes through", "The compare walk goes slowly through")) } });
+  await asDev("PATCH", `entries/${article}`, { changeset: cs, locale: "en", set: { body: md(blocks(inserted, true).join("\n\n").replace("The compare walk goes through", "The compare walk goes slowly through")) } });
   const e = await open({ passkeys, storageState });
   const streams = [];
   e.context.on("request", (r) => void (r.url().includes("/preview/stream") && streams.push(r.url())));
@@ -6146,6 +6370,11 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   if ((await c.page.getByTestId("compare-approve").count()) !== 0) fail("a published changeset offers Approve");
   await refreshesC.settled("the published compare's frames before the first pick");
   await pick(c.page, "The compare walk, as published").click();
+  // A published entry that changed text only opens on Text and page; Pages shows both frames at its versions.
+  await until("a published text-only entry didn't open on Text and page", async () => (await c.page.locator(".compare-workspace").getAttribute("data-view")) === "both");
+  if ((await c.page.getByTestId("compare-diff").count()) !== 1) fail("the published text view has no diff");
+  await c.page.getByTestId("compare-view-pages").click();
+  await until("Pages didn't show both published frames", async () => (await c.page.locator(".compare-workspace").getAttribute("data-view")) === "pages");
   for (const side of ["before", "after"]) await frameOf(c.page, side).and(c.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail(`the published compare's ${side} frame didn't load`));
   const tokens = await c.page.evaluate(() => performance.getEntriesByType("resource").filter((r) => r.name.includes("/preview-tokens")).length);
   if (tokens < 2) fail(`the published compare made ${tokens} preview tokens`);
@@ -6191,14 +6420,34 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   ok("a published changeset's page shows static pictures and no Validation");
   await c.context.close();
 
-  // In Norwegian and dark: the sides' own names, axe and CSP clean.
+  // In Norwegian and dark: the sides' own names, axe and CSP clean; its changeset page and compare route at 320 px.
   const d = await open({ lang: "nb", theme: "dark", storageState });
+  await d.page.goto(`${host}/admin/changesets/${pub}`);
+  await d.page.getByTestId("published-entries").waitFor({ timeout: 15_000 }).catch(() => fail("the published changeset page didn't load in Norwegian"));
+  for (const width of [320, 360]) {
+    await d.page.setViewportSize({ width, height: 844 });
+    await d.page.waitForTimeout(300);
+    await noSidewaysScroll(d.page, `the published changeset's page at ${width} px (Norwegian)`);
+  }
+  await d.page.setViewportSize({ width: 1440, height: 900 });
+  await d.page.waitForTimeout(200);
   await d.page.goto(`${host}/admin/changesets/${pub}/compare?entry=${article}`);
   await frameOf(d.page, "after").and(d.page.locator('[data-ready="true"]')).waitFor({ timeout: 30_000 }).catch(() => fail("the published compare didn't load in Norwegian"));
   if (!((await d.page.getByTestId("compare-frame-before").textContent()) ?? "").includes("Før endringssettet")) fail("Before isn't named for a published changeset in Norwegian");
+  await checkToolbarRow(d.page, 1440, "Norwegian");
+  await checkToolbarRow(d.page, 1280, "Norwegian");
+  await d.page.setViewportSize({ width: 1440, height: 900 });
+  await d.page.waitForTimeout(200);
   await shoot(d.page, "compare-published-nb-dark-desktop");
   await check(d.page, d.errors, "the published compare (nb, dark)");
-  ok("the published compare in Norwegian and dark: its sides named, axe and CSP clean");
+  await d.page.setViewportSize({ width: 320, height: 844 });
+  await d.page.waitForTimeout(300);
+  await checkNarrowCompare(d.page, "the Norwegian published compare", 320);
+  await shoot(d.page, "compare-published-nb-dark-320-phone");
+  await d.page.setViewportSize({ width: 360, height: 844 });
+  await d.page.waitForTimeout(250);
+  await checkNarrowCompare(d.page, "the Norwegian published compare", 360);
+  ok("the published compare in Norwegian and dark: its sides named, its page and compare route fit at 320 and 360 px, axe and CSP clean");
   await d.context.close();
   return written;
 }

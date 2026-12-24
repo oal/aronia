@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Npgsql;
 using Aronia.Problems;
 using Aronia.Query;
@@ -11,14 +12,24 @@ namespace Aronia.Postgres;
 /// redirects and prefix redirects), published documents and the breadcrumb trail. Reads run outside the executor, in
 /// autocommit.
 /// </summary>
-internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes, KeptPlans plans) : IQueryStore
+internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes, KeptPlans plans, TimeSpan? statementTimeout = null) : IQueryStore
 {
+    private readonly TimeSpan _statementTimeout = statementTimeout ?? QueryOptions.DefaultStatementTimeout;
+
+    /// <summary>Test seam: the time since a search began, instead of the real clock.</summary>
+    internal Func<TimeSpan>? SearchElapsed { get; set; }
+
+    /// <summary>Test seam: runs after a stack search's batch, before its next statement.</summary>
+    internal Action? AfterStackBatch { get; set; }
+
+    /// <summary>The problem a read that ran out of time answers.</summary>
+    private static ProblemException QueryTimeoutProblem() =>
+        Fail.Unavailable(UnavailableReason.QueryTimeout, "The query took longer than the Query API allows.",
+            "Narrow it: a smaller limit, a more selective where, fewer expansions, or a less common search word.");
+
     /// <summary>A read cancelled by the Query API's <c>statement_timeout</c> (not by the caller) as the problem it is.</summary>
     private static ProblemException? Timeout(Exception ex, CancellationToken ct) =>
-        ex is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } && !ct.IsCancellationRequested
-            ? Fail.Unavailable(UnavailableReason.QueryTimeout, "The query took longer than the Query API allows.",
-                "Narrow it: a smaller limit, a more selective where, fewer expansions, or a less common search word.")
-            : null;
+        ex is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } && !ct.IsCancellationRequested ? QueryTimeoutProblem() : null;
 
     private static RouteRow MapHolder(NpgsqlDataReader r) =>
         new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4), r.GetTime(5))
@@ -36,12 +47,26 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
 
     private static RouteMatch MapRedirect(NpgsqlDataReader r) => new(MapHolder(r), r.GetText(15), r.GetText(16));
 
-    public async ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct)
+    public async ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct, bool together = false)
     {
         var prefixes = Aronia.Content.RoutePaths.Prefixes(path);
+        if (together)
+        {
+            // The retry after an exact miss asks for all three at once: one batch says whether the path is a page, a
+            // fallback or a redirect.
+            RouteMatch? allCanonical = null, allFallback = null, allRedirect = null;
+            await TogetherAsync(
+            [
+                async store => allCanonical = await HolderAsync((PostgresQueryStore)store, RouteRow.Canonical).ConfigureAwait(false),
+                async store => allFallback = await HolderAsync((PostgresQueryStore)store, RouteRow.Fallback).ConfigureAwait(false),
+                async store => allRedirect = (await ((PostgresQueryStore)store).LookupAsync(ReadSource.Published, RedirectSql, MapRedirect, ct,
+                    Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Time(now), Sql.TextArray(prefixes)).ConfigureAwait(false)).FirstOrDefault(),
+            ], ct).ConfigureAwait(false);
+            return allCanonical ?? allFallback ?? allRedirect;
+        }
         // One connection for both steps, unless the first goes with other reads' statements.
         await using var connection = _together is { Sent: false } ? null : await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        var here = connection is null ? this : new PostgresQueryStore(dataSource, writes, plans) { _connection = connection };
+        var here = connection is null ? this : new PostgresQueryStore(dataSource, writes, plans, _statementTimeout) { _connection = connection };
         if (await HolderAsync(here, RouteRow.Canonical).ConfigureAwait(false) is { } canonical)
         {
             return canonical;
@@ -139,7 +164,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 WHERE r.site_id = $1 AND r.locale = ANY($2) AND r.kind = 'prefixRedirect' AND r.path = ANY($5) AND (r.expires_at IS NULL OR r.expires_at > $4)
             ) p
             WHERE NOT (goes_to IS NOT NULL
-                       AND left(goes_to, length(p.path) + 1) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
+                       AND left(goes_to, CASE WHEN p.path = '/' THEN 1 ELSE length(p.path) + 1 END) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
                        AND ($3 = goes_to OR left($3, length(goes_to) + 1) = goes_to || '/'))
         ) u
         ORDER BY array_position($2, u.locale), u.kind DESC, u.path DESC, u.source_entry_id NULLS LAST
@@ -167,7 +192,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             WHERE r.site_id = $1 AND r.locale = $2 AND r.kind = 'prefixRedirect' AND r.path = ANY($5) AND (r.expires_at IS NULL OR r.expires_at > $4)
         ) p
         WHERE NOT (goes_to IS NOT NULL
-                   AND left(goes_to, length(p.path) + 1) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
+                   AND left(goes_to, CASE WHEN p.path = '/' THEN 1 ELSE length(p.path) + 1 END) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
                    AND ($3 = goes_to OR left($3, length(goes_to) + 1) = goes_to || '/'))
         ORDER BY 5 DESC, 3 DESC, 12 NULLS LAST
         LIMIT 1
@@ -950,7 +975,18 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
 
     public async ValueTask<DocumentPage> SearchAsync(SearchQuery query, CancellationToken ct)
     {
-        var (sql, parameters) = SearchSql.Compile(query);
+        try
+        {
+            return await SearchPageAsync(query, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (Timeout(ex, ct) is { } problem)
+        {
+            throw problem;
+        }
+    }
+
+    private async ValueTask<DocumentPage> SearchPageAsync(SearchQuery query, CancellationToken ct)
+    {
         // Without JIT when there are snippets, a filter or a preview stack: the planner takes each hit's walk of its
         // document for a thousand rows, and overestimates what a filter or a stack's walk reads, so the statement was
         // compiled, for 20 ms to a second more, and nothing in it runs long enough to gain.
@@ -959,14 +995,330 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             prelude = prelude is null ? SearchSql.VectorPrelude : prelude + "; " + SearchSql.VectorPrelude;
         }
-        return await PageAsync(sql, null, parameters, 1, ct, prelude).ConfigureAwait(false);
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        // The whole search has one deadline: SET LOCAL statement_timeout is only valid in a transaction, and with it the
+        // setting ends with the transaction, never on the pooled connection.
+        await using var transaction = query.Source is StackSource || prelude is not null || _statementTimeout > TimeSpan.Zero
+            ? await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false)
+            : null;
+        var run = new SearchRun(connection, transaction, new SearchBudget(_statementTimeout, System.Diagnostics.Stopwatch.GetTimestamp(), SearchElapsed), prelude);
+        if (query.Source is StackSource stack && query.Mode != SearchMode.Semantic)
+        {
+            await StackMatchDraftsAsync(run, query, stack, ct).ConfigureAwait(false);
+        }
+        var (sql, parameters) = SearchSql.Compile(query);
+        var items = new List<DocumentHit>();
+        var fallback = new List<bool>();
+        await using (var batch = run.Begin(sql, parameters))
+        {
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var hit = MapHit(reader) with { SortValues = [reader.GetText(6)] };
+                if (reader.FieldCount > 7)
+                {
+                    hit = hit with
+                    {
+                        Snippet = reader.GetText(7),
+                        SnippetTags = reader.IsDBNull(8) ? null : reader.GetFieldValue<string[]>(8),
+                        SnippetDocumentJson = reader.GetText(9),
+                        SnippetSource = reader.GetText(10) is { } outline ? SnippetSource.Stored(reader.GetText(11) ?? "", outline) : null,
+                    };
+                    fallback.Add(reader.GetBoolean(12));
+                }
+                else
+                {
+                    fallback.Add(false);
+                }
+                items.Add(hit);
+            }
+        }
+        // Snippets of hits without a kept text are made from the document in process, then headlined in one statement with the
+        // same tsquery as the search (a stack's drafted documents, or a publish before the indexer has reached it).
+        if (query.Snippet)
+        {
+            var bodies = new List<string>();
+            var indices = new List<int>();
+            for (var i = 0; i < items.Count && i < query.Limit; i++)
+            {
+                if (!fallback[i])
+                {
+                    continue;
+                }
+                var source = SearchSections.SourceOf(items[i].SnippetDocumentJson ?? items[i].DocumentJson, query.Fields, items[i].Type);
+                items[i] = items[i] with { SnippetSource = source };
+                bodies.Add(source.Text);
+                indices.Add(i);
+            }
+            if (bodies.Count > 0)
+            {
+                var (headline, headlineParameters) = SearchSql.Headline(query, bodies);
+                await using var batch = run.Begin(headline, headlineParameters);
+                await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    var at = indices[checked((int)reader.GetInt64(0) - 1)];
+                    items[at] = items[at] with
+                    {
+                        Snippet = reader.GetText(1),
+                        SnippetTags = reader.IsDBNull(2) ? null : reader.GetFieldValue<string[]>(2),
+                    };
+                }
+            }
+        }
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+        return new DocumentPage(items, null);
+    }
+
+    /// <summary>The whole search's one deadline, checked before every statement; null when the timeout is off.</summary>
+    private readonly record struct SearchBudget(TimeSpan Timeout, long Started, Func<TimeSpan>? Elapsed)
+    {
+        public bool Enabled => Timeout > TimeSpan.Zero;
+
+        public int? NextStatementMilliseconds()
+        {
+            if (!Enabled)
+            {
+                return null;
+            }
+            var used = Elapsed?.Invoke() ?? System.Diagnostics.Stopwatch.GetElapsedTime(Started);
+            var left = Timeout - used;
+            if (left <= TimeSpan.Zero)
+            {
+                throw QueryTimeoutProblem();
+            }
+            var ms = left.TotalMilliseconds;
+            return ms >= int.MaxValue ? int.MaxValue : Math.Max(1, (int)Math.Ceiling(ms));
+        }
+    }
+
+    /// <summary>
+    /// Runs a search's statements in its transaction. The prelude is sent right after the transaction begins with the
+    /// first statement, and each statement (with its parameters) is sent in one round trip preceded by
+    /// <c>SET LOCAL statement_timeout</c> for the time the whole search has left.
+    /// </summary>
+    private sealed class SearchRun(NpgsqlConnection connection, NpgsqlTransaction? transaction, SearchBudget budget, string? prelude)
+    {
+        private bool _preludeSent;
+
+        public NpgsqlBatch Begin(string sql, IReadOnlyList<NpgsqlParameter>? parameters = null)
+        {
+            var timeout = budget.NextStatementMilliseconds();
+            var batch = new NpgsqlBatch(connection, transaction);
+            if (!_preludeSent)
+            {
+                foreach (var setting in prelude?.Split(';', StringSplitOptions.TrimEntries) ?? [])
+                {
+                    if (setting.Length > 0)
+                    {
+                        batch.BatchCommands.Add(new NpgsqlBatchCommand(setting));
+                    }
+                }
+                _preludeSent = true;
+            }
+            if (timeout is { } ms)
+            {
+                batch.BatchCommands.Add(new NpgsqlBatchCommand(
+                    "SET LOCAL statement_timeout = " + ms.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            }
+            var command = new NpgsqlBatchCommand(sql);
+            if (parameters is not null)
+            {
+                command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
+            }
+            batch.BatchCommands.Add(command);
+            return batch;
+        }
+
+        public async ValueTask ExecuteAsync(string sql, IReadOnlyList<NpgsqlParameter>? parameters, CancellationToken ct)
+        {
+            await using var batch = Begin(sql, parameters);
+            await batch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask<long> ScalarLongAsync(string sql, IReadOnlyList<NpgsqlParameter> parameters, CancellationToken ct)
+        {
+            await using var batch = Begin(sql, parameters);
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+            return await reader.ReadAsync(ct).ConfigureAwait(false) ? reader.GetInt64(0) : 0;
+        }
+    }
+
+    /// <summary>A stack draft's key, read in order from the admitted drafts once per search.</summary>
+    private readonly record struct StackDraftKey(string? SiteId, Guid EntryId, string Locale);
+
+    /// <summary>How many stack drafts are read and matched in one batch.</summary>
+    private const int StackBatch = 200;
+
+    /// <summary>
+    /// Reads the stack's admitted draft keys in order once, then reads their documents in bounded batches, newest first,
+    /// matches each batch in Postgres and keeps only its matches with the vectors built once for them. The search caps its
+    /// matches at <see cref="SearchSql.MaxCandidates"/>, newest first: the walk stops once the draft matches plus the
+    /// published matches at or above the batch's oldest entry id reach the cap (unread drafts are older, so they cannot
+    /// enter the newest candidates), or when the admitted drafts run out. Only documents the reader's visibility admits
+    /// and the query's type and <c>where</c> admit are read; each is cut to its searchable roots
+    /// (<see cref="SearchRules.RootKeys"/>) like the published indexer reads a published document.
+    /// </summary>
+    private async Task StackMatchDraftsAsync(SearchRun run, SearchQuery query, StackSource stack, CancellationToken ct)
+    {
+        await run.ExecuteAsync(
+            "CREATE TEMP TABLE search_stack_matches (site_id text, entry_id uuid NOT NULL, locale text NOT NULL, v tsvector NOT NULL, w tsvector) ON COMMIT DROP",
+            null, ct).ConfigureAwait(false);
+        var keys = await StackAdmittedDraftKeysAsync(run, query, stack, ct).ConfigureAwait(false);
+        var matches = 0;
+        for (var at = 0; at < keys.Count && matches < SearchSql.MaxCandidates; at += StackBatch)
+        {
+            var batch = keys.GetRange(at, Math.Min(StackBatch, keys.Count - at));
+            var textsJson = await StackDraftTextsBatchAsync(run, query, stack, batch, ct).ConfigureAwait(false);
+            var (matchSql, matchParameters) = SearchSql.StackMatchBatch(query, textsJson);
+            await using (var match = run.Begin(matchSql, matchParameters))
+            {
+                await using var reader = await match.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    matches++;
+                }
+            }
+            if (matches >= SearchSql.MaxCandidates || at + batch.Count >= keys.Count)
+            {
+                break;
+            }
+            // Unread drafts have entry ids below the batch's last (smallest). Once as many matches (draft plus published)
+            // as the cap are at or above it, no unread draft can enter the newest MaxCandidates matches.
+            var boundary = batch[^1].EntryId;
+            var (countSql, countParameters) = SearchSql.StackPublishedMatchCount(query, stack, boundary, SearchSql.MaxCandidates - matches);
+            var countPublished = await run.ScalarLongAsync(countSql, countParameters, ct).ConfigureAwait(false);
+            if (matches + countPublished >= SearchSql.MaxCandidates)
+            {
+                break;
+            }
+            AfterStackBatch?.Invoke();
+        }
+    }
+
+    /// <summary>The stack's admitted draft keys, newest first, read once (ids only).</summary>
+    private static async Task<List<StackDraftKey>> StackAdmittedDraftKeysAsync(SearchRun run, SearchQuery query, StackSource stack, CancellationToken ct)
+    {
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        var site = Param(Sql.Text(query.SiteId));
+        var locale = Param(Sql.Text(query.Locale));
+        var types = query.Types is { Count: > 0 } wanted ? $" AND d.type = ANY({Param(Sql.TextArray(wanted))})" : "";
+        var visibility = query.Visibility is { } seen ? SearchSql.VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
+        var where = query.Where is null ? null : " AND " + QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
+        var sql = $"""
+            SELECT d.site_id, d.entry_id, d.locale
+            FROM {QuerySql.Relation(stack)} d
+            WHERE d.priority > 0 AND (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{where}
+            ORDER BY d.entry_id DESC
+            """;
+        await using var batch = run.Begin(sql, parameters);
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+        var keys = new List<StackDraftKey>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            keys.Add(new StackDraftKey(reader.GetText(0), reader.GetGuid(1), reader.GetString(2)));
+        }
+        return keys;
+    }
+
+    /// <summary>
+    /// One bounded batch of the stack's own admitted documents, by the keys read once: each is cut to its searchable
+    /// roots (<see cref="SearchRules.RootKeys"/>) and its texts sent to Postgres by weight.
+    /// </summary>
+    private static async Task<string> StackDraftTextsBatchAsync(SearchRun run, SearchQuery query, StackSource stack, IReadOnlyList<StackDraftKey> batch,
+        CancellationToken ct)
+    {
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        var sites = Param(Sql.NullableTextArray(batch.Select(k => k.SiteId)));
+        var entries = Param(Sql.UuidArray(batch.Select(k => k.EntryId)));
+        var locales = Param(Sql.TextArray(batch.Select(k => k.Locale)));
+        var cut = new DocumentFieldCut(query.Fields.EntryTypes.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)query.Fields.RootKeys(f.Key), StringComparer.Ordinal));
+        var document = DocumentCutSql.Text("x", "x.type", cut, p => Param(p));
+        var rows = new JsonArray();
+        // Without an overlay the stack's own documents are its layers' rows: reading them by the batch's keys uses the
+        // entry index, where going through the stack's whole relation repeats its walk for every batch.
+        var sql = stack.Overlay is { HasDocuments: true }
+            ? $"""
+                SELECT x.site_id, x.entry_id, x.locale, x.type, x.head -> 'sys' ->> 'title', {document}
+                FROM (
+                    SELECT d.* FROM {QuerySql.Relation(stack)} d
+                    JOIN unnest({sites}::text[], {entries}::uuid[], {locales}::text[]) AS k(site_id, entry_id, locale)
+                      ON d.entry_id = k.entry_id AND d.locale = k.locale AND d.site_id IS NOT DISTINCT FROM k.site_id
+                    WHERE d.priority > 0
+                ) x
+                """
+            : $"""
+                SELECT x.site_id, x.entry_id, x.locale, x.type, x.head -> 'sys' ->> 'title', {document}
+                FROM (
+                    SELECT DISTINCT ON (dd.site_id, dd.entry_id, dd.locale, dd.type)
+                           dd.site_id, dd.entry_id, dd.locale, dd.type, dd.doc, dd.head, dd.tombstone, layer.n AS priority
+                    FROM draft_documents dd
+                    JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
+                    JOIN unnest({sites}::text[], {entries}::uuid[], {locales}::text[]) AS k(site_id, entry_id, locale)
+                      ON dd.site_id IS NOT DISTINCT FROM k.site_id AND dd.entry_id = k.entry_id AND dd.locale = k.locale
+                    WHERE dd.entry_id = ANY({entries}::uuid[])
+                    ORDER BY dd.site_id, dd.entry_id, dd.locale, dd.type, layer.n DESC
+                ) x
+                WHERE NOT x.tombstone
+                """;
+        await using var command = run.Begin(sql, parameters);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var (rowSite, entry, rowLocale, type, title) = (reader.GetText(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetText(4));
+            var (a, b, c, d) = (title ?? "", "", "", "");
+            try
+            {
+                if (JsonNode.Parse(reader.GetString(5), documentOptions: SearchSections.Stored) is JsonObject parsedDocument)
+                {
+                    var text = SearchTexts.Collect(parsedDocument, query.Fields, type);
+                    (a, b, c, d) = (text.WeightedText("A"), text.WeightedText("B"), text.WeightedText("C"), text.WeightedText("D"));
+                }
+            }
+            catch (JsonException)
+            {
+                // Too deep for the reader: still found by its title (from the head), as the indexer does.
+            }
+            rows.Add((JsonNode)new JsonObject
+            {
+                ["site_id"] = rowSite, ["entry_id"] = entry.ToString(), ["locale"] = rowLocale, ["a"] = a, ["b"] = b, ["c"] = c, ["d"] = d,
+            });
+        }
+        return rows.ToJsonString();
     }
 
     /// <summary>How many entries are indexed in one transaction: their texts are held at once, and publishing one of them waits for it.</summary>
     private const int IndexBatch = 100;
 
-    public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now,
-        CancellationToken ct)
+    /// <summary>How many times an entry whose etag changed between reading and writing its text is read again (its own event follows after).</summary>
+    internal const int IndexReadAttempts = 4;
+
+    /// <summary>Test seam: runs after a published/draft read and before its upsert, to change the stored document's etag between the two statements.</summary>
+    internal Func<Task>? AfterPublishedRead { get; set; }
+
+    /// <inheritdoc cref="AfterPublishedRead"/>
+    internal Func<Task>? AfterDraftRead { get; set; }
+
+    public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, SearchRules fields, DateTimeOffset now, CancellationToken ct)
     {
         await using var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false);
         if (ids is null)
@@ -984,69 +1336,288 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             }
             ids = all;
         }
+        var cut = new DocumentFieldCut(fields.EntryTypes.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)fields.RootKeys(f.Key), StringComparer.Ordinal));
         foreach (var batch in ids.Distinct().Chunk(IndexBatch))
         {
-            await IndexSearchDocumentsAsync(connection, batch, fields, now, ct).ConfigureAwait(false);
+            await IndexSearchDocumentsAsync(connection, batch, fields, cut, now, ct).ConfigureAwait(false);
         }
     }
 
-    private static async Task IndexSearchDocumentsAsync(NpgsqlConnection connection, Guid[] ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now,
-        CancellationToken ct)
+    private readonly record struct PublishedTextRow(Guid Entry, string? Site, string Locale, string Etag, string SnippetEtag, SnippetSource Source,
+        string A, string B, string C, string D);
+
+    private readonly record struct DraftTextRow(Guid Layer, string? Site, Guid Entry, string Locale, string Etag, string A, string B, string C, string D);
+
+    private static PublishedTextRow UnreadablePublished(Guid entry, string? site, string locale, string etag, string? title) =>
+        new(entry, site, locale, etag, "", new SnippetSource("", []), title ?? "", "", "", "");
+
+    private static async Task<List<PublishedTextRow>> ReadPublishedTextsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid[] ids,
+        SearchRules fields, DocumentFieldCut cut, CancellationToken ct)
     {
-        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-        // The texts snippets are excerpted from are made here (SearchSections). One goes in only beside the document it was
-        // made from (its etag): a publish between the two statements leaves none, until its own event is indexed.
-        var texts = new List<(Guid Entry, string? Site, string Locale, string Etag, SnippetSource Source)>();
-        await using (var read = new NpgsqlCommand { Connection = connection, Transaction = transaction })
+        var rows = new List<PublishedTextRow>();
+        await using var read = new NpgsqlCommand { Connection = connection, Transaction = transaction };
+        read.Parameters.Add(Sql.UuidArray(ids));
+        var document = DocumentCutSql.Text("d", "d.type", cut, p =>
         {
-            read.Parameters.Add(Sql.UuidArray(ids));
-            var cut = new DocumentFieldCut(fields.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)[.. f.Value.Select(x => x.Key)], StringComparer.Ordinal));
-            var document = DocumentCutSql.Text("d", "d.type", cut, p =>
+            read.Parameters.Add(p);
+            return "$" + read.Parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
+        read.CommandText = $"SELECT d.entry_id, d.site_id, d.locale, d.etag, d.type, d.head -> 'sys' ->> 'title', {document} FROM published_documents d WHERE d.entry_id = ANY($1)";
+        await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var (entry, site, locale, etag, type, title) = (reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetText(5));
+            PublishedTextRow? row = null;
+            try
             {
-                read.Parameters.Add(p);
-                return "$" + read.Parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            });
-            read.CommandText = $"SELECT d.entry_id, d.site_id, d.locale, d.etag, d.type, {document} FROM published_documents d WHERE d.entry_id = ANY($1)";
-            await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            while (await reader.ReadAsync(ct).ConfigureAwait(false))
-            {
-                SnippetSource source;
-                try
+                if (JsonNode.Parse(reader.GetString(6), documentOptions: SearchSections.Stored) is JsonObject parsed)
                 {
-                    source = SearchSections.SourceOf(reader.GetString(5), fields.GetValueOrDefault(reader.GetString(4), []));
+                    var text = SearchTexts.Collect(parsed, fields, type);
+                    row = new PublishedTextRow(entry, site, locale, etag, etag, text.Source,
+                        text.WeightedText("A"), text.WeightedText("B"), text.WeightedText("C"), text.WeightedText("D"));
                 }
-                catch (JsonException)
-                {
-                    // Deeper than Aronia writes one, so not written by it. It is indexed without a text, rather than keeping every other entry from being indexed.
-                    continue;
-                }
-                texts.Add((reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetString(3), source));
             }
+            catch (JsonException)
+            {
+                // Deeper than Aronia writes one, so not written by it: index its title from head (below) rather than keeping every other entry from being indexed.
+            }
+            rows.Add(row ?? UnreadablePublished(entry, site, locale, etag, title));
         }
-        await using (var upsert = new NpgsqlCommand(
+        return rows;
+    }
+
+    private static async Task UpsertPublishedTextsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, IReadOnlyList<Guid> ids,
+        IReadOnlyList<PublishedTextRow> texts, DateTimeOffset now, string stamp, CancellationToken ct)
+    {
+        if (texts.Count == 0)
+        {
+            return;
+        }
+        await using var upsert = new NpgsqlCommand(
             $"""
             INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields)
-            SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, {SearchSql.Vector(fields)}, {SearchSql.Words(fields)}, $1,
-                   coalesce(t.text, ''), coalesce(t.outline, '{SnippetSource.NoOutline}'), {SearchSql.Tags("t.text", SearchSql.Config("d.locale"))}, to_tsvector('simple', coalesce(t.text, '')), coalesce(t.etag, ''), $3
+            SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility,
+                   {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, {SearchSql.WeightedVector("t", "'simple'::regconfig")}, $1,
+                   coalesce(t.text, ''), coalesce(t.outline, '{SnippetSource.NoOutline}'), {SearchSql.Tags("t.text", SearchSql.Config("d.locale"))},
+                   to_tsvector('simple', coalesce(t.text, '')), coalesce(t.snippet_etag, ''), $3
             FROM published_documents d
-            LEFT JOIN unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) AS t(entry_id, site_id, locale, etag, text, outline)
-              ON t.entry_id = d.entry_id AND t.locale = d.locale AND t.site_id IS NOT DISTINCT FROM d.site_id AND t.etag = d.etag
+            JOIN unnest($4::uuid[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[])
+              AS t(entry_id, site_id, locale, read_etag, snippet_etag, text, outline, a, b, c, d)
+              ON t.entry_id = d.entry_id AND t.locale = d.locale AND t.site_id IS NOT DISTINCT FROM d.site_id AND t.read_etag = d.etag
             WHERE d.entry_id = ANY($2)
             ON CONFLICT ON CONSTRAINT search_documents_key DO UPDATE SET type = EXCLUDED.type, visibility = EXCLUDED.visibility, tsv = EXCLUDED.tsv, words = EXCLUDED.words,
                 indexed_at = EXCLUDED.indexed_at, snippet_text = EXCLUDED.snippet_text, snippet_outline = EXCLUDED.snippet_outline, snippet_tags = EXCLUDED.snippet_tags,
                 snippet_words = EXCLUDED.snippet_words, snippet_etag = EXCLUDED.snippet_etag, snippet_fields = EXCLUDED.snippet_fields
+            """, connection, transaction);
+        upsert.Parameters.Add(Sql.Time(now));
+        upsert.Parameters.Add(Sql.UuidArray(ids));
+        upsert.Parameters.Add(Sql.Text(stamp));
+        upsert.Parameters.Add(Sql.UuidArray(texts.Select(t => t.Entry)));
+        upsert.Parameters.Add(Sql.NullableTextArray(texts.Select(t => t.Site)));
+        upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.Locale)));
+        upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.Etag)));
+        upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.SnippetEtag)));
+        upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.Source.Text)));
+        upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.Source.OutlineJson())));
+        upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.A)));
+        upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.B)));
+        upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.C)));
+        upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.D)));
+        await upsert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task<List<Guid>> ChangedPublishedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, IReadOnlyCollection<Guid> ids,
+        IReadOnlyList<PublishedTextRow> rows, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        var expected = new Dictionary<(Guid Entry, string? Site, string Locale), string>();
+        foreach (var row in rows)
+        {
+            expected[(row.Entry, row.Site, row.Locale)] = row.Etag;
+        }
+        var changed = new HashSet<Guid>();
+        await using var read = new NpgsqlCommand("SELECT entry_id, site_id, locale, etag FROM published_documents WHERE entry_id = ANY($1)", connection, transaction);
+        read.Parameters.Add(Sql.UuidArray(ids));
+        await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var (entry, site, locale, etag) = (reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetString(3));
+            if (!expected.TryGetValue((entry, site, locale), out var readEtag) || readEtag != etag)
+            {
+                changed.Add(entry);
+            }
+        }
+        return [.. changed];
+    }
+
+    /// <summary>
+    /// For documents that kept changing between reading and writing after the bounded retries: keep an existing row's tsv
+    /// and words and clear only its snippet columns; an entry without a row gets a title-only row from the current head
+    /// (its own event indexes the whole document).
+    /// </summary>
+    private static async Task SettlePublishedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, IReadOnlyList<Guid> ids, DateTimeOffset now, CancellationToken ct)
+    {
+        await using (var clear = new NpgsqlCommand(
+            """
+            UPDATE search_documents s SET snippet_text = '', snippet_outline = '[]', snippet_tags = NULL, snippet_words = NULL, snippet_etag = '', snippet_fields = NULL
+            WHERE s.entry_id = ANY($1)
             """, connection, transaction))
         {
-            upsert.Parameters.Add(Sql.Time(now));
-            upsert.Parameters.Add(Sql.UuidArray(ids));
-            upsert.Parameters.Add(Sql.Text(SearchSections.Stamp(fields)));
-            upsert.Parameters.Add(Sql.UuidArray([.. texts.Select(t => t.Entry)]));
-            upsert.Parameters.Add(Sql.NullableTextArray(texts.Select(t => t.Site)));
-            upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.Locale)));
-            upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.Etag)));
-            upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.Source.Text)));
-            upsert.Parameters.Add(Sql.TextArray(texts.Select(t => t.Source.OutlineJson())));
-            await upsert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            clear.Parameters.Add(Sql.UuidArray(ids));
+            await clear.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await using var title = new NpgsqlCommand(
+            $"""
+            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields)
+            SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility,
+                   setweight(to_tsvector({SearchSql.Config("d.locale")}, coalesce(d.head -> 'sys' ->> 'title', '')), 'A'),
+                   setweight(to_tsvector('simple', coalesce(d.head -> 'sys' ->> 'title', '')), 'A'),
+                   $1, '', '{SnippetSource.NoOutline}', NULL, NULL, '', NULL
+            FROM published_documents d WHERE d.entry_id = ANY($2)
+            ON CONFLICT ON CONSTRAINT search_documents_key DO NOTHING
+            """, connection, transaction);
+        title.Parameters.Add(Sql.Time(now));
+        title.Parameters.Add(Sql.UuidArray(ids));
+        await title.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task<List<DraftTextRow>> ReadDraftTextsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid[] ids, SearchRules fields,
+        DocumentFieldCut cut, CancellationToken ct)
+    {
+        var rows = new List<DraftTextRow>();
+        await using var read = new NpgsqlCommand { Connection = connection, Transaction = transaction };
+        read.Parameters.Add(Sql.UuidArray(ids));
+        var document = DocumentCutSql.Text("d", "d.type", cut, p =>
+        {
+            read.Parameters.Add(p);
+            return "$" + read.Parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        });
+        read.CommandText = $"SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.etag, d.type, d.head -> 'sys' ->> 'title', {document} " +
+            "FROM draft_documents d WHERE NOT d.tombstone AND d.entry_id = ANY($1)";
+        await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var (layer, site, entry, locale, etag, type, title) = (reader.GetGuid(0), reader.GetText(1), reader.GetGuid(2), reader.GetString(3),
+                reader.GetString(4), reader.GetString(5), reader.GetText(6));
+            var (a, b, c, d) = (title ?? "", "", "", "");
+            try
+            {
+                if (JsonNode.Parse(reader.GetString(7), documentOptions: SearchSections.Stored) is JsonObject parsed)
+                {
+                    var text = SearchTexts.Collect(parsed, fields, type);
+                    (a, b, c, d) = (text.WeightedText("A"), text.WeightedText("B"), text.WeightedText("C"), text.WeightedText("D"));
+                }
+            }
+            catch (JsonException)
+            {
+            }
+            rows.Add(new DraftTextRow(layer, site, entry, locale, etag, a, b, c, d));
+        }
+        return rows;
+    }
+
+    private static async Task UpsertDraftTextsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, IReadOnlyList<Guid> ids,
+        IReadOnlyList<DraftTextRow> texts, DateTimeOffset now, CancellationToken ct)
+    {
+        if (texts.Count == 0)
+        {
+            return;
+        }
+        await using var drafts = new NpgsqlCommand(
+            $"""
+            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, indexed_at)
+            SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type, {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, $1
+            FROM draft_documents d
+            JOIN unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[])
+              AS t(layer_id, entry_id, site_id, locale, read_etag, a, b, c, d)
+              ON t.layer_id = d.layer_id AND t.entry_id = d.entry_id AND t.locale = d.locale
+                 AND t.site_id IS NOT DISTINCT FROM d.site_id AND t.read_etag = d.etag
+            WHERE NOT d.tombstone AND d.entry_id = ANY($2)
+            ON CONFLICT ON CONSTRAINT draft_search_documents_key DO UPDATE SET type = EXCLUDED.type, tsv = EXCLUDED.tsv, indexed_at = EXCLUDED.indexed_at
+            """, connection, transaction);
+        drafts.Parameters.Add(Sql.Time(now));
+        drafts.Parameters.Add(Sql.UuidArray(ids));
+        drafts.Parameters.Add(Sql.UuidArray(texts.Select(t => t.Layer)));
+        drafts.Parameters.Add(Sql.UuidArray(texts.Select(t => t.Entry)));
+        drafts.Parameters.Add(Sql.NullableTextArray(texts.Select(t => t.Site)));
+        drafts.Parameters.Add(Sql.TextArray(texts.Select(t => t.Locale)));
+        drafts.Parameters.Add(Sql.TextArray(texts.Select(t => t.Etag)));
+        drafts.Parameters.Add(Sql.TextArray(texts.Select(t => t.A)));
+        drafts.Parameters.Add(Sql.TextArray(texts.Select(t => t.B)));
+        drafts.Parameters.Add(Sql.TextArray(texts.Select(t => t.C)));
+        drafts.Parameters.Add(Sql.TextArray(texts.Select(t => t.D)));
+        await drafts.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task<List<Guid>> ChangedDraftsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, IReadOnlyCollection<Guid> ids,
+        IReadOnlyList<DraftTextRow> rows, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        var expected = new Dictionary<(Guid Layer, Guid Entry, string? Site, string Locale), string>();
+        foreach (var row in rows)
+        {
+            expected[(row.Layer, row.Entry, row.Site, row.Locale)] = row.Etag;
+        }
+        var changed = new HashSet<Guid>();
+        await using var read = new NpgsqlCommand(
+            "SELECT layer_id, site_id, entry_id, locale, etag FROM draft_documents WHERE NOT tombstone AND entry_id = ANY($1)", connection, transaction);
+        read.Parameters.Add(Sql.UuidArray(ids));
+        await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var (layer, site, entry, locale, etag) = (reader.GetGuid(0), reader.GetText(1), reader.GetGuid(2), reader.GetString(3), reader.GetString(4));
+            if (!expected.TryGetValue((layer, entry, site, locale), out var readEtag) || readEtag != etag)
+            {
+                changed.Add(entry);
+            }
+        }
+        return [.. changed];
+    }
+
+    /// <summary>For draft documents that kept changing after the bounded retries: keep an existing row; a draft without one gets a title-only row from the current head (its event follows).</summary>
+    private static async Task SettleDraftsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, IReadOnlyList<Guid> ids, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var title = new NpgsqlCommand(
+            $"""
+            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, indexed_at)
+            SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type,
+                   setweight(to_tsvector({SearchSql.Config("d.locale")}, coalesce(d.head -> 'sys' ->> 'title', '')), 'A'),
+                   $1
+            FROM draft_documents d WHERE NOT d.tombstone AND d.entry_id = ANY($2)
+            ON CONFLICT ON CONSTRAINT draft_search_documents_key DO NOTHING
+            """, connection, transaction);
+        title.Parameters.Add(Sql.Time(now));
+        title.Parameters.Add(Sql.UuidArray(ids));
+        await title.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task IndexSearchDocumentsAsync(NpgsqlConnection connection, Guid[] ids, SearchRules fields, DocumentFieldCut cut, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        // Read texts in C# (SearchTexts) and send them per weight. A text is written only beside the document at the etag it
+        // was read at; an entry whose document changes meanwhile is read again a bounded number of times.
+        var stamp = SearchSections.Stamp(fields);
+        var pending = ids.ToList();
+        for (var attempt = 0; attempt < IndexReadAttempts && pending.Count > 0; attempt++)
+        {
+            var idsNow = pending.ToArray();
+            var rows = await ReadPublishedTextsAsync(connection, transaction, idsNow, fields, cut, ct).ConfigureAwait(false);
+            if (AfterPublishedRead is { } publishedRead)
+            {
+                await publishedRead().ConfigureAwait(false);
+            }
+            await UpsertPublishedTextsAsync(connection, transaction, idsNow, rows, now, stamp, ct).ConfigureAwait(false);
+            pending = await ChangedPublishedAsync(connection, transaction, idsNow, rows, ct).ConfigureAwait(false);
+        }
+        if (pending.Count > 0)
+        {
+            await SettlePublishedAsync(connection, transaction, pending, now, ct).ConfigureAwait(false);
         }
         await using (var delete = new NpgsqlCommand(
             """
@@ -1058,16 +1629,21 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             await delete.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         // The draft documents of the same entries, in every layer (entries.search).
-        await using (var drafts = new NpgsqlCommand(
-            $"""
-            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, indexed_at)
-            SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type, {SearchSql.Vector(fields)}, $1 FROM draft_documents d WHERE NOT d.tombstone AND d.entry_id = ANY($2)
-            ON CONFLICT ON CONSTRAINT draft_search_documents_key DO UPDATE SET type = EXCLUDED.type, tsv = EXCLUDED.tsv, indexed_at = EXCLUDED.indexed_at
-            """, connection, transaction))
+        var pendingDrafts = ids.ToList();
+        for (var attempt = 0; attempt < IndexReadAttempts && pendingDrafts.Count > 0; attempt++)
         {
-            drafts.Parameters.Add(Sql.Time(now));
-            drafts.Parameters.Add(Sql.UuidArray(ids));
-            await drafts.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            var idsNow = pendingDrafts.ToArray();
+            var rows = await ReadDraftTextsAsync(connection, transaction, idsNow, fields, cut, ct).ConfigureAwait(false);
+            if (AfterDraftRead is { } draftRead)
+            {
+                await draftRead().ConfigureAwait(false);
+            }
+            await UpsertDraftTextsAsync(connection, transaction, idsNow, rows, now, ct).ConfigureAwait(false);
+            pendingDrafts = await ChangedDraftsAsync(connection, transaction, idsNow, rows, ct).ConfigureAwait(false);
+        }
+        if (pendingDrafts.Count > 0)
+        {
+            await SettleDraftsAsync(connection, transaction, pendingDrafts, now, ct).ConfigureAwait(false);
         }
         await using (var stale = new NpgsqlCommand(
             """
@@ -1118,16 +1694,17 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now,
-        CancellationToken ct)
+    public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(SearchRules fields, DateTimeOffset now, CancellationToken ct)
     {
-        const string fingerprint = "SELECT convert_to(coalesce(string_agg(code || '=' || fts_config::text, ',' ORDER BY code), ''), 'UTF8') FROM locales";
+        const string fingerprint = "SELECT convert_to(coalesce(string_agg(code || '=' || fts_config::text, ',' ORDER BY code), '') || '|' || $1, 'UTF8') FROM locales";
+        var stamp = SearchSections.Stamp(fields);
         await using (var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false))
         await using (var command = new NpgsqlCommand(
             // Or a search document has no words: written by a host from before they were kept (a rolling deploy), which
             // may also have rebuilt and recorded the configurations without them.
             $"SELECT ({fingerprint}) IS NOT DISTINCT FROM (SELECT value FROM system_keys WHERE name = 'search.fts') AND NOT EXISTS (SELECT 1 FROM search_documents WHERE words IS NULL)", connection))
         {
+            command.Parameters.Add(Sql.Text(stamp));
             if ((bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!)
             {
                 return false;
@@ -1138,6 +1715,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await using (var command = new NpgsqlCommand(
             $"INSERT INTO system_keys (name, value) VALUES ('search.fts', ({fingerprint})) ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value", connection))
         {
+            command.Parameters.Add(Sql.Text(stamp));
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         return true;
@@ -1251,7 +1829,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     /// A stack's reads on a session's connection, in its transaction. Nothing is prepared there: the settings a kept plan is made with
     /// would last as long as the transaction.
     /// </summary>
-    public IStackReads On(NpgsqlConnection session) => new PostgresQueryStore(dataSource, writes, KeptPlans.None) { _connection = session };
+    public IStackReads On(NpgsqlConnection session) => new PostgresQueryStore(dataSource, writes, KeptPlans.None, _statementTimeout) { _connection = session };
 
     public async ValueTask TogetherAsync(IReadOnlyList<Func<IQueryStore, Task>> reads, CancellationToken ct)
     {
@@ -1261,7 +1839,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             return;
         }
         var together = new ReadsTogether();
-        var store = new PostgresQueryStore(dataSource, writes, plans) { _together = together };
+        var store = new PostgresQueryStore(dataSource, writes, plans, _statementTimeout) { _together = together };
         // Each runs until its first statement, which the batch then answers or fails; what a read asks after that, it asks by itself.
         var running = reads.Select(StartAsync).ToList();
         // (Where this store has a connection, the reads must end with the batch: another statement would wait for a second one.)

@@ -17,7 +17,8 @@ export type RedirectTarget = { id: string; type: string } | { href: string };
 export interface NewRedirect {
   /** The address as typed: a path, or a full URL on the site. */
   from: string;
-  to: RedirectTarget;
+  /** Where it leads; left out for status 410 (gone). */
+  to?: RedirectTarget | undefined;
   /** 301 when left out. */
   status?: number | undefined;
   /** The locale the address is in; needed only where paths don't say it (a host per locale). */
@@ -54,7 +55,7 @@ export function useCreateRedirect(type: TypeDef | null, site: string) {
     if (!type) throw new Error("no redirect type");
     const fields: Record<string, JsonValue> = {
       from,
-      to: "href" in to ? { kind: "external", href: to.href } : { kind: "internal", ref: { id: to.id, type: to.type }, anchor: null, query: null },
+      ...(to ? { to: "href" in to ? { kind: "external", href: to.href } : { kind: "internal", ref: { id: to.id, type: to.type }, anchor: null, query: null } } : {}),
       ...(status !== undefined && status !== 301 ? { status } : {}),
       ...(fromLocale ? { fromLocale } : {}),
     };

@@ -8,8 +8,8 @@ namespace Aronia.Cli.Commands;
 
 /// <summary>
 /// <c>field=value</c> arguments, parsed by the field's kind in the host's schema (docs/spec/08-agents.md#commands-outline):
-/// numbers and booleans as such, references as ids, JSON for objects, lists and components, Markdown for rich text
-/// (<c>{ "$markdown" }</c>), <c>field=@file</c> read from a file, and an empty value as null. Field names are checked
+/// numbers and booleans as such, references as ids, JSON for objects, lists and components, Markdown or HTML for rich text
+/// (<c>{ "$markdown" }</c>, <c>{ "$html" }</c>), <c>field=@file</c> read from a file, and an empty value as null. Field names are checked
 /// against the type, with suggestions.
 /// </summary>
 internal static class FieldValues
@@ -52,8 +52,13 @@ internal static class FieldValues
             Details: new JsonObject { ["suggestions"] = new JsonArray(Suggestions.Closest(key, schema.Types.Select(t => t.Key)) is { } s ? [(JsonNode)s] : []) }));
 
     /// <summary>Parses <c>field=value</c> assignments into a <c>set</c> object for the type.</summary>
-    public static JsonObject Parse(CliContext context, ManifestType type, IEnumerable<string> assignments, bool markdown)
+    public static JsonObject Parse(CliContext context, ManifestType type, IEnumerable<string> assignments, bool markdown, bool html = false)
     {
+        if (markdown && html)
+        {
+            throw new CliProblemException(new CliProblem("usage", "badInput", "Choose one of --markdown and --html.",
+                Hint: "Rich text values take one format at a time."));
+        }
         var set = new JsonObject();
         foreach (var assignment in assignments)
         {
@@ -78,12 +83,14 @@ internal static class FieldValues
             var fromFile = raw.StartsWith('@') && raw.Length > 1;
             var text = fromFile ? Exec.ReadValue(context, raw) : raw;
             var kind = path == name ? field.Kind : "";
-            set[path] = Value(kind, text, markdown || (fromFile && raw.EndsWith(".md", StringComparison.OrdinalIgnoreCase)), path);
+            var asMarkdown = markdown || (fromFile && !html && raw.EndsWith(".md", StringComparison.OrdinalIgnoreCase));
+            var asHtml = html || (fromFile && !markdown && (raw.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || raw.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)));
+            set[path] = Value(kind, text, asMarkdown, asHtml, path);
         }
         return set;
     }
 
-    private static JsonNode? Value(string kind, string text, bool markdown, string path)
+    private static JsonNode? Value(string kind, string text, bool markdown, bool html, string path)
     {
         if (text.Length == 0)
         {
@@ -92,6 +99,10 @@ internal static class FieldValues
         switch (kind)
         {
             case "richText":
+                if (html)
+                {
+                    return new JsonObject { ["$html"] = text };
+                }
                 return markdown || !text.TrimStart().StartsWith('{') ? new JsonObject { ["$markdown"] = text } : Json(text, path);
             case "number":
                 return decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var number)

@@ -366,7 +366,7 @@ public sealed class GrantLimitTests
         }
 
         var trips = new List<long[]>();
-        foreach (var size in new[] { 6, 36 })
+        foreach (var size in new[] { 6, 66 })
         {
             var changeset = await ApprovedAsync(size);
             long[] shown =
@@ -382,8 +382,8 @@ public sealed class GrantLimitTests
             trips.Add([.. shown, .. limited.Zip(without, (l, w) => l - w)]);
         }
         Assert.Equal(trips[0][..2], trips[1][..2]);
-        // These ask a few times more or less by what else they find to do, but not once for each of the 30 entries more.
-        Assert.All(trips[0][2..].Zip(trips[1][2..], (few, many) => many - few), more => Assert.InRange(more, -15, 15));
+        // What publishing asks varies by up to about 20 from run to run, by what else it finds to do; a read for each of the 60 entries more would add 60.
+        Assert.All(trips[0][2..].Zip(trips[1][2..], (few, many) => many - few), more => Assert.InRange(more, -30, 30));
 
         // A list of more changesets asks no more either.
         await ApprovedAsync(3);

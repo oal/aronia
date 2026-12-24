@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:7ccbb07d654b5d33c86bb528db610ac914315af9dc6bc63e7c84fab0dd7bb277",
+  "hash": "sha256:92ede07aae57dbc758a1915ad0c40296a1f61fbe0f9001a47a15531161080f3a",
   "sites": [
     {
       "id": "canonical",
@@ -459,7 +459,8 @@
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "C"
         },
         {
           "key": "wide",
@@ -571,7 +572,8 @@
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "B"
         },
         {
           "key": "answer",
@@ -582,7 +584,8 @@
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "C"
         }
       ]
     },
@@ -684,7 +687,8 @@
           "localized": true,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "B"
         },
         {
           "key": "callToAction",
@@ -1421,7 +1425,8 @@
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "C"
         }
       ]
     },
@@ -1445,18 +1450,22 @@
           "constraints": {
             "maxLength": 2048
           },
-          "builtIn": false
+          "builtIn": false,
+          "label": "From",
+          "description": "The path to redirect, or a prefix ending in /*."
         },
         {
           "key": "to",
           "kind": "link",
           "format": null,
-          "required": true,
-          "nullable": false,
+          "required": false,
+          "nullable": true,
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "label": "To",
+          "description": "Where it goes. Leave empty for 410 Gone."
         },
         {
           "key": "status",
@@ -1466,11 +1475,10 @@
           "nullable": true,
           "localized": false,
           "default": null,
-          "constraints": {
-            "min": 301,
-            "max": 308
-          },
-          "builtIn": false
+          "constraints": {},
+          "builtIn": false,
+          "label": "Status",
+          "description": "301, 302, 307, 308, or 410 (Gone, with no target)."
         },
         {
           "key": "fromLocale",
@@ -1483,7 +1491,9 @@
           "constraints": {
             "maxLength": 35
           },
-          "builtIn": false
+          "builtIn": false,
+          "label": "From locale",
+          "description": "The locale whose URLs the path is among, on a site with a host per locale."
         }
       ]
     },
@@ -1609,7 +1619,8 @@
           "constraints": {
             "maxLength": 40
           },
-          "builtIn": false
+          "builtIn": false,
+          "searchable": "B"
         },
         {
           "key": "target",
@@ -1651,7 +1662,8 @@
             "maxLength": 60
           },
           "builtIn": false,
-          "renamedFrom": ["metaTitle"]
+          "renamedFrom": ["metaTitle"],
+          "searchable": "B"
         },
         {
           "key": "noIndex",

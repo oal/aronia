@@ -50,11 +50,12 @@ public sealed class InputLimitTests
         await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:MaxRequestBytes"] = "60000000" });
         var sizes = (await host.Authoring.GetJson("operations")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().ToDictionary(o => (string)o!["name"]!, o => (int)o!["maxInputBytes"]!);
         Assert.Equal(60_000_000, sizes["plans.apply"]);
+        Assert.Equal(60_000_000, sizes["plans.check"]);
         Assert.Equal(InputSizes.Bulk, sizes["sync.push"]);
         Assert.Equal(InputSizes.Content, sizes["entries.update"]);
         Assert.Equal(InputSizes.Default, sizes["changesets.create"]);
         Assert.Equal(
-            ["drafts.resolveConflicts", "entries.addLocale", "entries.create", "entries.replacePart", "entries.update", "graphql.registerDocuments", "plans.apply", "sync.push"],
+            ["drafts.resolveConflicts", "entries.addLocale", "entries.create", "entries.replacePart", "entries.update", "graphql.registerDocuments", "plans.apply", "plans.check", "sync.push"],
             sizes.Where(s => s.Value != InputSizes.Default).Select(s => s.Key).Order(StringComparer.Ordinal));
     }
 

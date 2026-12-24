@@ -175,7 +175,7 @@ public sealed partial class McpToolset
             text.Append("This is production: propose changesets for a person to approve.\n");
         }
         text.Append("You can't approve changesets. Where publishing needs a person's approval, request_review returns the approval page (and opens it for the user where your host can); publish only after a person approved it.\n");
-        text.Append("\nStart with whoami and describe_schema. Find entries with find_entries, read them with get_entry, change them with update_entry (rich text takes { \"$markdown\": \"…\" }), and give the user a preview_link to look at your changes.");
+        text.Append("\nStart with whoami and describe_schema. Find entries with find_entries, read them with get_entry, change them with update_entry (rich text takes { \"$markdown\": \"…\" } or { \"$html\": \"…\" }), and give the user a preview_link to look at your changes.");
         if (_options.Instructions is { Length: > 0 } extra)
         {
             text.Append("\n\n").Append(extra);

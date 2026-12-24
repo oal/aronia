@@ -8,7 +8,7 @@ using Aronia.Problems;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("create_entry", Assistant = true, Title = "Create an entry", Description = "Create an entry of a content type with its fields. It lands in your per-client changeset unless you name a changeset or target shared. Rich-text fields take { \"$markdown\": \"…\" }.")]
+[McpTool("create_entry", Assistant = true, Title = "Create an entry", Description = "Create an entry of a content type with its fields. It lands in your per-client changeset unless you name a changeset or target shared. Rich-text fields take { \"$markdown\": \"…\" } or { \"$html\": \"…\" }.")]
 [Operation("entries.create", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
     Summary = "Create an entry, with an optional first set of field values in its shared draft. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out).")]
 [HttpEndpoint("POST", "entries", SuccessStatus = 201)]
@@ -43,7 +43,7 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     public EntryRef? Before { get; init; }
 
     /// <summary>First field values, keyed by field key. Drafts may be incomplete.</summary>
-    [Description("First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }].")]
+    [Description("First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document, { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }].")]
     public JsonObject? Fields { get; init; }
 
     /// <summary>
@@ -80,7 +80,7 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
             .. PublishedAt is null ? Array.Empty<string>() : [Access.Permissions.ContentBackdate]];
 }
 
-[McpTool("update_entry", Assistant = true, Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which. A baseRevision is the sys.revision of a get_entry where the change goes: with that changeset, or without one for shared.")]
+[McpTool("update_entry", Assistant = true, Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" } or { \"$html\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which. A baseRevision is the sys.revision of a get_entry where the change goes: with that changeset, or without one for shared.")]
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
     Summary = "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since.")]
 [HttpEndpoint("PATCH", "entries/{entry}")]
@@ -613,7 +613,7 @@ internal static class UpdateEntryDocs
         "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or " +
         "plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep " +
         "as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or " +
-        "{ \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a list is " +
+        "{ \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a list is " +
         "replaced whole (use ops to change one item).";
 
     public const string Ops =

@@ -11,7 +11,7 @@ import { useI18n } from "../../i18n/i18n.js";
 import { EmptyState, Notice } from "../../components/ui.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { PreviewStage } from "../../editor/preview/PreviewPane.js";
-import { DEVICE_PIXELS, samePath, type FocusRequest, type OutlineSet, type PreviewChannel, type ScrollPosition } from "../../editor/preview/link.js";
+import { DEVICE_PIXELS, samePath, type FocusRequest, type OutlineBlock, type OutlineSet, type PreviewChannel, type ScrollPosition } from "../../editor/preview/link.js";
 import { useDeviceFit, usePreviewFrame } from "../../editor/preview/frame.js";
 import type { CompareDevice } from "./search.js";
 import type { CompareSide } from "./scroll.js";
@@ -27,10 +27,12 @@ export function comparePixels(device: CompareDevice): number {
   return device === "phone" ? DEVICE_PIXELS.phone : COMPARE_DESKTOP_PIXELS;
 }
 
-/** An entry to bring into view once the frame shows the page asked for: a new `seq` is a new request (a pick in the rail). */
+/** A change (its entry, field path or block) to bring into view once the frame shows the page asked for: a new `seq` is a new request. */
 export interface RevealRequest {
   entry: string;
   seq: number;
+  path?: string;
+  block?: OutlineBlock;
 }
 
 /** What a frame says of itself: whether its page is shown, and whether its overlay compares. */
@@ -140,7 +142,7 @@ function LiveFrame({ side, label, versions, channel, template, site, changeset, 
   useEffect(() => {
     if (reveal === null || revealed.current === reveal.seq || !frame.ready || !compares || frame.showing === null || !samePath(frame.showing, path)) return;
     revealed.current = reveal.seq;
-    channel.reveal(reveal.entry);
+    channel.reveal(reveal.entry, reveal.path ?? null, reveal.block ?? null);
   }, [channel, reveal, frame.ready, frame.showing, compares, path]);
   // An older overlay: the selected entry highlighted, as the editor's pane does.
   useEffect(() => {

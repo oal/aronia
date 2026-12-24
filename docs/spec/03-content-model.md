@@ -793,7 +793,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   field's own and another's earlier one counts for both, where nothing says whose it is. While hosts on two models run beside each other, one
   on the older model keeps live what either model requires; one on the applied model goes by its own. A required reference from a document in locale L
   is satisfied when its target is live somewhere in L's ordinary fallback chain (not its wider reading chain); a manual redirect's `to` is checked against
-  the locale its from-path is among and that locale's fallback chain. Rich-text links and optional references are
+  the locale its from-path is among and that locale's fallback chain while the redirect isn't 410 (gone). Rich-text links and optional references are
   never required; one whose target isn't live comes back `null` (dropped from lists), and a rich-text link keeps its
   text with a `null` URL. References are checked when written: the target must exist, not be deleted, and have an
   allowed type. **Sites:** a site-scoped entry may point to entries of its own site and to shared entries; a shared
@@ -929,7 +929,7 @@ not named there at all gets the warning.
 
 **A host per locale, as built.** The locale prefix is empty, so the root page is at `/` in every locale and two locales
 may share a path. A path alone doesn't say which locale it is in, so everything that takes a path takes the locale with
-it: resolving by path needs `locale` (`missingLocale` without one, [06](06-api.md#resolve)), a URL's host names it, a
+it: resolving by path needs `locale` (`missingLocale` without one, [06](06-api.md#endpoints)), a URL's host names it, a
 redirect's result carries the locale its path is in, and a canonical link names its locale (`route.canonicalLocale`)
 so a front end puts it on that locale's origin. Route history is per locale as everywhere. A manual redirect (the
 built-in `redirect` type) names the locale its `from` path is in with `fromLocale`, required on such a site (on a site
@@ -984,6 +984,11 @@ public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>()
 | `.MountedAt<TSettings>(s => s.Page)` | Mount the collection under a page referenced from a site singleton, so editors decide where it lives. The build warns when the settings type, the reference or every type it can point to is `[Retired]` (`ARN0040`) |
 | `.Literal("…")` | A fixed segment. The site's locale prefix is added automatically. |
 
+A **slug** is lowercase letters and digits, with `-` and `_` inside, starting and ending with a letter or digit
+(`hello-world`, `reports_2023_q4`, `a--b`). Repeated hyphens and underscores are allowed; `.` and upper case are refused.
+A literal segment follows the same rule (and may hold `/` between segments). A slug made from text (by an editor's
+title, a text field in a route, or `Routing.Slugify`) still has single hyphens.
+
 A pattern that uses `.MountedAt` or a segment from a referenced entry has an **anchor**: the mount page, or the
 pattern up to that segment (`products/{category.slug}`). A pattern has at most one anchor, so it can't combine
 `.MountedAt` with a reference segment, or use two reference segments (analyzer `ARN0009`). Routes are stored relative to
@@ -1029,13 +1034,20 @@ their anchor ([Routes](#routes)).
   - A published change of path keeps the old route as a **redirect** (301) for a retention period.
   - Each layer keeps its own draft routes, written with its draft documents. Preview resolves paths through the
     stack's layers first.
+- **Exact matching, then one lower-case retry.** Paths are matched as they are; a miss with an upper-case letter (or a
+  locale prefix in another case) is looked up once folded, with a locale prefix written as the site does, and a page's
+  address there answers a 301 to its canonical address ([06](06-api.md#endpoints)). Exact routes, manual redirects (410
+  included) and earlier addresses win before it. A retry whose answer leads back to the path asked is a miss, as is a
+  prefix redirect whose target is at or below its own prefix and at or below the path asked as written (own-origin URLs
+  included), so a retry does not loop through itself. Publishing a chain of live redirects back to its own path is refused
+  as `redirectLoop`; unpublishing a redirect can leave a loop among the remaining redirects.
 - **Some addresses belong to the CMS.** A site that shares a host name with it can't publish a page there
   ([Reserved addresses](#reserved-addresses-m19)).
 - **Both directions are first-class.** URL → entry is `resolve`. Entry → URL is `sys.url` plus `sys.alternates`,
   and every `Link` and reference stub is resolved on the server. Front ends never rebuild URLs.
-- **Manual redirects** are entries of the built-in `Redirect` type (a from-path or pattern, a `Link` target and a
-  status code). They are drafted and published like anything else; `from` is a path (no query or fragment), and a
-  redirect only meets other redirects of its own site.
+- **Manual redirects** are entries of the built-in `Redirect` type (a from-path or pattern, a `Link` target unless
+  the status is 410, and a status code). They are drafted and published like anything else; `from` is a path (no query
+  or fragment), and a redirect only meets other redirects of its own site.
 - **Singletons** (`[Singleton]`) have exactly one entry per site, such as site settings, a menu, the header or the
   footer.
   They are created on demand and can't be deleted (keyed ones, such as menus, can).
@@ -1095,7 +1107,9 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
 - **Route patterns** are read from the `Route` builder chain by the generator and written to the manifest as tokens
   ([04 Schema](04-schema.md#manifest-format-version-1)). A pattern ends with `.Slug()`; a tree page's is exactly
   `.Parent().Slug()`; `.MountedAt` comes first; only literals come before a reference segment; a field segment's field
-  is required (text, slug, number, enum, or a date with a format of `yyyy`, `MM` and `dd`). Text values become slugs.
+  is required (text, slug, number, enum, or a date with a format of `yyyy`, `MM` and `dd`). Text values become slugs
+  (`Routing.Slugify`, with single hyphens); a slug field's value is kept as it is, underscores and repeated hyphens
+  included.
   A pattern without an anchor (`.Literal("people").Slug()`) gives full paths.
   An enum member's segment is its key, so renaming the member (`[RenamedFrom]`) moves the URLs of the pages that have it
   when the schema plan is applied, with redirects from the old paths ([04](04-schema.md#schema-migrations)).
@@ -1154,11 +1168,19 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
 - **Manual redirects** are entries of the built-in `Redirect` type (in every model with pages): `from` (a path with the
   locale prefix, or a prefix ending in `/*` whose rest is kept; a path only, with no query or fragment), `to` (a `Link`:
   a page's current URL, or an external or relative URL; one from a prefix leads to a full URL or a path from the root, as a relative one would mean
-  another address at each depth: `fieldInvalid` on `/fields/to`) and `status` (301 by default, 302, 307 or 308). They belong to a
+  another address at each depth: `fieldInvalid` on `/fields/to`; required unless `status` is 410, and refused with 410) and
+  `status` (301 by default, 302, 307 or 308, or 410 for gone with no target). A `from` accepts any path, including
+  dots and upper case (`/v1.2/Old-Page`): an old site's URLs that a slug refuses are kept with a manual redirect. They belong to a
   site: its redirects collide and loop only with its own, so two sites can each redirect one path, and a `from` with a
-  query or fragment is warned about on a draft write (`fieldInvalid` on `/fields/from`, as publishing would enforce) and refused when its draft is published (`validation`/`fieldInvalid` on `/fields/from`, while a redirect whose route is only worked out again, as by a schema plan, keeps its route). Published redirects stored with one keep their routes and are listed by `system.status` (`redirects`, up to 50: entry, site and `from`, for sites the actor may read) and by `aronia doctor` (`redirectFrom`; when there are more than 50, it says only the first 50 are shown). Publishing one writes its route;
+  query or fragment (`fieldInvalid` on `/fields/from`), a missing `to` when the status isn't 410 (`requiredMissing` on
+  `/fields/to`), or a `to` set for 410 (`fieldInvalid` on `/fields/to`) is warned about on a draft write (as publishing
+  would enforce) and refused when its draft is published (`validation` with that code on that field, while a redirect
+  whose route is only worked out again, as by a schema plan, keeps its route). Published redirects stored with one keep their routes and are listed by `system.status` (`redirects`, up to 50: entry, site and `from`, for sites the actor may read) and by `aronia doctor` (`redirectFrom`; when there are more than 50, it says only the first 50 are shown). Publishing one writes its route;
   one from the path of a page that is live once the publish is done is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
-  back to its own path, directly or through other manual redirects, is `redirectLoop`. A `from` is from **the path a request
+  back to its own path, directly or through other manual redirects, is `redirectLoop`; a 410 is where a chain ends, not a step in it. A
+  redirect whose target differs only in letter case from its own path is allowed (a static file or another app may answer
+  it, and resolve treats a retry that returns to the path asked as a miss); a chain through another redirect back to its
+  own path is a loop. A `from` is from **the path a request
   for it is matched on** ([06](06-api.md#endpoints)): decoded once, with `%2F` and bytes that aren't UTF-8 left encoded and no change of
   Unicode form. So `/bl%C3%A5b%C3%A6r` and `/blåbær` are one path, which every front end finds, and `%3F`, `%23` and `%25` write a `?`, a `#`
   and a `%` of the path. One with a dot segment or `%00` in it is no path (`fieldInvalid`). The entry keeps what the editor wrote. All the
@@ -1169,11 +1191,14 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   other redirect is from. So one that sends only some of its paths back isn't found when the prefix's is published last: with `/q/a` to `/p/a`
   published, `/p/*` to `/q` is taken and `/p/a` loops, while in the other order `/q/a` is refused. Visitors are sent to it as it
   was written, without control characters (a line break at its end) and the spaces around it. Only the publish of the redirect is refused, an edit of a live one included: a
-  page can come to a path that is redirected already, by itself or along with what moves above it, and is served there, while the redirect
+  page can come to a path that is redirected or gone already, by itself or along with what moves above it, and is served there, while the redirect
   waits until the page leaves. One from a prefix is for what no page is at, so pages can be below it. A manual redirect wins over one
-  from history at the same path. A redirect's `to` is checked against the locale its `from` path is among and that
+  from history at the same path. A path in another letter case is matched only when nothing exact matches, as `resolve`
+  does ([06](06-api.md#endpoints)), so a manual redirect from `/About` still wins over the page at `/about`. A redirect's `to` is checked against the locale its `from` path is among and that
   locale's fallback chain, not the site's default locale: a target live only in that locale (or a fallback) publishes,
-  goes to its URL there at publish and at resolve alike, and is required while the redirect is live.
+  goes to its URL there at publish and at resolve alike, and is required while the redirect is live unless it is 410.
+  A 410 route answers `resolve` with `{ kind: "gone", locale }` and a front end with HTTP 410 and its not-found page; it
+  is not a 404 from route history, and it isn't listed by the routes listing or a sitemap.
 - `redirects.list` gives a site's manual redirects and those from history together, and `redirects.check` follows one address to
   where it ends ([06](06-api.md#redirects)); the admin's Redirects view is on both ([13](13-admin.md#redirects)).
 - **Singletons** belong to a site; creating a second one is `conflict`/`singletonExists`, enforced by a unique index

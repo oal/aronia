@@ -1,8 +1,8 @@
 // The built-in editors for plain values (docs/spec/13-admin.md#field-editors): text in its formats, numbers, toggles,
 // dates and times, slugs, enums, lists, points and JSON, plus how any value reads when it is shown rather than edited
 // (a conflict's two sides, a field without an editor). Each is a `FieldEditorProps` component the registry names; none
-// decides a rule: a value the core can't take as typed (half a number, unparsed JSON) waits in the input, said so, and
-// is sent once it is one.
+// decides a content rule: a value that isn't a value yet (half a number, unparsed JSON, a slug with a character it can't
+// hold) waits in the input, said so, and is sent once it is one.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { BlockNode, RichText as RichTextValue } from "@aronia-cms/richtext";
@@ -13,7 +13,7 @@ import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { canonical, isObject, isReference, isRichText } from "../model/diff.js";
 import { enumLabel, typeLabel, type FieldDef, type FormModel } from "../model/form.js";
-import { slugify } from "../model/slug.js";
+import { isValidSlug, slugify } from "../model/slug.js";
 import { useUnfinished } from "./unfinished.js";
 import { hostOf, originOf } from "../model/site.js";
 import { useForm } from "./context.js";
@@ -293,26 +293,58 @@ export function InstantEditor(p: FieldEditorProps) {
 export function SlugEditor(p: FieldEditorProps) {
   const { t } = useI18n();
   const ctx = useForm();
+  const errorId = useId();
   const titleKey = ctx.model.types.get(ctx.entryType)?.titleField ?? null;
   const title = titleKey ? ctx.session.values[titleKey] : undefined;
   const fromTitle = typeof title === "string" ? slugify(title) : "";
   const text = textOf(p.value);
+  const [draft, setDraft] = useDraftText(text);
+  const [typing, setTyping] = useState(false);
+  const invalid = draft.length > 0 && !isValidSlug(draft);
+  useUnfinished(invalid && draft !== text);
+  // `hello-` on the way to `hello-world` isn't a mistake yet.
+  const bad = invalid && !(typing && isValidSlug(`${draft}a`));
+  const apply = (value: string) => {
+    setDraft(value);
+    p.onChange(value);
+  };
   const prefix = useSlugPrefix(ctx.site, ctx.session.sys.url, ctx.session.target.locale ?? null);
   return (
     <div className="slug-editor">
-      <div className={`slug-box${p.readOnly ? " slug-box-readonly" : ""}${p.invalid ? " slug-box-invalid" : ""}`}>
+      <div className={`slug-box${p.readOnly ? " slug-box-readonly" : ""}${p.invalid || bad ? " slug-box-invalid" : ""}`}>
         {prefix ? (
           <span className="slug-prefix" aria-hidden="true" title={prefix.host + prefix.dir}>
             <span className="slug-host">{prefix.host}</span>
             <span className="slug-dir">{prefix.dir}</span>
           </span>
         ) : null}
-        <input {...inputProps(p)} className="input slug-input" type="text" spellCheck={false} autoCapitalize="off" value={text} onChange={(e) => p.onChange(e.target.value)} />
+        <input
+          {...inputProps(p)}
+          aria-invalid={p.invalid || bad || undefined}
+          aria-describedby={described(p.describedBy, bad ? errorId : null)}
+          className="input slug-input"
+          type="text"
+          spellCheck={false}
+          autoCapitalize="off"
+          value={draft}
+          onFocus={() => setTyping(true)}
+          onBlur={() => {
+            setTyping(false);
+            p.onBlur();
+          }}
+          onChange={(e) => {
+            const next = e.target.value;
+            setTyping(true);
+            setDraft(next);
+            if (next.length === 0 || isValidSlug(next)) p.onChange(next);
+          }}
+        />
       </div>
+      {bad ? <InputError id={errorId}>{t("editor.slug.invalid")}</InputError> : null}
       {ctx.slugAuto && fromTitle.length > 0 ? (
         <p className="field-hint">{t("editor.slug.auto")}</p>
-      ) : fromTitle.length > 0 && fromTitle !== text && !p.readOnly ? (
-        <Button size="sm" variant="quiet" onPress={() => p.onChange(fromTitle)}>
+      ) : fromTitle.length > 0 && fromTitle !== draft && !p.readOnly ? (
+        <Button size="sm" variant="quiet" onPress={() => apply(fromTitle)}>
           {t("editor.slug.fromTitle")}
         </Button>
       ) : null}

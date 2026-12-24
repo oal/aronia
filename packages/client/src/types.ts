@@ -196,6 +196,16 @@ export interface ResolvedRedirect<TLocale extends string = string> {
 }
 
 /**
+ * `resolve` found a path a manual redirect declares gone for good (410). It is not a missing route and not a redirect:
+ * the front end answers HTTP 410 with its not-found page.
+ */
+export interface ResolvedGone<TLocale extends string = string> {
+  kind: "gone";
+  /** The locale of the path. A locale the host serves but the generated types don't know yet still arrives at run time. */
+  locale: TLocale;
+}
+
+/**
  * The shape of the generated `Schema` interface: the entry types by key, the keys of the page types, and the sites
  * with their locales.
  */
@@ -224,8 +234,8 @@ export type LocaleOf<S extends SchemaShape> = [SiteOf<S>] extends [never] ? stri
 export type WithLocale<E, TLocale extends string> =
   E extends { type: infer TType extends string; fields: infer TFields extends object } ? Entry<TType, TFields, TLocale> : never;
 
-/** The result of `resolve`: a page of one of the schema's page types, or a redirect. A missing route throws. */
-export type ResolveResult<S extends SchemaShape, TLocale extends string = LocaleOf<S>> = ResolvedEntry<PageEntry<S, TLocale>, TLocale> | ResolvedRedirect<TLocale>;
+/** The result of `resolve`: a page of one of the schema's page types, a redirect, or gone for good (410). A missing route throws. */
+export type ResolveResult<S extends SchemaShape, TLocale extends string = LocaleOf<S>> = ResolvedEntry<PageEntry<S, TLocale>, TLocale> | ResolvedRedirect<TLocale> | ResolvedGone<TLocale>;
 
 /** A field in the runtime `schema`: its kind and what it points to (what compiling a typed `select` needs). */
 export interface SchemaFieldInfo {

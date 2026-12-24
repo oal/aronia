@@ -30,7 +30,7 @@ internal static class FieldValueTable
         new("text, slug, enum", ["text", "slug", "enum"], """`"…"` (an enum's camelCase key)""",
             [
                 new("text", "text", "\"Hello\""),
-                new("slug", "slug", "\"about\""),
+                new("slug", "slug", "\"about_us--2\""),
                 new("enum", "enum", "\"inReview\""),
             ],
             []),
@@ -56,10 +56,12 @@ internal static class FieldValueTable
         new("list", ["list"], "`[ … ]` of the item's value, no nulls",
             [new("list", "list", """["one", "two"]""")],
             [new("list", "nullItem", """["one", null]""")]),
-        new("richText", ["richText"], """`{ "$markdown": "…" }`, `{ "$markdown": "@texts/a.md" }` (CLI), or the document itself""",
+        new("richText", ["richText"], """`{ "$markdown": "…" }`, `{ "$markdown": "@texts/a.md" }`, `{ "$html": "…" }`, `{ "$html": "@texts/page.html" }` (CLI), or the document itself""",
             [
                 new("richText", "inline", """{ "$markdown": "## Hello" }"""),
                 new("richText", "file", """{ "$markdown": "@texts/a.md" }"""),
+                new("richText", "html", """{ "$html": "<h2>Hello</h2>" }"""),
+                new("richText", "htmlFile", """{ "$html": "@texts/page.html" }"""),
                 new("richText", "document", """{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "Hello" } ] } ] }"""),
             ],
             []),

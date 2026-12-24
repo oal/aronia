@@ -18,7 +18,7 @@ public sealed class SearchTests(ITestOutputHelper output)
 
     private static readonly DateTimeOffset Now = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
 
-    private static readonly Dictionary<string, IReadOnlyList<SearchField>> Fields = new(StringComparer.Ordinal) { ["landingPage"] = [new("summary", "B", false)] };
+    private static readonly SearchRules Fields = SearchRules.Of("landingPage", new SearchField("summary", "B", false));
 
     private static SearchQuery Query(string text, ReadSource? source = null, int limit = 50, IReadOnlyCollection<string>? seen = null) =>
         new(source ?? ReadSource.Published, "main", "en", null, text, seen, limit, Fields) { Snippet = true };
@@ -320,6 +320,21 @@ public sealed class SearchTests(ITestOutputHelper output)
         await using var host = await SqliteHost.StartAsync();
         await IndexAsync(host);
         Task<bool> Rebuilt() => host.Storage.Query.RebuildSearchIfConfigurationChangedAsync(Fields, Now, Ct).AsTask();
+        Assert.True(await Rebuilt());
+        Assert.False(await Rebuilt());
+        // The search rules' stamp is part of the fingerprint too: adding or changing a searchable field rebuilds.
+        var changed = SearchRules.Of("landingPage", new SearchField("heading", "B", false));
+        Assert.True(await host.Storage.Query.RebuildSearchIfConfigurationChangedAsync(changed, Now, Ct));
+        Assert.False(await host.Storage.Query.RebuildSearchIfConfigurationChangedAsync(changed, Now, Ct));
+        // A fingerprint an older host recorded without the rules' stamp rebuilds as well.
+        var configs = await ReadAsync(host, s => Task.FromResult(s.Db.List("SELECT code || '=' || fts_config FROM locales ORDER BY code", r => r.GetString(0))));
+        var old = System.Text.Encoding.UTF8.GetBytes(SearchText.Version + ":" + string.Join(',', configs));
+        await using (var session = (SqliteSession)await host.Storage.BeginAsync(Ct))
+        {
+            await session.BecomeWriterAsync(Ct);
+            session.Db.Execute("UPDATE system_keys SET value = $1 WHERE name = 'search.fts'", Sql.Bytes(old));
+            await session.CommitAsync(Ct);
+        }
         Assert.True(await Rebuilt());
         Assert.False(await Rebuilt());
         await WriteAsync(host, "UPDATE system_keys SET value = x'00' WHERE name = 'search.fts'");

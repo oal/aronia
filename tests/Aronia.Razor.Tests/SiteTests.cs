@@ -127,6 +127,38 @@ public sealed class SiteTests
         }
     }
 
+    [Fact]
+    public async Task A_gone_redirect_answers_410_with_the_sites_not_found_page()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        var created = await host.SendAsync("entries", new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = "/en/gone", ["status"] = 410 },
+        });
+        Assert.True(created.Status == HttpStatusCode.Created, created.Text);
+        var id = (string?)JsonNode.Parse(created.Text)!["entry"]!["id"]!;
+        var published = await host.SendAsync($"entries/{id}/publish", new JsonObject());
+        Assert.True(published.Status == HttpStatusCode.OK, published.Text);
+        var prefix = await host.SendAsync("entries", new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = "/en/old/*", ["status"] = 410 },
+        });
+        Assert.True(prefix.Status == HttpStatusCode.Created, prefix.Text);
+        var prefixId = (string?)JsonNode.Parse(prefix.Text)!["entry"]!["id"]!;
+        Assert.True((await host.SendAsync($"entries/{prefixId}/publish", new JsonObject())).Status == HttpStatusCode.OK);
+
+        foreach (var (path, entry) in new[] { ("/en/gone", id), ("/en/old/a/b", prefixId) })
+        {
+            var gone = await host.GetAsync(path);
+            Assert.Equal((HttpStatusCode.Gone, Shared), (gone.Status, gone.Header("Cache-Control")));
+            Assert.Contains("This page is gone", gone.Text, StringComparison.Ordinal);
+            Assert.Contains("r:main:en", gone.Tags);
+            Assert.Contains($"e:{entry}", gone.Tags);
+        }
+        // The page cache keeps only 200s: a gone answer is rendered again.
+        Assert.Equal(HttpStatusCode.Gone, (await host.GetAsync("/en/gone", HttpMethod.Head)).Status);
+    }
+
     /// <summary>Over a real server and a bare socket: a client would encode the path its own way first.</summary>
     [Fact]
     public async Task A_prefix_redirect_and_an_alias_keep_the_path_as_the_visitor_wrote_it()

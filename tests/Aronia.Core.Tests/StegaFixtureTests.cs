@@ -113,6 +113,7 @@ public sealed class StegaFixtureTests
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public void Reading_cleaning_and_unmarking_take_time_in_step_with_the_length()
     {
         var mark = Stega.Encode("a:b:c");

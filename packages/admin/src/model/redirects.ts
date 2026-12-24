@@ -7,7 +7,7 @@ export type RedirectItem = AuthoringResult<"redirects.list">["items"][number];
 export type AddressCheck = AuthoringResult<"redirects.check">;
 export type AddressStep = AddressCheck["steps"][number];
 
-export const REDIRECT_STATUSES = ["301", "302", "307", "308"] as const;
+export const REDIRECT_STATUSES = ["301", "302", "307", "308", "410"] as const;
 export type RedirectStatus = (typeof REDIRECT_STATUSES)[number];
 
 /** Whether the search text reads as an address (a path or a full URL), which is looked up as well as searched for. */

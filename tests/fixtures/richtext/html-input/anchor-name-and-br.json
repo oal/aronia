@@ -1,0 +1,45 @@
+{
+  "description": "An anchor without href is unwrapped quietly; an empty href warns; a newline and space after br keep no leading space.",
+  "html": "<p><a name=\"top\">anchor</a><br>\n <a href=\"\">empty</a> <a href=\"/x\" title=\"X\">ok</a></p>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "anchor"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "type": "text",
+            "text": "empty "
+          },
+          {
+            "type": "text",
+            "text": "ok",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "/x",
+                  "title": "X"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "unsafeLink"
+  ]
+}

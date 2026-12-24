@@ -1515,6 +1515,21 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("pushed", (await fresh.ExecuteAsync(new SyncPush { Changes = scrubbed with { Schema = hash } })).Step);
     }
 
+    [Fact]
+    public async Task A_slug_with_an_underscore_and_repeated_hyphens_syncs()
+    {
+        await using var source = await SourceAsync();
+        var root = await Entries.CreateAndPublishAsync(source, Entries.LandingPage("home", site: "main"));
+        var page = await Entries.CreateAndPublishAsync(source, Entries.LandingPage("reports_2023--q4", "Reports", site: "main", parent: root));
+        await WaitForFeedAsync(source, items => Shows(items, root) && Shows(items, page));
+        await using var target = await TargetAsync(source);
+        var steps = await PullAsync(target);
+        Assert.Equal("published", (string?)steps[^1]["step"]);
+        var resolved = (await target.Query.GetJson($"sites/main/resolve?path={Uri.EscapeDataString("/reports_2023--q4")}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(page, (string?)resolved["entry"]!["id"]);
+        Assert.Equal("Reports", (string?)resolved["entry"]!["fields"]!["heading"]);
+    }
+
     /// <summary>A sync source client that can be made to fail, or to be slow with files, around the real one; it counts the files it is asked for.</summary>
     internal sealed class FlakySource
     {

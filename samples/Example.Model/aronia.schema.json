@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:fb23f2a72eb3a5454b5004e329a93a823bc4eff9881fcc92cc6c479870b05c14",
+  "hash": "sha256:4256e4195837fe4fc5f6eed14e544fcb9f99e9e28ee029edde613d00a6e5c96a",
   "sites": [
     {
       "id": "docs",
@@ -474,6 +474,7 @@
             "nodes": ["paragraph"],
             "marks": ["bold", "italic", "link"]
           },
+          "searchable": "C",
           "label": "Note",
           "description": "A line under the facts."
         }
@@ -511,6 +512,7 @@
           "default": null,
           "constraints": {},
           "builtIn": false,
+          "searchable": "C",
           "label": "Text",
           "multiLine": true
         },
@@ -803,6 +805,7 @@
           "default": null,
           "constraints": {},
           "builtIn": false,
+          "searchable": "C",
           "label": "Quotation",
           "multiLine": true
         },
@@ -841,18 +844,22 @@
           "constraints": {
             "maxLength": 2048
           },
-          "builtIn": false
+          "builtIn": false,
+          "label": "From",
+          "description": "The path to redirect, or a prefix ending in /*."
         },
         {
           "key": "to",
           "kind": "link",
           "format": null,
-          "required": true,
-          "nullable": false,
+          "required": false,
+          "nullable": true,
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "label": "To",
+          "description": "Where it goes. Leave empty for 410 Gone."
         },
         {
           "key": "status",
@@ -862,11 +869,10 @@
           "nullable": true,
           "localized": false,
           "default": null,
-          "constraints": {
-            "min": 301,
-            "max": 308
-          },
-          "builtIn": false
+          "constraints": {},
+          "builtIn": false,
+          "label": "Status",
+          "description": "301, 302, 307, 308, or 410 (Gone, with no target)."
         },
         {
           "key": "fromLocale",
@@ -879,7 +885,9 @@
           "constraints": {
             "maxLength": 35
           },
-          "builtIn": false
+          "builtIn": false,
+          "label": "From locale",
+          "description": "The locale whose URLs the path is among, on a site with a host per locale."
         }
       ]
     },
@@ -967,6 +975,7 @@
             "maxLength": 200
           },
           "builtIn": false,
+          "searchable": "C",
           "label": "Fact"
         }
       ]
@@ -1216,9 +1225,13 @@
       "quote.text": "Sitat",
       "redirect": "Omdirigering",
       "redirect.from": "Fra adresse",
+      "redirect.from:description": "Adressen som skal omdirigeres, eller et prefiks som slutter p\u00e5 /*.",
       "redirect.fromLocale": "Spr\u00e5k for adressen",
+      "redirect.fromLocale:description": "Spr\u00e5ket adressen h\u00f8rer til, p\u00e5 et nettsted med eget vertsnavn per spr\u00e5k.",
       "redirect.status": "Statuskode",
+      "redirect.status:description": "301, 302, 307, 308 eller 410 (borte, uten m\u00e5l).",
       "redirect.to": "Til",
+      "redirect.to:description": "Hvor den f\u00f8rer. La st\u00e5 tom for 410 (borte).",
       "site:docs": "Dokumentasjon",
       "site:main": "Eksempel",
       "siteSettings": "Innstillinger for nettstedet",

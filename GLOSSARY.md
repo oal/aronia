@@ -277,6 +277,10 @@ _Avoid_: Hierarchy, page tree (as a separate concept), sitemap
 Where the shared draft's tree shows a tree page that isn't placed (never published, unpublished in every locale, or deleted): its parent and its sort key among its siblings. It lives apart from the page's drafts, lasts until publishing places the page, and publishing puts the page there. A changeset's places are its create and move changes.
 _Avoid_: Draft position, pending placement
 
+**Language sort key**:
+The stored ASCII key `SortKeys.Of` makes from a title or text field in its locale (#497), compared as bytes to order by the language's alphabet. A tree page's **sort key** is different: its place among its siblings (`placements.sort_key`, see **Drafted place**).
+_Avoid_: Sort key (for a field), collation, collation key
+
 **Route**:
 A published URL path in a site and locale that resolves to a page, either canonically or as a redirect.
 _Avoid_: URL segment, slug (for the full path), path (for the stored record)
@@ -287,13 +291,30 @@ can have it.
 _Avoid_: Blocked URL, system route, reserved slug
 
 **Redirect**:
-A route that sends a path elsewhere: kept from route history when a page's path changes, or declared by an entry of
-the built-in `Redirect` type. A **prefix redirect** sends everything under a path to the same rest under another one
-(what moving an anchor leaves behind).
+A route that sends a path elsewhere or answers that it is gone for good: kept from route history when a page's path
+changes, or declared by an entry of the built-in `Redirect` type. A **prefix redirect** sends everything under a path
+to the same rest under another one (what moving an anchor leaves behind).
 _Avoid_: Rewrite, alias (for the stored record), 301 (as a noun)
 
+**Gone**:
+A path a manual `Redirect` entry declares gone for good with status 410 and no target: `resolve` answers
+`{ kind: "gone", locale }` and a front end answers HTTP 410 with its not-found page. It is not the 404 with reason
+`gone` that route history gives for a page that isn't live any more.
+_Avoid_: Deleted, missing, not found
+
+**Letter-case redirect**:
+The redirect a path that matches nothing exactly answers when the same path folded with the invariant culture (a locale
+prefix written as the site does) matches a page's or fallback route's address: a page answers a 301 to its canonical
+address, and a fallback route keeps its mode (redirect mode the same status and target, canonical mode a 301 to the
+fallback route's own address). A manual redirect, a 410 or an earlier address at the folded path answers as it does at
+its own path, and a retry that would lead back to the asked path, or a prefix redirect whose target is at or below the
+path as written, is a miss.
+_Avoid_: Case-insensitive path, spelling redirect
+
 **Slug**:
-The localized URL segment a page contributes to its route.
+The localized URL segment a page contributes to its route: lowercase letters and digits, with `-` and `_` inside,
+starting and ending with a letter or digit. `.` and upper case aren't allowed in a slug; an old URL with them is kept
+with a redirect.
 _Avoid_: URL segment, name in URL, SimpleAddress
 
 ## Published content

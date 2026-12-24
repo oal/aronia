@@ -78,6 +78,11 @@ internal static class RequiredReferences
             }
             // Which item of a list a path goes through doesn't matter here, so a list's paths are looked up once.
             var path = WithoutItems(row.FieldPath);
+            if (type.IsRedirect && path == "to")
+            {
+                // A redirect's target is required except when it is 410 (gone): what the stored values say, below.
+                return null;
+            }
             if (!byPath.TryGetValue((schema, key, path), out var required))
             {
                 byPath[(schema, key, path)] = required = ValueWalker.IsRequiredAt(schema, type, path);
@@ -101,6 +106,10 @@ internal static class RequiredReferences
                 if (!values.TryGetValue(schema, out var current))
                 {
                     values[schema] = current = schemaHash is null ? stored : schema.History.Rekey(type, stored, schemaHash);
+                }
+                if (type.IsRedirect && WithoutItems(row.FieldPath) == "to")
+                {
+                    return RedirectRules.TargetRequired(type.Upgrade(current));
                 }
                 return ValueWalker.IsRequiredIn(schema, type, current, schemaHash, row.FieldPath, items);
             }

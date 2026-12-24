@@ -23,15 +23,19 @@ public sealed record MarkdownWriteOptions
 
     /// <summary>Markdown for a component node (its <c>attrs</c> given); null writes it as a directive when one can say it.</summary>
     public Func<JsonObject, string?>? Component { get; init; }
+
+    /// <summary>Receives each kind of thing Markdown couldn't write and dropped (<c>newTab</c>), once each.</summary>
+    public IList<string>? Warnings { get; init; }
 }
 
 /// <summary>
 /// A rich-text document as Markdown: <c>toMarkdown</c> in <c>@aronia-cms/richtext</c>, line for line, so both write the same
 /// text (the shared fixtures in tests/fixtures/richtext check it), and what it writes reads back as the same document
 /// through <see cref="Markdown.ToRichText"/>. What Markdown can't express is left out: underline, subscript and
-/// superscript marks (their text stays), heading ids, table cell spans and alignment, components a directive can't say,
-/// and links without a URL or with an unsafe one (their text stays). The CLI compiles this file in (it references no
-/// Aronia assembly), so it uses nothing outside <see cref="Markdown"/>.
+/// superscript marks (their text stays), a link's <c>newTab</c>, heading ids, table cell spans and alignment, components a
+/// directive can't say, and links without a URL or with an unsafe one (their text stays). With
+/// <see cref="MarkdownWriteOptions.Warnings"/>, each dropped <c>newTab</c> is named there. The CLI compiles this file in
+/// (it references no Aronia assembly), so it uses nothing outside <see cref="Markdown"/>.
 /// </summary>
 public static class MarkdownWriter
 {
@@ -353,6 +357,11 @@ public static class MarkdownWriter
                 continue;
             }
             var text = (string?)node["text"] ?? "";
+            if (options.Warnings is { } warnings && !warnings.Contains("newTab") &&
+                (node["marks"] as JsonArray ?? []).OfType<JsonObject>().Any(m => (string?)m["type"] == "link" && m["attrs"]?["newTab"] is JsonValue flag && flag.GetValueKind() == JsonValueKind.True))
+            {
+                warnings.Add("newTab");
+            }
             var marks = Expressible(node, options);
             var only = marks.Count == 1 && (string?)marks[0]["type"] == "link" ? LinkTarget(marks[0], options) : null;
             if (only is not null && text == only && string.IsNullOrEmpty((string?)marks[0]["attrs"]?["title"]) && IsAutoLink(only))

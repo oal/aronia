@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:ce120082874196d816317ae438949daaa3cda523eaf2b7bce21ad34dbf612a5c). The model build writes it; don't edit it by hand.
+# manifest (sha256:3201faff1e4804dc12b49df5657e308c9feecc8b7a650a2b0bd8c7de644435e9). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -105,8 +105,14 @@ type Redirect {
   locale: String
 }
 
-"What resolve returns: an entry, or a redirect."
-union ResolveResult = EntryRoute | Redirect
+"A path that is gone for good (410): the front end answers with its not-found page and status 410."
+type Gone {
+  "The locale of the path."
+  locale: String!
+}
+
+"What resolve returns: an entry, a redirect, or gone for good (410)."
+union ResolveResult = EntryRoute | Redirect | Gone
 
 "Where the next page starts (endCursor, given to after) and whether there is one."
 type PageInfo {
@@ -425,7 +431,7 @@ enum SearchMode {
 }
 
 type Query {
-  "The catch-all route: the entry published at a path (in locale, required with a host per locale), or a redirect."
+  "The catch-all route: the entry published at a path (in locale, required with a host per locale), a redirect, or gone for good (410)."
   resolve(site: String, path: String!, locale: String): ResolveResult
   "One entry, in a locale of the site (or the first locale of its chain where it is live)."
   entry(id: ID!, site: String, locale: String): Entry

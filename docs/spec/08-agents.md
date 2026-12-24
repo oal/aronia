@@ -238,8 +238,10 @@ its own and running it again is the retry), and `env status|adopt` (the database
   output is `changesets.diff`'s result as it is.
 - `field=value` parses by the field's kind from the schema (numbers, booleans, refs, JSON for objects).
   `field=@file` reads a file. Field names are checked against the type, with suggestions. As built: rich text takes
-  Markdown (sent as `{ "$markdown" }`) unless the value is JSON, a `.md` file is Markdown, `refs` take comma-separated
-  ids, an empty value is null, and a path (`seo.title=…`) is passed to `entries.update` as is. `cs use` remembers the
+  Markdown (sent as `{ "$markdown" }`) unless the value is JSON, a `.md` file is Markdown, a `.html`/`.htm` file is
+  HTML (sent as `{ "$html" }`) and `--markdown`/`--html` force that format even when the value looks like JSON,
+  `refs` take comma-separated ids, an empty value is null, and a path (`seo.title=…`) is passed to `entries.update` as
+  is. `cs use` remembers the
   target per project (aronia.json's path) and environment, in the user's config folder, never in the repository.
 
 The main flow, as the test suite runs it against the sample site from `samples/` (`aronia-test`;
@@ -394,9 +396,124 @@ publish: true
   along with its own, so two runs never remove each other's.
   A plan that publishes has no dry run either: an agent's dry run of one (which it needs for the confirm token)
   applies nothing, returns no steps and warns `notDryRun` with the step `count` and how to check the plan instead:
-  apply it with `publish: false`, validate its changeset (`changesets.validate`, `aronia cs validate`), then publish
-  the changeset. The CLI prints the warning (`warning: …` on stderr in text, `meta.warnings` in JSON), also when
-  `aronia apply` or `seed` runs that dry run itself and stops with `needs_confirmation`.
+  check it with `plans.check` (`aronia apply --check`: no transaction and no dry-run limit, up to the configurable check step cap), then apply it with
+  `publish: false`, validate its changeset (`changesets.validate`, `aronia cs validate`), then publish the changeset.
+  The CLI prints the warning (`warning: …` on stderr in text, `meta.warnings` in JSON), also when `aronia apply` or
+  `seed` runs that dry run itself and stops with `needs_confirmation`. The dry-run refusal's hint names
+  `aronia apply --check` too.
+- **Checking a plan without applying it (issue 507).** *As built:* `plans.check` (`POST plans/check`, read effect, scope
+  `content:read`, under the `authoring` rate limit) takes `{ "plan": … }` and checks it without a transaction, without
+  writing, locking or emitting events. It has no dry-run limit: a plan of any practical size is one request (the
+  Authoring API has no `Query:MaxRequestBytes` cap; a 10,000-step plan is about 0.66 MB; checking 10,000 steps took
+  about 0.5 s and allocated linearly in the test host). A plan over `Aronia:Plans:CheckStepLimit` (default 50,000
+  steps) is refused before any work with `usage`/`tooComplex`. The input is checked by the same input binding as every
+  operation; every problem the plan and the model can tell is returned at once in `problems`, at most 100 with
+  `problemCount` the total. Each problem has `step` (or null for the plan itself), `path` (a JSON Pointer into the plan,
+  such as `/steps/3/fields/heading`), `code` and `reason` (what applying or publishing would answer with), `message`,
+  and `publishOnly`: true when applying writes the draft and only publishing (or `changesets.validate`) refuses it
+  (required fields, constraints, formats, patterns and limits of the written values), false when applying refuses it
+  now (unknown types, fields or target properties, value shapes, components and rich text nodes a field doesn't allow,
+  Markdown, keys, references, order). With `publish: false`, `publishOnly` findings are `warnings` (at most 100 with
+  `warningCount` the total): `valid` stays true when there are no apply-time problems, the CLI exits 0, and the
+  findings are still listed. With `publish: true` they are problems, as before. `notChecked` lists plainly what it did
+  not check: routes and tree placement (including whether a parent takes this child type and whether a neighbour is a
+  sibling), uniqueness, plan-wide permissions (`content.write`, `content.publish`, `content.visibility`,
+  `content.backdate`), permissions on entries and field permissions, stored fields a step leaves alone, published
+  content staying whole (required references stay live and visible, live children, invariant locale), references
+  outside the actor's grants, uploaded blobs and their media types, the state of a named changeset, whether a write
+  changes anything (a set or create writing the stored value or the defaults a changeset shows for an unpublished part
+  drafts nothing), and `publishedAt` on an existing entry (whether it equals the first publish, or whether a shared
+  entry was ever published). `unresolvedKeys` lists the keys a plan uses that no create step defines (`step`, `path`, `key`, `id`),
+  capped at 100 with `unresolvedKeyCount`: applying looks them up in stored entries, and a target or reference that is
+  not in the entries the actor may read is reported as missing (`not_found`/`validation`) as applying would refuse it,
+  and then isn't also listed as unresolved; one that exists is checked by its stored type. A malformed target, `$key`
+  or `$asset` shape is a typed `usage` problem (`badRef` or `badInput`), never a crash.
+  - **What each step kind checks, in order and against what exists.** `create` resolves the target id/key and reads
+    the stored head in bulk. When the entry exists in the layer the plan applies into (shared or the named changeset),
+    or when any create step of the same plan makes it (applying creates all fresh create steps before its steps run, so
+    a `mode: update` step before the upsert that creates the entry still finds it), create-only rules don't run: the
+    type and site come from the stored head, so an existing page may omit `site` or a required `parent`, a page type
+    may be retired, and a mode-update step may name an unknown parent. A different create type is
+    `conflict`/`entryExists`; `mode: create` on an existing entry is `conflict`/`entryExists`; `mode: update` on a
+    missing one (including one with neither key nor id) is `not_found`/`entry`. An entry that exists only in another
+    changeset is read in bulk with that changeset's state: if it is unfinished, any create step is
+    `conflict`/`entryInAnotherChangeset` and a set or delete is `not_found`/`entry`; if it was left in an abandoned or
+    published changeset, apply removes it and creates it afresh, so `upsert`/`create` are checked as a new entry and
+    `update` is `not_found`. An upsert of a deleted entry with fields is `not_found`/`entry` (after the same
+    stored-type check). Only a create/update step with neither fields nor `visibility`, `after`, `before` or
+    `publishedAt` writes nothing and is accepted without loading the entry (and the check skips the deleted,
+    taken-down and locale rules for it); any of those acts on the entry, so a deleted entry is `not_found`/`entry` (or
+    its `publishedAt` is refused as applying does) and an existing entry without fields doesn't check its locale. A
+    step with `after`/`before` on an existing entry that isn't a tree page is refused. Otherwise a fresh
+    entry checks the type exists, is an entry
+    type and isn't retired; the site is served and allowed; the key and namespace; duplicate keys (`key` with two ids);
+    the placement rules (tree page, parent and siblings, locale); `publishedAt` not later than now; `visibility` names;
+    a keyed singleton's key; and its fields by the same `ValueNormalizer`, `Drafts.Prepare`, `EntryWrites` read-only
+    rule and `FieldValues` rules as applying: unknown fields, retired or newer-model fields (`usage`/`readOnlyField`,
+    including inside components and plain objects), shapes, patterns, formats, limits, components, embedded or
+    disallowed rich-text nodes, Markdown (`$markdown`, including key links and file references), `$asset` and `$blob`
+    values, `$key` references, duplicate component keys and rich-text node totals. An existing entry's create update
+    checks only the fields the step gives (untouched required fields are in `notChecked`), while a fresh entry's final
+    state is checked for required fields and constraints as publishing would. `set`: the target resolves; its type
+    comes from the plan or the stored head in bulk (a target whose entry isn't found or readable has its fields' values
+    and references listed as not checked); fields are validated as for create, including the read-only rule, and fields
+    the step sets to an empty required value are `requiredMissing` (`publishOnly`); nested patch paths on stored
+    entries whose current values aren't read are listed as not checked, but their top-level field name is checked
+    (`nope.deep` is `unknownField` when `nope` isn't a field). `set` after a step that deletes or unpublishes the same
+    entry is `usage`/`badInput`, as applying's taken-down check refuses it; conversely a set or create that writes a
+    part and a later delete or unpublish of that entry is `usage`/`badInput` as applying's drafted-part rule refuses
+    it (the entry and locale parts each write touches are recorded; whether a write equals the stored value is in
+    `notChecked`). `move`: the target exists and is a known tree page; parent and neighbour targets exist; tree cycles,
+    routes and whether a neighbour shares the parent are in `notChecked`. `delete` and `unpublish`: the target exists;
+    an `unpublish` locale is one of the entry's site locales and the type has variants; deleting or unpublishing an
+    entry this plan creates (where it didn't exist before), or one created in the named changeset, is refused as
+    applying does; deleting an entry the plan already deleted is accepted (applying answers unchanged); deleting and
+    then unpublishing is accepted as applying records both. A named `changeset.id` is checked against what that
+    changeset already holds: its changes and the entry and locale of its drafts for the plan's readable entries are
+    read in two bulk reads (drafts without their fields); the parts are compared as applying's `EnsureNotTakenDown`
+    compares them: a drafted part blocks delete (any part) and unpublish (whole entry or that locale), a delete blocks
+    a write of any part and an unpublish blocks a write of that part (unpublishing one locale leaves invariant fields
+    and other locales writable), and the created-in-the-changeset rule uses the stored head's `CreatedIn`. A hidden
+    entry (outside the actor's sites) is never used from those reads, so it answers exactly as an id that doesn't
+    exist does.
+    `publish` (`publish: true`) is not run: publishing's own validation (routes, uniqueness, published content staying
+    whole, stored fields, approvals, publish permission) is in `notChecked`. Content migrations (`migrations.run`) build their steps from stored entries inside the host and have
+    no plan document to check; their generated steps pass the same rules as they apply, and a migration's plan can be
+    dry-run or applied with `publish: false` and validated with `changesets.validate`.
+  - **Where it reads storage, and cost.** It never reads an entry one at a time: the ids the plan's steps name (targets,
+    creates, parents, neighbours) are read in one `GetEntryHeadsAsync`, and the ids references point at in a second one;
+    the changesets of entries created in another changeset are read in one `GetChangesetsAsync`; a named
+    `changeset.id`'s changes are read once in bulk and its drafts as entry/locale pairs for only the plan's readable
+    entries (not fields, not per step); only heads the actor may read (`Actor.ReadsSite`) are used, so an entry outside
+    the actor's grants answers as missing, never revealing it exists. Nothing is read from blobs, and drafts aren't
+    read for other changesets. The check is linear in the plan: link keys are collected per value, ids are described in
+    messages only for the listed problems (by looking up the ids in the text, not every plan key), unresolved keys are
+    filtered through a set of problem paths and their ancestors (not by scanning every problem), unpublished locales
+    are indexed by entry, and the cancellation token is checked in every step, problem and unresolved-key loop.
+    Snapshots of a plan's entries start from defaults and copy only the top-level fields each step changes (a simple
+    field's value only, never the whole entry); invariant changes propagate to each tracked locale without sorting all
+    locales for a draft message; a locale `CheckLocale` refuses creates no snapshot or draft. Every structural group
+    (a component, rich-text, object, list or JSON field) is charged before `Drafts.Prepare` for the nodes it walks
+    (component-key walks and the rich-text count) and copies (a nested patch's view), and after the group for
+    `ComponentKeys.CheckUnique`'s walks, all to one budget of 1,000,000 JSON nodes plus 20 times the plan's own JSON
+    nodes; a plan over it is refused with `usage`/`tooComplex` saying it walked or copied the plan's values, and to
+    split the plan or run `aronia apply --dry-run`. A simple scalar set on a large entry therefore stays linear in the
+    fields it changes, while repeated sets of a component or rich-text field on a large entry stop at the budget (not
+    quadratic outside it). Cost tests count the work for four times the steps with many problems, many links, undefined
+    set targets, and mixed unknown fields/types with undefined keys; measure the bytes allocated for 8,000 invalid-
+    locale sets, for 2,000 simple-field sets on a 2,000-component entry, and for 50,000-step plans setting `blocks` on
+    a 2,000-component note or `body` on a 1,000-component article (changed and unchanged, refused at the budget with
+    bounded allocation); and check that 5,000 or 10,000 two-locale notes with 20 invariant components each and 10,000
+    notes whose second-locale heading is set fit the relative budget.
+  - **The CLI.** `aronia apply --check` reads the plan file, fails on missing `$asset`, `$blob` or `$markdown` files
+    before any request, fills local files' SHA-256 into the plan without uploading anything, calls `plans.check`, and
+    prints the problems, publishing warnings, unresolved keys and the `notChecked` list (or in `--json`, the usual
+    `{"ok":true,"data":…}` envelope with the result). It exits 0 when valid (even with publishing warnings) and 5
+    (validation) when there are problems. `--check` conflicts with `--dry-run`, `--confirm`, `--idempotency-key`,
+    `--no-wait` and `--skip-refused-files`. The CLI's text for too-large dry runs suggests `--check`.
+  - **MCP.** Plans aren't curated MCP tools (`plans.apply` has no `[McpTool]`), so `plans.check` isn't one either; MCP
+    hosts reach it through the generic operation call like `plans.apply`.
+
 - **Lists of objects.** An item of a list of plain objects (`IReadOnlyList<LinkItem>`) is `{ key, fields }`, like a
   component without a type; its fields go under `fields`, never on the item itself (an item written as `{ label, target }`
   is refused with a hint to move them). `key` is optional on new items (one is generated) and, like a component's,
@@ -471,7 +588,7 @@ publish: true
 - `@file` paths are relative to the plan and can't leave its
   folder. `--files <dir>` on `apply` and `seed` looks up `$asset` and `$blob` paths in that folder instead, under the
   same rules (relative paths inside it, no drive, `..` or link that resolves out); the person names it on the command
-  line, never the plan, and `$markdown` files stay relative to the plan's folder. Files are content-addressed and only
+  line, never the plan, and `$markdown` and `$html` files stay relative to the plan's folder. Files are content-addressed and only
   uploaded when their blob is missing.
 - **Export writes plans.** `export` emits a plan folder (texts and files beside it). `--with-refs` adds the closure
   of referenced entries. The same format then works for every flow.
@@ -479,7 +596,7 @@ publish: true
   (`seed.refs.hello`). As built (M10-C1): it returns `{ plan, refs }`, the plan document for `plans.apply` and each
   key's id (UUIDv5(namespace, key), as the host computes it); create steps' types and field names are checked against
   the generated schema ([11](11-dx-testing.md#front-end-aronia-cmstesting)).
-- **As built (M5-B):** `aronia apply <plan>` reads a YAML or JSON plan file and calls `plans.apply` (`--dry-run`,
+- **As built (M5-B):** `aronia apply <plan>` reads a YAML or JSON plan file and calls `plans.apply` (`--check`, `--dry-run`,
   `--confirm`, `--idempotency-key`; a run, 202, is followed to its end, `--no-wait` returns it). The YAML is a subset
   read without reflection (block and flow collections, plain and quoted scalars with every YAML escape, `|` and `>`
   blocks with YAML's folding and chomping, comments, one document) and checked against js-yaml on shared fixtures
@@ -489,7 +606,9 @@ publish: true
   `{ "$markdown": "@texts/hello.md" }` is read from the file, relative to the plan's folder: the CLI refuses an absolute
   path, a drive, a `..` segment and a symbolic link that leads outside the folder, through however many links, and the domain core refuses the
   same paths in any plan it is sent
-  (`usage`/`badInput`). `aronia export [<ref>…] [--type] [--site]
+  (`usage`/`badInput`). HTML values work the same way: `{ "$html": "…" }` is inline HTML, `{ "$html": "@texts/page.html" }`
+  (or `.htm`) is read relative to the plan's folder under those rules; links in it stay external links (no key links,
+  no entry resolution) and `target="_blank"` never sets `newTab`. `aronia export [<ref>…] [--type] [--site]
   [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (its default locale's fields, reference
   stubs as ids, computed fields left out; with `--published-at`, when a published entry first published, the
   earliest of its locales' `firstPublishedAt`, as the step's `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). Entries that aren't tree pages come first,
@@ -509,7 +628,8 @@ publish: true
   else as `aronia:` refs, and an internal link with a query as `aronia:<id>?<query>#<anchor>`,
   components as directives): into the plan's own text file where the step named one (`@texts/hello.md`, rewritten
   only when what it says changed: another table separator, or a directive without the key its component has in that
-  place, is the same), inline otherwise, and JSON when Markdown can't say it. Values are written as a write takes
+  place, is the same), inline otherwise, and JSON when Markdown can't say it (so a link's `newTab` is kept as JSON,
+  not lost). Values are written as a write takes
   them: a link without the `url` the host computes, a shared component as its `sys.ref` (a `$key`) without the fields
   read with it. Fields at their default are left out unless the plan set them, and so are empty values inside them
   (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the plan's order. A step that
@@ -586,16 +706,23 @@ the default, `create` or `update`), `set`, `move` (with `parent`, or to the root
 `{ "$key" }`, `{ "id" }` or an id; `unpublish` with `locale` takes down only that variant, M10-B2); `parent` may also be `{ "path": "/en/news" }`, a published page. `{ "$key": "…" }`
 anywhere in field values is the id `UUIDv5(namespace, key)`, or the `id` of the create step that gives the key one
 too (an entry made elsewhere, kept in a seed under a key; one key with two ids is `usage`/`badInput`); `{ "$markdown": "…" }` with inline Markdown goes to the
-rich-text field, which converts it (M5-A); `$asset` and file references are refused (`notSupported`) until the CLI's
+rich-text field, which converts it (M5-A), and `{ "$html": "…" }` with inline HTML goes to it too (converted by the
+core, warnings as any write); `$asset` and file references are refused (`notSupported`) until the CLI's
 plan apply (M5-B) reads the files and sends their content. A `$markdown` value is a file reference only in one form:
 `@`, then a relative path without whitespace ending in `.md` or `.markdown` (`@texts/hello.md`); anything else is
 inline Markdown, so `"@word"` or `"@kari wrote this"` is text, and Markdown that is exactly such a path is written with
-a backslash (`\@notes.md`). Every step goes through its operation's handler in the plan's
+a backslash (`\@notes.md`). A `$html` value is a file reference only as `@` and a relative path without whitespace
+ending in `.html` or `.htm` (`@texts/page.html`); anything else is inline HTML. HTML has no backslash escape: a leading
+backslash is stored as a backslash, so to send the literal text `@texts/page.html` write `&#64;texts/page.html` (which
+HTML decodes to `@texts/page.html`), or wrap it in an element such as `<p>@texts/page.html</p>`. Every step goes through its operation's handler in the plan's
 changeset, so every rule holds; a failing step is named (`Step 1 (set): …`) and nothing of the plan stays. Applying a
 plan again finds its entries by id: steps whose values match report `unchanged` and change no content (nor the
 revision a read gives), an empty changeset isn't published, and drifted values are written back. A plan's values are compared
 with what its changeset shows ([03](03-content-model.md#as-built-m2-b)), so values that only the shared draft has are
-changes. A plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
+changes. A plan forwards the notes of a rich-text conversion (`markdownUnsupported` and `htmlUnsupported`) from its
+create and set steps, at the step's path (`/steps/0/fields/body/content/1`) and with the step named in the message, on
+dry runs before the confirm token, in runs' chunks and their result, and in `aronia apply`'s warnings and text output;
+like all plan warnings, at most 100 are returned, with a closing `moreWarnings` warning carrying the count of the rest. A plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
 already have leaves no changeset, and its steps report `unchanged` (clearing a value that only the shared draft has is no
 change either: the changeset shows none); with `publish: true` it publishes them, once (a chunked run
 keeps its changeset either way). The entries a plan names are
@@ -880,7 +1007,7 @@ to hosts that declare elicitation; a malformed message gets a JSON-RPC error, `-
 and closing stdin ends the server even with a question open), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
 dependency beyond System.CommandLine, so it stays trim-safe and AOT-clean. It signs in with the environment's agent token (see Install and
 connect), so untargeted writes land in the agent's per-client changeset. The tools: `whoami`, `describe_schema`,
-`find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` passes
+`find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` and `$html` pass
 straight through to the domain core), `add_locale`, `move_entry`, `delete_entry`, `list_changesets`, `get_changeset`
 (`diff`), `create_changeset`, `validate_changeset`, `publish_changeset`, `preview_link`, and `schema_status`,
 `schema_plan`, `codegen`. Since M7 the mapped tools are the catalog's `[McpTool]` operations, with the title,
@@ -900,7 +1027,7 @@ instead of repeating its fields; `get_entry` reads them. The input schemas carry
 API reads whole entries. The v0 gap phase added `get_history`, `get_version` and `restore_version` (the catalog's
 `[McpTool]` on `entries.versions`, `entries.getVersion` and `entries.restoreVersion`; a restore goes to the agent's
 per-client changeset unless told otherwise). M11-C added `search` (`entries.search`: full text over the agent's
-view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. M22-B added `list_tree` (`sites.tree`). Not
+view, drafts included) and `diff_versions` (`entries.diff`), through the catalog's `[McpTool]`, in both servers. M22-B added `list_tree` (`sites.tree`). Rich-text inputs take `{ "$markdown": "…" }` or `{ "$html": "…" }` in both servers (and the assistant's tools), as in [06](06-api.md#field-patches). Not
 yet: `resolve_url`, `view_media`, resources and MCP tasks. `request_review` came with M8-B2 (above; `aronia mcp` opens the
 approval page through URL elicitation when its host declares `elicitation.url`, else returns the URL). M6-A added `upload_asset` (a file from the
 project folder, the file-reference rule applied: uploaded unless the host has it, then an asset entry created with its
@@ -1387,7 +1514,8 @@ pointed field's words), in English and Norwegian, light and dark, desktop and ph
   fixed short example for that front end with made-up types — `ComponentViews`, page context, edit addresses and
   singleton menus/settings in the layout; a headless project, one with more than one front end or a malformed
   package.json gets the short pointer only. Links to the website share `SkillGenerator.DocsBase` and point at the
-  Markdown form of each page (`…/topics/content-model.md`). A test applies every shape in the Values table to the test
+  Markdown form of each page (`…/topics/content-model.md`). The reference's notes give what a slug is (lowercase letters
+  and digits with `-` and `_` inside) and what a list item's key may be. A test applies every shape in the Values table to the test
   model without a refusal, expects the shapes marked "Not" (and a null list item) to be refused, checks that every
   `FieldKind` has a row, and compiles the field types table's accepted rows and refused shapes against the generator
   (`SkillGeneratorTests`); `SkillGeneratorTests` also checks the generated examples equal their committed fixtures,

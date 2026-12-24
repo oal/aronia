@@ -165,8 +165,9 @@ function wrap(mark: Mark, inner: string): string {
     case "link": {
       const href = linkHref(mark, currentLinks);
       if (href === null) return inner;
+      const newTab = mark.attrs.newTab === true ? ' target="_blank" rel="noopener"' : "";
       const title = mark.attrs.title ? ` title="${escapeAttr(mark.attrs.title)}"` : "";
-      return `<a href="${escapeAttr(href)}"${title}>${inner}</a>`;
+      return `<a href="${escapeAttr(href)}"${newTab}${title}>${inner}</a>`;
     }
   }
 }

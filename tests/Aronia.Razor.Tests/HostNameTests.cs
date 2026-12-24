@@ -129,12 +129,20 @@ public sealed class HostNameTests
         await using var host = await SiteHost.StartAsync(site: null, more: cms => cms.AddMcpLike(), configuration: new(Public) { ["Aronia:Admin:Origin"] = Www }).SeededAsync();
         await host.SeedAsync(Page("home", "top", null, "Top", site: "hosts"), Page("story", "admin", "top", "Not the admin", site: "hosts"));
         Assert.Equal("the CMS's", (await host.GetAsync(Www + "/admin")).Text);
+        Assert.Equal("the CMS's", (await host.GetAsync(Www + "/Admin")).Text);
         Assert.Equal(HttpStatusCode.OK, (await host.GetAsync(Www + "/en/jam")).Status);
         Assert.Contains("Not the admin", (await host.GetAsync("https://example.com/admin")).Text, StringComparison.Ordinal);
         // The other way round: the CMS is on that site's origin, and the first has its own.
         await using var other = await host.StartReplicaAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://example.com" });
         Assert.Equal("the CMS's", (await other.GetAsync("https://example.com/admin")).Text);
+        Assert.Equal("the CMS's", (await other.GetAsync("https://example.com/Admin")).Text);
         Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(Www + "/admin")).Status);
+        // A page that was at /admin before the CMS shared its site's address stays there, and the CMS's path in other case is still the CMS's.
+        await using var before = await SiteHost.StartAsync(configuration: Apart, more: cms => cms.AddMcpLike());
+        await before.SeedAsync(Page("home", "home", null, "Home"), Page("story", "admin", "home", "The old page"));
+        await using var shared = await before.StartReplicaAsync(new Dictionary<string, string?>(Public) { ["Aronia:Admin:Origin"] = Www });
+        Assert.Equal("the CMS's", (await shared.GetAsync(Www + "/admin")).Text);
+        Assert.Equal("the CMS's", (await shared.GetAsync(Www + "/Admin")).Text);
     }
 
     [Fact]

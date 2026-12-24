@@ -32,6 +32,7 @@ import type {
   Feed,
   LocaleOf,
   ResolvedEntry,
+  ResolvedGone,
   ResolvedRedirect,
   RouteList,
   SchemaInfo,
@@ -367,10 +368,11 @@ export type PageKeyOf<S extends SchemaShape> = S["pageTypes"] & TypeKeyOf<S>;
 /** The singleton types (every type when the generated module doesn't list them). */
 export type SingletonKeyOf<S extends SchemaShape> = [keyof SingletonsOf<S>] extends [never] ? TypeKeyOf<S> : keyof SingletonsOf<S> & TypeKeyOf<S>;
 
-/** What `resolve` returns for a selection: the page as selected, or a redirect. A missing route throws. */
+/** What `resolve` returns for a selection: the page as selected, a redirect, or gone for good (410). A missing route throws. */
 export type ResolveResultOf<S extends SchemaShape, X, TLocale extends string = LocaleOf<S>> =
   | ResolvedEntry<Selected<S, PageKeyOf<S>, X, TLocale>, TLocale>
-  | ResolvedRedirect<TLocale>;
+  | ResolvedRedirect<TLocale>
+  | ResolvedGone<TLocale>;
 
 /** Options every query takes. */
 interface SiteOption<S extends SchemaShape> {
@@ -596,8 +598,9 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
   /** Sends a query. */
   run<T>(query: Query<T>, options?: RequestOptions): Promise<T>;
   /**
-   * What is published at `path`: `{ kind: "entry" }` with the typed entry, or `{ kind: "redirect" }`. Nothing at
-   * that path throws an AroniaError with code `not_found`. Naming another site takes that site's locales.
+   * What is published at `path`: `{ kind: "entry" }` with the typed entry, `{ kind: "redirect" }`, or `{ kind: "gone" }`
+   * for a path gone for good (410). Nothing at that path throws an AroniaError with code `not_found`. Naming another
+   * site takes that site's locales.
    */
   resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined, const TSite extends SiteOf<S> | undefined = undefined>(
     path: string,

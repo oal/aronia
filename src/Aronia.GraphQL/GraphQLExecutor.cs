@@ -985,8 +985,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
 
     private static JsonObject ProjectResolve(Operation operation, List<FieldNode> nodes, JsonObject body)
     {
-        var redirect = (string?)body["kind"] == "redirect";
-        var typeName = redirect ? "Redirect" : "EntryRoute";
+        var kind = (string?)body["kind"];
+        var redirect = kind == "redirect";
+        var gone = kind == "gone";
+        var typeName = redirect ? "Redirect" : gone ? "Gone" : "EntryRoute";
         var result = new JsonObject();
         foreach (var (key, fields) in Collect(operation, Sets(nodes), t => t == typeName || t == "ResolveResult"))
         {
@@ -995,7 +997,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "__typename" => typeName,
                 "location" => body["location"]?.DeepClone(),
                 "status" => body["status"]?.DeepClone(),
-                "locale" when redirect => body["locale"]?.DeepClone(),
+                "locale" when redirect || gone => body["locale"]?.DeepClone(),
                 "entry" when body["entry"] is JsonObject entry => ProjectEntry(operation, fields, entry),
                 "route" when body["route"] is JsonObject route => ProjectPlain(operation, fields, route, "Route"),
                 "breadcrumbs" when body["breadcrumbs"] is JsonArray crumbs => new JsonArray([.. crumbs.OfType<JsonObject>().Select(c => (JsonNode)ProjectBreadcrumb(operation, fields, c))]),

@@ -846,7 +846,7 @@ public static class SchemaPlanner
             }
             matched.Add(old.Key);
             PlanField(previous, type, old, field, code, history, renames, steps, ref rebuildForRename);
-            PlanFieldVisibility(type, old, field, steps, GroupRenames(steps));
+            PlanFieldVisibility(type, previous, null, null, old, field, steps, GroupRenames(steps));
         }
 
         // Documents serve computed values as they are stored, so a renamed member of a computed enum is computed again.
@@ -855,7 +855,7 @@ public static class SchemaPlanner
             if (previous.Computed.FirstOrDefault(c => c.Key == computed.Key) is { } old)
             {
                 PlanEnumRenames(previous, type, old, computed, code, history, steps, ref rebuildForRename);
-                PlanFieldVisibility(type, old, computed, steps, GroupRenames(steps));
+                PlanFieldVisibility(type, previous, null, null, old, computed, steps, GroupRenames(steps));
                 if (PermissionChange(old, computed) is { } permission)
                 {
                     steps.Add(new SchemaStep
@@ -1051,6 +1051,7 @@ public static class SchemaPlanner
                 continue;
             }
             matched.Add(old.Key);
+            PlanFieldVisibility(null, null, obj, previous, old, field, steps, GroupRenames(steps));
             if (old.Key != field.Key)
             {
                 steps.Add(new SchemaStep
@@ -1309,14 +1310,16 @@ public static class SchemaPlanner
     };
 
     /// <summary>
-    /// A field's visibility changed (<c>[Visibility]</c> on an entry type's field, M20-B): no storage changes, but what the
-    /// search indexes hold does (a field with a visibility is never indexed), so a <c>[Searchable]</c> field's type has its
-    /// search documents dropped and built again. A field that gains (or narrows) a visibility is left out for some readers,
-    /// which a front end must handle (not consumer-safe); widening lets more readers read its values, so it is destructive
-    /// like a type's minimum (it needs <c>allowDestructive</c>). Either way the type's cached responses are purged
-    /// (<see cref="SchemaActionKind.PurgeType"/>).
+    /// A field's visibility changed (<c>[Visibility]</c> on a field, M20-B): no storage changes, but what the search
+    /// indexes hold does, and cached responses show a different shape. A field with a visibility and everything below it is
+    /// never indexed, so when any searchable field at or below it — in the old or the new schema — is affected, every entry
+    /// type that can hold it has its search documents (published and drafts) and vector chunks dropped and built again.
+    /// A field that gains (or narrows) a visibility is left out for some readers, which a front end must handle (not
+    /// consumer-safe); widening lets more readers read its values, so it is destructive like a type's minimum (it needs
+    /// <c>allowDestructive</c>). Either way the affected types' cached responses are purged (<see cref="SchemaActionKind.PurgeType"/>).
     /// </summary>
-    private static void PlanFieldVisibility(ContentTypeSchema owner, FieldSchema old, FieldSchema field, List<SchemaStep> steps, IReadOnlyDictionary<string, string> groupRenames)
+    private static void PlanFieldVisibility(ContentTypeSchema? owner, ContentTypeSchema? previousOwner, ObjectSchema? obj, ObjectSchema? previousObj,
+        FieldSchema old, FieldSchema field, List<SchemaStep> steps, IReadOnlyDictionary<string, string> groupRenames)
     {
         var was = old.DeclaredVisibility?.Rename(groupRenames);
         var now = field.DeclaredVisibility;
@@ -1324,21 +1327,90 @@ public static class SchemaPlanner
         {
             return;
         }
-        var path = $"{owner.Key}.{field.Key}";
+        var path = obj is not null ? $"{obj.Name}.{field.Key}" : $"{owner!.Key}.{field.Key}";
         var widens = Widens(was, now);
         var narrows = now is not null && (was is null || now.Names.Contains(FieldSchema.NobodyName) || was.Widens(now));
-        var searchable = (old.Manifest.Searchable ?? field.Manifest.Searchable) is not null && owner.CanBeEntry;
+        var holders = FieldHolders(owner, previousOwner, obj, previousObj, old, field);
+        var searchable = holders.Count > 0 && (HasSearchableAtOrBelow(old) || HasSearchableAtOrBelow(field));
+        var actions = new List<SchemaAction>();
+        if (searchable)
+        {
+            actions.AddRange(holders.Select(t => new SchemaAction { Kind = SchemaActionKind.DropSearchDocuments, Type = t }));
+        }
+        foreach (var holder in holders)
+        {
+            actions.Add(new SchemaAction { Kind = SchemaActionKind.PurgeType, Type = holder });
+        }
+        if (actions.Count == 0 && owner is { CanBeEntry: true })
+        {
+            actions.Add(new SchemaAction { Kind = SchemaActionKind.PurgeType, Type = owner.Key });
+        }
         steps.Add(new SchemaStep
         {
-            Kind = SchemaStepKind.AlterField, Type = owner.Key, Field = field.Key, ConsumerSafe = !narrows, Destructive = widens,
+            Kind = SchemaStepKind.AlterField, Type = owner?.Key, Object = obj?.Name, Field = field.Key, ConsumerSafe = !narrows, Destructive = widens,
             Description = $"Change who reads '{path}' on the Query API from {DescribeReaders(was)} to {DescribeReaders(now)}" +
                 (widens ? " (more readers may read its values: confirm it with allowDestructive)" : narrows ? " (other readers get its entries without it)" : "") +
-                (searchable ? "; the type's search documents are built again (a field with a visibility is never indexed)" : ""),
-            // Responses cached before it still show (or leave out) the field: the type's are purged wherever they may be.
-            Actions = searchable
-                ? [new SchemaAction { Kind = SchemaActionKind.DropSearchDocuments, Type = owner.Key }, new SchemaAction { Kind = SchemaActionKind.PurgeType, Type = owner.Key }]
-                : [new SchemaAction { Kind = SchemaActionKind.PurgeType, Type = owner.Key }],
+                (searchable ? $"; the search documents and vector chunks of {string.Join(", ", holders)} are dropped and built again (a field with a visibility is never indexed)" : ""),
+            Actions = actions,
         });
+    }
+
+    /// <summary>The entry types whose values can hold a field of <paramref name="owner"/> (or <paramref name="obj"/>), in the old or the new schema.</summary>
+    private static HashSet<string> FieldHolders(ContentTypeSchema? owner, ContentTypeSchema? previousOwner, ObjectSchema? obj, ObjectSchema? previousObj,
+        FieldSchema old, FieldSchema field)
+    {
+        var holders = new HashSet<string>(StringComparer.Ordinal);
+        if (owner is { CanBeEntry: true })
+        {
+            holders.Add(owner.Key);
+        }
+        if (previousOwner is { CanBeEntry: true })
+        {
+            holders.Add(previousOwner.Key);
+        }
+        foreach (var schema in new[] { owner?.Schema, previousOwner?.Schema, old.Schema, field.Schema }.OfType<ContentSchema>().Distinct())
+        {
+            foreach (var entry in schema.Types.Where(t => t.CanBeEntry))
+            {
+                if (Embedded(schema, entry).Any(set =>
+                    (set is ContentTypeSchema component && (component == owner || component == previousOwner))
+                    || (set is ObjectSchema objectSchema && (objectSchema == obj || objectSchema == previousObj))))
+                {
+                    holders.Add(entry.Key);
+                }
+            }
+        }
+        return holders;
+    }
+
+    /// <summary>Whether <paramref name="field"/> or any field inside the components or plain objects it holds is <c>[Searchable]</c>.</summary>
+    private static bool HasSearchableAtOrBelow(FieldSchema field)
+    {
+        var seen = new HashSet<IFieldSet>();
+        return Check(field);
+
+        bool Check(FieldSchema current)
+        {
+            if (current.Manifest.Searchable is not null)
+            {
+                return true;
+            }
+            if (current.Kind is FieldKind.Object or FieldKind.Objects && current.Object is { } obj)
+            {
+                return seen.Add(obj) && obj.Fields.Any(Check);
+            }
+            if (current.Kind is FieldKind.Component or FieldKind.Components or FieldKind.RichText)
+            {
+                foreach (var key in current.Components)
+                {
+                    if (current.Schema?.FindType(key) is { IsComponent: true } component && seen.Add(component) && component.Fields.Any(Check))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
     }
 
     private static string DescribeReaders(Content.VisibilityRule? rule) =>

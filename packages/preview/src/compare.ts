@@ -9,10 +9,25 @@ import { cleanSelectedText } from "./marks.js";
 /** How an outline is drawn: the after side's solid, the before side's dashed. */
 export type OutlineStyle = "solid" | "dashed";
 
-/** An entry to outline: its regions at those paths (the changed ones), or all of its regions without `paths`. */
+/** A changed block (or table row) inside a field's region: the field's path, a fingerprint of its text, and which match of that text it is (M24). */
+export interface OutlineBlock {
+  path: string;
+  text: string;
+  occurrence: number;
+}
+
+/**
+ * An entry to outline: its regions at those paths (the changed ones), or all of its regions without `paths`; where it
+ * has changed blocks, those inside the field's region (with `current` the index of the one being reviewed); and a
+ * changed field or component (`currentPath`, e.g. `body[k:q]`) whose own regions are the current one when it has no
+ * block fingerprint.
+ */
 export interface OutlineEntry {
   entry: string;
   paths?: string[];
+  blocks?: OutlineBlock[];
+  current?: number;
+  currentPath?: string;
 }
 
 /**
@@ -62,10 +77,17 @@ export interface ScrollToMessage {
   anchors: ScrollAnchor[];
   ratio: number;
   entry?: string;
+  /** A field of `entry` to bring into view (else its first outlined region), M24. */
+  path?: string;
+  /** A changed block (or table row) to bring into view, by its text inside the field's region; falls back to the field's region. */
+  block?: OutlineBlock;
 }
 
 /** How many anchors a message carries at most (more are ignored). */
 export const MAX_ANCHORS = 24;
+
+/** How many changed blocks one outline entry (or a scroll-to) may name (more are ignored). */
+export const MAX_BLOCKS = 64;
 
 /** How long a fingerprint of a region's text is, at most. */
 export const FINGERPRINT_LENGTH = 64;
@@ -199,6 +221,15 @@ function readPosition(m: { anchors?: unknown; ratio?: unknown }): { anchors: Scr
   return { anchors: anchors as ScrollAnchor[], ratio: clamp(m.ratio) };
 }
 
+function readBlock(value: unknown): OutlineBlock | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { path, text, occurrence } = value as Partial<Record<keyof OutlineBlock, unknown>>;
+  if (typeof path !== "string" || path.length === 0) return null;
+  if (typeof text !== "string" || text.length === 0 || text.length > FINGERPRINT_LENGTH) return null;
+  if (typeof occurrence !== "number" || !Number.isInteger(occurrence) || occurrence < 0) return null;
+  return { path, text, occurrence };
+}
+
 /** Reads an outline message: null for anything else, or another version of the protocol. */
 export function readOutline(data: unknown, version: number): OutlineMessage | null {
   if (typeof data !== "object" || data === null) return null;
@@ -207,11 +238,28 @@ export function readOutline(data: unknown, version: number): OutlineMessage | nu
   const entries: OutlineEntry[] = [];
   for (const item of m.entries) {
     if (typeof item !== "object" || item === null) return null;
-    const { entry, paths } = item as { entry?: unknown; paths?: unknown };
+    const { entry, paths, blocks: rawBlocks, current, currentPath } = item as { entry?: unknown; paths?: unknown; blocks?: unknown; current?: unknown; currentPath?: unknown };
     if (typeof entry !== "string" || entry.length === 0) return null;
-    if (paths === undefined) entries.push({ entry });
-    else if (Array.isArray(paths) && paths.every((p): p is string => typeof p === "string" && p.length > 0)) entries.push({ entry, paths });
-    else return null;
+    const entryOut: OutlineEntry = { entry };
+    if (paths !== undefined) {
+      if (!Array.isArray(paths) || !paths.every((p): p is string => typeof p === "string" && p.length > 0)) return null;
+      entryOut.paths = paths;
+    }
+    if (rawBlocks !== undefined) {
+      if (!Array.isArray(rawBlocks)) return null;
+      const read = rawBlocks.slice(0, MAX_BLOCKS).map(readBlock);
+      if (read.some((b) => b === null)) return null;
+      entryOut.blocks = read as OutlineBlock[];
+      if (current !== undefined) {
+        if (typeof current !== "number" || !Number.isInteger(current) || current < 0) return null;
+        if (current < entryOut.blocks.length) entryOut.current = current;
+      }
+    } else if (current !== undefined) return null;
+    if (currentPath !== undefined) {
+      if (typeof currentPath !== "string" || currentPath.length === 0) return null;
+      entryOut.currentPath = currentPath;
+    }
+    entries.push(entryOut);
   }
   const labels: Record<string, string> = {};
   if (typeof m.labels === "object" && m.labels !== null) {
@@ -223,9 +271,20 @@ export function readOutline(data: unknown, version: number): OutlineMessage | nu
 /** Reads a scroll-to message (admin to preview): null for anything else, or another version of the protocol. */
 export function readScrollTo(data: unknown, version: number): ScrollToMessage | null {
   if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; anchors?: unknown; ratio?: unknown; entry?: unknown };
+  const m = data as { type?: unknown; version?: unknown; anchors?: unknown; ratio?: unknown; entry?: unknown; path?: unknown; block?: unknown };
   if (m.type !== "aronia:scrollTo" || m.version !== version) return null;
   const position = readPosition(m);
   if (position === null) return null;
-  return { type: "aronia:scrollTo", version, ...position, ...(typeof m.entry === "string" && m.entry.length > 0 ? { entry: m.entry } : {}) };
+  const out: ScrollToMessage = { type: "aronia:scrollTo", version, ...position };
+  if (typeof m.entry === "string" && m.entry.length > 0) out.entry = m.entry;
+  if (m.path !== undefined) {
+    if (typeof m.path !== "string" || m.path.length === 0) return null;
+    out.path = m.path;
+  }
+  if (m.block !== undefined) {
+    const block = readBlock(m.block);
+    if (block === null) return null;
+    out.block = block;
+  }
+  return out;
 }

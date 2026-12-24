@@ -81,6 +81,14 @@ public sealed class EditorMetadataTests
           <data name="article.seo.title" xml:space="preserve"><value>Tittel i søk</value></data>
           <data name="article.notes" xml:space="preserve"><value>Notater</value></data>
           <data name="article.slug" xml:space="preserve"><value>Adresse</value></data>
+          <data name="redirect.from" xml:space="preserve"><value>Fra adresse</value></data>
+          <data name="redirect.from:description" xml:space="preserve"><value>Adressen som skal omdirigeres, eller et prefiks som slutter på /*.</value></data>
+          <data name="redirect.to" xml:space="preserve"><value>Til</value></data>
+          <data name="redirect.to:description" xml:space="preserve"><value>Hvor den går. La stå tom for 410 (borte).</value></data>
+          <data name="redirect.status" xml:space="preserve"><value>Statuskode</value></data>
+          <data name="redirect.status:description" xml:space="preserve"><value>301, 302, 307, 308 eller 410 (borte, uten mål).</value></data>
+          <data name="redirect.fromLocale" xml:space="preserve"><value>Språk for adressen</value></data>
+          <data name="redirect.fromLocale:description" xml:space="preserve"><value>Språket adressen hører til, på et nettsted med eget vertsnavn per språk.</value></data>
           <data name="Seo.title" xml:space="preserve"><value>Tittel</value></data>
           <data name="Seo.title:placeholder" xml:space="preserve"><value>Som overskriften</value></data>
           <data name="group:Teaser" xml:space="preserve"><value>Ingress</value></data>
@@ -113,11 +121,26 @@ public sealed class EditorMetadataTests
         var stripped = Run(Plain);
         Assert.Empty(stripped.GeneratorDiagnostics);
         var manifest = stripped.Source("aronia.schema.g.cs");
+        // The built-in redirect carries its own default labels and help texts; nothing the model declared gets any.
+        var custom = manifest[..manifest.IndexOf("\"key\": \"redirect\"", StringComparison.Ordinal)];
         foreach (var member in new[] { "\"label\": ", "\"description\": ", "\"group\": ", "\"order\": ", "\"hidden\": ", "\"readOnly\": ", "\"multiLine\": ", "\"placeholder\": ", "\"writeMode\": ", "\"labels\": " })
         {
-            Assert.DoesNotContain(member, manifest, StringComparison.Ordinal);
+            Assert.DoesNotContain(member, custom, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("\"format\": \"email\"", manifest, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Built_in_types_are_not_required_in_a_labels_file_but_can_be_translated()
+    {
+        var onlyOne = """
+            <root>
+              <data name="redirect.to" xml:space="preserve"><value>Til</value></data>
+            </root>
+            """;
+        var run = Run(Plain, ("/model/Labels.nb.resx", onlyOne));
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Contains("\"redirect.to\": \"Til\"", run.Source("aronia.schema.g.cs"), StringComparison.Ordinal);
     }
 
     [Fact]

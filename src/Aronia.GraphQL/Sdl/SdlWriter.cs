@@ -79,7 +79,7 @@ internal static class SdlWriter
     /// <summary>The names the schema itself defines: content types, objects, enums and interfaces don't take them.</summary>
     public static readonly string[] BuiltInNames =
     [
-        "Query", "Entry", "Sys", "Alternate", "RichText", "Link", "Breadcrumb", "Route", "EntryRoute", "Redirect", "ResolveResult", "PageInfo",
+        "Query", "Entry", "Sys", "Alternate", "RichText", "Link", "Breadcrumb", "Route", "EntryRoute", "Redirect", "Gone", "ResolveResult", "PageInfo",
         "ImagePresets", "JSON", "Date", "DateTime", "String", "Int", "Float", "Boolean", "ID", "StringFilter", "IntFilter", "FloatFilter",
         "BooleanFilter", "DateFilter", "DateTimeFilter", "IdFilter", "EntryIdFilter", "IdsFilter", "StringsFilter", "TreeConnection", "TreeItem", "EntryConnection", "SearchConnection",
         "EntryWhere", "EntrySort", "EntryType", "SearchHit", "SearchSnippet", "SnippetMatch", "SnippetSection",
@@ -586,7 +586,7 @@ internal static class SdlWriter
                 sdl.Append('\n');
             }
             sdl.Append("type Query {\n");
-            sdl.Append("  \"The catch-all route: the entry published at a path (in locale, required with a host per locale), or a redirect.\"\n  resolve(site: String, path: String!, locale: String): ResolveResult\n");
+            sdl.Append("  \"The catch-all route: the entry published at a path (in locale, required with a host per locale), a redirect, or gone for good (410).\"\n  resolve(site: String, path: String!, locale: String): ResolveResult\n");
             sdl.Append("  \"One entry, in a locale of the site (or the first locale of its chain where it is live).\"\n  entry(id: ID!, site: String, locale: String): Entry\n");
             if (entryTypes.Count > 0)
             {
@@ -788,8 +788,14 @@ internal static class SdlWriter
           locale: String
         }
 
-        "What resolve returns: an entry, or a redirect."
-        union ResolveResult = EntryRoute | Redirect
+        "A path that is gone for good (410): the front end answers with its not-found page and status 410."
+        type Gone {
+          "The locale of the path."
+          locale: String!
+        }
+
+        "What resolve returns: an entry, a redirect, or gone for good (410)."
+        union ResolveResult = EntryRoute | Redirect | Gone
 
         "Where the next page starts (endCursor, given to after) and whether there is one."
         type PageInfo {

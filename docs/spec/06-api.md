@@ -158,6 +158,7 @@ The catalog today:
 | `schema.approve` | Write | `POST /schema/plan/approve` (`planHash`; a person, as for changesets, M8-B2) |
 | `schema.apply` | Write (destructive capable) | `POST /schema/apply` (`plan`: the approved plan's hash, for destructive steps outside development) |
 | `plans.apply` | Write (long-running) | `POST /plans/apply` (202 with a run over the dry-run step limit) |
+| `plans.check` | Read | `POST /plans/check`: check a plan without applying it, without a transaction or low dry-run limit (up to `Aronia:Plans:CheckStepLimit`, default 50,000 steps; walked and copied values bounded by a fixed budget relative to the plan's own JSON nodes) |
 | `migrations.run` | Write (long-running) | `POST /migrations/{migration}/run` |
 | `sync.changes` | Read | `GET /sync/changes` (`since`, `limit`, `scrub`, `entries`; M10-B: the change feed in sync's form, what a sync source answers, [11](11-dx-testing.md#environment-sync); M10-B2: scrubbed whatever is asked where `Aronia:Sync:RequireScrub` is on or the reader lacks `sync.readPersonalData`, and `scrubbed` says so; a reader whose `content.read` has a site limit is `refused`/`missingPermission`, [09](09-security.md#grant-limits-m21); a `since` read before a reset (`content.reset`) is `usage`/`badCursor`, which a pulling target reports as `conflict`/`syncSourceChanged`) |
 | `sync.pull` | Write | `POST /sync/pull` (`source`, `theirs`, `scrub`, `reset`; content:publish; one step a call: a page into the sync changeset, or its publish or review request; `unavailable`/`restoredDatabase` on a restored database) |
@@ -591,8 +592,8 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   steps outside development; a dry run of any publishing, destructive or external operation returns one. A plan over
   the dry-run limit that publishes is confirmed when its run starts (its publish happens later, in the worker): for an
   agent client its dry run applies nothing and returns the confirm token, bound to the plan, with a `notDryRun` warning
-  (the step `count`, and how to check it instead: apply or run it with `publish: false` and validate its changeset); the
-  real call with the token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
+  (the step `count`, and how to check it instead: run `plans.check` (`aronia apply --check`), or apply or run it with
+  `publish: false` and validate its changeset); the real call with the token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
   name, not its id).
 
 ### Concurrency and idempotency
@@ -722,7 +723,9 @@ again (same input, same actor) resumes a failed or cancelled run, or starts a fr
 published or abandoned since. A worker writes a run's checkpoint with a fenced update (the run must still be running
 under the worker's claim; `attempts` is the fencing token) that never touches `cancel_requested`, so a cancel is never
 lost and a worker whose lease ran out rolls its chunk back instead of writing beside the worker that took the run over. A dry run of a plan over the limit is
-`usage`/`notSupported`: its unpublished changeset is the reviewable result. SSE run events come later. Schema plans'
+`usage`/`notSupported`: its unpublished changeset is the reviewable result. `plans.check` is bounded separately by
+`Aronia:Plans:CheckStepLimit` (default 50,000 steps) and a work budget of 1,000,000 JSON nodes plus 20 times the plan's
+own nodes for values it walks and copies (over either `usage`/`tooComplex`). SSE run events come later. Schema plans'
 per-entry actions (`createVariants`, `rewriteDrafts`, rerouting) still apply in the schema apply's transaction; they
 are idempotent per batch, so moving them into runs needs no change to them.
 
@@ -803,7 +806,10 @@ authenticated, for MCP too):
 
 ## Authoring API
 
-The resources and operations below are an outline; the catalog is the authority.
+The resources and operations below are an outline; the catalog is the authority. `plans.check` is a read operation
+(scope `content:read`, the `authoring` rate limit): it checks a plan from the plan, the model and a bulk read of the
+entries it names, writes nothing, takes no locks and emits no events, and returns every problem at once with its step
+and field path, capped at 100 with the total, plus what it did not check ([08](08-agents.md#plans)).
 
 | Area | Endpoints (outline) | Operations |
 |---|---|---|
@@ -819,7 +825,7 @@ The resources and operations below are an outline; the catalog is the authority.
 | Preview | `POST /preview-tokens` (a stack of changesets, optionally the shared drafts, a site, an expiry) | `preview.createToken` |
 | Uploads | `POST /uploads` (streaming multipart; resumable [tus](https://tus.io/) uploads come after v1), `POST /uploads/from-url` (SSRF-guarded) | Returns a blob, which an asset entry references. As built (M6-A): `uploads.create` (multipart/form-data, one part named `file`; `201` with `{ blob: { sha256, size, mediaType, width, height, duration, name, createdAt }, created }`) and `uploads.get` (`GET /uploads/{sha256}`); from-url is not built in v0. *v2 (M11)*: `uploads.file` (`GET /uploads/{sha256}/file`, a blob's file or a transform within the unsigned policy, with `content.read`, for the admin's thumbnails of unpublished assets). *As built (M11-C)*: `uploads.file`, sandboxed ([the catalog](#the-operation-catalog)); `@aronia-cms/client/authoring` returns it as a `Blob` |
 | Sites | `GET /sites`, `GET /sites/{id}/tree`, `GET /sites/{id}/routes`, `GET /sites/{id}/resolve?path=` (including drafts) | *v2 (M11)*: `sites.list`, and `sites.tree` in a layer (the shared drafts or a changeset), paged as the Query API's tree, with each page's status, locales and leases. *As built (M11-A)*: `sites.list`. *As built (M11-C)*: `sites.tree`; with leases since M11-D |
-| Plans | `POST /plans/apply` (multipart: plan + files), `POST /exports` → run | `plans.apply`, `exports.create` |
+| Plans | `POST /plans/apply` (multipart: plan + files), `POST /plans/check`, `POST /exports` → run | `plans.apply`, `plans.check`, `exports.create` |
 | Search | `GET /search` (drafts included, permission-filtered) | *v2 (M11)*: `entries.search`, in a layer. *As built (M11-C)*: [below](#searching-entries-and-the-authoring-tree) |
 | Events | `GET /events?since=&entry=&changeset=&actor=&type=` | Audit and history. *v2 (M11)*: `entries.events` for one entry. *As built (M11-C)*: `entries.events` |
 | Access (own) | `GET /access`, `PUT /users/me/preferences` | *v2 (M11)*: `access.mine` (the actor's effective permissions per site and type, and whether it may publish directly) and `users.setPreferences` (the person's language) ([13](13-admin.md#permissions-in-the-admin)). *As built (M11-A)*: both, and `users.invite`'s `language` |
@@ -834,7 +840,7 @@ How large an operation's input may be is part of its definition (`MaxInputBytes`
 
 | Operations | Bytes of JSON |
 |---|---|
-| `plans.apply`, `sync.push` | 30 000 000, or `Aronia:Plans:MaxRequestBytes` and `Aronia:Sync:MaxRequestBytes` |
+| `plans.apply`, `plans.check`, `sync.push` | 30 000 000, or `Aronia:Plans:MaxRequestBytes` (both plan operations) and `Aronia:Sync:MaxRequestBytes` |
 | `entries.create`, `entries.update`, `entries.replacePart`, `entries.addLocale`, `drafts.resolveConflicts`, `graphql.registerDocuments` | 16 MiB |
 | Every other | 1 MiB |
 
@@ -891,7 +897,7 @@ top-level field, so a component list counts as one field.
 shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same
 key; `components.inline` replaces a shared component reference with an embedded copy of its fields. Both write like
 `entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`.
-Rich text accepts the AST, or Markdown for agent convenience (`{ "$markdown": "## Intro\n…" }`). Markdown is
+Rich text accepts the AST, or Markdown or HTML for agents and imports (`{ "$markdown": "## Intro\n…" }`, `{ "$html": "<h2>Intro</h2>" }`). Markdown is
 converted losslessly for its subset, and the result reports what it couldn't express. As built (M5-A): the domain core
 converts it (`Aronia.Content.Markdown`, the same parser as `fromMarkdown` in `@aronia-cms/richtext`, checked against the
 shared fixtures in `tests/fixtures/richtext/markdown`) wherever a rich-text value is normalised, so every write, a
@@ -900,7 +906,7 @@ plan's step and (M5-B) the MCP and CLI get the same document; the result is then
 can't express (raw HTML and images kept as text, unsafe links without the link, table alignment dropped, quotes and
 list items nested deeper than six kept as text) add a `markdownUnsupported` warning per kind, at the pointer of the
 top-level block it ended up in (`/fields/body/content/2`), naming the kind and where it is in the Markdown (`html, at
-line 3, column 84`; a tab counts as four columns). A directive (`:::callout{#k1 tone=tip}` … `:::`, see
+line 3, column 84`; a tab counts as four columns). Markdown has no syntax for a link's `newTab`, so it never sets it. A directive (`:::callout{#k1 tone=tip}` … `:::`, see
 [07](07-frontend.md#rich-text)) is a component node at the top level: its attributes set fields, `#k1` its key (without one it keeps the key of the
 component in its place, [03](03-content-model.md#components)), and its body, parsed as Markdown, goes into the component type's first rich-text field (`fieldInvalid` at `…/attrs/body` when
 the type has none or the directive sets that field too; a component node sent as the AST may carry `attrs.body` the
@@ -926,10 +932,60 @@ components or successive patches carry the nodes. Publishing checks the merged r
 together fields two drafts each kept within the limit; `fieldInvalid` at the value where the count passes it). A part
 that already has more (the limit was lowered) can still be written and published, but not grow: its limit is then
 what it had. Conversion is linear in the
-input whatever its shape (both parsers, timing-checked on adversarial inputs in the shared fixtures). Every rich-text
+input whatever its shape (each parser, timing-checked on its adversarial fixtures; random HTML inputs check that all
+text outside the excluded elements is kept, blocks never run together, and results pass the validator and a field's
+allow-list). Every rich-text
 document, Markdown or not, nests at most 20 levels deep (the document is level 1, a text node the deepest;
 `fieldInvalid` with a pointer to the first node too deep), which keeps every document's JSON well inside
-System.Text.Json's default depth with any envelope around it. `PUT …/parts/{locale}` replaces
+System.Text.Json's default depth with any envelope around it.
+
+**HTML input (`{ "$html": "…" }`).** Wherever a rich-text value is written, HTML for imports is accepted too (`Aronia.Content.Html`
+in the core; fixtures are in `tests/fixtures/richtext/html-input`). HTML is never stored (ADR 0007): it is converted to the document and validated
+like any other write. `{ "$html": … }` must be the only key and a string (`validation`/`fieldInvalid` at
+`…/$html` otherwise), at most 200 000 UTF-16 code units (`fieldInvalid` at `…/$html` beyond it), converted against
+what is left of the part's node limit and the conversion's 4 000 000-unit output budget like Markdown
+(`fieldInvalid` at `…/$html` when either would be passed). The conversion is linear in the input, reads the input
+once, bounds its element tree in depth (64) and keeps the document within the validator's 20 levels; adversarial inputs
+are timing-checked in `html-input/adversarial/cases.json` (including many attributes on one tag). Paragraphs,
+headings (`h1`–`h6`, with an `id`), lists (`ul`/`ol` with `start`, `li`), block quotes, `pre`/`code` (a `language-…`
+class), rules, tables (`thead`/`tbody`/`tfoot`, `tr`, `th`/`td`, `colspan`/`rowspan`), breaks (`br`), bold, italic,
+underline, strike, inline code, sub- and superscript and links are the subset that maps onto the schema. Entities
+decode with `WebUtility.HtmlDecode`'s named set and numeric references (including the whitespace references), and the
+common semicolon-less forms (`nbsp`, `amp`, `lt`, `gt`, `quot`, `copy`, `reg`) decode too; unknown entities stay
+literal, and CDATA text is kept. Attribute values decode `&colon;`, `&Tab;` and `&NewLine;` too, before a link's
+href is checked. Whitespace collapses outside `pre`, and HTML whitespace is one explicit class; a line break or spaces
+right after `br` keep no leading space, and blocks inside a heading are separated by a hard break when the field allows
+it, else a space, while blocks inside `pre` separate by a newline and a block inside an inline element separates the
+text after it from the text before it. Blocks inside an inline element keep that element's marks (a link too). Closing
+a formatting element while another is open keeps the open mark on following text as browsers do; a new `a` closes an
+open one; and `b`/`strong` with `font-weight: normal` (or `400`) is not bold. Head metadata tags read their attributes
+like any tag (an apostrophe in an unquoted value does not swallow the document), and an optional `</head>` ends at
+`<body>` or at the first element or text belonging to the body. `script`, `style`, `template`, `title`, comments,
+`svg` and `math` give no text (`script`, `style`, `comment`, `element`); self-closing syntax counts only for `svg` and
+`math`, which end there, while `script`, `style`, `title`, `template` and `textarea` consume their raw content until
+their closing tag or the end, and `noscript`, `textarea`, `select`/`option`, `object` and `video` keep their fallback
+text. `img` is skipped with a warning (`image`), with no upload or fetch. A link is always an external link (a safe
+scheme or relative path by `Markdown.IsSafeHref`; never resolved to an entry, and `aronia:` stays unsafe); an unsafe
+or empty href loses the link and warns `unsafeLink`, while an anchor without an href (such as `<a name=x>`) unwraps
+quietly. A new link closes an open one; where a paragraph, list, table or other element opened inside the open one, that
+stays whole and the inner link wins for its own text. A link's `target` (`target="_blank"` included) never sets `newTab` — it is off unless an author chose it in
+the document or editor — and warns `newTab`; `newTab` is never made from HTML. Event attributes and `style` are always
+dropped (`attribute`), including on `li`, `tr`, `td`/`th` and table captions and sections. A table's `caption` becomes
+a paragraph before the table, and a `div` or `p` directly in a table or a row (or other stray content there) is
+unwrapped into a paragraph beside it; an open `colgroup` closes at any start tag except `col`/`template` or at
+non-whitespace text, an open `caption` closes before `tr`, `thead`, `tbody`, `tfoot` or `colgroup`, and `colgroup`'s
+children convert too; nothing in a table the field doesn't allow is dropped. Any element rich text can't express is
+unwrapped, keeping its text (`element`), and anything the field's `[RichText(Allow = …)]` doesn't allow is unwrapped or
+dropped the way pasted HTML in the admin is (a heading or code block as a paragraph, a list, quote or table unwrapped, a
+horizontal rule gone, a disallowed mark or hard break dropped/space; `disallowed`); a field that doesn't allow
+paragraphs gets `validation`/`fieldInvalid` from the validator, never a server error. Every construct kept as text or
+left out adds an `htmlUnsupported` warning per kind and name, at the pointer of the top-level block it ended up in
+(`/fields/body/content/1`, including inside a wrapping `div` or `body`), naming what and where in the source
+(`element div, at line 1, column 4`, a tab counts as four columns; names are cut to 64 characters). At most 100 issues
+are listed per value, ranked with real losses (`image`, `script`, `style`, `comment`, excluded `svg`/`math`/`title`/
+`template`) before lost links and disallowed constructs, then generic unwrapping (`element`, `nesting`), then dropped
+attributes (`attribute`, `newTab`); each kind and name gets a slot before a duplicate of another uses one, with the rest
+counted in a final `htmlUnsupported` warning; issues are otherwise in source order. `PUT …/parts/{locale}` replaces
 a part's fields whole, and sending back what `GET` returned is a no-op.
 
 As built, `PUT /entries/{id}/parts/{locale}` is `entries.replacePart`: `locale` is `invariant` or a locale code,
@@ -1084,7 +1140,7 @@ type, and what route history keeps when a page moves. Two operations read them t
 them, by address, each with `entry`, its summary as `entries.find` gives it; then the published history, by locale and path, each
 with `movedAt` and `expiresAt`. An expired one is left out. One from history stays listed while a manual redirect
 at its address wins over it, and answers again without that one. `origin` says which kind an item is: `manual` or `moved`. `from` is as it was written, and a prefix redirect's ends in `/*`. `to` is
-the page (`entry`, `type`, `title`, `url`, and `live`, whether it is published where the redirect leads) or the address somebody wrote (`url` alone).
+the page (`entry`, `type`, `title`, `url`, and `live`, whether it is published where the redirect leads) or the address somebody wrote (`url` alone); it is `null` for a redirect with status 410 (gone).
 Only the asked site's are given, and each entry's `rights` for an actor with a limited grant.
 
 - `q` looks, case-insensitively, in the address (as it was written, and as a request for it is read, so `/blå` finds `/bl%C3%A5`) and in the target's title and URL, which is what the answer shows. No index holds
@@ -1096,20 +1152,20 @@ Only the asked site's are given, and each entry's `rights` for an actor with a l
 `redirects.check` follows one address as a visitor would: a path, or a full URL whose host names the site (and with a host per
 locale, the locale, which a path there needs as `locale`). Each step is the query engine's own answer, the one `resolve` gives, so the
 two can't disagree; a query string and a fragment aren't looked at. `steps` has every address on the way, the end included, each with the
-`redirect` that answers there (its `origin` is `manual`, `moved`, `fallback` for a page shown in another locale, or `alias` for another host name) or the
-`page`, with its `visibility` when only some may read it. `outcome` is how it ends:
+`redirect` that answers there (its `origin` is `manual`, `moved`, `fallback` for a page shown in another locale, `alias` for another host name, or `letterCase` when the address differs only in letter case) or the
+`page`, with its `visibility` when only some may read it. A manual redirect with status 410 is a `redirect` step with status 410 and no `location`. `outcome` is how it ends:
 
 | `outcome` | |
 |---|---|
 | `page` | A page answers at the last step. |
 | `elsewhere` | Another site, whose answer isn't checked: nothing is fetched. |
 | `loop` | Back at an address already passed, or more than 20 redirects, about where browsers give up. |
-| `gone` | What was at the last step isn't published any more. |
+| `gone` | What was at the last step isn't published any more, or a manual redirect there answers 410 (gone). |
 | `nothing` | Nothing answers there. |
 
 What is asked is always the published site. A step's `waiting` is a redirect from that address that is drafted in the layer read and
 not published as it is there: the one that would answer once published. There is none where a page answers, which
-comes before every redirect, unless the changeset read takes that page away and has a redirect from that very address. A prefix of more than 50 segments isn't looked for.
+comes before every redirect, unless the changeset read takes that page away and has a redirect from that very address. A prefix of more than 50 segments isn't looked for. A `letterCase` step names the address that answered as `from` and has no `entry` for a page: its `location` is the page's canonical address, or, for a fallback route, where the retry sends the visitor (the fallback locale's URL with the fallback's status in redirect mode, the fallback route's own address with 301 in canonical mode).
 
 ## Query API
 
@@ -1150,7 +1206,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | Endpoint | Purpose |
 |---|---|
 | `GET /sites` and `GET /sites/{site}` | The served sites ([below](#sites)): locales, URL strategy, the **origin** (per locale too) and whether search engines may index each, from the environment's configuration |
-| `GET /sites/{site}/resolve?path=/en/news/hello[&locale=]` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }` or `{ kind: "redirect", location, status }`; a missing route is a 404 problem. `locale` names the locale the path is in: required on a site with a host per locale (`usage`/`missingLocale` without it, since every locale's root is `/`), elsewhere the locale looked in (the path's prefix says it otherwise). A redirect to a path carries `locale` (the locale the path is in), and a page served from its fallback's content `route.canonical` with `route.canonicalLocale`, so a front end puts each on its locale's origin. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
+| `GET /sites/{site}/resolve?path=/en/news/hello[&locale=]` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }`, `{ kind: "redirect", location, status }` or `{ kind: "gone", locale }` for a path gone for good (410); a missing route is a 404 problem. `locale` names the locale the path is in: required on a site with a host per locale (`usage`/`missingLocale` without it, since every locale's root is `/`), elsewhere the locale looked in (the path's prefix says it otherwise). A redirect to a path carries `locale` (the locale the path is in), and a page served from its fallback's content `route.canonical` with `route.canonicalLocale`, so a front end puts each on its locale's origin. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
 | `GET /entries/{id}?site=&locale=&select=` | One entry |
 | `GET /entries?site=&type=&locale=&where=&sort=&limit=&cursor=&select=&count=` | Listings |
 | `GET /entries/counts?site=&type=&by=&locale=&where=&limit=` | How many entries have each value of one field ([below](#counts)) |
@@ -1205,14 +1261,22 @@ beside it with the same value, as deprecated aliases, while `[RenamedFrom]` stay
 Resolve as built (M2-D) matches a path in the locale its prefix names: a canonical route (a full path, or the longest
 anchor prefix and the rest below it), then a fallback route, then a manual redirect, a redirect from route history,
 then the longest prefix redirect. A redirect is `{ "kind": "redirect", "location": "/new", "status": 301 }` (HTTP 200,
-with `Cache-Tag` naming the target entry and `r:{site}:{locale}`). A prefix redirect's location ends with what the visitor's URL
+with `Cache-Tag` naming the target entry and `r:{site}:{locale}`; a manual redirect's response also names its own
+entry, `e:{id}`, so removing it purges the answer). A manual redirect with status 410 is `{ "kind": "gone", "locale": "en" }`
+(HTTP 200, tagged `e:{id}` and `r:{site}:{locale}`), not a 404 problem and not a redirect; a page published at its path
+is served there, as for any manual redirect. A prefix redirect's location ends with what the visitor's URL
 has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
-byte that isn't UTF-8 is left. What can't stand in a URL's path (a control character, a space, a letter outside ASCII, a
-backslash) is percent-encoded. Every way to resolve (`resolve?path=`, `resolve?url=`, a batch's `resolve`, GraphQL's, the typed reads'
+byte that isn't UTF-8 is left. When the path matched only by letter case and the target is on this site, the rest is
+instead lower-cased after decoding once and percent-encoded again (`/Y/%C3%85%41` leads to `/new/%C3%A5a`); when the target
+is another host, it stays as asked. A prefix redirect whose target is at or below its own prefix does not answer paths at
+or below that target: SQL leaves them out for exact lookups, and the engine applies the same rule to a retry and an
+own-origin absolute target. Publishing a manual prefix redirect like that (for example `/files/*` to `/Files/new`) is allowed and harmless: `/files/a`
+leads once to `/Files/new/a`, and a retry of a path at or below the target misses instead of adding another segment. What
+can't stand in a URL's path (a control character, a space, a letter outside ASCII, a backslash) is percent-encoded. Every way to resolve (`resolve?path=`, `resolve?url=`, a batch's `resolve`, GraphQL's, the typed reads'
 and the Razor front end) matches the path **decoded once**, as a web server decodes it, a query string or fragment cut off:
 `/bl%C3%A5b%C3%A6r` finds the redirect from `/blåbær`, and `/old%20page` the one from `/old page`. `%2F` stays (so `/a%2Fb` is never the
 page at `/a/b`), and so do bytes that aren't UTF-8, so `/a%252Fb` is matched as `/a%2Fb` is. `%3F` and `%23` are characters of the path, and
-nothing is at one with a dot segment or `%00`. A manual redirect's `from` is read the same way
+nothing is at one with a dot segment or `%00`. A manual redirect's `from` accepts any path, dots and upper case included (`/v1.2/Old-Page`), and is read the same way
 ([03](03-content-model.md#as-built-m2-d)).
 `resolve?path=` takes the rest below a prefix as written in a URL, so a front end sends the path of the request's URL (Astro's adapter does) or one that keeps what is
 encoded in it for a reason (TanStack's router leaves `%3F`, `%23`, `%25` and `%2F`); from a path decoded all the way it can't be
@@ -1230,9 +1294,48 @@ a prefix redirect at `/` (another locale's old root would catch every miss); whe
 the site's order of locales wins. The redirect carries the locale it was found in, and a miss is tagged with every
 locale's `r:{site}:{locale}`.
 
+A path that matches nothing exactly, and has an upper-case letter or a first segment that is a locale prefix in another
+letter case, is looked up a second time folded in C#, on both storages and never in SQL, with the same indexed lookup and
+the same rules: `/About` answers a 301 to a page's canonical address `/about` (`{ "kind": "redirect", "location": "/about",
+"status": 301 }`), and `/Old-Page` after `/old-page` moved leads straight to the new address in one redirect. The path is
+lower-cased with the invariant culture; when the site's paths name the locale and the first segment matches one of its
+locale prefixes ignoring case, that prefix is written the way the site writes it and looked up in that locale, so with
+locale `nb-NO` both `/nb-no/veileder` and `/NB-NO/VEILEDER` answer a 301 to `/nb-NO/veileder`. A site whose default locale
+has no path prefix (`localePrefixExceptDefault`) has no prefix for that locale to rewrite. The second lookup follows what
+it finds as an exact lookup would: a manual redirect keeps its status and target, a 410 stays gone, and a prefix redirect
+keeps the rest below its prefix so it sends the visitor where the exact lower-case address would: on this site the rest
+is lower-cased after decoding once and encoded again (so `/Y/%C3%85%41` reaches `/new/%C3%A5a` in one redirect), and when
+the target is on another host the rest stays as it was asked. A fallback route keeps its own status and target: in
+redirect mode it answers with the same status as the exact address and straight to the same fallback-locale URL, and in
+canonical mode it answers a 301 to the fallback route's own address. The retry may never be more permanent than the exact
+address. It runs only after the exact lookup found nothing: a live page, a manual redirect or a 410 (exact or prefix), and
+an earlier address in route history all win first, so `/About` with a manual redirect from `/About` goes where the editor
+said. A page is never served under the other case. A retry that finds something leading back to the path asked (compared
+as asked after decoding, including for an absolute URL on one of the site's own origins) is a miss, and so is a prefix
+redirect whose target is at or below its own prefix and at or below the path asked as written (own-origin targets
+included): a retry does not loop through itself, and a missing `/Files/Readme.PDF` under `/letters/*` to `/Letters` answers
+404 directly instead of taking one more hop to `/Letters/readme.pdf`. A direct manual redirect whose target differs only
+in letter case is allowed at publish for a static file or another app to answer, while a chain through another redirect
+back to its own path is refused as `redirectLoop`. That loop check runs when a redirect is published; unpublishing a
+redirect in a chain can leave a loop among the remaining redirects (for example `/B` to elsewhere, `/a` to `/B` and `/b` to
+`/A`, then unpublishing `/B`, leaves `/A` and `/B` redirecting to each other). The answer carries `r:{site}:{locale}` for every locale involved (the asked path's locale too when the
+retry found something in another locale, and `e:{entry}` for a page) so publishing a page there purges it; a miss with
+upper case carries the tags of both the exact and the folded lookup, including both locales on a site whose paths name
+them. A stored path whose upper case is anywhere but in a locale prefix as the site writes it (a manual redirect's `from`,
+an old address) is found only as written: the retry compares against stored paths as they are, so `/old` does not find a
+redirect from `/Old`. The lookup is the same on `resolve?path=`, `resolve?url=`, a batch, GraphQL, the typed reads, preview
+stacks (draft routes and a stack whose page moved included) and `LeadsSomewhereAsync`, so statistics' missing pages leave
+such an address out; `redirects.check` marks the step `letterCase` without an entry when a page answered, and the admin
+and CLI say so. The CMS's reserved addresses are unaffected: `/Admin` is still the CMS's where it
+shares a host name with a site.
+
 A page takes three round trips to Postgres and one connection at a time: its route; its document with its routes (and the route of the
 page it is mounted on); then what it references with its breadcrumbs. Each deeper `select` of a reference adds one, and a preview
-stack a few to match the path. A listing takes two: its documents, then what they reference with their routes. On a site with field
+stack a few to match the path. A normal hit costs nothing more. A miss with upper case does the same lookup twice: on a
+site of one locale its first miss is two round trips (the canonical lookup, then fallback and redirect together, three
+queries), and the retry sends its canonical, fallback and redirect queries together in one batch (one round trip, three
+queries), so an upper-case 404 is three round trips and six queries against two and three for a lower-case one there (a
+site whose paths name the locale and has others adds one cross-locale redirect check to each lookup). A listing takes two: its documents, then what they reference with their routes. On a site with field
 fallback either takes one more when a localized field of a document is empty (and so does each deeper level where one is): the documents it
 falls back to are read before the references, which can be theirs. With `count=exact` a listing takes one more, the end of the transaction that gives the documents and the count one
 snapshot, and so does a search with snippets or by vectors, whose settings need one. Preparing a lookup takes one too, once per
@@ -1621,11 +1724,16 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   outside them. A batch sent with an `Authorization` header is never publicly cacheable, whatever its sub-queries
   returned (an invalid token included), and neither is one with an `unauthenticated` or `refused` sub-query.
 - **Statement timeout:** Query API statements run with a `statement_timeout` (`Aronia:Query:StatementTimeout`, default
-  5 s, zero turns it off; a separate connection pool from operations). A read that runs longer is
-  `unavailable`/`queryTimeout` (in a batch, that sub-query's problem).
+  5 s, zero turns it off; a separate connection pool from operations). A search's statements share one deadline, each
+  getting the time left; a read that runs longer is `unavailable`/`queryTimeout` (in a batch, that sub-query's problem).
 - **Search:** `GET /search?site=&locale=&q=&type=&where=&mode=&select=&limit=&cursor=&snippet=&prefix=` returns `{ items, next }`, entries
   shaped like a listing's, best match first: `ts_rank_cd` over the search document (the title at weight A and the
-  `[Searchable(Weight)]` fields at theirs, rich text by its text nodes) in the locale's text-search configuration,
+  `[Searchable(Weight)]` fields at theirs, rich text by its text nodes, including those of a page's embedded components and
+  plain objects at any depth and inside rich text, where the outer rich text stops at embedded components and a
+  component's rich text is searched only through the component's own searchable fields; a shared component is not
+  followed; a field with a visibility, a nested field that asks for a permission, and everything below such a field stay
+  out — an entry's own searchable field that asks for an edit permission is indexed, and personal data is indexed too;
+  only a snippet read as an actor that withholds personal data leaves it out) in the locale's text-search configuration,
   ties by id, keyset-paged. Ranking is capped: a query matching more than 1 000 documents ranks the newest 1 000
   (by entry id, which is time-ordered) and returns only those, so a common word costs what a selective one does. `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
@@ -1654,8 +1762,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   matches its drafted documents by the vector computed from them. Cache tags are `e:` per item and
   `l:{site}:{type}:{locale}` per searched type. No highlights in v0. **Snippets (since v1):** `snippet=true` (a batch's
   `"snippet": true`) gives each item `meta.snippet`: `{ "text", "matches": [{ "start", "end" }] }`, an excerpt of the
-  entry's searchable text (its `[Searchable]` fields in order, rich text as its text blocks; the title when they are
-  empty; the first 20 000 characters) around the matches (Postgres `ts_headline` in the locale's configuration, up to
+  entry's searchable text (its `[Searchable]` fields in document order, nested components' and plain objects' too, rich
+  text as its text blocks and stopping at embedded components; nested text cut at 100 000 characters per entry; the
+  title when they are empty; the first 20 000 characters) around the matches (Postgres `ts_headline` in the locale's configuration, up to
   two fragments of about 30 words joined by ` … `), the matches as UTF-16 offsets into `text`, never markup, so a front
   end renders it as text (`snippetParts` in `@aronia-cms/client` splits it into runs). Only the page's hits are excerpted,
   after the limit; a search without it costs nothing more. With `select=sys` a hit is what a result list shows (title, URL and
@@ -1669,7 +1778,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   level, and its `attrs.id` when it names one (omitted otherwise, and when it is longer than that). A front end links the hit to that heading's anchor.
   It is found from the snippet: the engine takes the searchable text the excerpt came from (with each tag Postgres's parser read in that text, which the query returns with the snippet, as one space,
   as `ts_headline` gives it back), finds the fragment holding the first match in it, and takes the heading that
-  part of the text is under (a block inside a list or an embedded component counts as the top-level node holding it). When
+  part of the text is under (a block inside a list or an embedded component counts as the top-level node holding it).
+  A match in a nested rich-text field names that field's nearest heading, and a nested field of a component embedded in
+  rich text inherits the heading above that component node in the parent rich text when it has none of its own. When
   the fragment isn't found, the match with the text just before it, or the match alone, is used only where it is in the
   text once; otherwise there is no section rather than a wrong one. A match above the first heading, in a field that
   isn't rich text, or in the title has none. GraphQL's
@@ -1807,7 +1918,7 @@ query ArticlePage($path: String!) {
   - `where` and `sort` input types contain only `[Filterable]` and `[Sortable]` fields;
   - a computed value is an output field beside the type's fields, read from its stored published value.
 - **The root fields mirror the REST endpoints:** `resolve`, `entry`, one listing field per type and its counts, `tree`, `singleton`
-  and `search`. `resolve` returns a union, `EntryRoute | Redirect`.
+  and `search`. `resolve` returns a union, `EntryRoute | Redirect | Gone`.
 - **Read-only.** There are no mutations. Changes go through operations on the Authoring API.
 - **Persisted operations.**
   - In production the endpoint accepts **trusted documents** by default: operations registered at build time by the
@@ -1835,7 +1946,7 @@ and M9-B's plan), and since M9-B1 served:
   as `@deprecated` aliases while `[RenamedFrom]` stays, and a retired field is `@deprecated`. Types and root fields
   carry descriptions.
 - **Naming rule.** Names are taken in a fixed order: the schema's own (`Query`, `Entry`, `Sys`, `Route`, `EntryRoute`,
-  `Redirect`, `ResolveResult`, `PageInfo`, `TreeConnection`, `TreeItem`, `EntryConnection`, `SearchConnection`, `EntryWhere`,
+  `Redirect`, `Gone`, `ResolveResult`, `PageInfo`, `TreeConnection`, `TreeItem`, `EntryConnection`, `SearchConnection`, `EntryWhere`,
   `EntrySort`, `EntryType`, `SearchHit`, `SearchSnippet`, `SnippetMatch`, `ImagePresets`, the scalars and the filter inputs), then content types (`Pascal(key)`; one
   whose name is taken gets `Entry`, or `Component` for a component type: the built-in `redirect` type is
   `RedirectEntry`), enums (`…Enum` when taken), plain objects (`…Object`), interfaces (the C# name without its `I`, or
@@ -1847,7 +1958,7 @@ and M9-B's plan), and since M9-B1 served:
   `CountedEntry`, `CountedString`, `CountedNumber`, `CountedBoolean`) are in the schema only when the model has a field to count by, and a
   model type that has one of their names then fails the build too, rather than being renamed. So does a field to count by whose key is
   `true`, `false` or `null`, which no GraphQL enum can have.
-- **Roots:** `resolve(site, path)` → `EntryRoute | Redirect`; `entry(id, site, locale)` → `Entry`; `entries(site,
+- **Roots:** `resolve(site, path)` → `EntryRoute | Redirect | Gone`; `entry(id, site, locale)` → `Entry`; `entries(site,
   locale, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first, after)` across types (the system fields
   only); a listing per listable type (`articles(where:, sort:, first:, after:)`, its `[Filterable]` and `[Sortable]`
   fields); for a listable type with a field to count by, `articleCounts(site, locale, by: ArticleCountBy!, where: ArticleWhere, first)` →
@@ -1967,7 +2078,7 @@ from that entry's root, so a click opens the shared entry.
   - `l:{site}:{type}:{locale}` for listings of a type; every publish of an entry emits it for each list the entry is
     or was in (its site's lists, every site's for a shared entry, in each locale whose reading chain reaches one it is
     live in), because a list's filter and sort can depend on any field and a list never names an entry it doesn't show;
-  - `r:{site}:{locale}` for route sets (resolve misses, trees, sitemaps and the routes listing); a publish emits it when a
+  - `r:{site}:{locale}` for route sets (resolve misses, redirects and gone answers, trees, sitemaps and the routes listing); a publish emits it when a
     path in the locale changes or a tree page's placement does (a new parent, or a new place among its siblings);
   - `a:{anchorRouteId}` (as built, M2-E) for a page whose route hangs off an anchor (a mount or a reference prefix), and
     for a response showing such a page's URL in a stub or link: moving the anchor changes those URLs in one row, so the

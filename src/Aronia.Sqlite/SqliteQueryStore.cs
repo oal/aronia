@@ -70,7 +70,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
 
     private static SqliteParameter Seen(IReadOnlyCollection<string>? visibility) => visibility is null ? Sql.NullTextArray() : Sql.TextArray(visibility);
 
-    public ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct) =>
+    public ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct, bool together = false) =>
         ReadAsync(db => FindRoute(db, siteId, locale, path, now), ct);
 
     public ValueTask<IReadOnlyList<RouteMatch?>> FindRoutesAsync(string siteId, IReadOnlyList<(string Locale, string Path)> paths, DateTimeOffset now, CancellationToken ct) =>
@@ -120,7 +120,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                 WHERE r.site_id = $1 AND r.locale IN (SELECT value FROM json_each($2)) AND r.kind = 'prefixRedirect' AND r.path IN (SELECT value FROM json_each($5)) AND (r.expires_at IS NULL OR r.expires_at > $4)
             ) p
             WHERE NOT (goes_to IS NOT NULL
-                       AND substr(goes_to, 1, length(p.path) + 1) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
+                       AND substr(goes_to, 1, CASE WHEN p.path = '/' THEN 1 ELSE length(p.path) + 1 END) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
                        AND ($3 = goes_to OR substr($3, 1, length(goes_to) + 1) = goes_to || '/'))
         ) u
         ORDER BY (SELECT CAST(j.key AS integer) FROM json_each($2) j WHERE j.value = u.locale), u.kind DESC, u.path DESC, u.source_entry_id NULLS LAST
@@ -142,7 +142,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
             WHERE r.site_id = $1 AND r.locale = $2 AND r.kind = 'prefixRedirect' AND r.path IN (SELECT value FROM json_each($5)) AND (r.expires_at IS NULL OR r.expires_at > $4)
         ) p
         WHERE NOT (goes_to IS NOT NULL
-                   AND substr(goes_to, 1, length(p.path) + 1) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
+                   AND substr(goes_to, 1, CASE WHEN p.path = '/' THEN 1 ELSE length(p.path) + 1 END) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
                    AND ($3 = goes_to OR substr($3, 1, length(goes_to) + 1) = goes_to || '/'))
         ORDER BY 5 DESC, 3 DESC, 12 NULLS LAST
         LIMIT 1
@@ -467,7 +467,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     /// <summary>How many entries are indexed before another writer gets its turn: indexing a whole site stops nobody for long.</summary>
     private const int IndexBatch = 50;
 
-    public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct)
+    public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, SearchRules fields, DateTimeOffset now, CancellationToken ct)
     {
         ids ??= await ReadUnlimitedAsync(db => db.List(
             """
@@ -492,10 +492,10 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     public ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken ct) =>
         layers.Count == 0 ? ValueTask.CompletedTask : WriteAsync(db => db.Execute(SearchSql.StaleDrafts("layer_id"), Sql.UuidArray(layers)), ct);
 
-    public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct)
+    public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(SearchRules fields, DateTimeOffset now, CancellationToken ct)
     {
         var (configurations, built, wordless) = await ReadUnlimitedAsync(db => (
-            SearchText.Version + ":" + string.Join(',', db.List("SELECT code || '=' || fts_config FROM locales ORDER BY code", r => r.GetString(0))),
+            SearchText.Version + ":" + SearchSections.Stamp(fields) + ":" + string.Join(',', db.List("SELECT code || '=' || fts_config FROM locales ORDER BY code", r => r.GetString(0))),
             db.List("SELECT value FROM system_keys WHERE name = 'search.fts'", r => r.GetBytes(0)).FirstOrDefault(),
             // A language with stems has its words as written beside them; a search document without those can't be searched as someone types.
             db.List("SELECT DISTINCT l.fts_config FROM locales l WHERE EXISTS (SELECT 1 FROM search_documents s WHERE s.words IS NULL AND s.locale = l.code)",

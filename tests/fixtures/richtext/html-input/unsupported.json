@@ -1,0 +1,96 @@
+{
+  "description": "Unsupported elements unwrap, scripts, styles and comments give no text, and images are skipped, each with a warning.",
+  "html": "<div><p onclick=\"x()\" style=\"color:red\">Hello <span>world</span></p></div><script>alert(1)</script><!-- hidden --><img src=\"x.png\" alt=\"Pic\"><style>p{}</style><p>End</p>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello world"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "End"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "attribute",
+    "comment",
+    "element",
+    "image",
+    "script",
+    "style"
+  ],
+  "issues": [
+    {
+      "kind": "element",
+      "name": "div",
+      "line": 1,
+      "column": 1,
+      "block": 0
+    },
+    {
+      "kind": "attribute",
+      "name": "onclick",
+      "line": 1,
+      "column": 6,
+      "block": 0
+    },
+    {
+      "kind": "attribute",
+      "name": "style",
+      "line": 1,
+      "column": 6,
+      "block": 0
+    },
+    {
+      "kind": "element",
+      "name": "span",
+      "line": 1,
+      "column": 47,
+      "block": 0
+    },
+    {
+      "kind": "script",
+      "name": "script",
+      "line": 1,
+      "column": 75,
+      "block": 1
+    },
+    {
+      "kind": "comment",
+      "name": "",
+      "line": 1,
+      "column": 100,
+      "block": 1
+    },
+    {
+      "kind": "image",
+      "name": "img",
+      "line": 1,
+      "column": 115,
+      "block": 1
+    },
+    {
+      "kind": "style",
+      "name": "style",
+      "line": 1,
+      "column": 142,
+      "block": 1
+    }
+  ]
+}

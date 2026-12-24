@@ -179,9 +179,30 @@ public sealed class OlderModelTests
     {
         static string Searchable(string field) => field[..^1] + ", \"searchable\": \"A\" }";
         var older = Older(Searchable(Field("cover", Text)), Searchable(Field("image", Text)));
-        Assert.Equal(["cover", "image"], QueryEngine.SearchFields(older)["article"].Select(f => f.Key).Take(2));
+        Assert.Equal(["cover", "image"], QueryEngine.SearchFields(older).EntryType("article")!.Fields.Select(f => f.Key));
         var followed = Followed(older, Newer(Admitting(Searchable(Field("cover", Text)), "members"), Searchable(Field("image", Text))));
-        Assert.DoesNotContain("cover", QueryEngine.SearchFields(followed)["article"].Select(f => f.Key));
+        Assert.DoesNotContain("cover", QueryEngine.SearchFields(followed).EntryType("article")!.Fields.Select(f => f.Key));
+    }
+
+    [Fact]
+    public void A_search_leaves_out_a_nested_field_the_applied_model_restricts()
+    {
+        static string Searchable(string field) => field[..^1] + ", \"searchable\": \"A\" }";
+        static string WithRules(string field, string rules) => field[..^1] + ", " + rules + " }";
+        var card = Field("card", "\"kind\": \"component\", \"components\": [\"card\"]");
+        ContentSchema WithStrap(string hash, string strap) => Model(hash, [card], Card(strap), Members);
+        var older = WithStrap("sha256:older", Searchable(Field("strap", Text)));
+        Assert.Contains(QueryEngine.SearchFields(older).Components["card"].Fields, f => f.Key == "strap");
+        // Visibility from the applied model keeps the nested field, and its branch, out of the search for every reader.
+        var hidden = Followed(older, WithStrap("sha256:newer", Admitting(Searchable(Field("strap", Text)), "members")));
+        Assert.DoesNotContain(QueryEngine.SearchFields(hidden).Components["card"].Fields, f => f.Key == "strap");
+        // A permission from the applied model keeps it out too.
+        var gated = Followed(older, WithStrap("sha256:newer", WithRules(Searchable(Field("strap", Text)), Permission("Admin"))));
+        Assert.DoesNotContain(QueryEngine.SearchFields(gated).Components["card"].Fields, f => f.Key == "strap");
+        // Personal data from the applied model is among the fields, and left out when snippets withhold it.
+        var personal = Followed(older, WithStrap("sha256:newer", WithRules(Searchable(Field("strap", Text)), Personal)));
+        Assert.Contains(QueryEngine.SearchFields(personal).Components["card"].Fields, f => f.Key == "strap");
+        Assert.DoesNotContain(QueryEngine.SearchFields(personal, personal: false).Components["card"].Fields, f => f.Key == "strap");
     }
 
     [Fact]

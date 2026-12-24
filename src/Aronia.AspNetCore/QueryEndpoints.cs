@@ -724,7 +724,7 @@ internal static class QueryApi
 
     public static IReadOnlyList<Endpoint> Endpoints { get; } =
     [
-        new("resolve", "sites/{site}/resolve", "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs } or { kind: \"redirect\", location, status, locale }; a 404 problem when nothing is there. On a site with a host per locale, locale is required (usage problem missingLocale without it).",
+        new("resolve", "sites/{site}/resolve", "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs }, { kind: \"redirect\", location, status, locale } or { kind: \"gone\", locale } for a path gone for good (410); a 404 problem when nothing is there. On a site with a host per locale, locale is required (usage problem missingLocale without it).",
             [SitePath, new("path", "query", "string", "The path, with the locale prefix (none with a host per locale), as the visitor's URL has it: it is matched percent-decoded once, and one that is decoded already can't say which of its characters were encoded, which a prefix redirect keeps.", Required: true),
              new("locale", "query", "string", "The locale the path is in: required with a host per locale, where the path doesn't say it; otherwise the path's prefix says it (a locale given is the one looked in)."), SelectQuery], "Resolved",
             async context =>

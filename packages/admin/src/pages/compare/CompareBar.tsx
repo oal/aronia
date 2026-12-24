@@ -34,7 +34,7 @@ export function CompareBar({ id, title, badges, decision, canApprove, canReject,
     <header className="compare-bar" data-testid="compare-bar">
       <Link to="/changesets/$id" params={{ id }} search={{}} activeOptions={{ exact: true }} className="compare-back" data-testid="compare-back">
         <Icon name="arrowLeft" />
-        {t("compare.back")}
+        <span className="compare-back-text">{t("compare.back")}</span>
       </Link>
       <div className="compare-heading">
         <h1 id="compare-title" className="compare-title">{title}</h1>

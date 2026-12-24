@@ -303,6 +303,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(Guid changesetId, CancellationToken ct) =>
         await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id = $1 ORDER BY entry_id, locale", MapDraft, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<(Guid EntryId, string Locale)>> GetChangesetDraftPartsAsync(Guid changesetId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0
+            ? []
+            : await ListAsync("SELECT entry_id, locale FROM drafts WHERE changeset_id = $1 AND entry_id IN (SELECT value FROM json_each($2)) ORDER BY entry_id, locale",
+                r => (r.GetGuid(0), r.GetString(1)), ct, Sql.Uuid(changesetId), Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
         await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id IN (SELECT value FROM json_each($1)) ORDER BY changeset_id, entry_id, locale", MapDraft, ct,
             Sql.UuidArray(changesetIds)).ConfigureAwait(false);
@@ -536,6 +542,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public ValueTask<ChangesetRow?> GetChangesetAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1", MapChangeset, ct, Sql.Uuid(id));
+
+    public async ValueTask<IReadOnlyDictionary<Guid, ChangesetRow>> GetChangesetsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0
+            ? new Dictionary<Guid, ChangesetRow>()
+            : (await ListAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id IN (SELECT value FROM json_each($1))", MapChangeset, ct, Sql.UuidArray(ids)).ConfigureAwait(false))
+                .ToDictionary(c => c.Id);
 
     public async ValueTask<ChangesetRow?> LockChangesetAsync(Guid id, bool exclusive, CancellationToken ct)
     {

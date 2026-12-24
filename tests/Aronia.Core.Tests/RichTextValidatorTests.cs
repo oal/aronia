@@ -130,6 +130,34 @@ public sealed class RichTextValidatorTests
     {
         var doc = JsonNode.Parse("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }, "target": "_blank" } } ] } ] } ] }""")!;
         var ex = Assert.Throws<ProblemException>(() => RichTextValidator.Validate("body", doc));
-        Assert.Contains("has the property 'target', which the rich-text schema doesn't allow here (allowed: kind, ref, title, anchor, query)", (string?)ex.Problem.Detail, StringComparison.Ordinal);
+        Assert.Contains("has the property 'target', which the rich-text schema doesn't allow here (allowed: kind, ref, title, anchor, query, newTab)", (string?)ex.Problem.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_links_new_tab_is_kept_when_true_and_false_is_removed()
+    {
+        var doc = JsonNode.Parse("""
+            { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [
+              { "type": "text", "text": "a", "marks": [ { "type": "link", "attrs": { "kind": "external", "href": "https://example.com", "newTab": true } } ] },
+              { "type": "text", "text": "b", "marks": [ { "type": "link", "attrs": { "kind": "external", "href": "https://example.com", "newTab": false } } ] },
+              { "type": "text", "text": "c", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }, "newTab": true } } ] },
+              { "type": "text", "text": "d", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }, "newTab": false } } ] }
+            ] } ] }
+            """)!;
+        var result = RichTextValidator.Validate("body", doc);
+        Assert.Equal("""
+            {"type":"doc","attrs":{"schemaVersion":1},"content":[{"type":"paragraph","content":[{"type":"text","text":"a","marks":[{"type":"link","attrs":{"kind":"external","href":"https://example.com","newTab":true}}]},{"type":"text","text":"b","marks":[{"type":"link","attrs":{"kind":"external","href":"https://example.com"}}]},{"type":"text","text":"c","marks":[{"type":"link","attrs":{"kind":"internal","ref":{"id":"0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"},"newTab":true}}]},{"type":"text","text":"d","marks":[{"type":"link","attrs":{"kind":"internal","ref":{"id":"0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"}}}]}]}]}
+            """, result.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("https://example.com", "\"yes\"")]
+    [InlineData("https://example.com", "1")]
+    [InlineData("https://example.com", "null")]
+    public void A_links_new_tab_must_be_a_boolean(string href, string newTab)
+    {
+        var doc = JsonNode.Parse($$"""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "external", "href": "{{href}}", "newTab": {{newTab}} } } ] } ] } ] }""")!;
+        var ex = Assert.Throws<ProblemException>(() => RichTextValidator.Validate("body", doc));
+        Assert.Equal("/fields/body/content/0/content/0/marks/0/attrs/newTab", ex.Problem.Errors![0].Pointer);
     }
 }

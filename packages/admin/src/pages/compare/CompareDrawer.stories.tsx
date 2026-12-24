@@ -28,7 +28,7 @@ export const Open: Story = {};
 
 export const Folded: Story = { args: { startOpen: false } };
 
-/** A published changeset's drawer (M24-B2): Looked at instead of Reviewed. */
+/** A published changeset's drawer (M24-B2): Checked instead of Reviewed. */
 export const Published: Story = { args: { wording: "looked" } };
 
 const ola = { kind: "user" as const, id: "0195f3b0-0000-7000-8000-00000000a0a1", client: null, name: "Ola Nordmann" };
