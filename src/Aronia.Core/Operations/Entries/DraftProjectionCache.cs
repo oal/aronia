@@ -384,6 +384,7 @@ internal sealed class DraftProjectionCache
 
     public void DeletedDraftDocuments(Guid entryId, IReadOnlyCollection<Guid> keep)
     {
+        // The SQL removes only the entry's own draft routes; its derived routes stay, and DeriveForAsync reads them after the cache is gone.
         foreach (var layer in _draftRouteKnown.Keys)
         {
             if (!keep.Contains(layer))

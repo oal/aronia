@@ -149,9 +149,10 @@ internal static class DraftProjection
         }
         if (!loaded.AllParts.Any(p => p.Draft is not null) && changes.Count == 0)
         {
-            if (derives)
+            if (derives && await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false) && ctx.DraftProjection is not null)
             {
-                await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false);
+                // Another transaction may have committed while this waited for the lock; what the batch cached before it is stale.
+                ctx.DraftProjection = new DraftProjectionCache(ctx);
             }
             await ReplaceDraftDocumentsAsync(ctx, layerId, loaded, [], [], source, ct).ConfigureAwait(false);
             if (derives)
@@ -178,6 +179,11 @@ internal static class DraftProjection
         {
             if (await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false))
             {
+                if (ctx.DraftProjection is not null)
+                {
+                    // Another transaction may have committed while this waited for the lock; what the batch cached before it is stale.
+                    ctx.DraftProjection = new DraftProjectionCache(ctx);
+                }
                 (documents, routes) = await BuildAsync(ctx, loaded, layerId, changes, null, ct).ConfigureAwait(false);
             }
         }
@@ -502,6 +508,14 @@ internal static class DraftProjection
             ctx.Content.DeferWrites();
             try
             {
+                var derives = inputs.Values.Any(input => ctx.Schema.FindType(input.Entry.Type) is { } type
+                    && (type.IsTreePage || type.Route?.Reference is not null || type.Route?.Mount is not null
+                        || IsReferencePrefixSource(ctx.Schema, type) || (type.IsSingleton && settingsTypes.Contains(type.Key))));
+                if (derives)
+                {
+                    // The batch reads what routes derive from; take the shared side of the draft-routes lock before it does (ADR 0022).
+                    await ctx.Content.LockDraftRoutesSharedAsync(ct).ConfigureAwait(false);
+                }
                 var layers = keep.Values.SelectMany(v => v).Select(layer => layer ?? ChangesetRules.SharedLayer).Distinct().ToList();
                 await cache.InitializeAsync(ids, inputs, ParentIds(inputs).ToList(), layers, ct).ConfigureAwait(false);
             }

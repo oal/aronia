@@ -471,6 +471,42 @@ public sealed class DerivedDraftRouteTests
         Assert.Equal("/renamed/2027/story", await PathsAsync(host, story, changeset));
     }
 
+    /// <summary>
+    /// Publishing headings of pages another changeset has renamed again while its section is renamed a second time: the publish
+    /// waits for the rename's draft-routes lock and must read the section's new path afterwards, for every page in the batch.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Publishing_headings_while_their_section_is_renamed_again_elsewhere_keeps_the_new_path(int pages)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "guides", root);
+        var ids = new List<string>();
+        for (var i = 0; i < pages; i++)
+        {
+            ids.Add(await Routes.PageAsync(host, $"p{i}", section));
+        }
+        var layer = await Cs.CreateAsync(host, "Layer");
+        (await Routes.SlugAsync(host, section, "manuals", layer)).Expect(HttpStatusCode.OK);
+        var other = await Cs.CreateAsync(host, "Headings");
+        foreach (var id in ids)
+        {
+            (await Cs.PatchAsync(host, id, layer, new JsonObject { ["slug"] = "drafted-" + id[^4..] })).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, id, other, new JsonObject { ["heading"] = "New" })).Expect(HttpStatusCode.OK);
+        }
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{section}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "handbooks" }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task PublishAsync() => (await host.Authoring.PostJson($"changesets/{other}/publish", new JsonObject(), r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
+        await AtOnceAsync(host, RenameAsync, PublishAsync);
+        foreach (var id in ids)
+        {
+            Assert.Equal("/handbooks/drafted-" + id[^4..], await PathsAsync(host, id, layer));
+        }
+    }
+
     /// <summary>Runs two writes that take the draft-routes lock at once: the first is held at its last step until the second waits for its lock.</summary>
     private static async Task AtOnceAsync(AroniaTestHost host, Func<Task> one, Func<Task> other)
     {
