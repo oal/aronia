@@ -214,7 +214,54 @@ public static class RoutePrograms
         (8, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishNb(p, s, c))),
         (3, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
         (2, Page.Select(p => (RouteCommand)new UnpublishNb(p))),
+        // Pages above pages live only in en get nb variants renamed, and sections above fallback pages move, more often.
+        (8, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishNb(p, s, c))),
+        (6, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new Rename(p, s, c))),
+        (5, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
+        (4, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new MovePage(p, q, c))),
+        (3, Slug.Select(s => (RouteCommand)new AddStory(s))),
+        (3, Page.Select(p => (RouteCommand)new Mount(p))),
     ]).Array[1, 18];
+
+    /// <summary>
+    /// Programs that first put fallback pages below a section, a mount and an nb variant of an article (a page live only
+    /// in en hangs below it), then rename the nb variant and move the section and mount: every old fallback address must
+    /// lead to the page's current address (#480), on a two- or three-locale site in canonical or redirect fallback mode.
+    /// </summary>
+    public static readonly Gen<RouteCommand[]> FallbackProgram = Gen.Select(
+        Gen.Int[0, Slugs.Length - 1], Gen.Int[0, Slugs.Length - 1], Gen.Int[0, Slugs.Length - 1], Gen.Int[0, Slugs.Length - 1],
+        Gen.Frequency(
+        [
+            (4, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new Rename(p, s, false))),
+            (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishNb(p, s, c))),
+            (2, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
+            (2, Slug.Select(s => (RouteCommand)new AddStory(s))),
+            (2, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new MovePage(p, q, c))),
+            (2, Page.Select(p => (RouteCommand)new Mount(p))),
+            (2, Page.Select(p => (RouteCommand)new UnpublishNb(p))),
+            (1, Page.Select(p => (RouteCommand)new UnpublishPage(p))),
+            (1, Page.Select(p => (RouteCommand)new RepublishPage(p))),
+            (1, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new Rename(p, s, c))),
+        ]).Array[1, 4],
+        (section, article, child, mount, tail) =>
+        {
+            static int Next(int slug, int by) => (slug + by) % Slugs.Length;
+            var nb = Next(child, 1);
+            var nb2 = Next(nb, 1);
+            return (RouteCommand[])
+            [
+                new AddPage(0, section),
+                new AddArticle(1, article),
+                new AddArticle(2, child),
+                new Mount(1),
+                new AddStory(mount),
+                new PublishNb(0, nb, false),
+                new PublishNb(0, nb2, false),
+                new Rename(1, Next(section, 1), false),
+                new Mount(0),
+                .. tail,
+            ];
+        });
 
     /// <summary>
     /// Mostly the open changeset's commands, among the published and shared-draft writes that change the paths above its pages:
@@ -315,6 +362,60 @@ public sealed class RouteProperties
     }
 
     /// <summary>
+    /// The same programs on a site in redirect fallback mode: its nb fallback routes answer redirects to en's content,
+    /// and the fallback routes and redirects keep every invariant.
+    /// </summary>
+    [Fact]
+    public async Task Routes_hold_on_a_site_in_redirect_mode()
+    {
+        await RoutePrograms.TwoLocaleProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackRedirectSite>());
+                await new RouteRunner(host, "fallbackredirect").RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(5, Iterations / 2),
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
+    /// A fallback page's old addresses lead to the page after its section and mount move and after it gets or loses its
+    /// own nb variant, in a three-locale chain (nn -> nb -> en, nb -> en) where fallback routes serve content canonically.
+    /// </summary>
+    [Fact]
+    public async Task Fallback_addresses_lead_to_the_page_on_a_three_locale_chain()
+    {
+        await RoutePrograms.FallbackProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackChainSite>());
+                await new RouteRunner(host, "fallbackchain", locales: ["en", "nb", "nn"]).RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(5, Iterations / 2),
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>The same old fallback addresses in redirect fallback mode, where they redirect before the fallback does.</summary>
+    [Fact]
+    public async Task Fallback_addresses_lead_to_the_page_in_redirect_mode()
+    {
+        await RoutePrograms.FallbackProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackRedirectSite>());
+                await new RouteRunner(host, "fallbackredirect").RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(5, Iterations / 2),
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
     /// The same programs with moves by a person whose grant covers only the section page's subtree (grant limits, M21-A):
     /// a move whose page or new parent is outside the subtree, now or in a changeset, never takes effect and, when refused
     /// for that, is refused with missingPermission; a move inside it is never refused for the limits, nor is publishing the
@@ -371,7 +472,7 @@ public sealed class RouteProperties
 }
 
 /// <summary>Runs a route program against a host of its own and checks the invariants after every step.</summary>
-public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool limitedMover = false)
+public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool limitedMover = false, string[]? locales = null)
 {
     /// <summary>The person limited to the section's subtree (reading everywhere from configuration; the limited grant is stored).</summary>
     public const string Mover = "mover@example.com";
@@ -380,7 +481,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     private Guid _section;
 
     /// <summary>The site's locales: the invariants are checked in each.</summary>
-    private readonly string[] _locales = site == "main" ? ["en"] : ["en", "nb"];
+    private readonly string[] _locales = locales ?? (site == "main" ? ["en"] : ["en", "nb"]);
 
     private readonly List<Guid> _pages = [];
     private Guid? _settings;
@@ -1782,30 +1883,33 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             foreach (var address in addresses)
             {
                 var at = address;
-                var seen = new HashSet<string>(StringComparer.Ordinal) { RoutePaths.Normalize(at) ?? at };
+                var atLocale = locale;
+                var seen = new HashSet<(string Locale, string Path)> { (atLocale, RoutePaths.Normalize(at) ?? at) };
                 for (var hop = 0; ; hop++)
                 {
-                    var resolved = await ResolveAsync(at, locale);
+                    var resolved = await ResolveAsync(at, atLocale);
                     if (resolved.Status == HttpStatusCode.NotFound)
                     {
                         break;
                     }
-                    Expect(resolved.Status == HttpStatusCode.OK, $"Resolving '{at}' in {locale} (from '{address}') answered {(int)resolved.Status}.");
+                    Expect(resolved.Status == HttpStatusCode.OK, $"Resolving '{at}' in {atLocale} (from '{address}') answered {(int)resolved.Status}.");
                     var kind = (string?)resolved.Json?["kind"];
                     if (kind is "entry" or "gone")
                     {
                         break;
                     }
                     var location = (string?)resolved.Json?["location"];
-                    Expect(kind == "redirect" && location is not null, $"Resolving '{at}' in {locale} gave {resolved.Json}.");
+                    Expect(kind == "redirect" && location is not null, $"Resolving '{at}' in {atLocale} gave {resolved.Json}.");
                     location ??= "";
                     if (location.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || location.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                     {
                         break;
                     }
                     var next = RoutePaths.Normalize(location) ?? location;
-                    Expect(seen.Add(next) && hop < 6, $"The redirect '{address}' in {locale} loops at '{location}'.");
+                    var nextLocale = (string?)resolved.Json?["locale"] ?? atLocale;
+                    Expect(seen.Add((nextLocale, next)) && hop < 6, $"The redirect '{address}' in {locale} loops at '{location}' in '{nextLocale}'.");
                     at = location;
+                    atLocale = nextLocale;
                 }
             }
 
@@ -1848,34 +1952,45 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 foreach (var address in new[] { path, path.ToUpperInvariant(), path.ToLowerInvariant() }.Distinct(StringComparer.Ordinal))
                 {
                     var at = address;
-                    var seen = new HashSet<string>(StringComparer.Ordinal) { RoutePaths.Normalize(at) ?? at };
+                    var atLocale = locale;
+                    var seen = new HashSet<(string Locale, string Path)> { (atLocale, RoutePaths.Normalize(at) ?? at) };
                     for (var hop = 0; ; hop++)
                     {
-                        var followed = await ResolveAsync(at, locale);
+                        var followed = await ResolveAsync(at, atLocale);
                         if (followed.Status == HttpStatusCode.NotFound)
                         {
                             break;
                         }
-                        Expect(followed.Status == HttpStatusCode.OK, $"Resolving the fallback '{at}' in {locale} answered {(int)followed.Status}.");
+                        Expect(followed.Status == HttpStatusCode.OK, $"Resolving the fallback '{at}' in {atLocale} answered {(int)followed.Status}.");
                         var kind = (string?)followed.Json?["kind"];
                         if (kind is "entry" or "gone")
                         {
                             break;
                         }
                         var location = (string?)followed.Json?["location"];
-                        Expect(kind == "redirect" && location is not null, $"Resolving the fallback '{at}' in {locale} gave {followed.Json}.");
+                        Expect(kind == "redirect" && location is not null, $"Resolving the fallback '{at}' in {atLocale} gave {followed.Json}.");
                         location ??= "";
                         if (location.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || location.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                         {
                             break;
                         }
                         var next = RoutePaths.Normalize(location) ?? location;
-                        Expect(seen.Add(next) && hop < 6, $"The fallback '{address}' in {locale} loops at '{location}'.");
+                        var nextLocale = (string?)followed.Json?["locale"] ?? atLocale;
+                        Expect(seen.Add((nextLocale, next)) && hop < 6, $"The fallback '{address}' in {locale} loops at '{location}' in '{nextLocale}'.");
                         at = location;
+                        atLocale = nextLocale;
                     }
                 }
                 var resolved = await ResolveAsync(path, locale);
                 var shown = (string?)resolved.Json?["entry"]?["id"];
+                if ((string?)resolved.Json?["kind"] == "redirect")
+                {
+                    // Redirect mode: the fallback route goes to the fallback locale's canonical address.
+                    var target = (string?)resolved.Json?["location"];
+                    var targetLocale = (string?)resolved.Json?["locale"] ?? locale;
+                    var reached = target is null ? resolved : await ResolveAsync(target, targetLocale);
+                    shown = reached.Status == HttpStatusCode.OK ? (string?)reached.Json?["entry"]?["id"] : null;
+                }
                 // Two pages below different parents can get one fallback path (a parent hidden by a page at its own): the older is served.
                 var served = routes.Where(r => r.Path == path).Select(r => r.Entry.ToString()).FirstOrDefault()
                     ?? fallbacks.Where(f => f.Path == path).Select(f => f.Entry.ToString()).Min(StringComparer.Ordinal);

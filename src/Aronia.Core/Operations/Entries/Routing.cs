@@ -1383,7 +1383,7 @@ internal static class Routing
         IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> existing, CancellationToken ct)
     {
         var left = outcomes
-            .SelectMany(o => existing[o.After.Entry.Id].Where(r => r is { Kind: RouteRow.Canonical, AnchorRouteId: not null } && !o.Routes.Any(p => Same(p, r))))
+            .SelectMany(o => existing[o.After.Entry.Id].Where(r => r is { Kind: RouteRow.Canonical or RouteRow.Fallback, AnchorRouteId: not null } && !o.Routes.Any(p => Same(p, r))))
             .ToList();
         if (left.Count == 0)
         {

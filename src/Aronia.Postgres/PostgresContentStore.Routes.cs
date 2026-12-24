@@ -1030,7 +1030,7 @@ internal sealed partial class PostgresContentStore
         await ListAsync(
             """
             SELECT x.path, c.path, c.entry_id, x.created_at, x.expires_at
-            FROM routes x JOIN routes c ON c.anchor_route_id = x.anchor_route_id AND c.kind = 'canonical' AND c.created_at < x.created_at
+            FROM routes x JOIN routes c ON c.anchor_route_id = x.anchor_route_id AND c.kind IN ('canonical', 'fallback') AND c.created_at < x.created_at
             WHERE x.site_id = $1 AND x.locale = $2 AND x.path = ANY ($3) AND x.kind = 'prefixRedirect' AND x.source_entry_id IS NULL
               AND NOT (x.anchor_route_id = ANY ($4)) AND (x.expires_at IS NULL OR x.expires_at > $5)
             """,
@@ -1063,7 +1063,7 @@ internal sealed partial class PostgresContentStore
                               WHERE p.site_id = e.site_id AND p.locale = e.locale AND p.kind = 'prefixRedirect' AND p.path = ANY (ARRAY(SELECT jsonb_array_elements_text(e.prefixes)))
                                 AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length(e.below)
                                     ELSE p.created_at >= e.created_at AND EXISTS (
-                                        SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind = 'canonical' AND c.created_at < p.created_at
+                                        SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind IN ('canonical', 'fallback') AND c.created_at < p.created_at
                                           AND c.path = CASE WHEN p.path = '/' THEN substr(e.path, 2) ELSE substr(e.path, length(p.path) + 2) END OFFSET 0) END
                               OFFSET 0)
             """,
@@ -1135,14 +1135,31 @@ internal sealed partial class PostgresContentStore
             Sql.UuidArray([.. excludingSubtrees])).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Deletes the route-history redirects at the paths of these entries' routes. The path of each moved route is looked
+    /// up among the redirects by index: a join over statistics from before a large publish compared every redirect with
+    /// every moved page.
+    /// </summary>
+    internal const string DeleteSupersededRedirectsSql =
+        """
+        DELETE FROM routes x
+        USING (
+            SELECT r.id
+            FROM routes c
+            CROSS JOIN LATERAL (
+                SELECT r.id FROM routes r
+                WHERE r.site_id = c.site_id AND r.locale = c.locale AND r.path = c.path
+                  AND r.kind = 'redirect' AND r.source_entry_id IS NULL
+                OFFSET 0
+            ) r
+            WHERE c.site_id = $2 AND c.locale = $3 AND c.kind IN ('canonical', 'fallback') AND c.anchor_route_id IS NULL
+              AND c.entry_id = ANY($1)
+        ) s
+        WHERE x.id = s.id
+        """;
+
     public async ValueTask DeleteSupersededRedirectsAsync(string siteId, string locale, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
-        await WriteAsync(
-            """
-            DELETE FROM routes x USING routes c
-            WHERE x.kind = 'redirect' AND x.source_entry_id IS NULL AND c.kind IN ('canonical', 'fallback') AND c.anchor_route_id IS NULL
-              AND c.site_id = x.site_id AND c.locale = x.locale AND c.path = x.path AND c.entry_id = ANY($1) AND c.site_id = $2 AND c.locale = $3
-            """,
-            ct, Sql.UuidArray([.. entryIds]), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
+        await WriteAsync(DeleteSupersededRedirectsSql, ct, Sql.UuidArray([.. entryIds]), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
 
     public async ValueTask DeleteSupersededRedirectsBelowAsync(RouteRow anchor, CancellationToken ct)
     {

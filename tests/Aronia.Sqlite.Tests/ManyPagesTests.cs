@@ -104,7 +104,8 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
     /// <summary>The steps of each statement, for each way to move the pages.</summary>
     private static async Task<Dictionary<string, Dictionary<string, int>>> StepsAsync(int pages)
     {
-        await using var host = await SqliteHost.StartAsync();
+        await using var host = await SqliteHost.StartAsync(fallback: true);
+        Assert.True(await host.CountAsync("routes WHERE kind = 'fallback'") > 0, "The root English-only page has a Norwegian fallback route.");
         var (section, other, drafted) = (await host.PageAsync("section"), await host.PageAsync("other"), await host.PageAsync("drafted"));
         var journal = await PublishAsync(new CreateEntry
         {

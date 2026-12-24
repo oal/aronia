@@ -1152,7 +1152,12 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
 - **Route history.** When a canonical path changes or goes away, or a page's fallback path in a locale where it isn't
   live changes or goes away, the old path becomes a redirect to the entry for three years (05). Resolve follows it to
   the entry's current URL in the same locale with a 301 (its canonical path, else its fallback route there), or answers
-  404 with reason `gone` while the entry isn't live there. A page published at a path supersedes the redirect there,
+  404 with reason `gone` while the entry isn't live there. A route-history redirect carries only the entry and its
+  current address, not its document: it shows the new address to a reader who can't read the entry, also from the old
+  address of a restricted fallback page that later gets a variant of its own in that locale, as for any page with its
+  own variant; following it to the page then says `restricted` ([09](09-security.md#visibility-m20)). A fallback route,
+  by contrast, serves the fallback's document, so a reader who can't read it gets `restricted` at that address itself.
+  A page published at a path supersedes the redirect there,
   and so does one that comes to it because its mount or reference prefix moves, or a fallback route that lands there; a
   page that later gets a variant of its own in that locale keeps the redirect from its old fallback path, and moving
   back takes it again and keeps one redirect at the path it left. A page that leaves its path below a mount or a

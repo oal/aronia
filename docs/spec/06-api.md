@@ -1216,8 +1216,9 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
   403, otherwise), with the visibility it needs (`visibility: ["members"]`). Everything else leaves the entry out as
   now. GraphQL reports it as an error with `extensions.code: "restricted"` and the same `visibility`. *As built
   (M20-A)*: the `visibility` is the effective one, a list of requirements that must all hold (`[["members"]]`), and
-  the problem is `no-store`; a fallback route or a route-history redirect leads to the page, which then says
-  `restricted`.
+  the problem is `no-store`; a fallback route leads to the page, which then says `restricted`. A route-history
+  redirect, also from the old address of a restricted fallback page that later got its own variant, carries the new
+  address to anyone, and following it to the page says `restricted`.
 - **Fields with a visibility** are left out of documents for readers they don't admit, at every path (expanded
   references, batch, GraphQL, typed reads); `where` and `sort` on one are `usage`/`fieldHidden` for such a reader, and
   `select` leaves it out. In the GraphQL schema such a field is nullable. *As built (M20-B)*: omitted from every

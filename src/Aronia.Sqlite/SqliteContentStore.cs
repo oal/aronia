@@ -1217,7 +1217,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             """
             SELECT x.path, c.path, c.entry_id, x.created_at, x.expires_at
             FROM routes x INDEXED BY routes_prefix_redirect
-            CROSS JOIN routes c INDEXED BY routes_anchored ON c.anchor_route_id = x.anchor_route_id AND c.kind = 'canonical' AND c.created_at < x.created_at
+            CROSS JOIN routes c INDEXED BY routes_anchored ON c.anchor_route_id = x.anchor_route_id AND c.kind IN ('canonical', 'fallback') AND c.created_at < x.created_at
             WHERE x.site_id = $1 AND x.locale = $2 AND x.path IN (SELECT value FROM json_each($3)) AND x.kind = 'prefixRedirect' AND x.source_entry_id IS NULL
               AND x.anchor_route_id NOT IN (SELECT value FROM json_each($4)) AND (x.expires_at IS NULL OR x.expires_at > $5)
             """,
@@ -1244,7 +1244,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                                   WHERE p.site_id = $1 AND p.locale = $2 AND p.kind = 'prefixRedirect' AND p.path IN (SELECT value FROM json_each($8))
                                     AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length($7)
                                         ELSE p.created_at >= $6 AND EXISTS (
-                                            SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind = 'canonical' AND c.created_at < p.created_at
+                                            SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind IN ('canonical', 'fallback') AND c.created_at < p.created_at
                                               AND c.path = CASE WHEN p.path = '/' THEN substr($3, 2) ELSE substr($3, length(p.path) + 2) END) END)
                 """,
                 ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Uuid(redirect.EntryId), Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt),

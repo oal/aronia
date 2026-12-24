@@ -1202,7 +1202,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>What a fallback route serves: the page in the first locale of the chain where it is live.</summary>
     private static RouteRow? FallbackTarget(SiteDefinition site, string locale, IReadOnlyCollection<RouteRow> routes) =>
-        site.Fallbacks(locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
+        site.Fallbacks(locale).Select(l => routes.FirstOrDefault(r => r.Kind == RouteRow.Canonical && r.Locale == l)).FirstOrDefault(r => r is not null);
 
     /// <summary>
     /// The page a redirect without a location leads to. Route history redirects within the locale; a page that isn't live there any

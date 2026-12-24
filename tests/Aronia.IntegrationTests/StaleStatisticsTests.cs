@@ -42,6 +42,14 @@ public sealed class StaleStatisticsTests(ITestOutputHelper output)
                 FROM entries e, (SELECT unnest(ARRAY['{Guid.Empty}'::uuid, uuidv7()]) AS id) l WHERE e.type = 'story';
             INSERT INTO routes (site_id, locale, path, entry_id, kind, status, created_at)
                 SELECT 'main', 'en', '/was/p-' || e.revision, e.id, 'redirect', 301, e.created_at FROM entries e WHERE e.type = 'story';
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'main', 'en', '/moved/p-' || e.revision, e.id, 'canonical', e.created_at FROM entries e WHERE e.type = 'story';
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'main', 'en', '/moved/p-' || e.revision, e.id, 'redirect', e.created_at FROM entries e WHERE e.type = 'story';
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'canonical', 'nb', '/nb/fallback/p-' || e.revision, e.id, 'fallback', e.created_at FROM entries e WHERE e.type = 'story';
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'canonical', 'nb', '/nb/fallback/p-' || e.revision, e.id, 'redirect', e.created_at FROM entries e WHERE e.type = 'story';
             """);
         var pages = (Guid[])(await ScalarAsync(connection, "SELECT array_agg(id) FROM entries WHERE type = 'story'"))!;
         var paths = Enumerable.Range(1, Pages).Select(n => $"/was/p-{n}").ToArray();
@@ -63,6 +71,8 @@ public sealed class StaleStatisticsTests(ITestOutputHelper output)
                 ("the canonical routes of all pages are read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, pages], Pages),
                 ("the canonical route of one page is read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, one], 1),
                 ("redirects at the paths of all pages are deleted", PostgresContentStore.DeleteHistoryRedirectsSql, ["main", "en", paths], Pages),
+                ("redirects at the paths of the moved pages' canonical routes are deleted", PostgresContentStore.DeleteSupersededRedirectsSql, [pages, "main", "en"], Pages),
+                ("redirects at the paths of the moved pages' fallback routes are deleted", PostgresContentStore.DeleteSupersededRedirectsSql, [pages, "canonical", "nb"], Pages),
             })
             {
                 var (rows, plan) = await RowsAsync(connection, sql, parameters);
