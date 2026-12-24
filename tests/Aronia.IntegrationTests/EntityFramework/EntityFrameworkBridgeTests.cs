@@ -632,6 +632,63 @@ public sealed class EntityFrameworkBridgeTests
     }
 
     [Fact]
+    public async Task Ordering_inside_a_group_by_uses_the_key_in_both_directions_with_nulls_and_empty_text()
+    {
+        await using var host = await StartSortingAsync();
+        var rows = new (string Name, string? Value, bool Missing)[]
+        {
+            ("alesund", "Ålesund", false), ("alta", "Alta", false), ("ten", "Chapter 10", false), ("two", "Chapter 2", false),
+            ("empty", "", false), ("null", null, false), ("missing", null, true), ("zoo", "Zoo", false),
+        };
+        var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await using var transaction = await db.BeginAsync();
+            foreach (var (name, value, missing) in rows)
+            {
+                var id = Guid.NewGuid();
+                ids[name] = id;
+                var fields = new JsonObject { ["heading"] = name };
+                if (!missing)
+                {
+                    fields["lede"] = value is null ? null : JsonValue.Create(value);
+                }
+                await InsertPublishedAsync(db, id, "sortedPage", "sorting", "en", fields, name);
+            }
+            await transaction.CommitAsync(Ct);
+        }
+
+        var all = ids.Values.ToArray();
+        var refs = all.Select(id => new Ref<SortedPage>(id)).ToArray();
+        var apiAsc = await QueryApiOrderAsync(host, "sortedPage", "en", all, "lede");
+        var apiDesc = await QueryApiOrderAsync(host, "sortedPage", "en", all, "-lede");
+        await using var context = SortingDbContext(host);
+        // Give each row a distinct visibility tag so string.Join over the order writes it; Reader.Preview reads them all.
+        var tags = ids.ToDictionary(pair => pair.Value, pair => pair.Key);
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            foreach (var (id, tag) in tags)
+            {
+                await db.ExecuteAsync("UPDATE aronia.published_documents SET visibility = $1 WHERE entry_id = $2", tag, id);
+            }
+        }
+        var groups = context.Published<SortedPage>(SortingSite.Definition, "en", Reader.Preview).Where(d => refs.Contains(d.Id)).GroupBy(d => d.Locale);
+
+        var firsts = await groups.Select(g => new
+        {
+            Asc = g.OrderBy(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).First().Id.Id,
+            Desc = g.OrderByDescending(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).First().Id.Id,
+        }).SingleAsync(Ct);
+        Assert.Equal(apiAsc[0], firsts.Asc);
+        Assert.Equal(apiDesc[0], firsts.Desc);
+
+        var joinedAsc = await groups.Select(g => string.Join(",", g.OrderBy(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Visibility))).SingleAsync(Ct);
+        var joinedDesc = await groups.Select(g => string.Join(",", g.OrderByDescending(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Visibility))).SingleAsync(Ct);
+        Assert.Equal(string.Join(",", apiAsc.Select(id => tags[id])), joinedAsc);
+        Assert.Equal(string.Join(",", apiDesc.Select(id => tags[id])), joinedDesc);
+    }
+
+    [Fact]
     public async Task A_renamed_sortable_field_orders_by_its_key_and_no_sort_key_column_is_exposed()
     {
         Assert.DoesNotContain(typeof(PublishedDocument<SortedPage>).GetProperties(BindingFlags.Public | BindingFlags.Instance), p => p.Name == "SortKeys");
