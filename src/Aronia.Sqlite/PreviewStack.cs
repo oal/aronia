@@ -38,7 +38,7 @@ internal static class PreviewStack
         AND NOT EXISTS (SELECT 1 FROM temp.stack_overlay_routes o WHERE o.entry_id = r.entry_id AND o.site_id = r.site_id AND o.locale = r.locale)
         """;
 
-    private const string Columns = "site_id, entry_id, locale, type, visibility, doc, published_at", Read = Columns + ", head";
+    private const string Columns = "site_id, entry_id, locale, type, visibility, sort_keys, doc, published_at", Read = Columns + ", head";
 
     private static readonly string[] Schema =
     [
@@ -51,14 +51,14 @@ internal static class PreviewStack
         CREATE TEMP VIEW stack_own_documents AS
         SELECT {Read}, priority FROM temp.stack_overlay_documents WHERE NOT tombstone
         UNION ALL
-        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.doc, d.published_at, d.head, own.n
+        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.sort_keys, d.doc, d.published_at, d.head, own.n
         FROM temp.stack_layers own CROSS JOIN main.draft_documents d ON d.layer_id = own.id
         WHERE NOT d.tombstone AND NOT {AnyLayer("draft_documents", "d", " AND l.n > own.n")}
           AND NOT EXISTS (SELECT 1 FROM temp.stack_overlay_documents o WHERE o.entry_id = d.entry_id AND o.locale = d.locale AND o.site_id IS d.site_id)
         """,
         $"""
         CREATE TEMP VIEW stack_documents AS
-        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.doc, d.published_at, d.head, 0 AS priority FROM main.published_documents d WHERE {Untouched}
+        SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, d.sort_keys, d.doc, d.published_at, d.head, 0 AS priority FROM main.published_documents d WHERE {Untouched}
         UNION ALL
         SELECT {Read}, priority FROM temp.stack_own_documents
         """,
@@ -122,9 +122,9 @@ internal static class PreviewStack
         }
         foreach (var d in stack.Overlay?.Documents ?? [])
         {
-            db.Execute($"INSERT INTO temp.stack_overlay_documents ({Columns}, tombstone, priority) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-                Sql.Text(d.SiteId), Sql.Uuid(d.EntryId), Sql.Text(d.Locale), Sql.Text(d.Type), Sql.Text(d.Visibility), Sql.Jsonb(d.DocumentJson), Sql.Time(d.PublishedAt),
-                Sql.Bool(d.Tombstone), Sql.Long(d.Priority));
+            db.Execute($"INSERT INTO temp.stack_overlay_documents ({Columns}, tombstone, priority) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                Sql.Text(d.SiteId), Sql.Uuid(d.EntryId), Sql.Text(d.Locale), Sql.Text(d.Type), Sql.Text(d.Visibility), Sql.Text(d.SortKeysJson), Sql.Jsonb(d.DocumentJson),
+                Sql.Time(d.PublishedAt), Sql.Bool(d.Tombstone), Sql.Long(d.Priority));
         }
         foreach (var r in stack.Overlay?.Routes ?? [])
         {

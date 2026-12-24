@@ -486,7 +486,11 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
     parameters hides typos.
 - **Sorting** (`sort=-publishedOn,title`): a name sorts by the content field when that field is `[Sortable]` in every
   queried type, otherwise by the system field of that name (so `title` sorts by the entry's title when a type's own
-  `title` field isn't `[Sortable]`). The id is always the final tie-breaker.
+  `title` field isn't `[Sortable]`). The id is always the final tie-breaker. The system `title` sort compares the
+  stored language key (`SortKeys.Of`, docs/plans/sorting.md) as bytes (`COLLATE "C"`/`BINARY`), so both storages give
+  the same order: the site's language alphabet for nb, nn, da, sv, fi, de and en, the general order for other locales,
+  numbers by value, and each document's key made in its own locale's rules. Missing, null and empty titles sort last
+  ascending and first descending. Content text fields still use the database's order.
 
 ### Errors
 
@@ -995,14 +999,19 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   draft in the layer was last saved by them, or, without a draft, its published version was published by them);
   `mediaType`, `image/png` or `image/*` (an asset whose blob field's file, as the layer has it, has that media type).
 - **Sorts.** `sort` is `createdAt`, `updatedAt` or `title`, ascending, or descending with a leading `-`; the default is
-  `-createdAt`, newest first. `updatedAt` is the last edit (below); `title` is the title in the summary's locale
-  (`locale`, else each entry's default locale: its site's, the first site's for a shared entry; an entry not written in
-  that one is summarised in the first locale it has, by code, and one with none in the view in the first it was last
-  published in; the summary's `locale` says which), case-insensitively
-  (lower case, its first 200 characters), from the layer's draft document or the published one. Entries without a
-  title there come last in either direction, by id in the same direction (M11-A2): a draft without its title field
-  (an asset without one goes by its file's name, M14-B2). The entry id, in the same direction, breaks ties. The cursor (`next`) belongs to its sort: one passed with another sort is `badInput`, and
-  cursors from before M11-A still read as `-createdAt`'s.
+  `-createdAt`, newest first. `updatedAt` is the last edit (below); `title` follows the language's alphabet: the stored
+  key of the title in the summary's locale (`locale`, else each entry's default locale: its site's, the first site's
+  for a shared entry; an entry not written in that one is summarised in the first locale it has, by code, and one with
+  none in the view in the first it was last published in; the summary's `locale` says which), from the layer's draft
+  document or the published one. With a locale chosen a title sorts by that language's rules; without one, by the
+  language its title is shown in. Keys compare as bytes on both storages (docs/plans/sorting.md), so nb, nn, da, sv,
+  fi, de and en have their letters' order and numbers sort by value. Entries without a title there (missing, null or
+  empty) come last in either direction, by id in the same direction (M11-A2): a draft without its title field (an
+  asset without one goes by its file's name, M14-B2). The entry id, in the same direction, breaks ties. The cursor
+  (`next`) belongs to its sort and carries the key as well as the id: one passed with another sort, with an older
+  key version (the tag is `title{SortKeys.Version}`, so a cursor from before #497 or another version is `badInput`),
+  or with a key that isn't one (`SortKeys.IsKey`) is `badInput`. Cursors from before M11-A still read as
+  `-createdAt`'s.
 - **Rows** add `lastEdit: { at, by }` (the newest of the entry's drafts in the layer and its parts' published
   versions, its creation when it has neither), `scheduledAt` (when the earliest scheduled changeset that changes it
   publishes) and `deleted` (true for a deleted entry). *M14-B*: an asset's row carries `asset` (its blob field's file as
@@ -1019,7 +1028,8 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   without the shared fields) has no draft document there, so its title key and `q` read the title fields the row reads: the draft's where it
   changed them, else those last published;
   `mediaType` reads the shared draft's file, and
-  `q` always searched the shared draft documents' titles. Once the changeset holds a draft of the entry
+  `q` always searched the shared draft documents' titles. A title sort reads those titles first in one statement and
+  makes their keys in C# before the page's statement, so such an entry sorts by the key of the title its row shows. Once the changeset holds a draft of the entry
   (`changesets.addEntry`, or a write there), the row is the changeset's own and `layer` is absent. `entries.search`,
   `sites.tree` and where used summarise such entries the same way (below). The admin marks them "Shared draft only"
   with **Add to changeset** ([13](13-admin.md#changesets)). Locale and status filters still read the changeset's view
@@ -1424,8 +1434,10 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   every replica; unset, a random key made once and kept in the system schema's `system_keys`, which every replica
   shares): it can be passed on in a page's link without saying anything of the row it stands at, which another reader may not see, and the same position is always the same cursor. It is bound to the site, locale, types, `where` and `sort` (`where` canonicalized since M10-A: object keys sorted at
   every level, arrays in order, so the same filter from a query string, a POST body, a GraphQL literal or GraphQL
-  variables shares its cursors); a cursor sent with another query, altered, or carrying
-  values that don't fit the sort keys (or a feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500 (default 50). `count=exact` adds `total`
+  variables shares its cursors); when the sort uses a language key (system `title`) the fingerprint also carries the
+  key version, so a cursor from before #497 or another version is `badCursor`. A cursor sent with another query,
+  altered, or carrying values that don't fit the sort keys (a title key that isn't one `SortKeys.IsKey` makes, or a
+  feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500 (default 50). `count=exact` adds `total`
   from the same snapshot.
 - **Caching.** Every JSON body carries `meta.cacheTags`, the same tags as the header (`Aronia:Cache:TagHeader`, default
   `Cache-Tag`). Entries whose fields or system data are returned (items, tree nodes, expanded references, shared

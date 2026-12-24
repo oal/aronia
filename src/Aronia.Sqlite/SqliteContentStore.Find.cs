@@ -1,3 +1,4 @@
+using Aronia.Content;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Aronia.Storage;
@@ -6,6 +7,70 @@ namespace Aronia.Sqlite;
 
 internal sealed partial class SqliteContentStore
 {
+    /// <summary>The title of an entry the changeset drafts but has no draft document of in <paramref name="at"/>, read by SQLite.</summary>
+    private static string UnprojectedTitle(string at, string changeset, string titleFields) => $"""
+        (SELECT tv.value FROM (
+            SELECT tf.key AS n, (
+                SELECT CASE WHEN json_type(held.data -> (tf.value ->> 1)) = 'text' THEN held.data ->> (tf.value ->> 1) END FROM (
+                    SELECT tp.locale, CASE WHEN tf.value ->> 1 IN (SELECT value FROM json_each(td.changed_fields)) THEN td.data
+                                           WHEN tp.published_version_id IS NOT NULL THEN (SELECT v.data FROM versions v WHERE v.id = tp.published_version_id)
+                                           ELSE (SELECT v.data FROM versions v WHERE v.entry_id = tp.entry_id AND v.locale = tp.locale AND v.kind = 'published'
+                                                 ORDER BY v.number DESC LIMIT 1) END AS data
+                    FROM parts tp LEFT JOIN drafts td ON td.entry_id = tp.entry_id AND td.locale = tp.locale AND td.changeset_id = {changeset}
+                    WHERE tp.entry_id = e.id AND tp.locale IN ({at}, '')
+                ) held WHERE held.data -> (tf.value ->> 1) IS NOT NULL ORDER BY held.locale DESC LIMIT 1) AS value
+            FROM json_each({titleFields}) tf WHERE tf.value ->> 0 = e.type) tv
+         WHERE trim(tv.value, ' ' || char(9, 10, 13)) <> ''
+           AND EXISTS (SELECT 1 FROM drafts td WHERE td.entry_id = e.id AND td.changeset_id = {changeset})
+           AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND ({at} = '' OR dd.locale = {at}))
+         ORDER BY tv.n LIMIT 1)
+        """;
+
+    /// <summary>The keys of the unprojected titles a changeset's title sort reads, in one statement and made in C#.</summary>
+    private async ValueTask<string> ReadTitleKeysAsync(EntryFindQuery query, CancellationToken ct)
+    {
+        var rows = await ListAsync(
+            $"""
+            WITH members AS MATERIALIZED (
+                SELECT d.entry_id FROM drafts d WHERE d.changeset_id = $1
+                UNION SELECT ch.entry_id FROM changes ch WHERE ch.changeset_id = $1
+                UNION SELECT dd.entry_id FROM draft_documents dd WHERE dd.layer_id = $1
+                UNION SELECT e.id FROM entries e WHERE e.created_in = $1
+            ),
+            targets AS MATERIALIZED (
+                SELECT e.id, e.type,
+                       coalesce((SELECT s.default_locale FROM sites s WHERE s.id = e.site_id),
+                                (SELECT s.default_locale FROM sites s WHERE s.ordinal IS NOT NULL ORDER BY s.ordinal LIMIT 1)) AS site_locale
+                FROM members m JOIN entries e ON e.id = m.entry_id
+            ),
+            locales AS MATERIALIZED (
+                SELECT DISTINCT locale FROM (
+                    SELECT p.locale AS locale FROM parts p WHERE p.entry_id IN (SELECT id FROM targets) AND p.locale <> ''
+                    UNION SELECT site_locale FROM targets WHERE site_locale IS NOT NULL
+                    UNION SELECT $2 WHERE $2 IS NOT NULL
+                    UNION SELECT dd.locale FROM draft_documents dd WHERE dd.layer_id = $1 AND dd.entry_id IN (SELECT id FROM targets) AND dd.locale <> ''
+                    UNION SELECT pd.locale FROM published_documents pd WHERE pd.entry_id IN (SELECT id FROM targets) AND pd.locale <> ''
+                )
+            )
+            SELECT x.entry_id, x.locale, x.title FROM (
+                SELECT e.id AS entry_id, l.locale, {UnprojectedTitle("l.locale", "$1", "$3")} AS title
+                FROM targets e CROSS JOIN locales l
+                WHERE EXISTS (SELECT 1 FROM drafts td WHERE td.entry_id = e.id AND td.changeset_id = $1)
+            ) x WHERE x.title IS NOT NULL
+            """,
+            r => (Id: r.GetGuid(0), Locale: r.GetString(1), Title: r.GetText(2)), ct,
+            Sql.Uuid(query.Changeset), Sql.Text(query.TitleLocale), Sql.Text(new JsonArray([.. query.TitleFields.Select(f => (JsonNode)new JsonArray(JsonValue.Create(f.Type), JsonValue.Create(f.Field)))]).ToJsonString())).ConfigureAwait(false);
+        var keys = new JsonArray();
+        foreach (var (id, locale, title) in rows)
+        {
+            if (title is not null && DocumentSortKeys.TitleKey(title, locale) is { } key)
+            {
+                keys.Add((JsonNode)new JsonArray(JsonValue.Create(id.ToString()), JsonValue.Create(locale), JsonValue.Create(key)));
+            }
+        }
+        return keys.ToJsonString();
+    }
+
     /// <summary>
     /// <c>entries.find</c> over <c>entry_find_keys</c>: the shared rows, or in a changeset's view the published rows of the
     /// entries it doesn't touch and the changeset's own entries, whose keys are computed here.
@@ -14,6 +79,9 @@ internal sealed partial class SqliteContentStore
     {
         ArgumentNullException.ThrowIfNull(query);
         await RefreshFindKeysAsync(ct).ConfigureAwait(false);
+        var titleKeysJson = query.Sort == EntrySorts.Title && query.Changeset is not null
+            ? await ReadTitleKeysAsync(query, ct).ConfigureAwait(false)
+            : "[]";
         var parameters = new List<SqliteParameter>();
         string Param(SqliteParameter p)
         {
@@ -24,6 +92,7 @@ internal sealed partial class SqliteContentStore
         var variantTypes = Param(Sql.TextArray(query.VariantTypes));
         var keyed = query.Status is "draft" or "published" or "changed";
         var title = query.Sort == EntrySorts.Title;
+        var titleKeysParam = title && changeset is not null ? Param(Sql.Text(titleKeysJson)) : null;
         var direction = query.Descending ? "DESC" : "ASC";
         var limit = Param(Sql.Int(query.Limit));
 
@@ -143,6 +212,7 @@ internal sealed partial class SqliteContentStore
                     UNION SELECT dd.entry_id FROM draft_documents dd WHERE dd.layer_id = {changeset}
                     UNION SELECT e.id FROM entries e WHERE e.created_in = {changeset}
                 ),
+                {(title ? $"title_keys AS MATERIALIZED (SELECT value ->> 0 AS entry_id, value ->> 1 AS locale, value ->> 2 AS key FROM json_each({titleKeysParam}))," : "")}
                 """;
             page += "\nUNION ALL\n" + OwnEntries();
         }
@@ -189,35 +259,20 @@ internal sealed partial class SqliteContentStore
                 """;
             // The title of an entry the changeset drafts but has no draft document of in the locale: the first title field with text,
             // each from the variant, else the invariant part, as the changeset has it.
-            string Unprojected(string at) => $"""
-                (SELECT tv.value FROM (
-                    SELECT tf.key AS n, (
-                        SELECT CASE WHEN json_type(held.data -> (tf.value ->> 1)) = 'text' THEN held.data ->> (tf.value ->> 1) END FROM (
-                            SELECT tp.locale, CASE WHEN tf.value ->> 1 IN (SELECT value FROM json_each(td.changed_fields)) THEN td.data
-                                                   WHEN tp.published_version_id IS NOT NULL THEN (SELECT v.data FROM versions v WHERE v.id = tp.published_version_id)
-                                                   ELSE (SELECT v.data FROM versions v WHERE v.entry_id = tp.entry_id AND v.locale = tp.locale AND v.kind = 'published'
-                                                         ORDER BY v.number DESC LIMIT 1) END AS data
-                            FROM parts tp LEFT JOIN drafts td ON td.entry_id = tp.entry_id AND td.locale = tp.locale AND td.changeset_id = {changeset}
-                            WHERE tp.entry_id = e.id AND tp.locale IN ({at}, '')
-                        ) held WHERE held.data -> (tf.value ->> 1) IS NOT NULL ORDER BY held.locale DESC LIMIT 1) AS value
-                    FROM json_each({titleFields}) tf WHERE tf.value ->> 0 = e.type) tv
-                 WHERE trim(tv.value, ' ' || char(9, 10, 13)) <> ''
-                   AND EXISTS (SELECT 1 FROM drafts td WHERE td.entry_id = e.id AND td.changeset_id = {changeset})
-                   AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND ({at} = '' OR dd.locale = {at}))
-                 ORDER BY tv.n LIMIT 1)
-                """;
+            string Unprojected(string at) => UnprojectedTitle(at, changeset!, titleFields);
             var key = query.Sort switch
             {
                 EntrySorts.CreatedAt => "e.created_at",
                 EntrySorts.Title => $"""
-                    substr(nullif(fold(coalesce(
-                        (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
+                    coalesce(
+                        (SELECT nullif(dd.sort_keys ->> '$."sys.title"', '!!') FROM draft_documents dd
                          WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone ORDER BY dd.site_id NULLS LAST LIMIT 1),
-                        (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1),
-                        (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
+                        (SELECT nullif(pd.sort_keys ->> '$."sys.title"', '!!') FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1),
+                        (SELECT nullif(dd.sort_keys ->> '$."sys.title"', '!!') FROM draft_documents dd
                          WHERE {ReadsShared("e.id")} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
                          ORDER BY dd.site_id NULLS LAST LIMIT 1),
-                        {Unprojected("e.title_locale")})), ''), 1, 200)
+                        (SELECT tk.key FROM title_keys tk WHERE tk.entry_id = e.id AND tk.locale = e.title_locale)
+                    )
                     """,
                 _ => $"coalesce(({LastEdit("at")}), e.created_at)",
             };

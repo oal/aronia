@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Aronia.Content;
 using Aronia.Problems;
 using Aronia.Schema;
 
@@ -94,7 +95,11 @@ public sealed record StackOverlay(IReadOnlyList<OverlayDocument> Documents, IRea
 
 /// <summary>A merged document: the columns of a document row, <c>Priority</c> being the highest layer it merges (1-based).</summary>
 public sealed record OverlayDocument(string? SiteId, Guid EntryId, string Locale, string Type, string Visibility, bool Tombstone, string DocumentJson,
-    DateTimeOffset? PublishedAt, long Priority);
+    DateTimeOffset? PublishedAt, long Priority)
+{
+    /// <summary>The document's <c>sort_keys</c> JSON: its title key, or null for a tombstone.</summary>
+    public string? SortKeysJson { get; init; }
+}
 
 /// <summary>A page's canonical route in the stack after merging; a null path means it has none there.</summary>
 public sealed record OverlayRoute(string SiteId, string Locale, Guid EntryId, string? Path, string? AnchorKey, Guid? AnchorEntryId, string? AnchorPath);
@@ -876,7 +881,7 @@ public static class QueryParser
         switch (key.Field.System)
         {
             case SystemField.Title:
-                return true;
+                return value is null || SortKeys.IsKey(value);
             case not null:
                 return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _);
             default:

@@ -404,6 +404,9 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
     // Cursors: base64url of "{sort}|{key}|{id}", the key the last row's sort key (ticks, or the title as sorted). A cursor
     // from before sorting ("{ticks}:{id}") is the default order's.
 
+    /// <summary>The sort tag of a title cursor: its key version is part of it, so an older cursor is refused.</summary>
+    private static string TitleSortTag => EntrySorts.Title + Aronia.Content.SortKeys.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     private static string EncodeCursor(string sort, bool descending, EntryFindRow row)
     {
         var key = sort switch
@@ -412,7 +415,8 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
             EntrySorts.UpdatedAt => row.LastEditAt.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture),
             _ => row.CreatedAt.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture),
         };
-        return Convert.ToBase64String(Encoding.UTF8.GetBytes($"{(descending ? "-" : "")}{sort}|{key}|{row.Id}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var tag = sort == EntrySorts.Title ? TitleSortTag : sort;
+        return Convert.ToBase64String(Encoding.UTF8.GetBytes($"{(descending ? "-" : "")}{tag}|{key}|{row.Id}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
     private static EntryFindPosition? DecodeCursor(string? cursor, string sort, bool descending)
@@ -438,9 +442,10 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
                 var last = text.LastIndexOf('|');
                 (order, key, id) = (text[..first], text[(first + 1)..last], Guid.Parse(text[(last + 1)..]));
             }
-            if (order != (descending ? "-" : "") + sort)
+            var tag = sort == EntrySorts.Title ? TitleSortTag : sort;
+            if (order != (descending ? "-" : "") + tag || (sort == EntrySorts.Title && key.Length > 0 && !Aronia.Content.SortKeys.IsKey(key)))
             {
-                throw new FormatException("The cursor is another sort's.");
+                throw new FormatException("The cursor is another sort's, or its key isn't one.");
             }
             return sort == EntrySorts.Title
                 ? new EntryFindPosition(null, key, id)

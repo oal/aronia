@@ -22,7 +22,7 @@ public sealed class SummaryLocaleTests
         var draft = await Entries.CreateAsync(host, Norwegian("zoologi", "Zoologi", author, root));
 
         var found = (await host.Authoring.GetJson("entries?type=article&sort=title")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
-        Assert.Equal([live, english, draft], found.Select(i => (string)i!["id"]!).Where(id => id != root));
+        Assert.Equal([english, draft, live], found.Select(i => (string)i!["id"]!).Where(id => id != root));
         AssertSummary(found, live, "nb", "Aapent", "published");
         AssertSummary(found, draft, "nb", "Zoologi", "unpublished");
         AssertSummary(found, english, "en", "Middle", "published");

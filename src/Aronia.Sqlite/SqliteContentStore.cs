@@ -1,3 +1,4 @@
+using Aronia.Content;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -119,24 +120,43 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         UNION SELECT id FROM entries WHERE $4 AND (site_id IS NULL OR site_id IN (SELECT value FROM json_each($3)))
         """;
 
-    /// <summary>A title's sort key in a locale (an expression's text): of the shared draft where <c>drafted</c> says it counts, else of the published document.</summary>
-    private static string FindKeyTitle(string row, string locale) => $"""
-        substr(nullif(fold(coalesce(
-            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
-             WHERE ({row}.shared OR {row}.first_published_at IS NULL)
-               AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = {row}.id AND dd.locale = {locale} AND NOT dd.tombstone
-             ORDER BY dd.site_id NULLS LAST LIMIT 1),
-            (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = {row}.id AND pd.locale = {locale}
-             ORDER BY pd.site_id NULLS LAST LIMIT 1))), ''), 1, 200)
+    /// <summary>The entries whose find keys are written, with what a title key is read against.</summary>
+    private static readonly string FindKeyTargets = $"""
+        SELECT e.id, e.type, e.site_id, e.lifecycle, e.created_at, v.shared, inv.published_version_id, inv.first_published_at,
+               coalesce((SELECT s.default_locale FROM sites s WHERE s.id = e.site_id),
+                        (SELECT s.default_locale FROM sites s WHERE s.ordinal IS NOT NULL ORDER BY s.ordinal LIMIT 1)) AS site_locale
+        FROM entries e JOIN (SELECT 1 AS shared UNION ALL SELECT 0) v JOIN parts inv ON inv.entry_id = e.id AND inv.locale = ''
+        WHERE e.id IN ({FindKeyEntries}) AND e.created_in IS NULL
+        """;
+
+    /// <summary>The key map of <see cref="RefreshFindKeys"/>: per target entry, view and locale, the key of the title <c>entry_find_keys</c> reads there.</summary>
+    private static readonly string RefreshKeysSql = $"""
+        WITH e AS MATERIALIZED (
+            {FindKeyTargets}
+        ),
+        locales AS MATERIALIZED (
+            SELECT DISTINCT locale FROM (
+                SELECT p.locale AS locale FROM parts p JOIN e ON e.id = p.entry_id WHERE p.locale <> ''
+                UNION SELECT e.site_locale FROM e WHERE e.site_locale IS NOT NULL
+                UNION SELECT dd.locale FROM draft_documents dd JOIN e ON e.id = dd.entry_id
+                      WHERE dd.layer_id = '00000000-0000-0000-0000-000000000000' AND NOT dd.tombstone AND dd.locale <> ''
+                UNION SELECT pd.locale FROM published_documents pd JOIN e ON e.id = pd.entry_id WHERE pd.locale <> ''
+            )
+        )
+        SELECT e.id, e.shared, l.locale,
+               CASE WHEN (e.shared = 1 OR e.first_published_at IS NULL) THEN
+                   (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
+                    WHERE dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone
+                    ORDER BY dd.site_id NULLS LAST LIMIT 1)
+               END AS draft_title,
+               (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd
+                WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id NULLS LAST LIMIT 1) AS published_title
+        FROM e CROSS JOIN locales l
         """;
 
     private static readonly string InsertFindKeys = $"""
         WITH e AS MATERIALIZED (
-            SELECT e.id, e.type, e.site_id, e.lifecycle, e.created_at, v.shared, inv.published_version_id, inv.first_published_at,
-                   coalesce((SELECT s.default_locale FROM sites s WHERE s.id = e.site_id),
-                            (SELECT s.default_locale FROM sites s WHERE s.ordinal IS NOT NULL ORDER BY s.ordinal LIMIT 1)) AS site_locale
-            FROM entries e JOIN (SELECT 1 AS shared UNION ALL SELECT 0) v JOIN parts inv ON inv.entry_id = e.id AND inv.locale = ''
-            WHERE e.id IN ({FindKeyEntries}) AND e.created_in IS NULL
+            {FindKeyTargets}
         ),
         l AS MATERIALIZED (
             SELECT e.*, coalesce(
@@ -150,14 +170,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             FROM e
         ),
         k AS MATERIALIZED (
-            SELECT l.*, {FindKeyTitle("l", "l.title_locale")} AS default_key,
+            SELECT l.*, km.key AS default_key,
                    (SELECT max(w.at) FROM (
                         SELECT d.updated_at AS at FROM drafts d WHERE l.shared AND d.entry_id = l.id AND d.changeset_id IS NULL
                         UNION ALL
                         SELECT pv.created_at FROM parts vp JOIN versions pv ON pv.id = vp.published_version_id WHERE vp.entry_id = l.id) w) AS edited_at,
                    l.shared AND EXISTS (SELECT 1 FROM tree_types tt WHERE tt.type = l.type)
                        AND NOT EXISTS (SELECT 1 FROM placements pl WHERE pl.entry_id = l.id) AS unplaced
-            FROM l
+            FROM l LEFT JOIN temp.entry_find_keymap km ON km.entry_id = l.id AND km.shared = l.shared AND km.locale = l.title_locale
         )
         INSERT INTO entry_find_keys (entry_id, shared, locale, type, site_id, lifecycle, status, title_key, default_title_key, edited_at, editor, tree_parent, tree_key)
         SELECT k.id, k.shared, p.locale, k.type, k.site_id, k.lifecycle,
@@ -165,14 +185,15 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                     WHEN k.shared AND EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = k.id AND d.locale IN (p.locale, '') AND d.changeset_id IS NULL
                                               AND json_array_length(d.changed_fields) > 0) THEN 'changed'
                     ELSE 'published' END,
-               CASE WHEN p.locale = '' OR p.locale = k.title_locale THEN k.default_key ELSE {FindKeyTitle("k", "p.locale")} END,
+               CASE WHEN p.locale = '' OR p.locale = k.title_locale THEN k.default_key ELSE km.key END,
                k.default_key,
                coalesce(k.edited_at, k.created_at),
                coalesce(CASE WHEN k.shared THEN (SELECT d.updated_by ->> 'id' FROM drafts d WHERE d.entry_id = k.id AND d.locale = p.locale AND d.changeset_id IS NULL) END,
                         (SELECT pv.actor ->> 'id' FROM versions pv WHERE pv.id = p.published_version_id)),
                CASE WHEN k.unplaced AND p.locale = '' THEN coalesce(dp.parent_id, '00000000-0000-0000-0000-000000000000') END,
                CASE WHEN k.unplaced AND p.locale = '' THEN dp.sort_key END
-        FROM k JOIN parts p ON p.entry_id = k.id LEFT JOIN draft_places dp ON dp.entry_id = k.id
+        FROM k JOIN parts p ON p.entry_id = k.id LEFT JOIN temp.entry_find_keymap km ON km.entry_id = k.id AND km.shared = k.shared AND km.locale = p.locale
+        LEFT JOIN draft_places dp ON dp.entry_id = k.id
         WHERE p.locale = '' OR p.published_version_id IS NOT NULL
               OR (k.shared AND EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = k.id AND d.locale = p.locale AND d.changeset_id IS NULL))
         """;
@@ -201,7 +222,24 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         _findKeySitesTouched.Clear();
         _findKeyTreeTypesTouched.Clear();
         SqliteParameter[] parameters = [Sql.UuidArray(ids), Sql.TextArray(types), Sql.TextArray(sites), Sql.Bool(sites.Length > 0)];
-        Session.Write(db => db.Execute($"DELETE FROM entry_find_keys WHERE entry_id IN ({FindKeyEntries})", parameters) + db.Execute(InsertFindKeys, parameters));
+        Session.Write(db =>
+        {
+            var rows = db.List(RefreshKeysSql, r => (Id: r.GetGuid(0), Shared: r.GetInt64(1), Locale: r.GetString(2), Draft: r.GetText(3), Published: r.GetText(4)), parameters);
+            var keys = new JsonArray();
+            foreach (var row in rows)
+            {
+                var title = row.Draft ?? row.Published;
+                keys.Add((JsonNode)new JsonArray(JsonValue.Create(row.Id.ToString()), JsonValue.Create(row.Shared), JsonValue.Create(row.Locale),
+                    JsonValue.Create(DocumentSortKeys.TitleKey(title, row.Locale))));
+            }
+            db.Execute("CREATE TEMP TABLE IF NOT EXISTS entry_find_keymap (entry_id TEXT NOT NULL, shared INTEGER NOT NULL, locale TEXT NOT NULL, key TEXT, PRIMARY KEY (entry_id, shared, locale)) WITHOUT ROWID");
+            db.Execute("DELETE FROM temp.entry_find_keymap");
+            db.Execute("INSERT INTO temp.entry_find_keymap (entry_id, shared, locale, key) SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each($1)",
+                Sql.Text(keys.ToJsonString()));
+            var deleted = db.Execute($"DELETE FROM entry_find_keys WHERE entry_id IN ({FindKeyEntries})", parameters);
+            var inserted = db.Execute(InsertFindKeys, parameters);
+            return deleted + inserted;
+        });
     }
 
     // Every lock of the core is the one right to write: whoever has it is alone, so the locks' order can't deadlock and the
@@ -436,18 +474,18 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         TouchFindKeyTitles(document.EntryId);
         await WriteAsync(
             $"""
-            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key, visibility)
-            SELECT $1, $2, $3, $4, $5, $9, $6, $7, $8, etag($5), p.parent_id, p.sort_key, e.effective_visibility
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key, sort_keys, visibility)
+            SELECT $1, $2, $3, $4, $5, $9, $6, $7, $8, etag($5), p.parent_id, p.sort_key, $10, e.effective_visibility
             FROM entries e LEFT JOIN placements p ON p.entry_id = e.id AND p.site_id = $1
             WHERE e.id = $2
             ON CONFLICT (coalesce(site_id, ''), entry_id, locale) DO UPDATE SET
                 type = EXCLUDED.type, doc = EXCLUDED.doc, ref_ids = EXCLUDED.ref_ids, cache_tags = EXCLUDED.cache_tags,
                 schema_hash = EXCLUDED.schema_hash, published_at = EXCLUDED.published_at, etag = EXCLUDED.etag,
-                parent_id = EXCLUDED.parent_id, sort_key = EXCLUDED.sort_key, visibility = EXCLUDED.visibility
+                parent_id = EXCLUDED.parent_id, sort_key = EXCLUDED.sort_key, sort_keys = EXCLUDED.sort_keys, visibility = EXCLUDED.visibility
             """,
             ct, Sql.Text(document.SiteId), Sql.Uuid(document.EntryId), Sql.Text(document.Locale), Sql.Text(document.Type),
             Sql.Jsonb(document.DocumentJson), Sql.TextArray(document.CacheTags), Sql.Text(document.SchemaHash),
-            Sql.Time(document.PublishedAt), Sql.UuidArray(document.RefIds)).ConfigureAwait(false);
+            Sql.Time(document.PublishedAt), Sql.UuidArray(document.RefIds), Sql.Text(document.SortKeysJson)).ConfigureAwait(false);
     }
 
     public async ValueTask DeletePublishedDocumentsAsync(Guid entryId, IReadOnlyCollection<DocumentKey> keep, CancellationToken ct)
@@ -703,15 +741,15 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         {
             await WriteAsync(
                 $"""
-                INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, visibility)
-                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10, $11, $13, etag($7), $14 WHERE {current}
+                INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, visibility, sort_keys)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10, $11, $13, etag($7), $14, $15 WHERE {current}
                 ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET tombstone = EXCLUDED.tombstone, type = EXCLUDED.type, doc = EXCLUDED.doc,
                     ref_ids = EXCLUDED.ref_ids, cache_tags = EXCLUDED.cache_tags, schema_hash = EXCLUDED.schema_hash, published_at = EXCLUDED.published_at, etag = EXCLUDED.etag,
-                    visibility = EXCLUDED.visibility
+                    visibility = EXCLUDED.visibility, sort_keys = EXCLUDED.sort_keys
                 """,
                 ct, Sql.Uuid(d.LayerId), Sql.Text(d.SiteId), Sql.Uuid(d.EntryId), Sql.Text(d.Locale), Sql.Bool(d.Tombstone), Sql.Text(d.Type),
                 Sql.Jsonb(d.DocumentJson), Sql.UuidArray(d.RefIds), Sql.Long(sourceRevision), Sql.TextArray(d.CacheTags), Sql.Text(d.SchemaHash), Sql.Uuid(changesetId),
-                Sql.Time(d.PublishedAt), Sql.Text(d.Visibility)).ConfigureAwait(false);
+                Sql.Time(d.PublishedAt), Sql.Text(d.Visibility), Sql.Text(d.SortKeysJson)).ConfigureAwait(false);
         }
         foreach (var r in routes)
         {
@@ -959,10 +997,10 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         {
             await ExecuteAsync(
                 """
-                INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, doc, published_at, sort_key)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, doc, published_at, sort_key, sort_keys)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                 """, ct, Sql.Uuid(overlay.LayerId), Sql.Text(d.SiteId), Sql.Uuid(d.EntryId), Sql.Text(d.Locale), Sql.Bool(d.Tombstone), Sql.Text(d.Type),
-                Sql.Text(d.Visibility), Sql.Jsonb(d.DocumentJson), Sql.Time(d.PublishedAt), Sql.Text(key)).ConfigureAwait(false);
+                Sql.Text(d.Visibility), Sql.Jsonb(d.DocumentJson), Sql.Time(d.PublishedAt), Sql.Text(key), Sql.Text(d.SortKeysJson)).ConfigureAwait(false);
         }
         foreach (var r in routes)
         {

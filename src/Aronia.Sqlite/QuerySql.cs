@@ -84,7 +84,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         }
         // Each side of a stack, the site's documents and the shared ones, and each part of the order are in order and limited on
         // their own, so each reads its index from where the page starts.
-        const string row = "d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.published_at";
+        const string row = "d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.sort_keys, d.doc, d.head, d.published_at";
         var sides = sites.Select(site => From(stack ? "published_documents" : documents, site + rest + (stack ? " AND " + PreviewStack.Untouched : ""))).ToList();
         if (stack)
         {
@@ -198,7 +198,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         SystemField.UpdatedAt => "time_text(d.head -> 'sys' ->> 'updatedAt')",
         SystemField.CreatedAt => "time_text(d.head -> 'sys' ->> 'createdAt')",
         SystemField.FirstPublishedAt => "time_text(d.head -> 'sys' ->> 'firstPublishedAt')",
-        SystemField.Title => "(d.head -> 'sys' ->> 'title')",
+        SystemField.Title => "(nullif(d.sort_keys ->> '$.\"sys.title\"', '!!') COLLATE BINARY)",
         _ => throw new InvalidOperationException($"'{field}' isn't sortable."),
     };
 

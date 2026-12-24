@@ -1,3 +1,5 @@
+using Aronia.Content;
+using System.Text.Json.Nodes;
 using Aronia.TestStorage;
 
 namespace Aronia.PropertyTests;
@@ -86,6 +88,7 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             """, SqliteChecks.StaleDocuments));
         // entries.find's sort keys (entry_find_keys) are what they derive from: a row per part present in the shared drafts.
         await ZeroAsync(connection, ids, "an entry's find keys differ from what they derive from", connection.Of(FindKeysSql, SqliteChecks.FindKeys));
+        await CheckSortKeysAsync(connection);
         // The tree index: a published document's parent and sort key are its placement's (none without one).
         await ZeroAsync(connection, ids, "a published document's parent or sort key isn't its placement's", TreeColumnsSql + " AND pd.entry_id = ANY($1)");
         // Preview: only a layer with a draft of an entry has its draft documents (or, for a changeset that takes the entry
@@ -274,11 +277,11 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             -- Per view, entry and locale: shared (and, since M15-A, published for an entry never published, which has no
             -- published document: a changeset's view reads such an entry from its shared draft), the shared draft
             -- document's title when there is one (not a tombstone); else the published one's.
-            SELECT v.shared, k.entry_id, k.locale, left(nullif(lower(coalesce(
-                       (SELECT min(dd.doc -> 'sys' ->> 'title') FROM aronia.draft_documents dd
+            SELECT v.shared, k.entry_id, k.locale, nullif(coalesce(
+                       (SELECT min(dd.sort_keys ->> 'sys.title') FROM aronia.draft_documents dd
                         WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM aronia.parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
                           AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone),
-                       (SELECT min(pd.doc -> 'sys' ->> 'title') FROM aronia.published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale))), ''), 200) AS title
+                       (SELECT min(pd.sort_keys ->> 'sys.title') FROM aronia.published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale)), '!!') AS title
             FROM (SELECT DISTINCT entry_id, locale FROM aronia.draft_documents UNION SELECT entry_id, locale FROM aronia.published_documents) k
             CROSS JOIN views v
             WHERE k.entry_id = ANY($1)
@@ -331,6 +334,47 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         )
         SELECT count(*) FROM ((TABLE derived EXCEPT TABLE stored) UNION ALL (TABLE stored EXCEPT TABLE derived)) x
         """;
+
+    /// <summary>
+    /// Every stored sort key is the key its document's title and locale make, in each table that has the column;
+    /// tombstones have none. entry_find_keys' keys are checked against these by FindKeysSql.
+    /// </summary>
+    private static async Task CheckSortKeysAsync(TestDb connection)
+    {
+        await using var command = connection.Command(connection.Of(
+            """
+            SELECT 'published' AS t, locale, doc -> 'sys' ->> 'title' AS title, sort_keys::text, false AS tombstone FROM aronia.published_documents
+            UNION ALL SELECT 'draft', locale, doc -> 'sys' ->> 'title', sort_keys::text, tombstone FROM aronia.draft_documents
+            UNION ALL SELECT 'overlay', locale, doc -> 'sys' ->> 'title', sort_keys::text, tombstone FROM aronia.overlay_documents
+            """,
+            """
+            SELECT 'published' AS t, locale, doc ->> '$.sys.title' AS title, sort_keys, 0 AS tombstone FROM published_documents
+            UNION ALL SELECT 'draft', locale, doc ->> '$.sys.title', sort_keys, tombstone FROM draft_documents
+            UNION ALL SELECT 'overlay', locale, doc ->> '$.sys.title', sort_keys, tombstone FROM overlay_documents
+            """));
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var (table, locale, title, stored, tombstone) = (reader.GetString(0), reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetBoolean(4));
+            if (tombstone)
+            {
+                if (stored is not null)
+                {
+                    throw new PropertyFailure($"A {table} tombstone has a sort key: {stored}.");
+                }
+                continue;
+            }
+            if (stored is null)
+            {
+                throw new PropertyFailure($"A {table} document in '{locale}' has no sort_keys.");
+            }
+            if (JsonNode.Parse(stored) is not JsonObject keys || keys.Count != 1 || (string?)keys["sys.title"] != SortKeys.Of(title, locale))
+            {
+                throw new PropertyFailure($"A {table} document's sort_keys {stored} isn't the key of its title '{title}' in '{locale}' (expected {SortKeys.Of(title, locale)}).");
+            }
+        }
+    }
 
     private static async Task ZeroAsync(TestDb connection, Guid[] ids, string what, string sql)
     {

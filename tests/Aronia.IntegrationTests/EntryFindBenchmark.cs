@@ -15,7 +15,7 @@ namespace Aronia.IntegrationTests;
 /// <summary>
 /// entries.find on one type of many entries (docs/perf/v2.md): the admin's list view, sorted by last edit or title, with a
 /// status and without, in a locale and not. Seeds <c>ARONIA_PERF_ENTRIES</c> authors (default 100 000) straight into the
-/// tables, writes their find keys as the migration's backfill does, then reports p50/p95 per page: the statement through
+/// tables, writes their sort keys and find keys with the startup rebuild, then reports p50/p95 per page: the statement through
 /// the store, and the whole operation over HTTP (the statement, the page's entries and routes, the summaries). Pages are
 /// the first one and the next 30 after it (each with the previous page's cursor). Then a changeset's view, with
 /// <c>ARONIA_PERF_CHANGESET</c> entries (default 100) changed in it. Runs only with <c>ARONIA_PERF=1</c>.
@@ -40,8 +40,13 @@ public sealed class EntryFindBenchmark(ITestOutputHelper output)
         await SeedAsync(host, template, count);
         Line($"Seeded {count:N0} authors in {seeded.Elapsed.TotalSeconds:F1} s");
         var keyed = Stopwatch.StartNew();
-        await SqlAsync(host, "SELECT refresh_entry_find_keys(ARRAY(SELECT id FROM entries), '{}')");
-        Line($"Wrote their find keys (the backfill) in {keyed.Elapsed.TotalSeconds:F1} s: {await ScalarAsync(host, "SELECT count(*) FROM entry_find_keys"):N0} rows");
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            await session.Content.RebuildSortKeysAsync("benchmark", Ct);
+            await session.CommitAsync(Ct);
+        }
+        Line($"Wrote their sort keys and find keys (the backfill) in {keyed.Elapsed.TotalSeconds:F1} s: {await ScalarAsync(host, "SELECT count(*) FROM entry_find_keys"):N0} rows");
         foreach (var table in new[] { "entries", "parts", "versions", "drafts", "published_documents", "draft_documents", "entry_find_keys" })
         {
             await SqlAsync(host, $"VACUUM ANALYZE aronia.{table}", searchPath: false);

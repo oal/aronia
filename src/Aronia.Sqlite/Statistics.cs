@@ -58,6 +58,7 @@ internal static class Statistics
         ["published_documents_listing"] = ("published_documents", "20000 10000 2000 1000 2 1"),
         ["published_documents_parent"] = ("published_documents", "20000 10000 5000 20 2 1"),
         ["published_documents_tree"] = ("published_documents", "20000 10000 5000 20 1 1 1"),
+        ["published_documents_title"] = ("published_documents", "20000 10000 2000 1000 2 1"),
         ["reference_index_from_draft"] = ("reference_index", "5000 3 2 1"),
         ["reference_index_from_published"] = ("reference_index", "40000 3"),
         ["reference_index_from_version"] = ("reference_index", "100000 3"),

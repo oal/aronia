@@ -562,7 +562,11 @@ internal static class Publishing
             result.Add((new PublishedDocumentRow(
                 key.SiteId, entry.Id, key.Locale, entry.Type,
                 JsonSerializer.Serialize(document, AroniaJson.Context.PublishedEntry),
-                [$"e:{entry.Id}"], carriesUnknown ? ctx.View.AppliedHash : ctx.Schema.Hash, publishedAt) { RefIds = refIds },
+                [$"e:{entry.Id}"], carriesUnknown ? ctx.View.AppliedHash : ctx.Schema.Hash, publishedAt)
+            {
+                RefIds = refIds,
+                SortKeysJson = DocumentSortKeys.ToJson(document.Sys.Title, key.Locale),
+            },
                 new DocumentStub(key.SiteId, key.Locale, document.Sys.Title, url)));
         }
         return result;

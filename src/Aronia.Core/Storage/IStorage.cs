@@ -726,6 +726,20 @@ public interface IContentStore
 
     ValueTask UpsertPublishedDocumentAsync(PublishedDocumentRow document, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The marker saying which rules the stored document sort keys were made with (<see cref="Content.DocumentSortKeys"/>),
+    /// or null when no rebuild has recorded one. Read alone (a site-only host waits for it).
+    /// </summary>
+    ValueTask<string?> GetSortKeysMarkerAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// When the stored marker isn't <paramref name="marker"/>, recomputes every document's sort keys in every layer from
+    /// its title and locale, refreshes <c>entry_find_keys</c>, and records the marker in the same transaction. Hosts
+    /// starting at once take turns: the next finds the marker and leaves the database as it is. Startup calls this; an
+    /// interrupted transaction leaves the old marker.
+    /// </summary>
+    ValueTask RebuildSortKeysAsync(string marker, CancellationToken cancellationToken);
+
     /// <summary>Removes an entry's published documents except those in <paramref name="keep"/>.</summary>
     ValueTask DeletePublishedDocumentsAsync(Guid entryId, IReadOnlyCollection<DocumentKey> keep, CancellationToken cancellationToken);
 
