@@ -75,6 +75,26 @@ describe("comparing a published changeset", () => {
     expect(changesetsGetEntries(fake)).toBe(true);
   });
 
+  it("names the entries a published changeset's values reference, read in it first", async () => {
+    const AUTHOR = "0195f3b0-0000-7000-8000-0000000000f1";
+    const base = publishedCompareHost();
+    const fake = fakeHost((call) => {
+      if (pathOf(call).includes(`/entries/${ids.contact}/diff`)) {
+        return { status: 200, body: { entry: ids.contact, type: "landingPage", from: "a", to: "b", parts: [{ locale: "en", before: true, after: true, changes: [{ path: "contact", before: null, after: { id: AUTHOR, type: "author" } }] }] } };
+      }
+      if (pathOf(call) === `/api/authoring/v1/entries/${AUTHOR}`) {
+        return call.path.includes(`changeset=${CS}`) ? { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { title: "Ingrid Berg", url: null, site: null }, fields: {} } } : { status: 503, body: {} };
+      }
+      return base(call);
+    });
+    render(
+      <FakeAdmin services={servicesFor(fake, { previewUrl: PREVIEW })} queries={testQueryClient()}>
+        <RouterProvider router={memoryRouter(at(`?entry=${ids.contact}&view=text`))} />
+      </FakeAdmin>,
+    );
+    expect(await screen.findByText("Ingrid Berg")).toBeTruthy();
+  });
+
   it("keeps the previous view while a published entry's diff is still pending, without flashing pages", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));

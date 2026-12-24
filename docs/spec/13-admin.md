@@ -1900,19 +1900,25 @@ and Text and page share their frames; switching view doesn't reload them). An en
 
 A link's text can say anything, so whoever reviews or follows it is told where it goes. In rich text shown for review (a
 changeset's cards and changes, the compare route's Text and Text-and-page views and its drawer, an entry's history, a conflict)
-an external link's whole address follows its text in parentheses, and an internal link's entry by title with its query and anchor;
-the link's title too, and that it opens in a new tab (`newTab`). The assistant's answers show an external link's host, as the browser reads it (`xn--` for other scripts). A
+an external link's whole address follows its text in parentheses, and an internal link's entry by title and address, with its query
+and anchor. Two entries can share a title, so the address is there even when the text is the title; an entry without an address,
+or with one that another entry the changes link to has too (a path in two sites), has its id instead. An entry without a title is
+"Untitled", one the reviewer can't read (not found, or refused) says so, and one whose read failed says that it couldn't be loaded, each with
+the same address or id. The title and address are those the changeset under review gives the entry, so a page it creates is named like
+any other; an entry that can't be read there is read outside it. The link's title is shown too, and that it opens in a new tab (`newTab`). The assistant's answers show an external link's host, as the browser reads it (`xn--` for other scripts). A
 link that bold or other marks split says it once, and one whose text is its address (or, in an answer, its host) says nothing
-more. Characters nobody sees are written percent-encoded, a host that isn't plain from its address (behind a user name, in
-letters of another script) is named after it, and the note keeps its own direction whatever the link's text holds. A link
-field's address is shown the same way.
+more; in a diff that is asked of its text before and its text after, each on its own. Characters nobody sees are written percent-encoded, a host that isn't plain from its address (behind a user name, in
+letters of another script) is named after it, and the note, its address and each title in it keep their own direction whatever the others hold. A link
+field shows the same: an external one its address, an internal one its entry's title and type with the address or id after it, also
+inside components and plain objects. (A link field has no title or new-tab choice of its own.)
 
 In a diff, words are matched by their text and the link they are in: a word whose link was added, changed (its new-tab choice
 included) or removed is deleted and inserted, with the old and the new address both shown beside their words. When only a word of a link's text changed, the
 link's one address stands beside the changed words. The address is shown wherever rich text is drawn for review: edited
 blocks, table cells and paired list items; whole blocks, rows, cells and list items added, removed or unchanged; and a whole
 field's rich text. A changed link target is a change in the change list and is never folded into a kept run.
-*As built*: `model/links.ts` and `components/ReviewText.tsx`; `links.test.tsx`, `diff.test.ts`, `field-diff.test.tsx`.
+*As built*: `model/links.ts` and `components/ReviewText.tsx`; `components/useTitles.ts` reads the entries; `links.test.tsx`, `diff.test.ts`, `field-diff.test.tsx`,
+`reference-titles.test.tsx`.
 
 **As built (M24-C).** The ways in and the better diffs.
 

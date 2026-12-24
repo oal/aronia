@@ -77,6 +77,9 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
     /// </summary>
     internal UnknownFields? Unknown { get; init; }
 
+    /// <summary>Looked at for every value, so that a large one stops when the caller has gone.</summary>
+    internal CancellationToken Cancellation { get; init; }
+
     /// <summary>The references met so far, to resolve before the values are stored.</summary>
     public List<PendingReference> References { get; } = [];
 
@@ -109,6 +112,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
 
     private JsonNode? Normalize(FieldSchema field, JsonNode? value, string pointer, int depth)
     {
+        Cancellation.ThrowIfCancellationRequested();
         if (value is null)
         {
             if (field.IsList)

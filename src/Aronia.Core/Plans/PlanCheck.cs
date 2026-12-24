@@ -105,9 +105,10 @@ internal sealed class PlanChecker
     private readonly PlanDocument _plan;
     private readonly PlanNames _names;
     private readonly HashSet<string> _definedKeys = new(StringComparer.Ordinal);
-    private readonly List<PlanCheckProblem> _problems = [];
-    private readonly List<PlanCheckUnresolvedKey> _unresolved = [];
-    private readonly HashSet<(int? Step, string Path, string Key)> _unresolvedSeen = [];
+    private readonly PlanReport _report;
+    private readonly CancellationToken _ct;
+    private readonly List<(int Step, PlanPath Path, string Key)> _undefined = [];
+    private readonly List<(int Step, PlanPath Path, JsonNode Value)> _written = [];
     private readonly List<PendingRef> _pending = [];
     private readonly HashSet<string> _extraNotChecked = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, PlanEntryState> _states = [];
@@ -119,7 +120,6 @@ internal sealed class PlanChecker
     private readonly HashSet<Guid> _leftBehind = [];
     private readonly HashSet<Guid> _otherChangeset = [];
     private readonly HashSet<Guid> _unknownAssetTypes = [];
-    private readonly HashSet<string> _problemSeen = new(StringComparer.Ordinal);
     private readonly HashSet<Guid> _deleted = [];
     private readonly HashSet<Guid> _unpublishedAll = [];
     private readonly Dictionary<Guid, HashSet<string>> _unpublishedLocales = [];
@@ -133,10 +133,15 @@ internal sealed class PlanChecker
     private readonly long _nodeBudget;
     private long _chargedNodes;
     private long _work;
+    private int _visited;
     private Guid? _layer;
+    private (int Step, PlanPath Path, PlanPath Fields)? _at;
+    private (PlanPath Fields, string Pointer, PlanPath Path)? _issuesIn;
 
-    private PlanChecker(OperationContext ctx, PlanDocument plan, PlanNames names)
+    private PlanChecker(OperationContext ctx, PlanDocument plan, PlanNames names, CancellationToken ct)
     {
+        _ct = ct;
+        _report = new PlanReport(plan.Publish);
         _ctx = ctx;
         _plan = plan;
         _names = names;
@@ -145,7 +150,8 @@ internal sealed class PlanChecker
 
     private sealed record EntryInfo(ContentTypeSchema Type, string? SiteId, int Step);
 
-    private sealed record PendingRef(int Step, string? SiteId, string Path, PendingReference Reference);
+    /// <summary>A reference to check, whose pointer starts at the step's (or an asset's) <paramref name="Fields"/>.</summary>
+    private sealed record PendingRef(int Step, string? SiteId, PlanPath Fields, PendingReference Reference);
 
     private sealed class PlanEntryState
     {
@@ -186,7 +192,7 @@ internal sealed class PlanChecker
                 $"Split the plan into at most {maxSteps} steps, or raise Aronia:Plans:CheckStepLimit on the host.");
         }
         var names = new PlanNames(plan, throwOnDuplicate: false);
-        var checker = new PlanChecker(ctx, plan, names);
+        var checker = new PlanChecker(ctx, plan, names, ct);
         return await checker.RunAsync(ct).ConfigureAwait(false);
     }
 
@@ -552,96 +558,34 @@ internal sealed class PlanChecker
         CheckFinalStates();
         await CheckReferencesAsync(ct).ConfigureAwait(false);
 
-        ct.ThrowIfCancellationRequested();
-        var orderedProblems = _problems
-            .OrderBy(p => p.Step ?? -1)
-            .ThenBy(p => p.Path, StringComparer.Ordinal)
-            .ThenBy(p => p.Reason, StringComparer.Ordinal)
-            .ThenBy(p => p.Message, StringComparer.Ordinal)
-            .ToList();
-        _work += orderedProblems.Count;
-        var problemPaths = new Dictionary<int, HashSet<string>>();
-        var problemAncestors = new Dictionary<int, HashSet<string>>();
-        foreach (var problem in orderedProblems)
+        // Every problem is known: the keys no step defines are those in what was written that none of them is about.
+        foreach (var (step, path, key) in _undefined)
         {
-            _work++;
-            var step = problem.Step ?? -1;
-            var exact = problemPaths.TryGetValue(step, out var knownExact) ? knownExact : problemPaths[step] = new(StringComparer.Ordinal);
-            exact.Add(problem.Path);
-            var ancestors = problemAncestors.TryGetValue(step, out var knownAncestors) ? knownAncestors : problemAncestors[step] = new(StringComparer.Ordinal);
-            AddPathAndAncestors(ancestors, problem.Path);
+            Visit();
+            _report.AddKey(step, path, key, _report.IsInsideRefused(path) || _report.IsRefused(path));
         }
-        var unresolved = new List<PlanCheckUnresolvedKey>();
-        foreach (var key in _unresolved)
+        foreach (var (step, path, value) in _written)
         {
-            ct.ThrowIfCancellationRequested();
-            _work++;
-            var step = key.Step ?? -1;
-            var covered = problemAncestors.TryGetValue(step, out var ancestors) && ancestors.Contains(key.Path);
-            if (!covered && problemPaths.TryGetValue(step, out var exact))
+            if (!_report.IsInsideRefused(path))
             {
-                foreach (var ancestor in Ancestors(key.Path))
-                {
-                    _work++;
-                    if (exact.Contains(ancestor))
-                    {
-                        covered = true;
-                        break;
-                    }
-                }
-            }
-            if (!covered)
-            {
-                unresolved.Add(key);
+                FindKeys(step, value, path);
             }
         }
-        var orderedKeys = unresolved
-            .OrderBy(k => k.Step ?? -1)
-            .ThenBy(k => k.Path, StringComparer.Ordinal)
-            .ThenBy(k => k.Key, StringComparer.Ordinal)
-            .ToList();
-        // With publish: false, publishing-only problems are warnings: the plan is valid and applying accepts it.
-        var warnings = _plan.Publish ? [] : orderedProblems.Where(p => p.PublishOnly).ToList();
-        var problems = _plan.Publish ? orderedProblems : orderedProblems.Where(p => !p.PublishOnly).ToList();
-        var notChecked = new List<string>(PlanCheck.NotChecked);
-        notChecked.AddRange(_extraNotChecked.Order(StringComparer.Ordinal));
-        PlanCheckProblem Described(PlanCheckProblem problem) => problem with { Message = _names.DescribeIds(problem.Message) };
-        return new PlanCheckResult(problems.Count == 0, [.. problems.Take(PlanCheck.MaxListedProblems).Select(Described)], problems.Count)
+        var result = _report.Result(_names);
+        return result with
         {
-            NotChecked = notChecked,
-            Warnings = [.. warnings.Take(PlanCheck.MaxListedProblems).Select(Described)],
-            WarningCount = warnings.Count,
-            UnresolvedKeys = [.. orderedKeys.Take(PlanCheck.MaxListedProblems)],
-            UnresolvedKeyCount = orderedKeys.Count,
+            NotChecked = [.. PlanCheck.NotChecked, .. _extraNotChecked.Order(StringComparer.Ordinal)],
             Work = _work + _names.DescribeWork,
         };
     }
 
-    private static void AddPathAndAncestors(HashSet<string> paths, string path)
+    /// <summary>Counts a value or finding gone through, and looks at cancellation now and then: one step can hold as many as a plan.</summary>
+    private void Visit()
     {
-        for (var at = path; ; )
+        _work++;
+        if ((++_visited & 0x3FF) == 0)
         {
-            paths.Add(at);
-            var slash = at.LastIndexOf('/');
-            if (slash <= 0)
-            {
-                break;
-            }
-            at = at[..slash];
-        }
-    }
-
-    private static IEnumerable<string> Ancestors(string path)
-    {
-        for (var at = path; ; )
-        {
-            yield return at;
-            var slash = at.LastIndexOf('/');
-            if (slash <= 0)
-            {
-                yield break;
-            }
-            at = at[..slash];
+            _ct.ThrowIfCancellationRequested();
         }
     }
 
@@ -889,7 +833,7 @@ internal sealed class PlanChecker
             // A keyless create (or one whose id couldn't be resolved yet, or a duplicate id of another type): validate its fields as a state of its own.
             var current = type.CreateDefaults();
             var touched = new HashSet<string>(StringComparer.Ordinal);
-            var (updated, _) = await ApplyFieldsAsync(index, step, type, info.SiteId, current, info.Mode == "update" || _heads.ContainsKey(id ?? Guid.Empty), touched, "/fields", ct).ConfigureAwait(false);
+            var (updated, _) = await ApplyFieldsAsync(index, step, type, info.SiteId, current, info.Mode == "update" || _heads.ContainsKey(id ?? Guid.Empty), touched, StepFields(index), ct).ConfigureAwait(false);
             CheckState(updated, type, touched, partial: info.Mode == "update" || (id is { } mismatchId && _heads.ContainsKey(mismatchId)), index, step);
         }
         if (touchedLocales is { Count: > 0 } && id is { } writtenId && info.ExistingActive && state?.Fresh != true)
@@ -1425,7 +1369,7 @@ internal sealed class PlanChecker
     {
         var current = state.Snapshots[localeKey];
         var touched = state.Touched[localeKey];
-        var (updated, changed) = await ApplyFieldsAsync(index, step, type, siteId, current, state.Partial, touched, "/fields", ct).ConfigureAwait(false);
+        var (updated, changed) = await ApplyFieldsAsync(index, step, type, siteId, current, state.Partial, touched, StepFields(index), ct).ConfigureAwait(false);
         state.Snapshots[localeKey] = updated;
         // Invariant fields changed in one locale's snapshot are the entry's in every locale.
         if (type.HasVariants && state.Snapshots.Count > 1)
@@ -1460,41 +1404,32 @@ internal sealed class PlanChecker
         {
             _extraNotChecked.Add("field values and references in steps whose target entry has no readable type");
         }
-        _ = await ApplyFieldsAsync(index, step, type, siteId, type?.CreateDefaults() ?? [], true, [], "/fields", ct).ConfigureAwait(false);
+        _ = await ApplyFieldsAsync(index, step, type, siteId, type?.CreateDefaults() ?? [], true, [], StepFields(index), ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Expands <c>$asset</c> values, resolves <c>$key</c>s and Markdown key links, then normalises each top-level field
     /// with the same <see cref="ValueNormalizer"/> and <see cref="Drafts.Prepare"/> apply uses, collecting every field's
-    /// problem rather than stopping at the first.
+    /// problem rather than stopping at the first. A field the type doesn't have is refused before its value is looked at.
+    /// <paramref name="fieldBase"/> is where the fields are in the plan: a step's, or those of an <paramref name="asset"/> in one of its values.
     /// </summary>
     private async ValueTask<(JsonObject Snapshot, bool Changed)> ApplyFieldsAsync(int index, PlanStep step, ContentTypeSchema? type, string? siteId, JsonObject current,
-        bool partial, HashSet<string> touched, string fieldBase, CancellationToken ct)
+        bool partial, HashSet<string> touched, PlanPath fieldBase, CancellationToken ct, bool asset = false)
     {
         if (step.Fields is null || step.Fields.Count == 0)
         {
             return (current, false);
         }
         var changed = false;
-        var fields = step.Fields;
-        // `$key` references in the values, recorded before they are turned into ids (for keys no step defines).
-        foreach (var (key, value) in fields)
-        {
-            FindKeys(index, value, $"{fieldBase}/{Escape(key)}");
-        }
         var snapshot = current;
         long? snapshotNodes = null;
         var structural = false;
-        var expanded = ExpandAssets(index, fields, fieldBase, out var failedFields);
-        if (expanded is not JsonObject expandedFields)
-        {
-            return (snapshot, false);
-        }
         // Group by the top-level field a patch path starts in, so each field's problems are collected on their own.
         var groups = new List<(string Top, List<(string Key, JsonNode? Value)> Entries)>();
         var byTop = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var (key, value) in expandedFields)
+        foreach (var (key, value) in step.Fields)
         {
+            Visit();
             var top = EntryWrites.TopField(key);
             if (!byTop.TryGetValue(top, out var at))
             {
@@ -1506,31 +1441,46 @@ internal sealed class PlanChecker
         }
         foreach (var (top, entries) in groups)
         {
+            ct.ThrowIfCancellationRequested();
             _work += entries.Count;
-            if (failedFields.Contains(top))
+            var groupPath = fieldBase.Property(top);
+            if (type is not null)
+            {
+                try
+                {
+                    Drafts.CheckTopField(type, top, entries.Select(e => e.Key));
+                }
+                catch (ProblemException ex)
+                {
+                    AddProblem(index, groupPath, ex, fieldBase);
+                    continue;
+                }
+            }
+            var group = new JsonObject();
+            var failed = false;
+            foreach (var (key, value) in entries)
+            {
+                if (value is not (JsonObject or JsonArray))
+                {
+                    group[key] = value?.DeepClone();
+                    continue;
+                }
+                var path = key.Length == top.Length ? groupPath : fieldBase.Property(key);
+                if (!asset)
+                {
+                    // An asset's own fields are inside the value it stands in, which is gone through whole.
+                    _written.Add((index, path, value));
+                }
+                group[key] = ExpandAssets(index, value, path, fieldBase, ref failed);
+            }
+            if (failed)
             {
                 continue;
             }
-            var groupPointer = $"{fieldBase}/{Escape(top)}";
-            var group = new JsonObject();
-            foreach (var (key, value) in entries)
+            if (type is not null && partial && entries.Exists(e => e.Key.Length != top.Length))
             {
-                group[key] = value?.DeepClone();
-            }
-            if (type is not null && partial && entries.Any(e => e.Key != e.Key.Split('.', '[')[0]))
-            {
-                if (type.FindField(top) is null)
-                {
-                    var path = entries[0].Key;
-                    AddProblem(index, groupPointer, Fail.Usage(UsageReason.UnknownField, $"'{type.Key}' has no field '{top}'.",
-                        $"'{type.Key}' has the fields: {string.Join(", ", type.Fields.Select(f => f.Key))}.",
-                        [new ProblemError("/fields/" + path, "unknownField", $"'{type.Key}' has no field '{top}'")]), mapFields: fieldBase);
-                }
-                else
-                {
-                    // A nested path into a field that exists needs the stored value it addresses; without reading stored entries it can't be checked.
-                    _extraNotChecked.Add("nested field paths on entries whose stored values aren't read");
-                }
+                // A nested path into a field that exists needs the stored value it addresses; without reading stored entries it can't be checked.
+                _extraNotChecked.Add("nested field paths on entries whose stored values aren't read");
                 continue;
             }
             var linkKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -1541,7 +1491,7 @@ internal sealed class PlanChecker
             }
             catch (ProblemException ex)
             {
-                AddProblem(index, groupPointer, ex);
+                AddProblem(index, groupPath, ex, fieldBase);
                 continue;
             }
             foreach (var linkKey in linkKeys)
@@ -1549,7 +1499,7 @@ internal sealed class PlanChecker
                 _work++;
                 if (!_definedKeys.Contains(linkKey))
                 {
-                    NoteKey(index, groupPointer, linkKey);
+                    NoteKey(index, groupPath, linkKey);
                 }
             }
             if (type is null)
@@ -1596,6 +1546,7 @@ internal sealed class PlanChecker
                 MaxRichTextNodes = _ctx.RichText.MaxNodes,
                 MarkdownKeys = key => _names.IdOf(key),
                 Unknown = UnknownFields.For(_ctx.Schema, type, prepareSnapshot, null),
+                Cancellation = ct,
             };
             IReadOnlyList<PreparedChange> changes;
             try
@@ -1604,7 +1555,7 @@ internal sealed class PlanChecker
             }
             catch (ProblemException ex)
             {
-                AddProblem(index, groupPointer, ex, mapFields: fieldBase);
+                AddProblem(index, groupPath, ex, fieldBase);
                 continue;
             }
             touched.Add(top);
@@ -1644,7 +1595,7 @@ internal sealed class PlanChecker
                 changed |= outcome.ChangedFields.Count > 0;
                 foreach (var problem in EntryWrites.ReadOnlyProblems(_ctx.Schema, type, temp, outcome.Snapshot, outcome.ChangedFields))
                 {
-                    AddProblem(index, "/fields", problem, mapFields: fieldBase);
+                    AddProblem(index, fieldBase, problem, fieldBase);
                 }
                 foreach (var field in affected)
                 {
@@ -1661,8 +1612,7 @@ internal sealed class PlanChecker
             }
             foreach (var reference in normalizer.References)
             {
-                var pointer = MapPointer(reference.Pointer, fieldBase);
-                _pending.Add(new PendingRef(index, siteId, pointer, reference with { Pointer = pointer }));
+                _pending.Add(new PendingRef(index, siteId, fieldBase, reference));
             }
             foreach (var blob in normalizer.Blobs)
             {
@@ -1682,152 +1632,141 @@ internal sealed class PlanChecker
             }
             catch (ProblemException ex)
             {
-                AddProblem(index, "/fields", ex);
+                AddProblem(index, fieldBase, ex, fieldBase);
             }
         }
         return (snapshot, changed);
     }
 
-    private JsonNode? ExpandAssets(int index, JsonObject fields, string fieldBase, out HashSet<string> failedFields)
+    /// <summary>
+    /// A copy of a value with each <c>$asset</c> in it checked, and its id in its place. <paramref name="failed"/> is set when one can't be
+    /// read: the value isn't checked further.
+    /// </summary>
+    private JsonNode? ExpandAssets(int index, JsonNode? value, PlanPath path, PlanPath fieldBase, ref bool failed)
     {
-        var failed = new HashSet<string>(StringComparer.Ordinal);
-        var node = Walk(fields, fieldBase, null);
-        failedFields = failed;
-        return node;
-
-        JsonNode? Walk(JsonNode? value, string pointer, string? top)
+        Visit();
+        switch (value)
         {
-            switch (value)
+            case JsonObject o when o.ContainsKey("$asset"):
+                return ExpandAsset(index, o, path, fieldBase, ref failed);
+            case JsonObject o:
             {
-                case JsonObject o when o.ContainsKey("$asset"):
+                var result = new JsonObject();
+                foreach (var (key, item) in o)
                 {
-                    PlanExecutor.AssetValue asset;
-                    try
-                    {
-                        asset = PlanExecutor.AssetValues(o).First();
-                    }
-                    catch (ProblemException ex)
-                    {
-                        AddProblem(index, pointer, ex, mapFields: fieldBase);
-                        if (top is not null)
-                        {
-                            failed.Add(top);
-                        }
-                        return o.DeepClone();
-                    }
-                    Guid assetId;
-                    try
-                    {
-                        assetId = PlanExecutor.AssetId(asset.Sha256, key => _names.IdOf(key));
-                    }
-                    catch (ProblemException ex)
-                    {
-                        AddProblem(index, pointer, ex, mapFields: fieldBase);
-                        if (top is not null)
-                        {
-                            failed.Add(top);
-                        }
-                        assetId = Guid.NewGuid();
-                        _unknownAssetTypes.Add(assetId);
-                        return JsonValue.Create(assetId.ToString());
-                    }
-                    ContentTypeSchema? assetType = null;
-                    if (asset.Type is { } named)
-                    {
-                        try
-                        {
-                            assetType = PlanExecutor.CheckAssetType(_ctx.Schema, named);
-                        }
-                        catch (ProblemException ex)
-                        {
-                            AddProblem(index, pointer + "/type", ex, mapFields: fieldBase);
-                            _unknownAssetTypes.Add(assetId);
-                        }
-                    }
-                    if (assetType is not null)
-                    {
-                        _allHeads[assetId] = new EntryHead(assetId, assetType.Key, null, "active", CreatedIn: _layer);
-                        _known.TryAdd(assetId, new EntryInfo(assetType, null, index));
-                        var assetFields = (JsonObject)asset.Fields.DeepClone();
-                        assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = asset.Name };
-                        var current = assetType.CreateDefaults();
-                        var touched = new HashSet<string>(StringComparer.Ordinal);
-                        _ = ApplyFieldsAsync(index, new PlanStep { Fields = assetFields }, assetType, null, current, true, touched, pointer, CancellationToken.None).GetAwaiter().GetResult();
-                    }
-                    else if (asset.Type is null)
-                    {
-                        _unknownAssetTypes.Add(assetId);
-                        _extraNotChecked.Add("asset types of $asset values without a type (they follow the uploaded blob's media kind)");
-                    }
-                    else
-                    {
-                        _unknownAssetTypes.Add(assetId);
-                    }
-                    return JsonValue.Create(assetId.ToString());
+                    result[key] = item is JsonObject or JsonArray ? ExpandAssets(index, item, path.Property(key), fieldBase, ref failed) : item?.DeepClone();
                 }
-                case JsonObject o:
-                    return new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, Walk(p.Value, pointer + "/" + Escape(p.Key), top ?? p.Key.Split('.', '[')[0]))));
-                case JsonArray a:
-                {
-                    var result = new JsonArray();
-                    for (var i = 0; i < a.Count; i++)
-                    {
-                        result.Add(Walk(a[i], pointer + "/" + i, top));
-                    }
-                    return result;
-                }
-                default:
-                    return value?.DeepClone();
+                return result;
             }
+            case JsonArray a:
+            {
+                var result = new JsonArray();
+                for (var i = 0; i < a.Count; i++)
+                {
+                    result.Add(a[i] is JsonObject or JsonArray ? ExpandAssets(index, a[i], path.Item(i), fieldBase, ref failed) : a[i]?.DeepClone());
+                }
+                return result;
+            }
+            default:
+                return value?.DeepClone();
         }
     }
 
-    private void FindKeys(int index, JsonNode? value, string pointer)
+    private JsonValue? ExpandAsset(int index, JsonObject value, PlanPath path, PlanPath fieldBase, ref bool failed)
     {
+        // Its fields are copied, and once more by each asset around it.
+        ChargeCopy(value);
+        PlanExecutor.AssetValue asset;
+        Guid assetId;
+        try
+        {
+            asset = PlanExecutor.AssetValues(value).First();
+            assetId = PlanExecutor.AssetId(asset.Sha256, key => _names.IdOf(key));
+        }
+        catch (ProblemException ex)
+        {
+            AddProblem(index, path, ex, fieldBase);
+            failed = true;
+            return null;
+        }
+        ContentTypeSchema? assetType = null;
+        if (asset.Type is { } named)
+        {
+            try
+            {
+                assetType = PlanExecutor.CheckAssetType(_ctx.Schema, named);
+            }
+            catch (ProblemException ex)
+            {
+                AddProblem(index, path.Property("type"), ex, fieldBase);
+                _unknownAssetTypes.Add(assetId);
+            }
+        }
+        if (assetType is not null)
+        {
+            _allHeads[assetId] = new EntryHead(assetId, assetType.Key, null, "active", CreatedIn: _layer);
+            _known.TryAdd(assetId, new EntryInfo(assetType, null, index));
+            var assetFields = asset.Fields;
+            assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = asset.Name };
+            _ = ApplyFieldsAsync(index, new PlanStep { Fields = assetFields }, assetType, null, assetType.CreateDefaults(), true, new HashSet<string>(StringComparer.Ordinal), path, _ct, asset: true)
+                .GetAwaiter().GetResult();
+        }
+        else
+        {
+            _unknownAssetTypes.Add(assetId);
+            if (asset.Type is null)
+            {
+                _extraNotChecked.Add("asset types of $asset values without a type (they follow the uploaded blob's media kind)");
+            }
+        }
+        return JsonValue.Create(assetId.ToString());
+    }
+
+    /// <summary>The keys no step defines in a written value, but for those in or around what has a problem.</summary>
+    private void FindKeys(int index, JsonNode value, PlanPath path)
+    {
+        Visit();
+        if (_report.IsRefused(path))
+        {
+            return;
+        }
         switch (value)
         {
             case JsonObject o when o.Count == 1 && PlanExecutor.TryString(o["$key"], out var key):
                 if (!_definedKeys.Contains(key))
                 {
-                    NoteKey(index, pointer, key);
+                    _report.AddKey(index, path, key, insideRefused: false);
                 }
                 break;
             case JsonObject o:
                 foreach (var (k, v) in o)
                 {
-                    FindKeys(index, v, pointer + "/" + Escape(k));
+                    if (v is JsonObject or JsonArray)
+                    {
+                        FindKeys(index, v, path.Property(k));
+                    }
                 }
                 break;
             case JsonArray a:
                 for (var i = 0; i < a.Count; i++)
                 {
-                    FindKeys(index, a[i], pointer + "/" + i);
+                    if (a[i] is JsonObject or JsonArray)
+                    {
+                        FindKeys(index, a[i]!, path.Item(i));
+                    }
                 }
                 break;
         }
     }
 
-    private void NoteKey(int index, string path, string key)
+    private void NoteKey(int index, string pointer, string key) => NoteKey(index, StepPath(index).Append(pointer), key);
+
+    private void NoteKey(int index, PlanPath path, string key)
     {
-        if (_definedKeys.Contains(key))
+        if (!_definedKeys.Contains(key))
         {
-            return;
+            _undefined.Add((index, path, key));
         }
-        var full = StepPath(index, path);
-        if (!_unresolvedSeen.Add((index, full, key)))
-        {
-            return;
-        }
-        Guid? id = null;
-        try
-        {
-            id = _names.IdOf(key);
-        }
-        catch (ProblemException)
-        {
-            // No namespace (or the same duplicate key): already a problem of its own.
-        }
-        _unresolved.Add(new PlanCheckUnresolvedKey(index, full, key, id));
     }
 
     private static string? KeyOf(JsonNode? target) =>
@@ -1837,6 +1776,7 @@ internal sealed class PlanChecker
     {
         foreach (var (id, state) in _states)
         {
+            _ct.ThrowIfCancellationRequested();
             if (state.Snapshots.Count == 0)
             {
                 continue;
@@ -1869,14 +1809,14 @@ internal sealed class PlanChecker
 
     private void AddIssues(IFieldSet set, JsonObject snapshot, HashSet<string> touched, bool partial, int step)
     {
-        foreach (var issue in FieldValues.Check(set, snapshot, _ctx.Schema, _ctx.Patterns))
+        FieldValues.Check(set, snapshot, _ctx.Schema, _ctx.Patterns, issue =>
         {
-            if (partial && !touched.Contains(TopFieldOfIssue(issue.Path)))
+            Visit();
+            if (!partial || touched.Contains(TopFieldOfIssue(issue.Path)))
             {
-                continue;
+                AddIssue(step, issue);
             }
-            AddIssue(step, issue.Path, issue);
-        }
+        });
     }
 
     private async ValueTask CheckReferencesAsync(CancellationToken ct)
@@ -1894,6 +1834,7 @@ internal sealed class PlanChecker
         }
         foreach (var pending in _pending)
         {
+            Visit();
             var id = Guid.Parse((string)pending.Reference.Node["id"]!);
             if (_unknownAssetTypes.Contains(id))
             {
@@ -1905,58 +1846,94 @@ internal sealed class PlanChecker
             }
             catch (ProblemException ex)
             {
-                AddProblem(pending.Step, pending.Path, ex, mapFields: "/fields");
+                AddProblem(pending.Step, pending.Fields, ex, pending.Fields);
             }
         }
     }
 
-    private void AddIssue(int step, string pointer, FieldIssue issue)
+    private void AddIssue(int step, FieldIssue issue)
     {
-        var path = StepPath(step, MapPointer(pointer, "/fields"));
-        Add(step, path, "validation", issue.Code, issue.Message, publishOnly: true, fullPath: true);
+        // Issues come value by value, so the place around one is often that of the one before.
+        var fields = StepFields(step);
+        var slash = issue.Path.LastIndexOf('/');
+        if (_issuesIn is not { } last || last.Fields != fields || !issue.Path.AsSpan(0, slash).SequenceEqual(last.Pointer))
+        {
+            var pointer = issue.Path[..slash];
+            _issuesIn = last = (fields, pointer, Place(step, pointer, fields).Path);
+        }
+        _report.AddProblem(step, last.Path.Append(issue.Path[slash..]), "validation", issue.Code, issue.Message, publishOnly: true);
     }
 
-    private void AddProblem(int? step, string? path, ProblemException ex, bool publishOnly = false, string mapFields = "/fields")
+    private void AddProblem(int? step, string pointer, ProblemException ex)
+    {
+        var (at, path) = Place(step, pointer, null);
+        AddProblem(at, path, ex, at is { } index ? StepFields(index) : null);
+    }
+
+    /// <summary>A refusal's problems: where each says it is, seen from <paramref name="fields"/>, or else at <paramref name="path"/>.</summary>
+    private void AddProblem(int? step, PlanPath path, ProblemException ex, PlanPath? fields)
     {
         var detail = ex.Problem.Detail ?? ex.Problem.Title;
         var code = ex.Problem.Code.WireName();
-        if (ex.Problem.Errors.Count > 0)
+        foreach (var error in ex.Problem.Errors)
         {
-            foreach (var error in ex.Problem.Errors)
+            Visit();
+            var (at, place) = Place(step, error.Pointer, fields);
+            _report.AddProblem(at, place, code, error.Code ?? ex.Problem.Reason ?? "", error.Message is { Length: > 0 } message ? message : detail, publishOnly: false);
+        }
+        if (ex.Problem.Errors.Count == 0)
+        {
+            Visit();
+            _report.AddProblem(step, path, code, ex.Problem.Reason ?? "", detail, publishOnly: false);
+        }
+    }
+
+    private void Add(int? step, string pointer, string code, string reason, string message)
+    {
+        Visit();
+        var (at, path) = Place(step, pointer, null);
+        _report.AddProblem(at, path, code, reason, message, publishOnly: false);
+    }
+
+    /// <summary>
+    /// Where a pointer leads: from the plan (<c>/steps/…</c>, or <c>/plan/…</c> as an input's pointers start), else from the step, with
+    /// a write's <c>/fields</c> and <c>/set</c> at <paramref name="fields"/>.
+    /// </summary>
+    private (int? Step, PlanPath Path) Place(int? step, string pointer, PlanPath? fields)
+    {
+        if (pointer.StartsWith("/plan/", StringComparison.Ordinal))
+        {
+            pointer = pointer["/plan".Length..];
+            return (step ?? StepOf(pointer), PlanPath.Root.Append(pointer));
+        }
+        if (step is not { } index || pointer.StartsWith("/steps/", StringComparison.Ordinal))
+        {
+            return (step ?? StepOf(pointer), PlanPath.Root.Append(pointer));
+        }
+        foreach (var start in fields is null ? [] : (ReadOnlySpan<string>)["/fields", "/set"])
+        {
+            if (pointer.StartsWith(start, StringComparison.Ordinal) && (pointer.Length == start.Length || pointer[start.Length] == '/'))
             {
-                var mapped = MapPointer(error.Pointer, mapFields);
-                var full = step is int s && !mapped.StartsWith("/steps/", StringComparison.Ordinal) && !mapped.StartsWith("/plan/", StringComparison.Ordinal)
-                    ? StepPath(s, mapped)
-                    : mapped.StartsWith("/plan/", StringComparison.Ordinal) ? mapped["/plan".Length..] : mapped;
-                Add(step ?? StepOf(full), full, code, error.Code ?? ex.Problem.Reason ?? "", error.Message is { Length: > 0 } m ? m : detail, publishOnly, fullPath: true);
+                return (step, fields!.Append(pointer[start.Length..]));
             }
         }
-        else
-        {
-            var fallback = path ?? "";
-            var full = step is int s && !fallback.StartsWith("/steps/", StringComparison.Ordinal) && !fallback.StartsWith("/plan/", StringComparison.Ordinal)
-                ? StepPath(s, fallback)
-                : fallback.StartsWith("/plan/", StringComparison.Ordinal) ? fallback["/plan".Length..] : fallback;
-            Add(step ?? StepOf(full), full, code, ex.Problem.Reason ?? "", detail, publishOnly, fullPath: true);
-        }
+        return (step, StepPath(index).Append(pointer));
     }
 
-    private void Add(int? step, string path, string code, string reason, string message, bool publishOnly = false, bool fullPath = false)
+    private PlanPath StepPath(int step) => At(step).Path;
+
+    private PlanPath StepFields(int step) => At(step).Fields;
+
+    /// <summary>The last step's paths, kept: a step's findings come together.</summary>
+    private (PlanPath Path, PlanPath Fields) At(int step)
     {
-        var full = fullPath ? path : StepPath(step, path);
-        var actualStep = step ?? StepOf(full);
-        if (!_problemSeen.Add($"{actualStep}|{full}|{code}|{reason}|{message}"))
+        if (_at is not { } at || at.Step != step)
         {
-            return;
+            var path = PlanPath.Root.Property("steps").Item(step);
+            _at = at = (step, path, path.Property("fields"));
         }
-        _work++;
-        _problems.Add(new PlanCheckProblem(actualStep, full, code, reason, message, publishOnly));
+        return (at.Path, at.Fields);
     }
-
-    private static string StepPath(int? step, string pointer) =>
-        step is { } s && !pointer.StartsWith("/steps/", StringComparison.Ordinal) && !pointer.StartsWith("/plan/", StringComparison.Ordinal)
-            ? $"/steps/{s}{pointer}"
-            : pointer;
 
     private static int? StepOf(string pointer)
     {
@@ -1968,23 +1945,6 @@ internal sealed class PlanChecker
         var slash = rest.IndexOf('/');
         var token = slash < 0 ? rest : rest[..slash];
         return int.TryParse(token, out var step) ? step : null;
-    }
-
-    private static string MapPointer(string pointer, string fieldBase)
-    {
-        if (pointer == "/fields" || pointer.StartsWith("/fields/", StringComparison.Ordinal))
-        {
-            return fieldBase + pointer["/fields".Length..];
-        }
-        if (pointer == "/set")
-        {
-            return fieldBase;
-        }
-        if (pointer.StartsWith("/set/", StringComparison.Ordinal))
-        {
-            return $"{fieldBase}/{pointer["/set/".Length..]}";
-        }
-        return pointer;
     }
 
     private static string Escape(string key) => key.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);

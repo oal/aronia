@@ -299,6 +299,18 @@ public static partial class Drafts
     private static bool IsComputed(IFieldSet type, string path) => type is ContentTypeSchema t && t.Computed.Any(c => c.Key == path);
 
     /// <summary>
+    /// Refuses a patch, as <see cref="Prepare"/> does, when the <paramref name="top"/> field its <paramref name="paths"/> start in isn't one of the
+    /// type's (nor an earlier key of one, or a computed one, which is ignored), without looking at a value.
+    /// </summary>
+    internal static void CheckTopField(ContentTypeSchema type, string top, IEnumerable<string> paths)
+    {
+        if (type.FindField(top) is null && !IsComputed(type, top) && !type.Fields.Any(f => f.RenamedFrom.Contains(top)))
+        {
+            _ = Prepare(type, [], new JsonObject(paths.Select(p => KeyValuePair.Create(p, (JsonNode?)null))), null, normalizer: null);
+        }
+    }
+
+    /// <summary>
     /// Applies prepared changes to a copy of the snapshot, in order. Changes that leave a value as it was are not
     /// reported; the rest are reported per component (<see cref="FieldChanges"/>): a list written whole, or by list
     /// operations, shows up as the items inserted, removed and changed, and its order. A change inside another one the
