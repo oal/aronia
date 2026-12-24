@@ -36,10 +36,16 @@ public sealed class RunningHostTests
 
         public static ContentModel Model => Next.Value ?? TestModel.TestModel.Model;
 
-        public static async Task<AroniaTestHost> StartAsync(AroniaTestHost host, string hash, Action<JsonObject> edit, IReadOnlyDictionary<string, string?>? configuration = null)
+        public static Task<AroniaTestHost> StartAsync(AroniaTestHost host, string hash, Action<JsonObject> edit, IReadOnlyDictionary<string, string?>? configuration = null)
         {
             var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
             edit(manifest);
+            return StartManifestAsync(host, hash, manifest, configuration);
+        }
+
+        /// <summary>Starts a replica on the test model edited from a manifest a test composed itself.</summary>
+        internal static async Task<AroniaTestHost> StartManifestAsync(AroniaTestHost host, string hash, JsonObject manifest, IReadOnlyDictionary<string, string?>? configuration = null)
+        {
             manifest["hash"] = hash;
             var model = TestModel.TestModel.Model;
             Next.Value = new ContentModel(manifest.ToJsonString(), hash, model.Types, model.Sites);
