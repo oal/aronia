@@ -1,8 +1,9 @@
 ---
 import { resolvePage } from "../../../../dist/index.js";
 import Layout from "../layouts/Layout.astro";
+import { shell } from "../shell";
 
-const result = await resolvePage(Astro);
+const result = await resolvePage(Astro, { shell });
 if (result.kind !== "page") return result.response;
 const { page } = result;
 ---

@@ -1,0 +1,4 @@
+---
+if (Astro.request.method === "POST") await Astro.request.text();
+return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store", "X-Own": "post-404" } });
+---

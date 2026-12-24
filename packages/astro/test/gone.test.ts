@@ -98,6 +98,8 @@ describe("a static Astro build with a prerendered 404 page", () => {
 
       const missing = await fetch(`http://127.0.0.1:${port}/missing`);
       expect(missing.status).toBe(404);
+      expect(missing.headers.get("Cache-Tag")).toBeNull();
+      expect(missing.headers.get("Cache-Control")).toBeNull();
       expect(await missing.text()).toContain("Site not found");
     } finally {
       await stop(child);

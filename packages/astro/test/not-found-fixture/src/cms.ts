@@ -48,6 +48,14 @@ export const cmsFetch: typeof globalThis.fetch = async (input, init) => {
     }
     return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": "r:main:en" } });
   }
+  const byId = /^\/entries\/([^/]+)$/.exec(path);
+  if (byId) {
+    const id = decodeURIComponent(byId[1]!);
+    if (id.includes("broken")) {
+      return Response.json({ code: "internal", reason: "unavailable", title: "Unavailable", status: 503 }, { status: 503, headers: { "Cache-Tag": `l:${id}` } });
+    }
+    return Response.json({ code: "not_found", reason: "entry", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": `l:${id}` } });
+  }
   if (path === "/batch") {
     const raw = url.searchParams.get("q") ?? (await request.text());
     const queries = JSON.parse(raw) as Record<string, { singleton?: { key?: string } }>;

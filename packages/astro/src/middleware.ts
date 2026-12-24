@@ -172,22 +172,6 @@ function isPrerenderedRefusal(error: unknown): boolean {
 }
 
 /**
- * Astro's rewrite target for its 404 page that keeps the address the visitor asked for: Astro picks the route from
- * `pathname` and copies the URL into the page's `Request` from its string form, so the error page's `Astro.url` is the
- * requested one, not `/404` (test/not-found.test.ts, a real build, fails if Astro changes either).
- */
-function notFoundUrl(request: Request): URL {
-  const original = request.url;
-  const url = new URL(original);
-  Object.defineProperties(url, {
-    pathname: { configurable: true, get: () => "/404", set: () => {} },
-    href: { configurable: true, get: () => original },
-    toString: { configurable: true, value: () => original },
-  });
-  return url;
-}
-
-/**
  * The Aronia middleware: export it from `src/middleware.ts` (`export const onRequest = aroniaMiddleware(cms);`, or in a
  * `sequence`). For a prerendered page (a static build) it only binds the client, as a visitor who isn't signed in, since
  * there is no request to read.
@@ -201,10 +185,9 @@ function notFoundUrl(request: Request): URL {
  * - Everything else: `Astro.locals.aronia` gets the client bound to the request's preview token (checked with the CMS)
  *   and a tag collector; a response that read from the CMS gets `Cache-Tag` (failed reads included, so a 404 is purged
  *   when the page appears) and `Cache-Control` (`private, no-store` in preview, which is set on every response then;
- *   a `private` or `no-store` the page set itself wins); a missing page (404) and a path gone for good (410) that
- *   `resolvePage` marked are rendered with `404.astro` in the request's own pass (status 404 or 410), or with a short
- *   plain HTML body when `404.astro` is prerendered (Astro can't rewrite an on-demand route to it); a response that read
- *   nothing is left as it is.
+ *   a `private` or `no-store` the page set itself wins); a path gone for good (410) that `resolvePage` marked is rendered
+ *   with `404.astro` and status 410, or with a short plain HTML body when `404.astro` is prerendered (Astro can't
+ *   rewrite an on-demand route to it); a response that read nothing is left as it is.
  * - Outside preview, GET responses go through the page cache: kept while they are 200, tagged, public and set no cookie,
  *   and purged by tag on publish (`s:{site}` the whole site); `X-Aronia-Cache` says hit or miss.
  */
@@ -267,8 +250,8 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   });
   /** Requests whose missing page is counted: Astro runs the middleware for the 404 page with the same one. */
   const missed = new WeakSet<Request>();
-  /** Requests whose 404 page failed: Astro's 500 answer for them is never kept. */
-  const failedNotFound = new WeakSet<Request>();
+  /** What a request read before it answered an empty 404: Astro renders 404.astro with the same request, whose answer carries it. */
+  const missing = new WeakMap<Request, { tags: readonly string[]; headers: readonly [string, string][]; cacheControl: string | null }>();
   // Probe hosts are matched against the served sites' configured origins. The client keeps its answer a minute; after
   // that, the last known origins answer at once while a refresh runs in the background, so only the first lookup waits.
   // A first lookup waits at most a second, then answers the failed path while the read continues; for a few seconds
@@ -422,7 +405,12 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);
       const added = new Headers();
-      if (failedNotFound.has(request)) added.set("Cache-Control", "no-store");
+      const missingRead = missing.get(request);
+      if (missingRead !== undefined) {
+        tags.add(missingRead.tags);
+        for (const [name, value] of missingRead.headers) added.set(name, value);
+        if (missingRead.cacheControl !== null && !/\bno-store\b/i.test(added.get("Cache-Control") ?? "")) added.set("Cache-Control", missingRead.cacheControl);
+      }
       // The request's site (the option, the client's own, the preview token's, or the host name's): every read through
       // the client goes there. An app serving several sites picks it per request, so its pages vary on the host. A host
       // that is no site's leaves the client unbound and resolvePage answers 404.
@@ -441,50 +429,48 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       }
       const client = (session ? bound.withToken(session.token).withStega(stega) : bound.withVisitor(visitor)).withTags(tags);
       setAronia(context.locals, { client, preview: session?.session ?? null, page: null, tags, url, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
-      let response = await next();
-      // A missing path comes back as an empty 404, which Astro would render with 404.astro in a second pass, where the
-      // first response's headers win over the error page's and its tags would be lost; a path gone for good (410), marked
-      // by resolvePage, uses the same page with status 410 and isn't counted as missing. Render the page here instead,
-      // in this request's own pass, so its layout's reads reach the same collector; read it whole, so a failing layout
-      // is caught here too. Astro refuses to rewrite an on-demand page to a prerendered 404 page: for 410 the answer is
-      // then a short plain HTML body, and for 404 Astro serves the prerendered page itself.
-      const gone = isGone(context.locals) && response.status === 410 && response.body === null;
-      if (gone || (response.status === 404 && response.body === null)) {
+      let response: Response;
+      try {
+        response = await next();
+        // Read the 404 page whole, so a failing layout is caught here and its reads reach the tags.
+        if (missingRead !== undefined && response.body !== null) response = new Response(await response.arrayBuffer(), response);
+      } catch (error) {
+        if (missingRead === undefined) throw error;
+        console.error("Aronia: the 404 page failed:", error);
+        return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain" } });
+      }
+      if (missingRead === undefined && response.status === 404 && response.body === null) {
+        const own = response.headers.get("Cache-Control");
+        missing.set(request, {
+          tags: [...tags.tags],
+          headers: [...added],
+          cacheControl: own !== null && /\b(private|no-store)\b/i.test(own) ? own : null,
+        });
+        return response;
+      }
+      // A path gone for good (410), marked by resolvePage: the site's not-found page (404.astro), with status 410,
+      // and not counted as missing. Astro refuses to rewrite an on-demand page to a prerendered 404 page, so then
+      // the answer is a short plain HTML body (with status 410 and the cache headers and tags kept).
+      if (isGone(context.locals) && response.status === 410 && response.body === null) {
         let page: Response | null = null;
         try {
-          page = await next(notFoundUrl(request));
-          const bytes = page.body === null ? null : await page.arrayBuffer();
-          if (bytes !== null) page = new Response(bytes, { status: page.status, statusText: page.statusText, headers: page.headers });
+          page = await next("/404");
         } catch (error) {
-          if (gone) {
-            // A prerendered 404 page: Astro has no supported way to render it from an on-demand route. Anything else is
-            // the site's own page failing: said in the log, and the short answer isn't kept.
-            if (!isPrerenderedRefusal(error)) {
-              console.error("Aronia: the 404 page failed for a path that is gone (410):", error);
-              added.set("Cache-Control", "no-store");
-            }
-            page = null;
-          } else if (isPrerenderedRefusal(error)) {
-            page = null;
-          } else {
-            // Astro's own error handling logs it and renders 500.astro with status 500; the answer isn't kept.
-            failedNotFound.add(request);
-            throw error;
+          // A prerendered 404 page: Astro has no supported way to render it from an on-demand route. Anything else is the
+          // site's own page failing: said in the log, and the short answer isn't kept.
+          if (!isPrerenderedRefusal(error)) {
+            console.error("Aronia: the 404 page failed for a path that is gone (410):", error);
+            added.set("Cache-Control", "no-store");
           }
         }
-        if (gone) {
-          if (page !== null && page.status >= 500) response = page;
-          else if (page?.body != null) response = new Response(page.body, { status: 410, statusText: "Gone", headers: page.headers });
-          else {
-            response = new Response("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>410 Gone</title></head><body><h1>Gone</h1></body></html>", {
-              status: 410,
-              statusText: "Gone",
-              headers: { "Content-Type": "text/html; charset=utf-8" },
-            });
-          }
-        } else if (page !== null) {
-          if (page.status >= 500) response = page;
-          else if (page.body != null) response = new Response(page.body, { status: 404, statusText: "Not Found", headers: page.headers });
+        if (page !== null && page.status >= 500) response = page;
+        else if (page?.body != null) response = new Response(page.body, { status: 410, statusText: "Gone", headers: page.headers });
+        else {
+          response = new Response("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>410 Gone</title></head><body><h1>Gone</h1></body></html>", {
+            status: 410,
+            statusText: "Gone",
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
         }
       }
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.

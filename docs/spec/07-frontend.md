@@ -451,8 +451,11 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   each site named by the tags or the request's resolved site), and `Cache-Control` (`private, no-store` in preview, set on every response then;
   `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2), whatever the page set; otherwise TanStack
   Start's public value unless the page set `private` or `no-store`); one that read nothing is left
-  as it is, but for an error's `no-store` and the `Vary: Host` or `no-store` its site was picked with. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
-  page (`stream: true` streams, and then only the page's frontmatter tags it). A prerendered page gets the plain
+  as it is, but for an error's `no-store` and the `Vary: Host` or `no-store` its site was picked with. An empty 404 is
+  left to Astro's second pass (the 404 page): what the first pass read and the headers it put in
+  `Astro.locals.aronia.responseHeaders` are carried into that pass, whose `Cache-Tag` holds both. HTML is read whole
+  before the headers are set, so what components read while Astro streams still tags the page (`stream: true` streams,
+  and then only the page's frontmatter tags it). A prerendered page gets the plain
   client. Astro 7's own route cache isn't used: its memory provider answers before middleware runs (a preview request
   would get the published page) and purges exact tags only (no `s:{site}`).
 - The middleware works out the request's public URL once. Astro's `@astrojs/node` adapter builds `request.url` from the
@@ -481,13 +484,15 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
 - `resolvePage(Astro, { select?, shell? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
   as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
   { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
-  404, which the middleware renders with `src/pages/404.astro` in the request's own pass, so the page's layout reads reach
-  the same tag collector as `resolve`'s and its `Astro.url` stays the requested address; an empty 410 for a gone path,
-  marked in `Astro.locals.aronia` so the middleware renders it with status 410 and the cache tags and headers kept:
+  404, which Astro renders with `src/pages/404.astro` in a second pass: the middleware carries the first pass's cache
+  tags, its `resolvePage` response headers (`Vary: Host`, `no-store` for an address that isn't the site's) and any
+  `private` or `no-store` `Cache-Control` into that pass, so the sent page carries the tags of everything read to
+  make it, in both passes; a `404.astro` that fails is logged and answered with a short plain `404` and
+  `Cache-Control: no-store`, without cache tags, and that answer is never cached; when `404.astro` is prerendered Astro
+  serves it as before, without the middleware's tags or `Cache-Control`; an empty 410 for a gone path, marked in
+  `Astro.locals.aronia` so the middleware renders it with status 410 and the cache tags and headers kept:
   `src/pages/404.astro` when that page is on-demand, or a short plain HTML body when it is prerendered, since Astro has
-  no supported way to rewrite an on-demand route to a prerendered one). A `404.astro` that fails is logged, and that
-  answer is never cached: on a 404 Astro's error handling renders `500.astro` (or a plain 500) with `no-store`, and on a
-  410 the short answer has `no-store`. A prerendered `404.astro` is left to Astro to serve. On a page it also sets `Astro.locals.aronia.page`; a redirect
+  no supported way to rewrite an on-demand route to a prerendered one). On a page it also sets `Astro.locals.aronia.page`; a redirect
   and a 404 leave it null, and `pageOf(Astro.locals)` reads it (null where the middleware didn't run). `PageTemplate.astro`
   sets it from its `page` prop too, so a prerendered page built by the content layer has it. `defineTemplates<Schema>()({ page: { component, head } })` (one
   per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof
@@ -501,11 +506,10 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   `resolvePage(Astro, { shell })` starts one batch for it after reading the site and before `resolve`, without waiting for it:
   not on an unknown host, when the site couldn't be read, or when the address names no locale (an alias or an unknown host on
   a site with a host per locale; the shell is then read later). The batch uses its own tag collector; a layout calls
-  `readShell(Astro, shell)` (every template that needs it does the same, getting the same answer with no second read; a
-  shell's batch is kept by the request and by its Aronia locals, and the middleware's rewrite to the 404 page keeps the
-  locals, so a 404 page and a 410 page's 404 share the batch started beside `resolve`) and `readShell` adds the answer's
-  tags to `Astro.locals.aronia.tags` in a `finally`, a failed read's included (the middleware sets a page's `Cache-Tag`
-  from that collector). A redirect that never reads the shell carries none of its
+  `readShell(Astro, shell)` (every template that needs it does the same, getting the same answer with no second read; the
+  404 page's second pass has new locals but the same request, so the 404 page makes one batch, while a 410 page's 404 makes
+  a second) and `readShell` adds the answer's tags to `Astro.locals.aronia.tags` in a `finally`, a failed read's included
+  (the middleware sets a page's `Cache-Tag` from that collector). A redirect that never reads the shell carries none of its
   tags, and a failed shell read whose answer no one awaits doesn't become an unhandled rejection; a `queries` function that
   throws is kept as the rejected answer, so `resolvePage` still resolves the page. The locale is the page's `route.locale`
   (never the entry's: a fallback page uses the address's locale), else the started answer's, else the address's

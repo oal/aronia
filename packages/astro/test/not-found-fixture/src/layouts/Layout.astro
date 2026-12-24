@@ -1,10 +1,15 @@
 ---
-import { defineShell, readShell } from "../../../../dist/index.js";
-import { isProblem, unwrap } from "@aronia-cms/client";
+import { readShell } from "../../../../dist/index.js";
+import { isAroniaError, isProblem, unwrap } from "@aronia-cms/client";
+import { shell } from "../shell";
 
-const perPath = defineShell<any>()(({ q }) => ({ menu: q.singleton("menu", { key: Astro.url.pathname }) }));
-const { menu } = await readShell(Astro, perPath);
+const { menu } = await readShell(Astro, shell);
 const name = isProblem(menu) ? unwrap<never>(menu) : menu.fields.name;
+try {
+  await Astro.locals.aronia.client.entry(`layout-${Astro.url.pathname}`);
+} catch (error) {
+  if (!isAroniaError(error, "not_found")) throw error;
+}
 ---
 <html>
   <body>

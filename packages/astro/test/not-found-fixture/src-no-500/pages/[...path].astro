@@ -1,0 +1,12 @@
+---
+import { resolvePage } from "../../../../dist/index.js";
+import Layout from "../../src/layouts/Layout.astro";
+import { shell } from "../../src/shell";
+
+const result = await resolvePage(Astro, { shell });
+if (result.kind !== "page") return result.response;
+const { page } = result;
+---
+<Layout>
+  <h1>{page.entry.fields.heading}</h1>
+</Layout>
