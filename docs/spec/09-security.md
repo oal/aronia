@@ -1457,6 +1457,14 @@ preview pane, lets somebody in, an `X-Frame-Options` on the page is taken off, s
 **A policy the app sets on a response itself wins.** It is sent in place of `contentSecurity`'s, so what that says about scripts and the rest is gone from the response; it only
 gets `frame-ancestors`, with what the option lists, when it has none. To let another site frame the pages, use the option rather than a policy of one's own.
 
+**In Astro with `contentSecurity` a page can't set that header**: Astro writes its policy over one in `Astro.response.headers`, without a word. What works there:
+
+- A page that is stricter, or looser, about who may frame it says so in its own frontmatter: `Astro.csp?.insertDirective("frame-ancestors 'none'")`. The rest of the
+  policy stays, and the option's `frameAncestors` isn't added. Under the dev server, which has no policy, it does nothing. In a layout or component it may come after the headers are made.
+- A whole policy of one's own is set on an endpoint's `Response`, or by a middleware after `aroniaMiddleware` in a `sequence`: `response.headers.set(…)` on what `next()` gave.
+
+Without `contentSecurity`, `Astro.response.headers` works as anywhere else.
+
 **What a page may load** is the option `contentSecurity` (`ContentSecurity` in Razor). The starters and the samples set it, so a new project has a full
 policy; a site without the option gets no more than the above, so upgrading a package blocks nothing on it.
 
@@ -1468,7 +1476,7 @@ frame-ancestors 'self'
 
 - **A script from elsewhere is allowed in one place**: its origin in `contentSecurity.scripts` (`web/src/server.ts`, `web/astro.config.mjs` or `Program.cs`), and
   in `connect` when it sends something home. `styles`, `images`, `media`, `fonts`, `frames` and `forms` are the others. Each is a list of sources; one with a
-  space, comma or semicolon is refused when the site starts. An inline script of the site's own is better in a file.
+  space, comma, semicolon or anything outside ASCII (a host name has its `xn--` form) is refused when the site starts. An inline script of the site's own is better in a file.
 - **No nonce reaches a visitor**: a page kept in a shared cache would give everyone the same one. Scripts are allowed by hash, so a page and its header can
   be cached together. TanStack Start's router writes inline scripts: the adapter renders with a nonce nobody can guess, lists the scripts
   that carry it by their SHA-256, and takes the nonce out of the HTML. Text that got into a page as markup has no nonce, so its scripts are never listed. Astro
@@ -1483,7 +1491,8 @@ frame-ancestors 'self'
   policy at all under its dev server. Try a change to the policy in a production build.
 
 What it doesn't cover: a page that reaches `aroniaHandler` compressed (`Content-Encoding`) can't be read, so its scripts can't be listed: it is passed on byte for byte with
-`nosniff`, the referrer policy and `frame-ancestors`, without the rest of the policy, and the log says so once. Compress after the handler. Files a front end's static server sends before the adapter (stylesheets, scripts, `public/`) don't carry these headers, and nor do pages
+`nosniff`, the referrer policy and `frame-ancestors`, without the rest of the policy, and the log says so once. Compress after the handler. The answer to a `HEAD` that the page cache doesn't have has no page to
+read either: it leaves out the same part of the policy and is `no-store`, so a cache in front never updates the page it keeps from it. Files a front end's static server sends before the adapter (stylesheets, scripts, `public/`) don't carry these headers, and nor do pages
 Astro prerenders: their policy is a `<meta>` element, which can't say who may frame them, so the web server in front adds `frame-ancestors` and the rest. In TanStack
 Start an inline script that a route adds to the head only during navigation in the browser isn't in the first page's list and is blocked. HSTS is
 the proxy's, as for the CMS.

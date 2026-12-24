@@ -58,6 +58,8 @@ const ADMIN_HEADER = "Aronia-Preview-Admin";
 
 /** The hashes of a page's inline scripts, kept with it in the page cache; the handler takes them off again. */
 const SCRIPTS_HEADER = "Aronia-Scripts";
+/** `SCRIPTS_HEADER` on the answer to a HEAD, whose page wasn't there to read. */
+const UNREAD = "unread";
 
 /** The nonce of the page being rendered (nonce.ts). */
 const nonces = new AsyncLocalStorage<string>();
@@ -439,7 +441,16 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     if (!allow || development) return next(request);
     const nonce = crypto.randomUUID().replaceAll("-", "");
     const response = await nonces.run(nonce, async () => next(request));
-    if (response.body === null || !isHtml(response)) return response;
+    if (!isHtml(response)) return response;
+    if (response.body === null) {
+      if (request.method !== "HEAD" || isEncoded(response) || response.headers.has("Content-Security-Policy")) return response;
+      // The page's scripts can't be listed without its body. A shared cache may update the page it keeps from a HEAD's answer
+      // (RFC 9111, 4.3.5), and a policy without them would block them there, so this answer has none and isn't stored.
+      const headers = new Headers(response.headers);
+      headers.set("Cache-Control", "no-store");
+      headers.set(SCRIPTS_HEADER, UNREAD);
+      return new Response(null, { status: response.status, statusText: response.statusText, headers });
+    }
     if (isEncoded(response)) {
       if (!warnedEncoded) {
         warnedEncoded = true;
@@ -465,7 +476,8 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
   const secured = async (request: Request, rendered: Response, inPreview: boolean): Promise<Response> => {
     const headers = new Headers(rendered.headers);
     const named = headers.get(ADMIN_HEADER);
-    const scriptHashes = headers.get(SCRIPTS_HEADER)?.split(" ") ?? [];
+    const listed = headers.get(SCRIPTS_HEADER);
+    const scriptHashes = listed === null || listed === UNREAD ? [] : listed.split(" ");
     headers.delete(ADMIN_HEADER);
     headers.delete(SCRIPTS_HEADER);
     let adminOrigin = named === "none" ? null : named;
@@ -473,8 +485,8 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       // A page that read nothing for its request (an error before it could): whose pane this is has to be asked.
       adminOrigin = (await previewSessionOfRequest(request, { baseUrl: cmsAddress }).catch(() => null))?.session.adminOrigin ?? null;
     }
-    // An encoded page's own scripts aren't known, and a policy without them would block them.
-    let policy = allow && (development || !isEncoded(rendered)) ? contentSecurityPolicy(allow, { scriptHashes, development }) : null;
+    // The scripts of an encoded page, or of one only its headers were asked for, aren't known, and a policy without them would block them.
+    let policy = allow && (development || !(isEncoded(rendered) || listed === UNREAD)) ? contentSecurityPolicy(allow, { scriptHashes, development }) : null;
     const local = policy === null ? null : localImages(request.url, cmsAddress);
     if (policy !== null && local !== null) policy = withImagesFrom(policy, local);
     secureHeaders(headers, { policy, frameAncestors, adminOrigin });

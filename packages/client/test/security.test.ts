@@ -53,7 +53,7 @@ describe("the CMS's address", () => {
   it("is ARONIA_URL, and has a default in development only", () => {
     expect(cmsUrlOf({ ARONIA_URL: "https://cms.example.com" }, false, "http://localhost:5180")).toBe("https://cms.example.com");
     expect(cmsUrlOf({}, true, "http://localhost:5180")).toBe("http://localhost:5180");
-    expect(cmsUrlOf({ NODE_ENV: "test" }, false, "http://localhost:5180")).toBe("http://localhost:5180");
-    for (const env of [{}, { NODE_ENV: "production" }, { ARONIA_URL: "" }]) expect(() => cmsUrlOf(env, false, "http://localhost:5180")).toThrow(ARONIA_URL_MISSING);
+    expect(cmsUrlOf({ NODE_ENV: "test", VITEST: "true" }, false, "http://localhost:5180")).toBe("http://localhost:5180");
+    for (const env of [{}, { NODE_ENV: "production" }, { NODE_ENV: "test" }, { ARONIA_URL: "" }]) expect(() => cmsUrlOf(env, false, "http://localhost:5180")).toThrow(ARONIA_URL_MISSING);
   });
 });

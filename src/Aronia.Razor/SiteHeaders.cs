@@ -68,12 +68,12 @@ internal static partial class SiteHeaders
     }
 
     /// <summary>
-    /// A source with a space, a comma or a semicolon would be read as something else, and <c>'none'</c> as nothing beside the site itself,
-    /// so they are refused at startup.
+    /// A source with a space, a comma or a semicolon would be read as something else, <c>'none'</c> as nothing beside the site itself, and a
+    /// header can't carry what isn't ASCII, so they are refused at startup.
     /// </summary>
     public static IReadOnlyList<string> Checked(IReadOnlyList<string> sources) =>
         sources.FirstOrDefault(s => !Source().IsMatch(s)) is { } wrong
-            ? throw new InvalidOperationException($"\"{wrong}\" isn't one source of a Content-Security-Policy: list each on its own, such as \"https://example.com\".")
+            ? throw new InvalidOperationException($"\"{wrong}\" isn't one source of a Content-Security-Policy: list each on its own, such as \"https://example.com\", with a host name's other letters than a-z in its xn-- form.")
             : sources;
 
     /// <summary>
@@ -117,7 +117,7 @@ internal static partial class SiteHeaders
         }
     }
 
-    [GeneratedRegex(@"^(?!'none'\z)[^\s;,]+\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?!'(?i:none)'\z)(?:(?![;,])[!-~])+\z", RegexOptions.CultureInvariant)]
     private static partial Regex Source();
 
     [GeneratedRegex(@"(?:^|[;,])\s*frame-ancestors(?:\s|[;,]|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

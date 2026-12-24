@@ -28,7 +28,7 @@
       "policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.example.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; media-src 'self' https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
     }
   ],
-  "refusedSources": ["", " ", "https://a.example.com https://b.example.com", "https://a.example.com;", "https://a.example.com,", "'self'\n", "'none'"],
+  "refusedSources": ["", " ", "https://a.example.com https://b.example.com", "https://a.example.com;", "https://a.example.com,", "'self'\n", "'none'", "'None'", "https://bl\u00e5b\u00e6r.example.com", "https://\u212aa.example.com", "https://a.example.com\u007f"],
   "headers": [
     {
       "name": "a page with a policy",

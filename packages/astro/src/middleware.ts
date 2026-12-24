@@ -96,8 +96,10 @@ export interface AroniaMiddlewareOptions {
   statistics?: boolean;
   /**
    * Who may show the site in a frame beside the site itself, a list of CSP sources: `["https://partner.example.com"]`. With or without
-   * the full policy (`contentSecurity` of the integration, `@aronia-cms/astro/integration`). The admin's preview pane needs nothing here. A `Content-Security-Policy` that the app sets on a
-   * response itself wins: it stands in place of `contentSecurity`, and of this too when it has a `frame-ancestors`.
+   * the full policy (`contentSecurity` of the integration, `@aronia-cms/astro/integration`). The admin's preview pane needs nothing here. A
+   * `frame-ancestors` of the app's own wins over this. With `contentSecurity` one page says it in its frontmatter,
+   * `Astro.csp?.insertDirective("frame-ancestors 'none'")`, since Astro then writes its policy over one in `Astro.response.headers`;
+   * without it, that header is the way. An endpoint's `Response`, or a middleware after this one in a `sequence`, may set the header in both.
    */
   frameAncestors?: readonly string[];
 }

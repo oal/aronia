@@ -59,6 +59,21 @@ describe("contentSecurity", () => {
     expect(await second.text()).toBe(await first.text());
   });
 
+  it("keeps a HEAD's answer, which has no scripts to list, from standing in for the page", async () => {
+    const cache = createTagCache();
+    const handler = aroniaHandler({ cache, contentSecurity: {} });
+    const head = () => new Request("https://www.example.com/", { method: "HEAD" });
+    const next = (request: Request) => (request.method === "HEAD" ? new Response(null, { headers: render().headers }) : render());
+    const uncached = await handler(head(), next);
+    expect([uncached.headers.get("Cache-Control"), uncached.headers.get("Content-Security-Policy"), uncached.headers.get("Aronia-Scripts")]).toEqual(["no-store", "frame-ancestors 'self'", null]);
+    const whole = await handler(page("/"), next);
+    const kept = await handler(head(), next);
+    for (const name of ["Cache-Control", "Content-Security-Policy"]) expect(kept.headers.get(name)).toBe(whole.headers.get(name));
+    expect([kept.headers.get("X-Aronia-Cache"), kept.headers.get("Content-Security-Policy")]).toEqual(["hit", expect.stringContaining(hashOf('own("æ")'))]);
+    const plain = await aroniaHandler({ cache: null })(head(), next);
+    expect(plain.headers.get("Cache-Control")).toBe("public, s-maxage=60");
+  });
+
   it("only says who may frame a page without it, and allows any inline script in development", async () => {
     const plain = await aroniaHandler({ cache: null })(page("/"), render);
     expect(plain.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self'");

@@ -26,6 +26,8 @@ export default defineConfig({ output: "server", integrations: [aronia({ contentS
 ```
 
 The middleware uses the client's address for the CMS. Who may show the site in a frame is its option too: `aroniaMiddleware(cms, { frameAncestors: ["https://partner.example.com"] })`.
+With `contentSecurity`, Astro writes its policy over one that a page sets with `Astro.response.headers`: a page that nobody may frame says
+`Astro.csp?.insertDirective("frame-ancestors 'none'")` in its frontmatter. A policy on an endpoint's own `Response`, or set by a middleware after `aroniaMiddleware` in a `sequence`, wins.
 A site whose client doesn't get its address from `ARONIA_URL` gives the integration `requireUrl: false`.
 
 The quickest start is the project template, which sets up the catch-all page, templates and preview:

@@ -546,7 +546,7 @@ loadPage(cms, data))`, and `routes/$.tsx` (which also matches `/`) loads it, bui
 
 #### Where the CMS is
 
-A JavaScript front end reads the CMS's address from `ARONIA_URL`, through `aroniaUrl()`. Under a dev server and in tests it has a default
+A JavaScript front end reads the CMS's address from `ARONIA_URL`, through `aroniaUrl()`. Under a dev server and in tests under Vitest (`VITEST`; `NODE_ENV=test` alone doesn't count, since a deployed server may have it) it has a default
 (`http://localhost:5180`, or the project's `--cms-port`). Anywhere else there is none: a deployment that forgot the variable says so at once rather than looking for a CMS
 on its own machine.
 
@@ -572,7 +572,8 @@ whole before it is sent, not streamed. In Astro it is the integration's, `aronia
 `security.csp`; the middleware adds the other headers. In Razor it is `RazorSiteOptions.ContentSecurity`.
 
 Who may show the site in a frame is an option of its own, with or without that policy: `frameAncestors: ["https://partner.example.com"]` on `aroniaHandler` and
-`aroniaMiddleware`, `RazorSiteOptions.FrameAncestors` in Razor. A policy the app sets on a response itself wins over both options
+`aroniaMiddleware`, `RazorSiteOptions.FrameAncestors` in Razor. A policy the app sets on a response itself wins over both options,
+except that Astro, with `contentSecurity`, writes its own over one in `Astro.response.headers`; a page there says `Astro.csp?.insertDirective("frame-ancestors 'none'")`
 ([09](09-security.md#a-sites-pages)).
 
 ## The Razor front end (M19)

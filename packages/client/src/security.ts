@@ -58,12 +58,12 @@ export function contentSecurityPolicy(allow: ContentSecurity = {}, options: Poli
 }
 
 /**
- * A source with a space, a comma or a semicolon would be read as something else, and `'none'` as nothing beside the site itself, so
- * they are refused when the app starts.
+ * A source with a space, a comma or a semicolon would be read as something else, `'none'` as nothing beside the site itself, and a
+ * header can't carry what isn't ASCII, so they are refused when the app starts.
  */
 function checked(sources: readonly string[] = []): readonly string[] {
   for (const source of sources) {
-    if (!/^(?!'none'$)[^\s;,]+$/i.test(source)) throw new TypeError(`"${source}" isn't one source of a Content-Security-Policy: list each on its own, such as "https://example.com".`);
+    if (!/^(?!'none'$)(?:(?![;,])[!-~])+$/i.test(source)) throw new TypeError(`"${source}" isn't one source of a Content-Security-Policy: list each on its own, such as "https://example.com", with a host name's other letters than a-z in its xn-- form.`);
   }
   return sources;
 }
