@@ -161,7 +161,7 @@ export function RolesNotCounting() {
   return (
     <div className="roles-notice">
       {from.map(({ provider, removed }) => (
-        <div key={provider} className="working-closed" role="status" data-testid="roles-not-counting">
+        <div key={`${provider}:${removed ? "removed" : ""}`} className="working-closed" role="status" data-testid="roles-not-counting">
           <Icon name="alert" />
           <p className="working-closed-text">
             <strong>{t(removed ? "roles.removed.title" : "roles.signInAgain.title", { provider })}</strong> {t(removed ? "roles.removed" : "roles.signInAgain", { provider })}

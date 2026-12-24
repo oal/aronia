@@ -127,22 +127,26 @@ public sealed class M15B3FixTests
         Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }));
     }
 
-    private static (string, string)[] Corp(string? claim) =>
+    /// <summary>A provider whose groups map to a role; null: it reads no groups.</summary>
+    private static (string, string)[] Corp(string? role) =>
     [
         ("Aronia:Identity:Providers:corp:Authority", "https://sso.example.com"), ("Aronia:Identity:Providers:corp:ClientId", "cms"),
-        .. claim is null ? Array.Empty<(string, string)>() : [("Aronia:Identity:Providers:corp:RoleClaim", claim)],
+        .. role is null ? Array.Empty<(string, string)>() : [("Aronia:Identity:Providers:corp:RoleClaim", "groups"), ("Aronia:Identity:Providers:corp:RoleMappings:staff:0", role)],
     ];
 
     [Theory]
-    [InlineData("corp", true, null, true)]
-    [InlineData("corp", false, null, false)]
-    [InlineData("old", true, null, false)]
-    // Without a limit it counts for good, whatever becomes of the provider.
-    [InlineData("old", true, "0", true)]
-    public async Task A_mapped_role_no_sign_in_can_confirm_doesnt_count_for_who_can_give_roles_back(string provider, bool readsGroups, string? maxAge, bool counts)
+    [InlineData("corp", "admin", null, true)]
+    [InlineData("corp", "editor", null, false)]
+    [InlineData("corp", null, null, false)]
+    [InlineData("old", "admin", null, false)]
+    // Without a limit it counts until a sign-in reads the groups and takes it away.
+    [InlineData("corp", "editor", "0", false)]
+    [InlineData("corp", null, "0", true)]
+    [InlineData("old", "admin", "0", true)]
+    public async Task A_mapped_role_no_sign_in_can_confirm_doesnt_count_for_who_can_give_roles_back(string provider, string? mapsTo, string? maxAge, bool counts)
     {
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddIdentity(),
-            configuration: Staging([("Aronia:Identity:Issuer", "https://cms.example.com"), .. Corp(readsGroups ? "groups" : null), .. maxAge is null ? Array.Empty<(string, string)>() : [("Aronia:Identity:MappedRolesMaxAge", maxAge)]]));
+            configuration: Staging([("Aronia:Identity:Issuer", "https://cms.example.com"), .. Corp(mapsTo), .. maxAge is null ? Array.Empty<(string, string)>() : [("Aronia:Identity:MappedRolesMaxAge", maxAge)]]));
         await SignedInAsync(host, "anne@example.com", "admin");
         await SignedInAsync(host, "mia@example.com", null);
         async Task MappedAsync(string user, params string[] roles)

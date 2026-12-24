@@ -20,15 +20,14 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
     public async ValueTask LockRoleManagersAsync(CancellationToken ct) =>
         await ExecuteAsync("SELECT pg_advisory_xact_lock($1)", ct, Sql.Long(Migrator.LockKey("aronia:" + schema + ":roleManagers"))).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, DateTimeOffset? mappedSince,
-        IReadOnlyCollection<string>? mappedFrom, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<UserGrantRow>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct) =>
         roles.Count == 0 ? [] : await ListAsync(
-            """
-            SELECT DISTINCT g.user_id FROM grants g JOIN users u ON u.id = g.user_id
-            WHERE g.role = ANY ($1) AND g.limits_key = '' AND u.disabled_at IS NULL AND NOT (u.last_sign_in_at IS NULL AND u.invited_at IS NOT NULL) AND ($2 OR NOT g.local_developer)
-              AND ($3 IS NULL OR g.source NOT LIKE 'provider:%' OR (coalesce(g.confirmed_at, g.created_at) > $3 AND ($4 OR g.source = ANY ($5))))
-            ORDER BY g.user_id
-            """, r => r.GetString(0), ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants), Sql.Time(mappedSince), Sql.Bool(mappedFrom is null), Sql.TextArray(mappedFrom ?? [])).ConfigureAwait(false);
+            $"""
+            SELECT {RoleGrantColumns} FROM grants
+            WHERE role = ANY ($1) AND limits_key = '' AND ($2 OR NOT local_developer)
+              AND user_id IN (SELECT id FROM users WHERE disabled_at IS NULL AND NOT (last_sign_in_at IS NULL AND invited_at IS NOT NULL))
+            ORDER BY user_id, role, source
+            """, MapRoleGrant, ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants)).ConfigureAwait(false);
 
     public async ValueTask LockInviteesAsync(string inviterId, CancellationToken ct) =>
         await ListAsync("SELECT id FROM users WHERE invited_by ->> 'id' = $1 ORDER BY id FOR NO KEY UPDATE", r => r.GetString(0), ct, Sql.Text(inviterId)).ConfigureAwait(false);

@@ -180,7 +180,7 @@ describe("the connections page", () => {
   it("says that a provider is gone instead of naming its sign-in", async () => {
     open([{ ...from, lapsed: true, removed: true }]);
     const notice = await screen.findByTestId("provider-roles-removed");
-    expect(notice.textContent).toContain("doesn't give roles here any more");
+    expect(notice.textContent).toContain("doesn't give those roles here any more");
     expect(notice.textContent).not.toContain("Sign out");
   });
 });
@@ -223,7 +223,7 @@ describe("roles that don't count in this session", () => {
   it("offer no sign-in at a provider that is gone", async () => {
     openWith({ status: 200, body: accessOf({ signInAgain: [{ provider: "old", removed: true }] }) });
     const notice = await screen.findByTestId("roles-not-counting");
-    expect(notice.textContent).toContain("old doesn't give roles here any more");
+    expect(notice.textContent).toContain("old doesn't give those roles here any more");
     expect(within(notice).queryByRole("button")).toBeNull();
   });
 });

@@ -288,7 +288,7 @@ describe("a changeset's page", () => {
     await waitFor(() => expect(within(dialog).queryByTestId("schedule-roles-lapse")).toBeNull());
     lapses = removed = true;
     fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-09" } });
-    expect((await within(dialog).findByTestId("schedule-roles-lapse")).textContent).toContain("doesn't give roles here any more");
+    expect((await within(dialog).findByTestId("schedule-roles-lapse")).textContent).toContain("doesn't give that role here any more");
     unmount();
 
     const failure = { code: "refused", reason: "providerSignInRequired", title: "The operation was refused", status: 403 };

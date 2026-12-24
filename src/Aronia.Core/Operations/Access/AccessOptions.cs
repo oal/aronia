@@ -44,11 +44,14 @@ public sealed class AccessOptions
     /// <summary>What people see a provider called, by its name (<see cref="Users.UserOptions.ProviderLabel"/>).</summary>
     public Func<string, string> ProviderLabel { get; private set; } = static name => name;
 
-    /// <summary>The names of the identity providers a sign-in through reads groups from here; null when nothing says which.</summary>
-    public IReadOnlyCollection<string>? RoleProviders { get; private set; }
+    /// <summary>The identity providers whose sign-ins read groups here, by name, each with the roles its groups can map to; null when nothing says which.</summary>
+    public IReadOnlyDictionary<string, IReadOnlySet<string>>? ProviderRoles { get; private set; }
 
-    /// <summary>Whether signing in through an identity provider, by its name, can confirm its mapped roles: it is configured here, and its groups are read.</summary>
-    public bool GivesRoles(string provider) => RoleProviders?.Contains(provider) != false;
+    /// <summary>
+    /// Whether a sign-in through an identity provider can still give a role: it is configured here, its groups are read, and some group
+    /// maps to the role. The one rule for a mapped role that its provider might confirm again.
+    /// </summary>
+    public bool GivesRole(string provider, string role) => ProviderRoles is null || (ProviderRoles.TryGetValue(provider, out var roles) && roles.Contains(role));
 
     /// <summary>Records the identity providers' rule for mapped roles: a zero <see cref="MappedRoleRule.MaxAge"/> turns it off.</summary>
     public AccessOptions ForProviders(MappedRoleRule rule)
@@ -56,7 +59,7 @@ public sealed class AccessOptions
         ArgumentNullException.ThrowIfNull(rule);
         MappedRolesMaxAge = rule.MaxAge > TimeSpan.Zero ? rule.MaxAge : null;
         ProviderLabel = rule.Label;
-        RoleProviders = rule.Providers;
+        ProviderRoles = rule.Roles;
         return this;
     }
 
@@ -201,4 +204,4 @@ public sealed class AccessGrant
 /// (<see cref="AccessOptions.ForProviders"/>): how long after a sign-in they count, what people see a provider called,
 /// and whether one is configured.
 /// </summary>
-public sealed record MappedRoleRule(TimeSpan MaxAge, Func<string, string> Label, IReadOnlyCollection<string> Providers);
+public sealed record MappedRoleRule(TimeSpan MaxAge, Func<string, string> Label, IReadOnlyDictionary<string, IReadOnlySet<string>> Roles);

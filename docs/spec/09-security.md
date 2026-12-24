@@ -605,7 +605,8 @@ the role counts for **seven days after that sign-in** (`Aronia:Identity:MappedRo
   provider, which reads no groups.
 - **For what.** Everything the person does: connections (MCP hosts, the CLI, devices), personal tokens, stored work, and sessions on the
   host's pages (the admin). **The one exception is a session that a sign-in through that provider started**: it keeps that provider's
-  roles while it lives, 12 hours at most, since its start is when the groups were read. Any other session goes by the seven days, however recently it
+  roles while it lives, 12 hours at most, since its start is when the groups were read; only those the provider still gives (below), so
+  taking a mapping or the `RoleClaim` out of the configuration ends the exception at once, also for sessions already started. Any other session goes by the seven days, however recently it
   began or stepped up. A person's access is read by one rule wherever it is asked (`AccessGrants.LoadInSessionAsync`): for a token, a request
   whose body arrived late, stored work, and an approval counted.
 - **What the person sees.** What their other grants don't give is refused with `refused`/`providerSignInRequired`, whose hint names the provider
@@ -616,7 +617,8 @@ the role counts for **seven days after that sign-in** (`Aronia:Identity:MappedRo
   again at once, with the roles the provider gives then. The consent page says it too when a new connection is approved in a session started some other way.
   A role whose permissions the person's other roles give anyway (the same role assigned in Aronia, say) is no loss, so nothing asks for a sign-in then;
   for a connection or a token, both are compared as its scopes narrow them.
-- **When the provider gives no roles here any more** (it is gone from the configuration, or has no `RoleClaim`), its roles count until their seven days are over and can't be confirmed again. What is missing is then
+- **When the provider can't give the role here any more** (it is gone from the configuration, has no `RoleClaim`, or no group in its `RoleMappings` maps to the role; one rule,
+  `AccessOptions.GivesRole`), the role counts until its seven days are over and can't be confirmed again; a sign-in that reads the groups takes it away before that. What is missing is then
   `refused`/`missingPermission`, with a hint (and `providerRemoved`) that says so instead of naming a sign-in that doesn't exist.
 - **When the provider is down for longer than that**, nobody can sign in through it, so its roles stop counting for everyone, administrators included.
   The way in is a role that doesn't come from it: one assigned in Aronia to a person with a passkey here, or a grant in configuration
@@ -627,15 +629,15 @@ the role counts for **seven days after that sign-in** (`Aronia:Identity:MappedRo
   - *A changeset scheduled further ahead* than the role lasts publishes only if the person has signed in through the provider
     meanwhile. Otherwise it fails with this reason, publishes nothing and keeps its drafts, as for a scheduler whose
     role was taken away: Aronia can't tell the two apart. `changesets.schedule` warns when the time is past
-    what the scheduler's roles last (`providerRolesLapse`; `providerRemoved` when the provider doesn't give roles here any more), and the admin says so in the dialog. Signing in after it failed doesn't publish it by itself: it is scheduled again.
+    what the scheduler's roles last (`providerRolesLapse`; `providerRemoved` when the provider doesn't give that role here any more), and the admin says so in the dialog. Signing in after it failed doesn't publish it by itself: it is scheduled again.
   - *An approval* counts only while its approver's role does, as for an approver who lost it ([Approvals](#approvals)): the changeset shows
     `in_review` meanwhile, and the approval counts again after their sign-in. It isn't voided.
   - *A webhook* whose reader's role stopped counting still delivers its events, with ids only. Give what must run on its own a
     service token, or its owner an assigned role.
 - **What still counts them.** Whose access someone may change (`users.disable` and the like) goes by the
   grants stored, counting or not: a sign-in brings them back. Who else can give roles back (`lastRoleManager`), and what is left of your own when you change
-  your roles (`ownUser`), go by the roles that count now and that a sign-in can confirm: nothing says one that doesn't will again, and one from a provider that gives
-  no roles here any more is about to stop (with `MappedRolesMaxAge` `0` it doesn't, and counts).
+  your roles (`ownUser`), go by the roles that count now and that a sign-in can confirm: nothing says one that doesn't will again, and one its provider
+  can't give any more is about to go (with `MappedRolesMaxAge` `0`, one no sign-in reads the groups for stays, and counts).
 - **After the upgrade most mapped roles first mapped more than a week ago stop counting at once**, for connections, personal tokens, scheduled publishes, approvals
   and sessions started another way, until each person signs in through the provider. The last sign-in is read from the sessions still kept, but expired
   sessions are swept, so for most people only the time the role was first mapped is left. Have people sign in through the provider right after upgrading, before a scheduled

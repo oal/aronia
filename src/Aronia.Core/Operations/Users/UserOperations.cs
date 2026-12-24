@@ -713,9 +713,8 @@ internal static class UserViews
             }
         }
         var managing = access.AllRoles.Where(r => ManagesRoles(AccessRules.Granted([r.Name], access.AllRoles))).Select(r => r.Name).ToList();
-        var holders = await store.GetStoredHoldersAsync(managing, localDeveloperGrants: false, ctx.Now - access.MappedRolesMaxAge,
-            access.RoleProviders?.Select(UserAccounts.ProviderSource).ToList(), ct).ConfigureAwait(false);
-        if (!holders.Any(h => h != user.Id))
+        var holders = await store.GetStoredHoldersAsync(managing, localDeveloperGrants: false, ct).ConfigureAwait(false);
+        if (!holders.Any(g => g.UserId != user.Id && AccessGrants.Lasts(access, g, ctx.Now)))
         {
             var action = change switch { RoleManagerChange.Disable => "disable them", RoleManagerChange.Delete => "delete them", _ => "take it from them" };
             throw Fail.Refused(RefusedReason.LastRoleManager,

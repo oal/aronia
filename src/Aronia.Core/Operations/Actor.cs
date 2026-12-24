@@ -71,8 +71,9 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
         ArgumentNullException.ThrowIfNull(access);
         ArgumentNullException.ThrowIfNull(scopes);
         return userAccess is not { Lapsed: { Count: > 0 } lapsed } ? []
-            : [.. lapsed.Where(l => !Access.AccessGrants.Covers(access, userAccess.Grants, l.Grant, scopes)).GroupBy(l => l.Provider, StringComparer.Ordinal).Select(g => new Access.LapsedRights(access.ProviderLabel(g.Key),
-                Access.AccessRules.EffectiveSomewhere([.. g.Select(l => l.Grant)], access.AllRoles, scopes)) { Removed = !access.GivesRoles(g.Key) })];
+            : [.. lapsed.Where(l => !Access.AccessGrants.Covers(access, userAccess.Grants, l.Grant, scopes))
+                .GroupBy(l => (l.Provider, Removed: !access.GivesRole(l.Provider, l.Grant.Role))).OrderBy(g => g.Key.Removed).Select(g => new Access.LapsedRights(access.ProviderLabel(g.Key.Provider),
+                Access.AccessRules.EffectiveSomewhere([.. g.Select(l => l.Grant)], access.AllRoles, scopes)) { Removed = g.Key.Removed })];
     }
 
     /// <summary>

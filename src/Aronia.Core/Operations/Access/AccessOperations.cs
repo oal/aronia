@@ -58,14 +58,14 @@ public sealed record AccessView(
 
 /// <summary>
 /// An identity provider, as people see it called, whose roles don't count until the person signs in through it again;
-/// <paramref name="Removed"/> when it doesn't give roles here any more (it isn't configured, or its groups aren't read), so they can't.
+/// <paramref name="Removed"/> when it can't give those roles here any more (it isn't configured, or maps no group to them), so they can't.
 /// </summary>
 public sealed record ProviderSignIn(string Provider, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Removed);
 
 /// <summary>
 /// Roles mapped from an identity provider's groups (<paramref name="Provider"/>, as people see it called), confirmed at the
 /// person's last sign-in through it; after <paramref name="CountsUntil"/> they count only once they sign in there again, except in a session such a
-/// sign-in started. <see cref="Removed"/>: the provider doesn't give roles here any more, so nobody can.
+/// sign-in started. <see cref="Removed"/>: the provider can't give them here any more, so nobody can.
 /// </summary>
 public sealed record ProviderRoles(string Provider, IReadOnlyList<string> Roles, DateTimeOffset ConfirmedAt, DateTimeOffset CountsUntil, bool Lapsed)
 {
@@ -187,10 +187,10 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
             providerRoles = [.. stored
                 .Select(g => (Grant: g, Until: AccessGrants.CountsUntil(ctx.Access, g)))
                 .Where(g => g.Until is { } until && !AccessGrants.Covers(ctx.Access, until <= ctx.Now ? counting : lasting, g.Grant))
-                .GroupBy(g => AccessGrants.Provider(g.Grant)!, StringComparer.Ordinal)
-                .OrderBy(g => g.Key, StringComparer.Ordinal)
-                .Select(g => new ProviderRoles(ctx.Access.ProviderLabel(g.Key), [.. g.Select(r => r.Grant.Role).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
-                    g.Min(r => r.Grant.ConfirmedAt ?? r.Grant.CreatedAt), g.Min(r => r.Until!.Value), g.Min(r => r.Until!.Value) <= ctx.Now) { Removed = !ctx.Access.GivesRoles(g.Key) })];
+                .GroupBy(g => (Provider: AccessGrants.Provider(g.Grant)!, Removed: !ctx.Access.GivesRole(AccessGrants.Provider(g.Grant)!, g.Grant.Role)))
+                .OrderBy(g => g.Key.Provider, StringComparer.Ordinal).ThenBy(g => g.Key.Removed)
+                .Select(g => new ProviderRoles(ctx.Access.ProviderLabel(g.Key.Provider), [.. g.Select(r => r.Grant.Role).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                    g.Min(r => r.Grant.ConfirmedAt ?? r.Grant.CreatedAt), g.Min(r => r.Until!.Value), g.Min(r => r.Until!.Value) <= ctx.Now) { Removed = g.Key.Removed })];
         }
         return new AccessView(new AccessActor(actor.Kind, actor.Id, actor.Name, actor.Client, actor.Agent), [.. actor.Scopes], permissions,
             mayPublish && approval is null, approval, await ChangesetReviews.MayApproveAsync(actor, policy, catalog, ct).ConfigureAwait(false), sites, allowed, preferences)

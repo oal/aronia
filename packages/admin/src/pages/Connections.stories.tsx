@@ -36,7 +36,7 @@ export const ProviderRoles: Story = { parameters: { fakeHost: settingsHost({ pro
 /** The last sign-in through the provider is too long ago: the connections can't use those roles until the next one. */
 export const ProviderRolesLapsed: Story = { parameters: { fakeHost: settingsHost({ providerRoles: "lapsed" }) } };
 
-/** The provider doesn't give roles here any more: signing in can't bring its roles back. */
+/** The provider doesn't give those roles here any more: signing in can't bring them back. */
 export const ProviderRemoved: Story = { parameters: { fakeHost: settingsHost({ providerRoles: "removed" }) } };
 
 /** On a phone: each connection as a card. */

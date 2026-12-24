@@ -563,9 +563,9 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
             return null;
         }
         var provider = ctx.Access.ProviderLabel(gone.Provider);
-        if (!ctx.Access.GivesRoles(gone.Provider))
+        if (!ctx.Access.GivesRole(gone.Provider, gone.Grant.Role))
         {
-            return new WriteWarning("providerRemoved", null, $"Your right to publish comes from the identity provider '{provider}', which doesn't give roles here any more, and won't count when this is due. " +
+            return new WriteWarning("providerRemoved", null, $"Your right to publish comes from the identity provider '{provider}', which doesn't give that role here any more, and won't count when this is due. " +
                 "Have someone whose role was given in Aronia schedule it: otherwise it fails when due, and its drafts are kept.");
         }
         return new WriteWarning("providerRolesLapse", null, $"Your right to publish comes from {provider}, and counts for scheduled work only for a time after you sign in there. " +

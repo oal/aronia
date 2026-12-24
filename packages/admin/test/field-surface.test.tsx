@@ -87,7 +87,7 @@ function articleWith(changes: { [key: string]: { [key: string]: Json } }): Json 
   return edited as unknown as Json;
 }
 
-function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[]; manifest?: Json; readOnlyFields?: string[] } = {}) {
+function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[]; manifest?: Json; readOnlyFields?: string[]; signInAgain?: Json[] } = {}) {
   let fields = start();
   let revision = 2;
   const entry = (): Json => ({
@@ -109,6 +109,7 @@ function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[
     const path = pathOf(call);
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({
         operations: options.operations ?? operations,
+        ...(options.signInAgain ? { signInAgain: options.signInAgain } : {}),
         ...(options.readOnlyFields ? { sites: [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write"], publishDirectly: true, publishApproval: null, readOnlyFields: options.readOnlyFields }] }] } : {}),
       }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: options.manifest ?? manifest } };
@@ -408,6 +409,15 @@ describe("a field open over the page (M23)", () => {
     const { ask } = await open(cms({ operations: operations.filter((o) => o !== "entries.update") }));
     ask("featured");
     expect(screen.getByTestId("field-surface-why").textContent).toBe("You can read this page, but not change it");
+  });
+
+  it.each([
+    [false, "your roles from Example SSO don't count now. Sign in through Example SSO again."],
+    [true, "your roles from Example SSO don't count any more. Ask an administrator for a role given here."],
+  ])("names the identity provider when its roles don't count (removed: %s)", async (removed, why) => {
+    const { ask } = await open(cms({ operations: operations.filter((o) => o !== "entries.update"), signInAgain: [{ provider: "Example SSO", ...(removed ? { removed } : {}) }] }));
+    ask("featured");
+    expect(screen.getByTestId("field-surface-why").textContent).toContain(why);
   });
 
   it.each([

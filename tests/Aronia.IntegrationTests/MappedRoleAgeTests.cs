@@ -299,8 +299,10 @@ public sealed partial class RemoteMcpTests
         }
     }
 
-    [Fact]
-    public async Task A_sign_in_that_reads_no_groups_confirms_no_roles()
+    [Theory]
+    [InlineData("editor")]
+    [InlineData("admin")]
+    public async Task A_sign_in_that_reads_no_groups_confirms_no_roles(string role)
     {
         await using var corp = await FakeOidcProvider.StartAsync();
         // The provider stays, but its groups aren't mapped any more.
@@ -314,7 +316,7 @@ public sealed partial class RemoteMcpTests
         }
         await using (var write = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
         {
-            await write.Identity.SetGrantsAsync(Nina, "provider:corp", ["editor"], host.Clock.GetUtcNow(), Ct);
+            await write.Identity.SetGrantsAsync(Nina, "provider:corp", [role], host.Clock.GetUtcNow(), Ct);
             await write.CommitAsync(Ct);
         }
         using var laptop = host.CreateAuthoringClient(await NinasTokenAsync(setup));
@@ -327,12 +329,25 @@ public sealed partial class RemoteMcpTests
         using var again = await NinaSignsInAsync(setup, corp);
         var refused = (await laptop.GetJson("sites")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
         // Signing in there wouldn't help, so nothing asks for it.
-        Assert.Contains("'Corp SSO' doesn't give roles here any more", (string?)refused["hint"], StringComparison.Ordinal);
+        Assert.Contains("'Corp SSO' doesn't give the roles you had from it here any more", (string?)refused["hint"], StringComparison.Ordinal);
         Assert.DoesNotContain("/auth/signin", (string?)refused["hint"], StringComparison.Ordinal);
+        // Nor does the session that sign-in started count the role again.
+        using var session = await SessionClientAsync(setup, again);
+        (await session.GetJson("access")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await host.Authoring.PutJson($"users/{Nina}/roles", new JsonObject { ["roles"] = new JsonArray("viewer") })).Expect(HttpStatusCode.OK);
+        var access = (await session.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+        var permissions = access["permissions"]!.AsArray().Select(p => (string)p!).ToList();
+        Assert.Contains("content.read", permissions);
+        Assert.DoesNotContain("content.write", permissions);
+        Assert.DoesNotContain("roles.manage", permissions);
+        Assert.True((bool)access["signInAgain"]![0]!["removed"]!);
     }
 
-    [Fact]
-    public async Task Roles_of_a_provider_that_is_gone_say_so_instead_of_naming_its_sign_in()
+    [Theory]
+    [InlineData("old", "editor", "old")]
+    // The provider is there, but none of its groups map to the role any more.
+    [InlineData("corp", "author", "Corp SSO")]
+    public async Task Roles_a_provider_cant_give_any_more_say_so_instead_of_naming_its_sign_in(string provider, string role, string label)
     {
         await using var corp = await FakeOidcProvider.StartAsync();
         await using var setup = await StartAsync(extra: MappedRoles(corp));
@@ -346,14 +361,14 @@ public sealed partial class RemoteMcpTests
         await using (var write = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
         {
             await write.Identity.SetGrantsAsync(Nina, "provider:corp", Array.Empty<string>(), host.Clock.GetUtcNow(), Ct);
-            await write.Identity.SetGrantsAsync(Nina, "provider:old", ["editor"], host.Clock.GetUtcNow(), Ct);
+            await write.Identity.SetGrantsAsync(Nina, "provider:" + provider, [role], host.Clock.GetUtcNow(), Ct);
             await write.CommitAsync(Ct);
         }
         var secret = await NinasTokenAsync(setup);
         host.Clock.Advance(TimeSpan.FromDays(8));
         using var laptop = host.CreateAuthoringClient(secret);
         var refused = (await laptop.GetJson("sites")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
-        Assert.Contains("'old' doesn't give roles here any more", (string?)refused["hint"], StringComparison.Ordinal);
+        Assert.Contains($"'{label}' doesn't give the roles you had from it here any more", (string?)refused["hint"], StringComparison.Ordinal);
         Assert.DoesNotContain("/auth/signin", (string?)refused["hint"], StringComparison.Ordinal);
         Assert.True((bool)refused["providerRemoved"]!);
         (await host.Authoring.PutJson($"users/{Nina}/roles", new JsonObject { ["roles"] = new JsonArray("viewer") })).Expect(HttpStatusCode.OK);

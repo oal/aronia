@@ -341,13 +341,11 @@ public interface IIdentityStore
     ValueTask LockRoleManagersAsync(CancellationToken ct);
 
     /// <summary>
-    /// The users who have signed in (not invited, not disabled: <see cref="Operations.Users.UserStates.Active"/>) and hold
-    /// one of <paramref name="roles"/> through stored grants (a grant the local developer stored only when
-    /// <paramref name="localDeveloperGrants"/>; one mapped from an identity provider only when it was confirmed after
-    /// <paramref name="mappedSince"/>, null for whenever, and then only with a source among <paramref name="mappedFrom"/>, null for any), by id.
+    /// The unlimited stored grants of <paramref name="roles"/> to users who have signed in (not invited, not disabled:
+    /// <see cref="Operations.Users.UserStates.Active"/>), one the local developer stored only when
+    /// <paramref name="localDeveloperGrants"/>, by user. Whether a mapped one counts is the caller's to ask.
     /// </summary>
-    ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, DateTimeOffset? mappedSince,
-        IReadOnlyCollection<string>? mappedFrom, CancellationToken ct);
+    ValueTask<IReadOnlyList<UserGrantRow>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct);
 
     /// <summary>
     /// Locks the rows of the users <paramref name="inviterId"/> invited (whose <c>invited_by</c> names them), in id order:
