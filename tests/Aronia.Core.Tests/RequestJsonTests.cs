@@ -99,11 +99,4 @@ public sealed class RequestJsonTests
         Assert.NotNull(RequestJson.Parse(Nested(64, text)));
         Assert.Equal(Assert.ThrowsAny<JsonException>(() => JsonNode.Parse(Nested(65, text))).Message, Assert.ThrowsAny<JsonException>(() => RequestJson.Parse(Nested(65, text))).Message);
     }
-
-    /// <summary>A cursor's body is looked at before its signature is checked.</summary>
-    [Theory]
-    [InlineData("""{"q":"\ud800"}""")]
-    [InlineData("""{"q":"x","q":"x"}""")]
-    public void A_cursor_made_of_malformed_JSON_names_no_query(string body) =>
-        Assert.False(QueryCursor.Matches(Convert.ToBase64String(Encoding.UTF8.GetBytes(body)).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".x", "x"));
 }

@@ -763,7 +763,9 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     placeholder, with `{hash}` as 8 hex characters stable per entry and field; else a required text field's with
     `scrubbed-{8 hex}`; else an empty list, the field's default when it can't be null, or null: values that publish,
     which the build checks, ARN0029 in [04](04-schema.md)); `entries` reads given entries again. Pages hold up to
-    `limit` entries (100, at most 500).
+    `limit` entries (100, at most 500). It is every site's feed, so a reader whose `content.read` has a site limit is refused it
+    ([09](09-security.md#grant-limits-m21)). A page that names a file by anything but its SHA-256, a size and a media type is refused whole:
+    `usage`/`badInput` for a push, `unavailable`/`syncSourceUnavailable` for a pull.
   - **Personal data on the source (M10-B2).** A source scrubs whatever the reader asks where `Aronia:Sync:RequireScrub`
     is on (unset: on everywhere but development), and for a reader without the permission `sync.readPersonalData`
     (which `*` doesn't stand for and no built-in role has: name it in a role, `Aronia:Access:Roles`; the local
@@ -886,7 +888,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   both. In restored mode the jobs scheduler queues and runs nothing (registered jobs wait; `jobs.run` queues a run that
   waits), the webhook dispatcher and sender do nothing, email is refused (`users.invite` is
   `unavailable`/`restoredDatabase`, recovery requests wait for the job, sign-in notices aren't sent), the vector
-  indexer and query embeddings call no provider (vector searches rank by full text), sync's blob fall-through
+  indexer and query embeddings call no provider (vector searches rank by full text), `sync.pull` and `sync.fetchFiles` are `unavailable`/`restoredDatabase`, sync's blob fall-through
   fetches nothing, and the admin assistant (M22, designed) is off; content, the Query API, publishing, scheduled publishing, runs and the full-text indexer work as
   usual (they touch only this database). Per the policy table ([09](09-security.md#environments-and-policies)) a
   `production` host reports a restored database (`restoredOutboundOn`) and keeps outbound work on (a restore there is a

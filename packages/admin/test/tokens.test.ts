@@ -107,3 +107,9 @@ describe.each(["light", "dark"] as const)("contrast in the %s theme", (theme) =>
     expect(contrast(colour(a), colour(b))).toBeGreaterThanOrEqual(min);
   });
 });
+
+it("keeps a link's address in its own direction, whatever the link's text holds", () => {
+  const css = read("../src/styles.css");
+  expect(css).toMatch(/\.link-note \{\s*unicode-bidi: isolate;\s*direction: ltr;/);
+  expect(css).toMatch(/\.review-link,\s*\.internal-link \{\s*unicode-bidi: isolate;/);
+});

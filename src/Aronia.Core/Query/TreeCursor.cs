@@ -6,20 +6,19 @@ using Aronia.Problems;
 namespace Aronia.Query;
 
 /// <summary>
-/// The tree's cursors (docs/spec/06-api.md#trees): opaque and signed like <see cref="QueryCursor"/>, but binary, since
+/// The tree's cursors (docs/spec/06-api.md#trees): opaque and sealed like <see cref="QueryCursor"/> (<see cref="CursorSeal"/>), but binary, since
 /// a position holds a path from the walk's root (a sort key and an id per level, up to
 /// <see cref="QueryEngine.MaxTreeDepth"/> levels deep). Layout: a format byte, the query's fingerprint (12 bytes: site,
 /// locale, root and depth), a flags byte (inclusive, scan), the path's length, each level's id (16 bytes) and key
 /// (length-prefixed UTF-8), and the scan position. Bodies over <see cref="CompressAbove"/> bytes are deflated when that
-/// makes them shorter (ids made close together share their leading bytes, keys their prefixes). An HMAC-SHA256 tag (16
-/// bytes) over the stored body follows; the whole is base64url. A cursor that doesn't verify, parse, or belong to the
+/// makes them shorter (ids made close together share their leading bytes, keys their prefixes). The whole is
+/// sealed, as base64url. A cursor that doesn't open, parse, or belong to the
 /// query is <c>usage</c>/<c>badCursor</c>.
 /// </summary>
 public static class TreeCursor
 {
     private const byte Plain = 1;
     private const byte Deflated = 2;
-    private const int TagLength = 16;
     private const int FingerprintLength = 12;
 
     /// <summary>Bodies longer than this are deflated when it helps.</summary>
@@ -65,40 +64,27 @@ public static class TreeCursor
                 format = Deflated;
             }
         }
-        var signed = new byte[1 + stored.Length];
-        signed[0] = format;
-        stored.CopyTo(signed, 1);
-        var tag = HMACSHA256.HashData(key, signed).AsSpan(0, TagLength);
-        return Base64Url([.. signed, .. tag]);
+        return CursorSeal.Seal([format, .. stored], key);
     }
 
     /// <summary>The position a cursor holds, checked against the query (<paramref name="depth"/>: the deepest level a path can reach).</summary>
     public static TreePosition Decode(string cursor, byte[] fingerprint, byte[] key, int depth)
     {
-        byte[] bytes;
+        byte[] opened;
         try
         {
-            bytes = FromBase64Url(cursor);
+            opened = CursorSeal.Open(cursor, key) ?? throw Bad("it isn't one this server issued");
         }
         catch (FormatException)
         {
             throw Bad("it doesn't parse");
         }
-        if (bytes.Length < 1 + TagLength)
-        {
-            throw Bad("it doesn't parse");
-        }
-        var signed = bytes.AsSpan(0, bytes.Length - TagLength);
-        if (!CryptographicOperations.FixedTimeEquals(bytes.AsSpan(bytes.Length - TagLength), HMACSHA256.HashData(key, signed).AsSpan(0, TagLength)))
-        {
-            throw Bad("it isn't one this server issued");
-        }
         try
         {
-            var body = signed[0] switch
+            var body = opened[0] switch
             {
-                Plain => signed[1..].ToArray(),
-                Deflated => Inflate(signed[1..].ToArray()),
+                Plain => opened[1..],
+                Deflated => Inflate(opened[1..]),
                 _ => throw Bad("it doesn't parse"),
             };
             var reader = new SpanReader(body);
@@ -233,16 +219,4 @@ public static class TreeCursor
     private static ProblemException Bad(string why) =>
         Fail.Usage(UsageReason.BadCursor, $"The cursor can't be used: {why}.", "Send back the next value of the previous page unchanged, with the same query.",
             [new ProblemError("/cursor", "badCursor", why)]);
-
-    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-    private static byte[] FromBase64Url(string text)
-    {
-        var padded = text.Replace('-', '+').Replace('_', '/');
-        if (padded.Length % 4 == 1)
-        {
-            throw new FormatException();
-        }
-        return Convert.FromBase64String(padded + new string('=', (4 - padded.Length % 4) % 4));
-    }
 }

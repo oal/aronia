@@ -243,6 +243,11 @@ public sealed partial class AuthorizationMatrixTests
                     {
                         expected = new Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
                     }
+                    // The change feed is every site's content, so a site limit on reading refuses it whole (docs/spec/09-security.md#grant-limits-m21).
+                    if (credential.Label == "admin limited to the docs site" && operation.Name == "sync.changes" && expected is Allowed)
+                    {
+                        expected = new Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+                    }
                     // A limited grant may refuse a call the policy lets through for the entries it touches: the refusal names them.
                     if (credential.Limited && expected is Allowed && actual is Problem { Reason: "missingPermission" } &&
                         reply.Body?["errors"]?.AsArray().All(e => ((string?)e?["pointer"])?.StartsWith("/entries/", StringComparison.Ordinal) == true) == true &&

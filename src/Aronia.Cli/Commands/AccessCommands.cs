@@ -399,7 +399,7 @@ internal static class AccessCommands
             var result = await Exec.RunAsync(connection, "users.invite", input, inviteWrite.From(parse), ct).ConfigureAwait(false);
             if (handed)
             {
-                return HandedLink(result, parse.GetValue(inviteOpen), $"An invitation for {result.Data?["user"]?["id"]}");
+                return HandedLink(connection, result, parse.GetValue(inviteOpen), $"An invitation for {result.Data?["user"]?["id"]}");
             }
             return Exec.Print(output(), result.Data, text: result.Data?["expiresAt"] is JsonNode until
                 ? $"Invited {result.Data?["sentTo"]}: the link works until {until}."
@@ -426,7 +426,7 @@ internal static class AccessCommands
             var result = await Exec.RunAsync(connection, "users.recover", input, recoverWrite.From(parse), ct).ConfigureAwait(false);
             if (handed)
             {
-                return HandedLink(result, parse.GetValue(recoverOpen), $"A recovery link for {result.Data?["user"]?["id"]}");
+                return HandedLink(connection, result, parse.GetValue(recoverOpen), $"A recovery link for {result.Data?["user"]?["id"]}");
             }
             return Exec.Print(output(), result.Data, text: $"Sent a recovery link to {result.Data?["sentTo"]}{(result.DryRun ? " (dry run)" : $": it works until {result.Data?["expiresAt"]}")}.");
         });
@@ -486,13 +486,18 @@ internal static class AccessCommands
         );
 
         // A link handed back: printed (in JSON too: it is the result), or opened in the browser and left out of the output.
-        int HandedLink(CallResult result, bool open, string what)
+        int HandedLink(Connection connection, CallResult result, bool open, string what)
         {
             if (result.DryRun || result.Data?["link"] is not JsonNode linkNode)
             {
                 return Exec.Print(output(), result.Data, text: result.DryRun ? $"{what} would be made (dry run): no link yet." : $"{what} was made, but the answer carries no link (a repeated call shows it only once).");
             }
-            var link = (string)linkNode!;
+            if (HostAddresses.Link(connection.BaseUrl, (string?)linkNode) is not { } link)
+            {
+                var withheld = result.Data!.DeepClone().AsObject();
+                withheld["link"] = null;
+                return Exec.Print(output(), withheld, text: $"{what} was made, but the link in the answer isn't a web address, so it isn't opened or printed.");
+            }
             var until = result.Data?["expiresAt"];
             if (open && context.OpenBrowser(link))
             {

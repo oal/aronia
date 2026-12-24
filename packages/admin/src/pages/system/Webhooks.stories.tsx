@@ -107,6 +107,18 @@ export const RefusedFilter: StoryObj<typeof Dialog> = {
 /** Edit…: the webhook as it is; header values aren't shown, only their names. */
 export const Edit: StoryObj<typeof Dialog> = { render: () => <Dialog webhook={webhooks.search as unknown as Webhook} /> };
 
+/** The address moves to another server: the headers were given for the old one, so they are asked for again. */
+export const MovedToAnotherServer: StoryObj<typeof Dialog> = {
+  render: () => <Dialog webhook={webhooks.slack as unknown as Webhook} />,
+  play: async () => {
+    const page = within(document.body);
+    const url = (await page.findAllByRole("textbox"))[0]!;
+    await userEvent.clear(url);
+    await userEvent.type(url, "https://other.example.org/hooks");
+    await expect(await page.findByText(/X-Channel-Key/, { selector: ".field-error" }, { timeout: 3000 })).toBeTruthy();
+  },
+};
+
 /** The secret, shown once after creating, with Copy. */
 export const Secret: StoryObj<typeof SecretDialog> = {
   render: () => (

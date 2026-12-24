@@ -15,10 +15,10 @@ public static class StoredActors
     /// The actor as they are now, or an <c>unauthenticated</c> problem (<c>tokenRevoked</c>) when they can't act any more.
     /// A user: their access lock taken shared first (the exclusion <c>users.delete</c> and <c>users.disable</c> wait for),
     /// then their row must be the one the actor was stored with (not deleted, nor deleted and invited again), not
-    /// disabled, and the token they acted with must not have been revoked (one that merely expired, or was purged after
-    /// expiring, still counts: scheduling is meant to outlive a sign-in; a revoked token's row is never purged while stored
-    /// work names it, and approvals given with it are voided when it is revoked, so a missing row is never a revoked
-    /// token); their permissions are read again (grants,
+    /// disabled, and the token they acted with must not have been revoked (one that merely expired still counts: scheduling is
+    /// meant to outlive a sign-in). A token's row is never purged while stored work names it, so a revoke is always found, however
+    /// long after the token expired it came; a row that is missing was purged by a version that kept only revoked ones, and its work
+    /// goes on. Their permissions are read again (grants,
     /// narrowed by the stored scopes). A service: its token not revoked, or its service client still registered; its
     /// roles read again. Aronia itself acts as stored, and so does the local developer, on a development host only: anywhere
     /// else the local developer, and anyone acting through a credential it made, can't act

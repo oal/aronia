@@ -4,7 +4,8 @@ namespace Aronia.GraphQL;
 /// GraphQL's limits and switches (<c>Aronia:GraphQL</c>, docs/spec/06-api.md#graphql). The document's size is checked
 /// before it is parsed (length, then tokens, nodes and fields as the parser reads it), its shape before it is validated
 /// (aliases, selections with fragments expanded, depth), and what it asks the engine for after its variables are bound
-/// (root fields, page sizes, expansion depth and the cost budget), so neither a large document nor a variable can buy
+/// (root fields here; page sizes, expansion depth and the cost budget by the engine, as REST's and a batch's are:
+/// <see cref="Aronia.Query.QueryOptions.CostBudget"/>), so neither a large document nor a variable can buy
 /// more work than these allow.
 /// </summary>
 public sealed class GraphQLOptions
@@ -32,15 +33,6 @@ public sealed class GraphQLOptions
 
     /// <summary>The most root fields one operation runs (default 10, a batch's count).</summary>
     public int MaxRootFields { get; set; } = 10;
-
-    /// <summary>
-    /// The most work one operation may ask for, summed over its root fields after variables are bound (default 10 000):
-    /// each root field costs the entries it may return (1 for <c>resolve</c>, <c>entry</c> and a singleton; <c>first</c>,
-    /// or the default page size, for a listing or search; an estimate per level for a tree) times what each entry expands
-    /// (1, plus for each expanded reference its own cost, times 10 for a list of references). Counts by a field's values
-    /// cost 1 000 each for reading every entry that matches, plus the values they may return.
-    /// </summary>
-    public int CostBudget { get; set; } = 10_000;
 
     /// <summary>
     /// Whether <c>__schema</c> and <c>__type</c> are answered (from the generated schema). The host turns it on in

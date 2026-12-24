@@ -258,6 +258,94 @@ public sealed class HardeningTests : IDisposable
         Assert.DoesNotContain(_requests, r => r.RequestUri!.AbsolutePath.Contains("steal", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("/admin/changesets/1", "https://cms.example.com/base/admin/changesets/1", "https://cms.example.com/admin/changesets/1")]
+    [InlineData("admin/changesets/1", "https://cms.example.com/base/admin/changesets/1", "https://cms.example.com/base/admin/changesets/1")]
+    [InlineData("https://www.example.org/preview?token=1", null, "https://www.example.org/preview?token=1")]
+    [InlineData("http://cms.example.com/base/admin", null, "http://cms.example.com/base/admin")]
+    [InlineData("https://cms.example.com@www.example.org/base/", null, "https://cms.example.com@www.example.org/base/")]
+    [InlineData("/../elsewhere", null, "https://cms.example.com/elsewhere")]
+    [InlineData("file:///srv/page.html", null, null)]
+    [InlineData("tel:12345", null, null)]
+    [InlineData("javascript:alert(1)", null, null)]
+    [InlineData("http://", null, null)]
+    [InlineData(null, null, null)]
+    public void A_page_is_on_the_host_and_a_link_is_a_web_address(string? answer, string? page, string? link)
+    {
+        var host = new Uri("https://cms.example.com/base/");
+        Assert.Equal(page, HostAddresses.Page(host, answer));
+        Assert.Equal(link, HostAddresses.Link(host, answer));
+    }
+
+    [Theory]
+    [InlineData("file:///nonexistent/aronia-test")]
+    [InlineData("aronia-test:nothing")]
+    [InlineData("/nonexistent/aronia-test")]
+    [InlineData("nonexistent-aronia-test")]
+    public void The_browser_is_opened_with_web_addresses_only(string address) => Assert.False(BrowserSignIn.OpenInBrowser(address));
+
+    [Theory]
+    [InlineData("/admin/changesets/1", "http://localhost:5999/admin/changesets/1", false)]
+    [InlineData("/admin/changesets/1", "http://localhost:5999/admin/changesets/1", true)]
+    [InlineData("https://www.example.org/approve", null, false)]
+    [InlineData("https://www.example.org/approve", null, true)]
+    [InlineData("file:///srv/approve.html", null, false)]
+    [InlineData("file:///srv/approve.html", null, true)]
+    public async Task The_mcp_server_asks_the_host_to_open_an_approval_page_on_the_cms_only(string path, string? opened, bool refused)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _env["ARONIA_TOKEN"] = "aru_secret_token_value";
+        var catalog = Catalog("/api/authoring/v1/reviews");
+        var operation = catalog["items"]![0]!;
+        operation["effect"] = "write";
+        operation["http"]!["method"] = "POST";
+        operation["mcpTool"] = new JsonObject { ["name"] = "request_review", ["description"] = "Ask for a review." };
+        _respond = (request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch
+        {
+            "/api/authoring/v1/meta" => Json(Meta()),
+            "/api/authoring/v1/operations" => Json(catalog),
+            _ when refused => Json(new JsonObject { ["code"] = "refused", ["reason"] = "approvalRequired", ["detail"] = "It needs an approval.", ["approvalPath"] = path }, HttpStatusCode.Forbidden),
+            _ => Json(new JsonObject { ["id"] = "1", ["title"] = "Autumn", ["review"] = new JsonObject { ["approvalPath"] = path } }),
+        });
+        var input = Channel.CreateUnbounded<string?>();
+        using var output = new StringWriter();
+        var written = TextWriter.Synchronized(output);
+        var context = Context(TextWriter.Null, TextWriter.Null);
+        using var connection = Connection.Open(context, new CliOutput(context, OutputFormat.Json), "http://localhost:5999", agent: true);
+        var run = new McpServer(connection, new ChannelReader(input.Reader), written, context, () => new System.CommandLine.RootCommand()).RunAsync(ct);
+        string Written()
+        {
+            lock (written)
+            {
+                return output.ToString();
+            }
+        }
+        async Task SendAsync(string message, string until)
+        {
+            await input.Writer.WriteAsync(message, ct);
+            for (var i = 0; !Written().Contains(until, StringComparison.Ordinal); i++)
+            {
+                Assert.True(i < 500, $"no {until} in: {Written()}");
+                await Task.Delay(20, ct);
+            }
+        }
+        await SendAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"url":{}}}}}""", "\"id\":1");
+        await SendAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"request_review","arguments":{}}}""", opened is null ? "\"id\":2" : "elicitation/create");
+        input.Writer.Complete();
+        Assert.Equal(0, await run.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        var responses = Written().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => JsonNode.Parse(l)!.AsObject()).ToList();
+        var asked = responses.Where(r => (string?)r["method"] == "elicitation/create").Select(r => (string?)r["params"]!["url"]).ToList();
+        if (opened is not null)
+        {
+            Assert.Equal([opened], asked);
+            return;
+        }
+        Assert.Empty(asked);
+        var result = JsonNode.Parse((string)responses.Single(r => r["id"]?.GetValueKind() == System.Text.Json.JsonValueKind.Number && (int)r["id"]! == 2)["result"]!["content"]![0]!["text"]!)!;
+        Assert.Null((refused ? result["error"]! : result)["approvalUrl"]);
+        Assert.Null((refused ? result["error"]! : result)["approval"]);
+    }
+
     [Fact]
     public void Catalog_paths_on_the_host_pass_the_rule()
     {

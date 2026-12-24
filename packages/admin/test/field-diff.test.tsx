@@ -177,6 +177,28 @@ describe("the diff's labels", () => {
     expect(container.textContent).toContain("?tab=all");
   });
 
+  it("shows a changed link's old and new address, and one address for a link with a word changed", () => {
+    const body = (text: string, href: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Sign up on " }, { type: "text", text, marks: [{ type: "link", attrs: { kind: "external", href } }] }, { type: "text", text: " before Friday." }] }],
+    });
+    const read = (before: JsonValue, after: JsonValue) => {
+      const { container } = show("en", [{ path: "body", before, after }]);
+      for (const hidden of container.querySelectorAll(".visually-hidden")) hidden.remove();
+      const block = container.querySelector(".block-edited")!;
+      const texts = (name: string) => [...block.querySelectorAll(name)].map((e) => e.textContent);
+      const out = { all: block.textContent, del: texts("del"), ins: texts("ins") };
+      cleanup();
+      return out;
+    };
+    const [one, two] = ["https://example.org/talk", "https://example.net/talk"];
+    expect(read(body("the page", one), body("the page", two))).toMatchObject({ del: [`the page (${one})`], ins: [`the page (${two})`] });
+    expect(read(body("the page", one), body("the new page", one))).toEqual({ all: `Sign up on the new page (${one}) before Friday.`, del: [], ins: ["new "] });
+    // The changed word is the link's last: the address isn't new.
+    expect(read(body("the page", one), body("the page here", one))).toEqual({ all: `Sign up on the page here (${one}) before Friday.`, del: [], ins: [" here"] });
+  });
+
   it("uses the model's translations in Norwegian", () => {
     const { container } = show("nb");
     const seo = container.querySelector('[data-field="seo"]') as HTMLElement;
