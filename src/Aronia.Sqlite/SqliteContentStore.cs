@@ -138,9 +138,6 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             SELECT DISTINCT locale FROM (
                 SELECT p.locale AS locale FROM parts p JOIN e ON e.id = p.entry_id WHERE p.locale <> ''
                 UNION SELECT e.site_locale FROM e WHERE e.site_locale IS NOT NULL
-                UNION SELECT dd.locale FROM draft_documents dd JOIN e ON e.id = dd.entry_id
-                      WHERE dd.layer_id = '00000000-0000-0000-0000-000000000000' AND NOT dd.tombstone AND dd.locale <> ''
-                UNION SELECT pd.locale FROM published_documents pd JOIN e ON e.id = pd.entry_id WHERE pd.locale <> ''
             )
         )
         SELECT e.id, e.shared, l.locale,
