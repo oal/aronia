@@ -105,6 +105,8 @@ build_in() {
 
 # in_browser JSON: what the site answers in headless Chromium (scripts/site-browser.mjs has the options).
 in_browser() { PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers" node "$ROOT/scripts/site-browser.mjs" "$PLAYWRIGHT" "$1" || fail "a site's pages in a browser"; }
+# listens PORT: whether anything has the port on this machine, by either address (Astro's dev server may have only the IPv6 one).
+listens() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null || (exec 3<>"/dev/tcp/::1/$1") 2>/dev/null; }
 # refuses_without_url NAME DIR COMMAND…: a built front end ends at once, and says which variable it misses.
 refuses_without_url() {
   local name="$1" dir="$2" status=0; shift 2
@@ -1107,7 +1109,7 @@ kill -TERM "$DEV_PID"
 for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
 kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop (Astro project)"
 DEV_PID=""
-(exec 3<>"/dev/tcp/127.0.0.1/$WEB_PORT") 2>/dev/null && fail "the Astro dev server outlived aronia dev"
+listens "$WEB_PORT" && fail "the Astro dev server outlived aronia dev"
 ok "aronia dev stops the Astro dev server with the rest"
 "$CONTAINER_CLI" rm -f "$ASTRO_CONTAINER" >/dev/null 2>&1
 "$CONTAINER_CLI" volume rm -f "$ASTRO_CONTAINER-pgdata" >/dev/null 2>&1
@@ -1119,7 +1121,7 @@ start_apphost
 for _ in $(seq 1 180); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the Astro AppHost exited"; sleep 1; done
 curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready (Astro AppHost)"
 for _ in $(seq 1 240); do
-  curl -fsS -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" && break
+  curl -fsS --max-time 10 -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" && break
   kill -0 "$APPHOST_PID" 2>/dev/null || fail "the Astro AppHost exited"
   sleep 1
 done
@@ -1132,7 +1134,7 @@ APPHOST_PID=""
 for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
 [[ -z "$(containers)" ]] || fail "the Astro AppHost left containers: $(containers)"
 "$CONTAINER_CLI" volume rm -f "$ASTRO_VOLUME" >/dev/null 2>&1
-(exec 3<>"/dev/tcp/127.0.0.1/$WEB_PORT") 2>/dev/null && fail "the Astro front end outlived its AppHost"
+listens "$WEB_PORT" && fail "the Astro front end outlived its AppHost"
 ok "the Astro AppHost stopped its containers and processes"
 
 razor_pass
