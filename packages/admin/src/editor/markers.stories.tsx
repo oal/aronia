@@ -25,11 +25,30 @@ const scratch: Scratch = {
   },
 };
 
-function Markers({ width }: { width: "wide" | "inspector" }) {
+const kariOne = { id: "0195f3b0-0000-7000-8000-0000000000b1", type: "author", sys: { title: "Kari", url: "/authors/kari-nordmann" } };
+const kariTwo = { id: "0195f3b0-0000-7000-8000-0000000000b2", type: "author", sys: { title: "Kari", url: "/authors/kari-hansen" } };
+
+const referenceConflict: Scratch = {
+  fields: [
+    { key: "title", kind: "text", label: "Title", required: true },
+    { key: "speaker", kind: "ref", targets: ["author"], label: "Speaker", nullable: true },
+    { key: "hosts", kind: "refs", targets: ["author"], label: "Hosts", default: [] },
+  ],
+  types: [{ key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] }],
+  values: { title: "Garden talk in April", speaker: kariOne, hosts: [kariOne] },
+  sys: {
+    conflicts: [
+      { field: "speaker", base: null, published: null, theirs: kariTwo, mine: kariOne, at: ago(25), locale: null },
+      { field: "hosts", base: null, published: null, theirs: [kariTwo], mine: [kariOne], at: ago(20), locale: null },
+    ],
+  },
+};
+
+function Markers({ width, scratch: chosen = scratch }: { width: "wide" | "inspector"; scratch?: Scratch }) {
   return (
     <StoryRouter path="/entries/sample">
       <div className={width === "wide" ? "story-wide" : "story-inspector story-pad"}>
-        <ScratchForm scratch={scratch} />
+        <ScratchForm scratch={chosen} />
       </div>
     </StoryRouter>
   );
@@ -55,3 +74,6 @@ export const SideBySide: Story = {};
 
 /** Stacked, in the Canvas inspector's column. */
 export const Stacked: Story = { args: { width: "inspector" } };
+
+/** Two entries with one title in a conflict on a reference and a reference list: each shows its address beside its title. */
+export const ReferenceConflict: Story = { args: { scratch: referenceConflict }, parameters: { fakeHost: formHost(referenceConflict) } };

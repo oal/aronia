@@ -15,7 +15,7 @@ export function useEntryTitle(id: string | null): string | null {
     staleTime: 60_000,
     queryFn: async () => {
       const read = await api.call("entries.get", { entry: id!, changeset: ctx.changeset });
-      ctx.titles.remember(id!, { title: read.sys.title, type: read.type });
+      ctx.titles.remember(id!, { title: read.sys.title, type: read.type, url: read.sys.url });
       return read.sys.title;
     },
   });
