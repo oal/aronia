@@ -320,7 +320,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     run a full gate, a whole suite by hand or every E2E script for one. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
   - **A review** starts on the quick check's result (`scripts/gate.sh --plan` in any worktree with the same content) and runs only its own probing tests.
   - **Approved branches: one full gate together.** Whoever coordinates (never an implementer or a reviewer) merges the approved branches, 4–8 if there are
-    as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh --full` there: every suite on both storages, the timing tests alone, and the E2E
+    as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh --full` there: every suite on both storages, the timing tests one at a time, and the E2E
     scripts of the changed paths. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
     a time in this clone. A batch of one is fine when nothing else is approved or it can't wait; that is the coordinator's
     choice, after the review. An implementer never renames a branch to `gate/…` to run a full gate on it.
@@ -906,7 +906,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the handshake's form post, no page cache under the dev server, a publish seen on the next request). Its AppHost is built, not run. Astro 7
   starts `astro dev` in the background when it detects a coding agent (`CLAUDECODE` and friends), which looks like a
   crash to Aspire and `aronia dev`: the starter's `dev` script is `astro dev --ignore-lock`, which stays in the
-  foreground. Under load a source-built SDK sometimes crashes a build ("Internal CLR error"); the script retries those.
+  foreground. Under load a source-built SDK sometimes crashes a build ("Internal CLR error"); the scripts that build source
+  `scripts/build-retry.sh`, which runs a build again only for that crash, at most three retries.
 - The Razor front end (`src/Aronia.Razor`, M19-B, [07](docs/spec/07-frontend.md#the-razor-front-end-m19)): a site in static
   Razor components in the host. It only renders: reading is `Aronia.Reading` in the core, and what a template needs and the
   engine can't do is added to the engine for every API. `TemplateMap` finds templates and views by what they inherit,

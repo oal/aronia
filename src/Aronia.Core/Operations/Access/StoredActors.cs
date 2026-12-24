@@ -100,6 +100,6 @@ public static class StoredActors
     public const string LocalDeveloperOnly = "the local developer is an identity of development only, and this isn't a development host";
 
     private static ProblemException Gone(Actor actor, string why) =>
-        Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, $"{actor.Name ?? actor.Id} can't act any more: {why}.",
+        Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, $"This can't act as {actor.Name ?? actor.Id} any more: {why}.",
             "Someone who can act now has to do it again (apply the plan again, or schedule the changeset again).");
 }

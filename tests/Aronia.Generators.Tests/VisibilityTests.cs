@@ -72,6 +72,8 @@ public sealed class VisibilityTests
     [InlineData("""[assembly: VisibilityGroup("signedIn")]""")]
     [InlineData("""[assembly: VisibilityGroup("public")]""")]
     [InlineData("""[assembly: VisibilityGroup("a|b")]""")]
+    [InlineData("""[assembly: VisibilityGroup("medlemmør")]""")]
+    [InlineData("""[assembly: VisibilityGroup("会員")]""")]
     [InlineData("[assembly: VisibilityGroup(\"members\")]\n[assembly: VisibilityGroup(\"members\")]")]
     [InlineData("[assembly: VisibilityGroup(\"members\", RenamedFrom = [\"staff\"])]\n[assembly: VisibilityGroup(\"staff\")]")]
     [InlineData("""[Entry("e"), Visibility("members")] public sealed partial record E : IEntry { }""")]

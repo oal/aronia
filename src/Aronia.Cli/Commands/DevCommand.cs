@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Codegen;
@@ -144,7 +145,7 @@ internal static class DevCommand
                 }
             }
 
-            void StopHost()
+            async Task StopHostAsync()
             {
                 Process? process;
                 lock (hostGate)
@@ -158,18 +159,12 @@ internal static class DevCommand
                 }
                 if (process is not null)
                 {
-                    try
+                    await StopProcessesAsync([process], StopGrace).ConfigureAwait(false);
+                    lock (hostGate)
                     {
-                        if (!process.HasExited)
-                        {
-                            process.Kill(entireProcessTree: true);
-                            process.WaitForExit(10_000);
-                        }
+                        allChildren.Remove(process);
                     }
-                    catch (InvalidOperationException)
-                    {
-                        // It exited meanwhile.
-                    }
+                    process.Dispose();
                 }
             }
 
@@ -199,7 +194,7 @@ internal static class DevCommand
                             ? $"the model no longer has one site (it was '{previous.Value.Id}')"
                             : $"the model's site changed from '{previous.Value.Id}' to '{next.Value.Id}'";
                     log.Note($"Host: {reason}; restarting it with the new site settings.");
-                    StopHost();
+                    await StopHostAsync().ConfigureAwait(false);
                     StartHost();
                     return ManifestApply.Changed;
                 }
@@ -342,11 +337,23 @@ internal static class DevCommand
                 if (!Directory.Exists(Path.Combine(web, "node_modules")))
                 {
                     log.Note("Front end: npm install");
-                    using var install = Start(context, "web", npm, ["install", "--no-audit", "--no-fund"], web, new Dictionary<string, string>());
-                    await install.WaitForExitAsync(stop.Token).ConfigureAwait(false);
-                    if (install.ExitCode != 0)
+                    var install = Start(context, "web", npm, ["install", "--no-audit", "--no-fund"], web, new Dictionary<string, string>());
+                    lock (hostGate)
                     {
-                        throw new CliProblemException(new CliProblem("internal", "processFailed", $"npm install failed in {context.Display(web)} (exit code {install.ExitCode})."));
+                        activeChildren.Add(install);
+                        allChildren.Add(install);
+                    }
+                    await install.WaitForExitAsync(stop.Token).ConfigureAwait(false);
+                    var installExit = install.ExitCode;
+                    lock (hostGate)
+                    {
+                        activeChildren.Remove(install);
+                        allChildren.Remove(install);
+                    }
+                    install.Dispose();
+                    if (installExit != 0)
+                    {
+                        throw new CliProblemException(new CliProblem("internal", "processFailed", $"npm install failed in {context.Display(web)} (exit code {installExit})."));
                     }
                 }
                 log.Note($"Front end: npm run dev at {webUrl}");
@@ -484,20 +491,7 @@ internal static class DevCommand
                     // Stopped.
                 }
             }
-            foreach (var child in allChildren)
-            {
-                try
-                {
-                    if (!child.HasExited)
-                    {
-                        child.Kill(entireProcessTree: true);
-                    }
-                }
-                catch (InvalidOperationException)
-                {
-                    // It exited meanwhile.
-                }
-            }
+            await StopProcessesAsync(allChildren, StopGrace).ConfigureAwait(false);
             foreach (var child in allChildren)
             {
                 child.Dispose();
@@ -1020,11 +1014,222 @@ internal static class DevCommand
         throw new CliProblemException(new CliProblem("unavailable", "timeout", $"Postgres in {name} didn't become ready. Its last answer: {answer.Trim()}"));
     }
 
-    /// <summary>Starts a child process whose output is copied to stderr, each line prefixed with its name.</summary>
-    private static Process Start(CliContext context, string label, string file, IReadOnlyList<string> arguments, string directory, IReadOnlyDictionary<string, string> environment)
+    /// <summary>How long children are given to end after SIGTERM before what is left is killed.</summary>
+    internal static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(2);
+
+    private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(10);
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int KillOnUnix(int pid, int signal);
+
+    [DllImport("libc", EntryPoint = "setpgid", SetLastError = true)]
+    private static extern int SetPgidOnUnix(int pid, int pgid);
+
+    private const int SigTerm = 15;
+    private const int SigKill = 9;
+
+    /// <summary>
+    /// The hidden wrapper <see cref="Start"/> runs on Unix before the real child: it makes itself a process group
+    /// leader (<c>setpgid(0, 0)</c>), starts the child in that group with a non-terminal stdin, watches its own stdin
+    /// pipe for the parent's end and stops its group then, and otherwise waits for the child's exit code.
+    /// </summary>
+    internal static async Task<int> RunInOwnGroupAsync(string file, IReadOnlyList<string> arguments)
     {
-        var info = new ProcessStartInfo(file) { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        if (SetPgidOnUnix(0, 0) != 0)
+        {
+            throw new CliProblemException(new CliProblem("internal", "processFailed",
+                $"Couldn't start a process group for {file}: {Marshal.GetLastPInvokeError()}."));
+        }
+        // The parent's SIGTERM stops the child group; the wrapper stays until its child ends (or the parent kills the
+        // group after the grace). A terminal hangup is the parent's to handle; its pipe closes when it dies.
+        using var ignoreTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => context.Cancel = true);
+        using var ignoreHup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, context => context.Cancel = true);
+        var info = new ProcessStartInfo(file) { UseShellExecute = false, RedirectStandardInput = true };
         foreach (var argument in arguments)
+        {
+            info.ArgumentList.Add(argument);
+        }
+        Process? started;
+        try
+        {
+            started = Process.Start(info);
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            Console.Error.WriteLine($"aronia: couldn't start {file}: {exception.Message}");
+            return 127;
+        }
+        if (started is null)
+        {
+            return 127;
+        }
+        using var child = started;
+        // A child in a background process group reading the terminal would get SIGTTIN, so its stdin is a pipe nothing is
+        // written to. It stays open while the wrapper lives: some watchers (esbuild's, Tailwind's) end when their stdin does.
+        var exited = child.WaitForExitAsync();
+        if (!Console.IsInputRedirected)
+        {
+            // Only the parent's pipe (Start redirects it) watches for the parent's end; a terminal here isn't read.
+            await exited.ConfigureAwait(false);
+            return child.ExitCode;
+        }
+        var input = Console.OpenStandardInput();
+        using var inputWatch = new CancellationTokenSource();
+        var inputEnded = Task.Run(async () =>
+        {
+            var buffer = new byte[256];
+            try
+            {
+                while (await input.ReadAsync(buffer, inputWatch.Token).ConfigureAwait(false) > 0)
+                {
+                }
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (IOException)
+            {
+                return true;
+            }
+        });
+        if (await Task.WhenAny(exited, inputEnded).ConfigureAwait(false) == inputEnded && await inputEnded.ConfigureAwait(false))
+        {
+            var group = Environment.ProcessId;
+            _ = KillOnUnix(-group, SigTerm);
+            await Task.Delay(StopGrace).ConfigureAwait(false);
+            _ = KillOnUnix(-group, SigKill);
+            return 137;
+        }
+        inputWatch.Cancel();
+        await exited.ConfigureAwait(false);
+        return child.ExitCode;
+    }
+
+    private static bool GroupExists(int group) => KillOnUnix(-group, 0) == 0 || Marshal.GetLastPInvokeError() != 3;
+
+    private static void SignalProcessTree(Process process, int signal)
+    {
+        var group = GroupExists(process.Id);
+        if (group)
+        {
+            _ = KillOnUnix(-process.Id, signal);
+        }
+        else if (!HasExited(process))
+        {
+            // Before the wrapper has called setpgid its group doesn't exist yet: signal the process itself.
+            _ = KillOnUnix(process.Id, signal);
+        }
+    }
+
+    /// <summary>
+    /// Stops the child processes this run started: on Unix (each is its own process group) SIGTERM to every group (or
+    /// to the process before its wrapper has made the group), a moment's grace, then SIGKILL to what is left, and it
+    /// waits until every group and process has ended (bounded). Windows keeps .NET's whole-tree kill. Only these
+    /// processes' groups are signalled.
+    /// </summary>
+    internal static async Task StopProcessesAsync(IReadOnlyList<Process> processes, TimeSpan grace)
+    {
+        if (processes.Count == 0)
+        {
+            return;
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var process in processes)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    // It exited meanwhile.
+                }
+            }
+            foreach (var process in processes)
+            {
+                try
+                {
+                    await process.WaitForExitAsync(CancellationToken.None).WaitAsync(StopWait).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
+                {
+                    // It exited meanwhile, or the bound passed.
+                }
+            }
+            return;
+        }
+        var groups = processes.Select(process => process.Id).Distinct().ToList();
+        foreach (var process in processes)
+        {
+            SignalProcessTree(process, SigTerm);
+        }
+        var graceUntil = DateTime.UtcNow + grace;
+        while (DateTime.UtcNow < graceUntil && processes.Any(process => GroupExists(process.Id) || !HasExited(process)))
+        {
+            await Task.Delay(25).ConfigureAwait(false);
+        }
+        foreach (var process in processes)
+        {
+            SignalProcessTree(process, SigKill);
+        }
+        var waitUntil = DateTime.UtcNow + StopWait;
+        foreach (var process in processes)
+        {
+            if (HasExited(process))
+            {
+                continue;
+            }
+            var remaining = waitUntil - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+            {
+                break;
+            }
+            try
+            {
+                await process.WaitForExitAsync(CancellationToken.None).WaitAsync(remaining).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
+            {
+                // It exited meanwhile, or the bound passed.
+            }
+        }
+        // The killed children end at once; wait until none of the groups (descendants included) is left, within a bound.
+        while (DateTime.UtcNow < waitUntil && groups.Any(GroupExists))
+        {
+            await Task.Delay(10).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Starts a child process whose output is copied to stderr, each line prefixed with its name.</summary>
+    internal static Process Start(CliContext context, string label, string file, IReadOnlyList<string> arguments, string directory, IReadOnlyDictionary<string, string> environment)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            var found = file.Contains('/')
+                ? File.Exists(Path.IsPathRooted(file) ? file : Path.Combine(directory, file))
+                : FindOnPath(file) is not null;
+            if (!found)
+            {
+                throw new CliProblemException(new CliProblem("not_found", "commandNotFound",
+                    $"Couldn't start {file}: it isn't on the PATH.", Hint: $"Install {file} and make sure it is on the PATH."));
+            }
+        }
+        var (executable, command) = OperatingSystem.IsWindows() ? (file, arguments) : InOwnGroup(file, arguments);
+        var info = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = directory,
+            RedirectStandardInput = !OperatingSystem.IsWindows(),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var argument in command)
         {
             info.ArgumentList.Add(argument);
         }
@@ -1046,10 +1251,46 @@ internal static class DevCommand
         }
         process.OutputDataReceived += (_, e) => Copy(e.Data);
         process.ErrorDataReceived += (_, e) => Copy(e.Data);
-        process.Start();
+        try
+        {
+            process.Start();
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            throw new CliProblemException(new CliProblem("not_found", "commandNotFound",
+                $"Couldn't start {file}: {exception.Message}", Hint: $"Install {file} and make sure it is on the PATH."));
+        }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return process;
+    }
+
+    /// <summary>
+    /// The command and arguments that run <paramref name="file"/> in a process group of its own on Unix: this
+    /// installation of the CLI runs its hidden group wrapper, which makes itself the group leader and then runs it.
+    /// </summary>
+    private static (string Executable, IReadOnlyList<string> Arguments) InOwnGroup(string file, IReadOnlyList<string> arguments)
+    {
+        var self = Environment.ProcessPath ?? "aronia";
+        var selfFile = Path.GetFileName(self);
+        var direct = selfFile.Equals("aronia", StringComparison.OrdinalIgnoreCase) || selfFile.Equals("aronia.exe", StringComparison.OrdinalIgnoreCase)
+            || selfFile.Equals("Aronia.Cli", StringComparison.OrdinalIgnoreCase) || selfFile.Equals("Aronia.Cli.exe", StringComparison.OrdinalIgnoreCase);
+        var command = new List<string>();
+        string executable;
+        if (!direct && File.Exists(Path.Combine(AppContext.BaseDirectory, "aronia.dll")))
+        {
+            executable = Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+                ? self
+                : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+            command.Add(Path.Combine(AppContext.BaseDirectory, "aronia.dll"));
+        }
+        else
+        {
+            executable = self;
+        }
+        command.AddRange(["__dev-group", "--", file]);
+        command.AddRange(arguments);
+        return (executable, command);
     }
 
     internal static async Task<(int ExitCode, string Output)> RunToEndAsync(string file, IReadOnlyList<string> arguments, CancellationToken cancellationToken)

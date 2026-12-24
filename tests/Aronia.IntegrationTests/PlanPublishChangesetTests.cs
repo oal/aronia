@@ -624,6 +624,7 @@ public sealed class PlanPublishChangesetTests
     [Fact]
     public async Task Publishing_a_changed_heading_does_not_wait_for_an_open_plan_that_created_a_page()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite has one writer: a publish or save waits for the open transaction itself.");
         await using var host = await StartAsync();
         var root = Guid.Parse(await Routes.PageAsync(host, "home"));
         var other = await Routes.PageAsync(host, "other", root.ToString());

@@ -720,9 +720,13 @@ part's versions only, as the core compares within a part) and shows `entries.dif
 components, rich text rendered. *Activity* lists `entries.events`, changed fields by their labels. *M12-B2*: the diff
 (the review page's, the history's and Restore's, `components/FieldDiff.tsx`) reads the form model in the UI language: a
 plain object or a component shows as its labelled fields, each value by its kind (enums and booleans by their labels,
-references by title, rich text rendered); a component by its type's label and a short summary (its title field, else
-its first text), a shared one with the entry it comes from; a place inside a value by its fields' labels (`Sections ›
-Questions`), an order change's items by type and summary (else their former position). Item keys are only in tooltips. **Restore…** runs `entries.restoreVersion` as a dry
+references by title, rich text rendered); for a whole field's change the entries referenced on either side are collected,
+and where two different ids read the same title each shows its address, or its id when it has none or they share one,
+wherever it appears on either side—a single reference, a reference list, a component or a shared component named by title,
+including insertions, removals and reorders—while differing titles add nothing; a component by its type's label and a short
+summary (its title field, else its first text), a shared one with the entry it comes from; a place inside
+a value by its fields' labels (`Sections › Questions`), an order change's items by type and summary (else their former
+position). Item keys are only in tooltips. **Restore…** runs `entries.restoreVersion` as a dry
 run (what it changes, or that the draft already has these values) and restores with the dry run's confirm token when it
 gave one. **Discard draft…** (in the header's More menu, for an actor who may run `drafts.discard`) asks for this
 locale's variant or every part (a localized type), runs the dry run (each part's changed fields and conflicts, plus the
@@ -1912,11 +1916,16 @@ letters of another script) is named after it, and the note, its address and each
 field shows the same: an external one its address, an internal one its entry's title and type with the address or id after it, also
 inside components and plain objects. (A link field has no title or new-tab choice of its own.)
 
-In a diff, words are matched by their text and the link they are in: a word whose link was added, changed (its new-tab choice
-included) or removed is deleted and inserted, with the old and the new address both shown beside their words. When only a word of a link's text changed, the
-link's one address stands beside the changed words. The address is shown wherever rich text is drawn for review: edited
-blocks, table cells and paired list items; whole blocks, rows, cells and list items added, removed or unchanged; and a whole
-field's rich text. A changed link target is a change in the change list and is never folded into a kept run.
+In a diff, words are matched by their text, so a word whose marks changed stays in place and says what changed. A kept run
+whose link was added, changed (its new-tab choice included) or removed names its old and new destination in words ("Link
+changed from … to …", "Link added: …", "Link removed: …"), named as above, the old and the new address or entry both shown
+for a changed link, right after the run it describes and once per link (a link with a bold word inside says it once, at
+the end of its run); a kept run whose bold, italic or other formatting changed is marked and names which marks were added,
+removed or had their settings changed ("Formatting changed: Bold added", "highlight changed"). Inserted and deleted words
+keep their `<ins>`/`<del>` marks and show where their links go. When only a word of a link's text changed, the link's one
+address stands beside the changed words. The address is shown wherever rich text is drawn for review: edited blocks, table
+cells and paired list items; whole blocks, rows, cells and list items added, removed or unchanged; and a whole field's rich
+text. A changed link target is a change in the change list.
 *As built*: `model/links.ts` and `components/ReviewText.tsx`; `components/useTitles.ts` reads the entries; `links.test.tsx`, `diff.test.ts`, `field-diff.test.tsx`,
 `reference-titles.test.tsx`.
 
@@ -1926,29 +1935,30 @@ field's rich text. A changed link target is a change in the change list and is n
   sides. Top-level blocks are matched whole (longest common subsequence over their canonical JSON); between two matched ones, each
   removed block is paired with the added block at the same place when both are text blocks (paragraph, heading, code) of one type and
   attributes and keep at least a third of their words, and is diffed word by word (words and runs of space, each with its text node's
-  marks, matched by their text and the link they are in, so a word whose link was added, changed or removed is deleted and
-  inserted with both addresses shown beside them (above); other marks are compared and a kept word whose formatting changed is
-  marked and named "Formatting changed", in paragraphs, table cells and paired list items alike; kept text takes the after side's
-  marks; a line break is its own token), shown as `<ins>` and `<del>` in the block's own element (each announced by its
-  `data-mark`, "inserted:" or "deleted:", out of sight; an inserted or deleted hard break shows a visible `↵` and names
-  "line break" for assistive technology). Others are removed or added whole, and runs of unchanged blocks fold
-  into "… N paragraphs unchanged" (a `<details>`). An unchanged run of fewer than three words between two edits is folded into
-  the edits around it only when the edits around it include both a deletion and an insertion, and then appears on both sides (so
-  the before and the after text can both be rebuilt; a run between two deletions or two insertions stays unchanged), so a diff
-  doesn't become confetti. A removed and an added table of the same column count are paired and diffed by row (longest common
-  subsequence on rows, then unpaired rows paired by similarity within a bounded word-comparison budget, then in place),
-  then word by word in each cell; row and item words are counted once per gap and reused for similarity and diffing;
-  unchanged rows fold into "N unchanged rows" (the header row always shown); a different column count or a limit hit falls
-  back to whole tables. A removed and an added list of the same type and attributes with one-paragraph items, at most 40
-  items together, is paired item by item the same way (a changed item word-diffed inside its paragraph); otherwise lists and
-  quotes stand whole. It stays linear-ish: the common start and end are matched first, and the rest is compared cell by cell
-  only up to `DIFF_LIMITS` (250 000 cells per comparison, 2 000 000 for all of a field's word diffs and pairing together);
-  beyond them blocks are shown whole. A changed multi-line code block stays one code block (one `<pre><code>` without inline
-  code chips per line), and newlines inside changed code show `↵` with the hidden "line break" words while keeping the newline.
-  Whole removed blocks keep their background, bar and accessible "Removed" label without a strikethrough (deleted words in an
-  edited block keep it). Tables use auto layout with a 9 rem minimum column width so words aren't broken, inside a
-  keyboard-reachable scrolling box (`.diff-table-scroll`, a named region) that scrolls sideways instead of the page even at
-  320 px.
+  marks, matched by their text alone; a kept word's marks are compared too, so a word whose link was added, changed—its new-tab
+  choice included—or removed stays in place and names its old and new destination in words (above), and one whose other formatting
+  changed is marked and names which marks were added, removed or changed, "Formatting changed: Bold added", placed right after
+  the run it describes and once per link, in paragraphs, table cells and paired list items alike; kept text takes the after side's
+  marks and keeps its before marks for the note; mark sets are interned to numbers once per diff so comparing cells never
+  re-serialises them; a line break is its own token), shown as `<ins>` and `<del>` in the block's own element (each announced by its `data-mark`, "inserted:" or "deleted:",
+  out of sight; an inserted or deleted hard break shows a visible `↵` and names "line break" for assistive technology). Others are
+  removed or added whole, and runs of unchanged blocks fold into "… N paragraphs unchanged" (a `<details>`). An unchanged run of
+  fewer than three words between two edits is folded into the edits around it only when the edits around it include both a
+  deletion and an insertion, and then appears on both sides (so the before and the after text can both be rebuilt; a run between two
+  deletions or two insertions stays unchanged), so a diff doesn't become confetti. A removed and an added table of the same column
+  count are paired and diffed by row (longest common subsequence on rows, then unpaired rows paired by similarity within a bounded
+  word-comparison budget, then in place), then word by word in each cell; row and item words are counted once per gap and reused
+  for similarity and diffing; unchanged rows fold into "N unchanged rows" (the header row always shown); a different column count
+  or a limit hit falls back to whole tables. A removed and an added list of the same type and attributes with one-paragraph items,
+  at most 40 items together, is paired item by item the same way (a changed item word-diffed inside its paragraph); otherwise lists
+  and quotes stand whole. It stays linear-ish: the common start and end are matched first, and the rest is compared cell by cell
+  only up to `DIFF_LIMITS` (250 000 cells per comparison, 2 000 000 for all of a field's word diffs and pairing together); equal
+  keys are matched again without the mark tie-break when that would exceed the limit, and beyond it blocks are shown whole. A
+  changed multi-line code block stays one code block (one `<pre><code>` without inline code chips per line), and newlines inside
+  changed code show `↵` with the hidden "line break" words while keeping the newline. Whole removed blocks keep their background,
+  bar and accessible "Removed" label without a strikethrough (deleted words in an edited block keep it). Tables use auto layout
+  with a 9 rem minimum column width so words aren't broken, inside a keyboard-reachable scrolling box (`.diff-table-scroll`, a
+  named region) that scrolls sideways instead of the page even at 320 px.
 - **Files and images** in diffs (`FieldDiff.tsx`): a blob value shows a small thumbnail beside its facts; a reference to an asset (an
   `asset` field, or a reference to an asset type) shows its file's thumbnail with its title, file name and size, its entry read
   with `entries.get` in the changeset and the part's locale (`DiffReads`, given by the changeset page), else as published.

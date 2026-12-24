@@ -72,23 +72,25 @@ public sealed record CancelRun : IOperation<RunView>
 
 internal static class Runs
 {
-    public static async ValueTask<RunRow> OwnAsync(OperationContext ctx, Guid id, bool forUpdate, CancellationToken ct)
-    {
-        var row = forUpdate
-            ? await ctx.Session.Operations.LockRunAsync(id, ct).ConfigureAwait(false)
-            : await ctx.Session.Operations.GetRunAsync(id, ct).ConfigureAwait(false);
-        if (row is null || (row.Actor.Id != ctx.Actor.Id && !ctx.Actor.HasPermission(Permissions.AuditRead)))
-        {
-            throw Fail.NotFound(NotFoundReason.Run, $"There is no run '{id}' of yours.", "Use the run id the long-running operation returned (runs.list).");
-        }
-        return row;
-    }
+    /// <summary>A run to read: the actor's own, or anyone's with <c>audit.read</c>.</summary>
+    public static async ValueTask<RunRow> ReadAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
+        await ctx.Session.Operations.GetRunAsync(id, ct).ConfigureAwait(false) is { } row && (IsOwn(ctx, row) || ctx.Actor.HasPermission(Permissions.AuditRead))
+            ? row : throw NotFound(id);
+
+    /// <summary>The actor's own run, locked to be changed: <c>audit.read</c> only reads.</summary>
+    public static async ValueTask<RunRow> LockOwnAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
+        await ctx.Session.Operations.LockRunAsync(id, ct).ConfigureAwait(false) is { } row && IsOwn(ctx, row) ? row : throw NotFound(id);
+
+    private static bool IsOwn(OperationContext ctx, RunRow row) => row.Actor.Id == ctx.Actor.Id;
+
+    private static ProblemException NotFound(Guid id) =>
+        Fail.NotFound(NotFoundReason.Run, $"There is no run '{id}' of yours.", "Use the run id the long-running operation returned (runs.list).");
 }
 
 internal sealed class GetRunHandler : IOperationHandler<GetRun, RunView>
 {
     public async ValueTask<RunView> Handle(GetRun op, OperationContext ctx, CancellationToken ct) =>
-        RunView.From(ctx.Actor, await Runs.OwnAsync(ctx, op.Run, false, ct).ConfigureAwait(false));
+        RunView.From(ctx.Actor, await Runs.ReadAsync(ctx, op.Run, ct).ConfigureAwait(false));
 }
 
 internal sealed class ListRunsHandler : IOperationHandler<ListRuns, RunList>
@@ -108,7 +110,7 @@ internal sealed class CancelRunHandler : IOperationHandler<CancelRun, RunView>
 {
     public async ValueTask<RunView> Handle(CancelRun op, OperationContext ctx, CancellationToken ct)
     {
-        var row = await Runs.OwnAsync(ctx, op.Run, true, ct).ConfigureAwait(false);
+        var row = await Runs.LockOwnAsync(ctx, op.Run, ct).ConfigureAwait(false);
         if (RunStates.IsFinished(row.State))
         {
             if (row.State == RunStates.Cancelled)

@@ -938,7 +938,9 @@ metadata.
   `upload_asset` (a file from the project folder) stay in the CLI. Calls run through the executor as the token's actor.
   A publishing or destructive call without a confirm token runs its dry run, then asks the user through form
   elicitation when the host declares it (`elicitation.form`, or a bare `elicitation`; one that declares only `elicitation.url`
-  shows no forms), or returns `{ needsConfirmation, confirmToken, dryRun }`. Once the user answered, the call runs with the
+  shows no forms), or returns `{ needsConfirmation, confirmToken, dryRun }`. A question lasts at most the confirm token's ten
+  minutes (the host's clock), so an answer that never arrives ends the call with `unavailable`/`confirmationTimeout` and
+  nothing changed; no database connection or lock is held while it waits. Once the user answered, the call runs with the
   rights they hold then, read again as stored work's are ([09](09-security.md#identity)): who lost the
   right, was disabled or was disconnected while the question was open publishes nothing. The user can also
   publish the changeset themselves (CLI, Authoring API). A problem is a tool result with `isError` and its code,
@@ -952,7 +954,9 @@ metadata.
   result carries `approvalUrl` (the host's `/admin/changesets/{id}`) and, where the policy reserves a step for a person,
   **URL elicitation**: the server asks the host to open the approval page (`elicitation/create` with `mode: "url"`, when
   the host declares `elicitation.url`), and says in the result whether it was opened; a host that can't elicit gets the
-  URL in the result for the agent to give the user. A publish refused for want of an approval (`approvalRequired`,
+  URL in the result for the agent to give the user. A question that goes unanswered for the confirm token's ten minutes
+  returns the URL with `approval: { timedOut: true, action: "timeout", elicited: false, message }` (both on `request_review`
+  and on the `approvalRequired`/`approvalStale` error) so the agent can still give the user the link. A publish refused for want of an approval (`approvalRequired`,
   `approvalStale`) does the same, with `approvalUrl` in the error. Agents never approve. Not yet: resources, MCP tasks, and stateless sessions
   (elicitation needs the session's stream, so v0 runs one replica or session affinity).
 - **Every write takes `dryRun`.** `publish_changeset` and `delete_entry` require the `confirmToken` from their dry
@@ -1030,7 +1034,7 @@ contract.
 As built (M5-B): JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
 `notifications/cancelled`, which stops the request's work and sends no response for it, and `elicitation/create` sent
 to hosts that declare elicitation; a malformed message gets a JSON-RPC error, `-32700`, `-32600`, `-32601` or `-32602`,
-and closing stdin ends the server even with a question open), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
+and closing stdin ends the server even with a question open; a question reached after it closed isn't asked), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
 dependency beyond System.CommandLine, so it stays trim-safe and AOT-clean. It signs in with the environment's agent token (see Install and
 connect), so untargeted writes land in the agent's per-client changeset. The tools: `whoami`, `describe_schema`,
 `find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` and `$html` pass

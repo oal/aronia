@@ -29,6 +29,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 PG_PORT="${LARGE_PG_PORT:-55470}"
 PORT="${LARGE_PORT:-5220}"
 CMS="http://127.0.0.1:$PORT"
@@ -56,8 +57,10 @@ mkdir -p "$WORK"
 cd "$ROOT"
 if [[ "${LARGE_SKIP_BUILD:-0}" != "1" ]]; then
   step "Building samples/Example.Cms (Release) and the CLI"
-  dotnet build samples/Example.Cms -c Release -nologo -v q -clp:ErrorsOnly
-  dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly
+  build_retry "$ROOT" "$WORK/build.log" dotnet build samples/Example.Cms -c Release -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
+  build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
   dotnet build-server shutdown >/dev/null 2>&1 || true
 fi
 [[ -f "$DLL" ]] || fail "$DLL is missing (build samples/Example.Cms -c Release)"

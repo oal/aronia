@@ -6,7 +6,7 @@
 // developers. Holds no rule: it only shows what entries.diff and changesets.diff report.
 import type { JsonValue } from "@aronia-cms/client";
 import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText as RichTextValue, TableCellNode, TableHeaderNode, TableNode, TableRowNode } from "@aronia-cms/richtext";
-import { createContext, createElement, Fragment, useContext, useMemo } from "react";
+import { createContext, createElement, Fragment, useContext, useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../app.js";
 import { AssetThumb } from "./assets.js";
@@ -20,8 +20,9 @@ import {
   isObject,
   isReference,
   isRichText,
+  linkKey,
   linkOf,
-  type InlineChange,
+  referencedIds,
   type InlineSpan,
   type ListItemDiff,
   type RichBlock,
@@ -35,7 +36,7 @@ import {
   type OrderChange,
   type OrderItem,
 } from "../model/diff.js";
-import { addressWithHost, entryAddress, linkRuns, unnamed } from "../model/links.js";
+import { addressWithHost, entryAddress, linkRuns, unnamed, visibleAddress } from "../model/links.js";
 import { enumLabel, fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel } from "../model/form.js";
 import { parsePath } from "../model/patch.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
@@ -224,16 +225,74 @@ function AssetValue({ value, titles, model }: { value: JsonObject & { id: string
   );
 }
 
-export function ReferenceValue({ value, titles, model }: { value: JsonValue; titles: Titles; model?: FormModel | undefined }) {
-  const { t } = useI18n();
-  if (!isReference(value)) return <ValueView value={value} def={null} scope={null} model={model ?? EMPTY_MODEL} titles={titles} />;
+/** What a reference reads as its title: the loaded title, the stub's, else untitled or what couldn't be read. */
+function referenceTitleOf(value: JsonValue, titles: Titles, t: I18n["t"]): string | null {
+  if (!isReference(value)) return null;
   const known = titles.get(value.id);
   const stubTitle = isObject(value["sys"]) && typeof value["sys"]["title"] === "string" ? value["sys"]["title"] : null;
+  return known?.title ?? stubTitle ?? (known === undefined ? "…" : known && !known.failed ? t("entry.untitled") : `(${t(unnamed(known))})`);
+}
+
+/** Where a reference goes: its entry's address, else its id. */
+function referenceAddressOfId(id: string, titles: Titles): string {
+  const known = titles.get(id);
+  return visibleAddress(known?.url ?? id);
+}
+
+/**
+ * Entries referenced anywhere on either side of a change whose titles read the same: each gets its address, or its id
+ * when it has none or two of them share one, so every occurrence on either side can be told apart. Computed for the
+ * whole field change, not for pairs of values, so insertions, removals and reorders are told apart too.
+ */
+function ambiguousReferences(values: readonly (JsonValue | undefined | null)[], titles: Titles, t: I18n["t"]): ReadonlyMap<string, string> {
+  const ids = new Set<string>();
+  for (const value of values) if (value !== undefined && value !== null) referencedIds(value, ids);
+  if (ids.size < 2) return new Map();
+  const byTitle = new Map<string, string[]>();
+  for (const id of ids) {
+    // Not loaded yet: nothing says that two of these share a title.
+    if (!titles.has(id)) continue;
+    const title = referenceTitleOf({ id } as JsonValue, titles, t);
+    if (title === null) continue;
+    const group = byTitle.get(title);
+    if (group) group.push(id);
+    else byTitle.set(title, [id]);
+  }
+  const out = new Map<string, string>();
+  for (const group of byTitle.values()) {
+    if (group.length < 2) continue;
+    const addresses = new Map(group.map((id) => [id, referenceAddressOfId(id, titles)]));
+    for (const id of group) {
+      const address = addresses.get(id)!;
+      const shared = [...addresses].some(([other, theirs]) => other !== id && theirs === address);
+      out.set(id, shared ? id : address);
+    }
+  }
+  return out;
+}
+
+/** The addresses to show for this change's references, by entry id, down the tree; null outside a change. */
+const AmbiguousReferences = createContext<ReadonlyMap<string, string> | null>(null);
+
+/** The outermost one decides: a value inside a field's change is told apart from everything else that changes in the field. */
+function ReferenceChanges({ values, titles, children }: { values: readonly (JsonValue | undefined | null)[]; titles: Titles; children: ReactNode }) {
+  const { t } = useI18n();
+  if (useContext(AmbiguousReferences) !== null) return <>{children}</>;
+  return <AmbiguousReferences.Provider value={ambiguousReferences(values, titles, t)}>{children}</AmbiguousReferences.Provider>;
+}
+
+export function ReferenceValue({ value, titles, model }: { value: JsonValue; titles: Titles; model?: FormModel | undefined }) {
+  const { t } = useI18n();
+  const addresses = useContext(AmbiguousReferences);
+  if (!isReference(value)) return <ValueView value={value} def={null} scope={null} model={model ?? EMPTY_MODEL} titles={titles} />;
+  const known = titles.get(value.id);
   const type = known?.type ?? (typeof value["type"] === "string" ? value["type"] : null);
+  const address = addresses?.get(value.id);
   return (
     <span className="reference" title={value.id}>
-      <bdi>{known?.title ?? stubTitle ?? (known === undefined ? "…" : known && !known.failed ? t("entry.untitled") : `(${t(unnamed(known))})`)}</bdi>
+      <bdi>{referenceTitleOf(value, titles, t)}</bdi>
       {type ? <span className="muted"> {model ? typeLabel(model, type) : type}</span> : null}
+      {address ? <span className="reference-address"> ({address})</span> : null}
     </span>
   );
 }
@@ -284,6 +343,7 @@ function FieldList({ fields, scope, model, titles }: { fields: JsonObject; scope
  */
 export function ComponentBox({ item, model, titles, label, bare = false }: { item: JsonValue | undefined; model: FormModel; titles: Titles; label?: string | undefined; bare?: boolean }) {
   const { t } = useI18n();
+  const addresses = useContext(AmbiguousReferences);
   if (!isObject(item)) return <JsonView value={item ?? null} />;
   const type = typeof item["type"] === "string" ? item["type"] : typeof item["componentType"] === "string" ? item["componentType"] : null;
   const key = typeof item["key"] === "string" ? item["key"] : null;
@@ -292,13 +352,19 @@ export function ComponentBox({ item, model, titles, label, bare = false }: { ite
   const shared = sharedRef(item);
   const summary = summaryOf(model, scope, fields);
   const sharedTitle = shared ? (titles.get(shared)?.title ?? null) : null;
+  const sharedAddress = shared ? addresses?.get(shared) : undefined;
   return (
     <div className="component-box">
       {bare ? null : (
         <p className="component-head" title={key ? t("diff.key", { key }) : undefined}>
           <strong>{label ?? (type ? typeLabel(model, type) : t("diff.item"))}</strong>
           {summary ? <span className="component-summary"> {summary}</span> : null}
-          {shared ? <span className="muted"> · {sharedTitle ? t("diff.sharedFrom", { title: sharedTitle }) : t("diff.shared")}</span> : null}
+          {shared ? (
+            <span className="muted">
+              {" "}· {sharedTitle ? t("diff.sharedFrom", { title: sharedTitle }) : t("diff.shared")}
+              {sharedAddress ? <span className="reference-address"> ({sharedAddress})</span> : null}
+            </span>
+          ) : null}
         </p>
       )}
       {isObject(fields) ? <FieldList fields={fields} scope={scope} model={model} titles={titles} /> : null}
@@ -507,27 +573,187 @@ function spanText(text: string, marks: readonly Mark[], code: boolean, t: I18n["
   ));
 }
 
-/** Words kept, inserted or deleted: the inline part of an edited block, table cell or paired list item, with formatting named and where a link goes beside it. */
+/** A formatting mark's name in the UI language. */
+function markLabel(type: string, t: I18n["t"]): string {
+  switch (type) {
+    case "bold":
+      return t("rt.bold");
+    case "italic":
+      return t("rt.italic");
+    case "underline":
+      return t("rt.underline");
+    case "strike":
+      return t("rt.strike");
+    case "code":
+      return t("rt.code");
+    case "subscript":
+      return t("rt.subscript");
+    case "superscript":
+      return t("rt.superscript");
+    default:
+      return type;
+  }
+}
+
+/** Marks added, removed or with changed settings between two sets of formatting marks (a link is named separately). */
+function formattingMarkChanges(before: readonly Mark[], after: readonly Mark[]): { added: string[]; removed: string[]; changed: string[] } {
+  const keyOf = (mark: Mark) => `${mark.type}:${canonical(mark as unknown as JsonValue)}`;
+  const byType = (marks: readonly Mark[]) => {
+    const map = new Map<string, string[]>();
+    for (const mark of marks) {
+      if (mark.type === "link") continue;
+      const key = keyOf(mark);
+      const list = map.get(mark.type);
+      if (list) {
+        if (!list.includes(key)) list.push(key);
+      } else map.set(mark.type, [key]);
+    }
+    for (const list of map.values()) list.sort();
+    return map;
+  };
+  const a = byType(before);
+  const b = byType(after);
+  const added: string[] = [];
+  const removed: string[] = [];
+  const changed: string[] = [];
+  for (const [type, keys] of b) {
+    const old = a.get(type);
+    if (!old) {
+      if (!added.includes(type)) added.push(type);
+    } else if (old.join("\u0001") !== keys.join("\u0001")) {
+      if (!changed.includes(type)) changed.push(type);
+    }
+  }
+  for (const type of a.keys()) if (!b.has(type) && !removed.includes(type)) removed.push(type);
+  return { added, removed, changed };
+}
+
+function formattingChangeKey(span: InlineSpan): string {
+  const marks = formattingMarkChanges(span.beforeMarks ?? [], span.marks);
+  return JSON.stringify([marks.added, marks.changed, marks.removed]);
+}
+
+interface LinkChange {
+  before: string;
+  after: string;
+}
+
+function linkChangeParts(span: InlineSpan): LinkChange | null {
+  if (!span.changes?.includes("link")) return null;
+  return { before: linkKey(linkOf(span.beforeMarks ?? [])), after: linkKey(linkOf(span.marks)) };
+}
+
+/** Whether a span belongs to a changed link's run: the changed words and any words inserted or deleted inside it. */
+function belongsToLinkChange(span: InlineSpan, pair: LinkChange): boolean {
+  const own = linkChangeParts(span);
+  if (own) return own.before === pair.before && own.after === pair.after;
+  if (span.op === "same") return false;
+  const mark = linkOf(span.marks);
+  if (!mark) return false;
+  const key = linkKey(mark);
+  return key === pair.before || key === pair.after;
+}
+
+/** The changed span that ends each contiguous changed-link run, so a link says its note once, after its words. */
+function linkChangeEnds(spans: readonly InlineSpan[]): ReadonlyMap<number, InlineSpan> {
+  const ends = new Map<number, InlineSpan>();
+  let i = 0;
+  while (i < spans.length) {
+    const pair = linkChangeParts(spans[i]!);
+    if (!pair) {
+      i++;
+      continue;
+    }
+    let start = i;
+    let end = i;
+    while (start > 0 && belongsToLinkChange(spans[start - 1]!, pair)) start--;
+    while (end + 1 < spans.length && belongsToLinkChange(spans[end + 1]!, pair)) end++;
+    ends.set(end, spans[i]!);
+    i = end + 1;
+  }
+  return ends;
+}
+
+/** Which formatting marks changed on a kept span, in words. */
+function FormattingNote({ span }: { span: InlineSpan }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const marks = formattingMarkChanges(span.beforeMarks ?? [], span.marks);
+  const described = [
+    ...marks.added.map((type) => t("diff.markAdded", { mark: markLabel(type, t) })),
+    ...marks.changed.map((type) => t("diff.markChanged", { mark: markLabel(type, t) })),
+    ...marks.removed.map((type) => t("diff.markRemoved", { mark: markLabel(type, t) })),
+  ];
+  const text = described.length > 0 ? t("diff.formattingMarks", { marks: i18n.list(described) }) : t("diff.formattingChanged");
+  return (
+    <>
+      {" "}
+      <span className="diff-change-note" data-change="formatting">
+        {text}
+      </span>
+    </>
+  );
+}
+
+/** Where a kept span's link was added, removed or went before and after, in words. */
+function LinkChangeNote({ span, titles }: { span: InlineSpan; titles: Titles }) {
+  const i18n = useI18n();
+  const before = linkOf(span.beforeMarks ?? []);
+  const after = linkOf(span.marks);
+  let link: ReactNode = null;
+  if (before && after) {
+    link = i18n.rich("diff.linkChanged", {
+      before: <LinkNote run={{ mark: before, texts: [] }} titles={titles} bare />,
+      after: <LinkNote run={{ mark: after, texts: [] }} titles={titles} bare />,
+    });
+  } else if (after) {
+    link = i18n.rich("diff.linkAdded", { where: <LinkNote run={{ mark: after, texts: [] }} titles={titles} bare /> });
+  } else if (before) {
+    link = i18n.rich("diff.linkRemoved", { where: <LinkNote run={{ mark: before, texts: [] }} titles={titles} bare /> });
+  }
+  return link ? (
+    <>
+      {" "}
+      <span className="diff-change-note diff-link-change" data-change="link">
+        {link}
+      </span>
+    </>
+  ) : null;
+}
+
+/** Words kept, inserted or deleted: the inline part of an edited block, table cell or paired list item, with formatting and link changes named and where a link goes beside it. */
 function InlineSpans({ spans, titles, code = false }: { spans: readonly InlineSpan[]; titles: Titles; code?: boolean }) {
   const { t } = useI18n();
   const links = linkRuns(spans);
-  const notes: InlineChange[] = [];
-  for (const span of spans) {
-    for (const change of span.changes ?? []) if (!notes.includes(change)) notes.push(change);
-  }
+  const sameFormatting = (a: InlineSpan | undefined, b: InlineSpan | undefined) =>
+    a !== undefined && b !== undefined && a.op === "same" && b.op === "same" && a.changes?.includes("formatting") && b.changes?.includes("formatting") && formattingChangeKey(a) === formattingChangeKey(b);
+  const linkEnds = linkChangeEnds(spans);
   const rendered = spans.map((span, i) => {
+    // A changed link's run can end in any span: words kept, inserted or deleted, or a line break.
+    const linkSpan = linkEnds.get(i);
+    const linkNote = linkSpan ? <LinkChangeNote span={linkSpan} titles={titles} /> : null;
     if (span.hardBreak) {
-      if (span.op === "same") return <br key={i} />;
+      if (span.op === "same")
+        return (
+          <Fragment key={i}>
+            {linkNote}
+            <br />
+          </Fragment>
+        );
       const Tag = span.op === "ins" ? "ins" : "del";
       return (
-        <Tag key={i} data-mark={t(span.op === "ins" ? "diff.inserted" : "diff.deleted")} className="diff-break">
-          <span aria-hidden="true">↵</span>
-          <span className="visually-hidden">{t("diff.lineBreak")}</span>
-        </Tag>
+        <Fragment key={i}>
+          {linkNote}
+          <Tag data-mark={t(span.op === "ins" ? "diff.inserted" : "diff.deleted")} className="diff-break">
+            <span aria-hidden="true">↵</span>
+            <span className="visually-hidden">{t("diff.lineBreak")}</span>
+          </Tag>
+        </Fragment>
       );
     }
     const link = links[i];
-    const note = link ? <LinkNote run={link} titles={titles} /> : null;
+    const linkChanged = span.op === "same" && (span.changes?.includes("link") ?? false);
+    const note = link && !linkChanged ? <LinkNote run={link} titles={titles} /> : null;
     // A link inserted or deleted whole takes its address with it; one with a word changed keeps it beside them.
     let from = i;
     while (link && from > 0 && links[from - 1] === null && linkOf(spans[from - 1]!.marks)) from--;
@@ -553,32 +779,28 @@ function InlineSpans({ spans, titles, code = false }: { spans: readonly InlineSp
         <Fragment key={i}>
           <ins data-mark={t("diff.inserted")}>{content}</ins>
           {after}
+          {linkNote}
         </Fragment>
       );
+    const showFormatting = span.op === "same" && span.changes?.includes("formatting") && !sameFormatting(span, spans[i + 1]);
     if (span.op === "del")
       return (
         <Fragment key={i}>
           <del data-mark={t("diff.deleted")}>{content}</del>
           {after}
+          {linkNote}
         </Fragment>
       );
     return (
       <Fragment key={i}>
         {content}
         {after}
+        {showFormatting ? <FormattingNote span={span} /> : null}
+        {linkNote}
       </Fragment>
     );
   });
-  return (
-    <>
-      {rendered}
-      {notes.map((change) => (
-        <span key={change} className="diff-change-note" data-change={change}>
-          {t("diff.formattingChanged")}
-        </span>
-      ))}
-    </>
-  );
+  return <>{rendered}</>;
 }
 
 /** A block edited in place: the after side's element (paragraph, heading, code), its words kept, inserted or deleted. */
@@ -857,25 +1079,27 @@ function ValueDiff({ path, changePath, label, def, scope, before, after, model, 
   const keyPath = changePath ?? path;
   const attrs = richText || ctx === null ? {} : changeAttrs(`p${ctx.part}:${keyPath}`, ctx.current);
   return (
-    <div className="field-diff" data-field={path} data-kind={richText ? "richText" : components ? "components" : (def?.kind ?? "other")} {...attrs}>
-      <h4 className="field-name">
-        {label} {unchanged ? <span className="muted">{t("diff.unchangedField")}</span> : null}
-      </h4>
-      {richText ? (
-        <RichTextDiff before={before} after={after} titles={titles} model={model} changePath={keyPath} />
-      ) : components ? (
-        <ul className="component-rows">
-          {diffComponents(before, after).map((row) => (
-            <ComponentChange key={row.key} row={row} model={model} titles={titles} />
-          ))}
-        </ul>
-      ) : (
-        <div className="sides">
-          <Side side="before" value={before} def={def} scope={inner(before)} model={model} titles={titles} />
-          <Side side="after" value={after} def={def} scope={inner(after)} model={model} titles={titles} />
-        </div>
-      )}
-    </div>
+    <ReferenceChanges values={[before, after]} titles={titles}>
+      <div className="field-diff" data-field={path} data-kind={richText ? "richText" : components ? "components" : (def?.kind ?? "other")} {...attrs}>
+        <h4 className="field-name">
+          {label} {unchanged ? <span className="muted">{t("diff.unchangedField")}</span> : null}
+        </h4>
+        {richText ? (
+          <RichTextDiff before={before} after={after} titles={titles} model={model} changePath={keyPath} />
+        ) : components ? (
+          <ul className="component-rows">
+            {diffComponents(before, after).map((row) => (
+              <ComponentChange key={row.key} row={row} model={model} titles={titles} />
+            ))}
+          </ul>
+        ) : (
+          <div className="sides">
+            <Side side="before" value={before} def={def} scope={inner(before)} model={model} titles={titles} />
+            <Side side="after" value={after} def={def} scope={inner(after)} model={model} titles={titles} />
+          </div>
+        )}
+      </div>
+    </ReferenceChanges>
   );
 }
 
@@ -1020,7 +1244,21 @@ export function FieldChanges({ group, type, model, titles }: { group: FieldChang
   if (group.whole !== null && group.rows.length === 0) {
     return <FieldDiff field={group.field} type={type} model={model} before={group.whole.before} after={group.whole.after} titles={titles} />;
   }
+  // The ids either side of this field's whole change, for telling equal-title references apart across every row.
+  const changedValues: (JsonValue | null | undefined)[] = [];
+  if (group.whole !== null) changedValues.push(group.whole.before, group.whole.after);
+  for (const row of group.rows) {
+    if (row.kind === "item") {
+      changedValues.push(row.item.before, row.item.after);
+      for (const change of row.item.fields) changedValues.push(change.before, change.after);
+    } else if (row.kind === "order") {
+      for (const item of [...row.order.before, ...row.order.after]) changedValues.push(item.value);
+    } else {
+      changedValues.push(row.change.before, row.change.after);
+    }
+  }
   return (
+    <ReferenceChanges values={changedValues} titles={titles}>
     <div className="field-diff" data-field={group.field} data-kind="parts">
       <h4 className="field-name">{top.label}</h4>
       <ul className="component-rows">
@@ -1041,6 +1279,7 @@ export function FieldChanges({ group, type, model, titles }: { group: FieldChang
         })}
       </ul>
     </div>
+    </ReferenceChanges>
   );
 }
 

@@ -144,15 +144,17 @@ public sealed class VectorSearchTests
     /// </summary>
     private static async Task IndexUntilAsync(AroniaTestHost host, Func<Task<bool>> done)
     {
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (true)
         {
             await host.Services.GetRequiredService<VectorIndexer>().RunAsync(Ct);
             await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
-            if (await done() || DateTime.UtcNow > deadline)
+            if (await done())
             {
                 return;
             }
+            Assert.True(DateTime.UtcNow < deadline, "The index didn't come to hold what the test waits for.");
             await Task.Delay(50, Ct);
         }
     }

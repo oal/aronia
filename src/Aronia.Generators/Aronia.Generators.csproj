@@ -22,6 +22,8 @@
     <Compile Include="../Aronia.Core/Content/PatternEnd.cs" Link="Content/%(Filename)%(Extension)" />
     <!-- What a slug (and a route pattern's literal segment) may be, shared with Aronia.Abstractions and Aronia.Core. -->
     <Compile Include="../Aronia.Abstractions/SlugRule.cs" Link="SlugRule.cs" />
+    <!-- What a visibility group may be called, shared with Aronia.Core. -->
+    <Compile Include="../Aronia.Abstractions/VisibilityGroupNames.cs" Link="VisibilityGroupNames.cs" />
   </ItemGroup>
   <!-- AnalyzerReleases.Shipped.md and .Unshipped.md (release tracking) are added as AdditionalFiles by
        Microsoft.CodeAnalysis.Analyzers itself; listing them here too made dotnet watch warn "Duplicate source file". -->

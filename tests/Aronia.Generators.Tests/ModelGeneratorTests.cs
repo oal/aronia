@@ -792,6 +792,11 @@ public sealed class CompleteModelGeneratorTests
     [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed] public int N { get; init; } }""")]
     [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed] public Ref<E>? Self => null; }""")]
     [InlineData("ARN0025", """[Component("c")] public sealed partial record C : IComponent { [Computed] public int N => 1; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Searchable] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Filterable] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Sortable] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Retired] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, RenamedFrom("old")] public string? N => null; }""")]
     // ARN0012: a geo point or JSON value has no recordable default.
     [InlineData("ARN0012", """[Entry("e")] public sealed partial record E : IEntry { public GeoPoint Where { get; init; } }""")]
     // ARN0015: a term type has a built-in parent.
@@ -800,6 +805,27 @@ public sealed class CompleteModelGeneratorTests
     {
         var run = Run(declarations);
         Assert.Contains(run.GeneratorDiagnostics, d => d.Id == id);
+    }
+
+    [Theory]
+    [InlineData("Searchable", "[Computed, Searchable] public string? Name => null;")]
+    [InlineData("Filterable", "[Computed, Filterable] public string? Name => null;")]
+    [InlineData("Sortable", "[Computed, Sortable] public string? Name => null;")]
+    [InlineData("Retired", "[Computed, Retired] public string? Name => null;")]
+    [InlineData("RenamedFrom", "[Computed, RenamedFrom(\"old\")] public string? Name => null;")]
+    public void Attributes_that_dont_apply_to_a_computed_value_name_their_attribute(string attribute, string member)
+    {
+        var run = Run($$"""
+            [Entry("note")]
+            public sealed partial record Note : IEntry
+            {
+                [Title] public required string Title { get; init; }
+                {{member}}
+            }
+            """);
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal("ARN0025", diagnostic.Id);
+        Assert.Contains($"[{attribute}]", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
     [Fact]

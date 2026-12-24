@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -39,58 +40,42 @@ public sealed class QueryApiTests
     /// <summary>Reads the feed from the start until <paramref name="marker"/> is in it and the feed has ended; returns its cursor.</summary>
     private static async Task<string> FeedCursorAfterAsync(AroniaTestHost host, string site, string marker)
     {
-        for (var attempt = 0; attempt < 100; attempt++)
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
+        string? next = null;
+        var found = false;
+        while (true)
         {
-            string? next = null;
-            var seen = false;
-            do
+            var feed = (await host.Query.GetJson($"feed?site={site}&limit=500{(next is null ? "" : "&since=" + Uri.EscapeDataString(next))}")).Expect(HttpStatusCode.OK).Json;
+            found |= feed["items"]!.AsArray().Any(i => (string?)i!["id"] == marker);
+            next = (string)feed["next"]!;
+            if (!(bool)feed["more"]!)
             {
-                var feed = (await host.Query.GetJson($"feed?site={site}&limit=500{(next is null ? "" : "&since=" + Uri.EscapeDataString(next))}")).Expect(HttpStatusCode.OK).Json;
-                seen |= feed["items"]!.AsArray().Any(i => (string?)i!["id"] == marker);
-                next = (string)feed["next"]!;
-                if (!(bool)feed["more"]!)
-                {
-                    break;
-                }
+                return found ? next : throw new InvalidOperationException($"The feed didn't name the marker {marker} from the start.");
             }
-            while (true);
-            if (seen)
-            {
-                return next!;
-            }
-            await Task.Delay(100, TestContext.Current.CancellationToken);
         }
-        throw new InvalidOperationException("The feed didn't reach the marker.");
     }
 
     /// <summary>Reads the feed from a cursor until <paramref name="until"/> is in it and the feed has ended; all its items.</summary>
     private static async Task<List<JsonNode>> FeedItemsUntilAsync(AroniaTestHost host, string site, string since, string until)
     {
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
         var items = new List<JsonNode>();
         var next = since;
-        for (var attempt = 0; attempt < 100; attempt++)
+        while (true)
         {
-            var seen = false;
-            do
+            var feed = (await host.Query.GetJson($"feed?site={site}&limit=500&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
+            items.AddRange(feed["items"]!.AsArray().Select(i => i!.DeepClone()));
+            next = (string)feed["next"]!;
+            if ((bool)feed["more"]!)
             {
-                var feed = (await host.Query.GetJson($"feed?site={site}&limit=500&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
-                var page = feed["items"]!.AsArray().Select(i => i!.DeepClone()).ToList();
-                items.AddRange(page);
-                seen |= page.Any(i => (string?)i!["id"] == until);
-                next = (string)feed["next"]!;
-                if (!(bool)feed["more"]!)
-                {
-                    break;
-                }
+                continue;
             }
-            while (true);
-            if (seen)
+            if (items.Any(i => (string?)i["id"] == until))
             {
                 return items;
             }
-            await Task.Delay(100, TestContext.Current.CancellationToken);
+            throw new InvalidOperationException($"The feed didn't name {until} after {since}; it named {items.Count} items.");
         }
-        throw new InvalidOperationException("The feed didn't reach the marker.");
     }
 
     [Fact]
@@ -585,37 +570,47 @@ public sealed class QueryApiTests
         var (author, root) = await Entries.DocsRootAsync(host);
         var child = await Entries.CreateAndPublishAsync(host, Entries.Article("child", "Child", author, parent: root));
 
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
         var seen = new List<JsonNode>();
         string? next = null;
-        for (var attempt = 0; attempt < 50 && !seen.Any(i => (string?)i["id"] == child); attempt++)
+        while (true)
         {
             var feed = (await host.Query.GetJson($"feed?site=docs{(next is null ? "" : "&since=" + Uri.EscapeDataString(next))}")).Expect(HttpStatusCode.OK);
             Assert.Equal("no-store", feed.Header("Cache-Control"));
             seen.AddRange(feed.Json["items"]!.AsArray().Select(i => i!.DeepClone()));
             next = (string)feed.Json["next"]!;
-            await Task.Delay(100, TestContext.Current.CancellationToken);
+            if (!(bool)feed.Json["more"]!)
+            {
+                break;
+            }
         }
         Assert.Contains(seen, i => (string?)i["id"] == child && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
         Assert.DoesNotContain(seen, i => (string?)i["id"] == child && (string?)i["locale"] == "nb");
 
         (await host.Authoring.PostJson($"entries/{child}/unpublish")).Expect(HttpStatusCode.OK);
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
         var removed = false;
-        for (var attempt = 0; attempt < 50 && !removed; attempt++)
+        for (var page = 0; page < 100 && !removed; page++)
         {
             var feed = (await host.Query.GetJson($"feed?site=docs&since={Uri.EscapeDataString(next!)}")).Expect(HttpStatusCode.OK).Json;
-            removed = feed["items"]!.AsArray().Any(i => (string?)i!["id"] == child && (string?)i["kind"] == "remove" && (string?)i["locale"] == "en");
+            removed = feed["items"]!.AsArray().Any(i => (string?)i!["id"] == child && (string?)i!["kind"] == "remove" && (string?)i!["locale"] == "en");
             next = (string)feed["next"]!;
-            await Task.Delay(100, TestContext.Current.CancellationToken);
+            if (!(bool)feed["more"]!)
+            {
+                break;
+            }
         }
-        Assert.True(removed);
+        Assert.True(removed, $"The feed didn't report the removal of {child}.");
     }
 
-    /// <summary>Reads the feed from a cursor until <paramref name="done"/> and the feed has ended, polling the horizon; returns its items and cursor.</summary>
-    private static async Task<(List<JsonNode> Items, string Next)> FeedFromAsync(AroniaTestHost host, string site, string since, Func<List<JsonNode>, bool> done)
+    /// <summary>Reads the feed from a cursor until <paramref name="done"/> and the feed has ended; returns its items and cursor.</summary>
+    private static async Task<(List<JsonNode> Items, string Next)> FeedFromAsync(AroniaTestHost host, string site, string since, Func<List<JsonNode>, bool> done,
+        [CallerArgumentExpression(nameof(done))] string waitedFor = "the expected items")
     {
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
         var items = new List<JsonNode>();
         var next = since;
-        for (var attempt = 0; attempt < 100; attempt++)
+        while (true)
         {
             var feed = (await host.Query.GetJson($"feed?site={site}&limit=500&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
             items.AddRange(feed["items"]!.AsArray().Select(i => i!.DeepClone()));
@@ -627,10 +622,9 @@ public sealed class QueryApiTests
             }
             if (!more)
             {
-                await Task.Delay(50, TestContext.Current.CancellationToken);
+                throw new InvalidOperationException($"The feed didn't reach {waitedFor}: it named {items.Count} items from {since}.");
             }
         }
-        throw new InvalidOperationException("The feed didn't reach the expected items.");
     }
 
     [Fact]
@@ -883,7 +877,8 @@ public sealed class QueryApiTests
         var expected = articles.Append(author).ToHashSet(StringComparer.Ordinal);
         var pages = new List<List<JsonNode>>();
         var next = since;
-        for (var attempt = 0; attempt < 100; attempt++)
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
+        while (true)
         {
             var feed = (await host.Query.GetJson($"feed?site=docs&limit={limit}&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
             var page = feed["items"]!.AsArray().Select(i => i!.DeepClone()).ToList();
@@ -897,10 +892,9 @@ public sealed class QueryApiTests
             {
                 break;
             }
-            Assert.True(attempt < 99, "The feed didn't name every referrer.");
-            if (page.Count == 0)
+            if (!(bool)feed["more"]!)
             {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
+                throw new InvalidOperationException($"The feed didn't name every referrer; missing {string.Join(", ", expected.Except(named))}.");
             }
         }
         Assert.All(pages, p => Assert.True(p.Select(i => (string)i!["id"]!).Distinct().Count() <= limit));
@@ -917,35 +911,11 @@ public sealed class QueryApiTests
         // A reader resuming from its cursor would never learn of the entries a reset deleted (the feed names none of them).
         await using var host = await StartAsync();
         var (_, root) = await Entries.DocsRootAsync(host);
-        string? next = null;
-        var shown = false;
-        for (var attempt = 0; attempt < 100 && !shown; attempt++)
-        {
-            var feed = (await host.Query.GetJson($"feed?site=docs{(next is null ? "" : "&since=" + Uri.EscapeDataString(next))}")).Expect(HttpStatusCode.OK).Json;
-            shown = feed["items"]!.AsArray().Any(i => (string?)i!["id"] == root);
-            next = (string)feed["next"]!;
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
-        Assert.True(shown);
+        var next = await FeedCursorAfterAsync(host, "docs", root);
 
         (await host.Authoring.PostJson("system/reset", null)).Expect(HttpStatusCode.OK);
-        // Once the read reaches content.reset (other tests' transactions can hold it back a moment), the cursor is refused.
-        var refused = false;
-        for (var attempt = 0; attempt < 100 && !refused; attempt++)
-        {
-            var response = await host.Query.GetJson($"feed?site=docs&since={Uri.EscapeDataString(next!)}");
-            if (response.Status == HttpStatusCode.BadRequest)
-            {
-                response.Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
-                refused = true;
-            }
-            else
-            {
-                Assert.Empty(response.Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
-                await Task.Delay(50, TestContext.Current.CancellationToken);
-            }
-        }
-        Assert.True(refused);
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
+        (await host.Query.GetJson($"feed?site=docs&since={Uri.EscapeDataString(next)}")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
 
         // From the start the feed reads past the reset, and its cursor goes on.
         var fresh = (await host.Query.GetJson("feed?site=docs")).Expect(HttpStatusCode.OK).Json;

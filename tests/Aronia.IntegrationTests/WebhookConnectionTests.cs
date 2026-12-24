@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -267,17 +268,15 @@ public sealed class WebhookConnectionTests
     private static async Task<JsonNode> OnlyDeliveryAsync(AroniaTestHost host, Guid webhook) =>
         Assert.Single((await host.Authoring.GetJson($"webhooks/{webhook}/deliveries")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray(), d => (string?)d!["type"] != "webhook.test")!;
 
-    /// <summary>Dispatches and sends until <paramref name="done"/>: the event log's horizon is the cluster's, so an event may come a moment later.</summary>
-    private static async Task DeliverAsync(AroniaTestHost host, Func<bool> done)
+    /// <summary>Dispatches and sends every event committed so far, after waiting for them to pass the event log's horizon.</summary>
+    private static async Task DeliverAsync(AroniaTestHost host, Func<bool> done, [CallerArgumentExpression(nameof(done))] string waitedFor = "the delivery")
     {
-        for (var i = 0; i < 100 && !done(); i++)
+        await host.WaitForEventsAsync(Ct);
+        await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+        await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
+        if (!done())
         {
-            await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
-            await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
-            if (!done())
-            {
-                await Task.Delay(50, Ct);
-            }
+            throw new InvalidOperationException($"The webhook didn't deliver {waitedFor}.");
         }
     }
 
@@ -323,8 +322,9 @@ public sealed class WebhookConnectionTests
                     _connections.Add(ServeAsync(await _listener.AcceptTcpClientAsync(_stop.Token), number));
                 }
             }
-            catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+            catch (Exception) when (_stop.IsCancellationRequested)
             {
+                // Stopped while it was accepting: the listener is disposed and the socket ends with whatever exception that gives.
             }
         }
 

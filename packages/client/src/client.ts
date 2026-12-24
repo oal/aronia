@@ -351,12 +351,15 @@ export interface Visitor {
 /** What separates names (in a stored visibility and in the header), whitespace and control characters: never in a group's name. */
 const NOT_IN_GROUP = /[|&,\p{Cc}\p{Z}]/u;
 
+/** A group's name is ASCII only: no letter outside it can be sent in the header. */
+const ASCII_GROUP = /^[\x21-\x7e]+$/;
+
 /**
  * Whether a visibility group can be called this: what a read token can be given (`CreateToken.Validate`;
  * tests/fixtures/visibility/groups.json holds both to it). A model that declares its groups is stricter.
  */
 function isGroupName(name: unknown): name is string {
-  return typeof name === "string" && name.length > 0 && name.length <= 64 && name !== "public" && name !== "signedIn" && !NOT_IN_GROUP.test(name);
+  return typeof name === "string" && name.length > 0 && name.length <= 64 && name !== "public" && name !== "signedIn" && ASCII_GROUP.test(name) && !NOT_IN_GROUP.test(name);
 }
 
 /**
@@ -369,7 +372,7 @@ export function visitorHeader(visitor: Visitor | null): string {
   for (const group of visitor.groups) {
     if (!isGroupName(group)) {
       throw new TypeError(
-        `${JSON.stringify(group)} can't be a visibility group's name: one has 1 to 64 characters, without spaces, '|', '&' or ',' (public and signedIn are implied). ` +
+        `${JSON.stringify(group)} can't be a visibility group's name: one has 1 to 64 ASCII characters, without spaces, '|', '&' or ',' (public and signedIn are implied). ` +
           "Map the sign-in's groups to the ones the read token holds; a signed-in visitor in none of them is { groups: [] }.",
       );
     }
