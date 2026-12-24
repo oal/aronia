@@ -168,6 +168,7 @@ public sealed class GraphQLFixTests
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task Where_terms_and_request_bodies_are_capped_for_REST_batch_and_GraphQL_alike()
     {
         await using var host = await SampleContent.StartAsync();

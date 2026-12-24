@@ -221,6 +221,7 @@ public sealed class LeftBehindTests : IDisposable
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task A_handlers_deadline_is_watched_while_it_keeps_its_thread()
     {
         var probe = new Probe();

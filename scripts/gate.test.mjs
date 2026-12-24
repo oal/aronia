@@ -10,9 +10,10 @@ import {
   STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
   looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
   SELECTION_ROWS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
+  testArguments, mayRunFullGate, TIMING_PACKAGES,
 } from "./gate-lib.mjs";
 import {
-  runGate, runCli, reservePorts, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep,
+  runGate, runCli, reservePorts, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
 } from "./gate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -187,7 +188,7 @@ test("table covers projects, src/packages folders and E2E scripts; native output
 
 test("selection: branch base plus matching rows; docs prose stays its own rule; unknown/root paths run everything", () => {
   const BASE = new Set(["build", "pnpm-install", "pnpm-build", ...STEPS.filter((s) => s.kind === "dotnet-test").map((s) => s.name),
-    "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "e2e-m1", "gate-tests"]);
+    "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "timing-npm", "e2e-m1", "gate-tests"]);
   const allNames = STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort();
   const expect = (file, extras = []) => {
     const got = selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort();
@@ -403,7 +404,7 @@ test("flaky: <=3 clean individual failures retried alone 3 times, named loudly, 
   assert.equal(Number(fs.readFileSync(count, "utf8")), 8);
 });
 
-test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, extra reruns and seed failures are failures, never flaky", async (t) => {
+test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, missing reruns and seed failures are failures, never flaky", async (t) => {
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
   const fake = writeFakeDotnet(aux);
   const count = path.join(aux, "count.txt");
@@ -428,8 +429,7 @@ test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, extra 
   await expectFailed(scenario("cleanup"), 1, /run-level error/);
   await expectFailed(scenario("missing"), 1, /missing TRX/);
   await expectFailed(scenario("no-tests"), 1, /no executed tests/);
-  await expectFailed(scenario("rerun-extra"), 4, /exactly the failed tests/);
-  await expectFailed(scenario("rerun-missing"), 4, /exactly the failed tests/);
+  await expectFailed(scenario("rerun-missing"), 4, /every failed test/);
   await expectFailed(scenario("persistent", { suffix: "-check", kind: "check" }), 1, /test failure/);
   fs.writeFileSync(count, "0");
   const oneNamed = step("required-one", `node '${fake}' current-one`, {
@@ -530,6 +530,119 @@ test("a tree or HEAD change during the run fails and records nothing", async (t)
     assert.match(r.err, /Refusing to record results/);
     assert.equal(fs.existsSync(path.join(shared, "results")), false);
   }
+});
+
+test("quick is the default, runs by what changed, and never picks a timing test, an E2E script or a stress run", () => {
+  assert.equal(parseArgs([]).quick, true);
+  for (const mode of ["--full", "--all", "--nightly"]) assert.equal(parseArgs([mode]).quick, false);
+  assert.throws(() => parseArgs(["--quick", "--full"]), /cannot be combined/);
+  const quick = (...changedFiles) => selectSteps({ changedFiles, quick: true }).selected.map((i) => i.step.name);
+  const has = (names, yes, no) => {
+    for (const n of yes) assert.ok(names.includes(n), `${n} in ${names}`);
+    for (const n of no) assert.ok(!names.includes(n), `${n} not in ${names}`);
+  };
+  const sqlite = "dotnet-test-Aronia.IntegrationTests-sqlite", postgres = "dotnet-test-Aronia.IntegrationTests", properties = "dotnet-test-Aronia.PropertyTests-sqlite";
+  has(quick("src/Aronia.Core/X.cs"), ["build", sqlite, properties, "dotnet-test-Aronia.Core.Tests"], [postgres, "pnpm-test"]);
+  has(quick("src/Aronia.Postgres/X.cs"), [sqlite, postgres, properties], ["pnpm-test"]);
+  has(quick("src/Aronia.Mcp/X.cs"), [sqlite], [postgres, properties, "pnpm-test"]);
+  has(quick("packages/admin/src/App.tsx"), ["build", "pnpm-test", "storybook"], [sqlite, "dotnet-test-Aronia.Core.Tests"]);
+  has(quick("samples/web/src/x.ts"), ["pnpm-test", "codegen-check"], [sqlite]);
+  has(quick("tests/fixtures/slugs/cases.json"), [sqlite, "pnpm-test"], []);
+  has(quick("Directory.Build.props"), [sqlite, "pnpm-test"], []);
+  has(quick("unclassified/new.xyz"), [sqlite], []);
+  has(quick("README.md"), ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite"], [sqlite, "dotnet-test-Aronia.Cli.IntegrationTests"]);
+  has(quick("docs/openapi/authoring.v1.json"), [sqlite, "openapi-current", "pnpm-test"], []);
+  assert.deepEqual(quick("scripts/gate.mjs"), ["gate-tests"]);
+  const docs = ["dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"];
+  has(quick("scripts/gate.mjs", "AGENTS.md"), ["gate-tests", ...docs], [sqlite]);
+  has(quick("packages/client/src/x.ts", "docs/spec/07-frontend.md"), ["pnpm-test", ...docs], [sqlite]);
+  has(quick("scripts/e2e-new.sh"), ["gate-tests"], ["build"]);
+  has(quick("scripts/build-embedded-ui.mjs"), ["build"], [sqlite]);
+  has(quick("src/Aronia.GraphQL/X.cs"), [properties], [postgres]);
+  has(quick("packages/admin/src/x.ts"), ["admin-demo-shots"], []);
+  has(quick("src/Aronia.Testing/AroniaPostgres.cs"), [sqlite, postgres], []);
+  has(quick("tests/Aronia.TestStorage/X.cs"), [postgres, properties], []);
+  const real = (file) => selectSteps({ changedFiles: [file], quick: true, readFile: (f) => fs.readFileSync(path.join(repoRoot, f), "utf8") }).selected.map((i) => i.step.name);
+  has(real("tests/Aronia.IntegrationTests/KeptPlansTests.cs"), [sqlite, postgres], []);
+  has(real("tests/Aronia.IntegrationTests/HostileImageTests.cs"), [sqlite], [postgres]);
+  for (const file of ["src/Aronia.Core/X.cs", "src/Aronia.Postgres/X.cs", "packages/client/src/x.ts", "Directory.Build.props", "samples/x"]) {
+    for (const { step: s } of selectSteps({ changedFiles: [file], quick: true }).selected) assert.ok(!s.timing && s.kind !== "e2e" && !s.nightlyOnly, `${file}: ${s.name}`);
+  }
+  assert.ok(selectSteps({ changedFiles: ["src/Aronia.Core/X.cs"], quick: true }).excluded.every((e) => /full gate/.test(e.reason)));
+  assert.throws(() => selectSteps({ quick: true, all: true }), /cannot be combined/);
+});
+
+test("timing tests: every marked project has a step, and its suites leave them out", () => {
+  const marked = new Set();
+  for (const file of fs.globSync("tests/*/**/*.cs", { cwd: repoRoot })) {
+    if (/\/(bin|obj)\//.test(file)) continue;
+    if (fs.readFileSync(path.join(repoRoot, file), "utf8").includes('[Trait("Timing"')) marked.add(file.split("/")[1]);
+  }
+  const timed = STEPS.filter((s) => s.timing && s.dotnetTest);
+  assert.deepEqual([...marked].sort(), [...new Set(timed.map((s) => s.project))].sort());
+  for (const suite of STEPS.filter((s) => s.kind === "dotnet-test" && !s.timing)) {
+    assert.equal(suite.filter, marked.has(suite.project) ? "Timing!=true" : undefined, suite.name);
+  }
+  for (const s of STEPS.filter((x) => x.timing)) assert.ok(s.exclusive, s.name);
+  assert.deepEqual(testArguments(timed[0], "DisplayName~A|DisplayName~B"), { filter: "(Timing=true)&(DisplayName~A|DisplayName~B)", runSettings: "xUnit.MaxParallelThreads=1" });
+  assert.notDeepEqual(stepDefinition(timed[0]), stepDefinition({ ...timed[0], filter: null }), "the filter is in the key");
+  const npm = fs.globSync(["packages/*/test/**/*.test.{ts,tsx}", "samples/web/test/**/*.test.{ts,tsx}"], { cwd: repoRoot })
+    .filter((f) => !f.includes("node_modules") && fs.readFileSync(path.join(repoRoot, f), "utf8").includes("[timing]"));
+  const names = new Set(npm.map((f) => JSON.parse(fs.readFileSync(path.join(repoRoot, ...f.split("/").slice(0, 2), "package.json"), "utf8")).name));
+  assert.deepEqual([...names].sort(), [...TIMING_PACKAGES].sort());
+});
+
+test("a full gate is refused on a branch of its own, and one waits for another whatever its worktree", async (t) => {
+  for (const b of ["main", "gate/security-batch", "release/preview.21"]) assert.ok(mayRunFullGate(b), b);
+  for (const b of ["", undefined, "feat/x", "gate/", "mainly", "fix/gate/x"]) assert.ok(!mayRunFullGate(b), String(b));
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const run = async (args) => {
+    const out = capture(), err = capture();
+    const result = await runCli(args, { root: repo, env: {}, stdout: out.stream, stderr: err.stream, versions, sharedDir: shared });
+    return { result, out: out.text, err: err.text };
+  };
+  execFileSync("git", ["checkout", "-q", "-b", "feat/x"], { cwd: repo });
+  for (const mode of ["--full", "--all", "--nightly"]) {
+    const refused = await run([mode, "--base", "HEAD"]);
+    assert.equal(refused.result.exitCode, 2);
+    assert.match(refused.err, /Refusing to run the full gate on 'feat\/x'/);
+  }
+  assert.equal((await run(["--base", "HEAD"])).result.exitCode, 0);
+  execFileSync("git", ["checkout", "-q", "-b", "gate/batch"], { cwd: repo });
+  assert.equal((await run(["--full", "--base", "HEAD"])).result.exitCode, 0);
+
+  const makeStop = () => { const fns = new Set(); return { stopped: false, onStop(f) { fns.add(f); return () => fns.delete(f); }, stop() { this.stopped = true; for (const f of [...fns]) f(); } }; };
+  const said = [], first = await fullGateLock(shared, "/one", "gate/a", makeStop(), (x) => said.push(x));
+  let second = null;
+  const waiting = fullGateLock(shared, "/two", "gate/b", makeStop(), (x) => said.push(x)).then((l) => (second = l));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(second, null);
+  assert.match(said.join(""), /one full gate \(last taken by gate\/a in \/one/);
+  first.release();
+  await waiting;
+  second.release();
+});
+
+test("a rerun that also finds another case of the theory is flaky when both pass", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), fake = writeFakeDotnet(aux);
+  const s = dotnetStep("dt-extra", fake, "rerun-extra", { env: { FAKE_COUNT: path.join(aux, "count") } });
+  const run = await runFake(repo, [s], { t, aux });
+  assert.equal(run.result.exitCode, 0, run.out);
+  assert.equal(run.result.rows[0].result, "flaky");
+});
+
+test("a step waiting for a slot holds none, so the others stay in use", async (t) => {
+  const repo = makeRepo(t), repoB = makeRepo(t), repoC = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), go = path.join(aux, "go");
+  const timing = (name, command) => step(name, command, { exclusive: true, timing: true });
+  const hold = `touch '${path.join(aux, "held")}'; while [ ! -e '${go}' ]; do sleep 0.02; done`;
+  const opts = { t, aux, sharedDir: shared, slots: 2 };
+  const long = runFake(repo, [step("long", hold)], opts);
+  while (!fs.existsSync(path.join(aux, "held"))) await new Promise((r) => setTimeout(r, 20));
+  // With one of two slots taken for long, a timing step and another gate's steps still get through the other.
+  const [a, b] = await Promise.all([runFake(repoB, [timing("t1", "sleep 0.1"), timing("t2", "true")], opts), runFake(repoC, [step("x", "true"), step("y", "true")], opts)]);
+  assert.equal(a.result.exitCode, 0); assert.equal(b.result.exitCode, 0);
+  fs.writeFileSync(go, "");
+  assert.equal((await long).result.exitCode, 0);
 });
 
 test("exclusive steps never overlap; different worktrees' gates share the slot queue and honour it", async (t) => {
@@ -831,7 +944,7 @@ test("--no-renames: a renamed source file still selects its old path's steps", a
   execFileSync("git", ["mv", "src/Aronia.Admin/Admin.cs", "docs/guide.md"], { cwd: repo });
   execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "rename"], { cwd: repo });
   const out = capture(), err = capture();
-  const plan = await runCli(["--plan", "--base", "HEAD~1"], {
+  const plan = await runCli(["--plan", "--full", "--base", "HEAD~1"], {
     root: repo, env: {}, stdout: out.stream, stderr: err.stream, versions, sharedDir: path.join(aux, "shared"),
   });
   assert.equal(plan.exitCode, 0, err.text);
@@ -933,6 +1046,8 @@ test("partial runs name their scope and --only cannot be combined with --all/--n
   const summary = JSON.parse(fs.readFileSync(changed.result.summaryJsonPath, "utf8"));
   assert.deepEqual(summary.leftOut, ["e2e-aot", "e2e-template"]);
   assert.match(fs.readFileSync(changed.result.summaryMdPath, "utf8"), /left out: e2e-aot, e2e-template/);
+  const quick = await runFake(repo, [s], { t, aux, shared, mode: "quick", excluded: [{ name: "e2e-aot", reason: "left" }] });
+  assert.match(quick.out, /PASSED \(quick check only; the full gate runs on the batch\)\s*$/);
   const only = await runFake(repo, [s], { t, aux, shared, mode: "only", excluded: [{ name: "other-step", reason: "not selected by --only" }] });
   assert.match(only.out, /PASSED \(only: only-step\)\s*$/);
   const full = await runFake(repo, [s], { t, aux, shared, mode: "all", excluded: [] });
