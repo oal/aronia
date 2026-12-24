@@ -1578,6 +1578,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             var stale = (long)(await command.ExecuteScalarAsync())!;
             Expect(stale == 0, $"{stale} find key rows differ from what they derive from.");
         }
+        await Invariants.CheckSortKeysAsync(connection);
 
         var placements = new Dictionary<Guid, (Guid? Parent, string TreePath)>();
         await using (var command = connection.Command($"SELECT entry_id, parent_id, tree_path FROM aronia.placements WHERE site_id = '{site}'"))

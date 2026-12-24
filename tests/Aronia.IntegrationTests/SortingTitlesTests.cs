@@ -544,4 +544,203 @@ public sealed class SortingTitlesTests
             Assert.Equal("Home", (string?)topic[0]!["title"]);
         }
     }
+
+    [Fact]
+    public async Task An_emptied_or_invisible_draft_title_sorts_last_shared_and_in_a_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var alta = await Entries.CreateAndPublishAsync(host, Entries.Author("Alta"));
+        var bergen = await Entries.CreateAndPublishAsync(host, Entries.Author("Bergen"));
+        var cork = await Entries.CreateAndPublishAsync(host, Entries.Author("Cork"));
+        async Task<string[]> OrderAsync(string suffix = "", bool descending = false)
+        {
+            var items = (await host.Authoring.GetJson($"entries?type=author&sort={(descending ? "-" : "")}title{suffix}"))
+                .Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            return [.. items.Select(i => (string)i!["id"]!)];
+        }
+
+        Assert.Equal([alta, bergen, cork], await OrderAsync());
+        // The shared draft empties or makes the title invisible: the title shown is untitled, not the old published key.
+        foreach (var title in new[] { "", "\u200B" })
+        {
+            (await Cs.PatchAsync(host, alta, null, new JsonObject { ["name"] = title })).Expect(HttpStatusCode.OK);
+            Assert.Equal([bergen, cork, alta], await OrderAsync());
+            Assert.Equal([bergen, cork, alta], await OrderAsync("&locale=en"));
+            Assert.Equal([cork, bergen, alta], await OrderAsync(descending: true));
+            Assert.Equal([cork, bergen, alta], await OrderAsync("&locale=en", descending: true));
+        }
+
+        // The same in a changeset's view, with and without a locale.
+        (await Cs.PatchAsync(host, alta, null, new JsonObject { ["name"] = "Alta" })).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(host, "Blank titles");
+        foreach (var title in new[] { "", "\u200B" })
+        {
+            (await Cs.PatchAsync(host, alta, changeset, new JsonObject { ["name"] = title })).Expect(HttpStatusCode.OK);
+            Assert.Equal([bergen, cork, alta], await OrderAsync($"&changeset={changeset}"));
+            Assert.Equal([bergen, cork, alta], await OrderAsync($"&changeset={changeset}&locale=en"));
+            Assert.Equal([cork, bergen, alta], await OrderAsync($"&changeset={changeset}", descending: true));
+            Assert.Equal([cork, bergen, alta], await OrderAsync($"&changeset={changeset}&locale=en", descending: true));
+        }
+    }
+
+    [Fact]
+    public async Task The_startup_rebuild_and_a_site_locale_refresh_write_find_keys_in_batches()
+    {
+        await using var host = await Hosts.StartAsync();
+        const int Count = 1001;
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            if (!db.IsSqlite)
+            {
+                await db.ExecuteAsync("SET search_path = aronia");
+            }
+            var transaction = await db.BeginAsync();
+            for (var i = 0; i < Count; i++)
+            {
+                var id = Guid.NewGuid();
+                await db.ExecuteAsync(
+                    "INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision) VALUES ($1, 'author', 'main', 'active', '2027-01-01T00:00:00.000000Z', $2::jsonb, 1)",
+                    id, ActorJson);
+                await db.ExecuteAsync(
+                    "INSERT INTO parts (entry_id, locale, created_at, updated_at) VALUES ($1, '', '2027-01-01T00:00:00.000000Z', '2027-01-01T00:00:00.000000Z')", id);
+            }
+            await db.ExecuteAsync("DELETE FROM entry_find_keys");
+            await db.ExecuteAsync("DELETE FROM system_keys WHERE name = $1", DocumentSortKeys.MarkerKey);
+            await transaction.CommitAsync(Ct);
+            await transaction.DisposeAsync();
+        }
+
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            var content = session.Content;
+            await content.RebuildSortKeysAsync(DocumentSortKeys.CurrentMarker, Ct);
+            var batches = content switch
+            {
+                PostgresContentStore pg => pg.RefreshBatches,
+                Aronia.Sqlite.SqliteContentStore sqlite => sqlite.FindKeyRefreshBatches,
+                _ => throw new InvalidOperationException($"Unexpected content store {content.GetType().Name}."),
+            };
+            Assert.Equal(2, batches);
+            await session.CommitAsync(Ct);
+        }
+        Assert.Equal((long)Count * 2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entry_find_keys"));
+        Assert.Equal(1L, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.system_keys WHERE name = $1", DocumentSortKeys.MarkerKey));
+
+        if (!SqliteTestStorage.Selected)
+        {
+            return;
+        }
+        // A site's default locale change takes the same batched path on SQLite.
+        var sites = new List<SiteRow>();
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await using var command = db.Command("SELECT id, config_hash, default_locale, ordinal FROM aronia.sites WHERE ordinal IS NOT NULL ORDER BY ordinal");
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            while (await reader.ReadAsync(Ct))
+            {
+                var id = reader.GetString(0);
+                sites.Add(new SiteRow(id, reader.GetString(1), DateTimeOffset.UtcNow)
+                {
+                    DefaultLocale = id == "main" ? "nb" : reader.GetString(2),
+                    Ordinal = reader.GetInt32(3),
+                });
+            }
+        }
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            var content = (Aronia.Sqlite.SqliteContentStore)session.Content;
+            await session.Schema.UpsertSitesAsync(sites, Ct);
+            await session.CommitAsync(Ct);
+            Assert.Equal(2, content.FindKeyRefreshBatches);
+        }
+    }
+
+    [Fact]
+    public async Task Every_document_writer_keys_titles_in_the_documents_own_locale()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["from"] = "en",
+            ["fields"] = new JsonObject { ["heading"] = "Hjem" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var publishedTitles = new Dictionary<string, string>(StringComparer.Ordinal);
+        var ids = new List<string>();
+        var words = new[] { "å", "aa", "ä", "z" };
+        for (var i = 0; i < words.Length; i++)
+        {
+            var id = await Entries.CreateAndPublishAsync(host, Entries.Article($"alphabet-{i}", words[i], author, parent: root));
+            (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+            {
+                ["locale"] = "nb",
+                ["from"] = "en",
+                ["fields"] = new JsonObject { ["heading"] = words[i] },
+            })).Expect(HttpStatusCode.Created);
+            (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+            ids.Add(id);
+            publishedTitles[id] = words[i];
+        }
+        string[] Expected(IReadOnlyDictionary<string, string> titles, string locale) =>
+            [.. ids.Select(id => (Id: id, Key: DocumentSortKeys.TitleKey(titles[id], locale)))
+                .Where(x => x.Key is not null)
+                .OrderBy(x => x.Key!, StringComparer.Ordinal)
+                .ThenBy(x => x.Id, StringComparer.Ordinal)
+                .Select(x => x.Id)];
+
+        async Task<string[]> ListingAsync(string locale, string? token = null)
+        {
+            var reply = await host.Query.GetJson($"entries?site=docs&type=article&locale={locale}&sort=title&limit=20",
+                token is null ? null : PreviewTests.With(token));
+            var items = reply.Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            return [.. items.Select(i => (string)i!["id"]!).Where(ids.Contains)];
+        }
+        async Task<string[]> FindAsync(string? locale, string? changeset = null)
+        {
+            var query = "entries?type=article&sort=title&limit=20" +
+                (locale is null ? "" : $"&locale={locale}") + (changeset is null ? "" : $"&changeset={changeset}");
+            var items = (await host.Authoring.GetJson(query)).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+            return [.. items.Select(i => (string)i!["id"]!).Where(ids.Contains)];
+        }
+
+        // Published documents: en and nb have different orders for the same titles (z is last in en, before å, aa and ä in nb).
+        var expectedEn = Expected(publishedTitles, "en");
+        var expectedNb = Expected(publishedTitles, "nb");
+        Assert.NotEqual(expectedEn, expectedNb);
+        Assert.Equal(expectedEn, await ListingAsync("en"));
+        Assert.Equal(expectedNb, await ListingAsync("nb"));
+        Assert.Equal(expectedEn, await FindAsync(null));
+        Assert.Equal(expectedNb, await FindAsync("nb"));
+
+        // Shared drafts: change the nb titles and check both the stored draft keys and the preview stack's overlay keys.
+        var shared = new Dictionary<string, string>(StringComparer.Ordinal);
+        var sharedWords = new[] { "aa", "ä", "z", "å" };
+        for (var i = 0; i < ids.Count; i++)
+        {
+            shared[ids[i]] = sharedWords[i];
+            (await Cs.PatchAsync(host, ids[i], null, new JsonObject { ["heading"] = sharedWords[i] }, "nb")).Expect(HttpStatusCode.OK);
+        }
+        Assert.Equal(Expected(shared, "nb"), await FindAsync("nb"));
+        var sharedToken = await PreviewTests.PreviewTokenAsync(host, "docs", shared: true);
+        Assert.Equal(Expected(shared, "nb"), await ListingAsync("nb", sharedToken));
+
+        // A changeset's own draft documents and its stack over the shared drafts.
+        var changeset = await Cs.CreateAsync(host, "Alphabet");
+        var changed = new Dictionary<string, string>(StringComparer.Ordinal);
+        var changedWords = new[] { "ä", "z", "å", "aa" };
+        for (var i = 0; i < ids.Count; i++)
+        {
+            changed[ids[i]] = changedWords[i];
+            (await Cs.PatchAsync(host, ids[i], changeset, new JsonObject { ["heading"] = changedWords[i] }, "nb")).Expect(HttpStatusCode.OK);
+        }
+        Assert.Equal(Expected(changed, "nb"), await FindAsync("nb", changeset));
+        var stackToken = await PreviewTests.PreviewTokenAsync(host, "docs", shared: true, changeset);
+        Assert.Equal(Expected(changed, "nb"), await ListingAsync("nb", stackToken));
+        // Publishing is unchanged by the drafts.
+        Assert.Equal(expectedNb, await ListingAsync("nb"));
+    }
+
 }

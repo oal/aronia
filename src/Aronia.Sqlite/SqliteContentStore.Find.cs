@@ -265,15 +265,25 @@ internal sealed partial class SqliteContentStore
             {
                 EntrySorts.CreatedAt => "e.created_at",
                 EntrySorts.Title => $"""
-                    coalesce(
-                        (SELECT nullif(dd.sort_keys ->> '$."sys.title"', '!!') FROM draft_documents dd
-                         WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone ORDER BY dd.site_id NULLS LAST LIMIT 1),
-                        (SELECT nullif(pd.sort_keys ->> '$."sys.title"', '!!') FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1),
-                        (SELECT nullif(dd.sort_keys ->> '$."sys.title"', '!!') FROM draft_documents dd
-                         WHERE {ReadsShared("e.id")} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
-                         ORDER BY dd.site_id NULLS LAST LIMIT 1),
-                        (SELECT tk.key FROM title_keys tk WHERE tk.entry_id = e.id AND tk.locale = e.title_locale)
-                    )
+                    CASE
+                        WHEN (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
+                              WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
+                              ORDER BY dd.site_id NULLS LAST LIMIT 1) IS NOT NULL
+                        THEN (SELECT nullif(dd.sort_keys ->> '$."sys.title"', '!!') FROM draft_documents dd
+                              WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
+                              ORDER BY dd.site_id NULLS LAST LIMIT 1)
+                        WHEN (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd
+                              WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1) IS NOT NULL
+                        THEN (SELECT nullif(pd.sort_keys ->> '$."sys.title"', '!!') FROM published_documents pd
+                              WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1)
+                        WHEN (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
+                              WHERE {ReadsShared("e.id")} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
+                              ORDER BY dd.site_id NULLS LAST LIMIT 1) IS NOT NULL
+                        THEN (SELECT nullif(dd.sort_keys ->> '$."sys.title"', '!!') FROM draft_documents dd
+                              WHERE {ReadsShared("e.id")} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
+                              ORDER BY dd.site_id NULLS LAST LIMIT 1)
+                        ELSE (SELECT tk.key FROM title_keys tk WHERE tk.entry_id = e.id AND tk.locale = e.title_locale)
+                    END
                     """,
                 _ => $"coalesce(({LastEdit("at")}), e.created_at)",
             };

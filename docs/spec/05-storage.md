@@ -345,7 +345,8 @@ and ordinary ordinal comparison agree, and every language mixes in one list.
   drafts and draft projections, stack overlays, and stored version overlays. Before the startup rebuild has filled older rows it is null.
 - `entry_find_keys.title_key` and `default_title_key` hold that key (null without a title), instead of the old lower-cased, 200-character title prefix. On Postgres both
   columns are `COLLATE "C"`; on SQLite they compare `BINARY`. `refresh_entry_find_keys` copies the stored keys from `draft_documents`/`published_documents`, and the
-  SQLite key refresh makes the keys in C# from the titles its one statement reads. A changeset view's entry with no draft document has its title worked out in SQL,
+  SQLite key refresh makes the keys in C# from the titles its one statement reads. A draft document whose title is present, even empty or only ignorable characters,
+  supplies the key (null, untitled, when its title has the empty key); only a missing title falls through to the published document. A changeset view's entry with no draft document has its title worked out in SQL,
   then its key made in C# before the title sort's page statement.
 - The startup marker is `system_keys.sort.keys` = `v{SortKeys.Version}:sys.title`. `SortKeysStartup` compares it with the code's marker in its own transaction and,
   when they differ, recomputes every row of the three tables in batches of 1 000 and refreshes `entry_find_keys`. Postgres holds an advisory lock, so one host

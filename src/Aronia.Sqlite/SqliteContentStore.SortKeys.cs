@@ -27,9 +27,7 @@ internal sealed partial class SqliteContentStore
         await RebuildTableAsync("published_documents", tombstone: false, ct).ConfigureAwait(false);
         await RebuildTableAsync("draft_documents", tombstone: true, ct).ConfigureAwait(false);
         await RebuildTableAsync("overlay_documents", tombstone: true, ct).ConfigureAwait(false);
-        var ids = await ListAsync("SELECT id FROM entries", r => r.GetGuid(0), ct).ConfigureAwait(false);
-        _findKeysTouched.UnionWith(ids);
-        RefreshFindKeys();
+        RefreshAllFindKeys();
         var bytes = Encoding.UTF8.GetBytes(marker);
         Session.Write(db => db.Execute("INSERT INTO system_keys (name, value) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
             Sql.Text(DocumentSortKeys.MarkerKey), Sql.Bytes(bytes)));

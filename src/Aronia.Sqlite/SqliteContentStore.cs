@@ -134,11 +134,9 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         WITH e AS MATERIALIZED (
             {FindKeyTargets}
         ),
-        locales AS MATERIALIZED (
-            SELECT DISTINCT locale FROM (
-                SELECT p.locale AS locale FROM parts p JOIN e ON e.id = p.entry_id WHERE p.locale <> ''
-                UNION SELECT e.site_locale FROM e WHERE e.site_locale IS NOT NULL
-            )
+        entry_locales AS MATERIALIZED (
+            SELECT p.entry_id AS entry_id, p.locale AS locale FROM parts p JOIN e ON e.id = p.entry_id WHERE p.locale <> ''
+            UNION SELECT e.id, e.site_locale FROM e WHERE e.site_locale IS NOT NULL
         )
         SELECT e.id, e.shared, l.locale,
                CASE WHEN (e.shared = 1 OR e.first_published_at IS NULL) THEN
@@ -148,7 +146,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                END AS draft_title,
                (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd
                 WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id NULLS LAST LIMIT 1) AS published_title
-        FROM e CROSS JOIN locales l
+        FROM e JOIN entry_locales l ON l.entry_id = e.id
         """;
 
     private static readonly string InsertFindKeys = $"""
@@ -206,6 +204,9 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     private bool HasFindKeysToRefresh => _findKeysTouched.Count > 0 || _findKeyTitlesTouched.Count > 0 || _findKeySitesTouched.Count > 0 || _findKeyTreeTypesTouched.Count > 0;
 
+    /// <summary>The number of batches the last find-keys refresh made (read by tests to hold the work to batches).</summary>
+    internal int FindKeyRefreshBatches { get; private set; }
+
     internal void RefreshFindKeys()
     {
         var ids = _findKeysTouched.Concat(_findKeyTitlesTouched.Where(id => _heldEntries.Contains(id) || _createdEntries.Contains(id))).Distinct().ToArray();
@@ -219,24 +220,63 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         _findKeySitesTouched.Clear();
         _findKeyTreeTypesTouched.Clear();
         SqliteParameter[] parameters = [Sql.UuidArray(ids), Sql.TextArray(types), Sql.TextArray(sites), Sql.Bool(sites.Length > 0)];
+        FindKeyRefreshBatches = 0;
         Session.Write(db =>
         {
-            var rows = db.List(RefreshKeysSql, r => (Id: r.GetGuid(0), Shared: r.GetInt64(1), Locale: r.GetString(2), Draft: r.GetText(3), Published: r.GetText(4)), parameters);
-            var keys = new JsonArray();
-            foreach (var row in rows)
+            EnsureFindKeyMap(db);
+            var targetIds = db.List($"SELECT DISTINCT value FROM ({FindKeyEntries})", r => r.GetGuid(0), parameters);
+            var total = 0;
+            foreach (var batch in targetIds.Chunk(1000))
             {
-                var title = row.Draft ?? row.Published;
-                keys.Add((JsonNode)new JsonArray(JsonValue.Create(row.Id.ToString()), JsonValue.Create(row.Shared), JsonValue.Create(row.Locale),
-                    JsonValue.Create(DocumentSortKeys.TitleKey(title, row.Locale))));
+                total += RefreshFindKeysBatch(db, batch);
             }
-            db.Execute("CREATE TEMP TABLE IF NOT EXISTS entry_find_keymap (entry_id TEXT NOT NULL, shared INTEGER NOT NULL, locale TEXT NOT NULL, key TEXT, PRIMARY KEY (entry_id, shared, locale)) WITHOUT ROWID");
-            db.Execute("DELETE FROM temp.entry_find_keymap");
-            db.Execute("INSERT INTO temp.entry_find_keymap (entry_id, shared, locale, key) SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each($1)",
-                Sql.Text(keys.ToJsonString()));
-            var deleted = db.Execute($"DELETE FROM entry_find_keys WHERE entry_id IN ({FindKeyEntries})", parameters);
-            var inserted = db.Execute(InsertFindKeys, parameters);
-            return deleted + inserted;
+            return total;
         });
+    }
+
+    /// <summary>Recomputes every entry's find keys in batches of about 1 000, for the startup callback after a rebuild.</summary>
+    internal void RefreshAllFindKeys()
+    {
+        FindKeyRefreshBatches = 0;
+        Session.Write(db =>
+        {
+            EnsureFindKeyMap(db);
+            var total = 0;
+            var after = "";
+            while (true)
+            {
+                var ids = db.List("SELECT id FROM entries WHERE id > $1 ORDER BY id LIMIT 1000", r => r.GetGuid(0), Sql.Text(after));
+                if (ids.Count == 0)
+                {
+                    return total;
+                }
+                total += RefreshFindKeysBatch(db, ids);
+                after = ids[^1].ToString();
+            }
+        });
+    }
+
+    private static void EnsureFindKeyMap(SqliteDb db) =>
+        db.Execute("CREATE TEMP TABLE IF NOT EXISTS entry_find_keymap (entry_id TEXT NOT NULL, shared INTEGER NOT NULL, locale TEXT NOT NULL, key TEXT, PRIMARY KEY (entry_id, shared, locale)) WITHOUT ROWID");
+
+    private int RefreshFindKeysBatch(SqliteDb db, IReadOnlyList<Guid> ids)
+    {
+        SqliteParameter[] parameters = [Sql.UuidArray(ids), Sql.TextArray([]), Sql.TextArray([]), Sql.Bool(false)];
+        var rows = db.List(RefreshKeysSql, r => (Id: r.GetGuid(0), Shared: r.GetInt64(1), Locale: r.GetString(2), Draft: r.GetText(3), Published: r.GetText(4)), parameters);
+        var keys = new JsonArray();
+        foreach (var row in rows)
+        {
+            var title = row.Draft ?? row.Published;
+            keys.Add((JsonNode)new JsonArray(JsonValue.Create(row.Id.ToString()), JsonValue.Create(row.Shared), JsonValue.Create(row.Locale),
+                JsonValue.Create(DocumentSortKeys.TitleKey(title, row.Locale))));
+        }
+        db.Execute("DELETE FROM temp.entry_find_keymap");
+        db.Execute("INSERT INTO temp.entry_find_keymap (entry_id, shared, locale, key) SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each($1)",
+            Sql.Text(keys.ToJsonString()));
+        var deleted = db.Execute($"DELETE FROM entry_find_keys WHERE entry_id IN ({FindKeyEntries})", parameters);
+        var inserted = db.Execute(InsertFindKeys, parameters);
+        FindKeyRefreshBatches++;
+        return deleted + inserted;
     }
 
     // Every lock of the core is the one right to write: whoever has it is alone, so the locks' order can't deadlock and the

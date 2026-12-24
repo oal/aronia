@@ -277,11 +277,17 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             -- Per view, entry and locale: shared (and, since M15-A, published for an entry never published, which has no
             -- published document: a changeset's view reads such an entry from its shared draft), the shared draft
             -- document's title when there is one (not a tombstone); else the published one's.
-            SELECT v.shared, k.entry_id, k.locale, nullif(coalesce(
-                       (SELECT min(nullif(dd.sort_keys ->> 'sys.title', '!!')) FROM aronia.draft_documents dd
-                        WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM aronia.parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
-                          AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone),
-                       (SELECT min(nullif(pd.sort_keys ->> 'sys.title', '!!')) FROM aronia.published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale)), '!!') AS title
+            SELECT v.shared, k.entry_id, k.locale,
+                   CASE
+                       WHEN (SELECT min(dd.doc -> 'sys' ->> 'title') FROM aronia.draft_documents dd
+                             WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM aronia.parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
+                               AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone) IS NOT NULL
+                       THEN (SELECT min(nullif(dd.sort_keys ->> 'sys.title', '!!')) FROM aronia.draft_documents dd
+                             WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM aronia.parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
+                               AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone)
+                       WHEN (SELECT min(pd.doc -> 'sys' ->> 'title') FROM aronia.published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale) IS NOT NULL
+                       THEN (SELECT min(nullif(pd.sort_keys ->> 'sys.title', '!!')) FROM aronia.published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale)
+                   END AS title
             FROM (SELECT DISTINCT entry_id, locale FROM aronia.draft_documents UNION SELECT entry_id, locale FROM aronia.published_documents) k
             CROSS JOIN views v
             WHERE k.entry_id = ANY($1)
@@ -339,7 +345,13 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
     /// Every stored sort key is the key its document's title and locale make, in each table that has the column;
     /// tombstones have none. entry_find_keys' keys are checked against these by FindKeysSql.
     /// </summary>
-    private static async Task CheckSortKeysAsync(TestDb connection)
+    internal static async Task CheckSortKeysAsync(string connectionString)
+    {
+        await using var connection = await TestDb.OpenAsync(connectionString);
+        await CheckSortKeysAsync(connection);
+    }
+
+    internal static async Task CheckSortKeysAsync(TestDb connection)
     {
         await using var command = connection.Command(connection.Of(
             """

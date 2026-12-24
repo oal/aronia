@@ -176,23 +176,40 @@ internal sealed partial class PostgresContentStore
         """;
 
     /// <summary>
-    /// The title key of an entry in the view, from its stored document keys; an entry the changeset drafts without a
-    /// draft document of there takes the key of <c>title_keys</c>, made in C# from the title read before the statement.
-    /// In a changeset's view an entry that reads from its shared draft takes that draft document's key (as the keys'
-    /// published view does).
+    /// The document title key and the summary locale for an entry in the view. A document source is chosen by whether
+    /// its title is null (absent, which falls through), not by whether its key is empty: an empty or invisible title
+    /// stays chosen and sorts last. <c>has_doc</c> is true when a document supplies the title, even if its key is null;
+    /// otherwise the key comes from <c>title_keys</c>. In a changeset's view an entry that reads from its shared draft
+    /// takes that draft document.
     /// </summary>
     private static readonly string FindTitleKey = $"""
-        SELECT coalesce(
-            (SELECT nullif(dd.sort_keys ->> 'sys.title', '!!') FROM draft_documents dd
-             WHERE dd.layer_id = coalesce($5, $21) AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone ORDER BY dd.site_id LIMIT 1),
-            (SELECT nullif(pd.sort_keys ->> 'sys.title', '!!') FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id LIMIT 1),
-            (SELECT nullif(dd.sort_keys ->> 'sys.title', '!!') FROM draft_documents dd
-             WHERE {FindReadsShared("e.id")} AND dd.layer_id = $21 AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone
-             ORDER BY dd.site_id LIMIT 1),
-            (SELECT tk.key FROM title_keys tk WHERE tk.entry_id = e.id AND tk.locale = l.locale)
-        ) COLLATE "C" AS key
+        SELECT CASE
+            WHEN dd.title IS NOT NULL THEN nullif(dd.key, '!!')
+            WHEN pd.title IS NOT NULL THEN nullif(pd.key, '!!')
+            WHEN sd.title IS NOT NULL THEN nullif(sd.key, '!!')
+        END COLLATE "C" AS key,
+        (dd.title IS NOT NULL OR pd.title IS NOT NULL OR sd.title IS NOT NULL) AS has_doc,
+        l.locale
         FROM (SELECT coalesce((SELECT s.d FROM unnest($18::text[], $19::text[]) AS s(id, d) WHERE s.id = e.site_id), $20) AS locale) dl
         CROSS JOIN LATERAL (SELECT coalesce($17, ({FindFirstLocale}), dl.locale) AS locale) l
+        LEFT JOIN LATERAL (
+            SELECT d.head -> 'sys' ->> 'title' AS title, d.sort_keys ->> 'sys.title' AS key
+            FROM draft_documents d
+            WHERE d.layer_id = coalesce($5, $21) AND d.entry_id = e.id AND d.locale = l.locale AND NOT d.tombstone
+            ORDER BY d.site_id LIMIT 1
+        ) dd ON true
+        LEFT JOIN LATERAL (
+            SELECT d.head -> 'sys' ->> 'title' AS title, d.sort_keys ->> 'sys.title' AS key
+            FROM published_documents d
+            WHERE d.entry_id = e.id AND d.locale = l.locale
+            ORDER BY d.site_id LIMIT 1
+        ) pd ON true
+        LEFT JOIN LATERAL (
+            SELECT d.head -> 'sys' ->> 'title' AS title, d.sort_keys ->> 'sys.title' AS key
+            FROM draft_documents d
+            WHERE {FindReadsShared("e.id")} AND d.layer_id = $21 AND d.entry_id = e.id AND d.locale = l.locale AND NOT d.tombstone
+            ORDER BY d.site_id LIMIT 1
+        ) sd ON true
         """;
 
     /// <summary>The key map made in C# from the unprojected titles read before a changeset's title sort.</summary>
@@ -246,7 +263,7 @@ internal sealed partial class PostgresContentStore
         // statement took about 20 ms a page (docs/perf/v2.md). One batch, one round trip.
         await using var batch = await BatchAsync(ct).ConfigureAwait(false);
         batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
-        var find = new NpgsqlBatchCommand(FindSql(query, titleKeys));
+        var find = new NpgsqlBatchCommand(FindSql(query));
         find.Parameters.AddRange(FindParameters(query, titleKeys));
         batch.BatchCommands.Add(find);
         await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -327,8 +344,8 @@ internal sealed partial class PostgresContentStore
     }
 
     /// <summary>The statement that finds a page: the walk over the keys by last edit or title, else over entries.</summary>
-    internal static string FindSql(EntryFindQuery query, string titleKeys = "[]") =>
-        query.Sort is EntrySorts.UpdatedAt or EntrySorts.Title ? FindByKeysSql(query, titleKeys) : FindByEntriesSql(query, titleKeys);
+    internal static string FindSql(EntryFindQuery query) =>
+        query.Sort is EntrySorts.UpdatedAt or EntrySorts.Title ? FindByKeysSql(query) : FindByEntriesSql(query);
 
     internal static NpgsqlParameter[] FindParameters(EntryFindQuery query, string titleKeys = "[]")
     {
@@ -357,7 +374,7 @@ internal sealed partial class PostgresContentStore
     /// edit or title it walks only a changeset's own entries (<see cref="FindByKeysSql"/>); tests compare that walk with
     /// this one over every entry.
     /// </summary>
-    internal static string FindByEntriesSql(EntryFindQuery query, string titleKeys = "[]")
+    internal static string FindByEntriesSql(EntryFindQuery query)
     {
         var title = query.Sort == EntrySorts.Title;
         var direction = query.Descending ? "DESC" : "ASC";
@@ -385,7 +402,8 @@ internal sealed partial class PostgresContentStore
         var (key, lateral) = query.Sort switch
         {
             EntrySorts.UpdatedAt => ("coalesce(le.at, e.created_at)", $"LEFT JOIN LATERAL ({FindLastEdit("e")}) le ON true"),
-            EntrySorts.Title => ("tk.key", $"LEFT JOIN LATERAL ({FindTitleKey}) tk ON true"),
+            EntrySorts.Title => ("((CASE WHEN tk.has_doc THEN tk.key ELSE tkey.key END) COLLATE \"C\")",
+                $"LEFT JOIN LATERAL ({FindTitleKey}) tk ON true LEFT JOIN title_keys tkey ON tkey.entry_id = e.id AND tkey.locale = tk.locale"),
             _ => ("e.created_at", ""),
         };
         var direction = query.Descending ? "DESC" : "ASC";
@@ -427,7 +445,7 @@ internal sealed partial class PostgresContentStore
     /// Filters it can't key (site, a title text, who edited, a media type) are checked on the rows it walks;
     /// <c>scheduled</c> starts from the scheduled changesets' entries instead.
     /// </summary>
-    private static string FindByKeysSql(EntryFindQuery query, string titleKeys = "[]")
+    private static string FindByKeysSql(EntryFindQuery query)
     {
         var title = query.Sort == EntrySorts.Title;
         var direction = query.Descending ? "DESC" : "ASC";
