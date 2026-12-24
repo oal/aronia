@@ -274,6 +274,18 @@ function ambiguousReferences(values: readonly (JsonValue | undefined | null)[], 
 /** The addresses to show for this change's references, by entry id, down the tree; null outside a change. */
 const AmbiguousReferences = createContext<ReadonlyMap<string, string> | null>(null);
 
+/** The addresses to show for these values' references, by entry id: the same rule as a change's own. */
+export function ReferenceAddresses({ values, titles, children }: { values: readonly (JsonValue | undefined | null)[]; titles: Titles; children: ReactNode }) {
+  const { t } = useI18n();
+  const addresses = useMemo(() => ambiguousReferences(values, titles, t), [values, titles, t]);
+  return <AmbiguousReferences.Provider value={addresses}>{children}</AmbiguousReferences.Provider>;
+}
+
+/** The addresses to show for this change's references, by entry id; null outside one. */
+export function useReferenceAddresses(): ReadonlyMap<string, string> | null {
+  return useContext(AmbiguousReferences);
+}
+
 /** The outermost one decides: a value inside a field's change is told apart from everything else that changes in the field. */
 function ReferenceChanges({ values, titles, children }: { values: readonly (JsonValue | undefined | null)[]; titles: Titles; children: ReactNode }) {
   const { t } = useI18n();

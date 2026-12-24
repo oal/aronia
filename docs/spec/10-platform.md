@@ -1089,14 +1089,25 @@ var rows = await (
   mapped to no table or view: `dotnet ef migrations add` creates nothing of Aronia's, and the model snapshot lists
   them as unmapped entity types (so it gains one when the content model gains an entry type, with no migration
   operation and no pending model change). A compiled model (`dotnet ef dbcontext optimize`) holds the content types
-  it was compiled with: optimize again after adding an entry type.
+  it was compiled with: optimize again after adding an entry type. It caches the EF model, not query SQL, so its
+  queries follow a schema plan as other contexts do.
+- **Schema plans applied while the app runs.** EF Core caches a query by its expression, which doesn't carry what
+  the bridge read from the schema (a field's key, whether a text field sorts by its stored key). `Published<T>` puts
+  the read schema's hash, hashed to hex, in a comment in its SQL, so a plan applied on a running host changes the
+  cache key. A query built again with `Published<T>` (with the same shape, in the same context or a new one) then
+  compiles with the applied keys and sorts: a direct sort on a field that became `[Sortable]`, and a field renamed by
+  the plan (read under its applied key while the plan waits, then its new key), agree with the Query API afterwards,
+  and a query with captured parameters changes with it. An `IQueryable` built before the plan and kept, then run
+  again after it, still carries the old SQL: after a rename it returns 0 rows, so build the query again. A compiled
+  query (`EF.CompileAsyncQuery`) also keeps the SQL it was built with until the process restarts.
 - The tests (`EntityFrameworkBridgeTests`) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
   documents, that a field's filter uses its value index, a direct sort on a `[Sortable]` text field uses its key
   index, and a join from the app's rows uses `published_documents_key`; the sorting word fixtures in nb, sv and en
   match the Query API's listing for the same reader (ascending and descending, with nulls, paging, `ThenBy`, joins,
   several `Published<T>`, the fallback chain's `DISTINCT ON`, a subquery and a compiled query), renamed fields sort
   by their keys, and no sort key column is exposed; and null tests on JSON nulls, collections and joins between two
-  `Published<T>`, the refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending.
+  `Published<T>`, the refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending, and
+  queries rebuilt when a schema plan applied while the app runs adds `[Sortable]` or renames a field.
   `scripts/e2e-efcore.sh` proves it end to end: an app from `dotnet new aronia` on the packed packages, migrated
   with `dotnet ef`, read over its own endpoints (including a sorted `[Sortable]` text field) while content is
   edited, published in a changeset, unpublished and renamed, and on a compiled model.

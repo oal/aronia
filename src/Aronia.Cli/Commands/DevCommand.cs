@@ -100,6 +100,18 @@ internal static class DevCommand
         Process? hostProcess = null;
         var changeGate = new SemaphoreSlim(1, 1);
         using var manifestSignal = new SemaphoreSlim(0);
+        // Wakes the main loop when the processes it waits for change, so a process added while it waits is waited for too.
+        using var childSignal = new SemaphoreSlim(0, 1);
+        void WakeChildren()
+        {
+            try
+            {
+                childSignal.Release();
+            }
+            catch (SemaphoreFullException)
+            {
+            }
+        }
         FileSystemWatcher? manifestWatcher = null;
         Task? watcherTask = null;
         (string Id, string? Locale)? only = null;
@@ -143,6 +155,7 @@ internal static class DevCommand
                     activeChildren.Add(process);
                     allChildren.Add(process);
                 }
+                WakeChildren();
             }
 
             async Task StopHostAsync()
@@ -159,6 +172,7 @@ internal static class DevCommand
                 }
                 if (process is not null)
                 {
+                    WakeChildren();
                     await StopProcessesAsync([process], StopGrace).ConfigureAwait(false);
                     lock (hostGate)
                     {
@@ -343,6 +357,7 @@ internal static class DevCommand
                         activeChildren.Add(install);
                         allChildren.Add(install);
                     }
+                    WakeChildren();
                     await install.WaitForExitAsync(stop.Token).ConfigureAwait(false);
                     var installExit = install.ExitCode;
                     lock (hostGate)
@@ -350,6 +365,7 @@ internal static class DevCommand
                         activeChildren.Remove(install);
                         allChildren.Remove(install);
                     }
+                    WakeChildren();
                     install.Dispose();
                     if (installExit != 0)
                     {
@@ -363,6 +379,7 @@ internal static class DevCommand
                     activeChildren.Add(webProcess);
                     allChildren.Add(webProcess);
                 }
+                WakeChildren();
             }
             var skill = KeepSkillAsync(context, log, baseUrl, token, Path.Combine(config.Directory, ".claude", "skills", "aronia"), root, stop.Token);
             if (manifestWatcher is not null)
@@ -391,6 +408,7 @@ internal static class DevCommand
             log.Note("Running. Press Ctrl+C to stop.");
 
             // Until Ctrl+C, or until a child exits on its own (a crash), which stops the rest.
+            Task? childWake = null;
             while (!stop.Token.IsCancellationRequested)
             {
                 List<Process> snapshot;
@@ -408,6 +426,11 @@ internal static class DevCommand
                 {
                     exits.Add(watcherTask);
                 }
+                if (childWake is null || childWake.IsCompleted)
+                {
+                    childWake = childSignal.WaitAsync(stop.Token);
+                }
+                exits.Add(childWake);
                 exits.Add(Task.Delay(Timeout.Infinite, stop.Token));
                 await Task.WhenAny([.. exits]).ConfigureAwait(false);
                 if (stop.Token.IsCancellationRequested)

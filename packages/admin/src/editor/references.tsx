@@ -47,7 +47,7 @@ function useTitle(value: JsonValue | undefined): EntryTitle | null {
     staleTime: 60_000,
     queryFn: async () => {
       const entry = await api.call("entries.get", { entry: ref!.id, ...(localized ? { locale: ctx.locale } : {}), changeset: ctx.changeset });
-      ctx.titles.remember(ref!.id, { title: entry.sys.title, type: entry.type });
+      ctx.titles.remember(ref!.id, { title: entry.sys.title, type: entry.type, url: entry.sys.url });
       return entry.sys.title;
     },
   });
@@ -104,7 +104,7 @@ export function RefEditor(p: FieldEditorProps) {
         changeset={ctx.changeset}
         title={t("editor.ref.pickTitle", { label: p.label })}
         onPick={(entry) => {
-          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
+          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
           p.onChange(stub(entry));
           p.onBlur();
         }}
@@ -204,7 +204,7 @@ export function RefsEditor(p: FieldEditorProps) {
         exclude={ids}
         title={t("editor.ref.pickTitle", { label: p.label })}
         onPick={(entry) => {
-          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
+          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
           p.onChange([...items, stub(entry)]);
           p.onBlur();
         }}
@@ -292,7 +292,7 @@ export function LinkEditor(p: FieldEditorProps) {
             changeset={ctx.changeset}
             title={t("editor.link.pickTitle")}
             onPick={(entry) => {
-              ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
+              ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
               p.onChange({ kind: "internal", ref: stub(entry), anchor: null, query: null });
               p.onBlur();
             }}
@@ -424,7 +424,7 @@ export function AssetEditor(p: FieldEditorProps) {
     try {
       const { blob } = await uploadFile(picked);
       const { entry, type } = await createAssetEntry(api, ctx.model, blob, { candidates: assetTypes, site: ctx.site, locale: ctx.locale, changeset: ctx.changeset, noType: t("editor.asset.noType") });
-      ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type });
+      ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type, url: entry.entry.sys.url });
       p.onChange({ id: entry.entry.id, type });
       p.onBlur();
       ctx.announce(t("editor.asset.uploaded", { name: picked.name }));
@@ -504,7 +504,7 @@ export function AssetEditor(p: FieldEditorProps) {
         title={t("editor.asset.pickTitle", { label: p.label })}
         assets={{ site: ctx.site, locale: ctx.locale }}
         onPick={(entry) => {
-          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
+          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
           p.onChange(stub(entry));
           p.onBlur();
         }}

@@ -28,6 +28,7 @@ export interface Picked {
   type: string;
   title: string | null;
   status: string;
+  url?: string | null;
 }
 
 export function EntryPicker({
@@ -245,7 +246,7 @@ function SearchStep({
     changeset,
     onCreated: (entry) => {
       void results.refetch();
-      if (added.current === 1) onPick({ id: entry.id, type: entry.type, title: entry.title, status: "unpublished" });
+      if (added.current === 1) onPick({ id: entry.id, type: entry.type, title: entry.title, status: "unpublished", url: null });
     },
   });
   const canUpload = assets !== undefined && mayRun(access.data, "uploads.create") && mayRun(access.data, "entries.create");
@@ -282,7 +283,7 @@ function SearchStep({
                     variant="quiet"
                     className="picker-tile-choice"
                     isDisabled={chosen || adding.pending !== null}
-                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title ?? entry.asset?.name ?? null, status: entry.status })}
+                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title ?? entry.asset?.name ?? null, status: entry.status, url: entry.url })}
                   >
                     <AssetThumb file={entry.asset ?? null} alt="" width={256} />
                     <span className="picker-tile-title">{name}</span>
@@ -307,7 +308,7 @@ function SearchStep({
                     variant="quiet"
                     className="picker-choice"
                     isDisabled={chosen || adding.pending !== null}
-                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title, status: entry.status })}
+                    onPress={() => choose(entry, { id: entry.id, type: entry.type, title: entry.title, status: entry.status, url: entry.url })}
                   >
                     <span className="picker-title">{entry.title ?? t("entry.untitled")}</span>
                     <span className="picker-meta">
@@ -333,7 +334,7 @@ function SearchStep({
           onCancel={queue.cancel}
           renderDone={(item) =>
             item.entry ? (
-              <Button size="sm" onPress={() => onPick({ id: item.entry!.id, type: item.entry!.type, title: item.entry!.title ?? item.name, status: "unpublished" })}>
+              <Button size="sm" onPress={() => onPick({ id: item.entry!.id, type: item.entry!.type, title: item.entry!.title ?? item.name, status: "unpublished", url: null })}>
                 {t("picker.choose")}
               </Button>
             ) : null
