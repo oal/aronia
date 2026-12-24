@@ -158,7 +158,7 @@ The catalog today:
 | `schema.approve` | Write | `POST /schema/plan/approve` (`planHash`; a person, as for changesets, M8-B2) |
 | `schema.apply` | Write (destructive capable) | `POST /schema/apply` (`plan`: the approved plan's hash, for destructive steps outside development) |
 | `plans.apply` | Write (long-running) | `POST /plans/apply` (202 with a run over the dry-run step limit) |
-| `plans.check` | Read | `POST /plans/check`: check a plan without applying it, without a transaction or low dry-run limit (up to `Aronia:Plans:CheckStepLimit`, default 50,000 steps; copied values bounded by `Aronia:Plans:CheckCopyLimit`, default 1,000,000 JSON nodes) |
+| `plans.check` | Read | `POST /plans/check`: check a plan without applying it, without a transaction or low dry-run limit (up to `Aronia:Plans:CheckStepLimit`, default 50,000 steps; walked and copied values bounded by a fixed budget relative to the plan's own JSON nodes) |
 | `migrations.run` | Write (long-running) | `POST /migrations/{migration}/run` |
 | `sync.changes` | Read | `GET /sync/changes` (`since`, `limit`, `scrub`, `entries`; M10-B: the change feed in sync's form, what a sync source answers, [11](11-dx-testing.md#environment-sync); M10-B2: scrubbed whatever is asked where `Aronia:Sync:RequireScrub` is on or the reader lacks `sync.readPersonalData`, and `scrubbed` says so; a `since` read before a reset (`content.reset`) is `usage`/`badCursor`, which a pulling target reports as `conflict`/`syncSourceChanged`) |
 | `sync.pull` | Write | `POST /sync/pull` (`source`, `theirs`, `scrub`, `reset`; content:publish; one step a call: a page into the sync changeset, or its publish or review request) |
@@ -718,8 +718,8 @@ published or abandoned since. A worker writes a run's checkpoint with a fenced u
 under the worker's claim; `attempts` is the fencing token) that never touches `cancel_requested`, so a cancel is never
 lost and a worker whose lease ran out rolls its chunk back instead of writing beside the worker that took the run over. A dry run of a plan over the limit is
 `usage`/`notSupported`: its unpublished changeset is the reviewable result. `plans.check` is bounded separately by
-`Aronia:Plans:CheckStepLimit` (default 50,000 steps) and `Aronia:Plans:CheckCopyLimit` (default 1,000,000 copied JSON
-nodes; over either `usage`/`tooComplex`). SSE run events come later. Schema plans'
+`Aronia:Plans:CheckStepLimit` (default 50,000 steps) and a work budget of 1,000,000 JSON nodes plus 20 times the plan's
+own nodes for values it walks and copies (over either `usage`/`tooComplex`). SSE run events come later. Schema plans'
 per-entry actions (`createVariants`, `rewriteDrafts`, rerouting) still apply in the schema apply's transaction; they
 are idempotent per batch, so moving them into runs needs no change to them.
 

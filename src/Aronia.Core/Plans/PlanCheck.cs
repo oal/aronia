@@ -95,7 +95,7 @@ public static class PlanCheck
 internal sealed class CheckPlanHandler(PlanOptions options) : IOperationHandler<CheckPlan, PlanCheckResult>
 {
     public ValueTask<PlanCheckResult> Handle(CheckPlan op, OperationContext ctx, CancellationToken ct) =>
-        PlanChecker.CheckAsync(ctx, op.Plan, options.CheckStepLimit, options.CheckCopyLimit, ct);
+        PlanChecker.CheckAsync(ctx, op.Plan, options.CheckStepLimit, ct);
 }
 
 internal sealed class PlanChecker
@@ -124,17 +124,22 @@ internal sealed class PlanChecker
     private readonly Dictionary<Guid, HashSet<string>> _unpublishedLocales = [];
     private readonly Dictionary<Guid, HashSet<string>> _drafts = [];
     private readonly HashSet<Guid> _layerCreated = [];
-    private readonly int _maxCopyNodes;
-    private long _copiedNodes;
+    private const long BaseNodeBudget = 1_000_000;
+
+    /// <summary>The plan's own values multiply the fixed base: 20 times the plan's JSON nodes covers its snapshots and normalisation.</summary>
+    private const int PlanNodeMultiplier = 20;
+
+    private readonly long _nodeBudget;
+    private long _chargedNodes;
     private long _work;
     private Guid? _layer;
 
-    private PlanChecker(OperationContext ctx, PlanDocument plan, PlanNames names, int maxCopyNodes)
+    private PlanChecker(OperationContext ctx, PlanDocument plan, PlanNames names)
     {
         _ctx = ctx;
         _plan = plan;
         _names = names;
-        _maxCopyNodes = maxCopyNodes;
+        _nodeBudget = BaseNodeBudget + PlanNodeMultiplier * PlanNodeCount(plan);
     }
 
     private sealed record EntryInfo(ContentTypeSchema Type, string? SiteId, int Step);
@@ -171,7 +176,7 @@ internal sealed class PlanChecker
         bool CreatedInLayer = false,
         ProblemException? ExistingError = null);
 
-    public static async ValueTask<PlanCheckResult> CheckAsync(OperationContext ctx, PlanDocument plan, int maxSteps, int maxCopyNodes, CancellationToken ct)
+    public static async ValueTask<PlanCheckResult> CheckAsync(OperationContext ctx, PlanDocument plan, int maxSteps, CancellationToken ct)
     {
         if (plan.Steps.Count > maxSteps)
         {
@@ -180,7 +185,7 @@ internal sealed class PlanChecker
                 $"Split the plan into at most {maxSteps} steps, or raise Aronia:Plans:CheckStepLimit on the host.");
         }
         var names = new PlanNames(plan, throwOnDuplicate: false);
-        var checker = new PlanChecker(ctx, plan, names, maxCopyNodes);
+        var checker = new PlanChecker(ctx, plan, names);
         return await checker.RunAsync(ct).ConfigureAwait(false);
     }
 
@@ -960,6 +965,22 @@ internal sealed class PlanChecker
     private static bool WritesNothing(PlanStep step) =>
         step.Fields is not { Count: > 0 } && step.Visibility is null && step.After is null && step.Before is null && step.PublishedAt is null;
 
+    /// <summary>Whether one path in the group lies inside another (Prepare then clones the snapshot into a view).</summary>
+    private static bool HasNestedPaths(List<(string Key, JsonNode? Value)> entries)
+    {
+        foreach (var (key, _) in entries)
+        {
+            foreach (var (other, _) in entries)
+            {
+                if (Drafts.IsInside(key, other))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /// <summary>A field whose values carry no component keys and nest nothing: checking one doesn't need the entry's other fields.</summary>
     private static bool IsSimpleField(FieldKind kind) => kind is FieldKind.Text or FieldKind.Number or FieldKind.Boolean or FieldKind.Date
         or FieldKind.Time or FieldKind.Instant or FieldKind.Slug or FieldKind.Link or FieldKind.Ref or FieldKind.Refs or FieldKind.Asset
@@ -1323,17 +1344,45 @@ internal sealed class PlanChecker
         return snapshot;
     }
 
-    private void ChargeCopy(JsonNode? node)
+    private void ChargeCopy(JsonNode? node) => ChargeNodes(NodeCount(node));
+
+    private void ChargeWalk(JsonNode? node, int walks = 1) => ChargeNodes(NodeCount(node) * walks);
+
+    private void ChargeNodes(long nodes)
     {
-        var nodes = NodeCount(node);
         _work += nodes;
-        _copiedNodes += nodes;
-        if (_copiedNodes > _maxCopyNodes)
+        _chargedNodes += nodes;
+        if (_chargedNodes > _nodeBudget)
         {
             throw Fail.Usage(UsageReason.TooComplex,
-                $"Checking the plan copied more than {_maxCopyNodes} JSON nodes of stored field values.",
-                "Split the plan, change fewer or smaller fields on one entry, or raise Aronia:Plans:CheckCopyLimit on the host.");
+                $"Checking the plan walked or copied more than {_nodeBudget} JSON nodes of the plan's values.",
+                "Split the plan into smaller plans, or run 'aronia apply --dry-run' to check it while applying nothing.");
         }
+    }
+
+    private static long PlanNodeCount(PlanDocument plan)
+    {
+        long count = 1;
+        foreach (var step in plan.Steps)
+        {
+            count++;
+            count += NodeCount(step.Fields);
+            count += NodeCount(step.Set) + NodeCount(step.Move) + NodeCount(step.Delete) + NodeCount(step.Unpublish);
+            count += NodeCount(step.Parent) + NodeCount(step.After) + NodeCount(step.Before);
+            if (step.Create is not null) count++;
+            if (step.Key is not null) count++;
+            if (step.Id is not null) count++;
+            if (step.Site is not null) count++;
+            if (step.Locale is not null) count++;
+            if (step.Mode is not null) count++;
+            if (step.PublishedAt is not null) count++;
+            if (step.Visibility is not null) count += 1 + step.Visibility.Count;
+        }
+        if (plan.Changeset is not null)
+        {
+            count += 3 + (plan.Changeset.Description is not null ? 1 : 0) + (plan.Changeset.Id is not null ? 1 : 0);
+        }
+        return count;
     }
 
     private static long NodeCount(JsonNode? node)
@@ -1436,6 +1485,7 @@ internal sealed class PlanChecker
             FindKeys(index, value, $"{fieldBase}/{Escape(key)}");
         }
         var snapshot = current;
+        long? snapshotNodes = null;
         var structural = false;
         var expanded = ExpandAssets(index, fields, fieldBase, out var failedFields);
         if (expanded is not JsonObject expandedFields)
@@ -1513,8 +1563,9 @@ internal sealed class PlanChecker
             {
                 structural = true;
             }
-            // A simple field's value is all Prepare needs: copying only it keeps a set on a large entry linear in what
-            // it changes, instead of walking the whole snapshot's components for keys and nested values.
+            // A simple field's value is all Prepare needs: copying only it avoids walking the whole snapshot's
+            // components for keys and nested values. Whatever Prepare walks (its two component-key walks) and copies
+            // (a nested patch's view) is charged before it runs, so repeated large-field work stops with tooComplex.
             JsonObject prepareSnapshot;
             if (simpleField)
             {
@@ -1528,6 +1579,19 @@ internal sealed class PlanChecker
             else
             {
                 prepareSnapshot = snapshot;
+            }
+            if (simpleField)
+            {
+                ChargeWalk(prepareSnapshot, 3);
+            }
+            else
+            {
+                snapshotNodes ??= NodeCount(snapshot);
+                ChargeNodes(snapshotNodes.Value * 3);
+                if (entries.Count > 1 && HasNestedPaths(entries))
+                {
+                    ChargeNodes(snapshotNodes.Value);
+                }
             }
             var normalizer = new ValueNormalizer(_ctx.Schema)
             {
@@ -1572,8 +1636,13 @@ internal sealed class PlanChecker
                         temp[field] = value;
                     }
                 }
-                ChargeCopy(temp);
+                var oldNodes = NodeCount(temp);
+                ChargeNodes(oldNodes);
                 var outcome = Drafts.Apply(temp, changes);
+                if (snapshotNodes is not null)
+                {
+                    snapshotNodes += NodeCount(outcome.Snapshot) - oldNodes;
+                }
                 changed |= outcome.ChangedFields.Count > 0;
                 foreach (var problem in EntryWrites.ReadOnlyProblems(_ctx.Schema, type, temp, outcome.Snapshot, outcome.ChangedFields))
                 {
@@ -1606,6 +1675,8 @@ internal sealed class PlanChecker
         // walk over the part's components is skipped unless the step touches a component-carrying field.
         if (type is not null && structural)
         {
+            snapshotNodes ??= NodeCount(snapshot);
+            ChargeNodes(snapshotNodes.Value * 2);
             try
             {
                 ComponentKeys.CheckUnique(_ctx.Schema, type.Invariant, snapshot);

@@ -737,4 +737,69 @@ public sealed class PlanCheckTests
     }
 
 
+
+    private static JsonObject NotesInLocalesPlan(int notes, bool twoLocales)
+    {
+        var all = new JsonArray();
+        for (var i = 0; i < notes; i++)
+        {
+            var sections = new JsonArray();
+            for (var c = 0; c < 20; c++)
+            {
+                sections.Add(new JsonObject { ["type"] = "hero", ["key"] = $"c{c}", ["fields"] = new JsonObject { ["headline"] = "v" } });
+            }
+            all.Add(new JsonObject
+            {
+                ["create"] = "note", ["key"] = $"n{i}", ["locale"] = "en",
+                ["fields"] = new JsonObject { ["heading"] = "H", ["sections"] = sections.DeepClone() },
+            });
+            if (twoLocales)
+            {
+                all.Add(new JsonObject
+                {
+                    ["create"] = "note", ["key"] = $"n{i}", ["locale"] = "nb",
+                    ["fields"] = new JsonObject { ["heading"] = "H", ["sections"] = sections.DeepClone() },
+                });
+            }
+            else
+            {
+                all.Add(new JsonObject
+                {
+                    ["set"] = new JsonObject { ["$key"] = $"n{i}" }, ["locale"] = "nb",
+                    ["fields"] = new JsonObject { ["heading"] = "Nb" },
+                });
+            }
+        }
+        return JsonNode.Parse($$"""{ "version": 1, "namespace": "{{Seed}}", "steps": {{all.ToJsonString()}} }""")!.AsObject();
+    }
+
+    [Fact]
+    public async Task Many_small_entries_with_invariant_components_fit_the_plan_budget()
+    {
+        await using var host = await StartAsync();
+        // 5,000 notes in two locales with 20 invariant components each (10,000 steps) and 10,000 of them (20,000 steps):
+        // the old fixed 1,000,000-node copy limit refused these; the budget is 1,000,000 plus 20 times the plan's nodes.
+        foreach (var notes in new[] { 5_000, 10_000 })
+        {
+            var result = await host.ExecuteAsync(new CheckPlan
+            {
+                Plan = System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(NotesInLocalesPlan(notes, twoLocales: true).ToJsonString(), Aronia.Json.AroniaJson.Options)!,
+            });
+            Assert.True(result.Valid, $"{notes}: {string.Join("; ", result.Problems.Take(3).Select(p => p.Message))}");
+            Assert.Equal(0, result.ProblemCount);
+        }
+    }
+
+    [Fact]
+    public async Task Ten_thousand_notes_with_an_extra_locale_fit_the_plan_budget()
+    {
+        await using var host = await StartAsync();
+        // 10,000 notes created in en whose nb heading is then set: 20,000 steps.
+        var last = await host.ExecuteAsync(new CheckPlan
+        {
+            Plan = System.Text.Json.JsonSerializer.Deserialize<PlanDocument>(NotesInLocalesPlan(10_000, twoLocales: false).ToJsonString(), Aronia.Json.AroniaJson.Options)!,
+        });
+        Assert.True(last.Valid, string.Join("; ", last.Problems.Take(3).Select(p => p.Message)));
+        Assert.Equal(0, last.ProblemCount);
+    }
 }

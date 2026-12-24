@@ -187,28 +187,53 @@ public sealed class PlanCheckParityTests
         }
         // Check refuses a write-then-take-down (or a field issue on the value it sets) because it can't see the write
         // changes nothing; applying drafted nothing and accepts it. Only take-down refusals and publish-only field
-        // issues on a field the plan's step gives count.
-        if (!checkValid && applyOk && Named("whether a write changes anything:") && problems.Count > 0 && problems.All(p =>
+        // issues on a field the plan's step gives count, and applying must report the relevant step as unchanged.
+        var applySteps = applyBody?["steps"] as JsonArray ?? [];
+        bool ApplyUnchanged(int index)
+        {
+            foreach (var s in applySteps.OfType<JsonObject>())
             {
-                if ((string?)p!["code"] == "usage" && (string?)p["reason"] == "badInput" &&
-                    (((string?)p["message"] ?? "").StartsWith("The changeset drafts ", StringComparison.Ordinal)
-                     || ((string?)p["message"] ?? "").StartsWith("The changeset takes ", StringComparison.Ordinal)))
+                if ((int?)s["index"] == index && (string?)s["outcome"] == "unchanged")
                 {
                     return true;
                 }
-                if ((bool?)p!["publishOnly"] != true || (string?)p["code"] != "validation" ||
-                    (string?)p["reason"] is not ("requiredMissing" or "fieldInvalid"))
+            }
+            return false;
+        }
+        bool ApplyUnchangedForEntryAtOrBefore(string? entryId, int problemIndex)
+        {
+            foreach (var s in applySteps.OfType<JsonObject>())
+            {
+                if (entryId is not null && (string?)s["entry"] == entryId && (int?)s["index"] <= problemIndex &&
+                    (string?)s["outcome"] == "unchanged")
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (!checkValid && applyOk && Named("whether a write changes anything:") && problems.Count > 0 && problems.All(p =>
+            {
+                var parts = ((string?)p!["path"] ?? "").Split('/');
+                var stepIndex = parts.Length >= 3 && parts[1] == "steps" && int.TryParse(parts[2], out var parsed) ? parsed : -1;
+                if (stepIndex < 0 || stepIndex >= steps.Count)
                 {
                     return false;
                 }
-                var parts = ((string?)p["path"] ?? "").Split('/');
-                if (parts.Length < 5 || parts[1] != "steps" || !int.TryParse(parts[2], out var stepIndex) ||
-                    stepIndex < 0 || stepIndex >= steps.Count || parts[3] != "fields")
+                var message = (string?)p["message"] ?? "";
+                if ((string?)p["code"] == "usage" && (string?)p["reason"] == "badInput" &&
+                    (message.StartsWith("The changeset drafts ", StringComparison.Ordinal) || message.StartsWith("The changeset takes ", StringComparison.Ordinal)))
+                {
+                    return ApplyUnchangedForEntryAtOrBefore(EntryIdOfStep(plan, stepIndex), stepIndex) || ApplyUnchanged(stepIndex);
+                }
+                if ((bool?)p["publishOnly"] != true || (string?)p["code"] != "validation" ||
+                    (string?)p["reason"] is not ("requiredMissing" or "fieldInvalid") ||
+                    parts.Length < 5 || parts[3] != "fields")
                 {
                     return false;
                 }
                 return steps[stepIndex] is JsonObject step && step["fields"] is JsonObject fields &&
-                    fields.Any(g => EntryWrites.TopField(g.Key) == parts[4]);
+                    fields.Any(g => EntryWrites.TopField(g.Key) == parts[4]) && ApplyUnchanged(stepIndex);
             }))
         {
             return "whether a write changes anything";
@@ -251,10 +276,17 @@ public sealed class PlanCheckParityTests
         {
             return "published content";
         }
+        bool ApplyReasonIn(params string[] reasons) =>
+            applyCode is not null && reasons.Any(r => applyCode.EndsWith("/" + r, StringComparison.Ordinal) || applyCode == r)
+            || applyBody is not null && ((string?)applyBody["reason"] is { } reason && reasons.Contains(reason, StringComparer.Ordinal)
+                || applyBody["code"] is { } code && reasons.Contains(code.ToString(), StringComparer.Ordinal))
+            || applyErrors.OfType<JsonObject>().Any(e => (string?)e["code"] is { } errorCode && reasons.Contains(errorCode, StringComparer.Ordinal));
         if ((bool)plan["publish"]! && !applyOk)
         {
-            // Publishing validates what the check lists in notChecked.
-            if (Named("routes and tree placement:") && (HasApply("route") || HasApply("root page") || HasApply("path") || HasApply("parent") || HasApply("visibility")))
+            // Publishing validates what the check lists in notChecked; the route failures match their reason codes.
+            if (Named("routes and tree placement:") && ApplyReasonIn(
+                "notAllowedChild", "parentNotLive", "treeCycle", "mountNotLive", "mountInUse", "addressReserved",
+                "draftedChildren", "liveChildren", "routeTaken", "noRoomBetween", "route"))
             {
                 return "routes";
             }
@@ -501,7 +533,7 @@ public sealed class PlanCheckParityTests
         {
             first = valid ? "valid" : "other problems";
         }
-        return (false, $"check {first} / apply {applyCode} {(detail.Length > 130 ? detail[..130] : detail)}", (valid ? "" : problems.ToJsonString()) + "\n   apply: " + applyText);
+        return (false, $"check {first} / apply {applyCode} {(detail.Length > 130 ? detail[..130] : detail)}", (valid ? "" : problems.ToJsonString()) + "\n   apply: " + (applyOk ? apply.Body?.ToJsonString() ?? "" : applyText));
     }
 
     [Fact]
@@ -549,7 +581,7 @@ public sealed class PlanCheckParityTests
         var moveTag = new JsonObject { ["move"] = new JsonObject { ["id"] = Id("tag-pub") }, ["parent"] = new JsonObject { ["$key"] = "root" } };
         foreach (var coverage in new[]
         {
-            Plan([Create("author", "coverage-missing")], false),
+            Plan([new JsonObject { ["create"] = "author", ["key"] = "coverage-missing" }], false),
             Plan([setPub], false),
             Plan([moveTag], false),
             PlanIn(changeset, false, TargetFor("delete", "author-thisedit")),
@@ -616,7 +648,9 @@ public sealed class PlanCheckParityTests
                         if (Chance(.1)) { step["site"] = Pick("docs", "main", "zip"); }
                         if (Chance(.1)) { step.Remove("parent"); }
                         if (Chance(.08)) { step["parent"] = Target(Pick(Types) + "-" + Pick(States)); }
-                        if (Chance(.08)) { step[Pick("after", "before")] = Target(Pick("landingPage", "legalPage") + "-" + Pick(States)); }
+                        // A placement (after/before, like visibility) turns an otherwise unchanged write on an existing
+                        // entry into apply's "moved" or "updated" outcome, outside the narrowed no-op-write rule.
+                        if (Chance(.08) && state == "absent") { step[Pick("after", "before")] = Target(Pick("landingPage", "legalPage") + "-" + Pick(States)); }
                         if (Chance(.05)) { step["publishedAt"] = Pick("2020-01-01T00:00:00Z", "2099-01-01T00:00:00Z"); }
                         if (Chance(.04)) { step.Remove("key"); }
                         break;
@@ -633,7 +667,9 @@ public sealed class PlanCheckParityTests
                         break;
                 }
                 if (Chance(.12) && !step.ContainsKey("delete") && !step.ContainsKey("move")) { step["locale"] = Pick("en", "nb", "xx"); }
-                if (Chance(.06)) { step["visibility"] = new JsonArray(Pick("public", "members", "zip")); }
+                // Visibility on an existing entry can turn an otherwise unchanged write into apply's "updated" outcome,
+                // which is outside the narrowed whether-a-write-changes-anything rule; fresh creates still exercise it.
+                if (Chance(.06) && step.ContainsKey("create") && state == "absent") { step["visibility"] = new JsonArray(Pick("public", "members", "zip")); }
                 steps.Add(step);
             }
             Guid? into = Chance(.3) ? changeset : null;

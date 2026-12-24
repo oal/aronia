@@ -482,13 +482,20 @@ publish: true
     filtered through a set of problem paths and their ancestors (not by scanning every problem), unpublished locales
     are indexed by entry, and the cancellation token is checked in every step, problem and unresolved-key loop.
     Snapshots of a plan's entries start from defaults and copy only the top-level fields each step changes (a simple
-    field's value only, never the whole entry), invariant changes propagate to each tracked locale without sorting all
-    locales for a draft message; a locale `CheckLocale` refuses creates no snapshot or draft. A plan whose value copies
-    exceed `Aronia:Plans:CheckCopyLimit` (default 1,000,000 JSON nodes) is refused with `usage`/`tooComplex`, so a plan
-    that repeatedly changes a huge component list on one entry stops after bounded work. Cost tests count the work for
-    four times the steps with many problems, many links, undefined set targets, and mixed unknown fields/types with
-    undefined keys, and measure the bytes allocated for 8,000 sets with made-up locales and for 2,000 sets on a 2,000
-    component entry.
+    field's value only, never the whole entry); invariant changes propagate to each tracked locale without sorting all
+    locales for a draft message; a locale `CheckLocale` refuses creates no snapshot or draft. Every structural group
+    (a component, rich-text, object, list or JSON field) is charged before `Drafts.Prepare` for the nodes it walks
+    (component-key walks and the rich-text count) and copies (a nested patch's view), and after the group for
+    `ComponentKeys.CheckUnique`'s walks, all to one budget of 1,000,000 JSON nodes plus 20 times the plan's own JSON
+    nodes; a plan over it is refused with `usage`/`tooComplex` saying it walked or copied the plan's values, and to
+    split the plan or run `aronia apply --dry-run`. A simple scalar set on a large entry therefore stays linear in the
+    fields it changes, while repeated sets of a component or rich-text field on a large entry stop at the budget (not
+    quadratic outside it). Cost tests count the work for four times the steps with many problems, many links, undefined
+    set targets, and mixed unknown fields/types with undefined keys; measure the bytes allocated for 8,000 invalid-
+    locale sets, for 2,000 simple-field sets on a 2,000-component entry, and for 50,000-step plans setting `blocks` on
+    a 2,000-component note or `body` on a 1,000-component article (changed and unchanged, refused at the budget with
+    bounded allocation); and check that 5,000 or 10,000 two-locale notes with 20 invariant components each and 10,000
+    notes whose second-locale heading is set fit the relative budget.
   - **The CLI.** `aronia apply --check` reads the plan file, fails on missing `$asset`, `$blob` or `$markdown` files
     before any request, fills local files' SHA-256 into the plan without uploading anything, calls `plans.check`, and
     prints the problems, publishing warnings, unresolved keys and the `notChecked` list (or in `--json`, the usual

@@ -29,14 +29,7 @@ public sealed class PlanOptions
     /// The most steps <c>plans.check</c> accepts in one plan (docs/spec/08-agents.md#plans): a read-only check still has
     /// to hold the plan and its problems in memory. Default 50,000.
     /// </summary>
-    public int CheckStepLimit { get; set; } = 50_000;
-
-    /// <summary>
-    /// The most JSON nodes <c>plans.check</c> copies while snapshotting fields it checks (default 1,000,000): a plan
-    /// that keeps copying large stored values is refused with <c>usage</c>/<c>tooComplex</c>.
-    /// </summary>
-    public int CheckCopyLimit { get; set; } = 1_000_000;
-}
+    public int CheckStepLimit { get; set; } = 50_000;}
 
 /// <summary>
 /// Large plans and content migrations as resumable runs (ADR 0020): the steps go into the plan's changeset in chunks,
