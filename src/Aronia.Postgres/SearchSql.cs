@@ -393,16 +393,19 @@ internal static class SearchSql
         // reader who sees few documents isn't left with the candidates others see; the document's own is checked again below.
         var chunkVisibility = visibility.Replace("d.visibility", "k.visibility", StringComparison.Ordinal);
         // A filter is part of choosing the candidates too: a chunk whose document is outside it takes no place in the
-        // nearest scan or in the documents that reach the HNSW result.
-        var chunkWhere = where is null ? "" : $"""
-            AND EXISTS (SELECT 1 FROM {QuerySql.Relation(query.Source)} d
-                        WHERE d.entry_id = k.entry_id AND d.locale = k.locale AND d.site_id IS NOT DISTINCT FROM k.site_id
-                          AND d.priority = 0 AND {where})
-            """;
+        // nearest scan or in the documents that reach the HNSW result. A stack's published documents a layer replaces
+        // or takes down are left out there too, not after the HNSW scan has chosen its candidates.
+        var chunkWhere = where is not null || query.Source is StackSource
+            ? $"""
+                AND EXISTS (SELECT 1 FROM {QuerySql.Relation(query.Source)} d
+                            WHERE d.entry_id = k.entry_id AND d.locale = k.locale AND d.site_id IS NOT DISTINCT FROM k.site_id
+                              AND d.priority = 0{(where is null ? "" : " AND " + where)})
+                """
+            : "";
         var documents = param(Sql.Int(target.Candidates));
         var chunks = param(Sql.Int(target.Candidates * 4));
-        // Without a filter the nearest-chunk scan is the HNSW index's own. With a filter, HNSW stops after
-        // hnsw.max_scan_tuples tuples, so a selective filter can come back short; when the approximate scan returns
+        // HNSW stops after hnsw.max_scan_tuples tuples, so any filter (visibility, type, locale, a stack's documents or
+        // a where) can make the approximate scan come back short even when the reader is public: when the scan returns
         // fewer rows than its limit, the exact branch ranks every matching chunk and its rows alone are used. Its OFFSET 0
         // keeps the filter before the sort: the planner can't use the index, nor sort every chunk and look up each one's
         // document in turn. A full approximate result keeps the first branch, and the exact one is never executed.
@@ -411,38 +414,28 @@ internal static class SearchSql
             FROM vector_chunks k
             WHERE k.locale = {locale} AND (k.site_id = {site} OR k.site_id IS NULL){chunkTypes}{chunkVisibility}{chunkWhere}
             """;
-        var nearest = where is null
-            ? $"""
-                (SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
-                 FROM ({scan}
-                       ORDER BY k.embedding {distance} {embedding}
-                       LIMIT {chunks}) c
-                 GROUP BY c.site_id, c.entry_id, c.locale
-                 ORDER BY min(c.distance), c.entry_id
-                 LIMIT {documents})
-                """
-            : $"""
-                (WITH approx AS MATERIALIZED (
+        var nearest = $"""
+            (WITH approx AS MATERIALIZED (
+                 {scan}
+                 ORDER BY k.embedding {distance} {embedding}
+                 LIMIT {chunks}
+             ),
+             exact AS (
+                 SELECT m.* FROM (
                      {scan}
-                     ORDER BY k.embedding {distance} {embedding}
-                     LIMIT {chunks}
-                 ),
-                 exact AS (
-                     SELECT m.* FROM (
-                         {scan}
-                           AND (SELECT count(*) FROM approx) < {chunks}
-                         OFFSET 0) m
-                     ORDER BY m.distance
-                     LIMIT {chunks}
-                 )
-                 SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
-                 FROM (SELECT * FROM approx WHERE (SELECT count(*) FROM approx) >= {chunks}
-                       UNION ALL
-                       SELECT * FROM exact) c
-                 GROUP BY c.site_id, c.entry_id, c.locale
-                 ORDER BY min(c.distance), c.entry_id
-                 LIMIT {documents})
-                """;
+                       AND (SELECT count(*) FROM approx) < {chunks}
+                     OFFSET 0) m
+                 ORDER BY m.distance
+                 LIMIT {chunks}
+             )
+             SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
+             FROM (SELECT * FROM approx WHERE (SELECT count(*) FROM approx) >= {chunks}
+                   UNION ALL
+                   SELECT * FROM exact) c
+             GROUP BY c.site_id, c.entry_id, c.locale
+             ORDER BY min(c.distance), c.entry_id
+             LIMIT {documents})
+            """;
         return $"""
             (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, n.distance
              FROM {nearest} n

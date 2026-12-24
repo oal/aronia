@@ -1769,9 +1769,12 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
   applied to the documents **before** the candidates are chosen: in full text (and prefix search) it is part of the
   match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before the at most
-  200 documents are taken, so a filtered search keeps its matches rather than losing them past the cap. When that
-  approximate HNSW scan returns fewer rows than its limit (the iterative scan can stop at `hnsw.max_scan_tuples`),
-  the exact nearest filtered chunks are ranked instead; hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
+  200 documents are taken, so a filtered search keeps its matches rather than losing them past the cap. The
+  reader's visibility, the sought types and locale, the site and the documents a preview stack's layers replace are
+  filters in that scan too. When that approximate HNSW scan returns fewer rows than its limit (the iterative scan can
+  stop at `hnsw.max_scan_tuples`), the exact nearest chunks that match every filter are ranked instead; a full
+  approximate scan keeps its rows and the exact branch is never executed. The exact branch runs within the search's
+  statement timeout; hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
   on a field with a visibility makes the answer private. A preview stack applies it to the stack's documents, as
   listings do (`ancestor` reads the stack's tree).
   `mode=fts` is the default. Since M10-A, with vector search (`Aronia.Search.Vector`, [10](10-platform.md#search)),
@@ -1786,7 +1789,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   instead of failing: `no-store`, `Aronia-Search-Fallback: fts` and a `searchFallback` warning in `meta.warnings` (a
   batch's sub-query's `meta`, GraphQL's `extensions.warnings`); its `next` cursor is full text's, so the next page goes
   on in full text whatever mode it is sent with. A semantic search's nearest-chunk scan applies the reader's visibility itself (each chunk
-  carries its document's), so a reader who sees few documents isn't left with the candidates others see. GraphQL's `search` takes `mode: FTS | SEMANTIC | HYBRID`. Search reads one
+  carries its document's), so a reader who sees few documents isn't left with the candidates others see; if any
+  filter leaves the HNSW scan short, the exact branch ranks every matching chunk. GraphQL's `search` takes `mode: FTS | SEMANTIC | HYBRID`. Search reads one
   locale (no entry fallback). Published documents are matched through `search_documents`, which the search indexer (an
   event consumer in the worker role, 10) keeps current, so a publish shows up after its next pass; a preview stack also
   matches its drafted documents by the vector computed from them. Cache tags are `e:` per item and

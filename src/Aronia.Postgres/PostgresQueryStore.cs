@@ -987,10 +987,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
 
     private async ValueTask<DocumentPage> SearchPageAsync(SearchQuery query, CancellationToken ct)
     {
-        // Without JIT when there are snippets, a filter or a preview stack: the planner takes each hit's walk of its
-        // document for a thousand rows, and overestimates what a filter or a stack's walk reads, so the statement was
-        // compiled, for 20 ms to a second more, and nothing in it runs long enough to gain.
-        string? prelude = query.Snippet || query.Where is not null || query.Source is StackSource ? "SET LOCAL jit = off" : null;
+        // Without JIT when there are snippets, a filter, a preview stack or vector ranking: the planner takes each hit's
+        // walk of its document for a thousand rows, and overestimates what a filter, a stack's walk or a vector search's
+        // exact branch reads, so the statement was compiled, for 20 ms to a second more, and nothing in it runs long
+        // enough to gain.
+        string? prelude = query.Snippet || query.Where is not null || query.Source is StackSource || query.Mode != SearchMode.Fts ? "SET LOCAL jit = off" : null;
         if (query.Mode != SearchMode.Fts)
         {
             prelude = prelude is null ? SearchSql.VectorPrelude : prelude + "; " + SearchSql.VectorPrelude;

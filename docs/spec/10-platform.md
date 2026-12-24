@@ -684,10 +684,12 @@ public sealed class NotifySlack : IEventHandler
     idempotent. Vector search trails publishing as full text does. Every build, the first included, runs under the
     consumer's claim (M10-B), so two workers never build at once and an older build can't overwrite fresher chunks.
   - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search)):
-    `where` filters the documents inside the nearest-chunk scan (and in full text before its candidate cap), so a
-    filtered search chooses its candidates from those it admits. If the approximate HNSW scan returns fewer chunks
-    than its limit (the iterative scan stops at `hnsw.max_scan_tuples`), the statement ranks every filtered chunk
-    exactly in a second branch instead; the exact branch is skipped when the approximate scan is full. The query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
+    The reader's visibility, the sought types and locale, the site, a preview stack's replaced documents and `where`
+    all filter the documents inside the nearest-chunk scan (and in full text before its candidate cap), so a filtered
+    search chooses its candidates from those it admits. If the approximate HNSW scan returns fewer chunks than its
+    limit (the iterative scan stops at `hnsw.max_scan_tuples`), the statement ranks every matching chunk exactly in a
+    second branch instead; the exact branch is skipped when the approximate scan is full, and runs within the Query
+    API's statement timeout, without JIT. The query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
     one within the request's `search` rate policy and this replica's own query budget, `MaxQueryEmbeddingsPerMinute`
     120 and `MaxConcurrentQueryEmbeddings` 4, apart from the indexer's pace; without room the search ranks by full
     text with a `searchFallback` warning, M10-B), the nearest chunks in the site and locale that the reader may see

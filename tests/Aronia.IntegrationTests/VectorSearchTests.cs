@@ -110,6 +110,62 @@ public sealed class VectorSearchTests
         return (host, provider);
     }
 
+    /// <summary>
+    /// A host whose HNSW scans stop after 100 tuples: a few hundred near chunks of documents the query filters out
+    /// exhaust the scan, so the approximate branch comes back short with little data.
+    /// </summary>
+    private static async Task<AroniaTestHost> StartShortScanAsync(int dimensions = 32, int candidates = 200)
+    {
+        var (host, _) = await StartAsync(dimensions: dimensions, candidates: candidates);
+        try
+        {
+            await Database.ExecuteAsync(host, "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET hnsw.max_scan_tuples = 100', current_database()); END $$");
+            return await host.RestartAsync();
+        }
+        catch
+        {
+            await host.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static string Vector(params (int At, float Value)[] components)
+    {
+        var vector = new float[32];
+        foreach (var (at, value) in components)
+        {
+            vector[at] = value;
+        }
+        return SearchVectors.Literal(vector);
+    }
+
+    private static float[] Near(int chunk)
+    {
+        // Almost the query vector for "automobile" (concept 1 at full weight), so every chunk is nearer than the far documents.
+        var vector = new float[32];
+        vector[1] = 1;
+        vector[0] = (chunk % 100 + 1) * 0.0001f;
+        vector[2] = (chunk / 100) * 0.0001f;
+        return vector;
+    }
+
+    private static string Doc(string id, string type, string locale, string title, string date = "2027-01-01")
+    {
+        var document = new JsonObject
+        {
+            ["id"] = id,
+            ["type"] = type,
+            ["locale"] = locale,
+            ["sys"] = new JsonObject { ["title"] = title },
+            ["fields"] = type == "landingPage"
+                ? new JsonObject { ["heading"] = title, ["publishedOn"] = date, ["readingMinutes"] = 1 }
+                : new JsonObject { ["heading"] = title, ["summary"] = "Common words", ["publishedOn"] = date },
+        };
+        return document.ToJsonString().Replace("'", "''", StringComparison.Ordinal);
+    }
+
+    private static string ExtensionSql(string extension) => $"SET search_path = aronia, {extension}, public;";
+
     private static List<string> Ids(JsonNode json) => [.. json["items"]!.AsArray().Select(i => (string)i!["id"]!)];
 
     private static JsonObject Paragraphs(params string[] texts) => new()
@@ -270,6 +326,153 @@ public sealed class VectorSearchTests
     }
 
     [Fact]
+    public async Task A_vector_search_without_a_where_finds_every_match_when_the_HNSW_scan_is_short()
+    {
+        // #538: visibility, type, locale and site filters sit inside the HNSW scan; when nearer chunks the reader,
+        // type, locale or site leaves out exhaust hnsw.max_scan_tuples, the approximate branch comes back short even
+        // with no where. The exact branch ranks every matching chunk for both semantic and hybrid, on REST, batch and
+        // GraphQL, and in a preview stack. A reader whose filters leave nothing out keeps the HNSW-only path.
+        await using var host = await StartShortScanAsync();
+        const string seed = """'{"kind":"system","id":"seed"}'""";
+        var extension = (string)(await Database.ScalarTextAsync(host, "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'"))!;
+        string Id(int n) => $"00000000-0000-7000-8000-{n:D12}";
+        var rows = new (int Id, string Type, string? Site, string Locale, string Visibility, string Vector, string Title)[]
+        {
+            // Each near document is left out by exactly one filter of the main query below.
+            (1, "article", "docs", "en", "members", SearchVectors.Literal(Near(0)), "Members near"),
+            (2, "landingPage", "docs", "en", "public", SearchVectors.Literal(Near(0)), "Type near"),
+            (3, "article", "docs", "nb", "public", SearchVectors.Literal(Near(0)), "Locale near"),
+            (4, "article", "main", "en", "public", SearchVectors.Literal(Near(0)), "Site near"),
+            // The public documents the main query ranks, farthest last: distances 0.9005, 0.9501, 1.0 and 1.196.
+            (5, "article", "docs", "en", "public", Vector((0, 1f), (1, 0.1f)), "Far A"),
+            (6, "article", "docs", "en", "public", Vector((0, 1f), (1, -0.2f)), "Far B"),
+            (7, "article", "docs", "en", "public", Vector((0, 1f)), "Far C"),
+            (8, "article", "docs", "nb", "public", Vector((0, 1f), (1, 0.1f)), "Nb far"),
+            (9, "article", null, "en", "public", Vector((0, 1f), (1, 0.05f)), "Shared far"),
+        };
+        var entries = string.Join(",\n", rows.Select(r =>
+            $"('{Id(r.Id)}', '{r.Type}', {(r.Site is null ? "NULL" : $"'{r.Site}'")}, 'active', '2026-01-01T00:00:00Z', {seed}::jsonb, '{r.Visibility}', '{r.Visibility}')"));
+        var docs = string.Join(",\n", rows.Select(r =>
+            $"({(r.Site is null ? "NULL" : $"'{r.Site}'")}, '{Id(r.Id)}', '{r.Locale}', '{r.Type}', '{Doc(Id(r.Id), r.Type, r.Locale, r.Title, r.Id <= 4 ? "2020-01-01" : "2027-01-01")}'::jsonb, 'seed', '2026-01-01T00:00:00Z', 'etag-{r.Id}', '{r.Visibility}')"));
+        var chunks = string.Join(";\n", rows.Where(r => r.Id <= 4).Select(r => $"""
+            INSERT INTO vector_chunks (site_id, entry_id, locale, chunk, type, visibility, text_hash, embedding)
+            SELECT {(r.Site is null ? "NULL" : $"'{r.Site}'")}, '{Id(r.Id)}', '{r.Locale}', c, '{r.Type}', '{r.Visibility}', 'x'::bytea, '{r.Vector}'::vector
+            FROM generate_series(0, 499) c
+            """));
+        var visibleChunks = string.Join(",\n", rows.Where(r => r.Id > 4).Select(r =>
+            $"({(r.Site is null ? "NULL" : $"'{r.Site}'")}, '{Id(r.Id)}', '{r.Locale}', 0, '{r.Type}', '{r.Visibility}', 'x'::bytea, '{r.Vector}'::vector)"));
+        await Database.ExecuteAsync(host, $"""
+            {ExtensionSql(extension)}
+            INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by, visibility, effective_visibility) VALUES
+            {entries};
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, visibility) VALUES
+            {docs};
+            {chunks};
+            INSERT INTO vector_chunks (site_id, entry_id, locale, chunk, type, visibility, text_hash, embedding) VALUES
+            {visibleChunks};
+            ANALYZE vector_chunks;
+            ANALYZE published_documents;
+            """);
+
+        var expected = new List<string> { Id(5), Id(9), Id(7), Id(6) };
+        async Task<List<string>> RestAsync(string mode, string query = "q=automobile&site=docs&type=article&locale=en&limit=50")
+        {
+            var json = (await host.Query.GetJson($"search?{query}&mode={mode}")).Expect(HttpStatusCode.OK).Json;
+            return Ids(json);
+        }
+
+        foreach (var mode in new[] { "semantic", "hybrid" })
+        {
+            Assert.Equal(expected, await RestAsync(mode));
+            // A locale search reads its own chunks, not an entry fallback's; the locale near document there is public.
+            Assert.Equal([Id(3), Id(8)], await RestAsync(mode, "q=automobile&site=docs&type=article&locale=nb&limit=50"));
+            // GraphQL ranks the same list as its REST counterpart.
+            var graphql = (await host.Query.PostJson("graphql", new JsonObject
+            {
+                ["query"] = "query S($q: String!, $m: SearchMode) { search(site: \"docs\", locale: \"en\", types: [article], q: $q, mode: $m, first: 50) { nodes { id } } }",
+                ["variables"] = new JsonObject { ["q"] = "automobile", ["m"] = mode == "semantic" ? "SEMANTIC" : "HYBRID" },
+            })).Expect(HttpStatusCode.OK).Json;
+            Assert.Null(graphql["errors"]);
+            Assert.Equal(expected, [.. graphql["data"]!["search"]!["nodes"]!.AsArray().Select(n => (string)n!["id"]!)]);
+        }
+        // The batch sub-query takes the same filter through JSON.
+        var batch = (await host.Query.PostJson("batch", new JsonObject
+        {
+            ["s"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "docs", ["locale"] = "en", ["type"] = "article", ["q"] = "automobile", ["mode"] = "semantic", ["limit"] = 50 } },
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(expected, Ids(batch["s"]!));
+
+        // A where still filters before the candidates are chosen, and a reader without filters over matching chunks
+        // keeps the HNSW-only path when the scan comes back full (the direct plan test above).
+        var dated = (await host.Query.GetJson("search?site=docs&type=article&locale=en&q=automobile&mode=semantic&where[publishedOn][gte]=2027-01-01&limit=50")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(expected, Ids(dated));
+        // A preview stack applies the same filters: an empty changeset leaves the published rows in place.
+        var changeset = await Cs.CreateAsync(host);
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: false, changeset);
+        // A preview token reads every visibility, so the members-only near document also ranks there.
+        var preview = (await host.Query.GetJson("search?site=docs&type=article&locale=en&q=automobile&mode=semantic&limit=50", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([Id(1), .. expected], Ids(preview));
+    }
+
+    [Fact]
+    public async Task A_preview_stack_semantic_search_finds_every_match_when_its_replaced_chunks_exhaust_the_HNSW_scan()
+    {
+        // A stack's layers replace published documents, whose chunks stay in vector_chunks. When those chunks are the
+        // nearest ones, they must be filtered inside the scan too: before, a full approximate scan of replaced chunks
+        // made semantic and hybrid preview searches return nothing.
+        await using var host = await StartShortScanAsync();
+        var extension = (string)(await Database.ScalarTextAsync(host, "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'"))!;
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var near = await Entries.CreateAndPublishAsync(host, Entries.Article("near", "Family near", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "A family car.", ["body"] = Paragraphs("Driving a car."),
+        }));
+        var farA = await Entries.CreateAndPublishAsync(host, Entries.Article("far-a", "Bicycle far", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "A bicycle.", ["body"] = Paragraphs("Riding a bicycle."),
+        }));
+        var farB = await Entries.CreateAndPublishAsync(host, Entries.Article("far-b", "Dessert far", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "A cake.", ["body"] = Paragraphs("Baking a cake."),
+        }));
+        var farC = await Entries.CreateAndPublishAsync(host, Entries.Article("far-c", "Car far", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "A vehicle.", ["body"] = Paragraphs("Driving a vehicle."),
+        }));
+        await Database.ExecuteAsync(host, $"""
+            {ExtensionSql(extension)}
+            DELETE FROM vector_chunks WHERE entry_id = ANY(ARRAY[{string.Join(", ", new[] { near, farA, farB, farC }.Select(id => $"'{id}'::uuid"))}]);
+            INSERT INTO vector_chunks (site_id, entry_id, locale, chunk, type, visibility, text_hash, embedding)
+            SELECT 'docs', '{near}', 'en', c, 'article', 'public', 'x'::bytea, '{SearchVectors.Literal(Near(0))}'::vector
+            FROM generate_series(0, 499) c;
+            INSERT INTO vector_chunks (site_id, entry_id, locale, chunk, type, visibility, text_hash, embedding) VALUES
+            ('docs', '{farA}', 'en', 0, 'article', 'public', 'x'::bytea, '{Vector((0, 1f), (1, 0.1f))}'::vector),
+            ('docs', '{farB}', 'en', 0, 'article', 'public', 'x'::bytea, '{Vector((0, 1f), (1, -0.2f))}'::vector),
+            ('docs', '{farC}', 'en', 0, 'article', 'public', 'x'::bytea, '{Vector((0, 1f))}'::vector);
+            ANALYZE vector_chunks;
+            ANALYZE published_documents;
+            """);
+        // Published, the near document ranks first, then the far documents in exact distance order.
+        Assert.Equal([near, farA, farC, farB], Ids((await host.Query.GetJson("search?site=docs&type=article&locale=en&q=automobile&mode=semantic&limit=50")).Expect(HttpStatusCode.OK).Json));
+
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, near, changeset, new JsonObject { ["summary"] = "Now a bicycle.", ["body"] = Paragraphs("Riding a bicycle.") })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: false, changeset);
+        var expected = new List<string> { farA, farC, farB };
+        foreach (var mode in new[] { "semantic", "hybrid" })
+        {
+            var preview = (await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit=50", PreviewTests.With(token))).Expect(HttpStatusCode.OK);
+            Assert.Equal(expected, Ids(preview.Json));
+        }
+        var graphql = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = "query { search(site: \"docs\", locale: \"en\", types: [article], q: \"automobile\", mode: SEMANTIC, first: 50) { nodes { id } } }",
+        }, PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(graphql["errors"]);
+        Assert.Equal(expected, [.. graphql["data"]!["search"]!["nodes"]!.AsArray().Select(n => (string)n!["id"]!)]);
+    }
+
+    [Fact]
     public async Task A_vector_search_finds_every_filtered_match_when_the_HNSW_scan_is_short()
     {
         // 2,000 far-apart chunks and an HNSW scan that stops after 100: the filter's only match is beyond the scan, so
@@ -357,6 +560,11 @@ public sealed class VectorSearchTests
             var (all, fullPlan) = await RunAsync(mode, broad);
             Assert.Equal(5, all.Count);
             Assert.Matches(new System.Text.RegularExpressions.Regex(@"Seq Scan on vector_chunks k[^\n]*\(never executed\)"), fullPlan);
+            // A reader without filters keeps the HNSW-only path too: a full approximate scan never executes the exact branch.
+            var (unfiltered, unfilteredPlan) = await RunAsync(mode, null);
+            Assert.Equal(5, unfiltered.Count);
+            Assert.Contains("Index Scan using vector_chunks_embedding on vector_chunks", unfilteredPlan, StringComparison.Ordinal);
+            Assert.Matches(new System.Text.RegularExpressions.Regex(@"Seq Scan on vector_chunks k[^\n]*\(never executed\)"), unfilteredPlan);
         }
     }
 
