@@ -111,6 +111,14 @@ public sealed class LetterCaseRedirectTests
         await Entries.CreateAndPublishAsync(host, Redirect("/y/*", Href("/new")));
         Assert.Equal(("/new/%C3%A5a", 301), await Routes.RedirectAsync(host, "/Y/%C3%85%41"));
 
+        // A percent sign that is part of the address itself stays encoded, as it does in the redirect's own letter case.
+        await Entries.CreateAndPublishAsync(host, Redirect("/root/*", Href("/")));
+        foreach (var (rest, location) in new[] { ("%252Fx", "/%252Fx"), ("a%25", "/a%25"), ("%2525", "/%2525") })
+        {
+            Assert.Equal((location, 301), await Routes.RedirectAsync(host, "/root/" + rest));
+            Assert.Equal((location, 301), await Routes.RedirectAsync(host, "/ROOT/" + rest));
+        }
+
         // A stored address with upper case is only found as written: it is not folded for the lookup.
         Assert.Equal(("https://example.org/upper", 301), await Routes.RedirectAsync(host, "/Upper"));
         (await Routes.ResolveAsync(host, "/upper")).Problem(HttpStatusCode.NotFound, "not_found", "route");

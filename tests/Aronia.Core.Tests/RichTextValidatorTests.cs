@@ -160,4 +160,17 @@ public sealed class RichTextValidatorTests
         var ex = Assert.Throws<ProblemException>(() => RichTextValidator.Validate("body", doc));
         Assert.Equal("/fields/body/content/0/content/0/marks/0/attrs/newTab", ex.Problem.Errors![0].Pointer);
     }
+
+    [Fact]
+    public void The_first_NUL_character_is_refused_where_it_is()
+    {
+        var doc = JsonNode.Parse("""
+            { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [
+              { "type": "paragraph", "content": [ { "type": "text", "text": "a" } ] },
+              { "type": "paragraph", "content": [ { "type": "text", "text": "b\u0000" }, { "type": "text", "text": "\u0000", "marks": [ { "type": "bold" } ] } ] } ] }
+            """)!;
+        var ex = Assert.Throws<ProblemException>(() => RichTextValidator.Validate("body", doc));
+        Assert.Contains("NUL", ex.Problem.Detail, StringComparison.Ordinal);
+        Assert.Equal("/fields/body/content/1/content/0/text", Assert.Single(ex.Problem.Errors!).Pointer);
+    }
 }
