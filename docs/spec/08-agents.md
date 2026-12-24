@@ -744,9 +744,10 @@ the steps before it wrote. A plan that publishes takes the publish lock, then it
 entry-lock statement every entry publishing will lock: the changeset's own entries and its steps' entries, the whole
 stored subtree of every tree page its changeset holds (also where only a heading changed), and the pages drafted
 below them or under a moved anchor ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)). Publishing
-then takes no entry lock after the plan's first write: a page drafted meanwhile (or whose transaction commits while
-publishing runs) is read again under the draft-routes lock and projected again once everything published is written.
-An entry another writer added before the plan's changeset lock is published with it. A publishing plan's confirm
+then takes no entry lock after the plan's first write: when its changes can move other entries' drafts, a page drafted
+meanwhile (or whose transaction commits while publishing runs) is read again under the draft-routes lock and projected
+again once everything published is written; a publish that only changes a heading takes no exclusive draft-routes
+lock. An entry another writer added before the plan's changeset lock is published with it. A publishing plan's confirm
 token binds to the plan and to what an existing changeset it publishes into holds; a publishing run's token binds to
 the plan and to the changeset it publishes or resumes. Either answers `conflict`/`approvalStale` when that content
 changed after the dry run.

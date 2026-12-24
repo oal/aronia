@@ -10,6 +10,7 @@ using Aronia.TestModel;
 using Aronia.TestStorage;
 using Aronia.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Aronia.IntegrationTests;
 
@@ -24,8 +25,39 @@ public sealed class PlanPublishChangesetTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static Task<AroniaTestHost> StartAsync(Dictionary<string, string?>? extra = null) =>
-        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>(), configuration: extra);
+    private static Task<AroniaTestHost> StartAsync(Dictionary<string, string?>? extra = null, RetryLogs? logs = null) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>();
+            if (logs is not null)
+            {
+                cms.Services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Information));
+                cms.Services.AddSingleton<ILoggerProvider>(logs);
+            }
+        }, configuration: extra);
+
+    private sealed class RetryLogs : ILoggerProvider, ILogger
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Messages { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+            {
+                Messages.Enqueue(formatter(state, exception));
+            }
+        }
+
+        public void Dispose()
+        {
+        }
+    }
 
     private static JsonObject Plan(string steps, Guid? changeset, bool publish, Guid? ns = null) => new()
     {
@@ -63,16 +95,6 @@ public sealed class PlanPublishChangesetTests
     {
         var steps = string.Join(",", Enumerable.Range(0, count).Select(i => Author($"s{i}", $"Author {i}").ToJsonString()));
         return Plan(steps, changeset, publish);
-    }
-
-    /// <summary>A plan locked on <paramref name="held"/> waits for its entry lock; release it with the session's rollback.</summary>
-    private static async Task<(IStorageSession Session, Task<Reply> Applying)> PlanWaitingAtLockAsync(AroniaTestHost host, Guid changeset, Guid held, JsonObject plan)
-    {
-        var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct).ConfigureAwait(false);
-        await session.Content.LockEntryAsync(held, Ct).ConfigureAwait(false);
-        var applying = host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan });
-        await WaitForLockWaitAsync(host);
-        return (session, applying);
     }
 
     private static async Task<bool> WaitUntilWaitsForDraftRoutesAsync(AroniaTestHost host, Task<Reply> applying)
@@ -535,6 +557,114 @@ public sealed class PlanPublishChangesetTests
         {
             Assert.Equal($"/manuals/{slug}", await DraftPathAsync(host, id, layer));
         }
+    }
+
+
+    [Fact]
+    public async Task Plans_creating_pages_beside_single_creates_in_one_changeset_never_retry_or_fail()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres's advisory and placement locks can deadlock; SQLite has one writer.");
+        var logs = new RetryLogs();
+        await using var host = await StartAsync(logs: logs);
+        var root = Guid.Parse(await Routes.PageAsync(host, "home"));
+        var parents = new List<string>();
+        for (var i = 0; i < 6; i++)
+        {
+            parents.Add(await Routes.PageAsync(host, $"s{i}", root.ToString()));
+        }
+        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = "d" })).Id;
+        var failures = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var plans = Enumerable.Range(0, 2).Select(async n =>
+        {
+            for (var round = 0; round < 4; round++)
+            {
+                var steps = new JsonArray([.. Enumerable.Range(0, 60).Select(i => (JsonNode)new JsonObject
+                {
+                    ["create"] = "landingPage",
+                    ["site"] = "main",
+                    ["key"] = $"k{n}-{round}-{i}",
+                    ["parent"] = parents[(n == 0 ? i : 60 - i) % 6],
+                    ["fields"] = new JsonObject { ["slug"] = $"k{n}-{round}-{i}", ["heading"] = "h", ["publishedOn"] = "2027-03-01" },
+                })]);
+                var reply = await host.Authoring.PostJson("plans/apply", new JsonObject
+                {
+                    ["plan"] = new JsonObject
+                    {
+                        ["version"] = 1,
+                        ["namespace"] = Guid.NewGuid().ToString(),
+                        ["changeset"] = new JsonObject { ["title"] = "d", ["id"] = changeset.ToString() },
+                        ["publish"] = false,
+                        ["steps"] = steps,
+                    },
+                });
+                if (reply.Status != HttpStatusCode.OK)
+                {
+                    failures.Add(reply.Json.ToJsonString());
+                }
+            }
+        });
+        var singles = Enumerable.Range(0, 3).Select(async n =>
+        {
+            for (var i = 0; i < 40; i++)
+            {
+                var reply = await host.Authoring.PostJson("entries",
+                    Entries.LandingPage($"w{n}-{i}", "h", "main", parents[(i + n) % 6]).With("changeset", changeset));
+                if ((int)reply.Status >= 300)
+                {
+                    failures.Add(reply.Json.ToJsonString());
+                }
+            }
+        });
+        await Task.WhenAll(plans.Concat(singles));
+        Assert.DoesNotContain(logs.Messages, message => message.Contains("Retrying", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Messages, message => message.Contains("gave up waiting", StringComparison.Ordinal));
+        Assert.Empty(failures);
+    }
+
+    [Fact]
+    public async Task Publishing_a_changed_heading_does_not_wait_for_an_open_plan_that_created_a_page()
+    {
+        await using var host = await StartAsync();
+        var root = Guid.Parse(await Routes.PageAsync(host, "home"));
+        var other = await Routes.PageAsync(host, "other", root.ToString());
+        var edited = await Routes.PageAsync(host, "edited", root.ToString());
+        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = "plan" })).Id;
+        (await host.Authoring.PatchJson($"entries/{other}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "x" } }))
+            .Expect(HttpStatusCode.OK);
+        var input = new CreateEntry
+        {
+            Type = "landingPage",
+            Site = "main",
+            Parent = new EntryRef(root),
+            Changeset = changeset,
+            Fields = new JsonObject { ["slug"] = "n", ["heading"] = "n", ["publishedOn"] = "2027-03-01" },
+        };
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = host.Services.GetRequiredService<OperationExecutor>();
+        var catalog = host.Services.GetRequiredService<OperationCatalog>();
+        var open = executor.RunInTransactionAsync(catalog.Get(typeof(CreateEntry)), host.Actor, input, async (ctx, token) =>
+        {
+            await ctx.StepAsync(new CreateEntryHandler(), input, token);
+            ready.TrySetResult();
+            await release.Task.WaitAsync(token);
+        }, Ct);
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var publish = host.Authoring.PostJson($"entries/{other}/publish", null);
+        var save = host.Authoring.PatchJson($"entries/{edited}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "y" } });
+        var both = Task.WhenAll(publish, save);
+        try
+        {
+            var finished = await Task.WhenAny(both, Task.Delay(TimeSpan.FromSeconds(30), Ct)) == both;
+            Assert.True(finished, "publishing a changed heading or saving a third page waited for an open plan's transaction");
+        }
+        finally
+        {
+            release.TrySetResult();
+            await open.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        }
+        (await publish.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Expect(HttpStatusCode.OK);
+        (await save.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Expect(HttpStatusCode.OK);
     }
 
 }
