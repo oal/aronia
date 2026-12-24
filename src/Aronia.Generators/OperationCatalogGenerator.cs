@@ -161,7 +161,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
             LocationInfo.From(type.Locations.FirstOrDefault()))
         {
             Unnamed = unnamed.ToEquatableArray(),
-            Permissions = (permissions.Kind == TypedConstantKind.Array ? permissions.Values.Select(v => v.Value as string ?? "") : Enumerable.Empty<string>()).ToEquatableArray(),
+            Permissions = (permissions is { Kind: TypedConstantKind.Array, IsNull: false } ? permissions.Values.Select(v => v.Value as string ?? "") : Enumerable.Empty<string>()).ToEquatableArray(),
             Destructive = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Destructive").Value.Value as bool? ?? false,
             LongRunning = attribute.NamedArguments.FirstOrDefault(a => a.Key == "LongRunning").Value.Value as bool? ?? false,
             MaxInputBytes = attribute.NamedArguments.FirstOrDefault(a => a.Key == "MaxInputBytes").Value.Value as int?,
