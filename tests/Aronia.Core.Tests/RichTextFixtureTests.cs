@@ -12,6 +12,7 @@ namespace Aronia.Core.Tests;
 /// <c>invalid/*.json</c> is <c>{ description, doc, pointer }</c>: the validator rejects <c>doc</c> at <c>pointer</c>,
 /// for a field called <c>body</c>.
 /// </summary>
+[Collection(TimedAlone.Name)]
 public sealed class RichTextFixtureTests
 {
     private static readonly string Fixtures = FindFixtures();
@@ -410,4 +411,11 @@ public sealed class RichTextFixtureTests
         }
         throw new InvalidOperationException("Can't find the repository root (Aronia.slnx).");
     }
+}
+
+/// <summary>Tests that time code against itself, run after the others: what those allocate and collect meanwhile would count against them.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class TimedAlone
+{
+    public const string Name = "timed alone";
 }

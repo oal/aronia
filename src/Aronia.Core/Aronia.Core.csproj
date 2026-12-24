@@ -14,6 +14,10 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Unicode License V3 requires this notice with the generated table's data files. -->
+    <None Update="Sorting/UNICODE-LICENSE.txt" Pack="true" PackagePath="" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Core.Tests" />
     <!-- Its guard of the result types runs each through EntryLoader.Withhold. -->
     <InternalsVisibleTo Include="Aronia.IntegrationTests" />
