@@ -10,7 +10,8 @@
 #      `dotnet ef database update` makes it, before Aronia's schema exists.
 #   3. Start the host (Postgres in Podman), seed it with the CLI, and over the app's HTTP endpoints: reviews joined to
 #      published articles and left-joined to their shared authors; the Norwegian variant and the fallback chain; filters
-#      and sorts on fields on a pooled context; JSON-null summaries; the entry as its C# type after its context is gone;
+#      and sorts on fields on a pooled context, including a direct sort on a [Sortable] text field by its language
+#      key; JSON-null summaries; the entry as its C# type after its context is gone;
 #      decimals by equality; a type not allowed in a site; the refusals.
 #   4. Change content under the running app: an edit published, a changeset published, an article unpublished.
 #   5. Rename a content field ([RenamedFrom]), add a content type, and restart: the plan applies, the app's EF model has no pending changes,
@@ -220,6 +221,9 @@ expect "in nb the Norwegian variant is read, the rest falls back to en" \
 get "/shop/articles?since=2027-01-01" "$WORK/articles.json"
 expect "a filter and a sort on a field (pooled context)" \
   'JSON.stringify($.map(a => [a.heading, a.publishedOn, a.summary])) === JSON.stringify([["Hello world","2027-03-02","A first article."],["A guide to plans","2027-02-20",null]])' "$WORK/articles.json"
+get "/shop/articles/sorted?locale=en" "$WORK/sorted.json"
+expect "a direct OrderBy on a [Sortable] text field uses the language key and puts missing text last" \
+  'JSON.stringify($.map(a => [a.heading, a.lede])) === JSON.stringify([["Hello world","Chapter 2"],["A guide to plans","Chapter 10"],["An older one",null]])' "$WORK/sorted.json"
 get "/shop/articles/without-summary" "$WORK/without.json"
 expect "== null finds the summaries stored as JSON null" 'JSON.stringify($) === JSON.stringify([process.argv[2], process.argv[3]].sort())' "$WORK/without.json" "$PLANS" "$OLDER"
 get "/shop/articles/$HELLO" "$WORK/entry.json"
@@ -303,6 +307,9 @@ get "/shop/articles/$HELLO" "$WORK/compiled-entry.json"
 expect "entries on the compiled model" '$.heading === "Hello again"' "$WORK/compiled-entry.json"
 get "/shop/products?site=main&price=19.9" "$WORK/compiled-price.json"
 expect "fields on the compiled model" '$.length === 1' "$WORK/compiled-price.json"
+get "/shop/articles/sorted?locale=en" "$WORK/compiled-sorted.json"
+expect "a sorted [Sortable] text field on the compiled model" \
+  'JSON.stringify($.map(a => [a.heading, a.lede])) === JSON.stringify([["Hello again","Chapter 2"],["A guide to plans","Chapter 10"]])' "$WORK/compiled-sorted.json"
 
 step "Done"
 ok "Aronia.EntityFrameworkCore works end to end from the packed packages"

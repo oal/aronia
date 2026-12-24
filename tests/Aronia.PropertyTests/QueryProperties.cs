@@ -698,7 +698,9 @@ public sealed class QueryProperties
         var reads = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         reads["sorted"] = await PagedAsync(api, "entries?site=main&type=landingPage&sort=readingMinutes,title&select=heading,slug,readingMinutes,summary&limit=2", token);
         reads["filtered"] = await PagedAsync(api, "entries?site=main&type=landingPage&where[readingMinutes][gte]=30&sort=-readingMinutes&select=heading,readingMinutes&limit=3", token);
-        reads["summaries"] = await PagedAsync(api, "entries?site=main&type=landingPage&where[summary][exists]=true&sort=summary&select=summary", token);
+        reads["summaries"] = await PagedAsync(api, "entries?site=main&type=landingPage&where[summary][exists]=true&sort=summary&select=summary&limit=2", token);
+        reads["summaries desc"] = await PagedAsync(api, "entries?site=main&type=landingPage&sort=-summary&select=summary,slug&limit=2", token);
+        reads["summaries,title"] = await PagedAsync(api, "entries?site=main&type=landingPage&sort=summary,title&select=summary,slug&limit=2", token);
         // The counts of the pages' values, with and without a filter.
         reads["counts"] = Strip(await api.QueryAsync("entries/counts?site=main&type=landingPage&by=status", token));
         reads["filtered counts"] = Strip(await api.QueryAsync("entries/counts?site=main&type=landingPage&by=featured&where[readingMinutes][gte]=30", token));

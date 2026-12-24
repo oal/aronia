@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Aronia.Content;
 using Aronia.EntityFrameworkCore;
 using Aronia.Events;
 using Aronia.Hosting;
@@ -144,6 +145,27 @@ public sealed class RunningHostTests
         (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
         var there = await FieldsAsync(newer);
         Assert.Equal(("Here", "Short"), ((string?)there["heading"], (string?)there["lead"]));
+    }
+
+    [Fact]
+    public async Task An_older_host_writes_the_sort_keys_of_a_field_only_the_applied_model_sorts_by()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, Skip);
+        await using var host = await StartAsync();
+        var page = await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("home", site: "main", extra: new JsonObject { ["tagline"] = "Ålesund" }));
+        await using var newer = await Versioned.StartAsync(host, "sha256:newer", m => Field(m, "landingPage", "tagline")["sortable"] = true);
+        await FollowAsync(host);
+
+        // The older host doesn't know the applied model sorts by 'tagline', and its publish and draft write still carry the key.
+        (await SetAsync(host, page, "tagline", "Bergen")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
+        (await SetAsync(host, page, "tagline", "Ørsta")).Expect(HttpStatusCode.OK);
+        async Task<JsonObject> KeysAsync(string table) => JsonNode.Parse((await Database.ScalarTextAsync(host, TestDb.Either(
+            $"SELECT sort_keys::text FROM aronia.{table} WHERE entry_id = $1::uuid AND locale = 'en'",
+            $"SELECT sort_keys FROM {table} WHERE entry_id = $1 AND locale = 'en'"), page))!)!.AsObject();
+        Assert.Equal(SortKeys.Of("Bergen", "en"), (string?)(await KeysAsync("published_documents"))["tagline"]);
+        Assert.Equal(SortKeys.Of("Ørsta", "en"), (string?)(await KeysAsync("draft_documents"))["tagline"]);
     }
 
     [Fact]

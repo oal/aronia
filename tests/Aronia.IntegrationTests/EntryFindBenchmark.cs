@@ -43,7 +43,8 @@ public sealed class EntryFindBenchmark(ITestOutputHelper output)
         var storage = host.Services.GetRequiredService<IStorage>();
         await using (var session = await storage.BeginAsync(Ct))
         {
-            await session.Content.RebuildSortKeysAsync("benchmark", Ct);
+            var schema = host.Services.GetRequiredService<Aronia.Schema.SchemaRegistry>().Schema;
+            await session.Content.RebuildSortKeysAsync("benchmark", schema, Ct);
             await session.CommitAsync(Ct);
         }
         Line($"Wrote their sort keys and find keys (the backfill) in {keyed.Elapsed.TotalSeconds:F1} s: {await ScalarAsync(host, "SELECT count(*) FROM entry_find_keys"):N0} rows");

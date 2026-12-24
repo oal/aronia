@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:92ede07aae57dbc758a1915ad0c40296a1f61fbe0f9001a47a15531161080f3a). The model build writes it; don't edit it by hand.
+# manifest (sha256:fc5a6256f522aaaea5c4fd16eb99bcddb81c96a4e688cf47afd6656b179ef7bc). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -835,6 +835,8 @@ input NoteWhere {
 }
 
 enum NoteSort {
+  summary_ASC
+  summary_DESC
   publishedAt_ASC
   publishedAt_DESC
   updatedAt_ASC

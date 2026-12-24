@@ -294,7 +294,7 @@ internal static class Publisher
                 string.Join(" ", issues.Select(i => i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'") + ".")) +
                     (count > 1 ? $" (entry '{entry.Id}')" : ""),
                 "Set the fields listed in 'errors' on the draft, then publish again." + (parts.SelectMany(p => RetiredTexts(p, p.CurrentFields)).Any()
-                    ? " A retired field can't be set: discard the draft if the entry is published, or leave [Filterable] and [Sortable] off the field in the model."
+                    ? " A retired field can't be set: discard the draft if the entry is published, or leave [Filterable] (on a slug, [Sortable] too) off the field in the model."
                     : ""),
                 [.. issues.Select(i => new ProblemError(i.Issue.Path, i.Issue.Code, i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'"))
                 {

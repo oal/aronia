@@ -376,12 +376,15 @@ public sealed class RetiredAttribute : Attribute;
 
 /// <summary>
 /// Queries may filter on the field: the schema plan creates an expression index on the read model for it, named after
-/// the manifest field, while the plan is applied. A text or slug with an index holds at most 2 048 bytes (UTF-8): publishing refuses a longer one.
+/// the manifest field, while the plan is applied. A text or slug with a value index holds at most 2 048 bytes (UTF-8): publishing refuses a longer one.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class FilterableAttribute : Attribute;
 
-/// <summary>Queries may sort on the field: the schema plan creates an expression index for it, like <see cref="FilterableAttribute"/>.</summary>
+/// <summary>
+/// Queries may sort on the field: the schema plan creates an expression index for it, like <see cref="FilterableAttribute"/>.
+/// A sortable text field is sorted by a stored language key, indexed by its bounded key rather than its value.
+/// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class SortableAttribute : Attribute;
 

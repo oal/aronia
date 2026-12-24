@@ -1,9 +1,13 @@
 using System.Data.Common;
 using System.Net;
+using System.Reflection;
 using System.Text.Json.Nodes;
+using Aronia.Content;
 using Aronia.EntityFrameworkCore;
 using Aronia.IntegrationTests.GraphQL;
+using Aronia.IntegrationTests.Reading;
 using Aronia.Query;
+using Aronia.Schema;
 using Aronia.Testing;
 using Aronia.TestStorage;
 using Example.Model;
@@ -14,6 +18,9 @@ namespace Aronia.IntegrationTests.EntityFramework;
 
 /// <summary>A context with no tables of its own, for reading published documents only.</summary>
 public sealed class ReadOnlyDb(DbContextOptions<ReadOnlyDb> options) : DbContext(options);
+
+/// <summary>A context over the reading model's published documents only.</summary>
+public sealed class SortingDb(DbContextOptions<SortingDb> options) : DbContext(options);
 
 /// <summary>A host app's own table beside Aronia's, with references to entries.</summary>
 public sealed class Review
@@ -341,6 +348,429 @@ public sealed class EntityFrameworkBridgeTests
         {
             await host.DisposeAsync();
         }
+    }
+
+    private static string RepoRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Aronia.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+        throw new InvalidOperationException("The repository root (Aronia.slnx) wasn't found.");
+    }
+
+    private static IReadOnlyList<(string Locale, string[] Words)> WordLists()
+    {
+        var json = JsonNode.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "tests", "fixtures", "sorting", "words.json")))!;
+        return
+        [
+            .. json["lists"]!.AsArray()
+                .Select(list => (Locale: (string)list!["locale"]!, Words: list["words"]!.AsArray().Select(w => (string)w!).ToArray()))
+                .Where(list => list.Locale is "nb" or "sv" or "en"),
+        ];
+    }
+
+    private static Task<AroniaTestHost> StartSortingAsync() =>
+        AroniaTestHost.StartAsync<ReadingModel>(cms => cms.AddSite<SortingSite>());
+
+    private static SortingDb SortingDbContext(AroniaTestHost host) =>
+        new(new DbContextOptionsBuilder<SortingDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+
+    private static ContentTypeSchema TypeOf(string key) => ContentSchema.From(ReadingModel.Model).FindType(key)!;
+
+    private static string SeedActorJson => """{"kind":"system","id":"seed","client":null}""";
+
+    private static async Task InsertPublishedAsync(TestDb db, Guid id, string type, string? site, string locale, JsonObject fields, string? title)
+    {
+        if (site is null)
+        {
+            await db.ExecuteAsync(
+                "INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by, revision) VALUES ($1, $2, NULL, 'active', '2027-01-01T00:00:00.000000Z', $3::jsonb, 1)",
+                id, type, SeedActorJson);
+        }
+        else
+        {
+            await db.ExecuteAsync(
+                "INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by, revision) VALUES ($1, $2, $3, 'active', '2027-01-01T00:00:00.000000Z', $4::jsonb, 1)",
+                id, type, site, SeedActorJson);
+        }
+        var document = new JsonObject
+        {
+            ["id"] = id.ToString(),
+            ["type"] = type,
+            ["locale"] = locale,
+            ["sys"] = new JsonObject { ["title"] = title },
+            ["fields"] = fields,
+        }.ToJsonString();
+        var keys = DocumentSortKeys.ToJson(TypeOf(type), fields, title, locale);
+        if (site is null)
+        {
+            await db.ExecuteAsync(
+                "INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys) VALUES (NULL, $1, $2, $3, $4::jsonb, 'seed', '2027-01-01T00:00:00.000000Z', $5, $6::jsonb)",
+                id, locale, type, document, id.ToString(), keys);
+        }
+        else
+        {
+            await db.ExecuteAsync(
+                "INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys) VALUES ($1, $2, $3, $4, $5::jsonb, 'seed', '2027-01-01T00:00:00.000000Z', $6, $7::jsonb)",
+                site, id, locale, type, document, id.ToString(), keys);
+        }
+    }
+
+    private static async Task<Guid[]> QueryApiOrderAsync(AroniaTestHost host, string type, string locale, IReadOnlyList<Guid> ids, string sort)
+    {
+        var query = $"entries?site=sorting&type={type}&locale={locale}&sort={sort}&limit=200&select=heading&where[id][in]={string.Join(",", ids)}";
+        var json = (await host.Query.GetJson(query)).Expect(HttpStatusCode.OK).Json;
+        return [.. json["items"]!.AsArray().Select(item => Guid.Parse((string)item!["id"]!))];
+    }
+
+    [Fact]
+    public async Task Sortable_text_ordering_by_key_matches_the_query_api_for_the_word_fixtures_in_nb_sv_and_en()
+    {
+        await using var host = await StartSortingAsync();
+        var seeded = new List<(string Locale, Guid[] Ids)>();
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await using var transaction = await db.BeginAsync();
+            foreach (var (locale, words) in WordLists())
+            {
+                var ids = new Guid[words.Length];
+                for (var i = 0; i < words.Length; i++)
+                {
+                    ids[i] = Guid.NewGuid();
+                    var fields = new JsonObject { ["heading"] = words[i], ["lede"] = words[i] };
+                    await InsertPublishedAsync(db, ids[i], "sortedPage", "sorting", locale, fields, words[i]);
+                }
+                seeded.Add((locale, ids));
+            }
+            await transaction.CommitAsync(Ct);
+        }
+
+        await using var context = SortingDbContext(host);
+        var sql = context.Published<SortedPage>(SortingSite.Definition, "sv")
+            .OrderBy(d => d.Field(s => s.Lede))
+            .ToQueryString();
+        Assert.Contains("sort_keys ->> 'lede'", sql, StringComparison.Ordinal);
+        Assert.Contains("COLLATE \"C\"", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("-> 'fields' -> 'lede'", sql, StringComparison.Ordinal);
+
+        foreach (var (locale, ids) in seeded)
+        {
+            var refs = ids.Select(id => new Ref<SortedPage>(id)).ToArray();
+            var ascending = await context.Published<SortedPage>(SortingSite.Definition, locale)
+                .Where(d => refs.Contains(d.Id))
+                .OrderBy(d => d.Field(s => s.Lede))
+                .Select(d => d.Id)
+                .ToListAsync(Ct);
+            Assert.Equal(ids, ascending.Select(r => r.Id));
+            Assert.Equal(ids, await QueryApiOrderAsync(host, "sortedPage", locale, ids, "lede"));
+
+            var descending = await context.Published<SortedPage>(SortingSite.Definition, locale)
+                .Where(d => refs.Contains(d.Id))
+                .OrderByDescending(d => d.Field(s => s.Lede))
+                .Select(d => d.Id)
+                .ToListAsync(Ct);
+            Assert.Equal(ids.Reverse().ToArray(), descending.Select(r => r.Id));
+            Assert.Equal(ids.Reverse().ToArray(), await QueryApiOrderAsync(host, "sortedPage", locale, ids, "-lede"));
+        }
+    }
+
+    [Fact]
+    public async Task Null_missing_and_empty_sortable_text_sorts_last_ascending_and_first_descending_and_pages_agree()
+    {
+        await using var host = await StartSortingAsync();
+        var rows = new (string Name, string? Value, bool Missing)[]
+        {
+            ("alta", "Alta", false), ("alesund", "Ålesund", false), ("zoo", "Zoo", false), ("aa", "aa", false),
+            ("null", null, false), ("empty", "", false), ("missing", null, true), ("orsta", "Ørsta", false), ("aasen", "Aasen", false),
+        };
+        var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await using var transaction = await db.BeginAsync();
+            foreach (var (name, value, missing) in rows)
+            {
+                var id = Guid.NewGuid();
+                ids[name] = id;
+                var fields = new JsonObject { ["heading"] = name };
+                if (!missing)
+                {
+                    fields["lede"] = value is null ? null : JsonValue.Create(value);
+                }
+                await InsertPublishedAsync(db, id, "sortedPage", "sorting", "en", fields, name);
+            }
+            await transaction.CommitAsync(Ct);
+        }
+
+        var all = ids.Values.ToArray();
+        var refs = all.Select(id => new Ref<SortedPage>(id)).ToArray();
+        var emptyIds = new[] { ids["null"], ids["empty"], ids["missing"] }.Order().ToArray();
+        var apiAscending = await QueryApiOrderAsync(host, "sortedPage", "en", all, "lede");
+        var apiDescending = await QueryApiOrderAsync(host, "sortedPage", "en", all, "-lede");
+        Assert.Equal(emptyIds, apiAscending[^3..]);
+        Assert.Equal(emptyIds, apiDescending[..3]);
+
+        await using var context = SortingDbContext(host);
+        var articles = context.Published<SortedPage>(SortingSite.Definition, "en").Where(d => refs.Contains(d.Id));
+        var ascending = await articles.OrderBy(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Id).ToListAsync(Ct);
+        Assert.Equal(emptyIds, ascending[^3..].Select(r => r.Id).ToArray());
+        Assert.Equal(apiAscending, ascending.Select(r => r.Id).ToArray());
+        var descending = await articles.OrderByDescending(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Id).ToListAsync(Ct);
+        Assert.Equal(emptyIds, descending[..3].Select(r => r.Id).ToArray());
+        Assert.Equal(apiDescending, descending.Select(r => r.Id).ToArray());
+        // Without a ThenBy, null keys still come first descending.
+        var plainDescending = await articles.OrderByDescending(d => d.Field(s => s.Lede)).Select(d => d.Id).ToListAsync(Ct);
+        Assert.Equal(emptyIds, plainDescending[..3].Select(r => r.Id).Order().ToArray());
+
+        // Pages of three in both directions return every row once, in the listing's order.
+        for (var offset = 0; offset < all.Length; offset += 3)
+        {
+            var page = await articles.OrderBy(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Skip(offset).Take(3).Select(d => d.Id).ToListAsync(Ct);
+            Assert.Equal(apiAscending[offset..Math.Min(offset + 3, all.Length)], page.Select(r => r.Id).ToArray());
+            var reverse = await articles.OrderByDescending(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Skip(offset).Take(3).Select(d => d.Id).ToListAsync(Ct);
+            Assert.Equal(apiDescending[offset..Math.Min(offset + 3, all.Length)], reverse.Select(r => r.Id).ToArray());
+        }
+    }
+
+    [Fact]
+    public async Task Direct_sortable_text_ordering_works_with_thenby_joins_a_subquery_the_fallback_chain_and_a_compiled_query()
+    {
+        await using var host = await StartSortingAsync();
+        var rows = new (string Name, string Lede, string Subtitle)[]
+        {
+            ("one", "Ålesund", "Zoo"),
+            ("two", "Ålesund", "Alta"),
+            ("three", "Alta", "Ørsta"),
+            ("four", "Alta", "Bergen"),
+            ("five", "Ørsta", "Aa"),
+        };
+        var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await using var transaction = await db.BeginAsync();
+            foreach (var (name, lede, subtitle) in rows)
+            {
+                var id = Guid.NewGuid();
+                ids[name] = id;
+                await InsertPublishedAsync(db, id, "sortedPage", "sorting", "en",
+                    new JsonObject { ["heading"] = name, ["lede"] = lede, ["subtitle"] = subtitle }, name);
+            }
+            await transaction.CommitAsync(Ct);
+        }
+
+        var all = ids.Values.ToArray();
+        var refs = all.Select(id => new Ref<SortedPage>(id)).ToArray();
+        await using var context = SortingDbContext(host);
+        var pages = context.Published<SortedPage>(SortingSite.Definition, "en").Where(d => refs.Contains(d.Id));
+
+        var apiAscending = await QueryApiOrderAsync(host, "sortedPage", "en", all, "lede,subtitle");
+        var ascending = await pages.OrderBy(d => d.Field(s => s.Lede)).ThenBy(d => d.Field(s => s.Subtitle)).Select(d => d.Id).ToListAsync(Ct);
+        Assert.Equal(apiAscending, ascending.Select(r => r.Id).ToArray());
+        var apiDescending = await QueryApiOrderAsync(host, "sortedPage", "en", all, "-lede,-subtitle");
+        var descending = await pages.OrderByDescending(d => d.Field(s => s.Lede)).ThenByDescending(d => d.Field(s => s.Subtitle)).Select(d => d.Id).ToListAsync(Ct);
+        Assert.Equal(apiDescending, descending.Select(r => r.Id).ToArray());
+
+        // Ordering after a join, over two Published<T> in one statement.
+        var joined = await (
+            from a in pages
+            join b in pages on a.Id equals b.Id
+            orderby a.Field(s => s.Lede), b.Field(s => s.Subtitle)
+            select a.Id).ToListAsync(Ct);
+        Assert.Equal(apiAscending, joined.Select(r => r.Id).ToArray());
+        var joinedSql = (
+            from a in context.Published<SortedPage>(SortingSite.Definition, "en")
+            join b in context.Published<SortedPage>(SortingSite.Definition, "en") on a.Id equals b.Id
+            orderby a.Field(s => s.Lede), b.Field(s => s.Subtitle)
+            select a.Id).ToQueryString();
+        Assert.Contains("sort_keys ->> 'lede'", joinedSql, StringComparison.Ordinal);
+        Assert.Contains("sort_keys ->> 'subtitle'", joinedSql, StringComparison.Ordinal);
+
+        // Inside a subquery.
+        var nested = context.Published<SortedPage>(SortingSite.Definition, "en").Where(d =>
+            d.Id == context.Published<SortedPage>(SortingSite.Definition, "en")
+                .Where(x => refs.Contains(x.Id))
+                .OrderBy(x => x.Field(s => s.Lede))
+                .ThenBy(x => x.Field(s => s.Subtitle))
+                .Select(x => x.Id)
+                .First());
+        var nestedSql = nested.ToQueryString();
+        Assert.Contains("sort_keys ->> 'lede'", nestedSql, StringComparison.Ordinal);
+        Assert.Contains("sort_keys ->> 'subtitle'", nestedSql, StringComparison.Ordinal);
+        Assert.Equal(apiAscending[0], (await nested.Select(d => d.Id).SingleAsync(Ct)).Id);
+
+        // Through the site's fallback chain: sv falls back to en, and the en keys order the entries.
+        var fallbackSql = context.Published<SortedPage>(SortingSite.Definition, "sv")
+            .Where(d => refs.Contains(d.Id))
+            .OrderBy(d => d.Field(s => s.Lede))
+            .ThenBy(d => d.Field(s => s.Subtitle))
+            .ToQueryString();
+        Assert.Contains("DISTINCT ON", fallbackSql, StringComparison.Ordinal);
+        var viaFallback = await context.Published<SortedPage>(SortingSite.Definition, "sv")
+            .Where(d => refs.Contains(d.Id))
+            .OrderBy(d => d.Field(s => s.Lede))
+            .ThenBy(d => d.Field(s => s.Subtitle))
+            .Select(d => d.Id)
+            .ToListAsync(Ct);
+        Assert.Equal(await QueryApiOrderAsync(host, "sortedPage", "sv", all, "lede,subtitle"), viaFallback.Select(r => r.Id).ToArray());
+        Assert.Equal(apiAscending, viaFallback.Select(r => r.Id).ToArray());
+
+        // A compiled query keeps the key ordering.
+        var compiled = EF.CompileAsyncQuery((SortingDb db) =>
+            db.Published<SortedPage>(SortingSite.Definition, "en")
+                .OrderBy(d => d.Field(s => s.Lede))
+                .ThenBy(d => d.Field(s => s.Subtitle))
+                .Select(d => d.Id));
+        var compiledIds = new List<Guid>();
+        await foreach (var id in compiled(context))
+        {
+            compiledIds.Add(id.Id);
+        }
+        Assert.Equal(apiAscending, compiledIds.ToArray());
+    }
+
+    [Fact]
+    public async Task Ordering_inside_a_group_by_uses_the_key_in_both_directions_with_nulls_and_empty_text()
+    {
+        await using var host = await StartSortingAsync();
+        var rows = new (string Name, string? Value, bool Missing)[]
+        {
+            ("alesund", "Ålesund", false), ("alta", "Alta", false), ("ten", "Chapter 10", false), ("two", "Chapter 2", false),
+            ("empty", "", false), ("null", null, false), ("missing", null, true), ("zoo", "Zoo", false),
+        };
+        var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await using var transaction = await db.BeginAsync();
+            foreach (var (name, value, missing) in rows)
+            {
+                var id = Guid.NewGuid();
+                ids[name] = id;
+                var fields = new JsonObject { ["heading"] = name };
+                if (!missing)
+                {
+                    fields["lede"] = value is null ? null : JsonValue.Create(value);
+                }
+                await InsertPublishedAsync(db, id, "sortedPage", "sorting", "en", fields, name);
+            }
+            await transaction.CommitAsync(Ct);
+        }
+
+        var all = ids.Values.ToArray();
+        var refs = all.Select(id => new Ref<SortedPage>(id)).ToArray();
+        var apiAsc = await QueryApiOrderAsync(host, "sortedPage", "en", all, "lede");
+        var apiDesc = await QueryApiOrderAsync(host, "sortedPage", "en", all, "-lede");
+        await using var context = SortingDbContext(host);
+        // Give each row a distinct visibility tag so string.Join over the order writes it; Reader.Preview reads them all.
+        var tags = ids.ToDictionary(pair => pair.Value, pair => pair.Key);
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            foreach (var (id, tag) in tags)
+            {
+                await db.ExecuteAsync("UPDATE aronia.published_documents SET visibility = $1 WHERE entry_id = $2", tag, id);
+            }
+        }
+        var groups = context.Published<SortedPage>(SortingSite.Definition, "en", Reader.Preview).Where(d => refs.Contains(d.Id)).GroupBy(d => d.Locale);
+
+        var firsts = await groups.Select(g => new
+        {
+            Asc = g.OrderBy(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).First().Id.Id,
+            Desc = g.OrderByDescending(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).First().Id.Id,
+        }).SingleAsync(Ct);
+        Assert.Equal(apiAsc[0], firsts.Asc);
+        Assert.Equal(apiDesc[0], firsts.Desc);
+
+        var joinedAsc = await groups.Select(g => string.Join(",", g.OrderBy(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Visibility))).SingleAsync(Ct);
+        var joinedDesc = await groups.Select(g => string.Join(",", g.OrderByDescending(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Visibility))).SingleAsync(Ct);
+        Assert.Equal(string.Join(",", apiAsc.Select(id => tags[id])), joinedAsc);
+        Assert.Equal(string.Join(",", apiDesc.Select(id => tags[id])), joinedDesc);
+    }
+
+    [Fact]
+    public async Task A_renamed_sortable_field_orders_by_its_key_and_no_sort_key_column_is_exposed()
+    {
+        Assert.DoesNotContain(typeof(PublishedDocument<SortedPage>).GetProperties(BindingFlags.Public | BindingFlags.Instance), p => p.Name == "SortKeys");
+        Assert.DoesNotContain(typeof(PublishedDocument<SortedPage>).GetProperties(BindingFlags.Public | BindingFlags.Instance), p => p.Name == "Title");
+        await using var host = await StartSortingAsync();
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await using var transaction = await db.BeginAsync();
+            // The first document stores its value under the earlier key; both sort keys are under the current key.
+            await InsertPublishedAsync(db, ids[0], "sorted", null, "nb", new JsonObject { ["heading"] = "A", ["blurb"] = "Alta" }, "A");
+            await InsertPublishedAsync(db, ids[1], "sorted", null, "nb", new JsonObject { ["heading"] = "B", ["deck"] = "Ålesund" }, "B");
+            await transaction.CommitAsync(Ct);
+        }
+        await using var context = SortingDbContext(host);
+        var refs = ids.Select(id => new Ref<SortedText>(id)).ToArray();
+        var query = context.Published<SortedText>(SortingSite.Definition, "nb")
+            .Where(d => refs.Contains(d.Id))
+            .OrderBy(d => d.Field(s => s.Deck));
+        Assert.Contains("sort_keys ->> 'deck'", query.ToQueryString(), StringComparison.Ordinal);
+        var ordered = await query.Select(d => d.Id).ToListAsync(Ct);
+        Assert.Equal(ids, ordered.Select(r => r.Id));
+    }
+
+    [Fact]
+    public async Task Ordering_by_a_sortable_text_field_uses_its_key_index_and_leaves_other_shapes_alone()
+    {
+        await using var host = await StartSortingAsync();
+        await using var context = SortingDbContext(host);
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await db.ExecuteAsync("""
+                WITH e AS (
+                    INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+                    SELECT uuidv7(), 'sortedPage', 'sorting', 'active', now(), '{"kind":"system","id":"seed"}'::jsonb FROM generate_series(1, 5000) RETURNING id)
+                INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys)
+                SELECT 'sorting', id, 'en', 'sortedPage',
+                       jsonb_build_object('fields', jsonb_build_object('heading', 'Seeded', 'lede', id::text)),
+                       'seed', now() - random() * interval '300 days', 'seed',
+                       jsonb_build_object('sys.title', 'x', 'lede', id::text)
+                FROM e
+                """);
+            await db.ExecuteAsync("ANALYZE aronia.published_documents");
+        }
+
+        var sorted = context.Published<SortedPage>(SortingSite.Definition, "en")
+            .OrderBy(d => d.Field(s => s.Lede))
+            .Take(20)
+            .Select(d => new { d.Id, Lede = d.Field(s => s.Lede) });
+        var sql = sorted.ToQueryString();
+        var orderBy = sql[sql.LastIndexOf("ORDER BY ", StringComparison.Ordinal)..];
+        Assert.Contains("sort_keys ->> 'lede'", orderBy, StringComparison.Ordinal);
+        Assert.Contains("COLLATE \"C\"", orderBy, StringComparison.Ordinal);
+        Assert.DoesNotContain("-> 'fields' -> 'lede'", orderBy, StringComparison.Ordinal);
+        Assert.Contains("aronia_s_sortedPage_lede", await ExplainAsync(context, sorted), StringComparison.Ordinal);
+
+        // A text field that isn't [Sortable], a sortable number and sorting after a projection stay on the value.
+        var noteSql = context.Published<SortedText>(SortingSite.Definition, "en")
+            .OrderBy(d => d.Field(s => s.Note))
+            .ToQueryString();
+        var noteOrder = noteSql[noteSql.LastIndexOf("ORDER BY ", StringComparison.Ordinal)..];
+        Assert.Contains("-> 'fields' -> 'note'", noteOrder, StringComparison.Ordinal);
+        Assert.DoesNotContain("sort_keys", noteOrder, StringComparison.Ordinal);
+        var rankSql = context.Published<SortedText>(SortingSite.Definition, "en")
+            .OrderBy(d => d.Field(s => s.Rank))
+            .ToQueryString();
+        var rankOrder = rankSql[rankSql.LastIndexOf("ORDER BY ", StringComparison.Ordinal)..];
+        Assert.Contains("-> 'fields' -> 'rank'", rankOrder, StringComparison.Ordinal);
+        Assert.DoesNotContain("sort_keys", rankOrder, StringComparison.Ordinal);
+        var projectedSql = context.Published<SortedText>(SortingSite.Definition, "en")
+            .Select(d => new { d.Id, Lede = d.Field(s => s.Lede) })
+            .OrderBy(x => x.Lede)
+            .ToQueryString();
+        var projectedOrder = projectedSql[projectedSql.LastIndexOf("ORDER BY ", StringComparison.Ordinal)..];
+        Assert.DoesNotContain("sort_keys", projectedOrder, StringComparison.Ordinal);
+        Assert.Contains("-> 'fields' -> 'lede'", projectedOrder, StringComparison.Ordinal);
+        // Filters and comparisons still read the value, not the key.
+        var whereSql = context.Published<SortedText>(SortingSite.Definition, "en")
+            .Where(d => d.Field(s => s.Lede) == "Alta")
+            .ToQueryString();
+        Assert.Contains("-> 'fields' -> 'lede'", whereSql, StringComparison.Ordinal);
+        Assert.DoesNotContain("sort_keys ->> 'lede'", whereSql, StringComparison.Ordinal);
     }
 
     private static async Task<string> ExplainAsync<T>(DbContext db, IQueryable<T> query)
