@@ -81,7 +81,7 @@ export interface AroniaMiddlewareOptions {
    * from the app's own sign-in (a session cookie it checks), never from a request header; `null` or `undefined` for a
    * visitor who isn't signed in, who then reads public content only (the read token's groups aren't used for them). The
    * client needs a read token holding the groups. A signed-in visitor's requests skip the page cache and are `private`.
-   * Without the hook every request reads as a visitor who isn't signed in.
+   * Without the hook every request reads as a visitor who isn't signed in, as every prerendered page does.
    */
   visitor?: (context: Parameters<MiddlewareHandler>[0]) => Visitor | null | undefined | Promise<Visitor | null | undefined>;
   /**
@@ -161,7 +161,8 @@ function isPrerenderedRefusal(error: unknown): boolean {
 
 /**
  * The Aronia middleware: export it from `src/middleware.ts` (`export const onRequest = aroniaMiddleware(cms);`, or in a
- * `sequence`). For a prerendered page (a static build) it only binds the client, since there is no request to read.
+ * `sequence`). For a prerendered page (a static build) it only binds the client, as a visitor who isn't signed in, since
+ * there is no request to read.
  *
  * - `GET /__aronia/preview?path=…` (the bootstrap page), `POST /__aronia/preview` (checks the token with the CMS and sets
  *   the HttpOnly cookie), `/__aronia/preview/exit` and `/__aronia/preview/stream` (the SSE bridge) come from
@@ -319,7 +320,9 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
 
   return async (context, next) => {
     if (context.isPrerendered) {
-      setAronia(context.locals, { client: options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms, preview: null, page: null, tags: createTagCollector() });
+      // A static page has no visitor: it reads as one who isn't signed in, whatever groups the token holds (as the loader does).
+      const bound = options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms;
+      setAronia(context.locals, { client: bound.withVisitor(null), preview: null, page: null, tags: createTagCollector() });
       return next();
     }
     if (warnedDefaultOff && !warnedNoCache) {
