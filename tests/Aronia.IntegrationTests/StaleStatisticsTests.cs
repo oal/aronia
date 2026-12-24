@@ -31,9 +31,15 @@ public sealed class StaleStatisticsTests(ITestOutputHelper output)
             SET search_path = aronia;
             ALTER TABLE draft_routes SET (autovacuum_enabled = off);
             ALTER TABLE routes SET (autovacuum_enabled = off);
+            ALTER TABLE placements SET (autovacuum_enabled = off);
+            ALTER TABLE published_documents SET (autovacuum_enabled = off);
+            ALTER TABLE search_documents SET (autovacuum_enabled = off);
             """);
         await ExecuteAsync(connection, "VACUUM ANALYZE draft_routes");
         await ExecuteAsync(connection, "VACUUM ANALYZE routes");
+        await ExecuteAsync(connection, "VACUUM ANALYZE placements");
+        await ExecuteAsync(connection, "VACUUM ANALYZE published_documents");
+        await ExecuteAsync(connection, "VACUUM ANALYZE search_documents");
         await ExecuteAsync(connection, $"""
             INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
                 SELECT uuidv7(), 'story', 'main', 'active', e.created_at, e.created_by, n FROM entries e, generate_series(1, {Pages}) n WHERE e.id = '{home}';
@@ -50,6 +56,20 @@ public sealed class StaleStatisticsTests(ITestOutputHelper output)
                 SELECT 'canonical', 'nb', '/nb/fallback/p-' || e.revision, e.id, 'fallback', e.created_at FROM entries e WHERE e.type = 'story';
             INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
                 SELECT 'canonical', 'nb', '/nb/fallback/p-' || e.revision, e.id, 'redirect', e.created_at FROM entries e WHERE e.type = 'story';
+            INSERT INTO placements (entry_id, parent_id, sort_key, site_id, tree_path)
+                SELECT s.id, h.entry_id, 'x' || s.revision, 'main', h.tree_path || '/p-' || s.revision
+                FROM entries s, placements h WHERE s.type = 'story' AND h.entry_id = '{home}';
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+                SELECT 'main', e.id, 'en', 'story',
+                    jsonb_build_object('id', e.id, 'type', 'story', 'locale', 'en', 'sys', jsonb_build_object('url', '/moved/p-' || e.revision)),
+                    'h', e.created_at, ''
+                FROM entries e WHERE e.type = 'story';
+            UPDATE published_documents d SET etag = '"' || left(encode(sha256(convert_to(d.doc::text, 'UTF8')), 'hex'), 32) || '"'
+                WHERE d.site_id = 'main' AND d.locale = 'en' AND d.entry_id IN (SELECT id FROM entries WHERE type = 'story');
+            INSERT INTO search_documents (site_id, entry_id, locale, type, tsv, indexed_at, snippet_etag)
+                SELECT 'main', e.id, 'en', 'story', ''::tsvector, e.created_at, d.etag
+                FROM entries e JOIN published_documents d ON d.entry_id = e.id AND d.site_id = 'main' AND d.locale = 'en'
+                WHERE e.type = 'story';
             """);
         var pages = (Guid[])(await ScalarAsync(connection, "SELECT array_agg(id) FROM entries WHERE type = 'story'"))!;
         var paths = Enumerable.Range(1, Pages).Select(n => $"/was/p-{n}").ToArray();
@@ -66,41 +86,127 @@ public sealed class StaleStatisticsTests(ITestOutputHelper output)
             NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Jsonb,
         };
         var (shared, one) = (Guid.Empty, pages[..1]);
+        var homePath = (string)(await ScalarAsync(connection, $"SELECT tree_path FROM placements WHERE entry_id = '{home}'"))!;
 
         var tooMany = new List<string>();
         // The second: with the joins an estimate of one row leads to, had they come out a little cheaper.
         foreach (var settings in new[] { "", "SET enable_hashjoin = off; SET enable_mergejoin = off" })
         {
             await ExecuteAsync(connection, settings);
-            foreach (var (what, sql, parameters, asked) in new (string, string, object[], int)[]
+            foreach (var (what, sql, parameters, asked, allowed) in new (string, string, object[], int, int)[]
             {
-                ("the derived routes of all pages are deleted", PostgresContentStore.DeleteDerivedDraftRoutesSql, [shared, "main", "en", pages], Pages),
-                ("the derived route of one page is deleted", PostgresContentStore.DeleteDerivedDraftRoutesSql, [shared, "main", "en", one], 1),
-                ("what a page was projected to is deleted", PostgresContentStore.DeleteProjectedDraftRoutesSql, [shared, one[0], 0L, DBNull.Value], 1),
-                ("a page's route in a layer is read", PostgresContentStore.DraftRouteSql, [shared, "main", "en", one[0]], 1),
-                ("the routes of all pages are read", PostgresContentStore.EntryDraftRoutesSql, [pages, shared], Pages),
-                ("the routes of one page are read", PostgresContentStore.EntryDraftRoutesSql, [one, shared], 1),
-                ("the canonical routes of all pages are read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, pages], Pages),
-                ("the canonical route of one page is read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, one], 1),
-                ("redirects at the paths of all pages are deleted", PostgresContentStore.DeleteHistoryRedirectsSql, ["main", "en", paths], Pages),
+                ("the derived routes of all pages are deleted", PostgresContentStore.DeleteDerivedDraftRoutesSql, [shared, "main", "en", pages], Pages, 20),
+                ("the derived route of one page is deleted", PostgresContentStore.DeleteDerivedDraftRoutesSql, [shared, "main", "en", one], 1, 20),
+                ("what a page was projected to is deleted", PostgresContentStore.DeleteProjectedDraftRoutesSql, [shared, one[0], 0L, DBNull.Value], 1, 20),
+                ("a page's route in a layer is read", PostgresContentStore.DraftRouteSql, [shared, "main", "en", one[0]], 1, 20),
+                ("the routes of all pages are read", PostgresContentStore.EntryDraftRoutesSql, [pages, shared], Pages, 20),
+                ("the routes of one page are read", PostgresContentStore.EntryDraftRoutesSql, [one, shared], 1, 20),
+                ("the canonical routes of all pages are read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, pages], Pages, 20),
+                ("the canonical route of one page is read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, one], 1, 20),
+                ("redirects at the paths of all pages are deleted", PostgresContentStore.DeleteHistoryRedirectsSql, ["main", "en", paths], Pages, 20),
                 ("history redirects a publish replaces or a live fallback supersedes are deleted", PostgresContentStore.DeleteHistoryRedirectsForWriteSql,
-                    [sites, locales, paths, replaces, Prefixes()], Pages),
+                    [sites, locales, paths, replaces, Prefixes()], Pages, 20),
                 ("history redirects a publish writes are inserted", PostgresContentStore.InsertHistoryRedirectsSql,
-                    [sites, locales, paths, pages, leftKinds, created, expires, replaces, anchors, Prefixes()], Pages),
-                ("redirects at the paths of the moved pages' canonical routes are deleted", PostgresContentStore.DeleteSupersededRedirectsSql, [pages, "main", "en"], Pages),
-                ("redirects at the paths of the moved pages' fallback routes are deleted", PostgresContentStore.DeleteSupersededRedirectsSql, [pages, "canonical", "nb"], Pages),
+                    [sites, locales, paths, pages, leftKinds, created, expires, replaces, anchors, Prefixes()], Pages, 20),
+                ("redirects at the paths of the moved pages' canonical routes are deleted", PostgresContentStore.DeleteSupersededRedirectsSql, [pages, "main", "en"], Pages, 20),
+                ("redirects at the paths of the moved pages' fallback routes are deleted", PostgresContentStore.DeleteSupersededRedirectsSql, [pages, "canonical", "nb"], Pages, 20),
+                ("the routes of all pages below a move are moved", PostgresContentStore.MoveDescendantRoutesSql,
+                    ["main", "en", home, "/moved", "/elsewhere", Array.Empty<Guid>()], Pages, 60),
+                ("the placements of all pages below a move are moved", PostgresContentStore.MoveSubtreePlacementsSql, [homePath, homePath + "/x"], Pages, 20),
+                ("the pages below a move are read", PostgresContentStore.SubtreeSql, [home], Pages, 20),
+                ("the routes below a move are read", PostgresContentStore.DescendantRoutesSql, [home, "main", "en"], Pages, 20),
+                ("the moved descendants are read", PostgresContentStore.MovedDescendantsSql,
+                    [home, "main", "en", "/moved", "/elsewhere"], Pages, 60),
+                ("the visibility tree below a move is read", PostgresContentStore.VisibilityTreeSql, [new[] { home }], Pages, 20),
             })
             {
                 var (rows, plan) = await RowsAsync(connection, sql, parameters);
                 output.WriteLine($"{(settings.Length > 0 ? "nested loops only, " : "")}{what}: {rows} rows");
                 // Each row goes through a few nodes of its plan, for two layers; a join the wrong way round goes through them all for each page.
-                if (rows is 0 || rows > 20 * asked)
+                // A move of the routes looks each page up in several tables (a move is more than a plain read), hence its larger allowance.
+                if (rows is 0 || rows > allowed * asked)
                 {
                     tooMany.Add($"{what}: {rows} rows for {asked} pages\n{plan}");
                 }
             }
         }
         Assert.True(tooMany.Count == 0, string.Join("\n", tooMany));
+    }
+
+    /// <summary>
+    /// With statistics from after the rows, moving a small section in a large site touches its pages alone: each lookup goes through
+    /// an index, and moving all of them reads and writes in proportion to their number.
+    /// </summary>
+    [Fact]
+    public async Task Moving_a_section_with_current_statistics_reads_in_proportion_to_it()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' planner and its statistics (SQLite's: ManyPagesTests).");
+        const int SmallPages = 5;
+        await using var host = await Routes.StartAsync();
+        var home = Guid.Parse(await Routes.PageAsync(host, "home"));
+        var big = Guid.Parse(await Routes.PageAsync(host, "big", home.ToString()));
+        var small = Guid.Parse(await Routes.PageAsync(host, "small", home.ToString()));
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await ExecuteAsync(connection, $"""
+            SET search_path = aronia;
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+                SELECT uuidv7(), 'story', 'main', 'active', e.created_at, e.created_by, 100000 + n
+                FROM entries e, generate_series(1, {Pages}) n WHERE e.id = '{big}';
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+                SELECT uuidv7(), 'story', 'main', 'active', e.created_at, e.created_by, 200000 + n
+                FROM entries e, generate_series(1, {SmallPages}) n WHERE e.id = '{small}';
+            INSERT INTO placements (entry_id, parent_id, sort_key, site_id, tree_path)
+                SELECT s.id, b.entry_id, 'x' || s.revision, 'main', b.tree_path || '/p-' || s.revision
+                FROM entries s JOIN placements b ON b.entry_id = '{big}'
+                WHERE s.type = 'story' AND s.revision BETWEEN 100001 AND {100000 + Pages};
+            INSERT INTO placements (entry_id, parent_id, sort_key, site_id, tree_path)
+                SELECT s.id, b.entry_id, 'x' || s.revision, 'main', b.tree_path || '/p-' || s.revision
+                FROM entries s JOIN placements b ON b.entry_id = '{small}'
+                WHERE s.type = 'story' AND s.revision BETWEEN 200001 AND {200000 + SmallPages};
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'main', 'en',
+                    CASE WHEN s.revision < 200000 THEN '/big/p-' || s.revision ELSE '/small/p-' || s.revision END,
+                    s.id, 'canonical', s.created_at
+                FROM entries s
+                WHERE s.type = 'story' AND (s.revision BETWEEN 100001 AND {100000 + Pages} OR s.revision BETWEEN 200001 AND {200000 + SmallPages});
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+                SELECT 'main', s.id, 'en', 'story',
+                    jsonb_build_object('id', s.id, 'type', 'story', 'locale', 'en', 'sys',
+                        jsonb_build_object('url', CASE WHEN s.revision < 200000 THEN '/big/p-' || s.revision ELSE '/small/p-' || s.revision END)),
+                    'h', s.created_at, ''
+                FROM entries s
+                WHERE s.type = 'story' AND (s.revision BETWEEN 100001 AND {100000 + Pages} OR s.revision BETWEEN 200001 AND {200000 + SmallPages});
+            UPDATE published_documents d SET etag = '"' || left(encode(sha256(convert_to(d.doc::text, 'UTF8')), 'hex'), 32) || '"'
+                WHERE d.entry_id IN (SELECT id FROM entries WHERE type = 'story');
+            INSERT INTO search_documents (site_id, entry_id, locale, type, tsv, indexed_at, snippet_etag)
+                SELECT 'main', e.id, 'en', 'story', ''::tsvector, e.created_at, d.etag
+                FROM entries e JOIN published_documents d ON d.entry_id = e.id AND d.site_id = 'main' AND d.locale = 'en'
+                WHERE e.type = 'story';
+            ANALYZE placements;
+            ANALYZE routes;
+            ANALYZE published_documents;
+            ANALYZE search_documents;
+            """);
+        var (smallRows, smallPlan) = await RowsAsync(connection, PostgresContentStore.MoveDescendantRoutesSql,
+            ["main", "en", small, "/small", "/moved", Array.Empty<Guid>()]);
+        output.WriteLine($"a small section in a large one: {smallRows} rows\n{smallPlan}");
+        Assert.InRange(smallRows, 1, 100 * SmallPages);
+        Assert.DoesNotContain("Seq Scan", smallPlan, StringComparison.Ordinal);
+        var (subtreeRows, subtreePlan) = await RowsAsync(connection, PostgresContentStore.SubtreeSql, [small]);
+        output.WriteLine($"the small section's subtree: {subtreeRows} rows\n{subtreePlan}");
+        Assert.InRange(subtreeRows, 1, 20 * SmallPages);
+        var (routesRows, routesPlan) = await RowsAsync(connection, PostgresContentStore.DescendantRoutesSql, [small, "main", "en"]);
+        output.WriteLine($"the small section's routes: {routesRows} rows\n{routesPlan}");
+        Assert.InRange(routesRows, 1, 100 * SmallPages);
+        var (visibilityRows, visibilityPlan) = await RowsAsync(connection, PostgresContentStore.VisibilityTreeSql, [new[] { small }]);
+        output.WriteLine($"the small section's visibility tree: {visibilityRows} rows\n{visibilityPlan}");
+        Assert.InRange(visibilityRows, 1, 100 * SmallPages);
+        Assert.DoesNotContain("Seq Scan", visibilityPlan, StringComparison.Ordinal);
+        var (bigRows, bigPlan) = await RowsAsync(connection, PostgresContentStore.MoveDescendantRoutesSql,
+            ["main", "en", big, "/big", "/moved-big", Array.Empty<Guid>()]);
+        output.WriteLine($"the large section: {bigRows} rows\n{bigPlan}");
+        Assert.InRange(bigRows, 1, 60 * Pages);
     }
 
     /// <summary>
