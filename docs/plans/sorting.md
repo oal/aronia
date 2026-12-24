@@ -147,6 +147,10 @@ for old keys or old cursors: they are rebuilt at startup, and old cursors fail.
 An older build publishing or saving drafts on this database writes rows without keys or leaves the old key on rows it updates while the
 marker stays current: before the newer build starts, delete the `sort.keys` row from `system_keys` so startup rebuilds them.
 
+The same goes for a deploy that adds `[Sortable]` to a field while older hosts go on writing: a host keys by the applied model too, but
+learns of it up to ten seconds late. An entry it writes before that sorts as one without a value until it is written again or the keys are
+rebuilt.
+
 ## Tests
 
 - Part 1 (`tests/Aronia.Core.Tests/SortingTests.cs`, `SortingFixtureTests.cs`, `tests/Aronia.PropertyTests/SortingProperties.cs`,

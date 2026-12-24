@@ -140,7 +140,7 @@ public sealed class IndexedTextTests
         await using var host = await first.RestartAsync();
         var refused = await PublishAsync(host, repeated);
         Refused(refused, "handle", 2049);
-        Assert.Contains("leave [Filterable] and [Sortable] off", (string?)refused.Json["hint"], StringComparison.Ordinal);
+        Assert.Contains("leave [Filterable] (on a slug, [Sortable] too) off", (string?)refused.Json["hint"], StringComparison.Ordinal);
     }
 
     [Fact]

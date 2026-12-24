@@ -89,6 +89,9 @@ public sealed class FieldSchema
     /// </summary>
     public bool IndexesText { get; private set; }
 
+    /// <summary>The attributes to leave off for the field to have no value index, as an advice names them.</summary>
+    internal string ValueIndexAttributes => Kind == FieldKind.Text ? "[Filterable]" : "[Filterable] and [Sortable]";
+
     /// <summary>By this manifest alone.</summary>
     private bool _indexesText;
 

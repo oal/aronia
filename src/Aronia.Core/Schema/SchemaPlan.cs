@@ -1388,13 +1388,17 @@ public static class SchemaPlanner
         // A step that drops an index leaves older hosts without what they read: refreshing sort keys isn't a drop.
         var drops = actions.Any(a => a.Kind == SchemaActionKind.DropIndex);
         var safe = !drops;
-        var indexes = string.Join(", ", actions.Where(a => a.Index is not null).Select(a => a.Index));
+        var changed = actions.Where(a => a.Kind == (drops ? SchemaActionKind.DropIndex : SchemaActionKind.CreateIndex)).ToList();
+        var indexes = string.Join(", ", changed.Select(a => a.Index));
+        // A text field is filtered by its value's index and sorted by its key's; any other kind has one index for both.
+        var filters = field.Kind != FieldKind.Text || changed.Any(a => !a.SortKeyIndex);
+        var sorts = field.Kind != FieldKind.Text || changed.Any(a => a.SortKeyIndex);
         return new()
         {
             Kind = SchemaStepKind.Index, Type = type, Field = field.Key, ConsumerSafe = safe, ExpandCompatible = safe,
             Description = safe
-                ? $"Index '{type}.{field.Key}' for {(field.SortsByKey ? "sorting" : "filtering and sorting")} ({indexes})"
-                : $"Drop the index of '{type}.{field.Key}' (queries that filter or sort on it stop being supported)",
+                ? $"Index '{type}.{field.Key}' for {(filters && sorts ? "filtering and sorting" : filters ? "filtering" : "sorting")} ({indexes})"
+                : $"Drop the index of '{type}.{field.Key}' (queries that {(filters && sorts ? "filter or sort" : filters ? "filter" : "sort")} on it stop being supported)",
             Actions = actions,
         };
     }

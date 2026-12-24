@@ -65,6 +65,29 @@ public sealed class SortingFieldsCoreTests
         Assert.False(article.FindField("slug")!.SortsByKey);
     }
 
+    /// <summary>A text field is filtered by its value's index and sorted by its key's, so the step names what the index it makes or drops was for.</summary>
+    [Theory]
+    [InlineData("", "f", "Index 'article.summary' for filtering (aronia_f_article_summary)")]
+    [InlineData("", "s", "Index 'article.summary' for sorting (aronia_s_article_summary)")]
+    [InlineData("", "fs", "Index 'article.summary' for filtering and sorting (aronia_f_article_summary, aronia_s_article_summary)")]
+    [InlineData("s", "fs", "Index 'article.summary' for filtering (aronia_f_article_summary)")]
+    [InlineData("f", "fs", "Index 'article.summary' for sorting (aronia_s_article_summary)")]
+    [InlineData("fs", "s", "Drop the index of 'article.summary' (queries that filter on it stop being supported)")]
+    [InlineData("fs", "f", "Drop the index of 'article.summary' (queries that sort on it stop being supported)")]
+    [InlineData("fs", "", "Drop the index of 'article.summary' (queries that filter or sort on it stop being supported)")]
+    [InlineData("f", "s", "Drop the index of 'article.summary' (queries that filter on it stop being supported)")]
+    [InlineData("s", "f", "Drop the index of 'article.summary' (queries that sort on it stop being supported)")]
+    public void A_plans_index_step_says_what_the_index_is_for(string before, string after, string description)
+    {
+        const string Plain = """{ "key": "summary", "kind": "text", "required": false }""";
+        static string Field(string attributes) => Plain.Replace(" }", (attributes.Contains('f') ? ", \"filterable\": true" : "") + (attributes.Contains('s') ? ", \"sortable\": true" : "") + " }", StringComparison.Ordinal);
+
+        var step = Assert.Single(SchemaPlanner.Plan(With("sha256:before", (Plain, Field(before))), With("sha256:after", (Plain, Field(after)))).Steps, s => s.Kind == SchemaStepKind.Index);
+        Assert.Equal(description, step.Description);
+        var creates = description.StartsWith("Index", StringComparison.Ordinal);
+        Assert.Equal((creates, creates), (step.ConsumerSafe, step.ExpandCompatible));
+    }
+
     [Fact]
     public void A_documents_keys_are_its_title_and_every_sortable_text_field_in_its_locale()
     {

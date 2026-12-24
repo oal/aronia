@@ -586,7 +586,7 @@ public sealed class SortingFieldsTests
 
         var plan = await PlanAsync(host);
         var step = plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "index" && (string?)s["field"] == "note")!;
-        Assert.Equal("Drop the index of 'sorted.note' (queries that filter or sort on it stop being supported)", (string?)step["description"]);
+        Assert.Equal("Drop the index of 'sorted.note' (queries that sort on it stop being supported)", (string?)step["description"]);
         Assert.False((bool)step["consumerSafe"]!);
         Assert.False((bool)step["expandCompatible"]!);
         Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "dropIndex" && (string?)a["index"] == "aronia_s_sorted_note");
@@ -619,7 +619,7 @@ public sealed class SortingFieldsTests
 
         var plan = await PlanAsync(host);
         var step = plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "index" && (string?)s["field"] == "lede" && s["actions"]!.AsArray().Any(a => (string?)a!["kind"] == "dropIndex"))!;
-        Assert.Equal("Drop the index of 'sorted.lede' (queries that filter or sort on it stop being supported)", (string?)step["description"]);
+        Assert.Equal("Drop the index of 'sorted.lede' (queries that filter on it stop being supported)", (string?)step["description"]);
         Assert.False((bool)step["consumerSafe"]!);
         Assert.False((bool)step["expandCompatible"]!);
         Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "dropIndex" && (string?)a["index"] == "aronia_f_sorted_lede");
@@ -668,7 +668,7 @@ public sealed class SortingFieldsTests
     }
 
     [Fact]
-    public async Task A_plan_pruning_a_retired_sortable_field_drops_its_key_and_index_and_a_kind_change_is_refused_with_its_actions()
+    public async Task A_plan_pruning_a_retired_sortable_field_drops_its_key_and_index_and_a_kind_change_is_refused_without_actions()
     {
         await using var host = await StartAsync();
         var id = Guid.Parse(await CreateSortedAsync(host, "One", "Ålesund"));

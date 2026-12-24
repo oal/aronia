@@ -216,7 +216,7 @@ internal static class SchemaAnalysis
             {
                 foreach (var entry in await ctx.Content.GetEntriesWithLongTextAsync(was!.Key, field.Key, FieldValues.MaxIndexedBytes, ct).ConfigureAwait(false))
                 {
-                    Add(field, entry, $"'{field.Key}' is a computed value there: leave [Filterable] and [Sortable] off the new field in this deploy, and add them in the next");
+                    Add(field, entry, $"'{field.Key}' is a computed value there: leave {field.ValueIndexAttributes} off the new field in this deploy, and add what you left off in the next");
                 }
             }
             await foreach (var page in PublishedValuesAsync(ctx, plan, code, type.Key, [.. steps.Select(s => s.Key)], ct).ConfigureAwait(false))
@@ -224,7 +224,7 @@ internal static class SchemaAnalysis
                 foreach (var value in page.Where(v => v.Value is JsonValue text && text.TryGetValue<string>(out var written) && FieldValues.IsTooLongToIndex(written)))
                 {
                     Add(value.Field, value.Entry, was is not null && type.Key.EarlierField(value.Field, was) is { Retired: true }
-                        ? $"'{value.Field.Key}' is retired, so nobody can shorten it: leave [Filterable] and [Sortable] off it"
+                        ? $"'{value.Field.Key}' is retired, so nobody can shorten it: leave {value.Field.ValueIndexAttributes} off it"
                         : Shorten);
                 }
             }
