@@ -384,7 +384,14 @@ public sealed partial class OperationExecutor(
             }
             if (call.Confirm is not null)
             {
-                await CheckExternalStateAsync(call, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await CheckExternalStateAsync(call, cancellationToken).ConfigureAwait(false);
+                }
+                catch (ProblemException ex) when (call.KeyClaimed || call.ExternalClaimed)
+                {
+                    throw new ProblemException(WithSpentClaim(ex.Problem, call)) { Entry = ex.Entry };
+                }
             }
         }
 
@@ -393,7 +400,14 @@ public sealed partial class OperationExecutor(
         if (preparer is not null)
         {
             // Before the transaction, and once: a retry below runs the handler again on what it prepared, unless the handler says it is out of date.
-            await PrepareAsync(preparer).ConfigureAwait(false);
+            try
+            {
+                await PrepareAsync(preparer).ConfigureAwait(false);
+            }
+            catch (ProblemException ex) when (operation.Metadata.Effect == Effect.External && (call.KeyClaimed || call.ExternalClaimed))
+            {
+                throw new ProblemException(WithSpentClaim(ex.Problem, call)) { Entry = ex.Entry };
+            }
             if (!options.DryRun && operation.Metadata.Effect == Effect.External)
             {
                 call.ExternalMayHaveActed = true;
@@ -411,7 +425,7 @@ public sealed partial class OperationExecutor(
             }
             catch (Exception ex) when (attempt < MaxAttempts && RunsAgain(ex))
             {
-                if (operation.Metadata.Effect == Effect.External && call.RealHandlerEntered && preparer is null)
+                if (operation.Metadata.Effect == Effect.External && call.RealHandlerEntered && preparer is null && !call.HandlerOnlyWrites)
                 {
                     // A handler that sends may already have acted: it is never run again under the same claim.
                     throw ExternalFailure(call, ex);
@@ -433,7 +447,7 @@ public sealed partial class OperationExecutor(
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
             {
-                if (operation.Metadata.Effect == Effect.External && call.RealHandlerEntered && preparer is null)
+                if (operation.Metadata.Effect == Effect.External && call.RealHandlerEntered && preparer is null && !call.HandlerOnlyWrites)
                 {
                     throw ExternalFailure(call, ex);
                 }
@@ -445,6 +459,12 @@ public sealed partial class OperationExecutor(
             {
                 LogOutOfLocks(logger, ex, operation.Name);
                 throw call.ExternalMayHaveActed ? ExternalFailure(call, ex) : Fail.LockTableFull();
+            }
+            catch (ProblemException ex) when (!call.ExternalMayHaveActed && (call.KeyClaimed || call.ExternalClaimed))
+            {
+                // The claim is spent, but nothing can have acted outside Aronia yet (a handler that only writes in its
+                // transaction, or a failure before preparation or the handler ran).
+                throw new ProblemException(WithSpentClaim(ex.Problem, call)) { Entry = ex.Entry };
             }
             catch (Exception ex) when (call.ExternalMayHaveActed && ex is not OperationCanceledException)
             {
@@ -530,6 +550,9 @@ public sealed partial class OperationExecutor(
 
         /// <summary>What the operation's <see cref="IOperationPreparer"/> did before the transaction.</summary>
         public object? Prepared { get; set; }
+
+        /// <summary>An external operation whose handler only writes in its transaction, so a failure in it hasn't acted outside Aronia.</summary>
+        public bool HandlerOnlyWrites { get; } = input is IExternalHandlerWritesOnly;
     }
 
     private Dictionary<string, IOperationPreparer>? _preparers;
@@ -568,7 +591,7 @@ public sealed partial class OperationExecutor(
             if (!options.DryRun && operation.Metadata.Effect == Effect.External)
             {
                 call.RealHandlerEntered = true;
-                if (call.ExternalClaimed || call.KeyClaimed)
+                if ((call.ExternalClaimed || call.KeyClaimed) && !call.HandlerOnlyWrites)
                 {
                     call.ExternalMayHaveActed = true;
                 }
@@ -719,6 +742,19 @@ public sealed partial class OperationExecutor(
 
     private static Problem WithExternalWarning(Problem problem, Call call) =>
         problem with { Hint = problem.Hint is { Length: > 0 } hint ? hint + " " + ExternalActedWarning(call) : ExternalActedWarning(call) };
+
+    private static Problem WithSpentClaim(Problem problem, Call call)
+    {
+        var spent = call.KeyClaimed && call.ExternalClaimed
+            ? "The idempotency key is spent, and so is the confirm token; use a new key and run the dry run again."
+            : call.KeyClaimed
+                ? "The idempotency key is spent; use a new key for a new call."
+                : call.ExternalClaimed
+                    ? "The confirm token is spent; run the dry run again."
+                    : "";
+        return spent.Length == 0 ? problem
+            : problem with { Hint = problem.Hint is { Length: > 0 } hint ? hint + " " + spent : spent };
+    }
 
     private static string ExternalActedWarning(Call call) =>
         "It may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before " +

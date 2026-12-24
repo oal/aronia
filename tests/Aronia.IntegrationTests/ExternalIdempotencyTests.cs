@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Operations;
 using Aronia.Plans;
+using Aronia.Problems;
 using Aronia.Storage;
 using Aronia.TestStorage;
 using Aronia.Testing;
@@ -419,6 +420,151 @@ public sealed class ExternalIdempotencyTests
             r.Headers.Add("Idempotency-Key", secondKey);
         })).Expect(HttpStatusCode.OK);
         Assert.Equal(2, Announced(word));
+    }
+
+    [Fact]
+    public async Task A_redelivery_of_an_unknown_delivery_spends_the_key_without_saying_it_may_have_acted()
+    {
+        await using var host = await Hosts.StartAsync();
+        var path = $"webhooks/deliveries/{Guid.NewGuid()}/redeliver";
+        var key = $"missing-delivery-{Guid.NewGuid():n}";
+        var reply = (await host.Authoring.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key)))
+            .Problem(HttpStatusCode.NotFound, "not_found", "delivery");
+        var hint = (string?)reply["hint"];
+        Assert.Contains("idempotency key is spent", hint, StringComparison.Ordinal);
+        Assert.Contains("new key", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("may already have acted", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("may already have acted", (string?)reply["detail"] ?? "", StringComparison.Ordinal);
+
+        (await host.Authoring.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+    }
+
+    [Fact]
+    public async Task Testing_an_unknown_webhook_spends_the_key_without_saying_it_may_have_acted()
+    {
+        await using var host = await Hosts.StartAsync();
+        var path = $"webhooks/{Guid.NewGuid()}/test";
+        var key = $"missing-webhook-{Guid.NewGuid():n}";
+        var reply = (await host.Authoring.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key)))
+            .Problem(HttpStatusCode.NotFound, "not_found", "webhook");
+        var hint = (string?)reply["hint"];
+        Assert.Contains("idempotency key is spent", hint, StringComparison.Ordinal);
+        Assert.Contains("new key", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("may already have acted", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("may already have acted", (string?)reply["detail"] ?? "", StringComparison.Ordinal);
+
+        (await host.Authoring.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+    }
+
+    [Fact]
+    public async Task A_stale_token_with_a_key_keeps_approval_stale_and_says_the_key_is_spent()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        var started = await StartAsync(receiver);
+        await using var host = started.Host;
+        var path = $"webhooks/{started.Webhook}/test";
+        var token = await DryRunAsync(host.Authoring, path);
+        (await host.Authoring.PatchJson($"webhooks/{started.Webhook}", new JsonObject { ["url"] = receiver.Url("renamed") })).Expect(HttpStatusCode.OK);
+        var key = $"stale-key-{Guid.NewGuid():n}";
+        var reply = (await host.Authoring.PostJson(path, null, r =>
+        {
+            r.Headers.Add("Aronia-Confirm-Token", token);
+            r.Headers.Add("Idempotency-Key", key);
+        })).Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+        var hint = (string?)reply["hint"];
+        Assert.Contains("idempotency key is spent", hint, StringComparison.Ordinal);
+        Assert.Contains("new key", hint, StringComparison.Ordinal);
+        Assert.Contains("confirm token", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("may already have acted", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("may already have acted", (string?)reply["detail"] ?? "", StringComparison.Ordinal);
+        Assert.Empty(receiver.Requests);
+
+        (await host.Authoring.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+    }
+
+    [Fact]
+    public async Task A_missing_webhook_after_a_dry_run_spends_the_key_and_token()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        var started = await StartAsync(receiver);
+        await using var host = started.Host;
+        var path = $"webhooks/{started.Webhook}/test";
+        var token = await DryRunAsync(host.Authoring, path);
+        (await host.Authoring.PostJson($"webhooks/{started.Webhook}/delete")).Expect(HttpStatusCode.OK);
+        var key = $"deleted-webhook-{Guid.NewGuid():n}";
+        var reply = (await host.Authoring.PostJson(path, null, r =>
+        {
+            r.Headers.Add("Aronia-Confirm-Token", token);
+            r.Headers.Add("Idempotency-Key", key);
+        })).Problem(HttpStatusCode.NotFound, "not_found", "webhook");
+        var hint = (string?)reply["hint"];
+        Assert.Contains("idempotency key is spent", hint, StringComparison.Ordinal);
+        Assert.Contains("new key", hint, StringComparison.Ordinal);
+        Assert.Contains("confirm token", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("may already have acted", hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("may already have acted", (string?)reply["detail"] ?? "", StringComparison.Ordinal);
+        Assert.Empty(receiver.Requests);
+
+        (await host.Authoring.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+    }
+
+    [Fact]
+    public async Task Another_actor_with_the_same_key_acts_once_and_gets_its_own_replay()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        var started = await StartAsync(receiver);
+        await using var host = started.Host;
+        var service = (await host.ExecuteAsync(new Operations.Tokens.CreateToken
+        {
+            Name = "deploy", Kind = "service", Roles = ["admin"], Scopes = ["admin"],
+        })).Secret!;
+        using var other = host.CreateAuthoringClient(service);
+        var path = $"webhooks/{started.Webhook}/test";
+        var key = $"same-key-{Guid.NewGuid():n}";
+
+        var first = (await host.Authoring.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key))).Expect(HttpStatusCode.OK);
+        var firstReplay = (await host.Authoring.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key))).Expect(HttpStatusCode.OK);
+        Assert.Equal("true", firstReplay.Header("Aronia-Idempotent-Replay"));
+        Assert.Equal((string?)first.Json["id"], (string?)firstReplay.Json["id"]);
+
+        var second = (await other.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key))).Expect(HttpStatusCode.OK);
+        var secondReplay = (await other.PostJson(path, null, r => r.Headers.Add("Idempotency-Key", key))).Expect(HttpStatusCode.OK);
+        Assert.Equal("true", secondReplay.Header("Aronia-Idempotent-Replay"));
+        Assert.Equal((string?)second.Json["id"], (string?)secondReplay.Json["id"]);
+        Assert.NotEqual((string?)first.Json["id"], (string?)second.Json["id"]);
+        Assert.Equal(2, receiver.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_cancelled_call_with_only_a_key_leaves_it_spent()
+    {
+        await using var host = await StartModuleAsync();
+        var word = $"cancel-key-{Guid.NewGuid():n}";
+        var key = $"cancel-{word}";
+        var waiter = AnnounceHandler.Waiters.GetOrAdd(word, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var call = host.Executor.ExecuteAsync(new Announce { Word = word, Wait = true },
+            new ExecutionOptions(host.Actor) { IdempotencyKey = key }, cts.Token);
+        await waiter.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await call.WaitAsync(TimeSpan.FromSeconds(15), Ct));
+        Assert.Equal(0, Announced(word));
+
+        using var retry = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        retry.CancelAfter(TimeSpan.FromSeconds(15));
+        var again = await Assert.ThrowsAsync<ProblemException>(() => host.Executor.ExecuteAsync(new Announce { Word = word, Wait = true },
+            new ExecutionOptions(host.Actor) { IdempotencyKey = key }, retry.Token)).WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        Assert.Equal(("conflict", "concurrentChange"), (again.Problem.Code.WireName(), again.Problem.Reason));
+        Assert.Contains("check there", again.Problem.Hint, StringComparison.Ordinal);
+        Assert.Equal(0, Announced(word));
+
+        (await host.Authoring.PostJson("test-module/announce", new JsonObject { ["word"] = word },
+            r => r.Headers.Add("Idempotency-Key", $"fresh-{word}"))).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, Announced(word));
     }
 
     [Fact]

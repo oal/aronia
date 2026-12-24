@@ -599,12 +599,12 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   operation whose sending is not in a preparer is never rerun once its real handler has been entered: a deadlock,
   serialization failure, `RunAgain`, entries busy or handler failure ends in a typed problem saying it may already have
   acted outside Aronia. One with a preparer may rerun its handler, because the preparer ran once.
-  A call that fails after the claim (a handler error, cancellation or crash) leaves the token claimed with no result:
-  the same token never acts again. A call that finds the token claimed by another that hasn't stored a result answers
-  `conflict`/`concurrentChange` without acting and says the operation may already have acted outside Aronia; check
-  there (for a webhook, at its receiver) before confirming again with a new dry run. A call whose own failure came after
-  it may have sent says the message was sent or may have been in its answer. Once the first stored its result, a repeat
-  answers it with `repeated: true`.
+  A call that fails after the claim (a handler error, cancellation or crash, `conflict`/`approvalStale` or a missing
+  target) leaves the token claimed with no result: the same token never acts again. A call that finds the token claimed
+  by another that hasn't stored a result answers `conflict`/`concurrentChange` without acting and says the operation may
+  already have acted outside Aronia; check there (for a webhook, at its receiver) before confirming again with a new dry
+  run. A call whose own failure came after it may have sent says the message was sent or may have been in its answer.
+  Once the first stored its result, a repeat answers it with `repeated: true`.
 - As built (M3): the dry run returns the token in the `Aronia-Confirm-Token` header (with
   `Aronia-Confirm-Token-Expires`), and the real call sends it back in the same header (or `?confirmToken=`). The
   state the token binds to is what the operation observed while it ran: each entry's lifecycle, parts and drafts as
@@ -681,10 +681,14 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   that failed or died after claiming it, answers `conflict`/`concurrentChange` without acting and says the operation
   may already have acted outside Aronia: check there (for a webhook, at its receiver) before using a new key (and a new
   dry run, when a confirm token was spent). The same key never acts again once claimed; a call refused before the claim
-  (authorization, validation, bad input, an invalid or spent confirm token, a missing required token) claims nothing. A
-  call whose own failure came after it may have sent says the message was sent or may have been in its answer. A
-  secret shown once (a token's, a service client's, a webhook's, a preview link) is never stored: the replay has `null`
-  in its place ([09](09-security.md#identity)). Dry runs and reads ignore the key and claim nothing.
+  (authorization, validation, bad input, an invalid or spent confirm token, a missing required token) claims nothing,
+  while `conflict`/`approvalStale` and a missing target after the claim spend the key too, as does any later failure,
+  cancellation or crash. A call whose own failure came after it may have sent says the message was sent or may have been
+  in its answer. Calling an operation that acts outside Aronia from an event handler belongs in a job instead: on
+  SQLite, a session begun after the handler's session has written joins its transaction, so the key's claim isn't
+  durable until the handler commits and the operation could act twice if that transaction rolls back. A secret shown
+  once (a token's, a service client's, a webhook's, a preview link) is never stored: the replay has `null` in its place
+  ([09](09-security.md#identity)). Dry runs and reads ignore the key and claim nothing.
 
 ### Write results
 

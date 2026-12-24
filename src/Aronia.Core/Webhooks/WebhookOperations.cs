@@ -164,7 +164,7 @@ public sealed record ListDeliveries : IOperation<DeliveryList>
 [OperationExample("Replay a delivery", """{ "delivery": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationReasons(NotFoundReason.Delivery)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record RedeliverWebhook : IOperation<DeliveryView>
+public sealed record RedeliverWebhook : IOperation<DeliveryView>, IExternalHandlerWritesOnly
 {
     public required Guid Delivery { get; init; }
 }
