@@ -4,9 +4,9 @@ using System.Net.Sockets;
 using System.Text;
 
 /// <summary>
-/// Answers what .NET has allocated and collected, on a loopback port, so the harness needs no diagnostics tool attached to
-/// the host it measures. A connection sends one line (<c>read</c>, or <c>collect</c> for a full collection first) and gets
-/// one line of JSON. The runtime finds the class by its name, which has no namespace.
+/// Answers what .NET has allocated and collected and what the JIT has compiled, on a loopback port, so the harness needs
+/// no diagnostics tool attached to the host it measures. A connection sends one line (<c>read</c>, or <c>collect</c> for
+/// a full collection first) and gets one line of JSON. The runtime finds the class by its name, which has no namespace.
 /// </summary>
 internal static class StartupHook
 {
@@ -38,7 +38,7 @@ internal static class StartupHook
                 }
                 var info = GC.GetGCMemoryInfo();
                 stream.Write(Encoding.ASCII.GetBytes(string.Create(CultureInfo.InvariantCulture,
-                    $$"""{"allocated":{{GC.GetTotalAllocatedBytes()}},"heap":{{GC.GetTotalMemory(false)}},"committed":{{info.TotalCommittedBytes}},"gen0":{{GC.CollectionCount(0)}},"gen2":{{GC.CollectionCount(2)}},"pauseMs":{{GC.GetTotalPauseDuration().TotalMilliseconds}}}""") + "\n"));
+                    $$"""{"allocated":{{GC.GetTotalAllocatedBytes()}},"heap":{{GC.GetTotalMemory(false)}},"committed":{{info.TotalCommittedBytes}},"gen0":{{GC.CollectionCount(0)}},"gen2":{{GC.CollectionCount(2)}},"pauseMs":{{GC.GetTotalPauseDuration().TotalMilliseconds}},"compiled":{{System.Runtime.JitInfo.GetCompiledMethodCount(false)}},"compileMs":{{System.Runtime.JitInfo.GetCompilationTime(false).TotalMilliseconds}},"compiledIL":{{System.Runtime.JitInfo.GetCompiledILBytes(false)}}}""") + "\n"));
             }
             catch (IOException)
             {

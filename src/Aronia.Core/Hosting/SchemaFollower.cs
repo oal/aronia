@@ -105,11 +105,12 @@ public sealed partial class SchemaFollower(IStorage storage, SchemaRegistry regi
             {
                 return false;
             }
+            // The database is ready for this build: tasks read by the model it serves.
+            registry.Set(view with { IsWaiting = false });
             foreach (var task in tasks ?? [])
             {
                 await task.RunSiteOnlyAsync(cancellationToken).ConfigureAwait(false);
             }
-            registry.Set(view with { IsWaiting = false });
             LogReady(logger, latest.Hash);
         }
         return true;

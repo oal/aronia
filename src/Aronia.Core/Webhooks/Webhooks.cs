@@ -119,6 +119,12 @@ public interface IAroniaStartupTask
 }
 
 /// <summary>
+/// A startup task that runs after the schema plan, so it reads by the model the database has applied (its
+/// <see cref="IAroniaStartupTask.RunAsync"/> on other hosts runs before the plan).
+/// </summary>
+public interface IStartupAfterSchema : IAroniaStartupTask;
+
+/// <summary>
 /// Webhook payloads (docs/spec/10-platform.md#webhooks). Thin: the event's ids, type, actor, typed payload and cache
 /// tags. Every body has the Standard Webhooks shape <c>{ "type", "timestamp", "data" }</c>.
 /// </summary>

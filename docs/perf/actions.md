@@ -58,6 +58,8 @@ with those only roughly.
 | `start` | From the process' start to `/health/ready`, on a database that has the content |
 
 - **Host CPU, allocated, statements, Postgres ms:** per action. Work that follows in the background (search documents) is mostly left out.
+- **Compiled and compiled ms:** methods the JIT compiled and the time it spent compiling them during the action (`System.Runtime.JitInfo`), and
+  **connections**: connections the host opened during it (Postgres' client backends). They are in the result JSON, not in the tables.
 - **Allocated** is what .NET handed out, not what it holds. It costs CPU and drives how far the memory grows.
 - **Host at most:** memory the kernel can't take back (heaps, compiled code), looked at every 50 ms. Files in the page cache aren't in it, so
   it is lower than the process' resident set.

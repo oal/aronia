@@ -106,6 +106,8 @@ function probe(command = 'read') {
 const sql = text => execFileSync(cli, ['exec', pgName, 'psql', '-h', '127.0.0.1', '-p', String(pgPort), '-U', 'postgres', 'aronia', '-Atc', text], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 /** Statements Postgres ran and the time it took, the harness's own left out. */
 const statements = () => { const [n, t] = sql("SELECT coalesce(sum(calls), 0), coalesce(sum(total_exec_time + total_plan_time), 0) FROM pg_stat_statements WHERE query NOT LIKE '%pg_stat_statements%'").split('|'); return { n: +n, ms: +t }; };
+/** Backends the host has open, plus the one psql is asking from. */
+const backends = () => +sql("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend'");
 
 // --- one profile's machine -----------------------------------------------------------------------------------------
 async function machine(name, index, counting) {
@@ -157,7 +159,7 @@ async function machine(name, index, counting) {
 }
 
 // --- measuring -----------------------------------------------------------------------------------------------------
-const snapshot = async m => ({ cpu: cpuMs(m.host), probe: await probe(), db: m.postgres ? statements() : null });
+const snapshot = async m => ({ cpu: cpuMs(m.host), probe: await probe(), db: m.postgres ? { ...statements(), backends: backends() } : null });
 /** Waits until what an action left behind (search documents, webhooks) is done, so it isn't counted as the next one's. */
 async function quiet(m, calm = 300, atMost = 15000) {
   for (let waited = 0, still = 0; waited < atMost && still < calm; waited += 100) {
@@ -169,7 +171,7 @@ async function quiet(m, calm = 300, atMost = 15000) {
 /** Runs one(i) n times, one after the other; pushes the times and what each call took of the host. ready(i) comes before it, unmeasured. */
 async function measure(m, into, name, n, one, { before } = {}) {
   if (options.only && !name.includes(options.only) && !name.startsWith('seed')) return;
-  const result = into[name] ??= { ms: [], cpuMs: [], allocatedMB: [], statements: [], dbMs: [], peakMB: [], postgresPeakMB: [] };
+  const result = into[name] ??= { ms: [], cpuMs: [], allocatedMB: [], statements: [], dbMs: [], connections: [], compiled: [], compileMs: [], peakMB: [], postgresPeakMB: [] };
   const each = before !== undefined;
   m.doing = name;
   await quiet(m);
@@ -178,8 +180,12 @@ async function measure(m, into, name, n, one, { before } = {}) {
   look();
   const watch = setInterval(look, 50);
   try {
-    const totals = { cpu: 0, allocated: 0, n: 0, dbMs: 0 };
-    const add = (a, b) => { totals.cpu += b.cpu - a.cpu; totals.allocated += b.probe.allocated - a.probe.allocated; if (a.db) { totals.n += b.db.n - a.db.n; totals.dbMs += b.db.ms - a.db.ms; } };
+    const totals = { cpu: 0, allocated: 0, n: 0, dbMs: 0, connections: 0, compiled: 0, compileMs: 0 };
+    const add = (a, b) => {
+      totals.cpu += b.cpu - a.cpu; totals.allocated += b.probe.allocated - a.probe.allocated;
+      totals.compiled += b.probe.compiled - a.probe.compiled; totals.compileMs += b.probe.compileMs - a.probe.compileMs;
+      if (a.db) { totals.n += b.db.n - a.db.n; totals.dbMs += b.db.ms - a.db.ms; totals.connections += b.db.backends - a.db.backends; }
+    };
     let from = each ? null : await snapshot(m);
     for (let i = 0; i < n; i++) {
       const ours = async f => { try { return await f(); } catch (e) { e.action = true; throw e; } };
@@ -197,6 +203,9 @@ async function measure(m, into, name, n, one, { before } = {}) {
     result.allocatedMB.push(totals.allocated / n / 1048576);
     result.statements.push(m.postgres ? totals.n / n : null);
     result.dbMs.push(m.postgres ? totals.dbMs / n : null);
+    result.connections.push(totals.connections / n);
+    result.compiled.push(totals.compiled / n);
+    result.compileMs.push(totals.compileMs / n);
     result.peakMB.push(peak);
     result.postgresPeakMB.push(m.postgres ? postgresPeak : null);
   } finally { clearInterval(watch); }
@@ -340,11 +349,13 @@ async function roundOf(m, into, memory, index, skipped) {
   await idle(m, memory, 'after the work');
   m.stop();
 
-  const started = into['start'] ??= { ms: [], cpuMs: [], allocatedMB: [], statements: [], dbMs: [], peakMB: [], postgresPeakMB: [] };
-  const db = m.postgres ? statements() : null;
+  const started = into['start'] ??= { ms: [], cpuMs: [], allocatedMB: [], statements: [], dbMs: [], connections: [], compiled: [], compileMs: [], peakMB: [], postgresPeakMB: [] };
+  const db = m.postgres ? { ...statements(), backends: backends() } : null;
   started.ms.push(await m.start());
   const after = await snapshot(m);
-  started.cpuMs.push(after.cpu); started.allocatedMB.push(after.probe.allocated / 1048576); started.statements.push(db && after.db.n - db.n); started.dbMs.push(db && after.db.ms - db.ms); started.peakMB.push(needed(m.host)); started.postgresPeakMB.push(m.postgres ? needed(m.postgres) : null);
+  started.cpuMs.push(after.cpu); started.allocatedMB.push(after.probe.allocated / 1048576); started.statements.push(db && after.db.n - db.n); started.dbMs.push(db && after.db.ms - db.ms);
+  started.connections.push(db && after.db.backends - db.backends); started.compiled.push(after.probe.compiled); started.compileMs.push(after.probe.compileMs);
+  started.peakMB.push(needed(m.host)); started.postgresPeakMB.push(m.postgres ? needed(m.postgres) : null);
   await time('site: first page after a start', 1, () => page('/'));
   m.stop();
 
@@ -404,7 +415,9 @@ for (const name of names) {
   if (counts) for (const [what, r] of Object.entries(into)) r.allocatedMB = counted[what]?.allocatedMB ?? [];
   // Times are of every round's calls together; the rest is the median of the rounds.
   const actions = Object.fromEntries(Object.entries(into).filter(([, r]) => r.ms.length).map(([what, r]) => [what, { n: r.ms.length, p50: round(quantile(r.ms, 0.5), 2), p95: r.ms.length >= 20 ? round(quantile(r.ms, 0.95), 2) : null,
-    cpuMs: round(median(r.cpuMs), 2), allocatedMB: round(median(r.allocatedMB), 3), statements: round(median(r.statements)), dbMs: round(median(r.dbMs), 2), peakMB: round(median(r.peakMB), 0), postgresPeakMB: round(median(r.postgresPeakMB), 0) }]));
+    cpuMs: round(median(r.cpuMs), 2), allocatedMB: round(median(r.allocatedMB), 3), statements: round(median(r.statements)), dbMs: round(median(r.dbMs), 2),
+    connections: round(median(r.connections)), compiled: round(median(r.compiled)), compileMs: round(median(r.compileMs), 2),
+    peakMB: round(median(r.peakMB), 0), postgresPeakMB: round(median(r.postgresPeakMB), 0) }]));
   const settled = Object.fromEntries(Object.entries(memory).map(([what, rounds]) => [what, Object.fromEntries(Object.keys(rounds[0]).map(k => [k, round(median(rounds.map(r => r[k])))]))]));
   const result = { ...about, profile: name, limits: { ...p, mayFail: undefined }, failures, ...(skipped.size ? { skipped: [...skipped] } : {}), actions, memory: settled };
   const file = join(work, `${name}.json`);
