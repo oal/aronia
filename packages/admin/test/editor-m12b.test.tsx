@@ -294,6 +294,26 @@ describe("history", () => {
   });
 });
 
+describe("history in a changeset", () => {
+  it("names an entry only the changeset has", async () => {
+    const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ec1";
+    const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ea1";
+    const h = host(((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, title: "Spring", description: null, kind: "manual", state: "open", contentHash: "h", version: 1, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "ola@example.com", client: null, name: null }, entries: [] } };
+      if (path === `${BASE}/entries/${ID}/versions`) return { status: 200, body: VERSIONS };
+      if (path === `${BASE}/entries/${ID}/diff`) {
+        return { status: 200, body: { entry: ID, type: "article", from: "v-1", to: "draft", parts: [{ locale: "en", before: true, after: true, changes: [{ path: "author", before: null, after: { id: AUTHOR, type: "author" } }] }] } };
+      }
+      if (path === `${BASE}/entries/${AUTHOR}` && url(call).searchParams.get("changeset") === CS) return { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { title: "Ingrid Berg", url: null, site: null }, fields: {} } };
+      return undefined;
+    }));
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(await within(await screen.findByTestId("history-diff")).findByText("Ingrid Berg")).toBeTruthy();
+  });
+});
+
 describe("discard", () => {
   it("shows what a dry run says is lost for the chosen locale, honours the confirmation, and reads again", async () => {
     let discarded = false;

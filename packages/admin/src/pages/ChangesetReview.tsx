@@ -91,7 +91,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   const model = useMemo(() => readForm(schema.data?.manifest, i18n.lang), [schema.data, i18n.lang]);
 
   const changedValues = useMemo(() => (loaded?.entries ?? []).flatMap((entry) => entry.parts.flatMap((part) => part.changes.flatMap((change) => [change.before, change.after]))), [loaded]);
-  const titles = useReferenceTitles(changedValues);
+  const titles = useReferenceTitles(changedValues, id);
   // The Reviewed ticks (Checked, for a published changeset) the compare route keeps in this browser, shown on each entry here too.
   const user = useSessionInfo()?.user.id ?? null;
   const { ticks, set: setTick } = useReviewed(user, id);

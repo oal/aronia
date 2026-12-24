@@ -5,7 +5,7 @@ import { manifest, pictures } from "../../testing/fixtures.js";
 import { useI18n } from "../i18n/i18n.js";
 import { groupChanges, type Change } from "../model/diff.js";
 import { readForm } from "../model/form.js";
-import { FieldChanges, FieldValue, type Titles } from "./FieldDiff.js";
+import { FieldChanges, FieldValue, type EntryTitle, type Titles } from "./FieldDiff.js";
 
 const doc = (...paragraphs: (string | JsonValue)[]): JsonValue => ({
   type: "doc",
@@ -19,6 +19,12 @@ const paragraph = (...pieces: (string | [text: string, href: string])[]): JsonVa
   content: pieces.map((piece) => (typeof piece === "string" ? { type: "text", text: piece } : { type: "text", text: piece[0], marks: [{ type: "link", attrs: { kind: "external", href: piece[1] } }] })),
 });
 
+/** A paragraph with a link to an entry. */
+const toEntry = (before: string, text: string, id: string, after: string, attrs: { anchor?: string } = {}): JsonValue => ({
+  type: "paragraph",
+  content: [{ type: "text", text: before }, { type: "text", text, marks: [{ type: "link", attrs: { kind: "internal", ref: { id, type: "landingPage" }, ...attrs } }] }, { type: "text", text: after }],
+});
+
 const quote: JsonValue = { type: "component", attrs: { key: "q1", componentType: "quote", fields: { text: "Plant in April, and the courtyard is green by June.", by: "Ingrid Berg" } } };
 
 const cell = (text: string, header = false): JsonValue => ({ type: header ? "tableHeader" : "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
@@ -27,11 +33,25 @@ const table = (...rows: string[][]): JsonValue => ({ type: "table", content: row
 const BLOSSOM = "0195f3b0-0000-7000-8000-00000000d001";
 const OAK = "0195f3b0-0000-7000-8000-00000000d002";
 
-const titles: Titles = new Map([
+/** Two pages with one title, one nobody titled, one the reviewer can't read, one that couldn't be loaded, one whose title sets a direction. */
+const HOURS = "0195f3b0-0000-7000-8000-000000000201";
+const BRANCH_HOURS = "0195f3b0-0000-7000-8000-000000000202";
+const UNTITLED = "0195f3b0-0000-7000-8000-000000000203";
+const UNREADABLE = "0195f3b0-0000-7000-8000-000000000204";
+const UNLOADED = "0195f3b0-0000-7000-8000-000000000205";
+const DIRECTED = "0195f3b0-0000-7000-8000-000000000206";
+
+const titles: Titles = new Map<string, EntryTitle | null>([
   [BLOSSOM, { title: "Apple trees in bloom", type: "image" }],
   [OAK, { title: "The old oak in the courtyard", type: "image" }],
   ["0195f3b0-0000-7000-8000-0000000000a2", { title: "Ingrid Berg", type: "author" }],
   ["0195f3b0-0000-7000-8000-000000000101", { title: "Per Hansen", type: "author" }],
+  [HOURS, { title: "Opening hours", type: "landingPage", url: "/opening-hours" }],
+  [BRANCH_HOURS, { title: "Opening hours", type: "landingPage", url: "/branches/harbour/opening-hours" }],
+  [UNTITLED, { title: null, type: "landingPage", url: null }],
+  [UNREADABLE, null],
+  [UNLOADED, { title: null, type: null, url: null, failed: true }],
+  [DIRECTED, { title: "Garden \u202eklat", type: "landingPage", url: "/garden-talk" }],
 ]);
 
 /** The examples: one field's change each, as changesets.diff gives it. */
@@ -80,6 +100,32 @@ const examples: { [name: string]: Change[] } = {
       ),
     },
   ],
+  // Links to entries: another page with the same title, one without a title, one that can't be read, and an image.
+  richTextEntryLinks: [
+    {
+      path: "body",
+      before: doc(
+        toEntry("See our ", "Opening hours", HOURS, " before you come."),
+        toEntry("The courtyard has ", "a page of its own", HOURS, ", with a map and directions."),
+        toEntry("Staff can read ", "the rota", HOURS, " for the evening."),
+        toEntry("This is ", "how it looked", BLOSSOM, " last spring, in May."),
+      ),
+      after: doc(
+        toEntry("See our ", "Opening hours", BRANCH_HOURS, " before you come.", { anchor: "easter" }),
+        toEntry("The courtyard has ", "a page of its own", UNTITLED, ", with a map and directions."),
+        toEntry("Staff can read ", "the rota", UNREADABLE, " for the evening."),
+        toEntry("This is ", "how it looked", OAK, " last spring, in May."),
+      ),
+    },
+  ],
+  // A link's text edited: the text before and after are read each on their own.
+  richTextLinkText: [
+    {
+      path: "body",
+      before: doc(paragraph("Sign up on ", ["https://events.example.org/", "https://events.example.org/garden-talk"], " before Friday.")),
+      after: doc(paragraph("Sign up on ", ["garden-talk", "https://events.example.org/garden-talk"], " before Friday.")),
+    },
+  ],
   table: [
     {
       path: "body",
@@ -92,6 +138,23 @@ const examples: { [name: string]: Change[] } = {
   reference: [{ path: "speaker", before: { id: "0195f3b0-0000-7000-8000-000000000101", type: "author" }, after: { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author" } }],
   number: [{ path: "seats", before: 40, after: 60 }],
   link: [{ path: "signUp", before: null, after: { kind: "external", href: "https://events.example.org/garden-talk" } }],
+  linkSameTitle: [{ path: "signUp", before: { kind: "internal", ref: { id: HOURS, type: "landingPage" }, anchor: null, query: null }, after: { kind: "internal", ref: { id: BRANCH_HOURS, type: "landingPage" }, anchor: "easter", query: null } }],
+  linkUntitled: [{ path: "signUp", before: { kind: "internal", ref: { id: UNTITLED, type: "landingPage" }, anchor: null, query: null }, after: { kind: "internal", ref: { id: UNREADABLE, type: "landingPage" }, anchor: null, query: null } }],
+  richTextUnloaded: [
+    {
+      path: "body",
+      before: doc(toEntry("See ", "the programme", UNLOADED, " before you come to the talk.")),
+      after: doc(toEntry("See ", "the programme", DIRECTED, " before you come to the talk.")),
+    },
+  ],
+  linkUnloaded: [{ path: "signUp", before: { kind: "internal", ref: { id: UNLOADED, type: "landingPage" }, anchor: null, query: null }, after: { kind: "internal", ref: { id: DIRECTED, type: "landingPage" }, anchor: null, query: null } }],
+  linkLong: [
+    {
+      path: "signUp",
+      before: { kind: "external", href: "https://events.example.org/garden-talk" },
+      after: { kind: "external", href: "https://events.example.org/2027/spring/courtyard/garden-talk-with-the-gardener?utm_source=newsletter&utm_medium=email&utm_campaign=spring-programme-2027&utm_content=the-second-link-in-the-text#tickets" },
+    },
+  ],
 };
 
 /** The two images' entries and their files' thumbnails. */
@@ -142,6 +205,10 @@ export const RichTextEdits: Story = { args: { example: "richTextEdits" } };
 /** Links in rich text: a changed address is deleted and inserted, a link's address follows its text. */
 export const RichTextLinks: Story = { args: { example: "richTextLinks" } };
 
+/** Links to entries: each by its entry's title and address, or its id where it has none, so two with one title are told apart. */
+export const RichTextEntryLinks: Story = { args: { example: "richTextEntryLinks" } };
+export const RichTextLinkText: Story = { args: { example: "richTextLinkText" } };
+
 /** A table diffed by row: the header row always shown, unchanged rows folded, a changed cell word by word. */
 export const Table: Story = { args: { example: "table" } };
 /** An image changed: each side's thumbnail (read through uploads.file) with its title, file name and size. */
@@ -150,6 +217,13 @@ export const Instant: Story = { args: { example: "instant" } };
 export const Reference: Story = { args: { example: "reference" } };
 export const NumberValue: Story = { args: { example: "number" } };
 export const Link: Story = { args: { example: "link" } };
+/** A link field changed to another page with the same title: its address says which. */
+export const LinkSameTitle: Story = { args: { example: "linkSameTitle" } };
+export const LinkUntitled: Story = { args: { example: "linkUntitled" } };
+/** An entry that couldn't be loaded, and one whose title sets a direction: the address after it reads as it is. */
+export const LinkUnloaded: Story = { args: { example: "linkUnloaded" } };
+export const RichTextUnloaded: Story = { args: { example: "richTextUnloaded" } };
+export const LinkLong: Story = { args: { example: "linkLong" } };
 
 /** One value shown on its own (the history's and the conflict's views use it): a component inside rich text. */
 export const AValue: Story = {
