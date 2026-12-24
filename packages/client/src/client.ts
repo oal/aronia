@@ -1,5 +1,6 @@
 import { withoutMarks } from "./marks.js";
 import { AroniaError, problemError, toProblem, type ProblemDetails } from "./errors.js";
+import { ARONIA_URL_MISSING } from "./cms-url.js";
 import { isProduction } from "./env.js";
 import { nestTree } from "./navigation.js";
 import {
@@ -623,6 +624,8 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
    * null on a schema with several sites (queries then name theirs, or go through `forSite`).
    */
   readonly siteId: SiteOf<S> | null;
+  /** The host's base URL, as given to `createClient` (without a slash at its end). */
+  readonly baseUrl: string;
   /** The hash of the generated `schema` given to `createClient`, or null when none was given. */
   readonly schemaHash: string | null;
   /** Sends a query. */
@@ -831,6 +834,9 @@ interface Fetched {
 
 function normalize<S extends SchemaShape>(options: ClientOptions<S, SiteOf<S>>): Config {
   if (!options.baseUrl) {
+    // On a server it is nearly always the variable that is missing, so that is said as the adapters say it.
+    const { process } = globalThis as { process?: { env?: Record<string, string | undefined> } };
+    if (process?.env && !process.env["ARONIA_URL"]) throw new TypeError(ARONIA_URL_MISSING);
     throw new TypeError("createClient needs a baseUrl (for example from ARONIA_URL).");
   }
   const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -1262,6 +1268,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       return makeClient<S, TLocale>(config, inFlight, { ...scope, visitor: visitorScope(visitor) }, sitesKept);
     },
     siteId: config.site as SiteOf<S> | null,
+    baseUrl: config.baseUrl,
     schemaHash: config.schema?.hash ?? null,
     forSite<K extends SiteOf<S>>(site: K): AroniaClient<S, SiteLocaleOf<S, K>> {
       if (typeof site !== "string" || site.length === 0) throw new TypeError("forSite needs a site id.");

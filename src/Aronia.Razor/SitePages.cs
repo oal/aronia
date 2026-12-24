@@ -28,13 +28,26 @@ namespace Aronia.Razor;
 /// of everything read while it rendered, so it is rendered whole before anything is sent.
 /// </summary>
 internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap map, SiteReaders readers, ReadScopes scopes, SiteOrigins origins, SchemaRegistry registry,
-    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, PageCache cache, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
+    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, MediaOptions media, PageCache cache, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
 {
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
 
     private readonly FrontEndAssetUrls _urls = new(urls);
 
+    /// <summary>What the pages may load (<see cref="RazorSiteOptions.ContentSecurity"/>); the same for every page, so a shared cache can keep them.</summary>
+    private readonly string? _policy = options.ContentSecurity is { } allow ? SiteHeaders.Policy(WithMedia(allow, media), host.Value.EnvironmentKind == EnvironmentKind.Development) : null;
+
     private bool Development => host.Value.EnvironmentKind == EnvironmentKind.Development;
+
+    /// <summary>With the address of the assets among the images and media, where they have one of their own over plain http (https is allowed as it is).</summary>
+    private static ContentSecurity WithMedia(ContentSecurity allow, MediaOptions media) =>
+        Uri.TryCreate(media.BaseUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttp
+            ? new ContentSecurity
+            {
+                Scripts = allow.Scripts, Styles = allow.Styles, Images = [.. allow.Images, url.GetLeftPart(UriPartial.Authority)], Media = [.. allow.Media, url.GetLeftPart(UriPartial.Authority)],
+                Fonts = allow.Fonts, Connect = allow.Connect, Frames = allow.Frames, Forms = allow.Forms,
+            }
+            : allow;
 
     // ---------------------------------------------------------------------------------------------------------------
     // Requests
@@ -345,7 +358,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (map.Current.NotFound is not { } template)
         {
             Finish(context, request, status);
-            await PlainAsync(context, status == StatusCodes.Status410Gone ? "Gone" : "Not found").ConfigureAwait(false);
+            await PlainAsync(context, request, status == StatusCodes.Status410Gone ? "Gone" : "Not found").ConfigureAwait(false);
             return;
         }
         request.Body = (template, new Dictionary<string, object?> { [nameof(NotFoundTemplate.Gone)] = gone });
@@ -362,6 +375,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var response = context.Response;
         response.Headers.CacheControl = "private, no-store";
         response.Headers.AppendCommaSeparatedValues("Vary", "Cookie");
+        Protect(context, request, html: true);
         if (options.OnRestricted is { } answer)
         {
             // The app's answer stands at the page's address, where a member gets the page.
@@ -381,7 +395,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (scheme is null)
         {
             response.StatusCode = restricted.SignedIn ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
-            await PlainAsync(context, restricted.SignedIn ? "Forbidden" : "Sign in to read this").ConfigureAwait(false);
+            await PlainAsync(context, request, restricted.SignedIn ? "Forbidden" : "Sign in to read this").ConfigureAwait(false);
             return;
         }
         if (restricted.SignedIn)
@@ -632,18 +646,10 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             response.Headers.AppendCommaSeparatedValues("Vary", "Host");
         }
-        if (request.Preview is { } preview)
+        Protect(context, request, html: response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true);
+        if (request.Preview is not null)
         {
             response.Headers.CacheControl = "private, no-store";
-            if (preview.AdminOrigin is { } admin)
-            {
-                // The admin's pane frames the page. A form's antiforgery token asks for X-Frame-Options, which can't name another origin.
-                response.Headers.Remove("X-Frame-Options");
-                if (response.Headers.ContentSecurityPolicy.Count == 0)
-                {
-                    response.Headers.ContentSecurityPolicy = $"frame-ancestors 'self' {admin}";
-                }
-            }
             return;
         }
         if (options.VisitorGroups is not null)
@@ -652,6 +658,10 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
         response.Headers.CacheControl = CacheControlOf(response, request, status, tags.Count > 0);
     }
+
+    /// <summary>The protective headers (docs/spec/09-security.md#a-sites-pages): the admin may frame a page in its preview pane, and who the app allows any.</summary>
+    private void Protect(HttpContext context, SiteRequest request, bool html) =>
+        SiteHeaders.Write(context.Response.Headers, html, _policy, options.FrameAncestors, request.Preview?.AdminOrigin);
 
     /// <summary>
     /// How an answer may be kept. A page, a redirect, a not-found and a gone answer are until a tag purges them, so only with one; an error and
@@ -745,7 +755,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         Clear(context);
         context.Response.StatusCode = status;
         context.Response.Headers.CacheControl = "no-store";
-        await PlainAsync(context, "Something went wrong").ConfigureAwait(false);
+        await PlainAsync(context, request, "Something went wrong").ConfigureAwait(false);
     }
 
     /// <summary>
@@ -754,6 +764,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     public async Task GuardAsync(HttpContext context, Func<HttpContext, Task> answer)
     {
+        SiteHeaders.Write(context.Response.Headers, html: false, policy: null, frameAncestors: [], admin: null);
         try
         {
             await answer(context).ConfigureAwait(false);
@@ -814,8 +825,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         context.Response.Headers.Location = default;
     }
 
-    private static async Task PlainAsync(HttpContext context, string text)
+    private async Task PlainAsync(HttpContext context, SiteRequest request, string text)
     {
+        Protect(context, request, html: true);
         var html = Encoding.UTF8.GetBytes($"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"robots\" content=\"noindex\"><title>{text}</title></head><body><h1>{text}</h1></body></html>");
         context.Response.ContentType = "text/html; charset=utf-8";
         context.Response.ContentLength = html.Length;

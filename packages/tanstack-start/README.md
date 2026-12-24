@@ -14,9 +14,13 @@ npm install @aronia-cms/tanstack-start @aronia-cms/client
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
 import { aroniaHandler } from "@aronia-cms/tanstack-start/server";
 
-const aronia = aroniaHandler();
+const aronia = aroniaHandler({ contentSecurity: { scripts: [] } }); // what pages may load beyond the site: its Content-Security-Policy
 export default createServerEntry({ fetch: (request) => aronia(request, (r) => handler.fetch(r)) });
 ```
+
+With `contentSecurity`, give the router its nonce: `createRouter({ routeTree, ssr: routerNonce() })` (`routerNonce` from `@aronia-cms/tanstack-start`).
+Who may show the site in a frame is `frameAncestors: ["https://partner.example.com"]`, with or without `contentSecurity`.
+Outside development the server starts only with `ARONIA_URL`, the CMS's address, or with `aroniaHandler({ baseUrl })`.
 
 The quickest start is the project template, which sets up the catch-all route, templates and preview:
 `dotnet new install Aronia.Templates` and `dotnet new aronia --frontend tanstack`.

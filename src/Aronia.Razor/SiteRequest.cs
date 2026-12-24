@@ -28,7 +28,7 @@ public sealed class PreviewSession
 
     /// <summary>
     /// The admin's origin, when the page is in the admin's preview pane and the host confirms it serves its admin there; null
-    /// in a tab of its own. A site that sends <c>frame-ancestors</c> itself adds this origin.
+    /// in a tab of its own. An app that sends <c>frame-ancestors</c> itself adds this origin.
     /// </summary>
     public string? AdminOrigin => (string?)Json["adminOrigin"];
 

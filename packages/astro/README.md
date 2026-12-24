@@ -18,6 +18,18 @@ import { cms } from "./cms"; // createClient<Schema>(…) from @aronia-cms/clien
 export const onRequest = aroniaMiddleware(cms);
 ```
 
+```js
+// astro.config.mjs: what pages may load beyond the site (their Content-Security-Policy), and a server that starts only with ARONIA_URL
+import { aronia } from "@aronia-cms/astro/integration";
+
+export default defineConfig({ output: "server", integrations: [aronia({ contentSecurity: { scripts: [] } })] });
+```
+
+The middleware uses the client's address for the CMS. Who may show the site in a frame is its option too: `aroniaMiddleware(cms, { frameAncestors: ["https://partner.example.com"] })`.
+With `contentSecurity`, Astro writes its policy over one that a page sets with `Astro.response.headers`: a page that nobody may frame says
+`Astro.csp?.insertDirective("frame-ancestors 'none'")` in its frontmatter. A policy on an endpoint's own `Response`, or set by a middleware after `aroniaMiddleware` in a `sequence`, wins.
+A site whose client doesn't get its address from `ARONIA_URL` gives the integration `requireUrl: false`.
+
 The quickest start is the project template, which sets up the catch-all page, templates and preview:
 `dotnet new install Aronia.Templates` and `dotnet new aronia --frontend astro`.
 

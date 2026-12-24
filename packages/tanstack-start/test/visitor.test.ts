@@ -49,6 +49,7 @@ const handsOut: Record<string, ((named: Named, use: (client: AroniaClient<Schema
   // It reads the page itself.
   loadPage: (named) => server.loadPage(bare, "/", { ...options, ...named }),
   pathInput: null,
+  routerNonce: null,
   withRequest: (named, use) => server.withRequest(bare, use, { ...options, ...named }),
   // What a page renders with.
   ...Object.fromEntries(

@@ -6,10 +6,15 @@ dev` in the project folder starts it with the host, on `aronia.json`'s `dev.webP
 | Command             | Does                                                       |
 | ------------------- | ---------------------------------------------------------- |
 | `npm run dev`       | The dev server, reading from the host at `ARONIA_URL` (default: `aronia.json`'s local environment) |
-| `npm run build`     | The production build into `dist/`                          |
-| `npm start`         | Serves the production build                                |
+| `npm run build`     | The production build into `dist/`; it doesn't need the CMS  |
+| `npm start`         | Serves the production build; needs `ARONIA_URL`, the CMS's address |
 | `npm run typecheck` | `astro check`                                              |
 | `npm run codegen`   | The TypeScript types from the model (`src/aronia.gen.ts`)  |
+
+## Scripts from elsewhere
+
+The built site sends a `Content-Security-Policy`: the browser blocks what `contentSecurity` in `astro.config.mjs` doesn't allow. Add
+a script's address there.
 
 ## Telemetry
 
