@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
@@ -14,6 +14,7 @@ import {
 } from "./gate-lib.mjs";
 import {
   runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
+  groupAlive, signalGroup,
 } from "./gate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -134,6 +135,27 @@ async function waitFile(file, ms = 5000) {
   const end = Date.now() + ms;
   while (!fs.existsSync(file)) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${file}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+function positivePid(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+function readPid(file) {
+  try { return positivePid(fs.readFileSync(file, "utf8").trim()); } catch { return null; }
+}
+function killIfPositive(pid, signal) {
+  const n = positivePid(pid);
+  if (n === null) return false;
+  try { process.kill(n, signal); return true; } catch { return false; }
+}
+async function waitPidFile(file, ms = 5000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const pid = readPid(file);
+    if (pid !== null) return pid;
+    if (Date.now() > end) throw new Error(`timed out waiting for a pid in ${file}`);
     await new Promise((r) => setTimeout(r, 20));
   }
 }
@@ -759,17 +781,17 @@ setTimeout(() => fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: pr
   const detach = path.join(aux, "detach.mjs"), pidFile = path.join(aux, "grandchild.pid");
   fs.writeFileSync(detach, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000);\n`);
   const shared2 = path.join(aux, "shared2");
-  const spawn = step("spawns-grandchild", `(node '${detach}' >/dev/null 2>&1 & echo $! > '${pidFile}')`);
+  const spawn = step("spawns-grandchild", `(node '${detach}' >/dev/null 2>&1 &)`);
   await runFake(repo, [spawn], { t, aux, shared: shared2, slots: 1 });
-  const pid = Number(fs.readFileSync(pidFile, "utf8"));
-  assert.doesNotThrow(() => process.kill(pid, 0));
+  const pid = await waitPidFile(pidFile);
+  assert.equal(killIfPositive(pid, 0), true);
   const started = Date.now();
   const quick = await runFake(repo, [step("quick", "true")], { t, aux, shared: shared2, slots: 1, fresh: true });
   assert.equal(quick.result.exitCode, 0);
   assert.ok(Date.now() - started < 4000, "slot lock leaked to grandchild");
   const fds = fs.readdirSync(`/proc/${pid}/fd`).map((fd) => { try { return fs.readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { return ""; } });
   assert.ok(fds.every((target) => !target.includes(shared2)), "grandchild holds a gate lock");
-  try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  killIfPositive(pid, "SIGKILL");
 });
 
 test("SIGKILL frees the slot; a name lock serializes template-like steps; the worktree/template locks wait", async (t) => {
@@ -788,8 +810,8 @@ test("SIGKILL frees the slot; a name lock serializes template-like steps; the wo
   const quick = await runFake(repo, [step("quick", "true")], { t, aux, shared, slots: 1, fresh: true });
   assert.equal(quick.result.exitCode, 0);
   assert.ok(Date.now() - started < 4000, "slot not freed after SIGKILL");
-  const pid = Number(fs.readFileSync(pidFile, "utf8"));
-  try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  const pid = await waitPidFile(pidFile);
+  killIfPositive(pid, "SIGKILL");
 
   // Name lock: two gates on different roots, slots=2, both require the same named lock.
   const repo2 = makeRepo(t), shared2 = path.join(aux, "shared2");
@@ -806,6 +828,19 @@ setTimeout(() => fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: pr
   const [na, nb] = await Promise.all([spawnGateChild(mk("A"), aux).done, spawnGateChild(mk("B"), aux).done]);
   assert.equal(na.code, 0, na.err); assert.equal(nb.code, 0, nb.err);
   assert.equal(maxOverlap(parseIntervals(fs.readFileSync(events, "utf8").trim().split("\n").map((l) => l).join("\n"))), 1);
+});
+
+test("a pid that isn't above 0 is never signalled", (t) => {
+  for (const pid of [0, -1, null, undefined, NaN]) assert.equal(groupAlive(pid), false, String(pid));
+  const dir = tempDir(t), script = path.join(dir, "zero.mjs");
+  fs.writeFileSync(script, `import { signalGroup, groupAlive } from ${JSON.stringify(gateUrl)};
+for (const pid of [0, null, undefined, NaN]) {
+  signalGroup(pid, "SIGTERM");
+  if (groupAlive(pid)) process.exit(2);
+}
+`);
+  const r = spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 5000, detached: true });
+  assert.equal(r.status, 0, r.stderr);
 });
 
 test("memory is awaited before a slot and rechecked after winning it (releasing the slot while waiting)", async (t) => {
@@ -885,16 +920,14 @@ setInterval(() => {}, 1000);
     selected: selectedOf([step("trap-step", `node '${trap}' && true`)]),
   }, aux);
   await waitFile(started);
-  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  const pid = await waitPidFile(pidFile);
   const signalAt = Date.now();
   gate.child.kill("SIGTERM");
   const done = await gate.done;
   assert.notEqual(done.code, 0);
   assert.ok(fs.existsSync(cleaned), "cleanup trap did not finish");
   assert.ok(Date.now() - signalAt >= 200, "gate returned before the cleanup trap finished");
-  let alive = true;
-  try { process.kill(pid, 0); } catch { alive = false; }
-  assert.equal(alive, false, "trap process survives the gate");
+  assert.equal(killIfPositive(pid, 0), false, "trap process survives the gate");
   assert.match(done.out, /INTERRUPTED/);
 });
 
@@ -915,7 +948,7 @@ setInterval(() => {}, 1000);
   const below = (pid) => { for (let p = pid; p > 1; p = parents.get(p) ?? 0) if (p === gate.child.pid) return true; return false; };
   const tree = [...parents.keys()].filter(below);
   assert.ok(tree.length >= 4, `gate, supervisor, shell and step: ${tree}`);
-  for (const pid of tree) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
+  for (const pid of tree) killIfPositive(pid, "SIGTERM");
   const done = await gate.done;
   assert.notEqual(done.code, 0);
   assert.ok(fs.existsSync(cleaned), "the gate let go of its locks while the step was still cleaning up");
@@ -930,7 +963,7 @@ test("a step stopped through its supervisor alone fails, even when it answers wi
   await waitFile(started);
   const children = execFileSync("ps", ["-o", "pid=", "--ppid", String(gate.child.pid)], { encoding: "utf8" }).trim().split("\n").map(Number);
   assert.equal(children.length, 1, "the gate's only child is the supervisor");
-  process.kill(children[0], "SIGTERM");
+  assert.equal(killIfPositive(children[0], "SIGTERM"), true);
   const done = await gate.done;
   assert.notEqual(done.code, 0);
   assert.match(done.out, /FAIL +step=trap-step/);
@@ -1057,7 +1090,7 @@ process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
       selected: selectedOf([step("long-step", `node '${script}'`)]),
     }, aux);
     await waitFile(started);
-    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    const pid = await waitPidFile(pidFile);
     const at = Date.now();
     gate1.child.kill(signal);
     const killed = await gate1.done;
@@ -1071,9 +1104,7 @@ process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
     assert.equal(done2.code, 0, done2.err);
     assert.ok(Date.now() - at >= 250, `${signal}: second gate started before the previous steps were killed`);
     if (signal === "SIGKILL") assert.match(done2.out, /Waiting for steps from a previous gate in this worktree/);
-    let alive = true;
-    try { process.kill(pid, 0); } catch { alive = false; }
-    assert.equal(alive, false, `${signal}: step process survived`);
+    assert.equal(killIfPositive(pid, 0), false, `${signal}: step process survived`);
   }
 });
 
@@ -1093,12 +1124,10 @@ test("passes are recorded as each step finishes, survive interruption, and are r
   gate.child.kill("SIGKILL");
   await gate.done;
   assert.ok(readLastResult(shared, tree, "early-pass"), "interrupted run keeps its completed pass");
-  const longPid = Number(fs.readFileSync(pidFile, "utf8"));
+  const longPid = await waitPidFile(pidFile);
   const endWait = Date.now() + 3000;
-  while (Date.now() < endWait) { try { process.kill(longPid, 0); await new Promise((r) => setTimeout(r, 20)); } catch { break; } }
-  let alive = true;
-  try { process.kill(longPid, 0); } catch { alive = false; }
-  assert.equal(alive, false, "supervisor kills the step after gate SIGKILL");
+  while (Date.now() < endWait && killIfPositive(longPid, 0)) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(killIfPositive(longPid, 0), false, "supervisor kills the step after gate SIGKILL");
 
   const repo2 = makeRepo(t), aux2 = tempDir(t), shared2 = path.join(aux2, "shared");
   const tree2 = git(repo2, ["rev-parse", "HEAD^{tree}"]).trim();

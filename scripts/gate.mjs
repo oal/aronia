@@ -257,8 +257,9 @@ const resultFile = (sharedDir, tree, name) => path.join(sharedDir, "results", tr
 function readLastResult(sharedDir, tree, name) {
   try { return JSON.parse(fs.readFileSync(resultFile(sharedDir, tree, name), "utf8")); } catch { return null; }
 }
-const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-const signalGroup = (pgid, sig) => { try { process.kill(-pgid, sig); } catch { /* gone */ } };
+const isPid = (pid) => Number.isInteger(pid) && pid > 0;
+const groupAlive = (pgid) => { if (!isPid(pgid)) return false; try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const signalGroup = (pgid, sig) => { if (!isPid(pgid)) return; try { process.kill(-pgid, sig); } catch { /* gone */ } };
 async function supervise(cfg) {
   const lockFd = openLock(cfg.activeLock);
   const stop = createStop();
@@ -873,5 +874,5 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve
 if (isMain) await main();
 export {
   runGate, runCli, parseArgs, reservePorts, acquireSlot, acquireNamedLock, worktreeLock, fullGateLock,
-  readLastResult, resultFile, git, gitStatus, waitForMemory, executeStep, probePort, tailLog,
+  readLastResult, resultFile, git, gitStatus, waitForMemory, executeStep, probePort, tailLog, groupAlive, signalGroup,
 };
