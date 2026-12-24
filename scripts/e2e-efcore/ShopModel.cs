@@ -31,6 +31,10 @@ public sealed partial record Article : IPage<Article>
     [MaxLength(300)]
     public string? Summary { get; init; }
 
+    /// <summary>A [Sortable] text field, ordered by the language's key.</summary>
+    [MaxLength(300), Sortable]
+    public string? Lede { get; init; }
+
     [Invariant, Filterable, Sortable]
     public required DateOnly PublishedOn { get; init; }
 

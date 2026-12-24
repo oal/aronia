@@ -2,9 +2,9 @@
 
 For those who build sort keys and the surfaces over them (#497). Why this way is in
 [ADR 0040](../adr/0040-sort-keys-for-the-languages-alphabet.md); the glossary is [GLOSSARY.md](../../GLOSSARY.md).
-Part 1 (the key function, generated table, fixtures, tests and the ADR) and part 2 (title sorting through storage,
-both providers, cursors, `entries.find` and the startup rebuild) are built; parts 3 (`[Sortable]` fields) and 4 (the
-EF Core bridge and website docs) follow.
+Part 1 (the key function, generated table, fixtures, tests and the ADR), part 2 (title sorting through storage,
+both providers, cursors, `entries.find` and the startup rebuild), part 3 (`[Sortable]` fields) and part 4 (the
+EF Core bridge and website docs) are built.
 
 ## Answers
 
@@ -188,3 +188,9 @@ rebuilt.
   20 000-document preview stack sorted listing paging in both directions; and the property suite's key invariant over every
   sortable text field in the note, route, tree and query programs (with sortable text reads in `QueryProperties` and
   `GraphQLProperties`).
+- Part 4 (`tests/Aronia.IntegrationTests/EntityFramework/EntityFrameworkBridgeTests.cs`, `scripts/e2e-efcore/`): the
+  bridge's direct `OrderBy`/`ThenBy` (and descending forms) on a `[Sortable]` text field read `sort_keys` with
+  `COLLATE "C"` and use the key index; the word fixtures in nb, sv and en match the Query API's listing for the same
+  reader, nulls both ways, paging, a renamed field's earlier key, joins, two `Published<T>`, `DISTINCT ON`, a subquery
+  and a compiled query; other shapes stay on the value (database collation), and no sort key column is public; and the
+  e2e app has a sorted endpoint checked on the running and compiled models.

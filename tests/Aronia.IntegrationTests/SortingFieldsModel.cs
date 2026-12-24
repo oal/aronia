@@ -2,6 +2,10 @@ using Aronia;
 
 namespace Aronia.IntegrationTests.Reading;
 
+/// <summary>A site with the three locales the EF Core bridge's sorting tests and listings read.</summary>
+[Site("sorting", "en", "nb", "sv")]
+public sealed partial class SortingSite : ISite;
+
 /// <summary>
 /// A type for sorting on <c>[Sortable]</c> text fields (#497, docs/plans/sorting.md): every kind of field, for the
 /// tests and schema plans. It lives in the reading model so the assembly still declares one content model.

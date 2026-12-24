@@ -53,7 +53,7 @@ public static class AroniaQueryableExtensions
         }
         var chain = definition.FallbackChain(locale);
         var table = $"\"{bridge.Schema.Replace("\"", "\"\"", StringComparison.Ordinal)}\".published_documents";
-        const string columns = "pd.entry_id, pd.site_id, pd.locale, pd.visibility, pd.published_at, pd.doc";
+        const string columns = "pd.entry_id, pd.site_id, pd.locale, pd.visibility, pd.published_at, pd.doc, pd.sort_keys";
         // The schema name (quoted) and the type key (a manifest identifier, ARN0008) are inlined, so the planner matches
         // the fields' partial indexes; the site and the locales are parameters ({0}, {1}). A shared type's documents
         // have no site.

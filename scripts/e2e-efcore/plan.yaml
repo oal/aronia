@@ -30,6 +30,7 @@ steps:
       slug: hello
       heading: Hello world
       summary: A first article.
+      lede: Chapter 2
       publishedOn: 2027-03-02
       author: { $key: kari }
   - set: { $key: hello }
@@ -46,6 +47,7 @@ steps:
     fields:
       slug: plans
       heading: A guide to plans
+      lede: Chapter 10
       publishedOn: 2027-02-20
       author: { $key: kari }
   - create: article
