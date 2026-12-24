@@ -588,14 +588,30 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   hash of the input and of the state the dry run read, and it expires after 10 minutes. The policy can require it
   (it does by default for MCP and for agent clients). A real call with a token whose state no longer matches fails
   with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown. The same pattern covers plan tokens, seals and drift fingerprints.
-- **Confirm tokens are single use.** The real call claims the token atomically in Postgres, so it runs exactly once
-  even when retried against several replicas. A repeated call with the same token returns the first result with
-  `repeated: true`.
+- **Confirm tokens are single use.** The real call claims the token atomically, so it runs exactly once even when
+  retried against several replicas. A repeated call with the same token returns the first result with `repeated: true`.
+  An operation with effect `External` claims its token durably and checks the state its dry run observed before its
+  preparation or handler runs. A call whose state changed so fails `conflict`/`approvalStale` without acting. A
+  preparer (such as `webhooks.test`'s sender) runs outside the transaction and sends without holding one; a handler that
+  sends runs inside its operation's transaction and holds that transaction and connection while it sends. An external
+  operation whose sending is not in a preparer is never rerun once its real handler has been entered: a deadlock,
+  serialization failure, `RunAgain`, entries busy or handler failure ends in a typed problem saying it may already have
+  acted outside Aronia. One with a preparer may rerun its handler, because the preparer ran once.
+  A call that fails after the claim (a handler error, cancellation or crash) leaves the token claimed with no result:
+  the same token never acts again. A call that finds the token claimed by another that hasn't stored a result answers
+  `conflict`/`concurrentChange` without acting and says the operation may already have acted outside Aronia; check
+  there (for a webhook, at its receiver) before confirming again with a new dry run. A call whose own failure came after
+  it may have sent says the message was sent or may have been in its answer. Once the first stored its result, a repeat
+  answers it with `repeated: true`.
 - As built (M3): the dry run returns the token in the `Aronia-Confirm-Token` header (with
   `Aronia-Confirm-Token-Expires`), and the real call sends it back in the same header (or `?confirmToken=`). The
   state the token binds to is what the operation observed while it ran: each entry's lifecycle, parts and drafts as
   loaded, each changeset's state and row version, a schema apply's plan. A token for another actor, operation or input,
-  or an expired one, is `usage`/`badConfirmToken`; a repeat carries `Aronia-Repeated: true`. The default policy asks
+  or an expired one, is `usage`/`badConfirmToken`; a repeat carries `Aronia-Repeated: true`. For an external operation
+  (`webhooks.test`, `webhooks.redeliver`) that is the webhook or delivery it read; `webhooks.test`'s preparer compares
+  the webhook it read again with that state before sending, and the other external operations compare it before their
+  handler runs.
+  The default policy asks
   agent clients to confirm operations that change published content, scheduling included, whatever the operation's
   declared effect (checked after the handler, from what it did: an agent's unpublish recorded in its changeset needs no
   token, a `plans.apply` or `migrations.run` with `publish: true` does), and every destructive or external one whatever it changes: an external one is refused without
@@ -655,10 +671,13 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   (`contentChanged`).
 - Every write accepts `Idempotency-Key`. A retry with the same key and body returns the stored response
   (`Aronia-Idempotent-Replay: true`). A different body with the same key is a `conflict`. As built (M3): keys are per
-  actor and kept 24 hours (`idempotency_keys`); the result is stored in the operation's own transaction, so concurrent
-  requests with one key run once (the others get the stored result, or `conflict`/`concurrentChange` while the first
-  is still running). A secret shown once (a token's, a service client's, a webhook's, a preview link) is never stored: the
-  replay has `null` in its place ([09](09-security.md#identity)). Dry runs and reads ignore the key.
+  actor and kept 24 hours (`idempotency_keys`); the result is stored in the operation's own transaction, so for
+  operations that aren't external, concurrent requests with one key run once (the others get the stored result, or
+  `conflict`/`concurrentChange` while the first is still running). An external operation can act before that
+  transaction (in its preparer, or in a handler before its commit), so concurrent external requests with one key can
+  act more than once; claiming its confirm token is what keeps one token to one action. A secret shown once (a token's,
+  a service client's, a webhook's, a preview link) is never stored: the replay has `null` in its place
+  ([09](09-security.md#identity)). Dry runs and reads ignore the key.
 
 ### Write results
 
@@ -1773,10 +1792,18 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   (by entry id, which is time-ordered) and returns only those, so a common word costs what a selective one does. `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
   applied to the documents **before** the candidates are chosen: in full text (and prefix search) it is part of the
-  match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before the at most
-  200 documents are taken, so a filtered search keeps its matches rather than losing them past the cap. When that
-  approximate HNSW scan returns fewer rows than its limit (the iterative scan can stop at `hnsw.max_scan_tuples`),
-  the exact nearest filtered chunks are ranked instead; hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
+  match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before at most
+  `Candidates * 4` chunks (800 by default; the candidate limit counts chunks, not documents) are taken and grouped to
+  at most `Candidates` (200) documents, so a filtered search keeps its matches rather than losing them past the cap.
+  The reader's visibility, the sought types and locale, the site and the documents a preview stack's layers replace
+  are filters in that scan too. When that approximate HNSW scan returns fewer rows than its chunk limit (the iterative
+  scan can stop at `hnsw.max_scan_tuples`, and any search with fewer than that many matching chunks is short too, so a
+  small site always runs both statements), a second statement ranks the exact nearest chunks that match every filter
+  instead; a full approximate scan keeps its rows and that statement is never run. The exact ranking gets at most
+  `Aronia:Query:ExactSearchTimeout` (default 1 second) or what is left of the search's statement timeout, whichever is
+  less (0 never ranks exactly). When it runs out, the answer is what the approximate scan found (in hybrid mode, fused with its full-text
+  list), `no-store` with a `searchApproximate` warning in `meta.warnings` (a batch's sub-query's `meta`, GraphQL's
+  `extensions.warnings`); hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
   on a field with a visibility makes the answer private. A preview stack applies it to the stack's documents, as
   listings do (`ancestor` reads the stack's tree).
   `mode=fts` is the default. Since M10-A, with vector search (`Aronia.Search.Vector`, [10](10-platform.md#search)),
@@ -1791,7 +1818,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   instead of failing: `no-store`, `Aronia-Search-Fallback: fts` and a `searchFallback` warning in `meta.warnings` (a
   batch's sub-query's `meta`, GraphQL's `extensions.warnings`); its `next` cursor is full text's, so the next page goes
   on in full text whatever mode it is sent with. A semantic search's nearest-chunk scan applies the reader's visibility itself (each chunk
-  carries its document's), so a reader who sees few documents isn't left with the candidates others see. GraphQL's `search` takes `mode: FTS | SEMANTIC | HYBRID`. Search reads one
+  carries its document's), so a reader who sees few documents isn't left with the candidates others see; if any
+  filter leaves the HNSW scan short, the exact statement ranks every matching chunk, within its own deadline as above.
+  GraphQL's `search` takes `mode: FTS | SEMANTIC | HYBRID`. Search reads one
   locale (no entry fallback). Published documents are matched through `search_documents`, which the search indexer (an
   event consumer in the worker role, 10) keeps current, so a publish shows up after its next pass; a preview stack also
   matches its drafted documents by the vector computed from them. Cache tags are `e:` per item and

@@ -192,7 +192,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         }
         var plans = options.PlansOf(reads);
         _queryDataSource = reads.Build();
-        Query = new PostgresQueryStore(_queryDataSource, _dataSource, plans, statementTimeout);
+        Query = new PostgresQueryStore(_queryDataSource, _dataSource, plans, statementTimeout, query?.ExactSearchTimeout ?? Aronia.Query.QueryOptions.DefaultExactSearchTimeout);
         var claims = new NpgsqlDataSourceBuilder(options.ConnectionString);
         claims.ConnectionStringBuilder.SearchPath = options.Schema;
         claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;

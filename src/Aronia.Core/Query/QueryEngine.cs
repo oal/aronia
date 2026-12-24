@@ -303,6 +303,9 @@ public sealed record QueryResult(JsonObject? Body, IReadOnlyList<string> CacheTa
     /// <summary>A vector search that ranked by full text instead: no query embedding within the search policy or the replica's budget (never cacheable).</summary>
     public bool SearchFallback { get; init; }
 
+    /// <summary>A vector search that returned its approximate HNSW scan because the exact ranking ran out of time (never cacheable).</summary>
+    public bool SearchApproximate { get; init; }
+
     /// <summary>
     /// Entries the endpoint adds to the response's <c>meta</c> (REST's and a batch's sub-query's): a tree page's
     /// <c>treeVersion</c>.
@@ -322,6 +325,14 @@ public static class SearchFallbackWarning
     public const string Code = "searchFallback";
 
     public const string Message = "This search ranked by full text: no query embedding was available within the search rate limit or this replica's embedding budget. Try again later for ranking by meaning.";
+}
+
+/// <summary>The warning a response carries when a vector search returned its approximate scan because the exact ranking ran out of time (REST's and batch's <c>meta.warnings</c>, GraphQL's <c>extensions.warnings</c>).</summary>
+public static class SearchApproximateWarning
+{
+    public const string Code = "searchApproximate";
+
+    public const string Message = "This search returned the nearest chunks the vector index scan found: ranking every matching chunk exactly ran out of time.";
 }
 
 /// <summary>
@@ -1822,7 +1833,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             tags.Add($"l:{site.Id}:{type}:{locale}");
         }
-        return new QueryResult(new JsonObject { ["items"] = new JsonArray([.. items]), ["next"] = next }, tags, shaper.Restricted || restricted) { Cacheable = !fallback, SearchFallback = fallback };
+        return new QueryResult(new JsonObject { ["items"] = new JsonArray([.. items]), ["next"] = next }, tags, shaper.Restricted || restricted)
+        {
+            Cacheable = !fallback && !page.Approximate,
+            SearchFallback = fallback,
+            SearchApproximate = page.Approximate,
+        };
     }
 
     /// <summary>A hit's snippet as the Query API returns it, with the section its first match is in when it has one (<see cref="SearchSections"/>).</summary>

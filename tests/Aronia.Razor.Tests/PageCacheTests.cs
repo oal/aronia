@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
@@ -7,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Aronia.Events;
 using Aronia.Hosting;
+using Aronia.Query;
 using Aronia.Schema;
 using Aronia.Statistics;
 using Aronia.TestStorage;
@@ -97,6 +99,18 @@ public sealed class PageCacheTests
         var again = await host.GetAsync("/en/jam", headers: ("X-Test-Groups", "members"));
         Assert.Contains("Inside: Jam", again.Text, StringComparison.Ordinal);
         Assert.NotEqual("hit", again.Header("X-Aronia-Cache"));
+    }
+
+    [Fact]
+    public async Task The_startup_warmup_keeps_no_page_in_the_cache()
+    {
+        await using var seeded = await SiteHost.StartAsync(configuration: On()).SeededAsync();
+        await using var restarted = await seeded.RestartAsync();
+        var cache = restarted.Services.GetRequiredService<PageCache>();
+        Assert.Equal(0, cache.Count);
+        var first = await restarted.GetAsync("/en");
+        Assert.Equal("miss", first.Header("X-Aronia-Cache"));
+        Assert.Equal(1, cache.Count);
     }
 
     [Fact]
@@ -206,6 +220,19 @@ public sealed class PageCacheTests
             Assert.Contains("results", page.Text, StringComparison.Ordinal);
             Assert.NotEqual("hit", page.Header("X-Aronia-Cache"));
         }
+        Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
+    }
+
+    [Fact]
+    public async Task A_page_whose_search_fell_back_to_full_text_is_no_store()
+    {
+        await using var host = await SiteHost.StartAsync(configuration: On(),
+                more: cms => cms.Services.AddSingleton<IQueryEmbedder>(new FallbackEmbedder()))
+            .SeededAsync(SiteHost.Page("plain", "find", "home", "Search"));
+        await FollowAsync(host);
+        var page = await host.GetAsync("/en/find?mode=semantic");
+        Assert.Contains("results", page.Text, StringComparison.Ordinal);
+        Assert.Equal(("no-store", (string?)null), (page.Header("Cache-Control"), page.Header("X-Aronia-Cache")));
         Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
     }
 
@@ -723,4 +750,23 @@ public sealed class PageCacheTests
         Assert.False(PageCache.CoversVary("Origin"));
         Assert.True(PageCache.IsNeutral("Origin, Accept-Encoding"));
     }
+}
+
+
+/// <summary>A query embedder that is ready but has no embedding for any query: searches fall back to full text.</summary>
+internal sealed class FallbackEmbedder : IQueryEmbedder
+{
+    public bool Ready => true;
+
+    public string ExtensionSchema => "public";
+
+    public int Candidates => 200;
+
+    public bool TryGetCached(string text, [NotNullWhen(true)] out float[]? embedding)
+    {
+        embedding = null;
+        return false;
+    }
+
+    public ValueTask<float[]?> EmbedQueryAsync(string text, CancellationToken cancellationToken) => ValueTask.FromResult<float[]?>(null);
 }
