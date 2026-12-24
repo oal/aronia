@@ -249,8 +249,6 @@ public sealed partial class QueryEmbedder(IEmbeddingGenerator<string, Embedding<
 
     public int Candidates => options.Candidates;
 
-    public int MaxChunksPerDocument => options.MaxChunksPerDocument;
-
     public bool TryGetCached(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out float[]? embedding)
     {
         lock (_gate)

@@ -49,9 +49,6 @@ internal static class SearchSql
         /// <summary>The HNSW scan of the chunk limit, with a row saying whether it was short or crowded.</summary>
         Approximate,
 
-        /// <summary>A wider HNSW scan, up to <c>Candidates * MaxChunksPerDocument</c> chunks, for a crowded result.</summary>
-        MoreChunks,
-
         /// <summary>Every matching document ranked by its nearest matching chunk.</summary>
         Exact,
     }
@@ -63,9 +60,9 @@ internal static class SearchSql
     /// published document is matched through its search document (the GIN index); a stack's drafted ones by the weighted
     /// texts sent with the query (computed from them in C#).
     /// </summary>
-    /// <param name="ranking">For a vector search, which side of its ranking this statement carries: the approximate or
-    /// wider HNSW scan (whose results always carry a final metadata row telling whether the scan came back short or
-    /// crowded) or the exact ranking; null for a full-text search.</param>
+    /// <param name="ranking">For a vector search, which side of its ranking this statement carries: the approximate
+    /// HNSW scan (whose results always carry a final metadata row telling whether the scan came back short or crowded)
+    /// or the exact ranking; null for a full-text search.</param>
     public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) Compile(SearchQuery query, VectorRanking? ranking = null)
     {
         if (query.Mode == SearchMode.Fts ? ranking is not null : ranking is null)
@@ -482,7 +479,6 @@ internal static class SearchSql
                 : "";
         var documents = param(Sql.Int(target.Candidates));
         var narrowChunks = ranking == VectorRanking.Approximate ? param(Sql.Int(target.Candidates * 4)) : "";
-        var widerChunks = ranking == VectorRanking.MoreChunks ? param(Sql.Int(target.Candidates * Math.Max(4, target.MaxChunksPerDocument))) : "";
         var scan = $"""
             SELECT k.site_id, k.entry_id, k.locale, k.embedding {distance} {embedding} AS distance
             FROM vector_chunks k
@@ -526,35 +522,9 @@ internal static class SearchSql
                                 ELSE false END AS crowded
                 )
                 """;
-            // A short scan goes to the exact ranking. A full scan whose chunks grouped into fewer documents than wanted
-            // while more matching chunks exist goes to a wider scan first: long documents with many near chunks must not
-            // crowd out the rest.
+            // A short scan, or a full scan whose chunks grouped into fewer documents than wanted while more matching
+            // chunks exist, goes to the exact ranking: long documents with many near chunks must not crowd out the rest.
             return new(cte, Relation("approx_docs"), "(SELECT scan_short FROM approx_meta)", "(SELECT crowded FROM approx_meta)");
-        }
-        if (ranking == VectorRanking.MoreChunks)
-        {
-            // A document has at most MaxChunksPerDocument chunks, so Candidates * MaxChunksPerDocument chunks cover
-            // at least Candidates documents when that many match. If this wider scan is still short or groups into
-            // fewer documents than wanted, the exact statement ranks every matching document.
-            var cte = $"""
-                more_chunks AS MATERIALIZED (
-                    {scan}
-                    ORDER BY k.embedding {distance} {embedding}
-                    LIMIT {widerChunks}
-                ),
-                more_docs AS MATERIALIZED (
-                    SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
-                    FROM more_chunks c
-                    GROUP BY c.site_id, c.entry_id, c.locale
-                    ORDER BY min(c.distance), c.entry_id
-                    LIMIT {documents}
-                ),
-                more_meta AS MATERIALIZED (
-                    SELECT (SELECT count(*) FROM more_chunks) < {widerChunks} AS scan_short,
-                           (SELECT count(*) FROM more_docs) < {documents} AS crowded
-                )
-                """;
-            return new(cte, Relation("more_docs"), "(SELECT scan_short FROM more_meta)", "(SELECT crowded FROM more_meta)");
         }
         // Rank every document by its nearest matching chunk (one row per document) and take the wanted documents, not
         // a fixed number of chunks: a document with many near chunks must not crowd out the others. The exact statement

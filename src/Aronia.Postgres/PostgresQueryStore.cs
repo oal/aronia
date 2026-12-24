@@ -1065,64 +1065,17 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 ? crowdedFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its chunks grouped into too few documents.")
                 : false;
         }
-        // The exact phase (more chunks or every matching document) has one deadline: at most ExactSearchTimeout or what is
-        // left of the search's whole deadline. If it runs out, keep what the index scan found, roll back to the savepoint
-        // (a timed-out statement aborts the transaction) and say the answer is approximate; hybrid still has its
-        // full-text list fused in. A successful statement is rolled back to the savepoint too, so its statement_timeout
-        // does not stay in force for the snippet statement.
-        long? exactStarted = null;
-        bool TryExactTimeout(out int milliseconds)
-        {
-            milliseconds = 0;
-            if (_exactSearchTimeout <= TimeSpan.Zero)
-            {
-                return false;
-            }
-            exactStarted ??= System.Diagnostics.Stopwatch.GetTimestamp();
-            var left = _exactSearchTimeout - System.Diagnostics.Stopwatch.GetElapsedTime(exactStarted.Value);
-            if (left <= TimeSpan.Zero)
-            {
-                return false;
-            }
-            return run.TryExactTimeout(left, out milliseconds);
-        }
-
+        // When the HNSW scan came back short, or its chunks grouped into fewer documents than wanted while more matching
+        // chunks exist, rank every matching document by its nearest matching chunk in a second statement of its own,
+        // with a deadline of its own: at most ExactSearchTimeout or what is left of the search's whole deadline. If it
+        // runs out, keep what the index scan found, roll back to the savepoint (a timed-out statement aborts the
+        // transaction) and say the answer is approximate; hybrid still has its full-text list fused in. A successful
+        // statement is rolled back to the savepoint too, so its statement_timeout does not stay in force for the
+        // snippet statement.
         var approximate = false;
-        // A full HNSW scan whose chunks grouped into fewer documents than wanted while more matching chunks exist:
-        // read more chunks first (up to Candidates * MaxChunksPerDocument), enough to cover Candidates documents.
-        if (vector && !scanShort && crowded)
+        if (vector && (scanShort || crowded))
         {
-            if (TryExactTimeout(out var moreTimeout))
-            {
-                var (moreSql, moreParameters) = SearchSql.Compile(query, SearchSql.VectorRanking.MoreChunks);
-                try
-                {
-                    bool? shortFlag;
-                    bool? crowdedFlag;
-                    await using (var batch = run.BeginExact(moreSql, moreParameters, moreTimeout))
-                    {
-                        (items, fallback, shortFlag, crowdedFlag) = await ReadHitsAsync(batch, withMetadata: true).ConfigureAwait(false);
-                    }
-                    await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
-                    scanShort = shortFlag ?? throw new InvalidOperationException("The wider vector search did not report whether its scan came back short.");
-                    crowded = crowdedFlag ?? throw new InvalidOperationException("The wider vector search did not report whether it still grouped into too few documents.");
-                }
-                catch (Exception ex) when (Timeout(ex, ct) is not null)
-                {
-                    await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
-                    approximate = true;
-                }
-            }
-            else
-            {
-                approximate = true;
-            }
-        }
-        // When the HNSW scan came back short, or the wider scan still did not cover the wanted documents, rank every
-        // matching document by its nearest matching chunk in a statement of its own.
-        if (vector && !approximate && (scanShort || crowded))
-        {
-            if (TryExactTimeout(out var exactTimeout))
+            if (run.TryExactTimeout(_exactSearchTimeout, out var exactTimeout))
             {
                 var (exactSql, exactParameters) = SearchSql.Compile(query, SearchSql.VectorRanking.Exact);
                 try

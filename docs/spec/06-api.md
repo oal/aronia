@@ -1794,19 +1794,16 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   search ranks at most `Candidates` documents, each at its nearest matching chunk: the chunk limit only bounds the
   approximate index scan. The reader's visibility, the sought types and locale, the site and the documents a preview
   stack's layers replace are filters in that scan too. When the chunks already group into `Candidates` documents, or
-  there are no more matching chunks, the approximate rows stand and nothing further runs. When the chunks group into
-  fewer than `Candidates` documents while more matching chunks exist (long documents with many near chunks can crowd
-  the chunk limit), a second statement reads more chunks, up to `Candidates * MaxChunksPerDocument` (12,800 by
-  default), and groups them to `Candidates` documents. When the approximate HNSW scan returned fewer rows than its
-  chunk limit (the iterative scan can stop at `hnsw.max_scan_tuples`, and any search with fewer than that many
-  matching chunks is short too, so a small site always runs both statements), or when the wider scan is short or
-  still groups into fewer than `Candidates` documents, the exact statement ranks every matching document by its
-  nearest matching chunk and takes at most `Candidates` documents instead. The follow-up statements share a deadline
-  of at most `Aronia:Query:ExactSearchTimeout` (default 1 second) or what is left of the search's statement timeout,
-  whichever is less (0 never runs them). When it runs out, the answer is what the approximate scan found (the wider
-  scan's rows if it finished, in hybrid mode fused with its full-text list), `no-store` with a `searchApproximate`
-  warning in `meta.warnings` (a batch's sub-query's `meta`, GraphQL's `extensions.warnings`); hybrid fuses the two
-  filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
+  there are no more matching chunks, the approximate rows stand and nothing further runs. When the approximate HNSW
+  scan returns fewer rows than its chunk limit (the iterative scan can stop at `hnsw.max_scan_tuples`, and any search
+  with fewer than that many matching chunks is short too, so a small site always runs both statements), or when its
+  chunks group into fewer than `Candidates` documents while more matching chunks exist (long documents with many near
+  chunks can crowd the chunk limit), a second statement ranks every matching document by its nearest matching chunk
+  and takes at most `Candidates` documents instead. The exact ranking gets at most `Aronia:Query:ExactSearchTimeout`
+  (default 1 second) or what is left of the search's statement timeout, whichever is less (0 never ranks exactly, for
+  a short scan or a crowded one). When it runs out, the answer is what the approximate scan found (in hybrid mode
+  fused with its full-text list), `no-store` with a `searchApproximate` warning in `meta.warnings` (a batch's
+  sub-query's `meta`, GraphQL's `extensions.warnings`); hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
   on a field with a visibility makes the answer private. A preview stack applies it to the stack's documents, as
   listings do (`ancestor` reads the stack's tree).
   `mode=fts` is the default. Since M10-A, with vector search (`Aronia.Search.Vector`, [10](10-platform.md#search)),
@@ -1822,8 +1819,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   batch's sub-query's `meta`, GraphQL's `extensions.warnings`); its `next` cursor is full text's, so the next page goes
   on in full text whatever mode it is sent with. A semantic search's nearest-chunk scan applies the reader's visibility itself (each chunk
   carries its document's), so a reader who sees few documents isn't left with the candidates others see; if any
-  filter leaves the HNSW scan short or too few documents from its chunks, it reads more chunks or the exact statement
-  ranks every matching document by its nearest matching chunk, within the deadline above.
+  filter leaves the HNSW scan short or too few documents from its chunks, the exact statement ranks every matching
+  document by its nearest matching chunk, within the deadline above.
   GraphQL's `search` takes `mode: FTS | SEMANTIC | HYBRID`. Search reads one
   locale (no entry fallback). Published documents are matched through `search_documents`, which the search indexer (an
   event consumer in the worker role, 10) keeps current, so a publish shows up after its next pass; a preview stack also

@@ -738,8 +738,6 @@ internal sealed class FallbackEmbedder : IQueryEmbedder
 
     public int Candidates => 200;
 
-    public int MaxChunksPerDocument => 64;
-
     public bool TryGetCached(string text, [NotNullWhen(true)] out float[]? embedding)
     {
         embedding = null;

@@ -230,9 +230,9 @@ public sealed class VectorSearchTests
             for (var c = 0; c < crowdChunks; c++)
             {
                 var embedding = new float[32];
-                embedding[0] = (i + 1) * 0.001f;
+                embedding[0] = (i + 1) * 0.01f;
                 embedding[1] = 1f;
-                embedding[2] = c * 0.0000005f;
+                embedding[2] = c * 0.00001f;
                 chunks.Add($"('docs', '{id}', 'en', {c}, 'article', '{visibility}', 'x'::bytea, '{SearchVectors.Literal(embedding)}'::vector)");
             }
         }
@@ -371,27 +371,39 @@ public sealed class VectorSearchTests
     }
 
     [Fact]
-    public async Task A_crowded_vector_search_returns_the_wider_scan_when_it_covers_the_wanted_documents()
+    public async Task A_crowded_vector_search_whose_exact_ranking_times_out_keeps_the_approximate_rows()
     {
-        // Five candidates (20 chunks then 320 wider chunks): three documents with 64 near chunks and 200 with one far
-        // chunk. The wider scan fills 320 chunks, groups five documents and is not short, so the exact statement is not
-        // sent and its rows are the answer.
-        var (host, _) = await StartAsync(candidates: 5);
-        await using var keep = host;
-        var (crowd, far) = await SeedCrowdedAsync(host, crowd: 3, far: 200);
-        var expected = crowd.Concat(far.Take(2)).ToList();
-        async Task CheckAsync(string mode)
+        // 20 crowding documents with 64 near chunks each and 5,000 with one far chunk: the first 800 chunks group
+        // into about 14 documents while more matching chunks exist, so the exact statement runs, and its 1 ms deadline
+        // cancels it on 6,280 chunks.
+        var (host, _) = await StartAsync(configuration: new Dictionary<string, string?>
         {
-            var reply = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit=500");
+            ["Aronia:Query:ExactSearchTimeout"] = "00:00:00.001",
+        });
+        await using var keep = host;
+        var (crowd, far) = await SeedCrowdedAsync(host, crowd: 20, far: 5000);
+
+        async Task<Reply> TimedOutAsync(int limit)
+        {
+            var reply = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode=semantic&limit={limit}");
             reply.Expect(HttpStatusCode.OK);
-            Assert.Equal(expected, Ids(reply.Json));
-            Assert.Null(reply.Json["meta"]!["warnings"]);
-            Assert.True(reply.Response.Headers.CacheControl!.Public);
+            Assert.True(reply.Response.Headers.CacheControl!.NoStore);
+            var warnings = reply.Json["meta"]!["warnings"] as JsonArray;
+            Assert.NotNull(warnings);
+            Assert.Contains(warnings!, w => (string?)w!["code"] == SearchApproximateWarning.Code);
+            return reply;
         }
-        await CheckAsync("hybrid");
-        var trips = await DerivedDraftRouteTests.RoundTripsAsync(host, () => CheckAsync("semantic"));
-        // Npgsql counts BEGIN, the first statement, the wider statement and COMMIT: no exact statement.
-        Assert.Equal(4, trips);
+
+        var reply = await TimedOutAsync(500);
+        var ids = Ids(reply.Json);
+        Assert.NotEmpty(ids);
+        Assert.True(ids.Count < 200, $"The exact ranking should have been cancelled; {ids.Count} documents came back.");
+        Assert.All(ids, id => Assert.Contains(id, crowd.Concat(far)));
+
+        // The timed-out transaction rolled back to its savepoint; the host answers the next search with the same
+        // approximate rows.
+        var later = await TimedOutAsync(5);
+        Assert.Equal(ids.Take(5).ToList(), Ids(later.Json));
     }
 
     [Fact]
