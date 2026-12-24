@@ -162,7 +162,7 @@ if [[ "${UPGRADE_SKIP_BUILD:-0}" != 1 ]]; then
     for v in 2 3 4; do
       step "Building the phase-4 scratch model v$v (artifacts/upgrade/expand-v$v)"
       make_scratch "$ROOT/artifacts/upgrade/expand-v$v" "$v"
-      dotnet build "$ROOT/artifacts/upgrade/expand-v$v/Example.Cms" -c Release -nologo -v q -clp:ErrorsOnly >"$WORK/build-v$v.log" 2>&1 \
+      env -u ContinuousIntegrationBuild dotnet build "$ROOT/artifacts/upgrade/expand-v$v/Example.Cms" -c Release -nologo -v q -clp:ErrorsOnly >"$WORK/build-v$v.log" 2>&1 \
         || { tail -30 "$WORK/build-v$v.log"; fail "building scratch model v$v failed"; }
     done
   fi
