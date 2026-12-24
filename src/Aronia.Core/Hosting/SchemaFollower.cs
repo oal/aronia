@@ -105,9 +105,14 @@ public sealed partial class SchemaFollower(IStorage storage, SchemaRegistry regi
             {
                 return false;
             }
-            // The database is ready for this build: tasks read by the model it serves.
+            // Before anything is served, and again at the next look if one of them fails.
+            foreach (var task in tasks?.Where(t => t is not Webhooks.IStartupAfterSchema) ?? [])
+            {
+                await task.RunSiteOnlyAsync(cancellationToken).ConfigureAwait(false);
+            }
             registry.Set(view with { IsWaiting = false });
-            foreach (var task in tasks ?? [])
+            // These read as a visitor does, which is refused until now.
+            foreach (var task in tasks?.OfType<Webhooks.IStartupAfterSchema>() ?? [])
             {
                 await task.RunSiteOnlyAsync(cancellationToken).ConfigureAwait(false);
             }

@@ -197,6 +197,48 @@ public sealed class StartupReadWarmupTests
         }
     }
 
+    /// <summary>A site-only host answers nothing before its other startup tasks have run, and runs them again when one fails.</summary>
+    [Fact]
+    public async Task A_site_only_host_serves_after_its_other_tasks_and_warms_last()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var registry = host.Services.GetRequiredService<SchemaRegistry>();
+        var ran = new List<string>();
+        var fails = true;
+        using var follower = new SchemaFollower(host.Services.GetRequiredService<IStorage>(), registry, Microsoft.Extensions.Logging.Abstractions.NullLogger<SchemaFollower>.Instance,
+            [
+                new Last(() => ran.Add($"warm waiting={registry.View.IsWaiting}")),
+                new First(() =>
+                {
+                    ran.Add($"task waiting={registry.View.IsWaiting}");
+                    if (fails)
+                    {
+                        throw new InvalidOperationException("Not yet.");
+                    }
+                }),
+            ], new HostInfo("development", [HostInfo.SiteRole]));
+        follower.Begin();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => follower.FollowAsync(Ct));
+        Assert.False(follower.Ready);
+        fails = false;
+        Assert.True(await follower.FollowAsync(Ct));
+        Assert.True(follower.Ready);
+        Assert.Equal(["task waiting=True", "task waiting=True", "warm waiting=False"], ran);
+    }
+
+    private class First(Action run) : Aronia.Webhooks.IAroniaStartupTask
+    {
+        public Task RunAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task RunSiteOnlyAsync(CancellationToken cancellationToken)
+        {
+            run();
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class Last(Action run) : First(run), Aronia.Webhooks.IStartupAfterSchema;
+
     private sealed class TestApp(WebApplication app, WarmupCounts counts, ConcurrentQueue<LogEntry> logs, FakeTimeProvider clock) : IAsyncDisposable
     {
         public WebApplication App { get; } = app;

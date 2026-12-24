@@ -119,8 +119,8 @@ public interface IAroniaStartupTask
 }
 
 /// <summary>
-/// A startup task that runs after the schema plan, so it reads by the model the database has applied (its
-/// <see cref="IAroniaStartupTask.RunAsync"/> on other hosts runs before the plan).
+/// A startup task that runs last, after the schema plan and the other tasks, so it reads by the model the database has applied. On a
+/// site-only host that is once reads are answered, so it must not be anything they need, and what it throws isn't tried again.
 /// </summary>
 public interface IStartupAfterSchema : IAroniaStartupTask;
 
