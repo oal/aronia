@@ -269,12 +269,12 @@ function useDiffModel(): FormModel {
 }
 
 /** Field changes as the review page shows them, one block per part. */
-export function ChangesView({ type, parts, level = 4 }: { type: string; parts: readonly { locale: string | null; changes: readonly Change[] }[]; level?: 3 | 4 }) {
+export function ChangesView({ type, parts, changeset, level = 4 }: { type: string; changeset: string | null; parts: readonly { locale: string | null; changes: readonly Change[] }[]; level?: 3 | 4 }) {
   const i18n = useI18n();
   const { t } = i18n;
   const model = useDiffModel();
   const values = useMemo(() => parts.flatMap((p) => p.changes.flatMap((c): JsonValue[] => [c.before, c.after])), [parts]);
-  const titles = useReferenceTitles(values);
+  const titles = useReferenceTitles(values, changeset);
   const Head = level === 3 ? "h3" : "h4";
   return (
     <div className="changes-view">
@@ -304,7 +304,7 @@ function DiffView({ target, from, to, revision }: { target: EditorTarget; from: 
   if (diff.isError) return <ProblemNotice error={diff.error} />;
   return (
     <div data-testid="history-diff">
-      <ChangesView type={diff.data.type} parts={diff.data.parts} />
+      <ChangesView type={diff.data.type} changeset={target.changeset} parts={diff.data.parts} />
     </div>
   );
 }
@@ -468,7 +468,7 @@ function RestoreDialog({
                     <p className="field-label" id="restore-changes-title">
                       {t("history.restoreChanges", { count: new Set(changes.map((c) => c.path.split(/[.[#]/)[0])).size })}
                     </p>
-                    <ChangesView type={dry.result.entry.type} parts={[{ locale: version?.locale ?? null, changes }]} level={3} />
+                    <ChangesView type={dry.result.entry.type} changeset={target.changeset} parts={[{ locale: version?.locale ?? null, changes }]} level={3} />
                   </div>
                 ) : null}
                 {error ? <ProblemNotice error={error} /> : null}

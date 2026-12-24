@@ -33,7 +33,7 @@ function review(state: string, hash: string, approved = false, extra: { [key: st
   };
 }
 
-function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json }; validate?: Json } = {}, signedIn: SignedIn = {}) {
+function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json }; validate?: Json; author?: (call: Call) => { status: number; body: Json } | undefined } = {}, signedIn: SignedIn = {}) {
   let state = options.state ?? "in_review";
   let hash = options.hash ?? "sha256:one";
   const fake = fakeHost((call) => {
@@ -78,7 +78,7 @@ function host(options: { state?: string; hash?: string; approve?: (call: Call) =
     if (path === "/api/authoring/v1/schema") {
       return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: { types: [{ key: "article", name: "Article", fields: [{ key: "body", kind: "richText" }, { key: "author", kind: "ref" }] }] } } };
     }
-    if (path === `/api/authoring/v1/entries/${AUTHOR}`) return { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { title: "Ada Lovelace" }, fields: {} } };
+    if (path === `/api/authoring/v1/entries/${AUTHOR}`) return options.author?.(call) ?? { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { title: "Ada Lovelace" }, fields: {} } };
     if (path === `/api/authoring/v1/changesets/${ID}/approve`) {
       const answer = options.approve?.(call) ?? { status: 200, body: { id: ID, state: "approved" } };
       if (answer.status === 200) state = "approved";
@@ -114,6 +114,13 @@ describe("the changeset review page", () => {
     expect(screen.getByText(/Written by kari@example.com \(through an agent\)/)).toBeTruthy();
     // Every call carried the session-bound token.
     expect(fake.calls.filter((c) => c.path.startsWith("/api/")).every((c) => c.authorization === "Bearer aro_1")).toBe(true);
+  });
+
+  it("names an entry only the changeset has", async () => {
+    const inside = (call: Call) => new URL(call.path, "http://localhost").searchParams.get("changeset") === ID;
+    renderAt(`/admin/changesets/${ID}`, host({ author: (call) => (inside(call) ? undefined : problem(404, "not_found", "entry", "There is no such entry.", "")) }));
+    expect(await screen.findByText("Ada Lovelace")).toBeTruthy();
+    expect(screen.queryByText(/an entry you can't read/)).toBeNull();
   });
 
   it("lists every problem grouped by entry, each linked to the entry", async () => {

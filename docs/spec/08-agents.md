@@ -492,8 +492,16 @@ publish: true
     the actor's grants answers as missing, never revealing it exists. Nothing is read from blobs, and drafts aren't
     read for other changesets. The check is linear in the plan: link keys are collected per value, ids are described in
     messages only for the listed problems (by looking up the ids in the text, not every plan key), unresolved keys are
-    filtered through a set of problem paths and their ancestors (not by scanning every problem), unpublished locales
-    are indexed by entry, and the cancellation token is checked in every step, problem and unresolved-key loop.
+    filtered through a set of problem places and their ancestors (not by scanning every problem), unpublished locales
+    are indexed by entry, and the cancellation token is checked in every step, problem and unresolved-key loop, and
+    within a step as its values are walked, expanded and read.
+    What it allocates goes by the plan's size, whatever its shape. A place in the plan is a link to the place around it,
+    so a name is held once however many values are below it, and a path is written out only for what the answer lists.
+    Of the problems, warnings and unresolved keys only the first 100 of each, by step and path, are kept; the rest are
+    counted, by a hash each so nothing counts twice. A field the type doesn't have is refused before its value is looked
+    at, so what is inside it isn't reported too. Names in listed paths are shortened to 200 characters and messages to
+    2,000, both ending in `…`. The same goes for the step named in the warnings of `plans.apply`: its key is shortened
+    to 200 characters.
     Snapshots of a plan's entries start from defaults and copy only the top-level fields each step changes (a simple
     field's value only, never the whole entry); invariant changes propagate to each tracked locale without sorting all
     locales for a draft message; a locale `CheckLocale` refuses creates no snapshot or draft. Every structural group
@@ -507,7 +515,8 @@ publish: true
     set targets, and mixed unknown fields/types with undefined keys; measure the bytes allocated for 8,000 invalid-
     locale sets, for 2,000 simple-field sets on a 2,000-component entry, and for 50,000-step plans setting `blocks` on
     a 2,000-component note or `body` on a 1,000-component article (changed and unchanged, refused at the budget with
-    bounded allocation); and check that 5,000 or 10,000 two-locale notes with 20 invariant components each and 10,000
+    bounded allocation); measure the bytes allocated for each byte of a plan at two sizes for long names over many
+    values, deep nesting, many problems, many keys and long keys (`PlanCheckInputCostTests`); and check that 5,000 or 10,000 two-locale notes with 20 invariant components each and 10,000
     notes whose second-locale heading is set fit the relative budget.
   - **The CLI.** `aronia apply --check` reads the plan file, fails on missing `$asset`, `$blob` or `$markdown` files
     before any request, fills local files' SHA-256 into the plan without uploading anything, calls `plans.check`, and

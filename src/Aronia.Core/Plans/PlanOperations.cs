@@ -481,12 +481,13 @@ internal static class PlanExecutor
         {
             // What the plan's author should act on: a locale given to a step that sets invariant fields only, and the
             // notes of a rich-text conversion (Markdown or HTML) at the step's path.
+            string? name = null;
             foreach (var warning in updated.Warnings.Where(w => w.Code is "invariantFields" or "markdownUnsupported" or "htmlUnsupported"))
             {
                 warnings.Add(warning with
                 {
                     Path = $"/steps/{index}{(warning.Path ?? "")}",
-                    Message = $"{names.Describe(step, index)}: {warning.Message}",
+                    Message = $"{name ??= names.Describe(step, index)}: {warning.Message}",
                 });
             }
             // The final state's field warnings are read once all the plan's steps have run.
@@ -1261,12 +1262,13 @@ internal static class PlanExecutor
             var result = new List<WriteWarning>();
             foreach (var (type, fields, index, step) in states)
             {
+                string? name = null;
                 foreach (var warning in EntryLoader.Warnings(ctx, type, fields, types))
                 {
                     result.Add(warning with
                     {
                         Path = $"/steps/{index}{warning.Path}",
-                        Message = $"{names.Describe(step, index)}: {warning.Message}",
+                        Message = $"{name ??= names.Describe(step, index)}: {warning.Message}",
                     });
                 }
             }
@@ -1540,6 +1542,9 @@ internal sealed partial class PlanNames
         return id;
     }
 
+    /// <summary><see cref="IdOf"/>, or null for a key the plan gives no way to an id for.</summary>
+    public Guid? TryIdOf(string key) => _explicit.ContainsKey(key) || _plan.Namespace is not null ? IdOf(key) : null;
+
     /// <summary>Replaces each id of the plan's keys in a message with <c>key (id)</c>, by looking up the ids in the text (never every key).</summary>
     public string DescribeIds(string text)
     {
@@ -1549,7 +1554,7 @@ internal sealed partial class PlanNames
         }
         DescribeWork += text.Length;
         return GuidPattern().Replace(text, match =>
-            Guid.TryParse(match.Value, out var id) && _keys.TryGetValue(id, out var key) ? $"{key} ({match.Value})" : match.Value);
+            Guid.TryParse(match.Value, out var id) && _keys.TryGetValue(id, out var key) ? $"{PlanPath.Shorten(key, PlanStep.MaxKey)} ({match.Value})" : match.Value);
     }
 
     /// <summary>How a problem names the step: its action and its key or target (<c>set 'home'</c>).</summary>
@@ -1562,7 +1567,8 @@ internal sealed partial class PlanNames
             JsonValue v when PlanExecutor.TryId(v, out var id) => Name(id),
             _ => step.Id is { } id ? Name(id) : null,
         };
-        return $"Step {index} ({step.Action}{(target is null ? "" : $" '{target}'")})";
+        // Shortened, and worked out once for all of a step's warnings: it can have one for each of its values.
+        return $"Step {index} ({step.Action}{(target is null ? "" : $" '{PlanPath.Shorten(target, PlanStep.MaxKey)}'")})";
     }
 
     /// <summary>The problem with the step named, and every id of the plan's keys in it shown with its key.</summary>
