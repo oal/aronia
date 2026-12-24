@@ -200,7 +200,7 @@ public sealed class SortingTitlesTests
     [Fact]
     public async Task A_changeset_title_sort_with_unprojected_titles_reads_them_in_one_statement_whatever_its_size()
     {
-        Assert.SkipWhen(TestStorage.SqliteTestStorage.Selected, "Counts Postgres round trips.");
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips.");
         await using var host = await Hosts.StartAsync();
         var (author, root) = await Entries.DocsRootAsync(host);
         var drafts = new List<string>();
@@ -337,7 +337,7 @@ public sealed class SortingTitlesTests
     [Fact]
     public async Task A_title_sort_uses_its_index()
     {
-        Assert.SkipWhen(TestStorage.SqliteTestStorage.Selected, "SQLite's plan is in ListingTests.");
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite's plan is in ListingTests.");
         await using var host = await Hosts.StartAsync();
         await using (var db = await TestDb.OpenAsync(host))
         {
@@ -410,7 +410,7 @@ public sealed class SortingTitlesTests
     [Fact]
     public async Task Two_hosts_starting_at_once_rebuild_the_keys_once_and_a_site_only_host_waits_for_the_marker()
     {
-        Assert.SkipWhen(TestStorage.SqliteTestStorage.Selected, "A second host is a second process on the database, which SQLite storage refuses.");
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A second host is a second process on the database, which SQLite storage refuses.");
         await using var host = await AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms =>
             cms.AddSite<Aronia.TestModel.MainSite>().AddSite<Aronia.TestModel.DocsSite>().Services.AddSingleton(new Aronia.AspNetCore.RenderedSite("main")));
         var (author, root) = await Entries.DocsRootAsync(host);
