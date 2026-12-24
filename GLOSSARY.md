@@ -298,6 +298,15 @@ A path a manual `Redirect` entry declares gone for good with status 410 and no t
 `gone` that route history gives for a page that isn't live any more.
 _Avoid_: Deleted, missing, not found
 
+**Letter-case redirect**:
+The redirect a path that matches nothing exactly answers when the same path folded with the invariant culture (a locale
+prefix written as the site does) matches a page's or fallback route's address: a page answers a 301 to its canonical
+address, and a fallback route keeps its mode (redirect mode the same status and target, canonical mode a 301 to the
+fallback route's own address). A manual redirect, a 410 or an earlier address at the folded path answers as it does at
+its own path, and a retry that would lead back to the asked path, or a prefix redirect whose target is at or below the
+path as written, is a miss.
+_Avoid_: Case-insensitive path, spelling redirect
+
 **Slug**:
 The localized URL segment a page contributes to its route: lowercase letters and digits, with `-` and `_` inside,
 starting and ending with a letter or digit. `.` and upper case aren't allowed in a slug; an old URL with them is kept

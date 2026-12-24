@@ -15,7 +15,7 @@ public static class LeadsSomewhere
 {
     /// <summary>
     /// Asks both ways about every stored route's full path on a site (redirects and history included), a path below each and
-    /// <paramref name="more"/>, each also with its letters percent-encoded, in no locale and in each, as somebody who isn't signed in. Returns how many lead somewhere, how many
+    /// <paramref name="more"/>, each also with its letters percent-encoded and in another letter case, in no locale and in each, as somebody who isn't signed in. Returns how many lead somewhere, how many
     /// don't, and what differs.
     /// </summary>
     public static async Task<(int Somewhere, int Nowhere, IReadOnlyList<string> Differences)> CompareAsync(AroniaTestHost host, string site, params string[] more)
@@ -35,8 +35,9 @@ public static class LeadsSomewhere
                 paths.Add(reader.GetString(0).TrimEnd('/') + "/nothing-here");
             }
         }
-        // Each still encoded too: it is matched decoded.
+        // Each still encoded too: it is matched decoded; and in another letter case: a miss is looked up again lower-cased.
         paths.UnionWith([.. paths.Select(Encoded)]);
+        paths.UnionWith([.. paths.Select(p => (Path: p, Upper: p.ToUpperInvariant())).Where(x => x.Path != x.Upper).Select(x => x.Upper)]);
         var engine = host.Services.GetRequiredService<QueryEngine>();
         var scope = await host.Services.GetRequiredService<ReadScopes>().CreateAsync(new ReadRequest { Site = site }, CancellationToken.None).ConfigureAwait(false);
         var now = host.Clock.GetUtcNow();

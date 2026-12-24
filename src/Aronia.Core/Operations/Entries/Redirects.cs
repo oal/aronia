@@ -94,6 +94,9 @@ public static class RedirectOrigins
 
     /// <summary>The host is an alias of the site's (or the locale's) origin.</summary>
     public const string Alias = "alias";
+
+    /// <summary>The address differs only in letter case from another at the same site.</summary>
+    public const string LetterCase = "letterCase";
 }
 
 /// <param name="Next">The cursor of the next page, null on the last. Set on a page that is short, or empty, when many redirects in a row didn't match <c>q</c>.</param>
@@ -217,12 +220,13 @@ public sealed record AddressStep(string Address, string? Locale)
 /// <summary>A redirect as the published site has it.</summary>
 /// <param name="Origin">
 /// <c>manual</c> (a redirect entry), <c>moved</c> (a moved page left it), <c>fallback</c> (the page isn't published in the locale, and the site
-/// sends visitors to one where it is) or <c>alias</c> (another host name of the site's, which leads to its origin).
+/// sends visitors to one where it is), <c>alias</c> (another host name of the site's, which leads to its origin) or
+/// <c>letterCase</c> (the address differs only in letter case from one that leads somewhere).
 /// </param>
 /// <param name="From">The address the redirect is from: with <c>/*</c> at its end, everything below it.</param>
 /// <param name="Location">Where it sends the visitor from this address; null for a redirect with status 410, and when what it led to is gone.</param>
 public sealed record AddressRedirect(
-    [property: System.ComponentModel.DataAnnotations.AllowedValues(RedirectOrigins.Manual, RedirectOrigins.Moved, RedirectOrigins.Fallback, RedirectOrigins.Alias)] string Origin,
+    [property: System.ComponentModel.DataAnnotations.AllowedValues(RedirectOrigins.Manual, RedirectOrigins.Moved, RedirectOrigins.Fallback, RedirectOrigins.Alias, RedirectOrigins.LetterCase)] string Origin,
     string From,
     int Status,
     string? Location)
@@ -621,10 +625,14 @@ internal sealed class CheckAddressHandler(ReadScopes scopes, QueryEngine engine,
             {
                 step = step with
                 {
-                    Redirect = new AddressRedirect(route.Kind == RouteRow.Fallback ? RedirectOrigins.Fallback : route.FromHistory ? RedirectOrigins.Moved : RedirectOrigins.Manual,
+                    Redirect = new AddressRedirect(
+                        answer.LetterCase ? RedirectOrigins.LetterCase
+                            : route.Kind == RouteRow.Fallback ? RedirectOrigins.Fallback
+                            : route.FromHistory ? RedirectOrigins.Moved : RedirectOrigins.Manual,
                         RedirectReads.From(route), answer.Location is null ? route.Status ?? 301 : answer.Status, answer.Location)
                     {
-                        MovedAt = route.FromHistory ? route.CreatedAt : null, ExpiresAt = route.FromHistory ? route.ExpiresAt : null,
+                        MovedAt = !answer.LetterCase && route.FromHistory ? route.CreatedAt : null,
+                        ExpiresAt = !answer.LetterCase && route.FromHistory ? route.ExpiresAt : null,
                     },
                 };
             }

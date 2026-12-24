@@ -462,6 +462,19 @@ public sealed class UrlHistoryProperties
                 {
                     Expect(preview == expected, $"{when}, '{url}' leads to {expected}; its preview led to {preview}.");
                 }
+                // The same address in another letter case reaches the same place, in one redirect to the canonical address
+                // when a page lives there, and never loops.
+                var upper = url.ToUpperInvariant();
+                if (upper != url && !_editorAt.Contains(url))
+                {
+                    var foundUpper = await FollowAsync(upper, null);
+                    Expect(foundUpper == expected, $"{when}, '{upper}' leads to {foundUpper}; expected {expected}, as '{url}' does.");
+                    if (currently.ContainsKey(url))
+                    {
+                        var hop = await FirstHopAsync(upper);
+                        Expect(hop == $"301 {url}", $"{when}, '{upper}' makes its first hop to {hop}, expected the canonical '301 {url}'.");
+                    }
+                }
             }
             // A manual prefix answers everything below it that no page holds now, whatever renames and moves happened.
             foreach (var path in _manual.Keys)
@@ -494,6 +507,23 @@ public sealed class UrlHistoryProperties
             }
             answer = best is null ? "" : gone ? "410 gone" : $"301 {ManualHref}{url[best.Length..]}";
             return best is not null;
+        }
+
+        /// <summary>What resolve answers for one path in one request: the redirect's status and location, an entry, a gone answer or the problem.</summary>
+        private async Task<string> FirstHopAsync(string path)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"sites/main/resolve?path={Uri.EscapeDataString(path)}");
+            using var response = await host.Query.SendAsync(request);
+            var json = JsonNode.Parse(await response.Content.ReadAsStringAsync());
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                return $"{(int)response.StatusCode} {(string?)json?["reason"]}";
+            }
+            if ((string?)json!["kind"] == "redirect")
+            {
+                return $"{(int?)json["status"]} {(string?)json["location"]}";
+            }
+            return (string?)json["kind"] == "gone" ? "410 gone" : "entry";
         }
 
         private async Task<string> FollowAsync(string url, string? token)

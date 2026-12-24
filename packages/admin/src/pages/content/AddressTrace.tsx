@@ -11,7 +11,7 @@ import { actorName } from "../../model/review.js";
 import { redirectsOn, type AddressCheck, type AddressStep, type RedirectItem } from "../../model/redirects.js";
 
 const ENDS = { page: "check", elsewhere: "external", loop: "alert", gone: "alert", nothing: "alert" } as const satisfies { readonly [outcome: string]: IconName };
-const HOWS = { manual: "redirects.step.manual", moved: "redirects.step.moved", fallback: "redirects.step.fallback", alias: "redirects.step.alias" } as const satisfies { readonly [origin: string]: MessageKey };
+const HOWS = { manual: "redirects.step.manual", moved: "redirects.step.moved", fallback: "redirects.step.fallback", alias: "redirects.step.alias", letterCase: "redirects.step.letterCase" } as const satisfies { readonly [origin: string]: MessageKey };
 const FINAL = { elsewhere: "redirects.end.elsewhere", loop: "redirects.end.loop", gone: "redirects.end.gone", nothing: "redirects.end.nothing" } as const satisfies { readonly [outcome: string]: PlainKey };
 
 /** Whether the address ends at a manual redirect with status 410 (gone): visitors get the not-found page with status 410. */
@@ -106,7 +106,10 @@ function Step({ step, end, changeset }: { step: AddressStep; end: AddressCheck["
   const redirect = step.redirect;
   const facts: string[] = [];
   if (redirect) {
-    facts.push(redirect.status === 410 && redirect.location === null ? t("redirects.step.manualGone") : t(HOWS[redirect.origin], { status: redirect.status }));
+    const how = redirect.origin === "letterCase"
+      ? t("redirects.step.letterCase", { status: redirect.status, from: redirect.from })
+      : t(HOWS[redirect.origin], { status: redirect.status });
+    facts.push(redirect.status === 410 && redirect.location === null ? t("redirects.step.manualGone") : how);
     if (redirect.from.endsWith("/*")) facts.push(t("redirects.step.below", { from: redirect.from.slice(0, -2) || "/" }));
     if (redirect.movedAt && redirect.expiresAt) facts.push(t("redirects.step.kept", { from: i18n.day(redirect.movedAt), until: i18n.day(redirect.expiresAt) }));
     const edit = redirect.entry?.lastEdit;

@@ -47,9 +47,23 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
 
     private static RouteMatch MapRedirect(NpgsqlDataReader r) => new(MapHolder(r), r.GetText(15), r.GetText(16));
 
-    public async ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct)
+    public async ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct, bool together = false)
     {
         var prefixes = Aronia.Content.RoutePaths.Prefixes(path);
+        if (together)
+        {
+            // The retry after an exact miss asks for all three at once: one batch says whether the path is a page, a
+            // fallback or a redirect.
+            RouteMatch? allCanonical = null, allFallback = null, allRedirect = null;
+            await TogetherAsync(
+            [
+                async store => allCanonical = await HolderAsync((PostgresQueryStore)store, RouteRow.Canonical).ConfigureAwait(false),
+                async store => allFallback = await HolderAsync((PostgresQueryStore)store, RouteRow.Fallback).ConfigureAwait(false),
+                async store => allRedirect = (await ((PostgresQueryStore)store).LookupAsync(ReadSource.Published, RedirectSql, MapRedirect, ct,
+                    Sql.Text(siteId), Sql.Text(locale), Sql.Text(path), Sql.Time(now), Sql.TextArray(prefixes)).ConfigureAwait(false)).FirstOrDefault(),
+            ], ct).ConfigureAwait(false);
+            return allCanonical ?? allFallback ?? allRedirect;
+        }
         // One connection for both steps, unless the first goes with other reads' statements.
         await using var connection = _together is { Sent: false } ? null : await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         var here = connection is null ? this : new PostgresQueryStore(dataSource, writes, plans, _statementTimeout) { _connection = connection };
@@ -150,7 +164,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 WHERE r.site_id = $1 AND r.locale = ANY($2) AND r.kind = 'prefixRedirect' AND r.path = ANY($5) AND (r.expires_at IS NULL OR r.expires_at > $4)
             ) p
             WHERE NOT (goes_to IS NOT NULL
-                       AND left(goes_to, length(p.path) + 1) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
+                       AND left(goes_to, CASE WHEN p.path = '/' THEN 1 ELSE length(p.path) + 1 END) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
                        AND ($3 = goes_to OR left($3, length(goes_to) + 1) = goes_to || '/'))
         ) u
         ORDER BY array_position($2, u.locale), u.kind DESC, u.path DESC, u.source_entry_id NULLS LAST
@@ -178,7 +192,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             WHERE r.site_id = $1 AND r.locale = $2 AND r.kind = 'prefixRedirect' AND r.path = ANY($5) AND (r.expires_at IS NULL OR r.expires_at > $4)
         ) p
         WHERE NOT (goes_to IS NOT NULL
-                   AND left(goes_to, length(p.path) + 1) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
+                   AND left(goes_to, CASE WHEN p.path = '/' THEN 1 ELSE length(p.path) + 1 END) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
                    AND ($3 = goes_to OR left($3, length(goes_to) + 1) = goes_to || '/'))
         ORDER BY 5 DESC, 3 DESC, 12 NULLS LAST
         LIMIT 1

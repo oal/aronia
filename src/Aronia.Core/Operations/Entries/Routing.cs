@@ -1033,11 +1033,9 @@ internal static class Routing
             : Led(row, row.Location ?? Written(target), RequestedPath.OfServer(prefix ? RouteRow.Join(path, "*") : path, null));
         for (var hops = 0; publishing && hops < 20 && at?.Normalized is { } next; hops++)
         {
-            if (next == path || (prefix && next.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal)))
+            if (Reaches(next, path, prefix))
             {
-                throw Fail.Validation(ValidationReason.RedirectLoop, "The redirect would loop",
-                    $"'{from}' would redirect to '{target}', which leads back to '{path}'.",
-                    "Point the redirect at a page that isn't redirected back.", [new ProblemError("/fields/to", "redirectLoop", "The redirect leads back to itself")]);
+                throw Loop();
             }
             // A relative target stays on the redirect's host: in its locale when paths don't name one.
             var hopLocale = site.PathsNameLocale ? site.LocaleOfPath(next) : locale;
@@ -1049,20 +1047,57 @@ internal static class Routing
                 {
                     hop ??= await state.ManualRedirectAsync(site.Id, hopLocale, above, prefix: true, entry.Id, ct).ConfigureAwait(false);
                 }
-                if (hop is null || await state.RouteHolderAsync(site.Id, hopLocale, next, Guid.Empty, ct).ConfigureAwait(false) is not null)
+                if (await state.RouteHolderAsync(site.Id, hopLocale, next, Guid.Empty, ct).ConfigureAwait(false) is not null)
                 {
                     break;
                 }
+            }
+            // A path that matched nothing exactly is looked up again lower-cased, as resolve does. A target that differs
+            // only in letter case from this redirect is allowed (a static file or another app may answer it, and resolve
+            // treats a retry that leads back to the asked path as a miss); a chain through another redirect back to this
+            // path is still a loop.
+            var reached = next;
+            if (hop is null && RoutePaths.FoldedPath(site, next) is { } folded)
+            {
+                hopLocale = site.PathsNameLocale ? site.LocaleOfPath(folded) : locale;
+                if (await state.RouteHolderAsync(site.Id, hopLocale, folded, Guid.Empty, ct).ConfigureAwait(false) is null)
+                {
+                    hop = await state.ManualRedirectAsync(site.Id, hopLocale, folded, prefix: false, entry.Id, ct).ConfigureAwait(false);
+                    if (hop is null)
+                    {
+                        foreach (var above in RoutePaths.Prefixes(folded).Reverse())
+                        {
+                            hop ??= await state.ManualRedirectAsync(site.Id, hopLocale, above, prefix: true, entry.Id, ct).ConfigureAwait(false);
+                        }
+                    }
+                    reached = folded;
+                    if (hops > 0 && Reaches(folded, path, prefix))
+                    {
+                        throw Loop();
+                    }
+                }
+            }
+            if (hop is null)
+            {
+                break;
             }
             if (hop.Status == RedirectRules.Gone)
             {
                 break;
             }
-            at = Led(hop, RouteRow.CleanLocation(hop.Location) ?? Written((await FirstLiveRouteAsync(state, site, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path), at);
+            at = Led(hop, RouteRow.CleanLocation(hop.Location) ?? Written((await FirstLiveRouteAsync(state, site, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path),
+                reached == next ? at : RequestedPath.OfServer(reached, null));
         }
         IReadOnlyList<RouteRow> rows = [row];
         state.SetRedirects(entry.Id, rows);
         return rows;
+
+        ProblemException Loop() => Fail.Validation(ValidationReason.RedirectLoop, "The redirect would loop",
+            $"'{from}' would redirect to '{target}', which leads back to '{path}'.",
+            "Point the redirect at a page that isn't redirected back.", [new ProblemError("/fields/to", "redirectLoop", "The redirect leads back to itself")]);
+
+        static bool Reaches(string at, string path, bool prefix) =>
+            at == path || (prefix && at.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal));
 
         static string? Written(string? page) => page is null ? null : RequestedPath.OfServer(page, null).Written;
 

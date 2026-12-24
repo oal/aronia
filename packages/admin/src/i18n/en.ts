@@ -2129,6 +2129,7 @@ export const en = {
   "redirects.step.kept": "Since {from}, and kept until {until}.",
   "redirects.step.fallback": "The page isn't published in this language, so visitors are sent to one where it is, {status}.",
   "redirects.step.alias": "Another host name of the site, {status}.",
+  "redirects.step.letterCase": "The same address as {from} in another letter case, {status}.",
   "redirects.step.below": "It is from everything below {from}.",
   "redirects.step.page": "The page “{title}”.",
   "redirects.step.restricted": "Only some visitors may read it.",

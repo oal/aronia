@@ -91,6 +91,13 @@ public sealed record AddressAnswer(string Locale, string? Path)
     /// <summary>A route matched, and what it led to isn't live any more.</summary>
     public bool Gone => Route is not null && Page is null && Location is null;
 
+    /// <summary>
+    /// This answer was found by looking the path up a second time lower-cased (docs/spec/06-api.md#endpoints): it is a redirect
+    /// because the address differs only in letter case from the one that answered. <see cref="Route"/> is then the route at the
+    /// lower-cased path, or a 301 to a page's canonical address when the page's own route answered.
+    /// </summary>
+    public bool LetterCase { get; init; }
+
     internal IReadOnlyList<string> Tags { get; init; } = [];
 
     /// <summary>The tags of an answer that finds nothing there.</summary>
@@ -1047,15 +1054,67 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 $"Send ?locale= ({string.Join(", ", site.Locales)}) with the path, or resolve the full URL with GET /resolve?url=.",
                 [new ProblemError("/locale", "missingLocale", "missing")]);
         }
-        var (match, locale, path, miss) = await LookUpAsync(scope, written.Normalized, requestedLocale, now, ct).ConfigureAwait(false);
+        var normalized = written.Normalized;
+        var (match, locale, path, miss) = await LookUpAsync(scope, normalized, requestedLocale, now, ct).ConfigureAwait(false);
+        var askedLocale = locale;
+        var letterCase = false;
+        if (match is null && path is not null && RoutePaths.FoldedPath(site, path) is { } foldedPath)
+        {
+            // Only a miss is looked up again, lower-cased, through the same indexed lookup: a hit costs nothing more. The
+            // retry sends its own route statements together where the store can (docs/spec/06-api.md#endpoints).
+            var folded = await LookUpAsync(scope, foldedPath, requestedLocale, now, ct, together: true).ConfigureAwait(false);
+            miss = [.. miss.Concat(folded.Miss).Distinct(StringComparer.Ordinal)];
+            if (folded.Match is not null)
+            {
+                match = folded.Match;
+                locale = folded.Locale;
+                letterCase = true;
+            }
+        }
         var tags = new List<string>();
-        var answer = new AddressAnswer(locale, path) { Tags = tags, Miss = miss };
+        var answer = new AddressAnswer(locale, path) { Tags = tags, Miss = miss, LetterCase = letterCase };
         if (match is null || path is null)
         {
             return answer;
         }
         var route = match.Route;
         answer = answer with { Route = route };
+        if (letterCase && askedLocale != locale && askedLocale != route.Locale)
+        {
+            tags.Add($"r:{site.Id}:{askedLocale}");
+        }
+        if (letterCase && route.Kind is RouteRow.Canonical or RouteRow.Fallback)
+        {
+            if (route.Kind == RouteRow.Canonical)
+            {
+                tags.Add($"r:{site.Id}:{locale}");
+                tags.Add($"e:{route.EntryId}");
+                var redirect = new RouteRow(site.Id, locale, route.Path, route.EntryId, RouteRow.Redirect, now) { Status = 301, Location = route.Path };
+                return Done(answer with { Route = redirect, Location = route.Path, Status = 301, LocationLocale = route.Locale });
+            }
+            // A fallback route is temporary. In redirect mode keep its status and target; in canonical mode go to the
+            // fallback route's own address, never permanently to the fallback locale's.
+            var target = FallbackTarget(site, locale, await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false));
+            if (target is null)
+            {
+                return Done(answer);
+            }
+            var (location, status, targetLocale) = route.Status is { } fallbackStatus
+                ? (target.Path, fallbackStatus, target.Locale)
+                : (route.Path, 301, route.Locale);
+            tags.Add($"r:{site.Id}:{locale}");
+            if (route.Locale != locale)
+            {
+                tags.Add($"r:{site.Id}:{route.Locale}");
+            }
+            if (target.Locale != locale)
+            {
+                tags.Add($"r:{site.Id}:{target.Locale}");
+            }
+            tags.Add($"e:{route.EntryId}");
+            var fallbackRedirect = new RouteRow(site.Id, locale, route.Path, route.EntryId, RouteRow.Redirect, now) { Status = status, Location = location };
+            return Done(answer with { Route = fallbackRedirect, Location = location, Status = status, LocationLocale = targetLocale });
+        }
         switch (route.Kind)
         {
             case RouteRow.Canonical:
@@ -1076,7 +1135,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     return answer;
                 }
                 tags.Add($"e:{route.EntryId}");
-                return route.Status is { } status ? answer with { Location = target.Path, Status = status, LocationLocale = target.Locale } : answer with { Page = target };
+                return route.Status is { } status
+                    ? Done(answer with { Location = target.Path, Status = status, LocationLocale = target.Locale })
+                    : answer with { Page = target };
             }
             default:
             {
@@ -1093,34 +1154,17 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     }
                     return answer with { Status = route.Status ?? 410 };
                 }
-                string? location;
-                // The locale whose URL the location is (a path: on that locale's host with a host per locale); a relative
-                // location stays in the route's locale, an absolute one names none.
-                string? targetLocale = route.Locale;
-                var rest = route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 } ? written.Below(route.Path) : "";
-                if (route.Kind == RouteRow.PrefixRedirect && match.TargetPrefix is { } anchor)
+                var needsTargetRoutes = !(route.Kind == RouteRow.PrefixRedirect && match.TargetPrefix is not null)
+                    && route.Location is null && route.EntryId != route.SourceEntryId;
+                var targetRoutes = needsTargetRoutes ? await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false) : [];
+                var (location, targetLocale, tagEntry) = RedirectLocation(site, route, match, written, askedLocale, letterCase, targetRoutes);
+                if (tagEntry)
                 {
-                    location = RouteRow.Join(anchor, rest);
+                    tags.Add($"e:{route.EntryId}");
                 }
-                else
+                if (location is null)
                 {
-                    var target = RouteRow.CleanLocation(route.Location);
-                    if (target is null && route.EntryId != route.SourceEntryId)
-                    {
-                        var targetRoute = RedirectTarget(site, route, await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false));
-                        target = targetRoute?.Path;
-                        targetLocale = targetRoute?.Locale;
-                        tags.Add($"e:{route.EntryId}");
-                    }
-                    else if (target is not null && !target.StartsWith('/'))
-                    {
-                        targetLocale = null;
-                    }
-                    if (target is null)
-                    {
-                        return answer;
-                    }
-                    location = rest.Length > 0 ? target.TrimEnd('/') + "/" + rest : target;
+                    return answer;
                 }
                 tags.Add($"r:{site.Id}:{locale}");
                 if (route.Locale != locale)
@@ -1131,9 +1175,20 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 {
                     tags.Add($"e:{source}");
                 }
-                return answer with { Location = location, Status = route.Status ?? 301, LocationLocale = targetLocale };
+                return Done(answer with { Location = location, Status = route.Status ?? 301, LocationLocale = targetLocale },
+                    PrefixTargetsAsked(site, route, match, written, askedLocale, targetRoutes));
             }
         }
+
+        AddressAnswer Done(AddressAnswer candidate, bool prefixMiss = false) =>
+            prefixMiss || (letterCase && ReturnsTo(site, written, askedLocale, candidate.Location, candidate.LocationLocale))
+                ? Missed()
+                : candidate;
+        AddressAnswer Missed() => new(askedLocale, path)
+        {
+            Tags = tags,
+            Miss = [.. miss, .. tags.Where(t => !miss.Contains(t, StringComparer.Ordinal))],
+        };
     }
 
     /// <summary>The redirect another locale has at a path of <paramref name="locale"/>'s that counts there (see its use in resolve).</summary>
@@ -1168,7 +1223,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             return leads;
         }
         var site = scope.Site;
-        var asked = new List<(int Index, string Locale, string Path, bool Named)>();
+        var asked = new List<(int Index, string Locale, string Path, bool Named, RequestedPath Written)>();
         for (var i = 0; i < leads.Length; i++)
         {
             var (locale, path) = addresses[i];
@@ -1178,9 +1233,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 leads[i] = false;
                 continue;
             }
-            asked.Add((i, locale ?? site.LocaleOfPath(normalized), normalized, locale is not null));
+            asked.Add((i, locale ?? site.LocaleOfPath(normalized), normalized, locale is not null, RequestedPath.AsGiven(path)));
         }
         var found = asked.Count == 0 ? [] : (await Store.FindRoutesAsync(site.Id, [.. asked.Select(a => (a.Locale, a.Path))], now, ct).ConfigureAwait(false)).ToArray();
+        var locales = asked.Select(a => a.Locale).ToArray();
+        var caseFound = new bool[asked.Count];
         var missed = !site.PathsNameLocale || site.Locales.Count == 1 ? [] : Enumerable.Range(0, asked.Count).Where(i => found[i] is null && !asked[i].Named).ToList();
         if (missed.Count > 0)
         {
@@ -1190,12 +1247,44 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 found[missed[i]] = OfAnotherLocale(site, asked[missed[i]].Locale, redirects[i]);
             }
         }
-        var matches = new List<(int Index, string Locale, RouteMatch Match)>();
+        // A miss with an upper-case letter is looked up again lower-cased, as resolve does, in the same few statements for all.
+        var folded = new List<(int Index, string Locale, string Path, bool Named)>();
+        for (var i = 0; i < asked.Count; i++)
+        {
+            if (found[i] is null && RoutePaths.FoldedPath(site, asked[i].Path) is { } lower)
+            {
+                var locale = asked[i].Named ? asked[i].Locale : site.LocaleOfPath(lower);
+                folded.Add((i, locale, lower, asked[i].Named));
+            }
+        }
+        if (folded.Count > 0)
+        {
+            var foldedFound = (await Store.FindRoutesAsync(site.Id, [.. folded.Select(a => (a.Locale, a.Path))], now, ct).ConfigureAwait(false)).ToArray();
+            var foldedMissed = !site.PathsNameLocale || site.Locales.Count == 1 ? [] : Enumerable.Range(0, folded.Count).Where(i => foldedFound[i] is null && !folded[i].Named).ToList();
+            if (foldedMissed.Count > 0)
+            {
+                var redirects = await Store.FindRedirectsAsync(site.Id, [.. foldedMissed.Select(i => ((IReadOnlyList<string>)[.. site.Locales.Where(l => l != folded[i].Locale)], folded[i].Path))], now, ct).ConfigureAwait(false);
+                for (var i = 0; i < foldedMissed.Count; i++)
+                {
+                    foldedFound[foldedMissed[i]] = OfAnotherLocale(site, folded[foldedMissed[i]].Locale, redirects[i]);
+                }
+            }
+            for (var i = 0; i < folded.Count; i++)
+            {
+                if (foldedFound[i] is { } match)
+                {
+                    found[folded[i].Index] = match;
+                    caseFound[folded[i].Index] = true;
+                    locales[folded[i].Index] = folded[i].Locale;
+                }
+            }
+        }
+        var matches = new List<(int Index, string Locale, RouteMatch Match, bool Case, RequestedPath Written, string AskedLocale)>();
         for (var i = 0; i < asked.Count; i++)
         {
             if (found[i] is { } match)
             {
-                matches.Add((asked[i].Index, asked[i].Locale, match));
+                matches.Add((asked[i].Index, locales[i], match, caseFound[i], asked[i].Written, asked[i].Locale));
             }
             else
             {
@@ -1209,15 +1298,30 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var entries = matches.Select(m => m.Match).Where(ByEntry).Select(m => m.Route.EntryId).Distinct().ToList();
         var routes = (entries.Count == 0 ? [] : await Store.GetCanonicalRoutesAsync(scope.Source, site.Id, entries, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var pages = new List<(int Index, string Locale, Guid Entry)>();
-        foreach (var (index, locale, match) in matches)
+        foreach (var (index, locale, match, wasCase, written, askedLocale) in matches)
         {
             switch (match)
             {
+                case { Route: { Kind: RouteRow.Canonical } route } when wasCase:
+                    // Resolve sends a wrong-case path to the page's canonical address with a permanent redirect, unless it
+                    // would lead back to the asked path.
+                    leads[index] = !ReturnsTo(site, written, askedLocale, route.Path, route.Locale);
+                    break;
                 case { Route: { Kind: RouteRow.Canonical } route }:
                     pages.Add((index, route.Locale, route.EntryId));
                     break;
                 case { Route: { Kind: RouteRow.Fallback } route }:
                     var target = FallbackTarget(site, locale, [.. routes[route.EntryId]]);
+                    if (wasCase)
+                    {
+                        // Redirect mode keeps its status and goes to the fallback locale's URL; canonical mode goes to the
+                        // fallback route's own address. Either way the fallback route must be live.
+                        var (location, locationLocale) = target is null ? (null, null)
+                            : route.Status is not null ? (target.Path, target.Locale)
+                            : (route.Path, route.Locale);
+                        leads[index] = location is not null && !ReturnsTo(site, written, askedLocale, location, locationLocale);
+                        break;
+                    }
                     if (target is null || route.Status is not null)
                     {
                         leads[index] = target is not null;
@@ -1226,8 +1330,27 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     pages.Add((index, target.Locale, target.EntryId));
                     break;
                 case { } redirect:
-                    leads[index] = redirect.Route.IsGone || (ByEntry(redirect) ? RedirectTarget(site, redirect.Route, [.. routes[redirect.Route.EntryId]]) is not null
+                    var leadsSomewhere = redirect.Route.IsGone || (ByEntry(redirect) ? RedirectTarget(site, redirect.Route, [.. routes[redirect.Route.EntryId]]) is not null
                         : redirect.TargetPrefix is not null || redirect.Route.Location is not null);
+                    if (leadsSomewhere && !redirect.Route.IsGone && (wasCase || redirect.Route.Kind == RouteRow.PrefixRedirect))
+                    {
+                        var needsTargetRoutes = !(redirect.Route.Kind == RouteRow.PrefixRedirect && redirect.TargetPrefix is not null)
+                            && redirect.Route.Location is null && redirect.Route.EntryId != redirect.Route.SourceEntryId;
+                        IReadOnlyList<RouteRow> targetRoutes = needsTargetRoutes ? [.. routes[redirect.Route.EntryId]] : [];
+                        if (PrefixTargetsAsked(site, redirect.Route, redirect, written, askedLocale, targetRoutes))
+                        {
+                            leadsSomewhere = false;
+                        }
+                        else if (wasCase)
+                        {
+                            var (location, targetLocale, _) = RedirectLocation(site, redirect.Route, redirect, written, askedLocale, true, targetRoutes);
+                            if (location is not null && ReturnsTo(site, written, askedLocale, location, targetLocale))
+                            {
+                                leadsSomewhere = false;
+                            }
+                        }
+                    }
+                    leads[index] = leadsSomewhere;
                     break;
             }
         }
@@ -1244,11 +1367,130 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         return leads;
     }
 
+    /// <summary>
+    /// A redirect target as a path of this site when it is relative, on the visitor's own host, or an absolute URL on one
+    /// of the site's own origins; null on another host or when no address resolves.
+    /// </summary>
+    private RequestedPath? OnSitePath(SiteDefinition site, RequestedPath from, string target, string? askedLocale)
+    {
+        if (from.Follow(target) is not { } url)
+        {
+            return null;
+        }
+        if (url.Host == RequestedPath.OwnHost)
+        {
+            return RequestedPath.OfUrl(url);
+        }
+        return url.Scheme is "http" or "https" && urlSites?.Match(url) is { } match && match.Site.Id == site.Id
+            && (site.PathsNameLocale || match.Locale is null || match.Locale == askedLocale)
+            ? RequestedPath.OfUrl(url)
+            : null;
+    }
+
+    /// <summary>Whether a redirect target is a path of this site: relative, on its own host, or an absolute URL on one of its origins.</summary>
+    private bool OnSiteTarget(SiteDefinition site, RequestedPath from, string target, string? askedLocale) =>
+        OnSitePath(site, from, target, askedLocale) is not null;
+
+    /// <summary>
+    /// Whether a redirect location leads back to the path that was asked, compared as it was asked after decoding (and as
+    /// an absolute URL on one of this site's own origins).
+    /// </summary>
+    private bool ReturnsTo(SiteDefinition site, RequestedPath asked, string? askedLocale, string? location, string? locationLocale)
+    {
+        if (location is null || asked.Normalized is not { } queried)
+        {
+            return false;
+        }
+        if (!site.PathsNameLocale && locationLocale is not null && askedLocale is not null && locationLocale != askedLocale)
+        {
+            return false;
+        }
+        return OnSitePath(site, asked, location, askedLocale)?.Normalized is { } normalized
+            && string.Equals(normalized, queried, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether a prefix redirect found for the asked path doesn't apply because the path as written is at or below the
+    /// redirect's target, as the SQL rule does for exact paths, and with an absolute URL on one of the site's own origins:
+    /// a target at or below the redirect's own path tells the visitor they are already where it would send them.
+    /// </summary>
+    private bool PrefixTargetsAsked(SiteDefinition site, RouteRow route, RouteMatch match, RequestedPath asked, string? askedLocale,
+        IReadOnlyList<RouteRow> targetRoutes)
+    {
+        if (route.Kind != RouteRow.PrefixRedirect || asked.Normalized is not { } queried)
+        {
+            return false;
+        }
+        var (target, _, _) = RedirectLocationTarget(site, route, match, targetRoutes);
+        if (target is null || OnSitePath(site, asked, target, askedLocale)?.Normalized is not { } targetPath)
+        {
+            return false;
+        }
+        var prefix = RoutePaths.Normalize(route.Path) ?? route.Path;
+        return AtOrBelow(targetPath, prefix, StringComparison.OrdinalIgnoreCase) && AtOrBelow(queried, targetPath, StringComparison.Ordinal);
+    }
+
+    private static bool AtOrBelow(string path, string at, StringComparison comparison) =>
+        at == "/" ? path.StartsWith('/') : path.Equals(at, comparison) || path.StartsWith(at + "/", comparison);
+
+    /// <summary>
+    /// Where a redirect route points, its locale, and whether its target is an entry's live route. A prefix redirect
+    /// found by the letter-case retry lower-cases the rest of the path on this site and keeps it as asked on another host.
+    /// </summary>
+    private (string? Location, string? Locale, bool TagEntry) RedirectLocation(SiteDefinition site, RouteRow route, RouteMatch match, RequestedPath written,
+        string? askedLocale, bool letterCase, IReadOnlyList<RouteRow> targetRoutes)
+    {
+        var (target, targetLocale, entryTarget) = RedirectLocationTarget(site, route, match, targetRoutes);
+        if (target is null)
+        {
+            return (null, null, entryTarget);
+        }
+        var anchor = route.Kind == RouteRow.PrefixRedirect ? match.TargetPrefix : null;
+        var rest = "";
+        if (route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 })
+        {
+            rest = letterCase && OnSiteTarget(site, written, target, askedLocale) ? written.BelowLower(route.Path) : written.Below(route.Path);
+        }
+        var location = anchor is not null ? RouteRow.Join(anchor, rest)
+            : rest.Length > 0 ? target.TrimEnd('/') + "/" + rest : target;
+        return (location, targetLocale, entryTarget);
+    }
+
+    /// <summary>Where a redirect route points (before a prefix redirect's rest is added), its locale, and whether its target is an entry's live route.</summary>
+    private static (string? Target, string? Locale, bool EntryTarget) RedirectLocationTarget(SiteDefinition site, RouteRow route, RouteMatch match,
+        IReadOnlyList<RouteRow> targetRoutes)
+    {
+        var targetLocale = route.Locale;
+        var entryTarget = false;
+        var anchor = route.Kind == RouteRow.PrefixRedirect ? match.TargetPrefix : null;
+        string? target;
+        if (anchor is not null)
+        {
+            target = anchor;
+        }
+        else
+        {
+            target = RouteRow.CleanLocation(route.Location);
+            if (target is null && route.EntryId != route.SourceEntryId)
+            {
+                var targetRoute = RedirectTarget(site, route, targetRoutes);
+                target = targetRoute?.Path;
+                targetLocale = targetRoute?.Locale;
+                entryTarget = true;
+            }
+            else if (target is not null && !target.StartsWith('/'))
+            {
+                targetLocale = null;
+            }
+        }
+        return (target, targetLocale, entryTarget);
+    }
+
     /// <summary>What was found for a path, in which locale, and the tags an answer that finds nothing there carries.</summary>
     private sealed record PathLookup(RouteMatch? Match, string Locale, string? Path, List<string> Miss);
 
     /// <summary>Looks one normalised path up, in the locale named or the path's own; null, a path that can never match, finds nothing.</summary>
-    private async ValueTask<PathLookup> LookUpAsync(ReadScope scope, string? path, string? requestedLocale, DateTimeOffset now, CancellationToken ct)
+    private async ValueTask<PathLookup> LookUpAsync(ReadScope scope, string? path, string? requestedLocale, DateTimeOffset now, CancellationToken ct, bool together = false)
     {
         var site = scope.Site;
         var locale = requestedLocale is not null ? Locale(site, requestedLocale) : path is null ? site.DefaultLocale : site.LocaleOfPath(path);
@@ -1257,7 +1499,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             return new PathLookup(null, locale, null, miss);
         }
-        var match = await FindAsync(scope, locale, path, now, ct).ConfigureAwait(false);
+        var match = await FindAsync(scope, locale, path, now, ct, together).ConfigureAwait(false);
         if (match is null && requestedLocale is null && site.PathsNameLocale)
         {
             // A path that was another locale's before the site's default locale or URL strategy changed: its redirects stay
@@ -1265,8 +1507,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             // in the path's own locale's space counts, never a prefix redirect at the root (another locale's old root would
             // catch every miss), and the first locale in the site's order wins.
             var others = site.Locales.Where(l => l != locale).ToList();
-            miss.AddRange(others.Select(other => $"r:{site.Id}:{other}"));
-            match = OfAnotherLocale(site, locale, await Store.FindRedirectsAsync(site.Id, others, path, now, ct).ConfigureAwait(false));
+            if (others.Count > 0)
+            {
+                miss.AddRange(others.Select(other => $"r:{site.Id}:{other}"));
+                match = OfAnotherLocale(site, locale, await Store.FindRedirectsAsync(site.Id, others, path, now, ct).ConfigureAwait(false));
+            }
         }
         return new PathLookup(match, locale, path, miss);
     }
@@ -1285,7 +1530,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// its new path, and one the stack takes down (a tombstone, no path in its layer) is gone. The same goes for a page
     /// that a prefix redirect leads to.
     /// </summary>
-    private async ValueTask<RouteMatch?> FindAsync(ReadScope scope, string locale, string path, DateTimeOffset now, CancellationToken ct)
+    private async ValueTask<RouteMatch?> FindAsync(ReadScope scope, string locale, string path, DateTimeOffset now, CancellationToken ct, bool together = false)
     {
         var site = scope.Site;
         if (scope.Source is StackSource stack)
@@ -1305,7 +1550,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 }
             }
         }
-        var match = await Store.FindRouteAsync(site.Id, locale, path, now, ct).ConfigureAwait(false);
+        var match = await Store.FindRouteAsync(site.Id, locale, path, now, ct, together && scope.Source is PublishedSource).ConfigureAwait(false);
         if (scope.Source is StackSource && match is { Route.Kind: RouteRow.PrefixRedirect, TargetPrefix: { } target })
         {
             // It leads below the anchor's published path, where another page may be in the stack: the page meant is the one published there.

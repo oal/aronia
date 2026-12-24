@@ -5312,7 +5312,7 @@ export interface RedirectsCheckResult {
     address: string;
     locale: string | null;
     redirect?: {
-      origin: "manual" | "moved" | "fallback" | "alias";
+      origin: "manual" | "moved" | "fallback" | "alias" | "letterCase";
       from: string;
       status: number;
       location: string | null;
