@@ -12,21 +12,23 @@ namespace Aronia.Query;
 /// </summary>
 internal static class HintMarker
 {
-    private readonly record struct Pending(IFieldSet Set, JsonObject Values, string Prefix, string? UsedIn);
+    private readonly record struct Pending(IFieldSet Set, JsonObject Values, string Prefix, string? UsedIn, Selection? Selection);
 
     public static JsonObject Hints(ContentSchema schema, ContentTypeSchema type, JsonObject fields, Reader reader, string? language,
-        IReadOnlySet<(JsonObject Parent, string Key)>? removed = null)
+        IReadOnlySet<(JsonObject Parent, string Key)>? removed = null, Selection? selection = null)
     {
         var hints = new JsonObject();
         var pending = new Queue<Pending>();
-        pending.Enqueue(new Pending(type, fields, "", null));
+        pending.Enqueue(new Pending(type, fields, "", null, selection));
         while (pending.Count > 0)
         {
-            var (set, values, prefix, usedIn) = pending.Dequeue();
+            var (set, values, prefix, usedIn, chosen) = pending.Dequeue();
             foreach (var field in set.Fields)
             {
-                // Missing is withheld, unselected or unknown to this model: never empty.
-                if (!values.TryGetPropertyValue(field.Key, out var value) || field.Manifest.Hidden || field.Retired || field.Manifest.ReadOnly)
+                // Missing is withheld, unselected or unknown to this model: never empty. A field read only as a computed
+                // value's input isn't in the answer either (a typed projection trims it after shaping).
+                if (!values.TryGetPropertyValue(field.Key, out var value) || field.Manifest.Hidden || field.Retired || field.Manifest.ReadOnly ||
+                    (chosen is not null && !chosen.IncludesAll && !chosen.Fields.Any(p => !p.Value.ComputedInput && field.GoesBy(p.Key))))
                 {
                     continue;
                 }
@@ -39,26 +41,26 @@ internal static class HintMarker
                 switch (field.Kind)
                 {
                     case FieldKind.Object when value is JsonObject obj && field.Object is { } objectType:
-                        pending.Enqueue(new Pending(objectType, obj, path + ".", FieldHints.UsedIn(set, usedIn, field.Key)));
+                        pending.Enqueue(new Pending(objectType, obj, path + ".", FieldHints.UsedIn(set, usedIn, field.Key), Nested(chosen, field.Key)));
                         break;
                     case FieldKind.Objects when value is JsonArray items && field.Object is { } itemType:
                         foreach (var item in items.OfType<JsonObject>())
                         {
                             if ((string?)item["key"] is { } key && item["fields"] is JsonObject itemFields)
                             {
-                                pending.Enqueue(new Pending(itemType, itemFields, $"{path}[k:{key}].", FieldHints.UsedIn(set, usedIn, field.Key)));
+                                pending.Enqueue(new Pending(itemType, itemFields, $"{path}[k:{key}].", FieldHints.UsedIn(set, usedIn, field.Key), Nested(chosen, field.Key)));
                             }
                         }
                         break;
                     case FieldKind.Component when value is JsonObject component:
-                        Component(component, path + ".", schema, pending);
+                        Component(component, path + ".", schema, pending, Nested(chosen, field.Key));
                         break;
                     case FieldKind.Components when value is JsonArray { Count: > 0 } components:
                         foreach (var component in components.OfType<JsonObject>())
                         {
                             if ((string?)component["key"] is { } key)
                             {
-                                Component(component, $"{path}[k:{key}].", schema, pending);
+                                Component(component, $"{path}[k:{key}].", schema, pending, Nested(chosen, field.Key));
                             }
                         }
                         break;
@@ -73,7 +75,7 @@ internal static class HintMarker
                             {
                                 if ((string?)attrs["key"] is { } key)
                                 {
-                                    Component(attrs, $"{path}[k:{key}].", schema, pending);
+                                    Component(attrs, $"{path}[k:{key}].", schema, pending, Nested(chosen, field.Key));
                                 }
                             }
                         }
@@ -87,12 +89,15 @@ internal static class HintMarker
         return hints;
     }
 
-    private static void Component(JsonObject component, string prefix, ContentSchema schema, Queue<Pending> pending)
+    private static Selection? Nested(Selection? selection, string field) =>
+        selection?.Fields.TryGetValue(field, out var chosen) == true ? chosen.Nested : null;
+
+    private static void Component(JsonObject component, string prefix, ContentSchema schema, Queue<Pending> pending, Selection? selection)
     {
         if (component["fields"] is JsonObject fields && (string?)(component["componentType"] ?? component["type"]) is { } typeKey &&
             schema.FindType(typeKey) is { IsComponent: true } type)
         {
-            pending.Enqueue(new Pending(type, fields, prefix, null));
+            pending.Enqueue(new Pending(type, fields, prefix, null, selection?.ForComponent(typeKey)));
         }
     }
 

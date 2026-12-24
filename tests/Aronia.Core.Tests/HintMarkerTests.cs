@@ -179,6 +179,25 @@ public sealed class HintMarkerTests
         AssertHint(en, "heading", "Heading", "Give it a heading", "text");
     }
 
+    [Fact]
+    public void A_field_selected_only_as_a_computed_values_input_is_not_hinted()
+    {
+        var fields = Page();
+        var computed = new Selection(false, false, new Dictionary<string, FieldSelection>(StringComparer.Ordinal)
+        {
+            ["words"] = new FieldSelection(null, null, []),
+            ["heading"] = new FieldSelection(null, null, []) { ComputedInput = true },
+        }, new Dictionary<string, Selection>(StringComparer.Ordinal));
+        var hints = HintMarker.Hints(Schema, Schema.FindType("page")!, fields, Reader.Preview, null, selection: computed);
+        Assert.Empty(hints);
+        var returned = new Selection(false, false, new Dictionary<string, FieldSelection>(StringComparer.Ordinal)
+        {
+            ["heading"] = new FieldSelection(null, null, []),
+        }, new Dictionary<string, Selection>(StringComparer.Ordinal));
+        var one = HintMarker.Hints(Schema, Schema.FindType("page")!, fields, Reader.Preview, null, selection: returned);
+        Assert.Equal(["heading"], one.Select(p => p.Key).ToArray());
+    }
+
     private static void AssertHint(JsonObject hints, string path, string label, string placeholder, string kind)
     {
         var hint = hints[path]?.AsObject() ?? throw new Xunit.Sdk.XunitException($"No hint for {path}: {hints.ToJsonString()}");
