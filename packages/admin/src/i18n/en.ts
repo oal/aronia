@@ -279,6 +279,7 @@ export const en = {
   "diff.formattingMarks": "Formatting changed: {marks}",
   "diff.markAdded": "{mark} added",
   "diff.markRemoved": "{mark} removed",
+  "diff.markChanged": "{mark} changed",
   "diff.linkChanged": "Link changed from {before} to {after}",
   "diff.linkAdded": "Link added: {where}",
   "diff.linkRemoved": "Link removed: {where}",

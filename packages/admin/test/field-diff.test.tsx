@@ -234,7 +234,7 @@ describe("the diff's labels", () => {
     };
     const [one, two] = ["https://example.org/talk", "https://example.net/talk"];
     expect(read(body("the page", one), body("the page", two))).toEqual({
-      all: `Sign up on the page before Friday.Link changed from ${one} to ${two}`,
+      all: `Sign up on the pageLink changed from ${one} to ${two} before Friday.`,
       del: [],
       ins: [],
       change: `Link changed from ${one} to ${two}`,
@@ -258,6 +258,62 @@ describe("the diff's labels", () => {
       ins: [],
       change: `Link removed: ${one}`,
     });
+  });
+
+  it("puts a changed link's note after its words, once for a link with bold inside, before the text that follows", () => {
+    const para = (href: string): JsonValue => ({
+      type: "paragraph",
+      content: [
+        { type: "text", text: "Sign up on " },
+        { type: "text", text: "the events page", marks: [{ type: "link", attrs: { kind: "external", href: "https://events.example.org/talk" } }] },
+        { type: "text", text: " or read " },
+        { type: "text", text: "the ", marks: [{ type: "link", attrs: { kind: "external", href } }] },
+        { type: "text", text: "programme", marks: [{ type: "link", attrs: { kind: "external", href } }, { type: "bold" }] },
+        { type: "text", text: " first." },
+      ],
+    });
+    const doc = (href: string): JsonValue => ({ type: "doc", attrs: { schemaVersion: 1 }, content: [para(href)] });
+    const [oldUrl, newUrl] = ["https://events.example.org/old", "https://events.example.org/new"];
+    const { container } = show("en", [{ path: "body", before: doc(oldUrl), after: doc(newUrl) }]);
+    const notes = container.querySelectorAll(".diff-change-note[data-change=link]");
+    expect(notes).toHaveLength(1);
+    const note = notes[0] as HTMLElement;
+    expect(note.textContent).toBe(`Link changed from ${oldUrl} to ${newUrl}`);
+    const paragraph = container.querySelector("p.block-edited") as HTMLElement;
+    expect(paragraph.textContent).toContain(`or read the programmeLink changed from ${oldUrl} to ${newUrl} first.`);
+    expect(paragraph.querySelector(".diff-mark-change[data-change=link]")).not.toBeNull();
+    // The unchanged first link still names its own address beside its words, before the changed one.
+    expect(paragraph.textContent?.indexOf("the events page")).toBeLessThan(paragraph.textContent?.indexOf("Link changed") ?? -1);
+  });
+
+  it("says a changed link once when words inside its text are inserted or deleted", () => {
+    const body = (text: string, href: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Read " }, { type: "text", text, marks: [{ type: "link", attrs: { kind: "external", href } }] }, { type: "text", text: " before you come." }] }],
+    });
+    const [oldUrl, newUrl] = ["https://example.org/old", "https://example.org/new"];
+    const { container } = show("en", [{ path: "body", before: body("the page", oldUrl), after: body("the new page", newUrl) }]);
+    const notes = container.querySelectorAll(".diff-change-note[data-change=link]");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.textContent).toBe(`Link changed from ${oldUrl} to ${newUrl}`);
+    const paragraph = container.querySelector("p.block-edited") as HTMLElement;
+    expect(paragraph.textContent).toContain(`Read the new pageLink changed from ${oldUrl} to ${newUrl} before you come.`);
+    cleanup();
+    const removedWord = show("en", [{ path: "body", before: body("the old page", oldUrl), after: body("the page", newUrl) }]).container;
+    expect(removedWord.querySelectorAll(".diff-change-note[data-change=link]")).toHaveLength(1);
+  });
+
+  it("names a mark whose settings changed as changed, not added and removed", () => {
+    const body = (color: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Highlighted", marks: [{ type: "highlight", attrs: { color } }] }] }],
+    });
+    const { container } = show("en", [{ path: "body", before: body("yellow"), after: body("green") }]);
+    const note = container.querySelector(".diff-change-note[data-change=formatting]") as HTMLElement;
+    expect(note.textContent).toBe("Formatting changed: highlight changed");
+    cleanup();
   });
 
   const [guide, other] = ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e02"];
@@ -323,10 +379,65 @@ describe("the diff's labels", () => {
     // Different titles already tell them apart; one entry on both sides is not changed.
     expect(read({ path: "author", before: ref(kari), after: ref(nora) }, new Map([title(kari, "Per Hansen"), title(nora, "Kari Nordmann")]))).toEqual({ before: undefined, after: undefined });
     expect(read({ path: "author", before: ref(kari), after: ref(kari) })).toEqual({ before: undefined, after: undefined });
-    // A reference list applies the same rule item by item.
+    // A reference list collects the field's ids on both sides: every entry with a shared title gets its address or id.
     const { container } = show("en", [{ path: "authors", before: [ref(kari), ref(landing)], after: [ref(nora), ref(landing)] }], new Map([...authors, ...pages]));
-    expect([...container.querySelectorAll(".side-before .reference-address")].map((e) => e.textContent)).toEqual([` (${kari})`]);
-    expect([...container.querySelectorAll(".side-after .reference-address")].map((e) => e.textContent)).toEqual([` (${nora})`]);
+    expect([...container.querySelectorAll(".side-before .reference-address")].map((e) => e.textContent)).toEqual([` (${kari})`, " (/team/kari)"]);
+    expect([...container.querySelectorAll(".side-after .reference-address")].map((e) => e.textContent)).toEqual([` (${nora})`, " (/team/kari)"]);
+    cleanup();
+  });
+
+  it("tells equal-title references apart across insertions, removals and reorders in one field", () => {
+    const [kari, nora, ola] = [
+      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e11",
+      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e12",
+      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e13",
+    ];
+    const titles: Titles = new Map([
+      [kari, { title: "Kari Nordmann", type: "author", url: null }],
+      [nora, { title: "Kari Nordmann", type: "author", url: null }],
+      [ola, { title: "Ola Hansen", type: "author", url: null }],
+    ]);
+    const ref = (id: string): JsonValue => ({ id, type: "author" });
+    const read = (before: JsonValue[], after: JsonValue[]) => {
+      const { container } = show("en", [{ path: "authors", before, after }], titles);
+      const collect = (side: string) => [...container.querySelectorAll(`${side} .value-list li`)].map((li) => li.querySelector(".reference-address")?.textContent ?? null);
+      const out = { before: collect(".side-before"), after: collect(".side-after") };
+      cleanup();
+      return out;
+    };
+    // Insert before Kari: both Karis show their ids; Ola does not.
+    expect(read([ref(kari)], [ref(ola), ref(nora)])).toEqual({ before: [` (${kari})`], after: [null, ` (${nora})`] });
+    // Reorder with a swap: [Kari, Ola] -> [Ola, Kari] still tells the two Karis apart.
+    expect(read([ref(kari), ref(ola)], [ref(ola), ref(nora)])).toEqual({ before: [` (${kari})`, null], after: [null, ` (${nora})`] });
+    // Removing one of two Karis names both so the one left is identifiable.
+    expect(read([ref(kari), ref(nora)], [ref(kari)])).toEqual({ before: [` (${kari})`, ` (${nora})`], after: [` (${kari})`] });
+  });
+
+  it("tells equal-title references apart inside a component in rich text and a component replaced by a new key", () => {
+    const [kari, nora] = ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e11", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e12"];
+    const titles: Titles = new Map([
+      [kari, { title: "Kari Nordmann", type: "author", url: null }],
+      [nora, { title: "Kari Nordmann", type: "author", url: null }],
+    ]);
+    const ref = (id: string): JsonValue => ({ id, type: "author" });
+    const card = (key: string, id: string, headline: string): JsonValue => ({ key, type: "hero", fields: { headline, author: ref(id) } });
+    const rich = (key: string, id: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "component", attrs: { key, componentType: "hero", fields: { headline: "Opening hours", author: ref(id) } } }],
+    });
+    const richDiff = show("en", [{ path: "body", before: rich("c1", kari), after: rich("c1", nora) }], titles).container;
+    expect([...richDiff.querySelectorAll(".reference-address")].map((e) => e.textContent)).toEqual([` (${kari})`, ` (${nora})`]);
+    cleanup();
+    const sectionsDiff = show(
+      "en",
+      [
+        { path: "sections[k:old]", before: card("old", kari, "Old"), after: null, component: "hero" },
+        { path: "sections[k:new]", before: null, after: card("new", nora, "New"), component: "hero" },
+      ] as Change[],
+      titles,
+    ).container;
+    expect([...sectionsDiff.querySelectorAll(".reference-address")].map((e) => e.textContent)).toEqual([` (${kari})`, ` (${nora})`]);
     cleanup();
   });
 

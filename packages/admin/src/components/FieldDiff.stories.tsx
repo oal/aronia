@@ -90,15 +90,23 @@ const examples: { [name: string]: Change[] } = {
     {
       path: "body",
       before: doc(
-        paragraph("Bring ", "the ", ["programme", "https://events.example.org/programme"], " to read ", "at home", "."),
+        paragraph("Bring the programme to read at home."),
         paragraph("Bring ", "the ", ["old programme", "https://events.example.org/old"], " to read."),
         { type: "paragraph", content: [{ type: "text", text: "A " }, { type: "text", text: "bold", marks: [{ type: "bold" }] }, { type: "text", text: " reminder, and " }, { type: "text", text: "an italic note", marks: [{ type: "italic" }] }, { type: "text", text: "." }] },
       ),
       after: doc(
-        paragraph("Bring ", ["the programme", "https://events.example.org/programme"], " to read ", "at home", "."),
+        paragraph("Bring ", ["the programme", "https://events.example.org/programme"], " to read at home."),
         paragraph("Bring ", "the ", "old programme", " to read."),
         { type: "paragraph", content: [{ type: "text", text: "A " }, { type: "text", text: "bold", marks: [{ type: "italic" }] }, { type: "text", text: " reminder, and " }, { type: "text", text: "an italic note", marks: [{ type: "italic" }] }, { type: "text", text: "." }] },
       ),
+    },
+  ],
+  // Two links in one paragraph, the second changed: its note follows its words, telling which one moved.
+  richTextTwoLinks: [
+    {
+      path: "body",
+      before: doc(paragraph("Read ", ["the guide", "https://example.org/guide"], " and ", ["the programme", "https://events.example.org/old"], " before you come.")),
+      after: doc(paragraph("Read ", ["the guide", "https://example.org/guide"], " and ", ["the programme", "https://events.example.org/new"], " before you come.")),
     },
   ],
   // Links changed, added and removed, with the words around them as they were: each says where it goes before and after.
@@ -236,6 +244,8 @@ export const RichText: Story = { args: { example: "richText" } };
 export const RichTextEdits: Story = { args: { example: "richTextEdits" } };
 /** Marks changed on kept words: which formatting changed, and a link's old and new address or new-tab state. */
 export const RichTextMarks: Story = { args: { example: "richTextMarks" } };
+/** Two links in one paragraph: the changed link's note follows its words, so it is clear which one moved. */
+export const RichTextTwoLinks: Story = { args: { example: "richTextTwoLinks" } };
 /** Links in rich text: a changed, added or removed link keeps its words and says where it goes before and after. */
 export const RichTextLinks: Story = { args: { example: "richTextLinks" } };
 

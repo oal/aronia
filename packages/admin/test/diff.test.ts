@@ -149,6 +149,36 @@ describe("diffRichText", () => {
     expect(rows.filter((r) => r.kind === "removed").length).toBeGreaterThan(0);
   });
 
+  it("[timing] stays bounded when words differ under many marks and long addresses", () => {
+    const longHref = (salt: string) => `https://example.org/${salt}/${"a".repeat(80)}/${salt}`;
+    const linked = (side: string): JsonValue =>
+      doc(...Array.from({ length: 8 }, (_, q) => {
+        const link = { type: "link", attrs: { kind: "external", href: `https://example.org/${side}` } };
+        return { type: "paragraph", content: Array.from({ length: 240 }, (_, i) => ({ type: "text", text: `${side}${q}-${i} `, marks: [link] })) };
+      }));
+    const marked = (side: string): JsonValue =>
+      doc(...Array.from({ length: 8 }, (_, q) => ({
+        type: "paragraph",
+        content: Array.from({ length: 240 }, (_, i) => ({
+          type: "text",
+          text: `${side}${q}-${i} `,
+          marks: [
+            { type: "link", attrs: { kind: "external", href: longHref(`${side}${q}-${i}`) } },
+            { type: "bold" },
+            { type: "italic" },
+            { type: "underline" },
+            { type: "strike" },
+            { type: "code" },
+          ],
+        })),
+      })));
+    const started = performance.now();
+    // Words differ throughout, so the equal-key shortcut does not apply and the mark comparison runs per cell.
+    expect(diffRichText(linked("a"), linked("b")).length).toBeGreaterThan(0);
+    expect(diffRichText(marked("a"), marked("b")).length).toBeGreaterThan(0);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
   it("[timing] stays fast on adversarial sizes", () => {
     const n = 5_000;
     const before = doc(...Array.from({ length: n }, (_, i) => p(`block ${i} ${"word ".repeat(40)}`)));

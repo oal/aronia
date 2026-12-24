@@ -720,10 +720,11 @@ part's versions only, as the core compares within a part) and shows `entries.dif
 components, rich text rendered. *Activity* lists `entries.events`, changed fields by their labels. *M12-B2*: the diff
 (the review page's, the history's and Restore's, `components/FieldDiff.tsx`) reads the form model in the UI language: a
 plain object or a component shows as its labelled fields, each value by its kind (enums and booleans by their labels,
-references by title, rich text rendered); a reference whose two sides read the same title (a single reference, an item of a
-reference list, or a shared component named by its title) shows each side's address, or its id when it has none or both
-share one, so two entries with one title can be told apart—where titles differ nothing is added; a component by its type's
-label and a short summary (its title field, else its first text), a shared one with the entry it comes from; a place inside
+references by title, rich text rendered); for a whole field's change the entries referenced on either side are collected,
+and where two different ids read the same title each shows its address, or its id when it has none or they share one,
+wherever it appears on either side—a single reference, a reference list, a component or a shared component named by title,
+including insertions, removals and reorders—while differing titles add nothing; a component by its type's label and a short
+summary (its title field, else its first text), a shared one with the entry it comes from; a place inside
 a value by its fields' labels (`Sections › Questions`), an order change's items by type and summary (else their former
 position). Item keys are only in tooltips. **Restore…** runs `entries.restoreVersion` as a dry
 run (what it changes, or that the draft already has these values) and restores with the dry run's confirm token when it
@@ -1918,11 +1919,13 @@ inside components and plain objects. (A link field has no title or new-tab choic
 In a diff, words are matched by their text, so a word whose marks changed stays in place and says what changed. A kept run
 whose link was added, changed (its new-tab choice included) or removed names its old and new destination in words ("Link
 changed from … to …", "Link added: …", "Link removed: …"), named as above, the old and the new address or entry both shown
-for a changed link; a kept run whose bold, italic or other formatting changed is marked and names which marks were added or
-removed ("Formatting changed: Bold added"). Inserted and deleted words keep their `<ins>`/`<del>` marks and show where their
-links go. When only a word of a link's text changed, the link's one address stands beside the changed words. The address is
-shown wherever rich text is drawn for review: edited blocks, table cells and paired list items; whole blocks, rows, cells and
-list items added, removed or unchanged; and a whole field's rich text. A changed link target is a change in the change list.
+for a changed link, right after the run it describes and once per link (a link with a bold word inside says it once, at
+the end of its run); a kept run whose bold, italic or other formatting changed is marked and names which marks were added,
+removed or had their settings changed ("Formatting changed: Bold added", "highlight changed"). Inserted and deleted words
+keep their `<ins>`/`<del>` marks and show where their links go. When only a word of a link's text changed, the link's one
+address stands beside the changed words. The address is shown wherever rich text is drawn for review: edited blocks, table
+cells and paired list items; whole blocks, rows, cells and list items added, removed or unchanged; and a whole field's rich
+text. A changed link target is a change in the change list.
 *As built*: `model/links.ts` and `components/ReviewText.tsx`; `components/useTitles.ts` reads the entries; `links.test.tsx`, `diff.test.ts`, `field-diff.test.tsx`,
 `reference-titles.test.tsx`.
 
@@ -1934,9 +1937,10 @@ list items added, removed or unchanged; and a whole field's rich text. A changed
   attributes and keep at least a third of their words, and is diffed word by word (words and runs of space, each with its text node's
   marks, matched by their text alone; a kept word's marks are compared too, so a word whose link was added, changed—its new-tab
   choice included—or removed stays in place and names its old and new destination in words (above), and one whose other formatting
-  changed is marked and names which marks were added or removed, "Formatting changed: Bold added", in paragraphs, table cells and
-  paired list items alike; kept text takes the after side's marks and keeps its before marks for the note; a line break is its own
-  token), shown as `<ins>` and `<del>` in the block's own element (each announced by its `data-mark`, "inserted:" or "deleted:",
+  changed is marked and names which marks were added, removed or changed, "Formatting changed: Bold added", placed right after
+  the run it describes and once per link, in paragraphs, table cells and paired list items alike; kept text takes the after side's
+  marks and keeps its before marks for the note; mark sets are interned to numbers once per diff so comparing cells never
+  re-serialises them; a line break is its own token), shown as `<ins>` and `<del>` in the block's own element (each announced by its `data-mark`, "inserted:" or "deleted:",
   out of sight; an inserted or deleted hard break shows a visible `↵` and names "line break" for assistive technology). Others are
   removed or added whole, and runs of unchanged blocks fold into "… N paragraphs unchanged" (a `<details>`). An unchanged run of
   fewer than three words between two edits is folded into the edits around it only when the edits around it include both a

@@ -271,6 +271,7 @@ export const nb: Catalog = {
   "diff.formattingMarks": "Formateringen er endret: {marks}",
   "diff.markAdded": "{mark} lagt til",
   "diff.markRemoved": "{mark} fjernet",
+  "diff.markChanged": "{mark} endret",
   "diff.linkChanged": "Lenken er endret fra {before} til {after}",
   "diff.linkAdded": "Lenke lagt til: {where}",
   "diff.linkRemoved": "Lenke fjernet: {where}",

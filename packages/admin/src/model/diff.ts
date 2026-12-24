@@ -291,21 +291,38 @@ const SPACE_KEY = "\u0000s";
 interface Token {
   text: string;
   marks: readonly Mark[];
+  /** Numbers for the token's full, formatting-only and link mark sets, so they compare without re-serialising. */
+  markId: number;
+  formatId: number;
+  linkId: number;
   /** What it is matched by: its text, so a word keeps its place when only its marks or link changed. */
   key: string;
   hardBreak?: true;
 }
 
+interface MarkSetIds {
+  markId: number;
+  formatId: number;
+  linkId: number;
+}
+
+/** One interning table for a diff: equal mark sets get the same numbers on both sides. */
+interface MarkSets {
+  forMarks(marks: readonly Mark[]): MarkSetIds;
+}
+
 /** A text block's inline content as words and runs of space, each with its text node's marks (a token never spans two). */
-function tokensOf(block: RichBlock): Token[] {
+function tokensOf(block: RichBlock, sets: MarkSets): Token[] {
   const tokens: Token[] = [];
+  const empty = sets.forMarks([]);
   const content = (block as { content?: JsonValue[] }).content ?? [];
   for (const node of content as unknown as ({ type: "text"; text: string; marks?: Mark[] } | { type: "hardBreak" })[]) {
-    if (node.type === "hardBreak") tokens.push({ text: "\n", marks: [], key: "\u0000br", hardBreak: true });
+    if (node.type === "hardBreak") tokens.push({ text: "\n", marks: [], ...empty, key: "\u0000br", hardBreak: true });
     else if (node.type === "text") {
       const marks = node.marks ?? [];
+      const ids = sets.forMarks(marks);
       for (const piece of node.text.split(/(\s+)/)) {
-        if (piece.length > 0) tokens.push({ text: piece, marks, key: /^\s+$/.test(piece) ? `${SPACE_KEY}${piece}` : piece });
+        if (piece.length > 0) tokens.push({ text: piece, marks, ...ids, key: /^\s+$/.test(piece) ? `${SPACE_KEY}${piece}` : piece });
       }
     }
   }
@@ -331,21 +348,53 @@ function markKey(mark: Mark): string {
   return canonical(mark as unknown as JsonValue);
 }
 
-function marksKey(marks: readonly Mark[]): string {
-  return marks.map(markKey).sort().join("\u0001");
+/** One interning table per diff call: mark sets are serialised once, then compared as numbers throughout. */
+function markSets(): MarkSets {
+  const keysOfMark = new WeakMap<Mark, string>();
+  const byFull = new Map<string, number>();
+  const byFormat = new Map<string, number>();
+  const byLink = new Map<string, number>();
+  const byMarks = new WeakMap<readonly Mark[], MarkSetIds>();
+  const keyOf = (mark: Mark): string => {
+    let key = keysOfMark.get(mark);
+    if (key === undefined) {
+      key = markKey(mark);
+      keysOfMark.set(mark, key);
+    }
+    return key;
+  };
+  const idOf = (ids: Map<string, number>, key: string): number => {
+    let id = ids.get(key);
+    if (id === undefined) {
+      id = ids.size;
+      ids.set(key, id);
+    }
+    return id;
+  };
+  const intern = (marks: readonly Mark[]): MarkSetIds => {
+    const formatting = marks.filter((mark) => mark.type !== "link").map(keyOf).sort().join("\u0001");
+    const full = marks.map(keyOf).sort().join("\u0001");
+    const link = linkOf(marks);
+    return { markId: idOf(byFull, full), formatId: idOf(byFormat, formatting), linkId: idOf(byLink, link === null ? "" : linkKey(link)) };
+  };
+  return {
+    forMarks(marks) {
+      const cached = byMarks.get(marks);
+      if (cached !== undefined) return cached;
+      const ids = intern(marks);
+      byMarks.set(marks, ids);
+      return ids;
+    },
+  };
 }
 
 /** What a kept word's marks changed: its formatting or its link (where it goes, its title and new-tab choice). */
-function changesOfMarks(before: readonly Mark[], after: readonly Mark[]): InlineChange[] {
-  if (marksKey(before) === marksKey(after)) return [];
+function changesOfMarks(before: Token, after: Token): InlineChange[] {
+  if (before.markId === after.markId) return [];
   const out: InlineChange[] = [];
-  if (marksKey(before.filter((m) => m.type !== "link")) !== marksKey(after.filter((m) => m.type !== "link"))) out.push("formatting");
-  if (linkKey(linkOf(before)) !== linkKey(linkOf(after))) out.push("link");
+  if (before.formatId !== after.formatId) out.push("formatting");
+  if (before.linkId !== after.linkId) out.push("link");
   return out;
-}
-
-function sameMarksKey(a: readonly Mark[], b: readonly Mark[]): boolean {
-  return marksKey(a) === marksKey(b);
 }
 
 function sameChanges(a: readonly InlineChange[] | undefined, b: readonly InlineChange[] | undefined): boolean {
@@ -354,23 +403,43 @@ function sameChanges(a: readonly InlineChange[] | undefined, b: readonly InlineC
   return a.every((change, i) => change === b[i]);
 }
 
-function pushSpan(spans: InlineSpan[], op: InlineSpan["op"], token: Token, changes?: readonly InlineChange[], beforeMarks?: readonly Mark[]) {
+interface SpanMarks {
+  marksId: number;
+  beforeId: number;
+}
+
+function pushSpan(
+  spans: InlineSpan[],
+  spanMarks: SpanMarks[],
+  op: InlineSpan["op"],
+  token: Token,
+  changes?: readonly InlineChange[],
+  beforeMarks?: readonly Mark[],
+  beforeMarkId?: number,
+) {
   const last = spans[spans.length - 1];
   const changed = changes !== undefined && changes.length > 0 ? changes : undefined;
   if (token.hardBreak) {
     spans.push({ op, text: "\n", marks: [], hardBreak: true });
+    spanMarks.push({ marksId: token.markId, beforeId: 0 });
     return;
   }
+  const beforeId = changed !== undefined ? (beforeMarkId ?? 0) : 0;
+  const lastMarks = spanMarks[spanMarks.length - 1];
   if (
     last &&
+    lastMarks &&
     !last.hardBreak &&
     last.op === op &&
-    sameMarksKey(last.marks, token.marks) &&
+    lastMarks.marksId === token.markId &&
     sameChanges(last.changes, changed) &&
-    marksKey(last.beforeMarks ?? []) === marksKey(beforeMarks ?? [])
+    lastMarks.beforeId === beforeId
   )
     last.text += token.text;
-  else spans.push({ op, text: token.text, marks: token.marks, ...(changed !== undefined ? { changes: changed, beforeMarks: beforeMarks ?? [] } : {}) });
+  else {
+    spans.push({ op, text: token.text, marks: token.marks, ...(changed !== undefined ? { changes: changed, beforeMarks: beforeMarks ?? [] } : {}) });
+    spanMarks.push({ marksId: token.markId, beforeId });
+  }
 }
 
 /** A token's step in an inline diff: kept, inserted, deleted, or kept with different marks or link target. */
@@ -379,6 +448,7 @@ interface Step {
   token: Token;
   changes?: readonly InlineChange[];
   beforeMarks?: readonly Mark[];
+  beforeMarkId?: number;
 }
 
 function isWordToken(token: Token): boolean {
@@ -408,6 +478,7 @@ function spansOf(steps: readonly Step[]): InlineSpan[] {
   }
   const fold = segments.map((seg, i) => seg.kind === "same" && seg.words < 3 && i > 0 && i < segments.length - 1 && segments[i - 1]!.kind === "edit" && segments[i + 1]!.kind === "edit");
   const spans: InlineSpan[] = [];
+  const spanMarks: SpanMarks[] = [];
   let cluster: Step[] = [];
   const flush = () => {
     if (cluster.length === 0) return;
@@ -415,13 +486,13 @@ function spansOf(steps: readonly Step[]): InlineSpan[] {
     const hasIns = cluster.some((s) => s.op === "ins");
     if (!hasDel || !hasIns) {
       // Only deletions or only insertions: nothing is folded; the kept run stays on both sides where it was.
-      for (const step of cluster) pushSpan(spans, step.op, step.token);
+      for (const step of cluster) pushSpan(spans, spanMarks, step.op, step.token);
       cluster = [];
       return;
     }
     const emit = (op: "del" | "ins") => {
       for (const step of cluster) {
-        if (step.op === op || (step.op === "same" && (op === "del" ? hasDel : hasIns))) pushSpan(spans, op, step.token);
+        if (step.op === op || (step.op === "same" && (op === "del" ? hasDel : hasIns))) pushSpan(spans, spanMarks, op, step.token);
       }
     };
     emit("del");
@@ -432,12 +503,12 @@ function spansOf(steps: readonly Step[]): InlineSpan[] {
     const seg = segments[i]!;
     if (seg.kind === "marks") {
       flush();
-      for (const step of seg.steps) pushSpan(spans, "same", step.token, step.changes, step.beforeMarks);
+      for (const step of seg.steps) pushSpan(spans, spanMarks, "same", step.token, step.changes, step.beforeMarks, step.beforeMarkId);
       continue;
     }
     if (seg.kind === "same" && !fold[i]) {
       flush();
-      for (const step of seg.steps) pushSpan(spans, "same", step.token);
+      for (const step of seg.steps) pushSpan(spans, spanMarks, "same", step.token);
       continue;
     }
     for (const step of seg.steps) cluster.push(seg.kind === "same" ? { op: "same", token: step.token } : step);
@@ -456,8 +527,8 @@ function stepsOf(a: readonly Token[], b: readonly Token[], pairs: readonly [numb
     if (pi < a.length) {
       const before = a[i]!;
       const after = b[j]!;
-      const changes = changesOfMarks(before.marks, after.marks);
-      steps.push({ op: "same", token: after, ...(changes.length > 0 ? { changes, beforeMarks: before.marks } : {}) });
+      const changes = changesOfMarks(before, after);
+      steps.push({ op: "same", token: after, ...(changes.length > 0 ? { changes, beforeMarks: before.marks, beforeMarkId: before.markId } : {}) });
       i++;
       j++;
     }
@@ -488,7 +559,7 @@ function wordsOf(a: readonly Token[], b: readonly Token[], limits: DiffLimits, b
     const cost = { cells: 0 };
     // Equal keys are preferred in the same marks (a word inserted into a link's text keeps the space with it); when
     // that would cost too much, the same keys are matched greedily first, which keeps the comparison bounded.
-    pairs = lcsWithin(keysA, keysB, cells, cost, (i, j) => sameMarksKey(a[i]!.marks, b[j]!.marks), (key) => key.startsWith(SPACE_KEY));
+    pairs = lcsWithin(keysA, keysB, cells, cost, (i, j) => a[i]!.markId === b[j]!.markId, (key) => key.startsWith(SPACE_KEY));
     if (pairs === null) {
       const retry = { cells: 0 };
       pairs = lcsWithin(keysA, keysB, cells, retry);
@@ -509,8 +580,8 @@ function wordsOf(a: readonly Token[], b: readonly Token[], limits: DiffLimits, b
  * Two text blocks diffed word by word, or null when they aren't worth pairing (fewer than a third of the words kept)
  * or comparing them would cost more than `cells` (the cost is taken from `budget`).
  */
-function diffWords(before: RichBlock, after: RichBlock, limits: DiffLimits, budget: { left: number }): InlineSpan[] | null {
-  const diff = wordsOf(tokensOf(before), tokensOf(after), limits, budget);
+function diffWords(before: RichBlock, after: RichBlock, limits: DiffLimits, budget: { left: number }, sets: MarkSets): InlineSpan[] | null {
+  const diff = wordsOf(tokensOf(before, sets), tokensOf(after, sets), limits, budget);
   if (diff === null) return null;
   if (diff.words > 0 && diff.kept * 3 < diff.words) return null;
   return diff.spans;
@@ -527,14 +598,15 @@ function cellsOf(row: TableRowNode): Cell[] {
 }
 
 /** A cell's inline content (its text blocks' tokens, broken up between blocks with a boundary key of its own so it isn't a hard break), or null when it holds more than text blocks. */
-function cellTokens(cell: Cell): Token[] | null {
+function cellTokens(cell: Cell, sets: MarkSets): Token[] | null {
   const content = (cell as unknown as { content?: JsonValue }).content;
   if (!Array.isArray(content)) return null;
   const tokens: Token[] = [];
+  const empty = sets.forMarks([]);
   for (const block of content as unknown as RichBlock[]) {
     if (!block || !TEXT_BLOCKS.has(block.type)) return null;
-    if (tokens.length > 0) tokens.push({ text: "\n", marks: [], key: "\u0000cellblock", hardBreak: true });
-    tokens.push(...tokensOf(block));
+    if (tokens.length > 0) tokens.push({ text: "\n", marks: [], ...empty, key: "\u0000cellblock", hardBreak: true });
+    tokens.push(...tokensOf(block, sets));
   }
   return tokens;
 }
@@ -586,8 +658,8 @@ function cellBlockShape(cell: Cell): string {
   return canonical(content.map((block) => (isObject(block) ? { type: typeof block["type"] === "string" ? block["type"] : null, attrs: block["attrs"] ?? null } : null)) as JsonValue);
 }
 
-function prepareCell(cell: Cell): PreparedCell {
-  const tokens = cellTokens(cell);
+function prepareCell(cell: Cell, sets: MarkSets): PreparedCell {
+  const tokens = cellTokens(cell, sets);
   const stats = tokens === null ? null : wordStats(tokens);
   return {
     cell,
@@ -600,8 +672,8 @@ function prepareCell(cell: Cell): PreparedCell {
   };
 }
 
-function prepareRow(row: TableRowNode): PreparedRow {
-  const cells = cellsOf(row).map(prepareCell);
+function prepareRow(row: TableRowNode, sets: MarkSets): PreparedRow {
+  const cells = cellsOf(row).map((cell) => prepareCell(cell, sets));
   return {
     row,
     cells,
@@ -749,7 +821,7 @@ function pairRows(removed: PreparedRow[], added: PreparedRow[], limits: DiffLimi
  * gap is too large to score within the budget) when similar enough and diffed cell by cell word by word. Null (fall
  * back to whole tables) when the column count differs or a limit is hit.
  */
-function diffTable(before: TableNode, after: TableNode, limits: DiffLimits, budget: DiffBudget): TableRowDiff[] | null {
+function diffTable(before: TableNode, after: TableNode, limits: DiffLimits, budget: DiffBudget, sets: MarkSets): TableRowDiff[] | null {
   const a = rowsOf(before);
   const b = rowsOf(after);
   const columns = cellsOf(a[0] ?? ({ content: [] } as unknown as TableRowNode)).length;
@@ -763,8 +835,8 @@ function diffTable(before: TableNode, after: TableNode, limits: DiffLimits, budg
   let i = 0;
   let j = 0;
   for (const [pi, pj] of [...pairs, [a.length, b.length] as [number, number]]) {
-    const removed = a.slice(i, pi).map(prepareRow);
-    const added = b.slice(j, pj).map(prepareRow);
+    const removed = a.slice(i, pi).map((row) => prepareRow(row, sets));
+    const added = b.slice(j, pj).map((row) => prepareRow(row, sets));
     for (const item of pairRows(removed, added, limits, budget)) {
       if (!Array.isArray(item)) {
         const row = item as PreparedRow;
@@ -799,12 +871,12 @@ interface PreparedListItem {
   words: number;
 }
 
-function prepareListItem(item: ListItemNode): PreparedListItem | null {
+function prepareListItem(item: ListItemNode, sets: MarkSets): PreparedListItem | null {
   const content = (item as unknown as { content?: unknown }).content;
   if (!Array.isArray(content) || content.length !== 1) return null;
   const block = content[0] as RichBlock | undefined;
   if (block === undefined || block.type !== "paragraph") return null;
-  const tokens = tokensOf(block);
+  const tokens = tokensOf(block, sets);
   const stats = wordStats(tokens);
   return {
     item,
@@ -869,14 +941,14 @@ function pairListItems(removed: PreparedListItem[], added: PreparedListItem[], l
 }
 
 /** Two similar small lists (same type and attributes, each item one paragraph) paired item by item, or null to stand whole. */
-function diffList(before: ListBlock, after: ListBlock, limits: DiffLimits, budget: DiffBudget): ListItemDiff[] | null {
+function diffList(before: ListBlock, after: ListBlock, limits: DiffLimits, budget: DiffBudget, sets: MarkSets): ListItemDiff[] | null {
   if (before.type !== after.type) return null;
   if (canonical(((before as { attrs?: JsonValue }).attrs ?? null) as JsonValue) !== canonical(((after as { attrs?: JsonValue }).attrs ?? null) as JsonValue)) return null;
   const a = before.content ?? [];
   const b = after.content ?? [];
   if (a.length + b.length > MAX_PAIRED_LIST_ITEMS) return null;
-  const preparedA = a.map(prepareListItem);
-  const preparedB = b.map(prepareListItem);
+  const preparedA = a.map((item) => prepareListItem(item, sets));
+  const preparedB = b.map((item) => prepareListItem(item, sets));
   if (preparedA.some((item) => item === null) || preparedB.some((item) => item === null)) return null;
   const pa = preparedA as PreparedListItem[];
   const pb = preparedB as PreparedListItem[];
@@ -973,6 +1045,7 @@ function computeDiffRichText(before: JsonValue, after: JsonValue, limits: DiffLi
     limits.cells,
   ) ?? [];
   const budget: DiffBudget = { left: limits.budget, pairing: limits.budget };
+  const sets = markSets();
   const rows: RichTextRow[] = [];
   const same = (block: RichBlock) => {
     const last = rows[rows.length - 1];
@@ -989,20 +1062,20 @@ function computeDiffRichText(before: JsonValue, after: JsonValue, limits: DiffLi
       const r = removed[k];
       const d = added[k];
       if (r && d && r.type === "table" && d.type === "table") {
-        const rowsDiff = diffTable(r as unknown as TableNode, d as unknown as TableNode, limits, budget);
+        const rowsDiff = diffTable(r as unknown as TableNode, d as unknown as TableNode, limits, budget, sets);
         if (rowsDiff !== null) {
           rows.push({ kind: "table", before: r as unknown as TableNode, after: d as unknown as TableNode, rows: rowsDiff });
           continue;
         }
       }
       if (r && d && (r.type === "bulletList" || r.type === "orderedList") && (d.type === "bulletList" || d.type === "orderedList")) {
-        const itemsDiff = diffList(r as unknown as ListBlock, d as unknown as ListBlock, limits, budget);
+        const itemsDiff = diffList(r as unknown as ListBlock, d as unknown as ListBlock, limits, budget, sets);
         if (itemsDiff !== null) {
           rows.push({ kind: "list", before: r as unknown as ListBlock, after: d as unknown as ListBlock, items: itemsDiff });
           continue;
         }
       }
-      const spans = r && d && pairable(r, d) ? diffWords(r, d, limits, budget) : null;
+      const spans = r && d && pairable(r, d) ? diffWords(r, d, limits, budget, sets) : null;
       if (r && d && spans) rows.push({ kind: "edited", before: r, after: d, spans });
       else {
         if (r) rows.push({ kind: "removed", block: r });
