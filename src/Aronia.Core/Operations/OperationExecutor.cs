@@ -373,15 +373,19 @@ public sealed partial class OperationExecutor(
             throw Fail.NeedsConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "The operation needs confirming",
                 $"'{operation.Name}' acts outside Aronia, and this client confirms that with the token from its dry run.", OperationContext.ConfirmHint(operation));
         }
-        if (!isRead && !options.DryRun && operation.Metadata.Effect == Effect.External && call.Confirm is not null)
+        if (!isRead && !options.DryRun && operation.Metadata.Effect == Effect.External && (call.Confirm is not null || options.IdempotencyKey is not null))
         {
-            // What reaches outside can't be rolled back once it has acted: claim the token durably and check the state
-            // before the preparation or handler runs. A call that fails after this needs a new dry run.
-            if (await ClaimExternalTokenAsync(call, cancellationToken).ConfigureAwait(false) is { } repeat)
+            // What reaches outside can't be rolled back once it has acted: claim the key and the token durably in one
+            // transaction, and check the state the token bound before the preparation or handler runs. A call that
+            // fails after this needs a new key (and dry run, when it had a token).
+            if (await ClaimExternalAsync(call, cancellationToken).ConfigureAwait(false) is { } repeat)
             {
                 return repeat;
             }
-            await CheckExternalStateAsync(call, cancellationToken).ConfigureAwait(false);
+            if (call.Confirm is not null)
+            {
+                await CheckExternalStateAsync(call, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         var preparer = isRead ? null : Preparer(operation.Name);
@@ -512,6 +516,9 @@ public sealed partial class OperationExecutor(
         /// <summary>This call claimed its confirm token durably before acting (an external operation).</summary>
         public bool ExternalClaimed { get; set; }
 
+        /// <summary>This call claimed its idempotency key durably before acting (an external operation).</summary>
+        public bool KeyClaimed { get; set; }
+
         /// <summary>The real handler of an external operation has been entered.</summary>
         public bool RealHandlerEntered { get; set; }
 
@@ -561,7 +568,7 @@ public sealed partial class OperationExecutor(
             if (!options.DryRun && operation.Metadata.Effect == Effect.External)
             {
                 call.RealHandlerEntered = true;
-                if (call.ExternalClaimed)
+                if (call.ExternalClaimed || call.KeyClaimed)
                 {
                     call.ExternalMayHaveActed = true;
                 }
@@ -640,13 +647,21 @@ public sealed partial class OperationExecutor(
             }
             if (options.IdempotencyKey is { } key)
             {
-                var row = new IdempotencyRow(options.Actor.Id, key, operation.Name, call.InputHash!, resultJson, context.Now, context.Now + IdempotencyLifetime);
-                if (!await session.Operations.InsertIdempotencyAsync(row, cancellationToken).ConfigureAwait(false))
+                if (call.KeyClaimed)
                 {
-                    // A request with the same key committed first: this one changes nothing and answers with its result.
-                    await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                    return await ReplayAsync(call, key, cancellationToken).ConfigureAwait(false)
-                        ?? throw Fail.Conflict(ConflictReason.ConcurrentChange, "Another request with the same idempotency key is running.", "Retry in a moment.");
+                    // The key was claimed before the external operation acted; keep its result for repeats in this transaction.
+                    await session.Operations.RecordIdempotencyResultAsync(options.Actor.Id, key, resultJson, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    var row = new IdempotencyRow(options.Actor.Id, key, operation.Name, call.InputHash!, resultJson, context.Now, context.Now + IdempotencyLifetime);
+                    if (!await session.Operations.InsertIdempotencyAsync(row, cancellationToken).ConfigureAwait(false))
+                    {
+                        // A request with the same key committed first: this one changes nothing and answers with its result.
+                        await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                        return await ReplayAsync(call, key, cancellationToken).ConfigureAwait(false)
+                            ?? throw Fail.Conflict(ConflictReason.ConcurrentChange, "Another request with the same idempotency key is running.", "Retry in a moment.");
+                    }
                 }
             }
 
@@ -683,8 +698,14 @@ public sealed partial class OperationExecutor(
                 $"The idempotency key '{key}' was used for a different request ({row.Operation}) in the last 24 hours.",
                 "Use a new key for a new request; reuse a key only to retry the same request.");
         }
+        if (row.ResultJson is not { } resultJson)
+        {
+            throw Fail.Conflict(ConflictReason.ConcurrentChange,
+                $"A call with the idempotency key '{key}' for '{call.Operation.Name}' claimed it and hasn't stored a result: it is still running, or it failed after it may already have acted outside Aronia.",
+                "If it is still running, retry with the same key when it is done. Otherwise it may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before trying again with a new key.");
+        }
         // A row an earlier version stored can still have the secret in it.
-        var result = Deserialize(call.Operation, row.ResultJson);
+        var result = Deserialize(call.Operation, resultJson);
         return new OperationOutcome(result is IShownOnceResult once ? once.WithoutSecret() : result, false) { Replayed = true };
     }
 
@@ -696,11 +717,15 @@ public sealed partial class OperationExecutor(
         }
     }
 
-    private const string ExternalActedWarning =
-        "It may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before confirming again.";
+    private static Problem WithExternalWarning(Problem problem, Call call) =>
+        problem with { Hint = problem.Hint is { Length: > 0 } hint ? hint + " " + ExternalActedWarning(call) : ExternalActedWarning(call) };
 
-    private static Problem WithExternalWarning(Problem problem) =>
-        problem with { Hint = problem.Hint is { Length: > 0 } hint ? hint + " " + ExternalActedWarning : ExternalActedWarning };
+    private static string ExternalActedWarning(Call call) =>
+        "It may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before " +
+        (call.Confirm is not null && call.KeyClaimed ? "confirming again with a new dry run and key."
+            : call.Confirm is not null ? "confirming again with a new dry run."
+            : call.KeyClaimed ? "retrying with a new key."
+            : "trying again.");
 
     /// <summary>
     /// An external operation that may already have acted answers with a typed problem saying so; an error it threw keeps
@@ -710,13 +735,19 @@ public sealed partial class OperationExecutor(
     {
         if (ex is ProblemException problem)
         {
-            return new ProblemException(WithExternalWarning(problem.Problem)) { Entry = problem.Entry };
+            return new ProblemException(WithExternalWarning(problem.Problem, call)) { Entry = problem.Entry };
         }
         // The caller gets a typed problem instead of the error, so the log is the only place its cause is kept.
         LogExternalFailed(logger, ex, call.Operation.Name);
+        var hint = call.Confirm is not null && call.KeyClaimed
+            ? "Check outside Aronia (for a webhook, at its receiver) before confirming again; the confirm token and idempotency key are spent, and you need a new dry run and key."
+            : call.Confirm is not null
+                ? "Check outside Aronia (for a webhook, at its receiver) before confirming again; the confirm token is spent and needs a new dry run."
+                : call.KeyClaimed
+                    ? "Check outside Aronia (for a webhook, at its receiver) before retrying; the idempotency key is spent, so use a new key."
+                    : "Check outside Aronia (for a webhook, at its receiver) before trying again.";
         return Fail.Conflict(ConflictReason.ConcurrentChange,
-            $"The external operation '{call.Operation.Name}' failed before it finished, and it may already have acted outside Aronia (for a webhook, its message was sent or may have been).",
-            "Check outside Aronia (for a webhook, at its receiver) before confirming again; the confirm token is spent and needs a new dry run.");
+            $"The external operation '{call.Operation.Name}' failed before it finished, and it may already have acted outside Aronia (for a webhook, its message was sent or may have been).", hint);
     }
 
     private OperationOutcome Repeated(OperationDescriptor operation, ConfirmTokenRow row)
@@ -726,37 +757,61 @@ public sealed partial class OperationExecutor(
             return new OperationOutcome(Deserialize(operation, first), false) { Repeated = true };
         }
         throw Fail.Conflict(ConflictReason.ConcurrentChange,
-            $"A call with the confirm token for '{operation.Name}' claimed it and hasn't stored a result: it is still running, or it failed after it may have acted outside Aronia.",
+            $"A call with the confirm token for '{operation.Name}' claimed it and hasn't stored a result: it is still running, or it failed after it may already have acted outside Aronia.",
             "If it is still running, retry with the same token when it is done. Otherwise it may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before confirming again with a new dry run.");
     }
 
     /// <summary>
-    /// Takes an external operation's confirm token durably in a short transaction of its own, so a parallel call sees the
-    /// claim before anything is sent outside. Returns the first call's result if another completed the token meanwhile.
+    /// Takes an external operation's idempotency key and confirm token durably in one short transaction of its own, so a
+    /// parallel call sees the claims before anything is sent outside and neither is spent without the other. Returns the
+    /// first call's result if another completed the key or token meanwhile.
     /// </summary>
-    private async Task<OperationOutcome?> ClaimExternalTokenAsync(Call call, CancellationToken cancellationToken)
+    private async Task<OperationOutcome?> ClaimExternalAsync(Call call, CancellationToken cancellationToken)
     {
-        var confirm = call.Confirm!;
+        var key = call.Options.IdempotencyKey;
+        var confirm = call.Confirm;
         var now = clock.GetUtcNow();
         now = now.AddTicks(-(now.Ticks % 10));
-        bool claimed;
+        bool keyClaimed = false;
+        bool tokenClaimed = false;
         await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
         {
-            claimed = await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, now, null, cancellationToken).ConfigureAwait(false);
-            if (claimed)
+            if (key is not null)
             {
-                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                var row = new IdempotencyRow(call.Options.Actor.Id, key, call.Operation.Name, call.InputHash!, null, now, now + IdempotencyLifetime);
+                if (!await session.Operations.ClaimIdempotencyAsync(row, cancellationToken).ConfigureAwait(false))
+                {
+                    await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    return await ReplayAsync(call, key, cancellationToken).ConfigureAwait(false)
+                        ?? throw Fail.Conflict(ConflictReason.ConcurrentChange, "Another request with the same idempotency key is running.", "Retry in a moment.");
+                }
+                keyClaimed = true;
             }
-            else
+            if (confirm is not null)
             {
-                await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, now, null, cancellationToken).ConfigureAwait(false))
+                {
+                    await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    return await ResolveUnclaimedTokenAsync(call, cancellationToken).ConfigureAwait(false);
+                }
+                tokenClaimed = true;
             }
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
-        if (claimed)
+        if (keyClaimed)
+        {
+            call.KeyClaimed = true;
+        }
+        if (tokenClaimed)
         {
             call.ExternalClaimed = true;
-            return null;
         }
+        return null;
+    }
+
+    private async Task<OperationOutcome> ResolveUnclaimedTokenAsync(Call call, CancellationToken cancellationToken)
+    {
+        var confirm = call.Confirm!;
         var row = await ReadConfirmTokenAsync(confirm.TokenHash, cancellationToken).ConfigureAwait(false);
         if (row is null || row.Actor != call.Options.Actor.Id || row.Operation != call.Operation.Name || row.InputHash != call.InputHash)
         {
