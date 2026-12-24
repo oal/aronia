@@ -68,7 +68,7 @@ app.Run();
   refused anonymous Query API reader ([06](06-api.md#rate-limits)). Today it holds `Aronia:Environment`
   (`development`, `test`, `staging` or `production`; defaults from the hosting environment), `Aronia:EnvironmentName` (M10-B: the
   environment's name a database is stamped with, the kind when unset; [11](11-dx-testing.md#environment-sync)),
-  `Aronia:Sync` (M10-B: the sources this environment pulls content from; M10-B2: `RequireScrub`, whether its own change
+  `Aronia:Sync` (M10-B: the sources this environment pulls content from; `PushFrom`, the environments that may push to it; M10-B2: `RequireScrub`, whether its own change
   feed always scrubs personal data, on by default outside development, and `MaxResponseBytes`) and `Aronia:Authoring:DevelopmentToken`
   (development only). The connection string is passed to `UsePostgres(…)`, normally from
   `ConnectionStrings:aronia`. Since v1 the host's two connection pools share one budget, weighted for a read-heavy

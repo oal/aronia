@@ -6,6 +6,7 @@ import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { FormContext, useForm } from "../../editor/context.js";
 import { PreviewChannel, type RegionRect } from "../../editor/preview/link.js";
 import { FieldSurface, Question, type SurfaceControl } from "./FieldSurface.js";
+import { en } from "../../i18n/en.js";
 import { FieldDrawer } from "./FieldDrawer.js";
 
 const doc = (text: string) => ({ type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
@@ -113,6 +114,9 @@ export const AsADialog: Story = { args: { path: "sections[k:q1]", rect: { x: 0, 
 
 /** Someone else has the entry: read-only, with why. */
 export const ReadOnly: Story = { args: { why: "Kari Nordmann is editing this, so it can only be read here." } };
+
+/** The person's editing came with a role from an identity provider that doesn't count now. */
+export const RolesNotCounting: Story = { args: { why: en["fullScreen.field.signInAgain"].replaceAll("{provider}", "Example SSO") } };
 
 /** What each part of a drawer is, without a phone around it. */
 function Drawer({ asking, changed }: { asking: "changes" | "unfinished" | null; changed: boolean }) {

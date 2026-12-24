@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { fakeHost, renderAt, type Json } from "./harness.js";
+import { accessOf, fakeHost, renderAt, type Json } from "./harness.js";
 
 afterEach(cleanup);
 
@@ -23,6 +23,29 @@ describe("the passkeys page", () => {
     expect(fake.calls.some((c) => c.path.endsWith("/delete"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Remove it anyway" }));
     await waitFor(() => expect(fake.calls.find((c) => c.path.endsWith("/delete"))?.body).toEqual({ allowLastSignInMethod: true }));
+  });
+
+  it("says who is signed out, and goes to the sign-in page when this session began with the passkey", async () => {
+    const signIn = { passkeys: 2, password: false, providers: [] };
+    const passkey = (id: string, name: string, more: { [key: string]: Json } = {}): Json => ({ id, name, createdAt: "2026-11-01T10:00:00Z", lastUsedAt: null, backedUp: true, transports: [], ...more });
+    const fake = fakeHost((call) => {
+      if (call.path === "/api/authoring/v1/passkeys") return { status: 200, body: { items: [passkey("a", "Laptop", { current: true }), passkey("b", "Phone")], signIn } };
+      if (call.path === "/api/authoring/v1/passkeys/a/delete") return { status: 200, body: { items: [], signIn, signedOut: true } };
+      if (call.path === "/api/authoring/v1/passkeys/b/delete") return { status: 200, body: { items: [], signIn } };
+      return undefined;
+    });
+    renderAt("/admin/settings/passkeys", fake);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Phone" }));
+    let dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/You stay signed in here/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await screen.findByText("Removed.");
+    expect(fake.navigated).toEqual([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Laptop" }));
+    dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/you are signed out here too/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(fake.navigated).toEqual(["/auth/signin?return=%2Fadmin%2Fsettings%2Fpasskeys"]));
   });
 });
 
@@ -131,5 +154,76 @@ describe("the sites page", () => {
     expect(within(site).getByText("example.no")).toBeTruthy();
     expect(within(site).getByText(/nb has no origin here.*Aronia:Sites:hosts:Locales:nb:Origin\./)).toBeTruthy();
     expect(within(site).queryByText("Origin")).toBeNull();
+  });
+});
+
+describe("the connections page", () => {
+  const open = (providerRoles: Json) => {
+    const fake = fakeHost((call) => (call.path === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ providerRoles }) } : undefined));
+    renderAt("/admin/settings/connections", fake);
+  };
+  const from = { provider: "Example SSO", roles: ["editor"], confirmedAt: "2026-09-01T08:00:00Z", countsUntil: "2026-09-08T08:00:00Z" };
+
+  it("says until when roles from an identity provider count for them", async () => {
+    open([{ ...from, lapsed: false }]);
+    expect((await screen.findByTestId("provider-roles")).textContent).toMatch(/Your roles from Example SSO count .* until .*2026/);
+    expect(screen.queryByTestId("provider-roles-lapsed")).toBeNull();
+  });
+
+  it("says to sign in through the provider again when they don't count any more", async () => {
+    open([{ ...from, lapsed: true }]);
+    const notice = await screen.findByTestId("provider-roles-lapsed");
+    expect(notice.textContent).toContain("Sign in through Example SSO again");
+    expect(notice.textContent).toContain("they work again at once");
+  });
+
+  it("says that a provider is gone instead of naming its sign-in", async () => {
+    open([{ ...from, lapsed: true, removed: true }]);
+    const notice = await screen.findByTestId("provider-roles-removed");
+    expect(notice.textContent).toContain("doesn't give those roles here any more");
+    expect(notice.textContent).not.toContain("Sign out");
+  });
+});
+
+describe("roles that don't count in this session", () => {
+  const openWith = (answer: { status: number; body: Json }) => {
+    const fake = fakeHost((call) => (call.path === "/api/authoring/v1/access" ? answer : undefined));
+    renderAt("/admin/settings/connections", fake);
+    return fake;
+  };
+
+  it("are named above every page, with the way to have them again, and once only", async () => {
+    const providerRoles: Json = [{ provider: "Example SSO", roles: ["editor"], confirmedAt: "2026-09-01T08:00:00Z", countsUntil: "2026-09-08T08:00:00Z", lapsed: true }];
+    const fake = openWith({ status: 200, body: accessOf({ providerRoles, signInAgain: [{ provider: "Example SSO" }] }) });
+    const notice = await screen.findByTestId("roles-not-counting");
+    expect(notice.textContent).toContain("Sign in through Example SSO again");
+    // Not in the top line, which stays while the page scrolls: in a small window the notice would cover the page.
+    const column = document.querySelector(".app-column")!;
+    expect(notice.closest(".app-header")).toBeNull();
+    expect([...column.children].map((c) => c.className)).toEqual(["app-header", "roles-notice", "app-main"]);
+    expect(column.children[1]!.contains(notice)).toBe(true);
+    expect(screen.queryByTestId("provider-roles-lapsed")).toBeNull();
+    fireEvent.click(within(notice).getByRole("button", { name: "Sign out to sign in again" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.path === "/auth/signout")).toBe(true));
+  });
+
+  it("are named also when nothing else lets the person in", async () => {
+    openWith({ status: 403, body: { code: "refused", reason: "providerSignInRequired", title: "The operation was refused", status: 403, provider: "Example SSO" } });
+    expect((await screen.findByTestId("roles-not-counting", {}, { timeout: 4000 })).textContent).toContain("Sign in through Example SSO again");
+  });
+
+  it.each(["/admin/preview?site=main&layer=shared&path=/", "/admin/changesets/019b1c9e-0000-7000-8000-0000000000c1/compare"])("are named where a page without the frame has nothing to show (%s)", async (path) => {
+    const fake = fakeHost((call) => (call.path === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["changesets.get"], signInAgain: [{ provider: "Example SSO" }] }) } : undefined));
+    renderAt(path, fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
+    const notice = await screen.findByTestId("roles-not-counting");
+    expect(document.querySelector(".app-header")).toBeNull();
+    expect(notice.closest("main")).not.toBeNull();
+  });
+
+  it("offer no sign-in at a provider that is gone", async () => {
+    openWith({ status: 200, body: accessOf({ signInAgain: [{ provider: "old", removed: true }] }) });
+    const notice = await screen.findByTestId("roles-not-counting");
+    expect(notice.textContent).toContain("old doesn't give those roles here any more");
+    expect(within(notice).queryByRole("button")).toBeNull();
   });
 });

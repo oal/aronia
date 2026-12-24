@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import type { Handler, Json } from "../../../testing/fakeHost.js";
 import { changesetHost, changesets, changesetView, type ChangesetOptions } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { AbandonDialog, ChangesetManage, EditDetailsDialog, RequestReviewDialog, ScheduleDialog } from "./ChangesetActions.js";
@@ -8,6 +9,16 @@ import { AbandonDialog, ChangesetManage, EditDetailsDialog, RequestReviewDialog,
 type View = AuthoringResult<"changesets.get">;
 
 const viewOf = (id: string, options: ChangesetOptions = {}) => changesetView(id, options) as unknown as View;
+
+/** The host's answer to a dry run of a time past what the person's roles from an identity provider last. */
+function rolesLapse(id: string): Handler {
+  const base = changesetHost(id);
+  return (call) => {
+    if (!call.path.split("?")[0]?.endsWith("/schedule")) return base(call);
+    const warnings: Json = [{ code: "providerRolesLapse", path: null, message: "Your right to publish comes from Example SSO." }];
+    return { status: 200, body: { ...(changesetView(id, {}) as { [key: string]: Json }), warnings }, headers: { "aronia-confirm-token": "act_example" } };
+  };
+}
 
 type Which = "panel" | "schedule" | "abandon" | "edit" | "review";
 
@@ -60,6 +71,9 @@ export const Scheduled: Story = { args: { id: changesets.summer }, parameters: {
 export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: changesetHost(changesets.published) } };
 
 export const ScheduleDialogOpen: Story = { args: { which: "schedule" } };
+
+/** With a time chosen by when the person's roles from an identity provider no longer count: what to do about it. */
+export const ScheduleRolesLapse: Story = { args: { which: "schedule" }, parameters: { fakeHost: rolesLapse(changesets.april) } };
 
 export const AbandonDialogOpen: Story = { args: { which: "abandon" } };
 

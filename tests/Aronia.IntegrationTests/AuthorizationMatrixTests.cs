@@ -87,6 +87,8 @@ public sealed partial class AuthorizationMatrixTests
             {
                 // Outside development: the development token is off and the local developer's credentials sign in to nothing.
                 ["Aronia:Environment"] = "staging",
+                // The pages the sync.push calls send come from the fixtures' development host.
+                ["Aronia:Sync:PushFrom:0"] = "development",
                 ["Aronia:Authoring:DevelopmentToken"] = null,
                 ["Aronia:Identity:Issuer"] = "https://cms.example.com",
                 // The matrix sends a thousand anonymous requests from one address; limits have tests of their own.

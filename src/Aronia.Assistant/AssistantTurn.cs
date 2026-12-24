@@ -206,7 +206,7 @@ internal sealed partial class AssistantTurn(
         try
         {
             // Without the access lock: nothing is written here, and the executor takes it for each write.
-            run.Actor = await StoredActors.RecheckAsync(read, access, run.Actor, ct, lockAccess: false).ConfigureAwait(false);
+            run.Actor = await StoredActors.RecheckAsync(read, access, run.Actor, clock.GetUtcNow(), ct, lockAccess: false).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Unauthenticated)
         {

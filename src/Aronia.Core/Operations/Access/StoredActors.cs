@@ -27,9 +27,11 @@ public static class StoredActors
     /// explicit one, recovery signing the others out, a connection's revoke) is what says a credential was compromised.
     /// The token is looked at again as the transaction commits (<see cref="IOperationStore.RelyOnTokenAsync"/>): one revoked
     /// meanwhile makes it start over, and then this refuses. A view that only shows whether stored work would count passes
-    /// <paramref name="lockAccess"/> false.
+    /// <paramref name="lockAccess"/> false. Roles mapped from an identity provider count as they do now
+    /// (docs/spec/09-security.md#mapped-roles-and-connections): while the person's last sign-in through it is recent enough at
+    /// <paramref name="now"/>, or while the session the work was stored from is live, when that sign-in started it.
     /// </summary>
-    public static async ValueTask<Actor> RecheckAsync(IStorageSession session, AccessOptions access, Actor actor, CancellationToken cancellationToken, bool lockAccess = true)
+    public static async ValueTask<Actor> RecheckAsync(IStorageSession session, AccessOptions access, Actor actor, DateTimeOffset now, CancellationToken cancellationToken, bool lockAccess = true)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(access);
@@ -89,9 +91,9 @@ public static class StoredActors
         {
             throw Gone(actor, "the user is disabled");
         }
-        var userAccess = await AccessGrants.LoadAsync(session.Identity, access, actor.Id, cancellationToken).ConfigureAwait(false);
+        var userAccess = await AccessGrants.LoadInSessionAsync(session.Identity, access, actor.Id, now, actor.SessionId, cancellationToken).ConfigureAwait(false);
         // Their grants with their limits as they are now (docs/spec/09-security.md#grant-limits-m21), narrowed by the stored scopes.
-        return actor.WithGrants(userAccess.Grants, access);
+        return actor.WithAccess(userAccess, access);
     }
 
     /// <summary>Why the local developer's stored work is refused outside development.</summary>

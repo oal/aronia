@@ -127,7 +127,7 @@ public sealed class HeldRequestTests : IDisposable
         // Made by the person themselves, as their first token is.
         await using var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
         var access = host.Services.GetRequiredService<Operations.Access.AccessOptions>();
-        var person = Actor.ForUser(user, access, ["*"]).WithGrants((await Operations.Access.AccessGrants.LoadAsync(read.Identity, access, user, Ct)).Grants, access);
+        var person = Actor.ForUser(user, access, ["*"]).WithGrants((await Operations.Access.AccessGrants.LoadAsync(read.Identity, access, user, null, Ct)).Grants, access);
         return (await host.Executor.ExecuteAsync(new CreateToken { Name = "Laptop", Scopes = ["admin"], ExpiresAt = now.AddHours(1) }, new ExecutionOptions(person), Ct)).Secret!;
     }
 

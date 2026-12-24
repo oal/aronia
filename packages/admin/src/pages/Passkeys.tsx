@@ -8,6 +8,7 @@ import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Badge, Button, ConfirmDialog, EmptyState, Notice, TextInputField } from "../components/ui.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
+import { signInUrl } from "../session.js";
 import { ceremonyMessage, createPasskey, passkeysSupported } from "../webauthn.js";
 
 type PasskeyList = AuthoringResult<"passkeys.list">;
@@ -63,7 +64,12 @@ export function Passkeys() {
 
   const remove = useMutation({
     mutationFn: ({ id, last }: { id: string; last: boolean }) => api.call("passkeys.delete", { passkey: id, ...(last ? { allowLastSignInMethod: true } : {}) }),
-    onSuccess: async () => {
+    onSuccess: async (left) => {
+      // The session began with that passkey and ended with it, as signing out would: back here after signing in another way.
+      if (left.signedOut === true) {
+        go(signInUrl("/admin/settings/passkeys"));
+        return;
+      }
       setProblem(null);
       setConfirmingLast(null);
       setStatus(t("passkeys.removed"));
@@ -131,6 +137,7 @@ export function Passkeys() {
                     {confirmingLast === p.id ? (
                       <Notice tone="warning" role="alert" title={t("passkeys.last.title")}>
                         <p>{t("passkeys.last.text")}</p>
+                        <p>{t(p.current === true ? "passkeys.confirm.here" : "passkeys.confirm.elsewhere")}</p>
                         <div className="buttons">
                           <Button variant="danger" onPress={() => remove.mutate({ id: p.id, last: true })} isDisabled={remove.isPending}>
                             {t("passkeys.last.remove")}
@@ -177,6 +184,7 @@ export function Passkeys() {
         }}
       >
         <p>{t("passkeys.confirm.text")}</p>
+        <p>{t(confirming?.current === true ? "passkeys.confirm.here" : "passkeys.confirm.elsewhere")}</p>
       </ConfirmDialog>
     </section>
   );

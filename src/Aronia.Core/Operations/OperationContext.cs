@@ -268,6 +268,12 @@ public sealed class OperationContext
     internal void RecordChangesetWrite(Guid changesetId, bool approved) =>
         _writtenChangesets[changesetId] = approved || _writtenChangesets.GetValueOrDefault(changesetId);
 
+    /// <summary>The model's sites the actor is told of (<see cref="Actor.SeesSite"/>), for a hint that lists them.</summary>
+    public string SiteIds => string.Join(", ", Schema.Sites.Where(s => Actor.SeesSite(s.Id)).Select(s => s.Id));
+
+    /// <summary>The sites this host serves that the actor is told of, for a hint that lists them.</summary>
+    public string ServedSiteIds => string.Join(", ", Registry.ServedSites.Where(s => Actor.SeesSite(s.Id)).Select(s => s.Id));
+
     /// <summary>
     /// Entries are loaded whichever sites the actor reads: while something about them is worked out that isn't about the
     /// actor (where an approver's grants must reach). Nothing loaded so is shown.

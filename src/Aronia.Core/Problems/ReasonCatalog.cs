@@ -51,6 +51,7 @@ public static class ReasonCatalog
         ReasonRef.From(UnauthenticatedReason.TokenRevoked),
         ReasonRef.From(RefusedReason.MissingScope),
         ReasonRef.From(RefusedReason.MissingPermission),
+        ReasonRef.From(RefusedReason.ProviderSignInRequired),
         ReasonRef.From(RefusedReason.EnvironmentPolicy),
         ReasonRef.From(ConflictReason.IdempotencyKeyReused),
         ReasonRef.From(ConflictReason.ApprovalStale),
@@ -99,7 +100,9 @@ public static class ReasonCatalog
             "Sign the visitor in, then read with the site's read token naming their groups (Aronia-Visitor-Groups); visibility says which are needed."),
 
         Info(RefusedReason.MissingPermission, "The actor's grants don't include a permission the operation (or a field it writes) needs.", "Ask for a role that has it. A refusal is final: don't reach the same result another way."),
+        Info(RefusedReason.ProviderSignInRequired, "The permission comes from a role an identity provider's groups map to, and the person's last sign-in through it is longer ago than Aronia:Identity:MappedRolesMaxAge: it counts only in a browser session that sign-in started. Problems name it in provider.", "The person signs in through the provider again on the host's sign-in page; the same connection or token works again at once."),
         Info(RefusedReason.MissingScope, "The token's scopes don't cover the operation.", "Use a token with the scope. Don't work around the refusal."),
+        Info(RefusedReason.SyncPushNotAccepted, "The environment pushed to doesn't list the sender in Aronia:Sync:PushFrom (with none listed, only a development environment takes pushes).", "Whoever runs the receiving environment adds the sender's name to the list Aronia:Sync:PushFrom, beside what is there, and restarts it."),
         Info(RefusedReason.EnvironmentPolicy, "The environment's policy doesn't allow this here (a reset in production, say).", "Do it in an environment that allows it, or change the policy."),
         Info(RefusedReason.ConfiguredInCode, "The resource comes from code or configuration, so the API can't change or delete it.", "Change it where it is declared (appsettings, Aronia:Webhooks:Endpoints)."),
         Info(RefusedReason.SignatureRequired, "An image transform outside the transform policy needs a valid signature.", "Use a preset or the policy's widths, formats and qualities, or sign the URL on the server."),
@@ -233,6 +236,7 @@ public static class ReasonCatalog
         Info(RateLimitedReason.TooManyEmails, "Too many emails went to the address in the last hour.", "Wait an hour, or check the address."),
         Info(RateLimitedReason.BudgetSpent, "The person has spent their admin assistant budget for the day (Aronia:Assistant:DailyBudget, in weighted tokens; a day in UTC).", "Wait for the next day (UTC), or ask an administrator to raise the budget."),
         Info(RateLimitedReason.TooManySessions, "The person has as many MCP sessions as one may (Aronia:Mcp:MaxSessionsPerPerson), each with a request running or its event stream open.", "Close an assistant that isn't used, then connect again."),
+        Info(RateLimitedReason.TooManyBytes, "The actor's requests under way hold more bytes of JSON bodies than Aronia:RateLimits:BodyBytesPerActor, over the Authoring API and MCP together.", "Wait for the other requests to be answered (Retry-After), and send large ones one after another."),
         Info(RateLimitedReason.TooManyRequests, "Too many requests from the actor, the client or the network in the rate limit's window.", "Wait for Retry-After (RateLimit says what is left), then send fewer requests."),
     ];
 

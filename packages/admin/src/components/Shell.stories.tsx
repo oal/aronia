@@ -6,7 +6,7 @@ import { ContentTree } from "../pages/content/ContentTree.js";
 import { SitesOverview } from "../pages/content/SitesOverview.js";
 import { ChangesetList } from "../pages/ChangesetList.js";
 import { Home } from "../pages/Home.js";
-import { changesets, ids, libraryFavicon, libraryHost, libraryOrigin } from "../../testing/fixtures.js";
+import { changesets, ids, libraryFavicon, libraryHost, libraryOrigin, settingsHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useFoldedRail } from "./frame.js";
 import { Frame } from "./Shell.js";
@@ -133,3 +133,12 @@ export const Phone: Story = {
   globals: { viewport: { value: "mobile2", isRotated: false } },
   parameters: { workingIn: changesets.april },
 };
+
+/** Signed in with a passkey long after the last sign-in through the identity provider: its roles don't count, and the frame says how to have them again. */
+export const RolesNotCounting: Story = { parameters: { fakeHost: settingsHost({ providerRoles: "lapsed", signInAgain: true }) } };
+
+/** The provider doesn't give those roles here any more. */
+export const RolesOfARemovedProvider: Story = { parameters: { fakeHost: settingsHost({ providerRoles: "removed", signInAgain: true }) } };
+
+/** On a phone. */
+export const RolesNotCountingPhone: Story = { ...RolesNotCounting, globals: { viewport: { value: "mobile2", isRotated: false } } };

@@ -46,7 +46,8 @@ below). The principles below hold in both.
     (`unauthenticated`/`tokenRevoked`). **A change of what someone may do excludes their writes the same way**: setting their
     roles, inviting them again with others, a provider's sign-in that changes their mapped roles, and a recovery that replaces
     their ways in. What they were writing finishes first, and what comes after goes by the rights left, so nobody gives
-    themselves back what was just taken from them; of two administrators who take each other's roles at once, one does. **A request goes by its token as it is once its body has arrived**, however long that took:
+    themselves back what was just taken from them; of two administrators who take each other's roles at once, one does. So on
+    Postgres a role change waits for the person's running write, as disabling them does. **A request goes by its token as it is once its body has arrived**, however long that took:
     its expiry, its revocation, its user and their grants (a service's roles), on every surface that reads a body (the
     Authoring API, uploads and plans, `/mcp`, the assistant, statistics). The executor asks again for every operation
     (`TokenAuthenticator.CurrentAsync`), so no endpoint has a rule of its own; only the rights are read anew, narrowed by the scopes
@@ -262,6 +263,15 @@ below). The principles below hold in both.
     password or identity provider) is refused (`refused`/`lastSignInMethod`, explaining that only a recovery link or a
     new invitation gets the person back in) unless `allowLastSignInMethod` says so. `user.passkeyAdded` and
     `user.passkeyRemoved` are audited.
+  - **Removing a passkey ends what it signed in.** A session records the passkey it was started with and the one it last
+    stepped up with (`user_sessions.passkey`, `step_up_passkey`). `passkeys.delete` ends every session of the person that names it in
+    either place, as signing out there would: its session-bound tokens, and the tokens made with those, expire at once, and approvals
+    given in it stay. The session it is removed from stays when it was started another way, also where it was stepped up with this
+    passkey: whoever removes it is there. Where that session was itself started with it, it ends too (`signedOut` in the answer, `current` on the
+    passkey in `passkeys.list`), as whoever else has the passkey could have started it; the page says so before it asks. Connections
+    (the CLI, MCP) aren't sessions: they stay, and are ended on the connections page. A session started with a passkey before sessions recorded which names none, so it is
+    taken for every passkey's: removing any of the person's passkeys ends it. Recovery's "remove my other passkeys and sign out everywhere else", and every recovery link someone else
+    made, revoke all the person's sessions, connections and tokens (above), so they needn't ask which passkey was whose.
   - **Identity providers:** `Aronia:Identity:Providers:{name}` (`Authority`, `ClientId`, `ClientSecret`, `Scopes`,
     `DisplayName`, `TrustEmailWithoutVerification`, `LinkByEmail` (default off, above), `Provisioning` (just-in-time provisioning, default on), `RoleClaim`
     and `RoleMappings` (claim values to roles), and the step-up rule `StepUpAmr`/`StepUpAcr`/`StepUpAnySignIn` (below:
@@ -269,7 +279,8 @@ below). The principles below hold in both.
     `/oauth/callback/{name}`. M7's `Aronia:Identity:Oidc` still works unchanged: it is the provider named `oidc`, with
     its callback at `/oauth/callback`, so existing registrations keep working. A provider that maps roles replaces its
     grants (source `provider:{name}`) with what the claims map to at each sign-in, so leaving a group takes the role
-    away at the next one. `Aronia:Identity:BuiltInUsers: false` makes an OIDC-only installation.
+    away at the next one, and outside the session it started such a role counts only for a while after it
+    ([below](#mapped-roles-and-connections)). `Aronia:Identity:BuiltInUsers: false` makes an OIDC-only installation.
   - **The pages** (`/oauth/signin` for an authorization request: a passkey, a password where allowed, a button per
     provider, and the local developer in development over loopback without a provider; with one provider and no
     built-in users, the browser goes straight to it; `/auth/invitation`, `/auth/recovery`, `/auth/recover`,
@@ -531,7 +542,7 @@ back by accident; another administrator can still do it. Since M15-B2 another ad
 last way: `users.setRoles`, `users.disable` and `users.delete` refuse (`refused`/`lastRoleManager`) a change that takes
 `roles.manage` (or `*`) from the last who can give roles back, unless the host is a development host, where the local
 developer holds everything. Who can (since M15-B3): a user who has signed in and isn't disabled, holding it through
-stored roles (assigned or a provider's); and a user id a configuration grant gives it to, unless that user is disabled
+stored roles (assigned, or a provider's that count now: [below](#mapped-roles-and-connections)); and a user id a configuration grant gives it to, unless that user is disabled
 (configuration is the way back: an id without a user can still sign in and gets it then, so deleting a configured
 holder leaves them counting, while disabling one is guarded like the rest). An invited user doesn't count, whatever
 their invitation's state: inviting them again needs every permission they hold, `roles.manage` included, so only
@@ -580,6 +591,60 @@ fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every
   true` personal access token), so the per-client changeset comes from the token, not the flag; `aronia mcp` always
   uses the agent token. v0 keeps CLI tokens in a user-only file; the OS keychain comes with the v1 native binaries
   ([08 Agents](08-agents.md#install-and-connect)).
+
+### Mapped roles and connections
+
+A role mapped from an identity provider's groups is what the provider said at the person's last sign-in through it. A connection
+or a token can live for months without one, and someone with a passkey here can sign in every day without the provider being asked. So
+the role counts for **seven days after that sign-in** (`Aronia:Identity:MappedRolesMaxAge`, a time span of at most 365 days; `0` for no limit):
+
+- **Which roles.** Only grants with the source `provider:{name}`, each by the last sign-in through its own provider
+  (`grants.confirmed_at`, set by every sign-in through it that read the groups, whether the roles changed or not; one through a provider
+  whose `RoleClaim` was taken away reads none and confirms nothing). Roles assigned in Aronia and grants from
+  configuration always count. A sign-in some other way (a passkey, another provider) doesn't confirm them, nor does a step-up at the
+  provider, which reads no groups.
+- **For what.** Everything the person does: connections (MCP hosts, the CLI, devices), personal tokens, stored work, and sessions on the
+  host's pages (the admin). **The one exception is a session that a sign-in through that provider started**: it keeps that provider's
+  roles while it lives, 12 hours at most, since its start is when the groups were read; only those the provider still gives (below), so
+  taking a mapping or the `RoleClaim` out of the configuration ends the exception at once, also for sessions already started. Any other session goes by the seven days, however recently it
+  began or stepped up. A person's access is read by one rule wherever it is asked (`AccessGrants.LoadInSessionAsync`): for a token, a request
+  whose body arrived late, stored work, and an approval counted.
+- **What the person sees.** What their other grants don't give is refused with `refused`/`providerSignInRequired`, whose hint names the provider
+  and says to sign in through it again. The CLI prints it, an MCP host gets it as the tool's error (`whoami` says it too, in
+  `signInAgain`). The admin says above every page that the roles don't count in this session, with a button that signs out to sign in
+  again (`access.mine`'s `signInAgain`, or its refusal's `provider` when nothing else lets the person in), and its connections page says until when they count
+  elsewhere (`providerRoles`). Reading what a role alone lets them see goes the same way. The connection and its tokens stay: after a sign-in through the provider they work
+  again at once, with the roles the provider gives then. The consent page says it too when a new connection is approved in a session started some other way.
+  A role whose permissions the person's other roles give anyway (the same role assigned in Aronia, say) is no loss, so nothing asks for a sign-in then;
+  for a connection or a token, both are compared as its scopes narrow them.
+- **When the provider can't give the role here any more** (it is gone from the configuration, has no `RoleClaim`, or no group in its `RoleMappings` maps to the role; one rule,
+  `AccessOptions.GivesRole`), the role counts until its seven days are over and can't be confirmed again; a sign-in that reads the groups takes it away before that. What is missing is then
+  `refused`/`missingPermission`, with a hint (and `providerRemoved`) that says so instead of naming a sign-in that doesn't exist.
+- **When the provider is down for longer than that**, nobody can sign in through it, so its roles stop counting for everyone, administrators included.
+  The way in is a role that doesn't come from it: one assigned in Aronia to a person with a passkey here, or a grant in configuration
+  (`Aronia:Access:Grants`), which can also be added while the provider is down. An installation whose administrators all come from groups should keep one of these.
+- **Stored work goes by the same rule** (`StoredActors.RecheckAsync`): a scheduled changeset when it is due, a run at each chunk, a webhook's
+  reader when it delivers, and an approval when it is counted. Work stored from a session a sign-in through the
+  provider started goes by that session while it is live, and by the seven days after it.
+  - *A changeset scheduled further ahead* than the role lasts publishes only if the person has signed in through the provider
+    meanwhile. Otherwise it fails with this reason, publishes nothing and keeps its drafts, as for a scheduler whose
+    role was taken away: Aronia can't tell the two apart. `changesets.schedule` warns when the time is past
+    what the scheduler's roles last (`providerRolesLapse`; `providerRemoved` when the provider doesn't give that role here any more), and the admin says so in the dialog. Signing in after it failed doesn't publish it by itself: it is scheduled again.
+  - *An approval* counts only while its approver's role does, as for an approver who lost it ([Approvals](#approvals)): the changeset shows
+    `in_review` meanwhile, and the approval counts again after their sign-in. It isn't voided.
+  - *A webhook* whose reader's role stopped counting still delivers its events, with ids only. Give what must run on its own a
+    service token, or its owner an assigned role.
+- **What still counts them.** Whose access someone may change (`users.disable` and the like) goes by the
+  grants stored, counting or not: a sign-in brings them back. Who else can give roles back (`lastRoleManager`), and what is left of your own when you change
+  your roles (`ownUser`), go by the roles that count now and that a sign-in can confirm: nothing says one that doesn't will again, and one its provider
+  can't give any more is about to go (with `MappedRolesMaxAge` `0`, one no sign-in reads the groups for stays, and counts).
+- **After the upgrade most mapped roles first mapped more than a week ago stop counting at once**, for connections, personal tokens, scheduled publishes, approvals
+  and sessions started another way, until each person signs in through the provider. The last sign-in is read from the sessions still kept, but expired
+  sessions are swept, so for most people only the time the role was first mapped is left. Have people sign in through the provider right after upgrading, before a scheduled
+  publish is due. To go on as before meanwhile, set `MappedRolesMaxAge` to `0`, and remove it once they have.
+
+This bounds how long a role outlives its group; it is no immediate revocation. To end someone's access at once, disable
+them here (`users.disable`).
 
 ### Grant limits (M21)
 
@@ -679,7 +744,10 @@ As built (M21-A):
   limit doesn't narrow the change feed of the Query API or the event log, nor the Query API (read and preview
   tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
   reads: another is `not_found`. `system.status` lists reserved pages, shared host names and stored redirects only for
-  sites the actor may read. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
+  sites the actor may read. `sites.list` lists only those too, with their origins, aliases and preview addresses (`limited: true` says
+  the host serves others), and what names the sites one can choose from (a hint, a problem, an MCP tool) names only those. Two things still name every site's
+  id: the content model (`schema.get`), whose types say where they are allowed, and a changeset's entries, below. And the admin's page
+  lists every site's origin in its Content-Security-Policy, which is made before anyone signs in: an address isn't a secret this limit keeps. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
   type only, and a problem about one (in `changesets.validate`, a publish, `breaksScheduled`, or kept on a failed changeset
   or a run, where the site is stored with it) keeps its code and reason, without its detail, errors and addresses (a `treeCycle` keeps its pages, by
   id and type).
@@ -784,7 +852,7 @@ changed:
 | Agent clients may publish | ✓ | ✓ | only with a person's approval of the changeset |
 | Approval required to publish | – | configurable | configurable (by site, type, client kind) |
 | `reset`, `seed --wipe` | ✓ | refused | refused |
-| `sync push` to this environment | applies directly | becomes a changeset awaiting approval | becomes a changeset awaiting approval |
+| `sync push` to this environment | applies directly, from any environment while none is listed | from the environments listed in `Aronia:Sync:PushFrom` only; becomes a changeset awaiting approval | as staging |
 | Scheduler and jobs on a restored database | off until enabled | off until enabled | on |
 
 As built (M10-B), `sync push`: finishing a push publishes its sync changeset in a `development` target and asks for its
@@ -792,6 +860,14 @@ review everywhere else, so it waits for a person's approval (M8-B2's gate decide
 publishes unless the target's approval policy needs an approval, and then waits too. A sync source is read with a
 token of the source carrying `content:read` only, kept in the target's configuration; files fall through from that
 source only, checked against their SHA-256.
+
+**An environment takes pushes only from those it lists** (`Aronia:Sync:PushFrom`: names, `Aronia:EnvironmentName` of the sender, or the ids of
+their databases, which `aronia env status` shows). With none listed it takes none; a `development` environment then takes any,
+as a push there is a developer's own, and goes by the list once it has one. Another sender is refused with
+`refused`/`syncPushNotAccepted`, which names the setting, before anything is read or written. What the name proves is little: the
+protocol has no key of an environment's, so both the name and the id are what the sender says of itself, and someone with a token of the
+target can say another's. **The token is what authorizes a push** (`content:write` here), and the approval what publishes it. The list keeps a push from the wrong
+environment, or to one that was never meant to take any, from happening by mistake or with a token that was made for something else.
 
 As built (M10-B2): personal data leaves a source unscrubbed only where both hold: `Aronia:Sync:RequireScrub` is off
 (it is on by default everywhere but development) and the reader's actor has `sync.readPersonalData`. Otherwise
@@ -1435,7 +1511,8 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   its pages then runs where the admin does, in the frame or not, so give each a host name,
   [02](02-architecture.md#one-process-two-host-names-m19)). The sandbox can't leave `allow-same-origin` out instead: a frame
   without an origin has no storage or cookies, posts with `Origin: null`, and can't load module scripts or call its own site.
-- Rate limits per actor, client and IP, with bounded keys ([06 API](06-api.md#rate-limits)). As built (M10-A): per API
+- Rate limits per actor, client and IP, with bounded keys ([06 API](06-api.md#rate-limits)), and a cap on the request bodies one actor has in
+  flight at once. As built (M10-A): per API
   policy, counted per replica, an IPv6 /64 as one network, `429` with `Retry-After` and the IETF `RateLimit` headers.
   M10-B: a token counts against its actor and client only on an API that accepts it (anything else counts against
   the network, so a shared preview token sent to the Authoring API can't lock out its creator), read and preview tokens
@@ -1528,7 +1605,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 | An identity provider's subject posing as an email address (as built, M8-A) | Users are keyed by a trusted email or a subject that isn't email-shaped; such a sign-in is refused |
 | One provider's subject signing in as another provider's user with the same id (as built, M8-A2) | Existing users are found only by a linked login or a trusted email, never by a bare subject; a new subject-keyed user whose id is taken is refused; the profile is updated only from a linked provider |
 | Per-IP throttles defeated or turned on everyone behind a proxy (as built, M8-A2) | The client address comes from `X-Forwarded-For` only from the proxies named in `Aronia:ForwardedHeaders` (documented above and in the template) |
-| Floods of requests, or of made-up tokens, exhausting a replica or storage (M10-A) | Rate limits per API, per actor and client for valid tokens and per network otherwise ([06](06-api.md#rate-limits)); a token is looked up only while its network has requests left; the key table is bounded (exact keys up to a cap, then shared counters by hash); per-flow security throttles stay in Postgres across replicas. M10-B: a token counts against its user only where it is accepted; a network prefix (IPv4 /24, IPv6 /48) is limited as a whole before its networks get keys, so one party's addresses can't crowd others into the shared counters; loopback isn't exempt outside development or with forwarding headers |
+| Floods of requests, or of made-up tokens, exhausting a replica or storage (M10-A) | Rate limits per API, per actor and client for valid tokens and per network otherwise ([06](06-api.md#rate-limits)); a token is looked up only while its network has requests left; the key table is bounded (exact keys up to a cap, then shared counters by hash); per-flow security throttles stay in Postgres across replicas. M10-B: a token counts against its user only where it is accepted; a network prefix (IPv4 /24, IPv6 /48) is limited as a whole before its networks get keys, so one party's addresses can't crowd others into the shared counters; loopback isn't exempt outside development or with forwarding headers. JSON bodies an actor has in flight are capped together (`BodyBytesPerActor`) |
 | A sync source used to reach inside, or to plant other bytes (M10-B) | Sources are configured on the target's host only (never named in a request); fetched through `SafeHttp` (public addresses only outside development unless the source allows private networks, no redirects, a timeout covering the whole read); a fall-through file is kept only when its SHA-256 and size match the blob the sync recorded, and requests for one missing file share one fetch; a target reads a page of at most `Aronia:Sync:MaxResponseBytes`; the source token reads (`content:read`); users, tokens, identity and secrets are never in the feed, and `--scrub` keeps `[PersonalData]` values on the source |
 | A source's personal data copied into a lower environment by a token that merely reads content (M10-B2) | Outside development a source scrubs `[PersonalData]` values whatever is asked (`Aronia:Sync:RequireScrub`); with it off, only an actor holding `sync.readPersonalData`, which neither `*` nor any built-in role grants, reads them unscrubbed; scrubbing gives values that publish (the build checks, ARN0029); a scrubbed page isn't pushed over real values (M10-C1). Not guarded: pulling a scrubbed page into an environment that holds real values (the placeholders replace them; a pull is meant to bring a higher environment's content down) |
 | Content made to look older than it is: an agent or editor backdating a post so it reads as published long ago (issue 72) | An original publish time needs `content.backdate`, which neither `*` nor any built-in role grants; it applies only to an entry's first publish and never to a time later than now; the event log, change feed and webhooks keep the moment it really published. Not guarded: a modelled date field, which is content like any other |

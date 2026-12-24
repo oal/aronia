@@ -4,7 +4,7 @@ import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useApp } from "../app.js";
 import { describeProblem, type ProblemView } from "../api.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
-import { Button, CheckboxField, ConfirmDialog, EmptyState, RelativeTime } from "../components/ui.js";
+import { Button, CheckboxField, ConfirmDialog, EmptyState, Notice, RelativeTime } from "../components/ui.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { clientHost, connectionKindLabel } from "../model/review.js";
 
@@ -45,6 +45,22 @@ export function Connections() {
           {t("connections.everyone")}
         </CheckboxField>
       ) : null}
+      {(access.data?.providerRoles ?? []).map((from) =>
+        // The frame says it already when this session is without them too.
+        from.lapsed && access.data?.signInAgain?.some((p) => p.provider === from.provider && (p.removed === true) === (from.removed === true)) ? null : from.removed ? (
+          <Notice key={`${from.provider}:removed`} tone="warning" testId="provider-roles-removed">
+            <p>{t(from.lapsed ? "roles.removed" : "connections.provider.removed", { provider: from.provider, time: i18n.dateTime(from.countsUntil) })}</p>
+          </Notice>
+        ) : from.lapsed ? (
+          <Notice key={from.provider} tone="warning" title={t("connections.provider.lapsed.title", { provider: from.provider })} testId="provider-roles-lapsed">
+            <p>{t("connections.provider.lapsed", { provider: from.provider })}</p>
+          </Notice>
+        ) : (
+          <Notice key={from.provider} tone="info" testId="provider-roles">
+            <p>{t("connections.provider.until", { provider: from.provider, time: i18n.dateTime(from.countsUntil) })}</p>
+          </Notice>
+        ),
+      )}
       {problem ? <ProblemNotice problem={problem} /> : null}
       {list.isPending ? (
         <Loading label={t("common.loading")} />

@@ -161,7 +161,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
         try
         {
             _migrator.Check(db);
-            return Migrator.Version(db) >= _migrator.Latest;
+            return _migrator.Pending(db).Count == 0;
         }
         finally
         {
