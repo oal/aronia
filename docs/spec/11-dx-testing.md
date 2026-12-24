@@ -389,6 +389,8 @@ group (TERM, grace, KILL) when the gate dies in any way (SIGKILL or SIGHUP inclu
 worktree cannot start until it is gone; lock descriptors never leak into children. Build and `pnpm install`/`pnpm
 build` are worktree-local and always rerun; each other result is recorded atomically as the step finishes, with its
 finish time and after checking HEAD/tree/clean, keyed by tree, exact command/environment and dotnet/node versions;
+the current-document checks only compare their generated files and never rewrite the worktree, so a check can't
+see another step's own write;
 if a later check finds a change, what the run recorded is removed. Only clean passes are reused. Native AOT steps
 delete that project and RID's `native` intermediate before every attempt. A `.NET` test step passes only with a
 completed TRX with at least one executed test and no crash, abort or run-level error; `*-current` steps require every

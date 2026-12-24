@@ -297,6 +297,14 @@ test("selection: --all, --nightly, --only, dependency closure and refused combin
   assert.throws(() => selectSteps({ nightly: true, only: "gate-tests" }), /cannot be combined/);
 });
 
+test("the current-document checks only compare snapshots and never rewrite the worktree", () => {
+  for (const name of ["openapi-current", "cli-reference-current"]) {
+    const s = STEPS.find((x) => x.name === name);
+    assert.ok(!s.command.includes("ARONIA_UPDATE_SNAPSHOTS"), `${name} rewrites snapshots during the run`);
+    assert.match(s.after, /^git diff --exit-code -- /, `${name} keeps its diff check`);
+  }
+});
+
 test("keys: tree, name, definition (command, after, environment) and tool versions matter; allowed env is in the key", () => {
   const base = { tree: "t1", name: "build", definition: stepDefinition(STEPS[0], {}), dotnet: "10", node: "v22" };
   const key = resultKey(base);
