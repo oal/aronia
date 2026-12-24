@@ -1321,7 +1321,8 @@ internal static class Routing
     /// together for the whole publish (<see cref="Publisher"/>).
     /// </summary>
     public static async ValueTask<RouteChanges> WriteRoutesAsync(OperationContext ctx, LoadedEntry after, IReadOnlyList<RouteRow> planned, IReadOnlyList<RouteRow> existing,
-        CancellationToken ct, IReadOnlyDictionary<(string Site, string Locale), (string Path, bool PrefixTaken)>? earlier = null)
+        CancellationToken ct, IReadOnlyDictionary<(string Site, string Locale), (string Path, bool PrefixTaken)>? earlier = null,
+        IReadOnlyDictionary<(string Site, string Locale), string>? earlierFallback = null)
     {
         var entryId = after.Entry.Id;
         var tags = new List<string>();
@@ -1351,15 +1352,19 @@ internal static class Routing
                 && !now.Any(r => (r.Kind is RouteRow.Canonical or RouteRow.Fallback) && r.Path == oldPath)
                 ? before.FirstOrDefault(r => r.Path == oldPath && r.Kind is (RouteRow.Canonical or RouteRow.Fallback)) : null;
             var left = leftRoute?.Path;
+            var leftKind = leftRoute?.Kind ?? oldCanonical?.Kind ?? RouteRow.Canonical;
             if (earlier is not null && earlier.TryGetValue(key, out var was) && (left is not null || was.PrefixTaken))
             {
                 left = was.Path == newCanonical?.Path ? null : was.Path;
             }
+            if (left is not null && leftKind == RouteRow.Fallback && earlierFallback is not null && earlierFallback.TryGetValue(key, out var wasFallback))
+            {
+                left = wasFallback == newPath ? null : wasFallback;
+            }
             if (left is not null)
             {
                 // Route history is decided once for the whole publish, after every route and anchor is written.
-                history.Add(new RouteHistoryRow(key.SiteId, key.Locale, left, entryId, leftRoute?.Kind ?? oldCanonical?.Kind ?? RouteRow.Canonical,
-                    ctx.Now, expiry, Replaces: true));
+                history.Add(new RouteHistoryRow(key.SiteId, key.Locale, left, entryId, leftKind, ctx.Now, expiry, Replaces: true));
             }
             if (oldPath != newPath)
             {

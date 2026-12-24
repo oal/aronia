@@ -1261,16 +1261,16 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                             AND r.path = CASE WHEN a.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(a.path) + 2) END
                           WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
                             AND a.path IN (SELECT value FROM json_each(k.prefixes)))
-          AND (CAST(k.replaces AS INTEGER) = 1 OR (
-              NOT EXISTS (SELECT 1 FROM routes x INDEXED BY routes_redirect WHERE x.site_id = k.site_id AND x.locale = k.locale AND x.path = k.path
-                                                                              AND x.kind = 'redirect' AND x.source_entry_id IS NULL)
+          AND ((
+              (CAST(k.replaces AS INTEGER) = 1 OR NOT EXISTS (SELECT 1 FROM routes x INDEXED BY routes_redirect WHERE x.site_id = k.site_id AND x.locale = k.locale AND x.path = k.path
+                                                                              AND x.kind = 'redirect' AND x.source_entry_id IS NULL))
               AND NOT EXISTS (SELECT 1 FROM routes p INDEXED BY routes_prefix_redirect
                               WHERE p.site_id = k.site_id AND p.locale = k.locale AND p.kind = 'prefixRedirect'
                                 AND p.path IN (SELECT value FROM json_each(k.prefixes))
-                                AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length(k.anchor_path)
+                                AND CASE WHEN p.source_entry_id IS NOT NULL THEN NOT (CAST(k.replaces AS INTEGER) = 1) AND length(p.path) >= length(k.anchor_path)
                                     ELSE p.created_at >= k.created_at AND EXISTS (
                                         SELECT 1 FROM routes c INDEXED BY routes_anchored WHERE c.anchor_route_id = p.anchor_route_id AND c.kind IN ('canonical', 'fallback')
-                                          AND (c.kind = 'canonical' OR k.left_kind = 'fallback') AND c.created_at < p.created_at
+                                          AND (c.kind = 'canonical' OR (k.left_kind = 'fallback' AND c.entry_id <= k.entry_id)) AND c.created_at < p.created_at
                                           AND c.path = CASE WHEN p.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(p.path) + 2) END) END)))
         """;
 

@@ -1102,7 +1102,7 @@ internal static class Publisher
         after = after with { Entry = entry };
 
         var routeChanges = type.IsPage
-            ? await Routing.WriteRoutesAsync(ctx, after, live.Count > 0 || outcome.Routes.Count > 0 ? outcome.Routes : [], existingRoutes, ct, plan.EarlierPaths).ConfigureAwait(false)
+            ? await Routing.WriteRoutesAsync(ctx, after, live.Count > 0 || outcome.Routes.Count > 0 ? outcome.Routes : [], existingRoutes, ct, plan.EarlierPaths, plan.EarlierFallbackPaths).ConfigureAwait(false)
             : new Routing.RouteChanges([], type.IsRedirect ? RedirectCacheTags(ctx, outcome) : []);
         var sharedReferrer = false;
         var moved = movedDescendants.GetValueOrDefault(entry.Id) ?? [];

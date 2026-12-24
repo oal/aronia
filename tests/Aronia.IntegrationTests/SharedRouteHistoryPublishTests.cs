@@ -357,4 +357,136 @@ public sealed class SharedRouteHistoryPublishTests
         Assert.Equal("entry " + b, await AtAsync(host, "/nb/news/2027/b", "docs"));
         Assert.Equal("redirect /nb/news/2027/b", await AtAsync(host, "/nb/blog/2027/b", "docs"));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Renaming_the_mount_page_and_hidden_fallback_in_one_changeset_keeps_old_address_on_canonical(bool canonicalFirst)
+    {
+        var (host, news) = await MountAsync();
+        await using var _ = host;
+        var (canonical, fallback) = await PairAsync(host, canonicalFirst, slug =>
+            Entries.CreateAndPublishAsync(host, Routes.Story(slug, site: "docs", locale: "en")));
+        Assert.Equal("entry " + canonical, await AtAsync(host, "/nb/news/2027/x", "docs"));
+        Tick(host);
+        var changeset = await Cs.CreateAsync(host);
+        await RenameEnAsync(host, news, "blog", changeset);
+        await RenameEnAsync(host, fallback, "fny", changeset);
+        await PublishChangesetAsync(host, changeset);
+        Assert.Equal("entry " + canonical, await AtAsync(host, "/nb/blog/2027/x", "docs"));
+        Assert.Equal("redirect /nb/blog/2027/x", await AtAsync(host, "/nb/news/2027/x", "docs"));
+    }
+
+    [Fact]
+    public async Task Renaming_the_mount_page_and_taking_hidden_fallback_down_in_one_changeset_keeps_old_address_on_canonical()
+    {
+        var (host, news) = await MountAsync();
+        await using var _ = host;
+        var (_, fallback) = await PairAsync(host, true, slug =>
+            Entries.CreateAndPublishAsync(host, Routes.Story(slug, site: "docs", locale: "en")));
+        Tick(host);
+        var changeset = await Cs.CreateAsync(host);
+        await RenameEnAsync(host, news, "blog", changeset);
+        (await host.Authoring.PostJson($"entries/{fallback}/unpublish", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        await PublishChangesetAsync(host, changeset);
+        Assert.Equal("redirect /nb/blog/2027/x", await AtAsync(host, "/nb/news/2027/x", "docs"));
+    }
+
+    private static Action<JsonObject> StoryPattern(params string[] tokens) => model =>
+    {
+        model["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!["fallbackRouting"] = "canonical";
+        SchemaPlanTests.Type(model, "story")["fields"]!.AsArray().Add(EditedModel.Field(model, "product", "category").DeepClone());
+        EditedModel.Field(model, "story", "category")["required"] = false;
+        EditedModel.Field(model, "story", "category")["nullable"] = true;
+        SchemaPlanTests.Type(model, "story")["route"]!["tokens"] = new JsonArray([.. tokens.Select(t => (JsonNode)t)]);
+    };
+
+    private static async Task<(AroniaTestHost Host, string Category, Func<string, Task<string>> Make)> ReferencePairHostAsync()
+    {
+        EditedModel.Use(StoryPattern("literal:s", "ref:category:slug", "slug"));
+        var host = await EditedModel.StartAsync();
+        var category = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" },
+        });
+        (await host.Authoring.PostJson($"entries/{category}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["slug"] = "sykler" },
+        })).Expect(HttpStatusCode.Created);
+        await Routes.PublishAsync(host, category);
+        return (host, category, async slug =>
+        {
+            var body = Routes.Story(slug, site: "docs", locale: "en");
+            body["fields"]!["category"] = category;
+            return await Entries.CreateAndPublishAsync(host, body);
+        });
+    }
+
+    [Fact]
+    public async Task Renaming_a_reference_prefix_category_and_hidden_fallback_in_one_changeset_keeps_old_address_on_canonical()
+    {
+        var (host, category, make) = await ReferencePairHostAsync();
+        await using var _ = host;
+        var (canonical, fallback) = await PairAsync(host, true, make);
+        Assert.Equal("entry " + canonical, await AtAsync(host, "/nb/s/sykler/x", "docs"));
+        Tick(host);
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, category, changeset, new JsonObject { ["slug"] = "hjul" }, "nb")).Expect(HttpStatusCode.OK);
+        await RenameEnAsync(host, fallback, "fny", changeset);
+        await PublishChangesetAsync(host, changeset);
+        Assert.Equal("redirect /nb/s/hjul/x", await AtAsync(host, "/nb/s/sykler/x", "docs"));
+    }
+
+    [Fact]
+    public async Task A_tree_fallback_hidden_behind_a_mounted_story_stays_behind_it_after_the_section_moves_and_it_is_renamed()
+    {
+        await using var host = await Routes.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var home = await Routes.PageAsync(host, "home", site: "canonical");
+        var news = await Routes.PageAsync(host, "news", home, "canonical");
+        var year = await Routes.PageAsync(host, "2027", news, "canonical");
+        await Routes.SettingsAsync(host, news, "canonical");
+        var treeFallback = await Entries.CreateAndPublishAsync(host, Entries.Article("x", "T", author, year).With("site", "canonical"));
+        var mountedCanonical = await Entries.CreateAndPublishAsync(host, Routes.Story("cee", site: "canonical", locale: "en"));
+        await AddNbAsync(host, mountedCanonical, "x");
+        Assert.Equal("entry " + mountedCanonical, await AtAsync(host, "/nb/news/2027/x", "canonical"));
+        Tick(host);
+        (await Routes.SlugAsync(host, news, "blog")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, news);
+        Assert.Equal("redirect /nb/blog/2027/x", await AtAsync(host, "/nb/news/2027/x", "canonical"));
+        Tick(host);
+        await RenameEnAsync(host, treeFallback, "tny");
+        Assert.Equal("entry " + mountedCanonical, await AtAsync(host, "/nb/blog/2027/x", "canonical"));
+        Assert.Equal("redirect /nb/blog/2027/x", await AtAsync(host, "/nb/news/2027/x", "canonical"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_schema_plan_moving_a_story_prefix_and_pattern_rest_keeps_no_never_served_address(bool pair)
+    {
+        var (oldHost, _, make) = await ReferencePairHostAsync();
+        await using var old = oldHost;
+        string fallback;
+        if (pair)
+        {
+            var (_, pairedFallback) = await PairAsync(oldHost, true, make);
+            fallback = pairedFallback;
+        }
+        else
+        {
+            fallback = await make("x");
+        }
+        Tick(oldHost);
+        EditedModel.Use(StoryPattern("literal:t", "ref:category:slug", "field:publishedOn:yyyy", "slug"));
+        await using var host = await oldHost.RestartAsync();
+        Assert.Equal(0L, await HistoryRowsAsync(host, "docs", "/nb/t/sykler/x"));
+        Assert.Equal("redirect /nb/t/sykler/2027/x", await AtAsync(host, "/nb/s/sykler/x", "docs"));
+        if (pair)
+        {
+            Tick(host);
+            await RenameEnAsync(host, fallback, "fny");
+            Assert.Equal("redirect /nb/t/sykler/2027/x", await AtAsync(host, "/nb/s/sykler/x", "docs"));
+        }
+    }
 }
