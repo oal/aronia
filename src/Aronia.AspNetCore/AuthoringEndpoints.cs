@@ -221,7 +221,7 @@ internal static partial class AuthoringEndpoints
             .ExecuteAsync(context).ConfigureAwait(false);
     }
 
-    private static bool IsMultipart(HttpRequest request) =>
+    internal static bool IsMultipart(HttpRequest request) =>
         request.ContentType is { } type && type.StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>

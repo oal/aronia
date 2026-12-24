@@ -32,7 +32,7 @@ internal sealed class StatisticsReads(StatisticsState state, StatisticsBots bots
                     [new ProblemError("/site", "badInput", "a site's id")]);
         }
         return (ctx.Actor.ReadsSite(named) ? ctx.Schema.FindSite(named) : null) ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{named}'.",
-            $"The sites are: {string.Join(", ", ctx.Schema.Sites.Where(s => ctx.Actor.ReadsSite(s.Id)).Select(s => s.Id))}.");
+            $"The sites are: {ctx.SiteIds}.");
     }
 
     public static void CheckLocale(SiteDefinition site, string? locale)

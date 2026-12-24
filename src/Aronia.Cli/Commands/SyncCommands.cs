@@ -87,7 +87,7 @@ internal static class SyncCommands
         var theirs = new Option<bool>("--theirs") { Description = "Take this environment's state for entries the target changed since the last push." };
         var reset = new Option<bool>("--reset") { Description = "Send this environment's change feed from the start." };
         var command = new Command("push",
-            "Push this environment's (--env) changes to another (--to) as a sync changeset there (sync.changes here, sync.push there): applied directly in a development target, waiting for a person's approval everywhere else. Files the target lacks are uploaded first.")
+            "Push this environment's (--env) changes to another (--to) as a sync changeset there (sync.changes here, sync.push there): applied directly in a development target, waiting for a person's approval everywhere else. Outside development the target must list this environment by name in Aronia:Sync:PushFrom. Files the target lacks are uploaded first.")
         {
             to, theirs, reset,
         };

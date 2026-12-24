@@ -279,6 +279,8 @@ function PageSession({
   useEffect(() => session.refreshed(initial), [session, initial]);
   const rights = rightsFor(access.data, session.sys.site, type.key, session.sys.rights);
   const canWrite = mayRun(access.data, "entries.update") && writes(rights);
+  // Roles that don't count now may be why, and the frame's notice isn't here to say so.
+  const lapsed = access.data?.signInAgain?.[0];
   const [edited, setEdited] = useState(() => session.unsaved);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
   const lease = useLease(api, canWrite && edited ? target : null, release);
@@ -442,7 +444,7 @@ function PageSession({
         type={type}
         target={target}
         channel={channel}
-        why={heldBy !== null ? t("fullScreen.heldBy", { name: heldBy }) : readOnly ? t("fullScreen.field.readOnly") : null}
+        why={heldBy !== null ? t("fullScreen.heldBy", { name: heldBy }) : readOnly ? (lapsed ? t(lapsed.removed ? "fullScreen.field.rolesRemoved" : "fullScreen.field.signInAgain", { provider: lapsed.provider }) : t("fullScreen.field.readOnly")) : null}
         said={said}
         control={surface}
         onWiden={(path) => changeField((open) => ({ ...open, path }))}

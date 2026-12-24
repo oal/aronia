@@ -34,6 +34,35 @@ public sealed class AccessOptions
         return this;
     }
 
+    /// <summary>
+    /// How long after a person's last sign-in through an identity provider the roles mapped from it count, except in a
+    /// session started by that sign-in (docs/spec/09-security.md#mapped-roles-and-connections); null for as long as they are
+    /// stored. Set by <c>AddIdentity()</c> from <c>Aronia:Identity:MappedRolesMaxAge</c>, never from <c>Aronia:Access</c>.
+    /// </summary>
+    public TimeSpan? MappedRolesMaxAge { get; private set; } = TimeSpan.FromDays(7);
+
+    /// <summary>What people see a provider called, by its name (<see cref="Users.UserOptions.ProviderLabel"/>).</summary>
+    public Func<string, string> ProviderLabel { get; private set; } = static name => name;
+
+    /// <summary>The identity providers whose sign-ins read groups here, by name, each with the roles its groups can map to; null when nothing says which.</summary>
+    public IReadOnlyDictionary<string, IReadOnlySet<string>>? ProviderRoles { get; private set; }
+
+    /// <summary>
+    /// Whether a sign-in through an identity provider can still give a role: it is configured here, its groups are read, and some group
+    /// maps to the role. The one rule for a mapped role that its provider might confirm again.
+    /// </summary>
+    public bool GivesRole(string provider, string role) => ProviderRoles is null || (ProviderRoles.TryGetValue(provider, out var roles) && roles.Contains(role));
+
+    /// <summary>Records the identity providers' rule for mapped roles: a zero <see cref="MappedRoleRule.MaxAge"/> turns it off.</summary>
+    public AccessOptions ForProviders(MappedRoleRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        MappedRolesMaxAge = rule.MaxAge > TimeSpan.Zero ? rule.MaxAge : null;
+        ProviderLabel = rule.Label;
+        ProviderRoles = rule.Roles;
+        return this;
+    }
+
     private (Dictionary<string, AccessGrant> Source, int Count, Dictionary<string, string[]> Normalized, Dictionary<string, List<GrantedRole>> Limited)? _grants;
 
     /// <summary>A grant's user as user ids are spelled: an email address in lower case; anything else (a subject) as it is.</summary>
@@ -169,3 +198,10 @@ public sealed class AccessGrant
     /// <summary>The grant's limits.</summary>
     public GrantLimits Limits => new GrantLimits { Site = Site, Subtree = Subtree, Types = Types, Locales = Locales, OwnOnly = OwnOnly }.Normalized();
 }
+
+/// <summary>
+/// The identity providers' rule for the roles their groups map to, which <c>AddIdentity()</c> registers and the access rules take
+/// (<see cref="AccessOptions.ForProviders"/>): how long after a sign-in they count, what people see a provider called,
+/// and whether one is configured.
+/// </summary>
+public sealed record MappedRoleRule(TimeSpan MaxAge, Func<string, string> Label, IReadOnlyDictionary<string, IReadOnlySet<string>> Roles);

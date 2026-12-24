@@ -84,8 +84,14 @@ public enum UnauthenticatedReason
 public enum RefusedReason
 {
     MissingPermission,
+
+    /// <summary>The permission comes from a role mapped by an identity provider, whose last sign-in is too long ago for connections, personal tokens and stored work.</summary>
+    ProviderSignInRequired,
     MissingScope,
     EnvironmentPolicy,
+
+    /// <summary>This environment's <c>Aronia:Sync:PushFrom</c> doesn't list the environment pushing content to it.</summary>
+    SyncPushNotAccepted,
     DestructiveNotAllowed,
 
     /// <summary>The resource is configured in code or configuration, so the API can't change it.</summary>
@@ -415,6 +421,9 @@ public enum UnavailableReason
 
 public enum RateLimitedReason
 {
+    /// <summary>The actor has more bytes of request bodies in flight than <c>Aronia:RateLimits:BodyBytesPerActor</c>.</summary>
+    TooManyBytes,
+
     /// <summary>Too many long-lived streams (preview streams) are open for the token or on the replica.</summary>
     TooManyStreams,
 

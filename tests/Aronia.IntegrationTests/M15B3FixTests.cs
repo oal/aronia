@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Aronia.Identity;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Users;
@@ -95,6 +96,73 @@ public sealed class M15B3FixTests
         await Database.ExecuteAsync(host, "UPDATE aronia.users SET last_sign_in_at = now(), invited_at = NULL, invited_by = NULL WHERE id = 'ivy@example.com'");
         Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "bert@example.com", Roles = ["editor"] }));
         Assert.Equal("lastRoleManager", await RefusalAsync(host, new SetUserRoles { User = "ivy@example.com", Roles = ["editor"] }));
+    }
+
+    [Fact]
+    public async Task A_mapped_role_counts_for_who_can_give_roles_back_only_while_it_counts_for_its_holder()
+    {
+        await using var host = await Hosts.StartAsync(Staging());
+        await SignedInAsync(host, "anne@example.com", "admin");
+        await SignedInAsync(host, "mia@example.com", null);
+        async Task MappedAsync(string user, DateTimeOffset at)
+        {
+            await using var write = await host.Services.GetRequiredService<Aronia.Storage.IStorage>().BeginAsync(Ct);
+            await write.Identity.SetGrantsAsync(user, "provider:corp", ["admin"], at, Ct);
+            await write.Identity.ConfirmGrantsAsync(user, "provider:corp", at, Ct);
+            await write.CommitAsync(Ct);
+        }
+        await MappedAsync("mia@example.com", host.Clock.GetUtcNow());
+        Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }, dryRun: true));
+
+        // Mia's role doesn't count any more, and nothing says it will again: Anne is the last, however she would lose hers.
+        host.Clock.Advance(TimeSpan.FromDays(7));
+        Assert.Equal("lastRoleManager", await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }));
+        Assert.Equal("lastRoleManager", await RefusalAsync(host, new DisableUser { User = "anne@example.com" }, dryRun: true));
+        // Nor does an old mapped role of her own keep it for her.
+        await MappedAsync("anne@example.com", host.Clock.GetUtcNow() - TimeSpan.FromDays(8));
+        Assert.Equal("lastRoleManager", await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }));
+        // New roles for Mia take nothing that counts.
+        Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "mia@example.com", Roles = ["viewer"] }, dryRun: true));
+        await MappedAsync("mia@example.com", host.Clock.GetUtcNow());
+        Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }));
+    }
+
+    /// <summary>A provider whose groups map to a role; null: it reads no groups.</summary>
+    private static (string, string)[] Corp(string? role) =>
+    [
+        ("Aronia:Identity:Providers:corp:Authority", "https://sso.example.com"), ("Aronia:Identity:Providers:corp:ClientId", "cms"),
+        .. role is null ? Array.Empty<(string, string)>() : [("Aronia:Identity:Providers:corp:RoleClaim", "groups"), ("Aronia:Identity:Providers:corp:RoleMappings:staff:0", role)],
+    ];
+
+    [Theory]
+    [InlineData("corp", "admin", null, true)]
+    [InlineData("corp", "editor", null, false)]
+    [InlineData("corp", null, null, false)]
+    [InlineData("old", "admin", null, false)]
+    // Without a limit it counts until a sign-in reads the groups and takes it away.
+    [InlineData("corp", "editor", "0", false)]
+    [InlineData("corp", null, "0", true)]
+    [InlineData("old", "admin", "0", true)]
+    public async Task A_mapped_role_no_sign_in_can_confirm_doesnt_count_for_who_can_give_roles_back(string provider, string? mapsTo, string? maxAge, bool counts)
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddIdentity(),
+            configuration: Staging([("Aronia:Identity:Issuer", "https://cms.example.com"), .. Corp(mapsTo), .. maxAge is null ? Array.Empty<(string, string)>() : [("Aronia:Identity:MappedRolesMaxAge", maxAge)]]));
+        await SignedInAsync(host, "anne@example.com", "admin");
+        await SignedInAsync(host, "mia@example.com", null);
+        async Task MappedAsync(string user, params string[] roles)
+        {
+            await using var write = await host.Services.GetRequiredService<Aronia.Storage.IStorage>().BeginAsync(Ct);
+            await write.Identity.SetGrantsAsync(user, "provider:" + provider, roles, host.Clock.GetUtcNow(), Ct);
+            await write.CommitAsync(Ct);
+        }
+        // Mia's still counts for what she may do, but only for some days.
+        await MappedAsync("mia@example.com", "admin");
+        Assert.Equal(counts ? null : "lastRoleManager", await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }, dryRun: true));
+        Assert.Equal(counts ? null : "lastRoleManager", await RefusalAsync(host, new DisableUser { User = "anne@example.com" }, dryRun: true));
+        // Nor does one of Anne's own keep it for her.
+        await MappedAsync("mia@example.com");
+        await MappedAsync("anne@example.com", "admin");
+        Assert.Equal(counts ? null : "lastRoleManager", await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }, dryRun: true));
     }
 
     [Fact]

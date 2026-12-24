@@ -107,7 +107,7 @@ public sealed partial class OperationExecutor(
                 using var given = turn;
                 turn = null;
                 await using var session = await storage.BeginAsync(given, cancellationToken).ConfigureAwait(false);
-                var current = await Access.StoredActors.RecheckAsync(session, access, actor, cancellationToken).ConfigureAwait(false);
+                var current = await Access.StoredActors.RecheckAsync(session, access, actor, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
                 if (await policy.AuthorizeAsync(current, operation, input, cancellationToken).ConfigureAwait(false) is { } refusal)
                 {
                     await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
@@ -268,14 +268,19 @@ public sealed partial class OperationExecutor(
         {
             outcome = ex.Problem.Code.WireName();
             activity?.SetTag("aronia.reason", ex.Problem.Reason);
+            var problem = caller.Actor.Explain(ex.Problem);
             if (ex.Problem.Code == ProblemCode.Refused)
             {
                 // The policy's and a rule's in a handler alike, once the operation's transaction has ended.
-                await RecordRefusalAsync(operation, caller.Actor, ex.Problem, ex.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
+                await RecordRefusalAsync(operation, caller.Actor, problem, ex.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
             }
             if (Entries.EntryLoader.Withholds(caller.Actor))
             {
-                throw new ProblemException(Entries.EntryLoader.Withhold(caller.Actor, registry.View.Schema, ex.Problem)) { Entry = ex.Entry };
+                throw new ProblemException(Entries.EntryLoader.Withhold(caller.Actor, registry.View.Schema, problem)) { Entry = ex.Entry };
+            }
+            if (!ReferenceEquals(problem, ex.Problem))
+            {
+                throw new ProblemException(problem) { Entry = ex.Entry };
             }
             throw;
         }

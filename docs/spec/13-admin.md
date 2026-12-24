@@ -135,7 +135,8 @@ With more than one site ([docs/plans/multi-site.md](../plans/multi-site.md)) the
 and each site, named by its label in the UI language (`sites.list`'s `labels`, then `label`, the model's `[Display]`),
 else its origin's host, else its id. The choice stays per tab (`sessionStorage`, `*` for All sites). Until the tab has
 chosen, it is All sites for someone whose access reaches more than one site (`access.mine`'s `sites`), else the first
-site they read.
+site they read. Someone whose grants reach one site of several gets only that one from `sites.list` (`limited`): there is nothing to switch, and
+their lists follow it.
 
 Each site has a **mark** (`components/SiteMark.tsx`), in the switcher (its button and the open list), on Content's site
 cards and in the changeset site chips: the site's favicon, else its letters on its tint. All sites has a neutral mark.
@@ -1625,7 +1626,8 @@ page; the working-in switch's **New changeset…** works in it where the person 
   `changesets.schedule` as a dry run whenever the time settles (with the content hash): its refusals
   (`GuardScheduledAsync`'s among them) show in the dialog, and Schedule sends that exact instant with the dry run's
   token. `zones.ts` turns a wall-clock time in a zone into an instant with `Intl` only: a time a clock change skips moves
-  forward by the gap; one that happens twice is the first.
+  forward by the gap; one that happens twice is the first. A time past what the person's roles from an identity provider last (the
+  `providerRolesLapse` warning) gets a notice to sign in through it again shortly before (or, `providerRemoved`, to have someone else schedule it); it stops nothing.
 - **Its entries** (`ChangesetEntries.tsx`, from `changesets.get`): each with its type, New or its structural changes,
   the fields each part changes by their labels, and its conflicts linked to the editor in that locale and changeset; a
   notice above the page counts the open conflicts. **Add an entry…** searches the shared view (`entries.search`, else the
@@ -2081,6 +2083,12 @@ sign-out. The pages move from `/admin/account/*` to `/admin/settings/*`.
 `users.setPreferences` and switches the page at once (the answer replaces the cached `access.mine`). For an actor
 without a stored user (`preferences: null`) the group is disabled with a sentence saying why. The connections page
 offers "Everyone's connections" only with `tokens.manage`.
+
+*Removing a passkey* ends the browser sessions that were started, or last stepped up, with it, and its question says so ([09](09-security.md#identity)): that
+other browsers are signed out and this one isn't, or, where this session was started with it (`current`), that it is signed out here too; the page
+then goes to the sign-in. *Roles from an identity provider* (`access.mine`'s `providerRoles`): the connections page says until when they count for connections and personal
+tokens. When they don't count in this session either (it was started with a passkey, say), a notice between the top line and the page says so on every page with the frame, and scrolls away with the page, with *Sign out to sign in
+again* (`signInAgain`; the refusal of `access.mine` itself when the person has nothing else); for a provider that doesn't give those roles here any more it says to ask for a role given here; the full screen says it where a field can't be changed ([09](09-security.md#mapped-roles-and-connections)).
 
 *As built (M16-D)*: Settings is at most 960 px wide; passkeys and connections are one hairline panel each (a passkey's
 icon neutral, not tinted). Stories: General (the browser's language, no user, a phone), Passkeys (none, one, several)

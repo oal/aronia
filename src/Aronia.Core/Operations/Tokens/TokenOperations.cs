@@ -334,7 +334,7 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
         // A site a grant's site limit leaves out isn't there for the actor, as for a preview token.
         if (op.Site is { } site && (!await TokenSites.DeclaredAsync(ctx, site, ct).ConfigureAwait(false) || !actor.ReadsSite(site)))
         {
-            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Where(s => actor.ReadsSite(s.Id)).Select(s => s.Id))}.");
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"Sites: {ctx.SiteIds}.");
         }
         // Personal tokens default to 90 days; service and read tokens are long-lived by design (no default expiry) and
         // outlive a creator that merely expires, though revoking or disabling the creator revokes them too.
@@ -475,7 +475,7 @@ internal sealed class CreatePreviewTokenHandler(Content.IUrlSites? hosts = null)
         // A site a grant's site limit leaves out isn't there for the actor (docs/spec/09-security.md#grant-limits-m21).
         if (!await TokenSites.DeclaredAsync(ctx, op.Site, ct).ConfigureAwait(false) || !ctx.Actor.ReadsSite(op.Site))
         {
-            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Where(s => ctx.Actor.ReadsSite(s.Id)).Select(s => s.Id))}.");
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {ctx.SiteIds}.");
         }
         // A preview token reads drafts, so its creator must be able to read them: the site's content and every changeset
         // in the stack (content.read; a site limit narrows the site, above).
@@ -897,7 +897,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
                 await session.Operations.TouchTokenAsync(row!.Id, now, cancellationToken).ConfigureAwait(false);
             }
             userAccess = row is { UserId: { } userId } && row.Kind != TokenKinds.Service
-                ? await AccessGrants.LoadAsync(session.Identity, access, userId, cancellationToken).ConfigureAwait(false)
+                ? await AccessGrants.LoadInSessionAsync(session.Identity, access, userId, now, SessionOf(row), cancellationToken).ConfigureAwait(false)
                 : null;
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             if (row is not null)
@@ -929,11 +929,14 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             : new Actor(ActorKind.User, row.UserId!, row.UserId == Actor.LocalDeveloperId ? "Local developer" : (string?)row.Details["userName"] ?? row.UserId, row.Client ?? row.Name, row.Scopes)
             {
                 Agent = row.Agent, Permissions = permissions, TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since, Look = look,
-                Grants = grants,
-                SessionId = (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var sessionId) ? sessionId : null,
+                Grants = grants, Lapsed = Actor.LapsedOf(userAccess, access, row.Scopes),
+                SessionId = SessionOf(row),
                 RegisteredClient = row.Kind == TokenKinds.OAuth,
             };
     }
+
+    /// <summary>The session on the host's pages a token was given to its page by; null for a connection's and a personal one, however it was made.</summary>
+    private static Guid? SessionOf(TokenRow row) => (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var id) ? id : null;
 
     /// <summary>A service token, or a service client's access token (client credentials: OAuth, no user), acts as a service with its roles.</summary>
     private static bool IsService(TokenRow row) => row.Kind == TokenKinds.Service || (row.Kind == TokenKinds.OAuth && row.UserId is null);
@@ -1003,14 +1006,19 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         {
             Check(row);
         }
-        var userAccess = IsService(row) ? null : AccessGrants.Of(access, row.UserId!, rows.User, rows.Grants);
+        var userAccess = IsService(row) ? null : AccessGrants.Of(access, row.UserId!, rows.User, rows.Grants, now);
+        if (userAccess is not null &&
+            await AccessGrants.ThroughAsync(session.Identity, userAccess, row.UserId!, now, SessionOf(row), cancellationToken).ConfigureAwait(false) is { } through)
+        {
+            userAccess = AccessGrants.Of(access, row.UserId!, rows.User, rows.Grants, now, through);
+        }
         CheckUser(row, userAccess);
         if (actor.UserSince is { } since && userAccess?.Since != since)
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token's user was deleted.", "Sign in again.");
         }
         var (permissions, grants) = RightsOf(row, userAccess, actor.Scopes);
-        return actor with { Permissions = permissions, Grants = grants, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since, Look = look };
+        return actor with { Permissions = permissions, Grants = grants, Lapsed = Actor.LapsedOf(userAccess, access, actor.Scopes), TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since, Look = look };
     }
 
     /// <summary>

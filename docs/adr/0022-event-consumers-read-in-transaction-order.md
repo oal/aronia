@@ -58,7 +58,9 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    the first one's approval: only the queue's order closes that cycle, which Postgres' deadlock check resolves by changing the order.
    Removing a site takes its limited grants without these locks, since a schema plan holds the publish lock by then, which
    a user's write may be waiting for: a limited grant gives no permission of the platform, so its holder can't write it back, and
-   the plan holds the site's entries. Revoking a token, a connection or a client takes none either: what a token was given
+   the plan holds the site's entries. Someone else can: an administrator who gives such a grant while the site is removed. So `users.setRoles` and
+   `users.invite` with a grant limited to a site take the token lock (step 3), which the removal holds from before it deletes the site's grants, before
+   they look whether the site (and a subtree's page) is still there and write: a grant that came first is deleted with the others, and one that comes second is refused. Revoking a token, a connection or a client takes none either: what a token was given
    never changes, and tokens are made and revoked under the token lock (step 3). Re-checking another stored actor (the
    scheduler of a due changeset, an approver when a publish counts their approval) takes that user's lock shared later,
    after the publish lock: nothing holding a user's lock exclusively ever waits for the publish lock, changeset or
@@ -133,7 +135,7 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    (The access lock keeps a stream of token requests from starving a deletion's row lock: new requests queue behind the
    exclusive one, while the token lock below still serializes what is actually issued or revoked.)
    Token creation and every token revocation (`tokens.revoke`, a connection's or client's revoke, sign-out, disabling
-   or deleting a user, site removal, adopting a copy) take a single transaction-scoped exclusive advisory lock per
+   or deleting a user, site removal, adopting a copy), and storing a grant limited to a site, take a single transaction-scoped exclusive advisory lock per
    schema (`aronia:{schema}:tokens`, `IOperationStore.LockTokensAsync`; SQLite's single writer is the same lock) after
    the user's row lock (and any publish/entry locks, and the changeset lock `preview.createToken` takes shared for a version
    overlay's changeset) and before any connection, grant, session or token row lock. The

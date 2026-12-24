@@ -43,9 +43,10 @@ public sealed class DocumentHeadTests
     /// <summary>The system schema in a schema of its own, with documents of a few kinds and sizes.</summary>
     private static async Task FillAsync(NpgsqlDataSource database, bool lz4 = true)
     {
-        const string has = "'lz4' = ANY (enumvals)";
-        Assert.Contains(Postgres.Migrator.Migrations, m => m.Sql.Contains(has, StringComparison.Ordinal));
         await RunAsync(database, "CREATE SCHEMA own");
+        const string has = "'lz4' = ANY (enumvals)";
+        // The migration that chooses the compression; later ones needn't mention it.
+        Assert.Contains(Postgres.Migrator.Migrations, m => m.Sql.Contains(has, StringComparison.Ordinal));
         foreach (var (_, _, sql) in Postgres.Migrator.Migrations)
         {
             await RunAsync(database, lz4 ? sql : sql.Replace(has, "'none' = ANY (enumvals)", StringComparison.Ordinal));

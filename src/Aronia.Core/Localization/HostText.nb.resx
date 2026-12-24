@@ -196,6 +196,12 @@
   <data name="Consent.Loopback" xml:space="preserve">
     <value>Det er en app på denne datamaskinen. Godkjenn bare hvis du nettopp begynte å koble den til selv: hvilken som helst app kan utgi seg for å være {0} på en lokal adresse.</value>
   </data>
+  <data name="Consent.ProviderRemoved" xml:space="preserve">
+    <value>Rollene dine fra {0} gjelder ikke nå, og {0} gir dem ikke lenger her, så du får dem ikke tilbake ved å logge inn. Du kan godkjenne dette, men tilkoblingen kan ikke bruke dem. Be en administrator om en rolle som er gitt her.</value>
+  </data>
+  <data name="Consent.SignInAgain" xml:space="preserve">
+    <value>Rollene dine fra {0} gjelder ikke for tilkoblinger nå: det er for lenge siden du sist logget inn gjennom {0}. Du kan godkjenne dette, men tilkoblingen kan ikke bruke dem før du logger ut her og logger inn gjennom {0} igjen.</value>
+  </data>
   <data name="Consent.NoRole" xml:space="preserve">
     <value>Kontoen din ({0}) har ingen rolle her, så det er ingenting å gi tilgang til. Be en administrator om å gi deg en.</value>
   </data>
