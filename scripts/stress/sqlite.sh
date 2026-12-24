@@ -27,6 +27,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 export SQLITE_HOST="$ROOT/artifacts/stress/sqlite/host"
 export SQLITE_WORK="$ROOT/artifacts/stress/sqlite/$(date +%Y%m%d-%H%M%S)"
 export SQLITE_CONTAINER="aronia-stress-sqlite-$$"
@@ -52,7 +53,8 @@ mkdir -p "$SQLITE_WORK"
 if [[ "${SQLITE_SKIP_BUILD:-0}" != 1 || ! -f "$SQLITE_HOST/Example.Cms.dll" ]]; then
   echo "Publishing the sample host (Release)"
   rm -rf "$SQLITE_HOST"
-  dotnet publish "$ROOT/samples/Example.Cms" -c Release -o "$SQLITE_HOST" -nologo -v q -clp:ErrorsOnly || exit 2
+  build_retry "$ROOT" "$SQLITE_WORK/build.log" dotnet publish "$ROOT/samples/Example.Cms" -c Release -o "$SQLITE_HOST" -nologo -v q -clp:ErrorsOnly \
+    || { tail -30 "$SQLITE_WORK/build.log" >&2; exit 2; }
 fi
 node --no-warnings "$ROOT/scripts/stress/sqlite.mjs" "$@" &
 NODE_PID=$!

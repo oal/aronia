@@ -45,6 +45,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 FROM="${UPGRADE_FROM:-v0.1.0-preview.19}"
 PG_PORT="${UPGRADE_PG_PORT:-55470}"
 PORT="${UPGRADE_PORT:-5220}"
@@ -151,18 +152,20 @@ make_scratch() { # make_scratch <dir> <version>: a copy of the sample model and 
 }
 if [[ "${UPGRADE_SKIP_BUILD:-0}" != 1 ]]; then
   step "Building $FROM_SHA's sample host and CLI (Debug)"
-  (cd "$OLD" && dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly -p:TreatWarningsAsErrors=false \
-    && dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly -p:TreatWarningsAsErrors=false) >"$WORK/build-old.log" 2>&1 \
+  build_retry "$OLD" "$WORK/build-old.log" dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly -p:TreatWarningsAsErrors=false \
     || { tail -30 "$WORK/build-old.log"; fail "building $FROM_SHA failed"; }
+  build_retry "$OLD" "$WORK/build-old-cli.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly -p:TreatWarningsAsErrors=false \
+    || { tail -30 "$WORK/build-old-cli.log"; fail "building $FROM_SHA failed"; }
   step "Building HEAD's sample host (Release) and CLI"
-  dotnet build samples/Example.Cms -c Release -nologo -v q -clp:ErrorsOnly >"$WORK/build-head.log" 2>&1 \
-    && dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly >>"$WORK/build-head.log" 2>&1 \
+  build_retry "$ROOT" "$WORK/build-head.log" dotnet build samples/Example.Cms -c Release -nologo -v q -clp:ErrorsOnly \
     || { tail -30 "$WORK/build-head.log"; fail "building HEAD failed"; }
+  build_retry "$ROOT" "$WORK/build-head-cli.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
+    || { tail -30 "$WORK/build-head-cli.log"; fail "building HEAD failed"; }
   if [[ "${UPGRADE_SKIP_EXPAND:-0}" != 1 ]]; then
     for v in 2 3 4; do
       step "Building the phase-4 scratch model v$v (artifacts/upgrade/expand-v$v)"
       make_scratch "$ROOT/artifacts/upgrade/expand-v$v" "$v"
-      dotnet build "$ROOT/artifacts/upgrade/expand-v$v/Example.Cms" -c Release -nologo -v q -clp:ErrorsOnly >"$WORK/build-v$v.log" 2>&1 \
+      build_retry "$ROOT" "$WORK/build-v$v.log" env -u ContinuousIntegrationBuild dotnet build "$ROOT/artifacts/upgrade/expand-v$v/Example.Cms" -c Release -nologo -v q -clp:ErrorsOnly \
         || { tail -30 "$WORK/build-v$v.log"; fail "building scratch model v$v failed"; }
     done
   fi

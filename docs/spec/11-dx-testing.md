@@ -389,12 +389,15 @@ group (TERM, grace, KILL) when the gate dies in any way (SIGKILL or SIGHUP inclu
 worktree cannot start until it is gone; lock descriptors never leak into children. Build and `pnpm install`/`pnpm
 build` are worktree-local and always rerun; each other result is recorded atomically as the step finishes, with its
 finish time and after checking HEAD/tree/clean, keyed by tree, exact command/environment and dotnet/node versions;
+the current-document checks only compare their generated files and never rewrite the worktree, so a check can't
+see another step's own write;
 if a later check finds a change, what the run recorded is removed. Only clean passes are reused. Native AOT steps
 delete that project and RID's `native` intermediate before every attempt. A `.NET` test step passes only with a
 completed TRX with at least one executed test and no crash, abort or run-level error; `*-current` steps require every
 named test to have run, and a rerun must execute every named test (another case the filter finds with it must pass too). At most three clean individual example-test
 failures retry alone three times and pass as `flaky` (named in the summary and JSON, never reused, exit 0 unless
-another step failed); property or seed-based tests, E2E scripts, `pnpm test` and builds are never retried. The SDK's
+another step failed); `timing-npm` retries a failed run once and passes as `flaky` the same way; property or seed-based
+tests, E2E scripts, `pnpm test` and builds are never retried. The SDK's
 Internal CLR error during build/AOT publish is retried at most 3 times, only when that attempt died from the crash
 itself, and the retries are noted in the summary. Caller environment is an allow-list: tools (`PATH`, `HOME`, user,
 locale, terminal, temp, XDG/DBus), proxies, `DOTNET_ROOT`, `NUGET_PACKAGES`, Docker/container settings, Playwright
@@ -537,7 +540,9 @@ makes its own gate script or lock.
   attributes only in preview, `private, no-store`, the event stream, exit), checks the published page is served from
   the front end's cache, publishes and waits for the new content (purged by the signed revalidate webhook, not
   expired: the cache keeps pages an hour), then stops the AppHost (no containers left; the volume persisted) and runs
-  `aronia dev` the same way. `CodegenTests` checks the starter's committed `aronia.gen.ts` against its manifest.
+  `aronia dev` the same way. `CodegenTests` checks the starter's committed `aronia.gen.ts` against its manifest. The E2E
+  scripts and harnesses build through `scripts/build-retry.sh`, which tries a build again only when the runtime itself
+  crashed ("Internal CLR error"), at most three retries; any other failure fails at once with its output.
 - **Both storages under the same suites.** `ARONIA_TEST_STORAGE=sqlite` runs the integration, property, Razor and CLI suites on `Aronia.Sqlite`. A
   test about Postgres itself is skipped there with the reason and its counterpart in `tests/Aronia.Sqlite.Tests`. `scripts/e2e-sqlite.sh` runs the sample in
   Production on a file (seed, front end, publish, backup, a kill, a restore, a move to Postgres and back), `ARONIA_E2E_STORAGE=sqlite` runs the template's, the

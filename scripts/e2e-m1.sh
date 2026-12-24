@@ -28,6 +28,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 PG_PORT="${ARONIA_E2E_PG_PORT:-55432}"
 CMS_PORT="${ARONIA_E2E_CMS_PORT:-5181}"
 WEB_PORT="${ARONIA_E2E_WEB_PORT:-3181}"
@@ -128,7 +129,8 @@ mkdir -p "$WORK"
 cd "$ROOT"
 
 step "Building the .NET solution and the npm packages"
-dotnet build Aronia.slnx -nologo -v q -clp:ErrorsOnly
+build_retry "$ROOT" "$WORK/build.log" dotnet build Aronia.slnx -nologo -v q -clp:ErrorsOnly \
+  || { cat "$WORK/build.log" >&2; fail "the solution didn't build"; }
 pnpm install --frozen-lockfile --silent
 pnpm --filter "./packages/*" build >/dev/null
 ok "built"
@@ -697,7 +699,8 @@ mkdir -p "$WORK/Example.Model"
 sed -i 's#^\(    public required DateOnly PublishedOn { get; init; }\)$#\1\n\n    [Range(1, 120)]\n    public int ReadingMinutes { get; init; } = 5;#' "$WORK/Example.Model/Article.cs"
 grep -q "ReadingMinutes" "$WORK/Example.Model/Article.cs" || fail "couldn't add the field to the copy of Article.cs"
 # The copy's manifest is meant to change, so the CI stale-manifest check is off for this one build.
-dotnet build "$WORK/Example.Model/Example.Model.csproj" -nologo -v q -clp:ErrorsOnly -p:AroniaVerifyManifest=false
+build_retry "$ROOT" "$WORK/model-build.log" dotnet build "$WORK/Example.Model/Example.Model.csproj" -nologo -v q -clp:ErrorsOnly -p:AroniaVerifyManifest=false \
+  || { cat "$WORK/model-build.log" >&2; fail "the changed model didn't build"; }
 grep -q '"key": "readingMinutes"' "$WORK/Example.Model/aronia.schema.json" || fail "the build didn't add readingMinutes to the manifest"
 ok "building the changed model rewrote its manifest with readingMinutes"
 
