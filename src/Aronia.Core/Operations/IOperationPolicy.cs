@@ -67,10 +67,10 @@ public sealed class DefaultOperationPolicy : IOperationPolicy
 }
 
 /// <summary>
-/// When a real call that changes published content needs the confirm token from its dry run
-/// (docs/spec/08-agents.md#confirmations-versus-boundaries). It is asked about what an operation does, not what it
-/// declares: the executor asks once the handler has changed published state (a publish, a plan with <c>publish: true</c>,
-/// scheduling), and a long-running plan asks when its run starts. Confirmations protect against mistakes; they are not
+/// Whether an actor confirms with the token from a dry run (docs/spec/08-agents.md#confirmations-versus-boundaries). For one
+/// who does, the executor asks for it by what the operation does (<see cref="ConfirmationRules"/>): one that destroys or reaches
+/// outside always, and any other once its handler has changed published state (a publish, a plan with <c>publish: true</c>,
+/// scheduling); a long-running plan asks when its run starts. Confirmations protect against mistakes; they are not
 /// boundaries (scopes, grants and the environment policy are).
 /// </summary>
 public interface IConfirmationPolicy
@@ -79,9 +79,37 @@ public interface IConfirmationPolicy
 }
 
 /// <summary>
+/// Which operations an actor who confirms (<see cref="IConfirmationPolicy"/>) is asked about, whichever surface they came by:
+/// the executor, the MCP servers' tools and the admin assistant go by these.
+/// </summary>
+public static class ConfirmationRules
+{
+    /// <summary>
+    /// Whether a call is a person's to confirm by what its operation declares: it publishes, destroys or reaches outside. A tool
+    /// server runs the dry run of such a call first; one that turns out to publish nothing (a move recorded in a changeset) gets
+    /// no confirm token and needs none.
+    /// </summary>
+    public static bool AsksFirst(OperationMetadata operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        return Always(operation) || operation.Effect == Effect.Publish;
+    }
+
+    /// <summary>Whether every call needs the token, whatever it turns out to change: it destroys or reaches outside.</summary>
+    internal static bool Always(OperationMetadata operation) =>
+        operation.Effect != Effect.Read && (operation.Destructive || operation.Effect is Effect.Destructive or Effect.External);
+
+    /// <summary>
+    /// Whether the token is needed before anything of the operation runs: what reaches outside can't be rolled back once its
+    /// handler (or its preparation) has run.
+    /// </summary>
+    internal static bool BeforeItRuns(OperationMetadata operation) => operation.Effect == Effect.External;
+}
+
+/// <summary>
 /// The v0 default: agent clients confirm every change to published content, whatever the operation's declared effect,
-/// and every destructive operation (<c>entries.delete</c>, even of a draft-only entry or into a changeset); people's
-/// clients don't.
+/// every destructive operation (<c>entries.delete</c>, even of a draft-only entry or into a changeset) and every one that
+/// reaches outside; people's clients don't.
 /// </summary>
 public sealed class DefaultConfirmationPolicy : IConfirmationPolicy
 {

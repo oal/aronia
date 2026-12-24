@@ -828,7 +828,7 @@ applies without it for a person to review). `AgentChangesets` is about changeset
 publish an agent's edits to the shared draft directly, without approval. Where one applies, a changeset's publish, its schedule, its due scheduled publish and a plan that publishes need a
 valid approval of its content hash ([03](03-content-model.md#changeset-lifecycle); `refused`/`approvalRequired`, or
 `conflict`/`approvalStale` when an edit dropped it), and a change made now without a changeset is refused. Agent
-clients still confirm operations that change published content (scheduling a changeset included) with their dry run's
+clients still confirm operations that change published content (scheduling a changeset included), destroy or act outside Aronia with their dry run's
 token (the default confirmation policy, `IConfirmationPolicy`); a confirmation is not a boundary, an approval is.
 
 The environment, its kind and the actor appear in every Authoring API `/meta` response and in CLI and MCP output,

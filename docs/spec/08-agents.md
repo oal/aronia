@@ -275,6 +275,10 @@ The rule: a confirmation is not a boundary.
 
   A TTY-only check could be faked with a pseudo-terminal. A server-side approval can't.
 
+An agent client needs the token on every surface, the Authoring API included, for whatever publishes, destroys or acts outside
+Aronia ([06](06-api.md#dry-runs)); one that turns out to publish nothing needs none. People's clients, and the
+site's own jobs and event handlers, aren't asked.
+
 As built (M5-B), the CLI's side: a command whose operation publishes, deletes or acts outside Aronia (its effect, or
 `destructive`), or one the server answers with `needs_confirmation`, runs its dry run first. On a terminal, run by a
 person, it shows the dry run and asks `Go ahead? [y/N]`, then sends the dry run's token; a plan that publishes is
@@ -793,7 +797,9 @@ metadata.
   publish the changeset themselves (CLI, Authoring API). A problem is a tool result with `isError` and its code,
   reason, message, hint and fix. Arguments that aren't well-formed JSON by the API's rules ([06](06-api.md#authoring-api): half a
   surrogate pair, a property given twice, bytes that aren't UTF-8) are `usage`/`badInput`, with the place as a JSON Pointer, before
-  any tool runs, SDK tools included; `aronia mcp` checks the first two (its input is decoded text by then). Server instructions are the rules below, the actor, the environment, what the token
+  any tool runs, SDK tools included. The same anywhere else in a message's `params`, whatever its method, is the protocol's
+  invalid params (`-32602`), before the SDK reads the message; a notification like that is answered `400`. `aronia mcp` checks the first two (its
+  input is decoded text by then). Server instructions are the rules below, the actor, the environment, what the token
   may do, and `Aronia:Mcp:Instructions`. `AddMcp(mcp => mcp.WithTools<T>())` adds SDK tool classes beside them (host
   code, not the executor). M8-B2 added `request_review` (`[McpTool]` on `changesets.requestReview`, in both servers): its
   result carries `approvalUrl` (the host's `/admin/changesets/{id}`) and, where the policy reserves a step for a person,
@@ -864,7 +870,7 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
 - **External actions** (`Effect.External`, such as "send newsletter" or "purge CDN") use the action-tool
   pattern:
   1. a preview returns a `confirmToken` bound to exactly what will happen;
-  2. the run requires that token;
+  2. the run requires that token of an agent, on every surface, before the handler runs;
   3. an idempotency key is passed on to the external system;
   4. a repeated token returns the first result.
 

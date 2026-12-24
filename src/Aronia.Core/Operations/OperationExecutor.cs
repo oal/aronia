@@ -362,6 +362,12 @@ public sealed partial class OperationExecutor(
             }
             call.Confirm = row;
         }
+        if (!options.DryRun && call.Confirm is null && ConfirmationRules.BeforeItRuns(operation.Metadata) && confirmationPolicy.RequiresConfirmation(caller.Actor, operation))
+        {
+            // Before the operation's preparation and handler: a rollback wouldn't take back what they send.
+            throw Fail.NeedsConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "The operation needs confirming",
+                $"'{operation.Name}' acts outside Aronia, and this client confirms that with the token from its dry run.", OperationContext.ConfirmHint(operation));
+        }
 
         var preparer = isRead ? null : Preparer(operation.Name);
         var preparations = 0;
@@ -514,10 +520,11 @@ public sealed partial class OperationExecutor(
             result = Entries.WarningResults.Attach(result, context.Warnings);
             result = Entries.EntryLoader.Withhold(call.Actor, context.Schema, result);
             await Changesets.ChangesetReviews.FlushWritesAsync(context, cancellationToken).ConfigureAwait(false);
-            if (context.ConfirmsPublishedChanges && operation.Metadata.Destructive && !context.ChangedPublishedState)
+            if (context.ConfirmsPublishedChanges && ConfirmationRules.Always(operation.Metadata) && !context.ChangedPublishedState)
             {
                 // A destructive operation (entries.delete) is confirmed by such a client whatever it changes: deleting a
-                // draft-only entry, or recording a delete in a changeset, is still destructive (docs/spec/08-agents.md).
+                // draft-only entry, or recording a delete in a changeset, is still destructive (docs/spec/08-agents.md). One that
+                // acts outside was refused before it ran, or carries its token.
                 context.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired,
                     "The operation needs confirming",
                     $"'{operation.Name}' is destructive, and this client confirms that with the token from its dry run.");
