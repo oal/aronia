@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Aronia.Content;
 using Aronia.AspNetCore;
@@ -393,12 +394,15 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
             ? DateTimeOffset.FromUnixTimeSeconds(seconds)
             : null;
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A sign-in through {Provider} didn't complete")]
+    private static partial void LogRemoteFailure(ILogger logger, string provider, Exception? exception);
+
     public static async Task OnRemoteFailureAsync(RemoteFailureContext context)
     {
         context.HandleResponse();
-        var t = PageText.Of(context.HttpContext);
-        await AuthPage.ErrorAsync(context.HttpContext, t, t["SignIn.FailedTitle"], t.Format("SignIn.RemoteFailure", context.Failure?.Message ?? t["SignIn.UnknownError"]), 400)
-            .ConfigureAwait(false);
+        // The page has words of its own; what went wrong is in the log, for whoever runs the host.
+        LogRemoteFailure(context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Aronia.Identity.Providers"), context.Scheme.Name, context.Failure);
+        await ConsentPage.ErrorAsync(context.HttpContext, "SignIn.FailedTitle", "SignIn.RemoteFailure", 400).ConfigureAwait(false);
     }
 
     private static async Task ConsentAsync(HttpContext context)

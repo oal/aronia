@@ -13,7 +13,7 @@ namespace Aronia.Assistant;
 /// from the cache (docs/spec/08-agents.md#prompt-caching). Thinking blocks go back as they came, signature included.
 /// </summary>
 public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string model, string? apiKey, int maxOutputTokens, string? effort, string cacheTtl)
-    : HttpChatClient(http, endpoint, model, apiKey, AssistantProtocols.Anthropic)
+    : HttpChatClient(http, endpoint, model, apiKey, AssistantProtocols.Anthropic, maxOutputTokens)
 {
     /// <summary>The Messages API version the client speaks.</summary>
     public const string ApiVersion = "2023-06-01";
@@ -33,7 +33,7 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
     {
         writer.WriteStartObject();
         writer.WriteString("model", options?.ModelId ?? Model);
-        writer.WriteNumber("max_tokens", options?.MaxOutputTokens ?? maxOutputTokens);
+        writer.WriteNumber("max_tokens", options?.MaxOutputTokens ?? MaxOutputTokens);
         writer.WriteBoolean("stream", true);
         if (effort is { Length: > 0 })
         {
@@ -185,10 +185,10 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
                     id = (string?)data["message"]?["id"];
                     if (data["message"]?["usage"] is JsonObject started)
                     {
-                        input = Long(started["input_tokens"]);
-                        cacheWrite = Long(started["cache_creation_input_tokens"]);
-                        cacheRead = Long(started["cache_read_input_tokens"]);
-                        output = Long(started["output_tokens"]);
+                        input = Count(started["input_tokens"]);
+                        cacheWrite = Count(started["cache_creation_input_tokens"]);
+                        cacheRead = Count(started["cache_read_input_tokens"]);
+                        output = Count(started["output_tokens"]);
                         sent = (input, cacheWrite, cacheRead, output);
                         yield return new ChatResponseUpdate(ChatRole.Assistant, [new UsageContent(Usage(input, cacheWrite, cacheRead, output))]) { ResponseId = id };
                     }
@@ -251,10 +251,10 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
                     stop = (string?)data["delta"]?["stop_reason"] ?? stop;
                     if (data["usage"] is JsonObject usage)
                     {
-                        output = usage["output_tokens"] is null ? output : Long(usage["output_tokens"]);
-                        input = usage["input_tokens"] is null ? input : Long(usage["input_tokens"]);
-                        cacheWrite = usage["cache_creation_input_tokens"] is null ? cacheWrite : Long(usage["cache_creation_input_tokens"]);
-                        cacheRead = usage["cache_read_input_tokens"] is null ? cacheRead : Long(usage["cache_read_input_tokens"]);
+                        output = usage["output_tokens"] is null ? output : Count(usage["output_tokens"]);
+                        input = usage["input_tokens"] is null ? input : Count(usage["input_tokens"]);
+                        cacheWrite = usage["cache_creation_input_tokens"] is null ? cacheWrite : Count(usage["cache_creation_input_tokens"]);
+                        cacheRead = usage["cache_read_input_tokens"] is null ? cacheRead : Count(usage["cache_read_input_tokens"]);
                     }
                     break;
                 case "message_stop":
@@ -262,6 +262,10 @@ public sealed class AnthropicChatClient(HttpClient http, Uri endpoint, string mo
                     break;
                 case "error":
                     throw new ModelProviderException($"The model provider (anthropic) failed mid-answer: {Said((string?)data["error"]?["type"])}: {Said((string?)data["error"]?["message"])}");
+            }
+            if (complete)
+            {
+                break;
             }
         }
         yield return new ChatResponseUpdate(ChatRole.Assistant,

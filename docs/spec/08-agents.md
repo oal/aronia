@@ -1050,7 +1050,7 @@ where this section was silent or differs:
   `{ toolCall, tool, input, dryRun }`. `usage` has `estimated: true` when the host counted instead of the provider
   ([below](#limits-and-cost)). A provider failure or timeout after the stream started ends the turn with `done`'s stop
   `failed` and a `problem` (`message`, and `reason` where there is one): what was done stays, and the conversation can go
-  on. The message says what kind of failure it was (the key refused, limited, busy, unreachable, too slow); what the
+  on. The message says what kind of failure it was (the key refused, limited, busy, unreachable, silent, too slow); what the
   provider said goes to the host's log only, since it may name the account or echo the request.
 - **Every call is answered.** Whatever ends a turn, the conversation it returns has a result for every tool call (but
   those of a `confirm`), or no later message could be sent. A call the turn didn't reach is answered "not run". A write
@@ -1066,6 +1066,9 @@ where this section was silent or differs:
   following it, so the conversation still alternates and goes on.
 - **The stream.** The built-in clients fail a call whose stream sends nothing, not even a keep-alive, for
   `Aronia:Assistant:StreamIdleTimeout` (90 s). `RequestTimeout` (5 minutes) covers only the wait for the response's headers.
+  Keep-alives (comments and pings) keep a call alive but don't make it endless: an answer has `Aronia:Assistant:StreamTimeout` (1 hour, from its
+  headers) in all, so a slow local model has time to finish. One event is at most 64 KB and 64 characters for each of the model's
+  `MaxOutputTokens`, the whole stream 1 MB and 1 024 for each: far past what an answer of that many tokens takes. More is a provider failure.
   A stream that ends without its end (Anthropic's `message_stop`, OpenAI's `[DONE]` or a `finish_reason`) is a provider
   failure, not a short answer. A tool call whose input isn't a JSON object keeps the call with `inputError`, and is
   answered to the model as a `badInput` tool error without running. A tool call without an id, or with one its answer
@@ -1329,7 +1332,8 @@ answer starts. OpenAI reports usage only at the end, and some compatible servers
 reported nothing is charged an estimate. One that broke off or was stopped after its input was reported is charged at
 least what arrived as output. The estimate: everything sent (the system text, the tools, the conversation) as uncached
 input, and everything that arrived as output, at 4 characters a token. It errs high, since what was read from a cache
-isn't known, and a person who stops an answer before it begins is charged for what was sent. A call the provider refused,
+isn't known, and a person who stops an answer before it begins is charged for what was sent. A count below none is none, so no
+answer gives budget back. A call the provider refused,
 or that never reached it, is free. Each call's tokens, estimated ones too, also go to
 `aronia.assistant.tokens` on the `Aronia.Assistant` meter. The table lives in the system schema on a pool of its own of at
 most 2 connections, with `assistant_turns` ([above](#one-turn-at-a-time)); the startup task makes both, under an advisory
