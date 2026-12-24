@@ -533,7 +533,8 @@ default port), so a production build picks each site by host too, and an alias o
 a probe `Host` that is no configured origin keeps Astro's URL and the first site, as before. A failed origin read keeps
 Astro's URL and marks the response `no-store`, outside the page cache. A server route outside a page's server function
 (`/sitemap.xml`, `/robots.txt`) takes a client for its
-request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
+request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`, which reads
+[as a visitor who isn't signed in](#members-only-content) unless `clientForRequest`'s `visitor` names one; `sitemap` and
 `robots` take the site they are given. What such a route answers differs by host, so where a shared cache may keep it it says
 `Vary: Host`, and it is `no-store` where the site has no origin and its addresses come from the request. A prerendered Astro page reads the `site` option, else the client's own. A single
 site app asks nothing more than before: its client has its site.
@@ -1202,16 +1203,24 @@ The front ends' part of visibility ([09](09-security.md#visibility-m20)):
 - `visitor: { groups }` is a signed-in visitor (`groups: []` for one in no group, sent as `signedIn`) and
   `visitor: null` one who isn't signed in (sent as `public`: public content only, though the token holds groups).
   Leaving it out of `createClient` reads with all the token's groups, which is right only for a script or a site without
-  members-only content. The adapters fail closed (since the M20 review): without a visitor (TanStack Start's
-  `visitor` option, Astro's hook) a request reads as a visitor who isn't signed in, so a page an adapter caches publicly
-  was never read with the token's groups.
-  `cms.withVisitor(visitor)` makes a client for one; the header goes only with a token. `RestrictedError` has
+  members-only content.
+- **Every client an adapter hands out reads as a visitor who isn't signed in, unless the caller names the visitor**: in
+  `withRequest`, `loadPage` and `clientForRequest` (TanStack Start's `visitor` option), in `Astro.locals.aronia.client` and
+  `resolvePage` (Astro's hook), on a prerendered page and in the content loader (which have no visitor). So a page, a
+  sitemap or a feed that is cached publicly was never read with the token's groups. Reading with them is something the
+  caller asks for: `client.withVisitor(undefined)`. A preview's client reads its preview token's stack, every visibility
+  included. The app's own `cms`, from `createClient`, is not an adapter's: what it reads for the public it reads through
+  `cms.withVisitor(null)`. Each adapter's `visitor.test.ts` holds this for everything the adapter exports.
+- A group is named as the model declares it: a name that can't be a visibility group's ([04](04-schema.md#visibility-groups-m20))
+  throws a `TypeError` that says which, since the header lists names with commas. An app whose sign-in provider has groups
+  of its own maps them to the model's.
+- `cms.withVisitor(visitor)` makes a client for one; the header goes only with a token. `RestrictedError` has
   `signedIn` and `visibility`; `isRestrictedError` tells it apart.
 - TanStack Start: `loadPage(cms, path, { visitor })` reads for the visitor (a signed-in one's page is
   `private, max-age=0`; left out, `null`); a restricted page sets the response's status to 401 or 403 and `private, no-store`, and
   rethrows the `RestrictedError` for the route's error component to show.
 - Astro: `aroniaMiddleware(cms, { visitor: (context) => … })` (a visitor who isn't signed in is `null` or `undefined`, as
-  is every request without the hook);
+  is every request without the hook, and every prerendered page);
   a signed-in visitor's requests skip the page cache and are `private`. `resolvePage` gives
   `{ kind: "restricted", error, response }` (401 or 403, `private, no-store`). The content loader reads as a visitor who
   isn't signed in and logs the members-only pages it left out.
@@ -1263,9 +1272,10 @@ const { items } = await cms.run(cms.q.tree({ root: sectionId, depth: 1, select: 
 // The whole site's navigation, nested (at most 10 000 pages unless maxNodes says otherwise).
 const { root, truncated } = await cms.tree({ depth: 3 });
 
-// Every route, for a sitemap.
+// Every route a visitor who isn't signed in may open, for a sitemap (an adapter's client reads as one already).
+const visitor = cms.withVisitor(null);
 const routes: RouteItem[] = [];
-for await (const page of cms.pages(cms.q.routes({ locale: "en", limit: 500 }))) routes.push(...page.items);
+for await (const page of visitor.pages(visitor.q.routes({ locale: "en", limit: 500 }))) routes.push(...page.items);
 // Absolute URLs on the site's origin in this environment (Aronia:Sites:main:Origin on the host): no domain in the code.
 const site = await cms.site();
 const xml = sitemap(routes, { site });

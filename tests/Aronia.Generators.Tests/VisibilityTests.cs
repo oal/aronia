@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Aronia.Generators.Tests;
 
@@ -83,6 +85,30 @@ public sealed class VisibilityTests
         var run = Run(declaration);
         Assert.True(run.GeneratorDiagnostics.Concat(run.CompileErrors).Any(d => d.Id == "ARN0036" && d.Severity == DiagnosticSeverity.Error),
             string.Join("\n", run.GeneratorDiagnostics.Concat(run.CompileErrors)));
+    }
+
+    /// <summary>
+    /// The shared names in tests/fixtures/visibility, also run by the client's tests (<c>packages/client/test/visibility.test.ts</c>):
+    /// what the client sends in <c>Aronia-Visitor-Groups</c> is what a model can declare.
+    /// </summary>
+    [Fact]
+    public void Groups_are_named_by_the_rule_the_client_has()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "Aronia.slnx")))
+        {
+            root = root.Parent ?? throw new InvalidOperationException("The repository root (Aronia.slnx) wasn't found.");
+        }
+        using var names = JsonDocument.Parse(File.ReadAllText(Path.Combine(root.FullName, "tests", "fixtures", "visibility", "groups.json")));
+        foreach (var (kind, refused) in new[] { ("valid", false), ("invalid", true) })
+        {
+            foreach (var name in names.RootElement.GetProperty(kind).EnumerateArray().Select(n => n.GetString()!))
+            {
+                var literal = SymbolDisplay.FormatLiteral(name, quote: true);
+                var run = Run($"[assembly: VisibilityGroup({literal})]");
+                Assert.True(refused == run.GeneratorDiagnostics.Concat(run.CompileErrors).Any(d => d.Id == "ARN0036"), literal);
+            }
+        }
     }
 
     [Fact]

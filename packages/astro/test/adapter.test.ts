@@ -366,7 +366,7 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect((asset as Response).headers.get("Cache-Control")).toBe("max-age=60");
     const prerendered = contextFor(new Request("https://www.example.com/"), true);
     await middleware(prerendered, async () => new Response("static"));
-    expect(prerendered.locals.aronia?.client).toBe(client);
+    expect((await prerendered.locals.aronia!.client.resolve("/")).kind).toBe("entry");
     expect(prerendered.locals.aronia?.preview).toBeNull();
   });
 

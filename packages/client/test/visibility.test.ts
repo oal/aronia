@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createClient, isAroniaError, isRestrictedError, RestrictedError, visitorHeader, type Entry } from "../src/index.js";
 
@@ -40,6 +41,49 @@ describe("visitors and restricted reads", () => {
     await cms.withVisitor(null).resolve("/d").catch(() => undefined);
     expect(calls.map((h) => h["aronia-visitor-groups"])).toEqual(["members, staff", "signedIn", undefined, "public"]);
     expect(visitorHeader({ groups: [] })).toBe("signedIn");
+  });
+
+  it("names only what can be a visibility group, by the rule the model declares them with", async () => {
+    const { valid, invalid } = JSON.parse(readFileSync(new URL("../../../tests/fixtures/visibility/groups.json", import.meta.url), "utf8")) as { valid: string[]; invalid: string[] };
+    expect(visitorHeader({ groups: valid })).toBe(valid.join(", "));
+    for (const name of invalid) {
+      expect(() => visitorHeader({ groups: ["members", name] }), JSON.stringify(name)).toThrow(TypeError);
+      expect(() => visitorHeader({ groups: [name] })).toThrow(`${JSON.stringify(name)} can't be a visibility group's name`);
+    }
+    // What untyped code passes on: a claim that isn't there.
+    expect(() => visitorHeader({ groups: [undefined as unknown as string] })).toThrow(TypeError);
+    expect(visitorHeader({ groups: [] })).toBe("signedIn");
+    expect(visitorHeader(null)).toBe("public");
+    // Refused before anything is read, wherever the visitor is named.
+    const { impl, calls } = fakeFetch(() => problem(403, "refused"));
+    const options = { baseUrl: "http://cms.example.com", schema, fetch: impl, token: "arr_x" };
+    const visitor = { groups: ["news, staff"] };
+    expect(() => createClient<Schema>({ ...options, visitor })).toThrow(/"news, staff" can't be/);
+    const cms = createClient<Schema>(options);
+    expect(() => cms.withVisitor(visitor)).toThrow(/"news, staff" can't be/);
+    await expect(cms.resolve("/a", { visitor })).rejects.toThrow(/"news, staff" can't be/);
+    expect(calls).toEqual([]);
+  });
+
+  it("keeps the visitor out of a query's arguments, so one too long for a URL posts as it would without", async () => {
+    const posted: { headers: Record<string, string>; body: unknown }[] = [];
+    const impl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      posted.push({ headers: init?.headers as Record<string, string>, body: JSON.parse(init!.body as string) });
+      return Response.json({ query: { items: [], next: null, meta: { cacheTags: [] } }, meta: { cacheTags: [] } });
+    }) as typeof fetch;
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, token: "arr_x", batchGetLimit: 10 });
+    const visitor = { groups: ["members"] };
+    await cms.entries("page", { visitor, token: "arr_y", limit: 5 });
+    await cms.search("hello", { visitor });
+    await cms.routes({ visitor });
+    await cms.tree({ visitor, pageSize: 50, maxNodes: 100 }).catch(() => undefined);
+    expect(posted.map((p) => p.body)).toEqual([
+      { query: { entries: { site: "main", type: "page", limit: 5 } } },
+      { query: { search: { site: "main", q: "hello" } } },
+      { query: { routes: { site: "main" } } },
+      { query: { tree: { site: "main", limit: 50 } } },
+    ]);
+    expect(posted.map((p) => p.headers["aronia-visitor-groups"])).toEqual(["members", "members", "members", "members"]);
   });
 
   it("sends no visitor header without a token (it would mean nothing)", async () => {

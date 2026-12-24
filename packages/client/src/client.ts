@@ -346,12 +346,24 @@ export interface Visitor {
   groups: readonly string[];
 }
 
+/** A visibility group's name, by the model's rule for `[assembly: VisibilityGroup]` (tests/fixtures/visibility/groups.json holds both to it). */
+const GROUP_NAME = /^(?!(?:public|signedIn|nobody)$)[a-z][A-Za-z0-9-]{0,63}$/;
+
 /**
  * The `Aronia-Visitor-Groups` value for a visitor: their groups, `signedIn` for one in no group (an empty header may not
- * be sent), or `public` for a visitor who isn't signed in (`null`).
+ * be sent), or `public` for a visitor who isn't signed in (`null`). The header lists names with commas, so a name no
+ * visibility group can have (a sign-in provider's own, passed on as it is) throws a TypeError that says which.
  */
 export function visitorHeader(visitor: Visitor | null): string {
   if (visitor === null) return "public";
+  for (const group of visitor.groups) {
+    if (typeof group !== "string" || !GROUP_NAME.test(group)) {
+      throw new TypeError(
+        `${JSON.stringify(group)} can't be a visibility group's name: one starts with a lowercase letter and holds letters, digits and hyphens, at most 64 (public, signedIn and nobody are reserved). ` +
+          "Map the sign-in's groups to the ones the model declares; a signed-in visitor in none of them is { groups: [] }.",
+      );
+    }
+  }
   return visitor.groups.length === 0 ? "signedIn" : visitor.groups.join(", ");
 }
 
@@ -828,7 +840,7 @@ function args<T extends object>(base: Record<string, unknown>, options?: object,
     if (value !== undefined) out[key] = value;
   }
   for (const [key, value] of Object.entries(options ?? {})) {
-    if (value !== undefined && key !== "signal" && key !== "token" && key !== "site" && !omit.includes(key)) out[key] = value;
+    if (value !== undefined && key !== "signal" && key !== "token" && key !== "visitor" && key !== "site" && !omit.includes(key)) out[key] = value;
   }
   return out as T;
 }
@@ -884,7 +896,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       return { kind: "entry", args: args<QueryArgs["entry"]>({ site: siteFor(options?.site), id, select: select(types, options?.select) }, options, ["select", "type"]) };
     },
     tree(options) {
-      return { kind: "tree", args: args<QueryArgs["tree"]>({ site: siteFor(options?.site), select: select(pageTypes(), options?.select) }, options, ["select", "maxNodes"]) };
+      return { kind: "tree", args: args<QueryArgs["tree"]>({ site: siteFor(options?.site), select: select(pageTypes(), options?.select) }, options, ["select", "maxNodes", "pageSize"]) };
     },
     singleton(type, options) {
       return {

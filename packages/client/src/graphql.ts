@@ -128,7 +128,7 @@ export function resolveDocument<R, V>(document: GraphQLDocument<R, V>, documents
           ? document.__meta__.hash
           : null
       : null;
-  const trusted = operationName !== null ? documents?.[operationName] : undefined;
+  const trusted = operationName !== null && documents !== undefined && Object.hasOwn(documents, operationName) ? documents[operationName] : undefined;
   const stale = trusted !== undefined && own !== null && own !== trusted.query && !sameDocument(own, trusted.query);
   return {
     operationName,

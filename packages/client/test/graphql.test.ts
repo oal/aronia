@@ -220,6 +220,11 @@ describe("graphql", () => {
     // A document that carries only names has no text of its own: the trusted documents' is sent, as before.
     expect(documentText(ArticleDetails)).toBeNull();
     expect(resolveDocument(ArticleDetails, documents)).toEqual({ operationName: "ArticleDetails", id: "a".repeat(64), query: text, stale: false });
+    // An operation named as something every object has isn't among the trusted documents.
+    for (const name of ["constructor", "toString", "__proto__"]) {
+      const query = `query ${name} { x }`;
+      expect(resolveDocument(query, documents)).toEqual({ operationName: name, id: null, query, stale: false });
+    }
   });
   it("gives a client's bound site to a document that declares $site and wasn't given one", async () => {
     const { impl, calls } = fakeFetch(() => ok(answer));

@@ -3,7 +3,7 @@ import type { PreviewSession } from "@aronia-cms/preview";
 
 /**
  * What the middleware puts in `Astro.locals.aronia` for each request: the client bound to the request (its site, the
- * preview token from the HttpOnly cookie in preview, and the request's tag collector), the preview session (null
+ * preview token from the HttpOnly cookie in preview, else the visitor, and the request's tag collector), the preview session (null
  * outside preview), and the page being rendered (`resolvePage` and `PageTemplate` set it). Declare it in `src/env.d.ts`:
  *
  * ```ts

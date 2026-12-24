@@ -1,0 +1,5 @@
+{
+  "$comment": "What a visibility group can be called: the generator's rule for [assembly: VisibilityGroup] (ARN0036) and the client's for the names it sends in Aronia-Visitor-Groups. Run by VisibilityTests and packages/client/test/visibility.test.ts.",
+  "valid": ["members", "m", "staffEditors", "tier-2", "a-", "news-", "signedin", "signedInAs", "publics", "nobodys", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+  "invalid": ["", " ", ",", "news, staff", "news,staff", "members ", " members", "members\n", "members\r\nx", "Members", "2nd", "-a", "a|b", "a&b", "a_b", "a.b", "a/b", "a:b", "domain users", "\u00e5pen", "medlemm\u00f8r", "members\u0000", "public", "signedIn", "nobody", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+}
