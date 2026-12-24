@@ -519,11 +519,32 @@ internal static class DraftProjection
         derived.AddRange(await BelowMountsAsync(ctx, [.. targets.SelectMany(id => published[id])
             .Where(r => r is { Kind: RouteRow.Canonical, AnchorEntryId: null, AnchorPath: not null, AnchorKey: { } key } && key.StartsWith("mount:", StringComparison.Ordinal))], onlyLayer, ct)
             .ConfigureAwait(false));
-        var changed = await SaveDerivedAsync(ctx, [.. targets.SelectMany(id => draftRoutes[id]).Where(r => r.DerivedFrom is not null)], derived, ct).ConfigureAwait(false);
+        List<DraftRouteRow> before = [.. targets.SelectMany(id => draftRoutes[id]).Where(r => r.DerivedFrom is not null)];
+        var changed = await SaveDerivedAsync(ctx, before, derived, ct).ConfigureAwait(false);
         changed.UnionWith(left?.Where(l => targets.Contains(l.Entry)) ?? []);
         if (changed.Count == 0)
         {
             return;
+        }
+        // A layer's mount follows the page its settings point to: a derived route that moved that page moves the mount, and with it
+        // what is below the mount there.
+        var routeSites = new Dictionary<(Guid Layer, Guid Entry), string>();
+        foreach (var r in derived)
+        {
+            routeSites.TryAdd((r.LayerId, r.EntryId), r.SiteId);
+        }
+        foreach (var r in before)
+        {
+            routeSites.TryAdd((r.LayerId, r.EntryId), r.SiteId);
+        }
+        var changedMounts = new HashSet<(Guid Layer, string Site)>();
+        foreach (var (layer, entry) in changed)
+        {
+            var site = routeSites.GetValueOrDefault((layer, entry)) ?? published[entry].FirstOrDefault()?.SiteId;
+            if (site is not null && ctx.Schema.FindSite(site) is not null)
+            {
+                changedMounts.Add((layer, site));
+            }
         }
         var paths = derived.ToDictionary(r => (r.LayerId, r.EntryId, r.SiteId, r.Locale), r => r.Path);
         var children = (await ctx.Content.GetDraftedChildrenAsync([.. changed.Select(c => c.Layer).Distinct()], [.. changed.Select(c => c.Entry).Distinct()], ct).ConfigureAwait(false))
@@ -534,6 +555,10 @@ internal static class DraftProjection
             await ReprojectAsync(ctx, layer.Key, [.. layer.Where(c => published[c.Parent].Where(r => r.Kind == RouteRow.Canonical)
                     .Any(r => !childRoutes[(c.Layer, c.Entry)].Any(own => own.Locale == r.Locale && IsChildPath(own.Path, paths.GetValueOrDefault((c.Layer, c.Parent, r.SiteId, r.Locale)) ?? r.Path))))
                 .Select(c => c.Entry).Where(id => ctx.ReprojectedChildren.Add((layer.Key, id)))], ct).ConfigureAwait(false);
+        }
+        foreach (var (layer, site) in changedMounts)
+        {
+            await SyncLayerMountsAsync(ctx, layer, ctx.Schema.FindSite(site)!, ct).ConfigureAwait(false);
         }
     }
 

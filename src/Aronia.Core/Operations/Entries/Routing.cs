@@ -1223,9 +1223,20 @@ internal static class Routing
         {
             return null;
         }
-        var values = after.Type.Upgrade(Publishing.PublishedValues(after, site.DefaultLocale));
-        return ReadRedirectSource(site, values).Locale;
+        return RedirectLocale(schema, siteId, after.Type, Publishing.PublishedValues(after, site.DefaultLocale));
     }
+
+    /// <summary>The locale a manual redirect's published values put its from-path in, from the values of one published version.</summary>
+    internal static string? RedirectLocale(ContentSchema schema, string? siteId, ContentTypeSchema type, JsonObject publishedData) =>
+        siteId is not null && schema.FindSite(siteId) is { } site
+            ? ReadRedirectSource(site, type.Upgrade(publishedData)).Locale
+            : null;
+
+    /// <summary>The route cache tag a manual redirect's answer carries for the values of one published version.</summary>
+    internal static IReadOnlyList<string> RedirectCacheTags(ContentSchema schema, string? siteId, ContentTypeSchema type, JsonObject? publishedData) =>
+        siteId is not null && publishedData is not null && RedirectLocale(schema, siteId, type, publishedData) is { } locale
+            ? [$"r:{siteId}:{locale}"]
+            : [];
 
     /// <summary>
     /// Why a manual redirect's <c>from</c> isn't a path only: its query or fragment isn't looked at, or null when it is a path
@@ -1296,21 +1307,27 @@ internal static class Routing
     // Writing
 
     /// <summary>The result of writing an entry's routes.</summary>
-    public sealed record RouteChanges(IReadOnlyList<Guid> Moved, IReadOnlyList<string> CacheTags);
+    public sealed record RouteChanges(IReadOnlyList<Guid> Moved, IReadOnlyList<string> CacheTags)
+    {
+        /// <summary>The paths this entry's routes left, for the publish's single route-history write.</summary>
+        public IReadOnlyList<RouteHistoryRow> History { get; init; } = [];
+    }
 
     /// <summary>
-    /// Writes an entry's own routes: removes the ones it no longer has, inserts the new ones, keeps each changed or removed
-    /// canonical path as a redirect for the retention period. With <paramref name="earlier"/>
-    /// (<see cref="EntryPlan.EarlierPaths"/>) the redirect is from where the page was before its prefix moved:
+    /// Writes an entry's own routes: removes the ones it no longer has, inserts the new ones, and reports each path it
+    /// left for the publish's route-history write. With <paramref name="earlier"/>
+    /// (<see cref="EntryPlan.EarlierPaths"/>) the old path is where the page was before its prefix moved:
     /// <paramref name="existing"/> has it below the prefix's new path, where it never was. Descendant routes move
     /// together for the whole publish (<see cref="Publisher"/>).
     /// </summary>
     public static async ValueTask<RouteChanges> WriteRoutesAsync(OperationContext ctx, LoadedEntry after, IReadOnlyList<RouteRow> planned, IReadOnlyList<RouteRow> existing,
-        CancellationToken ct, IReadOnlyDictionary<(string Site, string Locale), (string Path, bool PrefixTaken)>? earlier = null)
+        CancellationToken ct, IReadOnlyDictionary<(string Site, string Locale), (string Path, bool PrefixTaken)>? earlier = null,
+        IReadOnlyDictionary<(string Site, string Locale), string>? earlierFallback = null)
     {
         var entryId = after.Entry.Id;
         var tags = new List<string>();
         var expiry = RedirectExpiry(ctx);
+        var history = new List<RouteHistoryRow>();
 
         foreach (var old in existing.Where(e => !planned.Any(p => Same(p, e))))
         {
@@ -1327,28 +1344,34 @@ internal static class Routing
             var now = planned.Where(r => r.SiteId == key.SiteId && r.Locale == key.Locale).ToList();
             var oldCanonical = before.FirstOrDefault(r => r.Kind == RouteRow.Canonical);
             var newCanonical = now.FirstOrDefault(r => r.Kind == RouteRow.Canonical);
-            var left = oldCanonical is not null && oldCanonical.Path != newCanonical?.Path ? oldCanonical.Path : null;
+            var oldPath = (oldCanonical ?? before.FirstOrDefault())?.Path;
+            var newPath = (newCanonical ?? now.FirstOrDefault())?.Path;
+            // A path the page leaves keeps working: its canonical path, or its fallback path when it becomes its own there;
+            // another route (canonical or fallback) at the same path still serves the page.
+            var leftRoute = oldPath is not null && before.Any(r => (r.Kind is RouteRow.Canonical or RouteRow.Fallback) && r.Path == oldPath)
+                && !now.Any(r => (r.Kind is RouteRow.Canonical or RouteRow.Fallback) && r.Path == oldPath)
+                ? before.FirstOrDefault(r => r.Path == oldPath && r.Kind is (RouteRow.Canonical or RouteRow.Fallback)) : null;
+            var left = leftRoute?.Path;
+            var leftKind = leftRoute?.Kind ?? oldCanonical?.Kind ?? RouteRow.Canonical;
             if (earlier is not null && earlier.TryGetValue(key, out var was) && (left is not null || was.PrefixTaken))
             {
                 left = was.Path == newCanonical?.Path ? null : was.Path;
             }
+            if (left is not null && leftKind == RouteRow.Fallback && earlierFallback is not null && earlierFallback.TryGetValue(key, out var wasFallback))
+            {
+                left = wasFallback == newPath ? null : wasFallback;
+            }
             if (left is not null)
             {
-                // Route history: the old URL keeps working (or reports that the page is gone while it isn't live).
-                await ctx.Content.InsertRedirectAsync(new RouteRow(key.SiteId, key.Locale, left, entryId, RouteRow.Redirect, ctx.Now)
-                {
-                    Status = 301,
-                    ExpiresAt = expiry,
-                }, ct).ConfigureAwait(false);
+                // Route history is decided once for the whole publish, after every route and anchor is written.
+                history.Add(new RouteHistoryRow(key.SiteId, key.Locale, left, entryId, leftKind, ctx.Now, expiry, Replaces: true));
             }
-            var oldPath = (oldCanonical ?? before.FirstOrDefault())?.Path;
-            var newPath = (newCanonical ?? now.FirstOrDefault())?.Path;
             if (oldPath != newPath)
             {
                 tags.Add($"r:{key.SiteId}:{key.Locale}");
             }
         }
-        return new RouteChanges([], tags);
+        return new RouteChanges([], tags) { History = history };
     }
 
     /// <summary>Whether a stored route is the planned one, so that writing the entry leaves its row alone.</summary>
@@ -1368,7 +1391,7 @@ internal static class Routing
         IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> existing, CancellationToken ct)
     {
         var left = outcomes
-            .SelectMany(o => existing[o.After.Entry.Id].Where(r => r is { Kind: RouteRow.Canonical, AnchorRouteId: not null } && !o.Routes.Any(p => Same(p, r))))
+            .SelectMany(o => existing[o.After.Entry.Id].Where(r => r is { Kind: RouteRow.Canonical or RouteRow.Fallback, AnchorRouteId: not null } && !o.Routes.Any(p => Same(p, r))))
             .ToList();
         if (left.Count == 0)
         {
@@ -1379,24 +1402,48 @@ internal static class Routing
             .SelectMany(route => prefixes[route.AnchorRouteId!.Value].Where(p => p.CreatedAt > route.CreatedAt).Select(p =>
                 new RouteRow(route.SiteId, route.Locale, RouteRow.Join(p.Path, route.StoredPath), route.EntryId, RouteRow.Redirect, p.CreatedAt)
                 {
-                    AnchorPath = p.Path, Status = 301, ExpiresAt = p.ExpiresAt,
+                    AnchorPath = p.Path, LeftKind = route.Kind, Status = 301, ExpiresAt = p.ExpiresAt,
                 }))];
     }
 
     /// <summary>
-    /// Writes the redirects from <see cref="EarlierPathsAsync"/> and <see cref="MoveAnchorAsync"/>: one step for the whole
-    /// publish, once all its routes and anchors are where it leaves them. A path that another page has now, or left since (by
-    /// itself or with its anchor), is that page's, and one below an editor's own prefix redirect is the editor's.
+    /// Writes the redirects from <see cref="EarlierPathsAsync"/> and <see cref="MoveAnchorAsync"/>, when there is no
+    /// publishing pipeline around them (a schema plan with no live page to reroute): the same single history write.
     /// </summary>
-    public static async ValueTask KeepEarlierPathsAsync(OperationContext ctx, IReadOnlyList<RouteRow> earlier, CancellationToken ct)
+    public static ValueTask KeepEarlierPathsAsync(OperationContext ctx, IReadOnlyList<RouteRow> earlier, CancellationToken ct) =>
+        earlier.Count == 0 ? ValueTask.CompletedTask : WriteHistoryAsync(ctx, [.. earlier.Select(ToHistoryRow)], ct);
+
+    /// <summary>An earlier-prefix candidate as the history write takes it (not replacing a newer history redirect there).</summary>
+    public static RouteHistoryRow ToHistoryRow(RouteRow route) =>
+        new(route.SiteId, route.Locale, route.Path, route.EntryId, route.LeftKind ?? RouteRow.Canonical, route.CreatedAt, route.ExpiresAt, Replaces: false)
+        {
+            AnchorPath = route.AnchorPath,
+        };
+
+    /// <summary>
+    /// The one place route history is decided for a publish, after every route and anchor is written. Per path, a route
+    /// that left now wins over an earlier-prefix candidate; among routes that left now (all dated now) the page that was
+    /// served there is canonical over fallback, then the oldest fallback entry. Among earlier-prefix candidates the newest
+    /// date wins, then canonical over fallback and the oldest entry. Storage writes one redirect per path, only where no
+    /// canonical or fallback route is live now.
+    /// </summary>
+    public static async ValueTask WriteHistoryAsync(OperationContext ctx, IReadOnlyList<RouteHistoryRow> left, CancellationToken ct)
     {
-        if (earlier.Count == 0)
+        if (left.Count == 0)
         {
             return;
         }
-        var redirects = earlier.GroupBy(r => (r.SiteId, r.Locale, r.Path)).Select(g => g.MaxBy(r => r.CreatedAt)!).ToList();
-        var holders = await ctx.Content.FindRouteHoldersAsync([.. redirects.Select(r => (r.SiteId, r.Locale, r.Path))], ct).ConfigureAwait(false);
-        await ctx.Content.InsertEarlierRedirectsAsync([.. redirects.Where((_, i) => holders[i].Count == 0)], ct).ConfigureAwait(false);
+        var redirects = left.GroupBy(r => (r.SiteId, r.Locale, r.Path))
+            .Select(group =>
+            {
+                var now = group.Where(r => r.Replaces).ToList();
+                return now.Count > 0
+                    ? now.OrderBy(r => r.LeftKind == RouteRow.Canonical ? 0 : 1).ThenBy(r => r.EntryId.ToString(), StringComparer.Ordinal).First()
+                    : group.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.LeftKind == RouteRow.Canonical ? 0 : 1)
+                        .ThenBy(r => r.EntryId.ToString(), StringComparer.Ordinal).First();
+            })
+            .ToList();
+        await ctx.Content.WriteHistoryRedirectsAsync(redirects, ct).ConfigureAwait(false);
     }
 
     /// <summary>

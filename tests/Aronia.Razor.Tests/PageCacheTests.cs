@@ -185,6 +185,30 @@ public sealed class PageCacheTests
     }
 
     [Fact]
+    public async Task Publishing_a_manual_redirect_drops_a_kept_page_that_resolved_its_address()
+    {
+        await using var host = await StartAsync();
+        var url = "/en?probe=/en/old";
+        var miss = await host.GetAsync(url);
+        Assert.Contains("r:main:en", miss.Tags);
+        Assert.Equal("hit", await CacheAsync(host, url));
+
+        var made = await host.SendAsync("entries", new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main",
+            ["fields"] = new JsonObject { ["from"] = "/en/old", ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "/en/jam" } },
+        });
+        Assert.Equal(HttpStatusCode.Created, made.Status);
+        var redirect = (string)made.Json["entry"]!["id"]!;
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync($"entries/{redirect}/publish", new JsonObject())).Status);
+        await FollowAsync(host);
+
+        var after = await host.GetAsync(url);
+        Assert.Equal("miss", after.Header("X-Aronia-Cache"));
+        Assert.Contains("r:main:en", after.Tags);
+    }
+
+    [Fact]
     public async Task A_page_that_shows_search_results_is_never_kept()
     {
         // The search index trails publishing, and no event says when it caught up.

@@ -21,6 +21,26 @@ public sealed partial class ChainSite : ISite;
  Fallback("nn", "nb"), Fallback("nb", "en")]
 public sealed partial class ChainHostSite : ISite;
 
+/// <summary>A three-locale chain where nn names nb and en, in canonical fallback mode.</summary>
+[Site("chaincanonical", "en", "nb", "nn", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault, FallbackRouting = FallbackRouting.Canonical),
+ Fallback("nn", "nb", "en"), Fallback("nb", "en")]
+public sealed partial class ChainCanonicalSite : ISite;
+
+/// <summary>The same chain in redirect fallback mode.</summary>
+[Site("chainredirect", "en", "nb", "nn", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault, FallbackRouting = FallbackRouting.Redirect),
+ Fallback("nn", "nb", "en"), Fallback("nb", "en")]
+public sealed partial class ChainRedirectSite : ISite;
+
+/// <summary>Two non-default locales naming each other before en, in canonical fallback mode.</summary>
+[Site("mutualcanonical", "en", "nb", "nn", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault, FallbackRouting = FallbackRouting.Canonical),
+ Fallback("nn", "nb", "en"), Fallback("nb", "nn", "en")]
+public sealed partial class MutualCanonicalSite : ISite;
+
+/// <summary>The same mutual chains in redirect fallback mode.</summary>
+[Site("mutualredirect", "en", "nb", "nn", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault, FallbackRouting = FallbackRouting.Redirect),
+ Fallback("nn", "nb", "en"), Fallback("nb", "nn", "en")]
+public sealed partial class MutualRedirectSite : ISite;
+
 [Entry("company")]
 public sealed partial record Company : IEntry
 {

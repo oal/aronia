@@ -4,6 +4,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -100,6 +101,9 @@ internal sealed record EntryPublication(Guid EntryId, LoadedEntry After, IReadOn
 {
     /// <summary>Descendants whose routes moved with the entry.</summary>
     public IReadOnlyList<Guid> Moved { get; init; } = [];
+
+    /// <summary>The paths this entry's own routes left, for the publish's route-history write.</summary>
+    public IReadOnlyList<RouteHistoryRow> History { get; init; } = [];
 }
 
 /// <summary>
@@ -755,7 +759,7 @@ internal static class Publisher
         var existing = outcomes.ToDictionary(o => o.After.Entry.Id, o => o.After.Type.IsPage ? (IReadOnlyList<RouteRow>)[.. writes.Inputs.Routes[o.After.Entry.Id]] : []);
         // Tree pages' descendant routes move together, before any entry writes: a non-moving page below two pages that
         // both change belongs to the nearer one, and the others leave its subtree alone (#263).
-        var (movedDescendants, movedFallbacks, movedIn) = await MoveDescendantsAsync(ctx, tree, writes, existing, ct).ConfigureAwait(false);
+        var (movedDescendants, movedFallbacks, movedIn, descendantHistory) = await MoveDescendantsAsync(ctx, tree, writes, existing, ct).ConfigureAwait(false);
         // The entries that link to them show their old addresses.
         var movedReferrers = await Visibilities.ReferrersAsync(ctx, [.. movedDescendants.Values.Concat(movedFallbacks.Values).SelectMany(m => m).Distinct()], ct).ConfigureAwait(false);
         // Reference prefixes the publish's pages leave: removed at the end when nothing is below them any more.
@@ -772,22 +776,23 @@ internal static class Publisher
         try
         {
             var written = new Dictionary<Guid, EntryPublication>();
+            var history = new List<RouteHistoryRow>(descendantHistory);
             var first = ParentsFirst(AppendOrder([.. outcomes.Where(o => o.After.Type.IsTreePage)])).Concat(outcomes.Where(o => !o.After.Type.IsPage)).ToList();
             foreach (var outcome in first)
             {
                 written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, movedFallbacks, movedReferrers, ct).ConfigureAwait(false);
+                history.AddRange(written[outcome.After.Entry.Id].History);
             }
             var sites = outcomes.Select(o => o.After.Entry.SiteId).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
             var mounts = await Routing.SyncAnchorsAsync(ctx, sites, [], [], earlierPaths, ct).ConfigureAwait(false);
             foreach (var outcome in outcomes.Where(o => o.After.Type.IsPage && !o.After.Type.IsTreePage))
             {
                 written[outcome.After.Entry.Id] = await WriteEntryAsync(ctx, outcome, existing[outcome.After.Entry.Id], changesetId, writes, movedDescendants, movedFallbacks, movedReferrers, ct).ConfigureAwait(false);
+                history.AddRange(written[outcome.After.Entry.Id].History);
             }
             var prefixes = await Routing.SyncAnchorsAsync(ctx, sites, ids, released, earlierPaths, ct).ConfigureAwait(false);
 
-            // A redirect from history at a path a page now holds is superseded (pages that swapped paths leave one behind).
-            await ctx.Content.DeleteHistoryRedirectsAsync([.. outcomes.SelectMany(o => o.CanonicalRoutes).Select(r => (r.SiteId, r.Locale, r.Path))], ct).ConfigureAwait(false);
-            // The same for the descendants that moved with them.
+            // The same for the descendants that moved with them: a redirect where a page showed a fallback's content is gone too.
             foreach (var ((site, locale), moved) in movedIn)
             {
                 await ctx.Content.DeleteSupersededRedirectsAsync(site, locale, moved, ct).ConfigureAwait(false);
@@ -797,8 +802,9 @@ internal static class Publisher
             {
                 await ctx.Content.DeleteSupersededRedirectsBelowAsync(anchor, ct).ConfigureAwait(false);
             }
-            // The URLs that only prefix redirects knew, of the pages that left them and of those whose prefix redirect is gone.
-            await Routing.KeepEarlierPathsAsync(ctx, earlierPaths, ct).ConfigureAwait(false);
+            // One history redirect per path the publish left, for the page served there before it, and none over a live
+            // canonical or fallback route now; earlier-prefix candidates are decided in the same place.
+            await Routing.WriteHistoryAsync(ctx, [.. history, .. earlierPaths.Select(Routing.ToHistoryRow)], ct).ConfigureAwait(false);
 
             // Effective visibility down the tree: the placed subtrees of pages whose effective visibility changed (their
             // descendants were locked with the subtrees, LockSubtreesAsync).
@@ -852,12 +858,14 @@ internal static class Publisher
     /// Returns the entries whose canonical routes moved, by the page they moved with and by site and locale, and by page also those that moved
     /// where they show a fallback's content.
     /// </summary>
-    private static async ValueTask<(Dictionary<Guid, SortedSet<Guid>> ByPage, Dictionary<Guid, SortedSet<Guid>> Fallbacks, Dictionary<(string Site, string Locale), List<Guid>> ByLocale)> MoveDescendantsAsync(
+    private static async ValueTask<(Dictionary<Guid, SortedSet<Guid>> ByPage, Dictionary<Guid, SortedSet<Guid>> Fallbacks, Dictionary<(string Site, string Locale), List<Guid>> ByLocale,
+        List<RouteHistoryRow> History)> MoveDescendantsAsync(
         OperationContext ctx, IReadOnlyList<EntryOutcome> tree, PublishWrites writes, IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> existing, CancellationToken ct)
     {
         var movedBy = new Dictionary<Guid, SortedSet<Guid>>();
         var fallbacksBy = new Dictionary<Guid, SortedSet<Guid>>();
         var movedIn = new Dictionary<(string Site, string Locale), List<Guid>>();
+        var history = new List<RouteHistoryRow>();
         var placed = tree.Select(o => (Entry: o.After.Entry.Id, Placement: writes.Inputs.Placements.GetValueOrDefault(o.After.Entry.Id)))
             .Where(p => p.Placement is not null)
             .OrderBy(p => p.Placement!.TreePath, StringComparer.Ordinal)
@@ -899,16 +907,17 @@ internal static class Publisher
                 {
                     continue;
                 }
-                var routes = await ctx.Content.MoveDescendantRoutesAsync(key.SiteId, key.Locale, entry.Id, oldPath, newPath, ctx.Now, expiry, exclusions, ct).ConfigureAwait(false);
+                var routes = await ctx.Content.MoveDescendantRoutesAsync(key.SiteId, key.Locale, entry.Id, oldPath, newPath, exclusions, ct).ConfigureAwait(false);
+                history.AddRange(routes.Select(r => new RouteHistoryRow(key.SiteId, key.Locale, r.OldPath, r.EntryId, r.Kind, ctx.Now, expiry, Replaces: true)));
                 if (routes.Any(r => !r.Canonical))
                 {
                     if (!fallbacksBy.TryGetValue(entry.Id, out var shown))
                     {
                         fallbacksBy[entry.Id] = shown = [];
                     }
-                    shown.UnionWith(routes.Where(r => !r.Canonical).Select(r => r.Entry));
+                    shown.UnionWith(routes.Where(r => !r.Canonical).Select(r => r.EntryId));
                 }
-                var moved = routes.Where(r => r.Canonical).Select(r => r.Entry).ToList();
+                var moved = routes.Where(r => r.Canonical).Select(r => r.EntryId).ToList();
                 if (moved.Count > 0)
                 {
                     if (!movedBy.TryGetValue(entry.Id, out var ids))
@@ -916,15 +925,18 @@ internal static class Publisher
                         movedBy[entry.Id] = ids = [];
                     }
                     ids.UnionWith(moved);
+                }
+                if (routes.Count > 0)
+                {
                     if (!movedIn.TryGetValue(key, out var all))
                     {
                         movedIn[key] = all = [];
                     }
-                    all.AddRange(moved);
+                    all.AddRange(routes.Select(r => r.EntryId));
                 }
             }
         }
-        return (movedBy, fallbacksBy, movedIn);
+        return (movedBy, fallbacksBy, movedIn, history);
     }
 
     /// <summary>
@@ -1153,8 +1165,8 @@ internal static class Publisher
         after = after with { Entry = entry };
 
         var routeChanges = type.IsPage
-            ? await Routing.WriteRoutesAsync(ctx, after, live.Count > 0 || outcome.Routes.Count > 0 ? outcome.Routes : [], existingRoutes, ct, plan.EarlierPaths).ConfigureAwait(false)
-            : new Routing.RouteChanges([], []);
+            ? await Routing.WriteRoutesAsync(ctx, after, live.Count > 0 || outcome.Routes.Count > 0 ? outcome.Routes : [], existingRoutes, ct, plan.EarlierPaths, plan.EarlierFallbackPaths).ConfigureAwait(false)
+            : new Routing.RouteChanges([], type.IsRedirect ? RedirectCacheTags(ctx, outcome) : []);
         var sharedReferrer = false;
         var moved = movedDescendants.GetValueOrDefault(entry.Id) ?? [];
         var below = moved.Concat(movedFallbacks.GetValueOrDefault(entry.Id) ?? []).Distinct().ToList();
@@ -1200,7 +1212,8 @@ internal static class Publisher
         {
             if (plan.Lifecycle == "active" && before.Entry.Lifecycle == "deleted")
             {
-                ctx.Emit(EventTypes.EntryRestored, entry.Id, changesetId, new EntryLifecyclePayload(entry.Type, entry.SiteId), AroniaJson.Context.EntryLifecyclePayload);
+                ctx.Emit(EventTypes.EntryRestored, entry.Id, changesetId, new EntryLifecyclePayload(entry.Type, entry.SiteId), AroniaJson.Context.EntryLifecyclePayload,
+                    type.IsRedirect ? tags : null);
             }
             if (unpublished.Count > 0)
             {
@@ -1236,7 +1249,38 @@ internal static class Publisher
             // A changeset's publish carries them on its own event (its entries' events aren't revalidated one by one).
             publicationTags = [.. tags.Concat(visibilityTags).Distinct(StringComparer.Ordinal)];
         }
-        return new EntryPublication(entry.Id, after, publishedParts, unpublished, changes, outcome.CanonicalRoutes, publicationTags) { Moved = routeChanges.Moved };
+        return new EntryPublication(entry.Id, after, publishedParts, unpublished, changes, outcome.CanonicalRoutes, publicationTags)
+        {
+            Moved = routeChanges.Moved,
+            History = routeChanges.History,
+        };
+    }
+
+    /// <summary>The <c>r:{site}:{locale}</c> tags a manual redirect's changed answer carries: its locale before and after.</summary>
+    private static IReadOnlyList<string> RedirectCacheTags(OperationContext ctx, EntryOutcome outcome)
+    {
+        var tags = new List<string>();
+        void Add(string? siteId, ContentTypeSchema type, JsonObject? data)
+        {
+            foreach (var tag in Routing.RedirectCacheTags(ctx.Schema, siteId, type, data))
+            {
+                if (!tags.Contains(tag, StringComparer.Ordinal))
+                {
+                    tags.Add(tag);
+                }
+            }
+        }
+        Add(outcome.Before.Entry.SiteId, outcome.Before.Type, outcome.Before.Invariant.Published?.Data ?? outcome.Before.Invariant.LastPublished?.Data);
+        Add(outcome.After.Entry.SiteId, outcome.After.Type, outcome.After.Invariant.Published?.Data);
+        foreach (var route in outcome.Redirects)
+        {
+            var tag = $"r:{route.SiteId}:{route.Locale}";
+            if (!tags.Contains(tag, StringComparer.Ordinal))
+            {
+                tags.Add(tag);
+            }
+        }
+        return tags;
     }
 
     /// <summary>

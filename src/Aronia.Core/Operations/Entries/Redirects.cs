@@ -346,7 +346,7 @@ internal static class RedirectReads
                 var withheld = !ctx.Actor.ReadsContent || (ctx.Actor.WithholdsPersonalData && type.TitleFields.Any(type.IsPersonal));
                 targets._entries[id] = (type.Key, withheld ? null : EntryLoader.Title(type, loaded.CurrentFields(FindEntriesHandler.SummaryLocale(ctx, loaded))));
             }
-            targets._routes = (await ctx.Content.GetCanonicalRoutesAsync(ids, ct).ConfigureAwait(false)).Where(r => r.SiteId == site.Id).ToLookup(r => r.EntryId);
+            targets._routes = (await ctx.Content.GetEntryRoutesAsync(ids, ct).ConfigureAwait(false)).SelectMany(g => g).Where(r => r.SiteId == site.Id).ToLookup(r => r.EntryId);
             if (ids.Where(id => !targets._routes.Contains(id)).ToList() is { Count: > 0 } unpublished)
             {
                 Guid[] layers = layer is { } own ? [own, ChangesetRules.SharedLayer] : [ChangesetRules.SharedLayer];

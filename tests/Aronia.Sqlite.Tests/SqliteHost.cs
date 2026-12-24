@@ -35,8 +35,9 @@ internal sealed class SqliteHost : IAsyncDisposable
 
     /// <param name="sqlite">Changes the storage's options.</param>
     /// <param name="path">A database that is there already, and stays; without it the host makes one with a root page.</param>
+    /// <param name="fallback">Serves the main site in canonical fallback mode, so English-only pages have Norwegian fallback routes.</param>
     public static async Task<SqliteHost> StartAsync(Action<AroniaBuilder>? configure = null, IEnumerable<KeyValuePair<string, string?>>? settings = null,
-        Action<SqliteStorageOptions>? sqlite = null, string? path = null)
+        Action<SqliteStorageOptions>? sqlite = null, string? path = null, bool fallback = false)
     {
         var folder = path is null ? Directory.CreateTempSubdirectory("aronia-sqlite-").FullName : null;
         path ??= System.IO.Path.Combine(folder!, "aronia.db");
@@ -54,7 +55,14 @@ internal sealed class SqliteHost : IAsyncDisposable
         builder.Configuration.AddInMemoryCollection(settings);
         builder.AddAronia(cms =>
         {
-            cms.UseSqlite(path, sqlite).AddContentModel<ExampleModel>().AddSite<MainSite>();
+            if (fallback)
+            {
+                cms.UseSqlite(path, sqlite).AddContentModel<FallbackExampleModel>().AddSite<CanonicalMainSite>();
+            }
+            else
+            {
+                cms.UseSqlite(path, sqlite).AddContentModel<ExampleModel>().AddSite<MainSite>();
+            }
             configure?.Invoke(cms);
         });
         var app = builder.Build();

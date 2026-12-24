@@ -242,7 +242,11 @@ internal sealed class RestoreEntryHandler : IOperationHandler<RestoreEntry, Entr
         }
         ctx.RecordSharedStateChange(loaded.Entry.Id);
         await Publisher.RestoreKeyAsync(ctx, loaded, ct).ConfigureAwait(false);
-        ctx.Emit(EventTypes.EntryRestored, loaded.Entry.Id, new EntryLifecyclePayload(loaded.Entry.Type, loaded.Entry.SiteId), AroniaJson.Context.EntryLifecyclePayload);
+        var restoreTags = loaded.Type.IsRedirect
+            ? Routing.RedirectCacheTags(ctx.Schema, loaded.Entry.SiteId, loaded.Type, loaded.Invariant.Published?.Data ?? loaded.Invariant.LastPublished?.Data)
+            : [];
+        ctx.Emit(EventTypes.EntryRestored, loaded.Entry.Id, new EntryLifecyclePayload(loaded.Entry.Type, loaded.Entry.SiteId), AroniaJson.Context.EntryLifecyclePayload,
+            restoreTags.Count > 0 ? restoreTags : null);
         var after = loaded with { Entry = loaded.Entry with { Lifecycle = "active" } };
         await DraftProjection.RefreshAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false);
         return Unpublishing.Result(ctx, await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false), unchanged: false);

@@ -1248,8 +1248,9 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
   403, otherwise), with the visibility it needs (`visibility: ["members"]`). Everything else leaves the entry out as
   now. GraphQL reports it as an error with `extensions.code: "restricted"` and the same `visibility`. *As built
   (M20-A)*: the `visibility` is the effective one, a list of requirements that must all hold (`[["members"]]`), and
-  the problem is `no-store`; a fallback route or a route-history redirect leads to the page, which then says
-  `restricted`.
+  the problem is `no-store`; a fallback route leads to the page, which then says `restricted`. A route-history
+  redirect, also from the old address of a restricted fallback page that later got its own variant, carries the new
+  address to anyone, and following it to the page says `restricted`.
 - **Fields with a visibility** are left out of documents for readers they don't admit, at every path (expanded
   references, batch, GraphQL, typed reads); `where` and `sort` on one are `usage`/`fieldHidden` for such a reader, and
   `select` leaves it out. In the GraphQL schema such a field is nullable. *As built (M20-B)*: omitted from every
@@ -1524,8 +1525,10 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   doesn't name an entry it doesn't show yet, and its `where` and `sort` may read any field, so an edit emits them too,
   not only coming live or going. A publish emits `r:{site}:{locale}` when a path in the locale changes, and when a
   tree page's placement changes (its parent or its place among its siblings) for every locale it is or was live in, so
-  a move among siblings, which changes no path, purges the trees that show the old order. Tree versions
-  (`meta.treeVersion`) count the same `r:` tags.
+  a move among siblings, which changes no path, purges the trees that show the old order. A manual redirect's publish,
+  change (`from`, target, status or `fromLocale`), unpublish, delete, restore, scheduled publish or reroute by a schema
+  plan emits `r:{site}:{locale}` for its site and for its from-path's locale before and after, so answers kept at its
+  old and new addresses and at a redirect there are purged. Tree versions (`meta.treeVersion`) count the same `r:` tags.
   Every GET has a strong `ETag` over the body and answers `If-None-Match` with 304; responses carry
   `Vary: Authorization`, are `private` when they include restricted content or were read with a token (read tokens,
   and so every read of a private site; M4-B), `private, no-store` with a preview token, and the feed is `no-store`. A problem
