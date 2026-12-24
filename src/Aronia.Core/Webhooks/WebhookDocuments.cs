@@ -472,7 +472,7 @@ internal sealed class DocumentGate
 /// the document read from the event type's source as the webhook's reader may read it now, filtered by its
 /// <c>where</c> and shaped by its <c>select</c>.
 /// </summary>
-internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine, AccessOptions access)
+internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine, AccessOptions access, TimeProvider clock)
 {
     private sealed record Item(WebhookRow Webhook, LoggedEvent Event, Guid Entry, DocumentSource Source, Guid? Layer, SiteDefinition Site, string Locale);
 
@@ -1062,7 +1062,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         {
             try
             {
-                reader = await StoredActors.RecheckAsync(session, access, webhook.Reader, ct, lockAccess: false).ConfigureAwait(false);
+                reader = await StoredActors.RecheckAsync(session, access, webhook.Reader, clock.GetUtcNow(), ct, lockAccess: false).ConfigureAwait(false);
             }
             catch (ProblemException problem)
             {

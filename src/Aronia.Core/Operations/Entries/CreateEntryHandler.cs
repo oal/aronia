@@ -270,7 +270,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             if (ctx.Registry.FindServedSite(site) is null)
             {
                 throw Fail.Usage(UsageReason.BadInput, $"This host doesn't serve a site '{site}'.",
-                    $"The sites are: {string.Join(", ", ctx.Registry.ServedSites.Select(s => s.Id))}.");
+                    $"The sites are: {ctx.ServedSiteIds}.");
             }
             return site;
         }
@@ -281,7 +281,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         return ctx.Registry.ServedSites.Count == 1
             ? ctx.Registry.ServedSites[0].Id
             : throw Fail.Usage(UsageReason.BadInput, "Pages, singletons and redirects belong to a site, and this host serves more than one.",
-                $"Name the site: {string.Join(", ", ctx.Registry.ServedSites.Select(s => s.Id))}.");
+                $"Name the site: {ctx.ServedSiteIds}.");
     }
 
     /// <summary>

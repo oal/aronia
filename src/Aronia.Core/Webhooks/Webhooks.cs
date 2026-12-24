@@ -226,7 +226,7 @@ public static class WebhookPayloads
 public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, TimeProvider clock, Hosting.EnvironmentState? environment = null,
     Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null, Schema.SchemaRegistry? registry = null, Hosting.SchemaFollower? follower = null)
 {
-    private readonly WebhookDocumentReader? _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions());
+    private readonly WebhookDocumentReader? _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions(), clock);
 
     public const string Consumer = "webhooks";
 
@@ -371,7 +371,7 @@ public sealed partial class WebhookSender : IDisposable
         HttpMessageHandler? handler = null, Hosting.EnvironmentState? environment = null, Schema.SchemaRegistry? registry = null,
         Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null)
     {
-        _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions());
+        _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions(), clock);
         _registry = registry;
         _environment = environment;
         _storage = storage;

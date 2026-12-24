@@ -299,7 +299,7 @@ public sealed class M10DFixTests
             async Task<UserAccess> OlaAsync()
             {
                 await using var session = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
-                return await AccessGrants.LoadAsync(session.Identity, access, "ola@example.com", Ct);
+                return await AccessGrants.LoadAsync(session.Identity, access, "ola@example.com", null, Ct);
             }
             // The grant doesn't apply, the invitation can't be accepted, the chained token signs in to nothing.
             Assert.DoesNotContain("editor", (await OlaAsync()).Roles);

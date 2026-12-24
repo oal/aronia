@@ -14,6 +14,9 @@ public sealed record IdentityProvider(string Name, string Scheme, string Callbac
 
     /// <summary>Its issuer as user logins are keyed by (the authority without a trailing slash).</summary>
     public string Issuer => Options.Authority!.TrimEnd('/');
+
+    /// <summary>The roles its groups can map to; null when a sign-in through it reads no groups.</summary>
+    public IReadOnlySet<string>? Roles => Options.RoleClaim is { Length: > 0 } ? Options.RoleMappings.Values.SelectMany(r => r).ToHashSet(StringComparer.Ordinal) : null;
 }
 
 /// <summary>

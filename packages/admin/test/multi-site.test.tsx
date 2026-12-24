@@ -99,6 +99,19 @@ describe("the site switcher and what follows it", () => {
     expect(listCalls(fake.calls).every((c) => url(c).searchParams.get("site") === "main")).toBe(true);
   });
 
+  it("follows the one site the host lists for someone whose grants reach no other", async () => {
+    const base = libraryHost({ twoSites: true, oneSiteAccess: true });
+    const fake = fakeHost((call) => {
+      const answer = base(call);
+      if (url(call).pathname !== "/api/authoring/v1/sites") return answer;
+      const body = (answer as { body: { items: { id: string }[] } }).body;
+      return { status: 200, body: { items: body.items.filter((s) => s.id === "main"), limited: true } };
+    });
+    renderAt("/admin/changesets", fake);
+    await waitFor(() => expect(listCalls(fake.calls).some((c) => url(c).searchParams.get("site") === "main")).toBe(true));
+    expect(document.body.textContent).not.toContain("Events");
+  });
+
   it("offers All sites to someone who reads both", async () => {
     sessionStorage.setItem("aronia:site", "events");
     renderAt("/admin/changesets", fakeHost(libraryHost({ twoSites: true })));

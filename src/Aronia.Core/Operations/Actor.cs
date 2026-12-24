@@ -58,6 +58,36 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
         };
     }
 
+    /// <summary>The actor with what a user's access gives with its scopes (<see cref="WithGrants"/>), and what they would hold besides (<see cref="Lapsed"/>).</summary>
+    public Actor WithAccess(Access.UserAccess userAccess, Access.AccessOptions access)
+    {
+        ArgumentNullException.ThrowIfNull(userAccess);
+        return WithGrants(userAccess.Grants, access) with { Lapsed = LapsedOf(userAccess, access, Scopes) };
+    }
+
+    /// <summary>The rights roles that don't count now would add with these scopes, by provider: none where the roles that count give as much with them.</summary>
+    public static IReadOnlyList<Access.LapsedRights> LapsedOf(Access.UserAccess? userAccess, Access.AccessOptions access, IReadOnlyList<string> scopes)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+        ArgumentNullException.ThrowIfNull(scopes);
+        return userAccess is not { Lapsed: { Count: > 0 } lapsed } ? []
+            : [.. lapsed.Where(l => !Access.AccessGrants.Covers(access, userAccess.Grants, l.Grant, scopes))
+                .GroupBy(l => (l.Provider, Removed: !access.GivesRole(l.Provider, l.Grant.Role))).OrderBy(g => g.Key.Removed).Select(g => new Access.LapsedRights(access.ProviderLabel(g.Key.Provider),
+                Access.AccessRules.EffectiveSomewhere([.. g.Select(l => l.Grant)], access.AllRoles, scopes)) { Removed = g.Key.Removed })];
+    }
+
+    /// <summary>
+    /// What roles mapped from identity providers would give this session, connection, token or stored work, had its user signed in through
+    /// them lately (docs/spec/09-security.md#mapped-roles-and-connections): for saying so when something is refused, never a right.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<Access.LapsedRights> Lapsed { get; init; } = [];
+
+    /// <summary>A refusal for a permission the actor lacks, saying what to do when roles that don't count now may be why.</summary>
+    internal Problems.Problem Explain(Problems.Problem refusal) =>
+        Lapsed.Count == 0 || refusal.Reason != Problems.ReasonRef.From(Problems.RefusedReason.MissingPermission).Reason || refusal.Extensions?.ContainsKey("provider") == true ? refusal
+            : refusal with { Hint = $"{Lapsed[0].Hint} {refusal.Hint}", Extensions = Lapsed[0].Facts(refusal.Extensions) };
+
     /// <summary>
     /// The site's own code acting through operations (docs/spec/10-platform.md#event-handlers): an event handler or a job,
     /// as <c>system:{name}</c>. It holds what <c>Aronia:Access:Grants</c> gives that id (a grant whose user is
@@ -150,6 +180,12 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     /// <summary>Whether the actor may read entries of a site at all: a site limit narrows reading too.</summary>
     public bool ReadsSite(string? site) =>
         Grants is null || site is null || Grants.Any(g => g.Allows(Access.Permissions.ContentRead) && (g.Limits.Site is null || g.Limits.Site == site));
+
+    /// <summary>
+    /// Whether the actor is told of a site at all (its addresses in <c>sites.list</c>, its id where a hint lists the sites): one it
+    /// reads, or one a grant of it names. Without a site limit, every site.
+    /// </summary>
+    public bool SeesSite(string site) => ReadsSite(site) || Grants!.Any(g => g.Limits.Site == site);
 
     /// <summary>
     /// Whether the actor reads content anywhere (<c>content.read</c>). One that doesn't may still write: what its writes answer

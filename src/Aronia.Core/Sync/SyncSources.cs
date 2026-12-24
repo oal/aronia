@@ -18,6 +18,19 @@ public sealed class SyncOptions
     /// <summary>The sources by name (<c>prod</c>, <c>staging</c>): what <c>aronia sync pull --from &lt;name&gt;</c> reads.</summary>
     public Dictionary<string, SyncSourceOptions> Sources { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The environments that may push content to this one (<c>sync.push</c>), each by its name (<c>Aronia:EnvironmentName</c>
+    /// there) or its database's id (<c>aronia env status</c> there). With none listed, no push is taken, except by a development
+    /// environment, which then takes any. The sender states both itself: what lets it in is still its token here.
+    /// </summary>
+    public IList<string> PushFrom { get; } = [];
+
+    /// <summary>Whether an environment that says it is <paramref name="environment"/> may push to this one, of the kind <paramref name="kind"/>.</summary>
+    internal bool AcceptsPush(SyncEnvironment environment, string kind) =>
+        PushFrom.Count == 0
+            ? kind == "development"
+            : PushFrom.Any(listed => string.Equals(listed.Trim(), environment.Name, StringComparison.OrdinalIgnoreCase) || (Guid.TryParse(listed, out var id) && id == environment.Id));
+
     /// <summary>The entries one <c>sync.pull</c> call reads from the source's change feed (default 100, at most 500).</summary>
     public int PageSize { get; set; } = 100;
 

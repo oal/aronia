@@ -806,7 +806,7 @@ Pull content from a source environment into this one (--env) with sync.pull, ste
 
 ## `aronia sync push`
 
-Push this environment's (--env) changes to another (--to) as a sync changeset there (sync.changes here, sync.push there): applied directly in a development target, waiting for a person's approval everywhere else. Files the target lacks are uploaded first.
+Push this environment's (--env) changes to another (--to) as a sync changeset there (sync.changes here, sync.push there): applied directly in a development target, waiting for a person's approval everywhere else. Outside development the target must list this environment by name in Aronia:Sync:PushFrom. Files the target lacks are uploaded first.
 
 | Option | Description |
 |---|---|
