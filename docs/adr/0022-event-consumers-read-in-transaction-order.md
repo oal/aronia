@@ -79,8 +79,9 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    schedule or review it), then entry locks in id order (advisory, before the first write), and after them, in the same
    statement, a share of the **covering lock** (advisory, `entries`), which it only tries for. A plan naming a changeset
    that already exists takes its lock exclusively before any entry or placement lock, whether or not it publishes
-   (`PlanExecutor.ApplyAsync`), and a run's chunk does the same (`ApplyStepsAsync`); so the plan has the changeset to
-   itself: no other writer can hold an entry, placement or layer lock in it, and its state is checked under the lock.
+   (`PlanExecutor.ApplyAsync`), and a run's chunk does the same (`ApplyStepsAsync`); so no other
+   write into the changeset holds an entry, placement or layer lock in it, and its state is checked under the lock. (A move in
+   the shared draft, a direct publish and a schema plan can take its layer's lock without it; they come before or after the plan's.)
    A plan with a new changeset needs no lock on it, since no other transaction sees it. A transaction over very many entries takes the covering
    lock exclusively instead of a lock per entry ([below](#many-entries-179)). Whatever publishes takes the publish lock before its
    entries, a plan with `publish: true` included; the Postgres store refuses the publish lock after entry locks.

@@ -557,6 +557,8 @@ internal static class DraftProjection
         var exclusiveLayers = new HashSet<Guid>(droppedLayers);
         if (moving)
         {
+            // The shared draft's too when the page has no draft there: its place is shared.
+            exclusiveLayers.Add(ChangesetRules.SharedLayer);
             exclusiveLayers.UnionWith(lockLayers);
         }
         if (publishing is { } publishedLayer && lockLayers.Contains(publishedLayer))

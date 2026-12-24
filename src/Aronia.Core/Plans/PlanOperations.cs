@@ -438,8 +438,7 @@ internal static class PlanExecutor
         var keyless = KeylessIds(ctx, plan, offset, chunk.Steps.Count);
         // The entries of later chunks that this chunk makes first (CreateFirstAsync) are written here too, and may replace an
         // entry left behind in a finished changeset (ExistingAsync): they are locked with the chunk's own.
-        var laterCreates = LaterCreates(ctx, plan, offset, chunk.Steps.Count, names).ToHashSet();
-        var locked = await LockAsync(ctx, chunk, IdOf, ct, [.. keyless.Values, .. laterCreates]).ConfigureAwait(false);
+        var locked = await LockAsync(ctx, chunk, IdOf, ct, [.. keyless.Values, .. LaterCreates(ctx, plan, offset, chunk.Steps.Count, names)]).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
         var warnings = new List<WriteWarning>();
         var tracking = plan.Publish ? null : new PlanWarnings();

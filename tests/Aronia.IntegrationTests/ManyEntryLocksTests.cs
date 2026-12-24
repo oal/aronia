@@ -204,6 +204,33 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         Assert.Equal(0, await DeadlocksAsync(host));
     }
 
+    /// <summary>A move changes an unpublished page's path in every changeset that drafts it: many of them become one global lock.</summary>
+    [Fact]
+    public async Task Moving_an_unpublished_page_drafted_in_very_many_changesets_takes_the_global_lock()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var guides = await Routes.PageAsync(host, "guides", root);
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("p", "Heading p", site: "main", parent: root));
+        using var gate = new SemaphoreSlim(8);
+        await Task.WhenAll(Enumerable.Range(0, 1500).Select(async i =>
+        {
+            await gate.WaitAsync(Ct);
+            try
+            {
+                var cs = await Cs.CreateAsync(host, "C" + i);
+                (await Cs.PatchAsync(host, page, cs, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }));
+        (await host.Authoring.PostJson($"entries/{page}/move", new JsonObject { ["parent"] = guides })).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
     /// <summary>
     /// A page's move locks the page, then its subtree. A writer who waits for the page meanwhile doesn't hold a share of the
     /// covering lock, or the two would wait for each other.
