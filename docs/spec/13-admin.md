@@ -1996,8 +1996,8 @@ offers "Everyone's connections" only with `tokens.manage`.
 *Removing a passkey* ends the browser sessions that were started, or last stepped up, with it, and its question says so ([09](09-security.md#identity)): that
 other browsers are signed out and this one isn't, or, where this session was started with it (`current`), that it is signed out here too; the page
 then goes to the sign-in. *Roles from an identity provider* (`access.mine`'s `providerRoles`): the connections page says until when they count for connections and personal
-tokens. When they don't count in this session either (it was started with a passkey, say), a notice under the top line of every page says so, with *Sign out to sign in
-again* (`signInAgain`; the refusal of `access.mine` itself when the person has nothing else); for a provider that isn't set up any more it says to ask for a role given here ([09](09-security.md#mapped-roles-and-connections)).
+tokens. When they don't count in this session either (it was started with a passkey, say), a notice between the top line and the page says so on every page with the frame, and scrolls away with the page, with *Sign out to sign in
+again* (`signInAgain`; the refusal of `access.mine` itself when the person has nothing else); for a provider that doesn't give roles here any more it says to ask for a role given here ([09](09-security.md#mapped-roles-and-connections)).
 
 *As built (M16-D)*: Settings is at most 960 px wide; passkeys and connections are one hairline panel each (a passkey's
 icon neutral, not tinted). Stories: General (the browser's language, no user, a phone), Passkeys (none, one, several)

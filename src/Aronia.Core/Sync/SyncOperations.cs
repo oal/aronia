@@ -406,8 +406,8 @@ internal sealed class SyncPushHandler(SyncOptions options, Operations.HostInfo? 
                 options.PushFrom.Count == 0
                     ? "This environment takes no pushes: Aronia:Sync:PushFrom lists no environment."
                     : $"This environment takes no pushes from '{op.Changes.Environment.Name}': Aronia:Sync:PushFrom doesn't list it.",
-                $"To take them, add the sender's name to the list Aronia:Sync:PushFrom in this environment's configuration, beside what is there, under a number it doesn't use yet " +
-                $"(Aronia:Sync:PushFrom:{options.PushFrom.Count}={op.Changes.Environment.Name}), and restart it.");
+                $"To take them, add the sender's name to the list Aronia:Sync:PushFrom in this environment's configuration, beside what is there, under a number that list doesn't use yet " +
+                $"(Aronia:Sync:PushFrom:<number>={op.Changes.Environment.Name}), and restart it.");
         }
         // Another environment's published content, into the sync changeset: a person's open form doesn't stop it.
         ctx.LeasesExempt = true;

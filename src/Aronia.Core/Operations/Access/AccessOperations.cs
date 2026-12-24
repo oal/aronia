@@ -58,14 +58,14 @@ public sealed record AccessView(
 
 /// <summary>
 /// An identity provider, as people see it called, whose roles don't count until the person signs in through it again;
-/// <paramref name="Removed"/> when it isn't configured any more, so they can't.
+/// <paramref name="Removed"/> when it doesn't give roles here any more (it isn't configured, or its groups aren't read), so they can't.
 /// </summary>
 public sealed record ProviderSignIn(string Provider, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Removed);
 
 /// <summary>
 /// Roles mapped from an identity provider's groups (<paramref name="Provider"/>, as people see it called), confirmed at the
 /// person's last sign-in through it; after <paramref name="CountsUntil"/> they count only once they sign in there again, except in a session such a
-/// sign-in started. <see cref="Removed"/>: the provider isn't configured any more, so nobody can.
+/// sign-in started. <see cref="Removed"/>: the provider doesn't give roles here any more, so nobody can.
 /// </summary>
 public sealed record ProviderRoles(string Provider, IReadOnlyList<string> Roles, DateTimeOffset ConfirmedAt, DateTimeOffset CountsUntil, bool Lapsed)
 {
@@ -190,7 +190,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
                 .GroupBy(g => AccessGrants.Provider(g.Grant)!, StringComparer.Ordinal)
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => new ProviderRoles(ctx.Access.ProviderLabel(g.Key), [.. g.Select(r => r.Grant.Role).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
-                    g.Min(r => r.Grant.ConfirmedAt ?? r.Grant.CreatedAt), g.Min(r => r.Until!.Value), g.Min(r => r.Until!.Value) <= ctx.Now) { Removed = !ctx.Access.HasProvider(g.Key) })];
+                    g.Min(r => r.Grant.ConfirmedAt ?? r.Grant.CreatedAt), g.Min(r => r.Until!.Value), g.Min(r => r.Until!.Value) <= ctx.Now) { Removed = !ctx.Access.GivesRoles(g.Key) })];
         }
         return new AccessView(new AccessActor(actor.Kind, actor.Id, actor.Name, actor.Client, actor.Agent), [.. actor.Scopes], permissions,
             mayPublish && approval is null, approval, await ChangesetReviews.MayApproveAsync(actor, policy, catalog, ct).ConfigureAwait(false), sites, allowed, preferences)

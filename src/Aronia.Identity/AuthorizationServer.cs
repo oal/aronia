@@ -448,10 +448,11 @@ public sealed partial class AuthorizationServer(
         var userAccess = await AccessGrants.LoadAsync(session.Identity, access, user.Id, at: null, cancellationToken).ConfigureAwait(false);
         var asConnection = await AccessGrants.LoadAsync(session.Identity, access, user.Id, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         var offered = request.Scopes.Where(s => Offers(s, userAccess.Permissions)).ToList();
+        var lapsed = Actor.LapsedOf(asConnection, access, offered);
         return new PendingConsent(id, user, request, row.Csrf, offered, userAccess.Any)
         {
-            SignInAgain = [.. asConnection.Lapsed.Where(l => access.HasProvider(l.Provider)).Select(l => access.ProviderLabel(l.Provider)).Distinct(StringComparer.Ordinal)],
-            RemovedProviders = [.. asConnection.Lapsed.Where(l => !access.HasProvider(l.Provider)).Select(l => access.ProviderLabel(l.Provider)).Distinct(StringComparer.Ordinal)],
+            SignInAgain = [.. lapsed.Where(l => !l.Removed).Select(l => l.Provider).Distinct(StringComparer.Ordinal)],
+            RemovedProviders = [.. lapsed.Where(l => l.Removed).Select(l => l.Provider).Distinct(StringComparer.Ordinal)],
         };
     }
 

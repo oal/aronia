@@ -15,6 +15,7 @@
 // page's entry can be edited here: plain text in place, the rest over the page (`FieldSurface`) on a double-click, Enter
 // or Alt-click, or from the bar's Edit {field} after a click; on a phone a tap selects, and the bar opens the drawer.
 // A site whose overlay doesn't open fields (an older package) keeps what it had. Holds no rule.
+import { RolesNotCounting } from "../../components/Shell.js";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -92,6 +93,7 @@ export function FullScreenPreviewPage({ search }: { search: FullScreenSearch }) 
     return (
       <main className="fs-missing" id="main">
         <h1 className="visually-hidden">{t("fullScreen.noSite.title")}</h1>
+        <RolesNotCounting />
         <EmptyState icon="preview" title={t("fullScreen.noSite.title")}>
           <p>{t("fullScreen.noSite.text")}</p>
           <p>

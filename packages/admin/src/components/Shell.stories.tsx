@@ -137,7 +137,7 @@ export const Phone: Story = {
 /** Signed in with a passkey long after the last sign-in through the identity provider: its roles don't count, and the frame says how to have them again. */
 export const RolesNotCounting: Story = { parameters: { fakeHost: settingsHost({ providerRoles: "lapsed", signInAgain: true }) } };
 
-/** The provider isn't set up here any more. */
+/** The provider doesn't give roles here any more. */
 export const RolesOfARemovedProvider: Story = { parameters: { fakeHost: settingsHost({ providerRoles: "removed", signInAgain: true }) } };
 
 /** On a phone. */

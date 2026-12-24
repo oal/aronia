@@ -12,15 +12,16 @@ namespace Aronia.Sqlite;
 /// </summary>
 internal sealed partial class SqliteIdentityStore
 {
-    public async ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, DateTimeOffset? mappedSince, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, DateTimeOffset? mappedSince,
+        IReadOnlyCollection<string>? mappedFrom, CancellationToken ct) =>
         roles.Count == 0 ? [] : await ListAsync(
             """
             SELECT DISTINCT g.user_id FROM grants g JOIN users u ON u.id = g.user_id
             WHERE g.role IN (SELECT value FROM json_each($1)) AND g.limits_key = '' AND u.disabled_at IS NULL
               AND NOT (u.last_sign_in_at IS NULL AND u.invited_at IS NOT NULL) AND ($2 OR NOT g.local_developer)
-              AND ($3 IS NULL OR g.source NOT LIKE 'provider:%' OR coalesce(g.confirmed_at, g.created_at) > $3)
+              AND ($3 IS NULL OR g.source NOT LIKE 'provider:%' OR (coalesce(g.confirmed_at, g.created_at) > $3 AND ($4 OR g.source IN (SELECT value FROM json_each($5)))))
             ORDER BY g.user_id
-            """, r => r.GetString(0), ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants), Sql.Time(mappedSince)).ConfigureAwait(false);
+            """, r => r.GetString(0), ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants), Sql.Time(mappedSince), Sql.Bool(mappedFrom is null), Sql.TextArray(mappedFrom ?? [])).ConfigureAwait(false);
 
     public async ValueTask LockInviteesAsync(string inviterId, CancellationToken ct) => await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
 

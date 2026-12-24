@@ -44,8 +44,11 @@ public sealed class AccessOptions
     /// <summary>What people see a provider called, by its name (<see cref="Users.UserOptions.ProviderLabel"/>).</summary>
     public Func<string, string> ProviderLabel { get; private set; } = static name => name;
 
-    /// <summary>Whether an identity provider, by its name, is configured here: its mapped roles can be confirmed by signing in.</summary>
-    public Func<string, bool> HasProvider { get; private set; } = static _ => true;
+    /// <summary>The names of the identity providers a sign-in through reads groups from here; null when nothing says which.</summary>
+    public IReadOnlyCollection<string>? RoleProviders { get; private set; }
+
+    /// <summary>Whether signing in through an identity provider, by its name, can confirm its mapped roles: it is configured here, and its groups are read.</summary>
+    public bool GivesRoles(string provider) => RoleProviders?.Contains(provider) != false;
 
     /// <summary>Records the identity providers' rule for mapped roles: a zero <see cref="MappedRoleRule.MaxAge"/> turns it off.</summary>
     public AccessOptions ForProviders(MappedRoleRule rule)
@@ -53,7 +56,7 @@ public sealed class AccessOptions
         ArgumentNullException.ThrowIfNull(rule);
         MappedRolesMaxAge = rule.MaxAge > TimeSpan.Zero ? rule.MaxAge : null;
         ProviderLabel = rule.Label;
-        HasProvider = rule.Configured;
+        RoleProviders = rule.Providers;
         return this;
     }
 
@@ -198,4 +201,4 @@ public sealed class AccessGrant
 /// (<see cref="AccessOptions.ForProviders"/>): how long after a sign-in they count, what people see a provider called,
 /// and whether one is configured.
 /// </summary>
-public sealed record MappedRoleRule(TimeSpan MaxAge, Func<string, string> Label, Func<string, bool> Configured);
+public sealed record MappedRoleRule(TimeSpan MaxAge, Func<string, string> Label, IReadOnlyCollection<string> Providers);

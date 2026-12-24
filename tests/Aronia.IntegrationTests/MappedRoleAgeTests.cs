@@ -264,6 +264,74 @@ public sealed partial class RemoteMcpTests
     }
 
     [Fact]
+    public async Task Nothing_asks_to_sign_in_again_for_a_role_the_tokens_scopes_leave_nothing_more_of()
+    {
+        await using var corp = await FakeOidcProvider.StartAsync();
+        await using var setup = await StartAsync(extra: MappedRoles(corp));
+        var host = setup.Host;
+        using var key = new SoftwarePasskey();
+        using (var first = await NinaSignsInAsync(setup, corp))
+        {
+            using var page = await SessionClientAsync(setup, first);
+            await AddPasskeyAsync(setup, page, key, "Phone");
+        }
+        // What an editor may do besides a viewer, content:read leaves nothing of.
+        (await host.Authoring.PutJson($"users/{Nina}/roles", new JsonObject { ["roles"] = new JsonArray("viewer") })).Expect(HttpStatusCode.OK);
+        var reads = await NinaConnectsAsync(setup, "content:read");
+        var writes = await NinaConnectsAsync(setup, "content:read content:write");
+        host.Clock.Advance(TimeSpan.FromDays(8));
+        foreach (var (connection, asks) in new[] { (reads, false), (writes, true) })
+        {
+            var tokens = await RefreshedAsync(setup, connection);
+            await using var claude = await ConnectAsync(setup, (string)tokens["access_token"]!);
+            Assert.Equal(asks, claude.ServerInstructions!.Contains("Corp SSO", StringComparison.Ordinal));
+            Assert.Equal(asks, Structured(await claude.CallToolAsync("whoami", cancellationToken: Ct))["signInAgain"] is not null);
+        }
+        // The consent page goes by the scopes it offers.
+        using var later = await SignedInWithAsync(setup, key);
+        foreach (var (scope, asks) in new[] { ("content:read", false), ("content:read content:write", true) })
+        {
+            var (url, _, _) = AuthorizeUrl(setup, scope);
+            await later.FollowAsync(url, cancellationToken: Ct);
+            await later.SignInAsync(null, cancellationToken: Ct);
+            Assert.Contains("name=\"scope\"", later.Html, StringComparison.Ordinal);
+            Assert.Equal(asks, later.Html!.Contains("data-sign-in-again", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task A_sign_in_that_reads_no_groups_confirms_no_roles()
+    {
+        await using var corp = await FakeOidcProvider.StartAsync();
+        // The provider stays, but its groups aren't mapped any more.
+        var configuration = MappedRoles(corp);
+        configuration.Remove("Aronia:Identity:Providers:corp:RoleClaim");
+        configuration.Remove("Aronia:Identity:Providers:corp:RoleMappings:cms-editors:0");
+        await using var setup = await StartAsync(extra: configuration);
+        var host = setup.Host;
+        using (await NinaSignsInAsync(setup, corp))
+        {
+        }
+        await using (var write = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await write.Identity.SetGrantsAsync(Nina, "provider:corp", ["editor"], host.Clock.GetUtcNow(), Ct);
+            await write.CommitAsync(Ct);
+        }
+        using var laptop = host.CreateAuthoringClient(await NinasTokenAsync(setup));
+        host.Clock.Advance(TimeSpan.FromDays(6));
+        using (await NinaSignsInAsync(setup, corp))
+        {
+        }
+        (await laptop.GetJson("sites")).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromDays(1));
+        using var again = await NinaSignsInAsync(setup, corp);
+        var refused = (await laptop.GetJson("sites")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        // Signing in there wouldn't help, so nothing asks for it.
+        Assert.Contains("'Corp SSO' doesn't give roles here any more", (string?)refused["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("/auth/signin", (string?)refused["hint"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Roles_of_a_provider_that_is_gone_say_so_instead_of_naming_its_sign_in()
     {
         await using var corp = await FakeOidcProvider.StartAsync();
@@ -285,7 +353,7 @@ public sealed partial class RemoteMcpTests
         host.Clock.Advance(TimeSpan.FromDays(8));
         using var laptop = host.CreateAuthoringClient(secret);
         var refused = (await laptop.GetJson("sites")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
-        Assert.Contains("'old' isn't set up here any more", (string?)refused["hint"], StringComparison.Ordinal);
+        Assert.Contains("'old' doesn't give roles here any more", (string?)refused["hint"], StringComparison.Ordinal);
         Assert.DoesNotContain("/auth/signin", (string?)refused["hint"], StringComparison.Ordinal);
         Assert.True((bool)refused["providerRemoved"]!);
         (await host.Authoring.PutJson($"users/{Nina}/roles", new JsonObject { ["roles"] = new JsonArray("viewer") })).Expect(HttpStatusCode.OK);

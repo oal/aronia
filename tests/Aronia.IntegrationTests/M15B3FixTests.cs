@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Aronia.Identity;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Users;
@@ -124,6 +125,40 @@ public sealed class M15B3FixTests
         Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "mia@example.com", Roles = ["viewer"] }, dryRun: true));
         await MappedAsync("mia@example.com", host.Clock.GetUtcNow());
         Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }));
+    }
+
+    private static (string, string)[] Corp(string? claim) =>
+    [
+        ("Aronia:Identity:Providers:corp:Authority", "https://sso.example.com"), ("Aronia:Identity:Providers:corp:ClientId", "cms"),
+        .. claim is null ? Array.Empty<(string, string)>() : [("Aronia:Identity:Providers:corp:RoleClaim", claim)],
+    ];
+
+    [Theory]
+    [InlineData("corp", true, null, true)]
+    [InlineData("corp", false, null, false)]
+    [InlineData("old", true, null, false)]
+    // Without a limit it counts for good, whatever becomes of the provider.
+    [InlineData("old", true, "0", true)]
+    public async Task A_mapped_role_no_sign_in_can_confirm_doesnt_count_for_who_can_give_roles_back(string provider, bool readsGroups, string? maxAge, bool counts)
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddIdentity(),
+            configuration: Staging([("Aronia:Identity:Issuer", "https://cms.example.com"), .. Corp(readsGroups ? "groups" : null), .. maxAge is null ? Array.Empty<(string, string)>() : [("Aronia:Identity:MappedRolesMaxAge", maxAge)]]));
+        await SignedInAsync(host, "anne@example.com", "admin");
+        await SignedInAsync(host, "mia@example.com", null);
+        async Task MappedAsync(string user, params string[] roles)
+        {
+            await using var write = await host.Services.GetRequiredService<Aronia.Storage.IStorage>().BeginAsync(Ct);
+            await write.Identity.SetGrantsAsync(user, "provider:" + provider, roles, host.Clock.GetUtcNow(), Ct);
+            await write.CommitAsync(Ct);
+        }
+        // Mia's still counts for what she may do, but only for some days.
+        await MappedAsync("mia@example.com", "admin");
+        Assert.Equal(counts ? null : "lastRoleManager", await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }, dryRun: true));
+        Assert.Equal(counts ? null : "lastRoleManager", await RefusalAsync(host, new DisableUser { User = "anne@example.com" }, dryRun: true));
+        // Nor does one of Anne's own keep it for her.
+        await MappedAsync("mia@example.com");
+        await MappedAsync("anne@example.com", "admin");
+        Assert.Equal(counts ? null : "lastRoleManager", await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }, dryRun: true));
     }
 
     [Fact]

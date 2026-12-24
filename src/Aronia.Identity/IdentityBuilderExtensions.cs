@@ -74,7 +74,7 @@ public static class IdentityBuilderExtensions
         // How long the roles its providers' groups map to count, for the core's access rules.
         services.TryAddSingleton(sp => new Aronia.Operations.Access.MappedRoleRule(sp.GetRequiredService<IOptions<AroniaIdentityOptions>>().Value.MappedRolesMaxAge,
             sp.GetRequiredService<Aronia.Operations.Users.UserOptions>().ProviderLabel,
-            name => sp.GetRequiredService<Aronia.Operations.Users.UserOptions>().ProviderLabels.Any(p => p.Name == name)));
+            [.. IdentityProviders.Configured(sp.GetRequiredService<IOptions<AroniaIdentityOptions>>().Value).Where(p => p.ReadsRoles).Select(p => p.Name)]));
         services.TryAddSingleton<IUserLinks, IdentityLinks>();
         // Recovery links go out from the worker's scheduler, never inside the request that asked for them.
         // (AddMcp() adds identity too, so a host calling both gets the job once.)

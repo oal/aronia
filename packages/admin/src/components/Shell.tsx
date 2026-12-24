@@ -131,10 +131,10 @@ export function Frame({ children }: { children: ReactNode }) {
               <GlobalSearch />
               <AssistantButton />
             </div>
-            <RolesNotCounting />
             <WorkingInClosed />
             <WorkingInLeft />
           </header>
+          <RolesNotCounting />
           <main ref={mainRef} id="main" className="app-main" tabIndex={-1}>
             {children}
           </main>
@@ -149,16 +149,17 @@ export function Frame({ children }: { children: ReactNode }) {
 /**
  * Roles from an identity provider that don't count in this session, because the person's last sign-in through it is too long ago
  * (docs/spec/09-security.md#mapped-roles-and-connections): what is missing here, and the way to have it again. When nothing else lets them
- * in, access.mine itself is refused and names the provider.
+ * in, access.mine itself is refused and names the provider. It is under the top line and not in it: the top line stays while the page scrolls,
+ * and a small window has no room for both (packages/admin/DESIGN.md, Layout). The routes without the frame show it where they have nothing to show.
  */
-function RolesNotCounting() {
+export function RolesNotCounting() {
   const { t } = useI18n();
   const access = useAccess();
   const { signOut, problem } = useSignOut();
   const from = access.data ? (access.data.signInAgain ?? []) : refusedProvider(access.error);
   if (from.length === 0) return null;
   return (
-    <>
+    <div className="roles-notice">
       {from.map(({ provider, removed }) => (
         <div key={provider} className="working-closed" role="status" data-testid="roles-not-counting">
           <Icon name="alert" />
@@ -173,7 +174,7 @@ function RolesNotCounting() {
         </div>
       ))}
       <SignOutProblem problem={problem} />
-    </>
+    </div>
   );
 }
 

@@ -41,10 +41,10 @@ public sealed record LapsedGrant(GrantedRole Grant, string Provider, DateTimeOff
 /// <summary>What an actor would hold besides, had its user signed in lately through a provider (<paramref name="Provider"/>, as people see it called).</summary>
 public sealed record LapsedRights(string Provider, IReadOnlyList<string> Permissions)
 {
-    /// <summary>Whether the provider isn't configured here any more, so nobody can sign in through it.</summary>
+    /// <summary>Whether the provider doesn't give roles here any more (it isn't configured, or its groups aren't read), so no sign-in brings them back.</summary>
     public bool Removed { get; init; }
 
-    /// <summary>What a problem says of it for programs: <c>provider</c>, and <c>providerRemoved</c> when it isn't configured any more.</summary>
+    /// <summary>What a problem says of it for programs: <c>provider</c>, and <c>providerRemoved</c> when it doesn't give roles here any more.</summary>
     internal JsonObject Facts(JsonObject? others = null)
     {
         var facts = others?.DeepClone().AsObject() ?? [];
@@ -58,7 +58,7 @@ public sealed record LapsedRights(string Provider, IReadOnlyList<string> Permiss
 
     /// <summary>What to do about it.</summary>
     public string Hint => Removed
-        ? $"The identity provider '{Provider}' isn't set up here any more, so signing in can't bring its roles back. Ask an administrator for a role given in Aronia, or to set the provider up again."
+        ? $"The identity provider '{Provider}' doesn't give roles here any more, so signing in can't bring them back. Ask an administrator for a role given in Aronia, or to set the provider's roles up again."
         : $"Sign in again through {Provider} on the host's sign-in page (/auth/signin; sign out there first if you are signed in another way). It works again at once: keep the connection or token.";
 }
 
@@ -153,14 +153,31 @@ public static class AccessGrants
         };
     }
 
+    /// <summary>
+    /// Whether a stored grant counts at a moment and can go on counting: not a mapped one whose time is over, nor one whose time will be with
+    /// no sign-in that could confirm it. What may be relied on for someone still being able to give roles back.
+    /// </summary>
+    public static bool Lasts(AccessOptions access, UserGrantRow grant, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+        return CountsUntil(access, grant) is not { } until || (until > at && access.GivesRoles(Provider(grant)!));
+    }
+
     /// <summary>Whether roles give everything a stored grant's does, where it does, so nothing is lost without it.</summary>
     public static bool Covers(AccessOptions access, IReadOnlyList<GrantedRole> roles, UserGrantRow grant)
     {
+        ArgumentNullException.ThrowIfNull(grant);
+        return Covers(access, roles, new GrantedRole(grant.Role, grant.Limits), ["*"]);
+    }
+
+    /// <summary>Whether roles give everything another role does, where it does, as a token's scopes narrow them both.</summary>
+    public static bool Covers(AccessOptions access, IReadOnlyList<GrantedRole> roles, GrantedRole role, IReadOnlyList<string> scopes)
+    {
         ArgumentNullException.ThrowIfNull(access);
         ArgumentNullException.ThrowIfNull(roles);
-        ArgumentNullException.ThrowIfNull(grant);
-        var given = AccessRules.GrantedSomewhere([.. roles.Where(r => r.Limits.IsEmpty || r.Limits == grant.Limits)], access.AllRoles);
-        return AccessRules.GrantedSomewhere([new GrantedRole(grant.Role, grant.Limits)], access.AllRoles)
+        ArgumentNullException.ThrowIfNull(role);
+        var given = AccessRules.EffectiveSomewhere([.. roles.Where(r => r.Limits.IsEmpty || r.Limits == role.Limits)], access.AllRoles, scopes);
+        return AccessRules.EffectiveSomewhere([role], access.AllRoles, scopes)
             .All(p => p == Permissions.All ? given.Contains(p) : AccessRules.Allows(given, p));
     }
 }

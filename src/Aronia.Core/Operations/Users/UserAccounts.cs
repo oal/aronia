@@ -1072,9 +1072,9 @@ public sealed partial class UserAccounts(
                     [.. roles.Except(before, StringComparer.Ordinal).Order(StringComparer.Ordinal)], [.. before.Except(roles, StringComparer.Ordinal).Order(StringComparer.Ordinal)]),
                     AroniaJson.Context.UserRolesChangedPayload, now, ct).ConfigureAwait(false);
             }
+            // Also when they are the same: a sign-in that read the groups is what makes them count a while longer.
+            await store.ConfirmGrantsAsync(user.Id, source, now, ct).ConfigureAwait(false);
         }
-        // Also when they are the same: a sign-in is what makes them count for the person's connections a while longer.
-        await store.ConfirmGrantsAsync(user.Id, ProviderSource(signIn.Provider), now, ct).ConfigureAwait(false);
         user = await store.RecordSignInAsync(user.Id, email, name, now, ct).ConfigureAwait(false);
         var stepUpAt = signIn.StepUpAt is { } at && at <= now + ProviderClockSkew && now - at <= ProviderStepUpMaxAge ? (at > now ? now : at) : (DateTimeOffset?)null;
         var signedIn = await StartSessionAsync(store, user, AccessGrants.ProviderMethod + signIn.Provider, now, ct, stepUpAt).ConfigureAwait(false);

@@ -65,11 +65,15 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
         return WithGrants(userAccess.Grants, access) with { Lapsed = LapsedOf(userAccess, access, Scopes) };
     }
 
-    internal static IReadOnlyList<Access.LapsedRights> LapsedOf(Access.UserAccess? userAccess, Access.AccessOptions access, IReadOnlyList<string> scopes) =>
-        userAccess is not { Lapsed: { Count: > 0 } lapsed } ? []
-            : [.. lapsed.GroupBy(l => l.Provider, StringComparer.Ordinal).Select(g => new Access.LapsedRights(access.ProviderLabel(g.Key),
-                Access.AccessRules.EffectiveSomewhere([.. g.Select(l => l.Grant)], access.AllRoles, scopes)) { Removed = !access.HasProvider(g.Key) })
-                .Where(l => l.Permissions.Count > 0)];
+    /// <summary>The rights roles that don't count now would add with these scopes, by provider: none where the roles that count give as much with them.</summary>
+    public static IReadOnlyList<Access.LapsedRights> LapsedOf(Access.UserAccess? userAccess, Access.AccessOptions access, IReadOnlyList<string> scopes)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+        ArgumentNullException.ThrowIfNull(scopes);
+        return userAccess is not { Lapsed: { Count: > 0 } lapsed } ? []
+            : [.. lapsed.Where(l => !Access.AccessGrants.Covers(access, userAccess.Grants, l.Grant, scopes)).GroupBy(l => l.Provider, StringComparer.Ordinal).Select(g => new Access.LapsedRights(access.ProviderLabel(g.Key),
+                Access.AccessRules.EffectiveSomewhere([.. g.Select(l => l.Grant)], access.AllRoles, scopes)) { Removed = !access.GivesRoles(g.Key) })];
+    }
 
     /// <summary>
     /// What roles mapped from identity providers would give this session, connection, token or stored work, had its user signed in through

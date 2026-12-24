@@ -436,6 +436,10 @@ blockquote {
   grid-template-columns: var(--nav-width) minmax(0, 1fr);
   min-height: 100vh;
 }
+/* What the browser scrolls to (a control given focus) stops clear of the top line, which stays. */
+html:has(.app-header) {
+  scroll-padding-top: calc(var(--header-height) + var(--space-2));
+}
 .app-rail {
   position: sticky;
   top: 0;
@@ -953,6 +957,20 @@ blockquote {
   flex: 1 1 320px;
   min-width: 0;
   font-size: var(--text-sm);
+}
+/* Roles that don't count now: above the page, and scrolled away with it (never in the top line, which stays). */
+.roles-notice {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-7) 0;
+}
+/* The arrangements that fill the window keep their height under the notice, so the window scrolls past it. */
+.app .app-column:has(> .roles-notice):has(.editor:is([data-layout="canvas"], [data-layout="write"])) {
+  height: auto;
+}
+.roles-notice + .app-main:has(> .editor:is([data-layout="canvas"], [data-layout="write"])) {
+  flex: none;
+  height: calc(100vh - var(--header-height));
 }
 /* The tab left a finished changeset when the admin started: information, not a warning, in a live region that stays. */
 .working-left-region {
@@ -2733,6 +2751,14 @@ table.list tbody tr:hover td {
   }
   .app-main {
     padding: var(--space-5) var(--space-4) var(--space-8);
+  }
+  .roles-notice {
+    padding: var(--space-3) var(--space-4) 0;
+  }
+  /* The top line in its two rows, and the tab bar. */
+  html:has(.app-header) {
+    scroll-padding-top: 96px;
+    scroll-padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
   }
   .more-sheet {
     position: fixed;
@@ -6899,6 +6925,11 @@ a.published-entry-title:hover {
   display: flex;
   flex: none;
   align-items: center;
+}
+
+/* Where the window scrolls, its own scroll-padding already keeps what is scrolled to clear of the top line. */
+.editor:not([data-layout="canvas"], [data-layout="write"]) :is(.form-field, .conflict) {
+  scroll-margin-top: var(--space-4);
 }
 
 /* The rich-text toolbar stays in view under the inspector's tabs (Canvas), at the document's top (write mode, wide), or under the top line. */

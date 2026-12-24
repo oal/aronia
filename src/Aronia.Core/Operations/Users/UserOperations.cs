@@ -668,7 +668,7 @@ internal static class UserViews
     /// unless that user is disabled (an id without a user can still sign in and gets it then, so a deletion leaves a
     /// configured holder counting); and a user who has signed in and isn't disabled, holding it through stored roles (an
     /// invited user doesn't count: sending their link again needs someone who manages roles; nor does a role from an identity provider
-    /// that doesn't count now, docs/spec/09-security.md#mapped-roles-and-connections: a sign-in there might not bring it back). A change that leaves this
+    /// that doesn't count now, or that no sign-in can confirm any more, docs/spec/09-security.md#mapped-roles-and-connections). A change that leaves this
     /// user counting as they did, or a user who didn't count, passes; otherwise someone else must count, else
     /// <c>refused</c>/<c>lastRoleManager</c>. On a development host the local developer, who holds everything, can always
     /// act. The others are counted under the role managers' lock (after the user's row lock, ADR 0022), so two managers
@@ -687,9 +687,9 @@ internal static class UserViews
         var configured = ManagesRoles(AccessRules.GrantedSomewhere(access.GrantsOf(user.Id), access.AllRoles));
         var signedIn = UserStates.Of(user) == UserStates.Active;
         var stored = Effective(access, await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false));
-        // New roles take nothing from a mapped role that doesn't count now, and leave nothing in it either. A disable or a deletion would
+        // New roles take nothing from a mapped role that doesn't last, and leave nothing in it either. A disable or a deletion would
         // keep a sign-in from bringing it back, so it is guarded.
-        var counting = stored.Where(g => !(AccessGrants.CountsUntil(access, g) <= ctx.Now)).ToList();
+        var counting = stored.Where(g => AccessGrants.Lasts(access, g, ctx.Now)).ToList();
         var countsBefore = configured || (signedIn && ManagesRoles(AccessRules.GrantedSomewhere(
             [.. (change == RoleManagerChange.SetRoles ? counting : stored).Select(g => new GrantedRole(g.Role, g.Limits))], access.AllRoles)));
         var countsAfter = change switch
@@ -713,7 +713,8 @@ internal static class UserViews
             }
         }
         var managing = access.AllRoles.Where(r => ManagesRoles(AccessRules.Granted([r.Name], access.AllRoles))).Select(r => r.Name).ToList();
-        var holders = await store.GetStoredHoldersAsync(managing, localDeveloperGrants: false, ctx.Now - access.MappedRolesMaxAge, ct).ConfigureAwait(false);
+        var holders = await store.GetStoredHoldersAsync(managing, localDeveloperGrants: false, ctx.Now - access.MappedRolesMaxAge,
+            access.RoleProviders?.Select(UserAccounts.ProviderSource).ToList(), ct).ConfigureAwait(false);
         if (!holders.Any(h => h != user.Id))
         {
             var action = change switch { RoleManagerChange.Disable => "disable them", RoleManagerChange.Delete => "delete them", _ => "take it from them" };
@@ -983,7 +984,7 @@ internal sealed class SetUserRolesHandler(AccessOptions access, UserOptions user
         {
             // Your own last role that manages roles can't go: nobody might be left to give it back (an administrator granted
             // in configuration is the way back, which is why only roles held otherwise count).
-            var others = (await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false)).Where(g => g.Source != UserAccounts.AssignedSource && !(AccessGrants.CountsUntil(access, g) <= ctx.Now))
+            var others = (await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false)).Where(g => g.Source != UserAccounts.AssignedSource && AccessGrants.Lasts(access, g, ctx.Now))
                 .Select(g => new GrantedRole(g.Role, g.Limits)).Concat(access.GrantsOf(user.Id)).ToList();
             var held = AccessRules.GrantedSomewhere([.. others.Concat(before)], access.AllRoles);
             var after = AccessRules.GrantedSomewhere([.. others.Concat(roles)], access.AllRoles);
