@@ -978,7 +978,7 @@ permission of the same name too, so a person needs a role that gives it. `admin`
 permission: someone signed in to the admin has every scope, so without `Permissions` such an operation is open to everyone who
 can sign in, whatever their role. Name the `Permissions` there, or implement `IRequiresPermissions` on the input. The build warns (`ARN0106`) of
 one that does more than read and does neither; where it is meant for everyone who signs in, say so with `#pragma warning disable ARN0106`
-around its `[Operation]`.
+around its `[Operation]`. It can't see an input whose `RequiredPermissions` names nothing for some values, and it passes over files marked as generated.
 
 Not built yet ([12](12-roadmap.md#after-v1)): `IAroniaModule`, `AddModule` and the module builder (`AddContentTypes`,
 `AddMigrations`, `ConfigureModel`); content types and field types from a module (a host has one content model,

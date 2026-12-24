@@ -11,7 +11,7 @@ public sealed class OperationPermissionAnalyzerTests
 {
     private static async Task<IReadOnlyList<Diagnostic>> RunAsync(string operation)
     {
-        var output = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(), $$"""
+        var run = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(), $$"""
             using System.Collections.Generic;
             using System.Threading;
             using System.Threading.Tasks;
@@ -22,7 +22,9 @@ public sealed class OperationPermissionAnalyzerTests
             public sealed record Done;
             {{operation}}
             internal sealed class H : IOperationHandler<A, Done> { public ValueTask<Done> Handle(A op, OperationContext ctx, CancellationToken ct) => default; }
-            """).Output;
+            """);
+        Assert.All(run.Result.Results, r => Assert.Null(r.Exception));
+        var output = run.Output;
         Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         return await output.WithAnalyzers([new OperationPermissionAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
     }
