@@ -102,21 +102,34 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    front after its entry locks.
    Then the draft-routes lock (advisory, #185), for derived routes ([03](../spec/03-content-model.md#routes)): they are made of
    a layer's routes and the published ones together, and a write into a changeset and a publish change the two at once without an
-   entry in common. Projecting the drafts of published pages or of a mount's settings (a publish, a discard, a move, a schema
-   apply) takes it exclusive; a write that moves pages in a layer (a slug or a place there that differs from the published one,
-   or stops doing so), changes a tree page's path in the layer (its mount can be at that page or below it, also when the page is
-   only drafted, or be put there at the same time) or gives a page its first path in a layer with a mount of its own, drafts a published entry others take a path prefix from, or drafts (or stops drafting) a mount's
-   settings, whose layer mount the published pages below it derive their routes from there, takes it shared, with its layer's
-   own (`draftRoutes:{layer}`) exclusive, and so does removing a changeset's drafts and routes (an abandon, the end of its
-   publish), so a publish never derives routes into a layer that is gone. A move recorded in a changeset under another parent
-   takes its layer's before its cycle check, which reads the changeset's own moves (#211): two moves into one changeset that would
+   entry in common. Projecting the drafts of published pages or of a mount's settings (a publish that changes what other
+   drafts derive, a discard, a move, a schema apply) takes it exclusive. A draft write whose documents and routes derive
+   from published state (a tree page, a page routed by a reference prefix or a mount, a reference prefix source, or mount
+   settings, including a page's first path) takes its shared side before reading that state; a write that also moves pages
+   in a layer (a slug or place that differs from the published one, a tree page's path, a mount, or a reference prefix),
+   drafts or stops drafting mount settings, or removes a layer's own routes (undoing a draft, an abandon, the end of its
+   publish) takes its layer's own (`draftRoutes:{layer}`) exclusive lock too. A move recorded in a changeset under another
+   parent takes its layer's before its cycle check, which reads the changeset's own moves (#211): two moves into one changeset that would
    put two pages under each other take turns, and the second sees the first (the move's projection takes the same lock anyway).
-   An ordinary draft write takes neither. It comes after the
-   transaction's first write, since what it writes decides whether it needs it, so the waiter's transaction id may be older
-   than the holder's. That orders nothing a consumer relies on: the two write no entry in common, and the lock guards derived
-   rows only, which no event describes. Everything derived is read after taking it, and it is held to the commit, so whoever comes
-   second reads what the first committed. It can't close a cycle with the locks above, which are all taken before the first
-   write, nor with draft documents and routes, which are written only after it. The covering lock (#179) is one of those: shares are
+   A draft write that derives nothing takes neither. It is taken after the
+   transaction's first write, so the waiter's transaction id may be older than the holder's. That orders nothing a consumer
+   relies on: the two write no entry in common, and the lock guards derived rows only, which no event describes. Everything
+   derived is read after taking it, and it is held to the commit, so whoever comes second reads what the first committed. A
+   publish takes it exclusive when what it publishes can change other entries' drafted documents or routes (a tree page's
+   path, place or effective visibility, going live or coming down, a moved anchor, or a changed reference prefix or mount),
+   done after its published writes and before it reads the drafted pages it projects again: a writer that came first
+   committed its draft, which the publish reads and projects again under the lock; one that comes second waits and then
+   derives from the new published state. A plan publishing in the steps' transaction (`ctx.EntriesLocked`) projects those late
+   drafted pages without entry-locking them, under this lock. Projecting drafts again can also drop a page's own draft in a
+   layer (its drafts were published or spent), and the pages that layer derives routes for then follow the nearest page above
+   them it drafts again; so publishing takes the exclusive lock of each layer whose draft it drops (`draftRoutes:{layer}`, in
+   layer order) before writing any draft document. A publish that changes only fields others don't derive from (a heading,
+   say) takes no exclusive lock over other layers and waits for no plan; a heading publish that spends a shared draft takes
+   the shared layer's lock, as a rename there does. The shared side can't
+   close a cycle with the locks above, which are all taken before the first write, nor with draft documents and routes, which
+   are written only after it; a layer's exclusive lock can close one with the placement lock, when a plan's step holds it
+   and its next step waits for a placement lock that a create in the same layer holds while waiting for the layer's lock
+   (the executor retries, up to four attempts). The covering lock (#179) is one of those: shares are
    only tried for (or, in a turn, waited for before the first write), and it is asked for exclusively only with entry locks, before
    the first write, so a holder of the draft-routes lock never waits for it. A transaction that writes drafts and then
    needs it, or needs it exclusive after holding it shared (a plan's steps; `changesets.addEntry` with a discard), can deadlock with

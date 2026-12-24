@@ -218,7 +218,7 @@ sorted index, which made listings about 20 times slower in the M24 spike.
 | `sync_sources`, `sync_entries` (M10-B) | `sync_sources`: `name` (a pull's source, or `push:{id}`), `direction`, `source_id`, `source_name`, `source_kind`, `cursor`, `pending_changeset`, `caught_up`, `last_synced_at`, `last_published_at`; `sync_entries`: `(source, entry_id)`, `hash`, `conflict`, `synced_at` | What a target keeps of its sync sources: the cursor in each one's change feed, the sync changeset being written or waiting, and per entry the published state's hash the last sync left (the three-way check's base) and whether it was left as a conflict ([11](11-dx-testing.md#environment-sync)). A blob a pull recorded without its bytes has `metadata.fallthrough` (source, asset, name), until `sync.fetchFiles` finds its bytes in the blob store and removes it. |
 | `sync_pending_bases` (M10-C1) | `(source, changeset_id, entry_id)`, `hash` | The hash each entry of a sync changeset in review will have once it publishes, recorded when it goes to review: the bases the next sync takes after a person publishes it ([11](11-dx-testing.md#environment-sync)). |
 | `jobs`, `job_runs` | Postgres-backed jobs (see [10 Platform](10-platform.md#jobs)). As built: `jobs` (`name`, `next_run_at`, `state`: a job's own state between runs since M10-B, such as the AVIF preset sweep's cursor; the declaration lives in code); `job_runs` (`job`, `concurrency_key`, `trigger` schedule, manual or request, `state` queued, running, succeeded or failed, `actor`, `attempts`, `not_before`, `lease_until`, `started_at`, `heartbeat_at`, `finished_at`, `result`, `error`) |
-| `idempotency_keys` | `(actor, key)` → the stored response (without a secret it showed once), kept for 24 h: `operation`, `request_hash`, `result`, `created_at`, `expires_at`; written in the operation's own transaction, so a key runs once |
+| `idempotency_keys` | `(actor, key)` → the stored response (without a secret it showed once), kept for 24 h: `operation`, `request_hash`, `result` (null while an operation that acts outside Aronia has claimed the key before acting), `created_at`, `expires_at`; written in the operation's own transaction, so a key runs once. An operation with effect `External` claims its key (and its confirm token, when it has one, in the same transaction) before it acts, and records `result` when its own transaction commits; a claimed key without a result is a call still running or one that failed after the claim, which may already have acted outside Aronia and never acts under that key again |
 | `runs` | Long-running operations: `id`, `operation`, `actor`, `state`, `input`, `checkpoint` (written with each chunk), `progress`, `result`, `problem`, `cancel_requested`, `attempts`, `lease_until`, timestamps (`finished_at` is cleared when a run goes on; `ended_at`, when it last ended, isn't, and says whose turn it is) |
 | `run_plans` | The plan a run applies: `run_id`, `plan`; read once when a worker takes the run up, removed with it |
 | `tree_versions` | `(site_id, locale)`, `version bigint` | Counts the `r:{site}:{locale}` tags the event log has seen (written with the event, in its transaction), so a tree page's `meta.treeVersion` changes whenever its tree may have. Kept when a site is removed ([04](04-schema.md#removing-a-site)), so a site of the same id added later never matches an old cursor |
@@ -238,7 +238,8 @@ sorted index, which made listings about 20 times slower in the M24 spike.
 - **Work before the transaction.** A write operation may have a preparation step (`IOperationPreparer`: `sync.fetchFiles`
   asks sync sources for files, `uploads.create` puts its file in the blob store, `webhooks.test` posts its test delivery).
   The executor runs it once per call, after authorization, validation, an idempotency key's replay and the confirm
-  token's check, before the transaction opens and outside the retries, and hands its result to the handler
+  token's check (an operation with effect `External` first claims its key and token in a short transaction of its own),
+  before the transaction opens and outside the retries, and hands its result to the handler
   (`OperationContext.Prepared`). It holds no connection or lock while an HTTP call, a file read or a blob store waits;
   it writes no content, though an upload records its pending file key and touch a blob row in short transactions of its
   own ([10](10-platform.md#removing-files)). What it read may be stale by the time the handler writes, so the handler
@@ -434,10 +435,10 @@ every language mixes in one list.
 | Job runs | 30 days |
 | Finished runs of long operations, with their input (a plan's content) | 30 days |
 | The assistant's tokens per person and day | 90 days, or until the user is deleted |
-| Idempotency keys | 24 hours |
+| Idempotency keys | 24 hours (a claimed key with no result expires with it) |
 
 As built (M6-A), the table is applied by declared, non-destructive jobs ([10 Platform](10-platform.md#jobs)):
-`retention.expired` removes expired idempotency keys and confirm tokens every five minutes (both are useless once
+`retention.expired` removes expired idempotency keys (claimed ones without a result included) and confirm tokens every five minutes (both are useless once
 expired; since M9-B1 it first voids approvals given with revoked tokens, and keeps an OAuth token's row, revoked or not, while
 stored work names it); `retention.prune` (daily) removes `draft`-class events after `Aronia:Retention:DraftEvents` (90 days),
 finished webhook deliveries after `Aronia:Retention:WebhookDeliveries` (30 days), finished job runs after

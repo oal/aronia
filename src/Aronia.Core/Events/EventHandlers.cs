@@ -196,7 +196,10 @@ public sealed class EventHandlerContext
     /// Runs an operation as the handler (<c>system:{name}</c>, holding only what <c>Aronia:Access:Grants</c> gives that
     /// id, and reading content), in its own transaction, with every rule applying as for any caller. It commits on its
     /// own, so it is at least once: pass an idempotency key (from <see cref="IdempotencyKey"/>) when a repeat must not
-    /// repeat it. The events it causes don't come back to this handler unless it sets <c>IncludeOwnEvents</c>.
+    /// repeat it. The events it causes don't come back to this handler unless it sets <c>IncludeOwnEvents</c>. Work that
+    /// reaches outside Aronia belongs in a job: on SQLite, an operation begun inside a handler's session that has already
+    /// written joins its transaction, so an external operation's claim isn't durable until the handler commits and could
+    /// act twice if the transaction rolls back.
     /// </summary>
     public Task<TResult> ExecuteAsync<TResult>(IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
         CodeActors.ExecuteAsync(_services, Definition.Name, operation, idempotencyKey, cancellationToken);

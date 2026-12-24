@@ -7,6 +7,7 @@ using Aronia.Cli.Commands;
 namespace Aronia.Cli.Tests;
 
 /// <summary><c>aronia dev</c> stops the processes it started: it asks them to end first and then kills what is left.</summary>
+[Collection("DevProcessPath")]
 public sealed class DevStopTests
 {
     [Fact]

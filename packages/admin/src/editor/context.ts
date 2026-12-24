@@ -30,6 +30,7 @@ export interface UploadedBlob {
 export interface EntryTitle {
   title: string | null;
   type: string;
+  url?: string | null;
 }
 
 export interface EntryTitles {

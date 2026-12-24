@@ -31,6 +31,8 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
     {
         private static readonly MethodInfo SortKeyMethod = typeof(AroniaFunctions).GetMethod(nameof(AroniaFunctions.SortKey))!;
         private static readonly ConcurrentDictionary<Type, PropertyInfo> SortKeysProperties = new();
+        // One view for the whole compile: every field resolved here reads the same model.
+        private readonly SchemaView _view = bridge.Registry.View;
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
@@ -149,10 +151,26 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
             }
             var entryType = document.Type.GetGenericArguments()[0];
             var property = Property(node.Arguments[0], entryType);
-            var (_, schema) = bridge.Types.Find(entryType);
             var key = JsonNamingPolicy.CamelCase.ConvertName(property.Name);
-            var field = schema.FindField(key)
-                ?? throw new InvalidOperationException($"{entryType.Name}.{property.Name} isn't a content field of '{schema.Key}'.");
+            var (_, current) = bridge.Types.Current(entryType, _view);
+            var codeField = current.FindField(key)
+                ?? throw new InvalidOperationException($"{entryType.Name}.{property.Name} isn't a content field of '{current.Key}'.");
+            var (_, schema) = bridge.Types.Find(entryType, _view);
+            // While a schema plan is pending the applied schema can still hold the field under its earlier key (a rename).
+            FieldSchema field;
+            if (schema.FindField(key) is { } readField)
+            {
+                field = readField;
+            }
+            else if (schema.Fields.FirstOrDefault(f => codeField.ReadKeys.Contains(f.Key)) is { } earlier)
+            {
+                field = earlier;
+                key = earlier.Key;
+            }
+            else
+            {
+                throw new InvalidOperationException($"{entryType.Name}.{property.Name} isn't a content field of '{schema.Key}'.");
+            }
             return new ResolvedField(entryType, property, field, key);
         }
 

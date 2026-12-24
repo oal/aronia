@@ -1578,6 +1578,17 @@ internal sealed partial class PostgresContentStore
 
     private readonly HashSet<Guid> _heldDraftRoutes = [];
     private bool _heldAllDraftRoutes;
+    private bool _holdsDraftRoutesShared;
+
+    public async ValueTask LockDraftRoutesSharedAsync(CancellationToken ct)
+    {
+        if (_heldAllDraftRoutes || _holdsDraftRoutesShared)
+        {
+            return;
+        }
+        _holdsDraftRoutesShared = true;
+        await AdvisoryLockAsync("draftRoutes", exclusive: false, beforeWrites: false, ct).ConfigureAwait(false);
+    }
 
     public async ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken ct)
     {
@@ -1591,10 +1602,7 @@ internal sealed partial class PostgresContentStore
             await AdvisoryLockAsync("draftRoutes", exclusive: true, beforeWrites: false, ct).ConfigureAwait(false);
             return true;
         }
-        if (_heldDraftRoutes.Count == 0)
-        {
-            await AdvisoryLockAsync("draftRoutes", exclusive: false, beforeWrites: false, ct).ConfigureAwait(false);
-        }
+        await LockDraftRoutesSharedAsync(ct).ConfigureAwait(false);
         _heldDraftRoutes.Add(layer);
         await AdvisoryLockAsync($"draftRoutes:{layer}", exclusive: true, beforeWrites: false, ct).ConfigureAwait(false);
         return true;

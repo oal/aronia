@@ -135,12 +135,22 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
     public ValueTask<IdempotencyRow?> GetIdempotencyAsync(string actor, string key, DateTimeOffset now, CancellationToken ct) =>
         SingleAsync(
             "SELECT actor, key, operation, request_hash, result, created_at, expires_at FROM idempotency_keys WHERE actor = $1 AND key = $2 AND expires_at > $3",
-            r => new IdempotencyRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetTime(5), r.GetTime(6)),
+            r => new IdempotencyRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetText(4), r.GetTime(5), r.GetTime(6)),
             ct, Sql.Text(actor), Sql.Text(key), Sql.Time(now));
 
-    public async ValueTask<bool> InsertIdempotencyAsync(IdempotencyRow row, CancellationToken ct)
+    public async ValueTask<bool> InsertIdempotencyAsync(IdempotencyRow row, CancellationToken ct) =>
+        await UpsertIdempotencyAsync(row, ct).ConfigureAwait(false);
+
+    public async ValueTask<bool> ClaimIdempotencyAsync(IdempotencyRow row, CancellationToken ct) =>
+        await UpsertIdempotencyAsync(row with { ResultJson = null }, ct).ConfigureAwait(false);
+
+    public async ValueTask RecordIdempotencyResultAsync(string actor, string key, string resultJson, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE idempotency_keys SET result = $3 WHERE actor = $1 AND key = $2 AND result IS NULL",
+            ct, Sql.Text(actor), Sql.Text(key), Sql.Jsonb(resultJson)).ConfigureAwait(false);
+
+    private async ValueTask<bool> UpsertIdempotencyAsync(IdempotencyRow row, CancellationToken ct)
     {
-        // An expired row under the key is replaced; a live one (committed, or committing meanwhile) wins.
+        // An expired row under the key is replaced; a live one (committed, claimed or committing meanwhile) wins.
         var inserted = await ExecuteAsync(
             """
             INSERT INTO idempotency_keys (actor, key, operation, request_hash, result, created_at, expires_at)
@@ -149,8 +159,8 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
                 created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at
             WHERE idempotency_keys.expires_at <= EXCLUDED.created_at
             """,
-            ct, Sql.Text(row.Actor), Sql.Text(row.Key), Sql.Text(row.Operation), Sql.Text(row.RequestHash), Sql.Jsonb(row.ResultJson),
-            Sql.Time(row.CreatedAt), Sql.Time(row.ExpiresAt)).ConfigureAwait(false);
+            ct, Sql.Text(row.Actor), Sql.Text(row.Key), Sql.Text(row.Operation), Sql.Text(row.RequestHash),
+            row.ResultJson is null ? Sql.Text(null) : Sql.Jsonb(row.ResultJson), Sql.Time(row.CreatedAt), Sql.Time(row.ExpiresAt)).ConfigureAwait(false);
         return inserted == 1;
     }
 

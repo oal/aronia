@@ -220,8 +220,8 @@ function LinkForm({
         changeset={ctx.changeset}
         title={t("editor.link.pickTitle")}
         onPick={(entry) => {
-          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
-          setRef({ id: entry.id, type: entry.type, sys: { title: entry.title, url: null } });
+          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
+          setRef({ id: entry.id, type: entry.type, sys: { title: entry.title, url: entry.url ?? null } });
           setAnchor("");
           setQuery("");
           setKind("internal");

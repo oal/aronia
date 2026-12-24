@@ -740,7 +740,20 @@ already have leaves no changeset, and its steps report `unchanged` (clearing a v
 change either: the changeset shows none); with `publish: true` it publishes them, once (a chunked run
 keeps its changeset either way). The entries a plan names are
 locked up front and read once for all of its steps, the changeset once for its writes; a step reads again only what
-the steps before it wrote. Each step reports `created`, `updated`, `unchanged`, `moved`, `deleted` or
+the steps before it wrote. A plan that publishes takes the publish lock, then its changeset's lock, then in its one
+entry-lock statement every entry publishing will lock: the changeset's own entries and its steps' entries, the whole
+stored subtree of every tree page its changeset holds (also where only a heading changed), and the pages drafted
+below them or under a moved anchor ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)). Publishing
+then takes no entry lock after the plan's first write: when its changes can move other entries' drafts, a page drafted
+meanwhile (or whose transaction commits while publishing runs) is read again under the draft-routes lock and projected
+again once everything published is written; a publish that only changes a heading holds no exclusive draft-routes lock
+over other layers and waits for no plan. When publishing drops an entry's draft in a layer (publishing it or spending it),
+it takes that layer's exclusive lock before deriving routes there, so a heading publish that spends a shared draft takes the
+shared layer's lock, as a rename there does. An entry another writer added before the plan's changeset lock is published with it. A publishing plan's confirm
+token binds to the plan and to what an existing changeset it publishes into holds; a publishing run's token binds to
+the plan and to the changeset it publishes or resumes. Either answers `conflict`/`approvalStale` when that content
+changed after the dry run.
+Each step reports `created`, `updated`, `unchanged`, `moved`, `deleted` or
 `unpublished`. A plan that publishes needs `content:publish`; where the environment's policy needs a person's
 approval for that publish, the plan is refused as a whole (`refused`/`approvalRequired`, nothing kept, with no approval
 page to point at): apply it with `publish: false`, request a review of its changeset, and have a person approve and
@@ -1014,11 +1027,13 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
      token durably and checks the state the preview observed before anything is sent. A preparer sends outside the
      operation's transaction, without holding one; a handler that sends runs inside the operation's transaction and
      holds it while it sends;
-  3. an idempotency key is passed on to the external system;
-  4. a repeated token returns the first result; while the first call is still running, or after one failed before
-     storing a result, the others answer `conflict`/`concurrentChange` without acting. The answer says the operation may
-     already have acted outside Aronia: check there (for a webhook, at its receiver) before confirming again with a new
-     dry run;
+  3. an idempotency key is passed on to the external system; the call claims it durably before it acts, in the same
+     short transaction as its confirm token when it has one (both, or neither). A call with a key and no token claims
+     the key alone;
+  4. a repeated token or key returns the first result; while the first call is still running, or after one failed
+     before storing a result, the others answer `conflict`/`concurrentChange` without acting, and the same key or
+     token never acts again. The answer says the operation may already have acted outside Aronia: check there (for a
+     webhook, at its receiver) before confirming again with a new dry run or retrying with a new key;
   5. an external operation whose sending isn't in a preparer is never rerun once its real handler has been entered: a
      failure after it may have sent ends in a typed problem saying so. One with a preparer may rerun its handler, since
      the preparer ran once.

@@ -11,7 +11,7 @@ import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel,
 import { fieldVisibilityLabel } from "../model/visibility.js";
 import type { Held } from "../model/patch.js";
 import { FormContext, useForm, type FormContextValue } from "./context.js";
-import { JsonReadOnly, ValuePreview } from "./fields.js";
+import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
 import { MarkerBox } from "./markers.js";
@@ -372,22 +372,24 @@ function ConflictBox({ path, field }: { path: string; field: FieldDef }) {
           {take}
         </div>
       ) : (
-        <div className="conflict-sides">
-          <div className="conflict-side">
-            <span className={`conflict-label${ctx.changeset ? " conflict-label-cs" : ""}`}>{t("conflict.yours")}</span>
-            <div className="conflict-value">
-              <ValuePreview field={field} value={conflict.mine} />
+        <ConflictReferences ctx={ctx} values={[conflict.mine, conflict.theirs ?? null]}>
+          <div className="conflict-sides">
+            <div className="conflict-side">
+              <span className={`conflict-label${ctx.changeset ? " conflict-label-cs" : ""}`}>{t("conflict.yours")}</span>
+              <div className="conflict-value">
+                <ValuePreview field={field} value={conflict.mine} />
+              </div>
+              {keep}
             </div>
-            {keep}
-          </div>
-          <div className="conflict-side">
-            <span className="conflict-label">{t("conflict.theirs")}</span>
-            <div className="conflict-value">
-              <ValuePreview field={field} value={conflict.theirs ?? null} />
+            <div className="conflict-side">
+              <span className="conflict-label">{t("conflict.theirs")}</span>
+              <div className="conflict-value">
+                <ValuePreview field={field} value={conflict.theirs ?? null} />
+              </div>
+              {take}
             </div>
-            {take}
           </div>
-        </div>
+        </ConflictReferences>
       )}
     </div>
   );
