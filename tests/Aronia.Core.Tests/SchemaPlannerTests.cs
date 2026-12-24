@@ -42,6 +42,18 @@ public sealed class SchemaPlannerTests
     }
 
     [Fact]
+    public void Changing_only_editor_metadata_plans_nothing()
+    {
+        var metadata = TestSchemas.With("sha256:metadata", (
+            """{ "key": "summary", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },""",
+            """{ "key": "summary", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "label": "Summary", "placeholder": "Say what it's about", "readOnly": true },"""));
+
+        Assert.Empty(SchemaPlanner.Plan(metadata, TestSchemas.Schema).Steps);
+        Assert.Empty(SchemaPlanner.Plan(TestSchemas.Schema, metadata).Steps);
+        Assert.True(SchemaPlanner.Plan(metadata, metadata).IsEmpty);
+    }
+
+    [Fact]
     public void Without_a_title_field_other_text_fields_rebuild_the_titles()
     {
         // No [Title]: an entry is named by its first text field with a value, so another text field (or one hidden from
