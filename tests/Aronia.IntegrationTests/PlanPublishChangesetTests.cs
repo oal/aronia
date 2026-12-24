@@ -1,9 +1,11 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Plans;
+using Aronia.Storage;
 using Aronia.TestModel;
 using Aronia.TestStorage;
 using Aronia.Testing;
@@ -45,6 +47,56 @@ public sealed class PlanPublishChangesetTests
 
     private static Task<long> PublishedVersionsAsync(AroniaTestHost host, Guid entry) =>
         Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid AND kind = 'published'", entry);
+
+    private static Task<string?> DraftPathAsync(AroniaTestHost host, Guid entry, Guid layer) =>
+        Database.ScalarTextAsync(host, "SELECT path FROM aronia.draft_routes WHERE entry_id = $1::uuid AND layer_id = $2::uuid AND kind = 'canonical' AND derived_from IS NULL", entry, layer);
+
+    private static HttpClient Agent(AroniaTestHost host)
+    {
+        var client = host.CreateAuthoringClient();
+        client.DefaultRequestHeaders.Add("Aronia-Agent", "true");
+        client.DefaultRequestHeaders.Add("Aronia-Client", "claude");
+        return client;
+    }
+
+    private static JsonObject ManyAuthorsPlan(Guid changeset, bool publish, int count = 21)
+    {
+        var steps = string.Join(",", Enumerable.Range(0, count).Select(i => Author($"s{i}", $"Author {i}").ToJsonString()));
+        return Plan(steps, changeset, publish);
+    }
+
+    /// <summary>A plan locked on <paramref name="held"/> waits for its entry lock; release it with the session's rollback.</summary>
+    private static async Task<(IStorageSession Session, Task<Reply> Applying)> PlanWaitingAtLockAsync(AroniaTestHost host, Guid changeset, Guid held, JsonObject plan)
+    {
+        var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct).ConfigureAwait(false);
+        await session.Content.LockEntryAsync(held, Ct).ConfigureAwait(false);
+        var applying = host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan });
+        await WaitForLockWaitAsync(host);
+        return (session, applying);
+    }
+
+    private static async Task<bool> WaitUntilWaitsForDraftRoutesAsync(AroniaTestHost host, Task<Reply> applying)
+    {
+        if (SqliteTestStorage.Selected)
+        {
+            // One writer: the plan waits for the writer's transaction before it starts.
+            await Task.Delay(300, Ct);
+            return !applying.IsCompleted;
+        }
+        for (var i = 0; i < 160; i++)
+        {
+            if (applying.IsCompleted)
+            {
+                return false;
+            }
+            if (await Database.ScalarAsync(host, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") > 0)
+            {
+                return true;
+            }
+            await Task.Delay(25, Ct);
+        }
+        return false;
+    }
 
     private static async Task WaitForLockWaitAsync(AroniaTestHost host)
     {
@@ -248,4 +300,241 @@ public sealed class PlanPublishChangesetTests
         var view = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("published", (string?)view["state"]);
     }
+
+    [Fact]
+    public async Task A_publishing_plans_confirm_token_covers_the_changesets_content()
+    {
+        await using var host = await StartAsync();
+        using var agent = Agent(host);
+        var changeset = Guid.NewGuid();
+        var existing = DeterministicId.Create(Namespace, "existing");
+        await ApplyAsync(host, Plan(Author("existing", "Existing").ToJsonString(), changeset, publish: false));
+        var body = new JsonObject { ["plan"] = Plan(Author("named", "Named").ToJsonString(), changeset, publish: true) };
+        (await agent.PostJson("plans/apply", body.DeepClone())).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+
+        // An edit of another entry in the changeset between the dry run and the real call makes the token stale.
+        var dry = (await agent.PostJson("plans/apply?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK);
+        var token = dry.Header("Aronia-Confirm-Token")!;
+        (await host.Authoring.PatchJson($"entries/{existing}", new JsonObject
+        {
+            ["set"] = new JsonObject { ["name"] = "Edited" },
+            ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK);
+        (await agent.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+
+        // So does adding an entry.
+        var dry2 = (await agent.PostJson("plans/apply?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK);
+        var token2 = dry2.Header("Aronia-Confirm-Token")!;
+        var added = Guid.Parse(await Entries.CreateAsync(host, Entries.Author("Added").With("changeset", changeset)));
+        (await agent.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token2)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+
+        // An unchanged changeset accepts the token and publishes everything in it.
+        var dry3 = (await agent.PostJson("plans/apply?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK);
+        var token3 = dry3.Header("Aronia-Confirm-Token")!;
+        var applied = (await agent.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token3)))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)applied["published"]!);
+        foreach (var entry in new[] { existing, added, DeterministicId.Create(Namespace, "named") })
+        {
+            Assert.True(await PublishedVersionsAsync(host, entry) > 0, $"entry {entry} was not published");
+        }
+    }
+
+    [Fact]
+    public async Task A_publishing_runs_confirm_token_covers_the_changesets_content()
+    {
+        await using var host = await StartAsync(new()
+        {
+            ["Aronia:Plans:DryRunStepLimit"] = "3",
+            ["Aronia:Plans:ChunkSize"] = "2",
+        });
+        using var agent = Agent(host);
+        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = "Open" })).Id;
+        var existing = Guid.Parse(await Entries.CreateAsync(host, Entries.Author("Existing").With("changeset", changeset)));
+        var steps = string.Join(",", Enumerable.Range(0, 5).Select(i => Author($"r{i}", $"Author {i}").ToJsonString()));
+        var body = new JsonObject { ["plan"] = Plan(steps, changeset, publish: true) };
+        (await agent.PostJson("plans/apply", body.DeepClone())).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+
+        var dry = (await agent.PostJson("plans/apply?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK);
+        var token = dry.Header("Aronia-Confirm-Token")!;
+        (await host.Authoring.PatchJson($"entries/{existing}", new JsonObject
+        {
+            ["set"] = new JsonObject { ["name"] = "Edited" },
+            ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK);
+        (await agent.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs"));
+
+        var dry2 = (await agent.PostJson("plans/apply?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK);
+        var token2 = dry2.Header("Aronia-Confirm-Token")!;
+        var added = Guid.Parse(await Entries.CreateAsync(host, Entries.Author("Added").With("changeset", changeset)));
+        (await agent.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token2)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs"));
+
+        var dry3 = (await agent.PostJson("plans/apply?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK);
+        var accepted = (await agent.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", dry3.Header("Aronia-Confirm-Token")!)))
+            .Expect(HttpStatusCode.Accepted).Json;
+        await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
+        var run = (await host.Authoring.GetJson($"runs/{accepted["run"]!["id"]!}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("succeeded", (string?)run["state"]);
+        Assert.True((bool)run["result"]!["published"]!);
+        foreach (var entry in new[] { existing, added }.Concat(Enumerable.Range(0, 5).Select(i => DeterministicId.Create(Namespace, $"r{i}"))))
+        {
+            Assert.True(await PublishedVersionsAsync(host, entry) > 0, $"entry {entry} was not published");
+        }
+    }
+
+    [Fact]
+    public async Task A_child_drafted_while_a_publishing_plan_runs_is_projected_under_the_plans_new_path()
+    {
+        await using var host = await StartAsync();
+        var root = Guid.Parse(await Routes.PageAsync(host, "home"));
+        var section = Guid.Parse(await Routes.PageAsync(host, "guides", root.ToString()));
+        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = "Rename section" })).Id;
+        (await Routes.SlugAsync(host, section.ToString(), "manuals", changeset.ToString())).Expect(HttpStatusCode.OK);
+        var draftChangeset = (await host.ExecuteAsync(new CreateChangeset { Title = "Draft" })).Id;
+        var child = DeterministicId.Create(Namespace, "child");
+        var createInput = new CreateEntry
+        {
+            Type = "landingPage",
+            Site = "main",
+            Id = child,
+            Parent = new EntryRef(section),
+            Changeset = draftChangeset,
+            Fields = new JsonObject { ["slug"] = "child", ["heading"] = "Child", ["publishedOn"] = "2027-03-01" },
+        };
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = host.Services.GetRequiredService<OperationExecutor>();
+        var catalog = host.Services.GetRequiredService<OperationCatalog>();
+        var writer = executor.RunInTransactionAsync(catalog.Get(typeof(CreateEntry)), host.Actor, createInput, async (ctx, token) =>
+        {
+            await ctx.StepAsync(new CreateEntryHandler(), createInput, token);
+            ready.TrySetResult();
+            await release.Task.WaitAsync(token);
+        }, Ct);
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        var applying = host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = ManyAuthorsPlan(changeset, publish: true) });
+        Assert.True(await WaitUntilWaitsForDraftRoutesAsync(host, applying), "the plan didn't wait for the late draft's projection lock");
+        release.TrySetResult();
+        await writer.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var applied = (await applying.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)applied["published"]!);
+        Assert.Equal("/manuals/child", await DraftPathAsync(host, child, draftChangeset));
+    }
+
+    [Fact]
+    public async Task An_anchored_page_drafted_while_a_publishing_plan_runs_is_projected_under_the_moved_prefix()
+    {
+        await using var host = await StartAsync();
+        var category = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "category",
+            ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" },
+        });
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "product",
+            ["site"] = "main",
+            ["fields"] = new JsonObject { ["slug"] = "roadster", ["name"] = "Roadster", ["category"] = category },
+        });
+        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = "Rename category" })).Id;
+        (await Routes.SlugAsync(host, category, "cycles", changeset.ToString())).Expect(HttpStatusCode.OK);
+        var draftChangeset = (await host.ExecuteAsync(new CreateChangeset { Title = "Draft" })).Id;
+        var product = DeterministicId.Create(Namespace, "draft-product");
+        var createInput = new CreateEntry
+        {
+            Type = "product",
+            Site = "main",
+            Id = product,
+            Changeset = draftChangeset,
+            Fields = new JsonObject { ["slug"] = "draft", ["name"] = "Draft", ["category"] = category },
+        };
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = host.Services.GetRequiredService<OperationExecutor>();
+        var catalog = host.Services.GetRequiredService<OperationCatalog>();
+        var writer = executor.RunInTransactionAsync(catalog.Get(typeof(CreateEntry)), host.Actor, createInput, async (ctx, token) =>
+        {
+            await ctx.StepAsync(new CreateEntryHandler(), createInput, token);
+            ready.TrySetResult();
+            await release.Task.WaitAsync(token);
+        }, Ct);
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        var applying = host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = ManyAuthorsPlan(changeset, publish: true) });
+        Assert.True(await WaitUntilWaitsForDraftRoutesAsync(host, applying), "the plan didn't wait for the late draft's projection lock");
+        release.TrySetResult();
+        await writer.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var applied = (await applying.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)applied["published"]!);
+        Assert.Equal("/products/cycles/draft", await DraftPathAsync(host, product, draftChangeset));
+    }
+
+    [Fact]
+    public async Task Steady_writers_drafting_below_a_page_a_plan_renames_have_the_new_path_after_it_publishes()
+    {
+        await using var host = await StartAsync();
+        var root = Guid.Parse(await Routes.PageAsync(host, "home"));
+        var section = Guid.Parse(await Routes.PageAsync(host, "guides", root.ToString()));
+        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = "Rename section" })).Id;
+        (await Routes.SlugAsync(host, section.ToString(), "manuals", changeset.ToString())).Expect(HttpStatusCode.OK);
+        var draftChangesets = new[]
+        {
+            (await host.ExecuteAsync(new CreateChangeset { Title = "Draft A" })).Id,
+            (await host.ExecuteAsync(new CreateChangeset { Title = "Draft B" })).Id,
+        };
+        var held = DeterministicId.Create(Namespace, "s0");
+        var plan = ManyAuthorsPlan(changeset, publish: true);
+        IStorageSession? holder = null;
+        Task<Reply> applying;
+        if (SqliteTestStorage.Selected)
+        {
+            applying = host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan });
+        }
+        else
+        {
+            holder = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct);
+            await holder.Content.LockEntryAsync(held, Ct);
+            applying = host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan });
+            await WaitForLockWaitAsync(host);
+        }
+
+        var created = new System.Collections.Concurrent.ConcurrentBag<(Guid Id, Guid Layer, string Slug)>();
+        try
+        {
+            var writers = Enumerable.Range(0, draftChangesets.Length).Select(async w =>
+            {
+                for (var i = 0; i < 8; i++)
+                {
+                    var slug = $"w{w}-{i}";
+                    var id = Guid.Parse(await Entries.CreateAsync(host,
+                        Entries.LandingPage(slug, $"Writer {w} {i}", "main", section.ToString()).With("changeset", draftChangesets[w])));
+                    created.Add((id, draftChangesets[w], slug));
+                }
+            });
+            await Task.WhenAll(writers);
+        }
+        finally
+        {
+            if (holder is not null)
+            {
+                await holder.RollbackAsync(Ct);
+                await holder.DisposeAsync();
+            }
+        }
+        var applied = (await applying.WaitAsync(TimeSpan.FromSeconds(60), Ct)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)applied["published"]!);
+        Assert.Equal(16, created.Count);
+        foreach (var (id, layer, slug) in created)
+        {
+            Assert.Equal($"/manuals/{slug}", await DraftPathAsync(host, id, layer));
+        }
+    }
+
 }

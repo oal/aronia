@@ -80,8 +80,13 @@ internal static class PlanRuns
         if (plan.Publish && ctx.ConfirmsPublishedChanges)
         {
             // The run publishes in the worker, where nobody can confirm: an agent confirms when the run starts. Its dry run
-            // applies nothing (the plan is over the dry-run limit) and returns the confirm token, bound to the plan.
+            // applies nothing (the plan is over the dry-run limit) and returns the confirm token, bound to the plan and to
+            // what the changeset it publishes (or resumes) already holds.
             ctx.Observe("plan", planHash);
+            if (await PublishingChangesetAsync(ctx, plan, planHash, ct).ConfigureAwait(false) is { } covered)
+            {
+                ctx.Observe($"changeset-content:{covered}", await ChangesetRules.ContentHashAsync(ctx, covered, ct).ConfigureAwait(false));
+            }
             ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "The run needs confirming",
                 $"The plan publishes its {plan.Steps.Count} steps when its run finishes, and this client confirms changes to published content with the token from a dry run.",
                 $"Run '{ctx.Operation.Name}' with dryRun=true (it starts nothing and returns a confirm token), then repeat the call with Aronia-Confirm-Token. Or apply it with publish: false and publish the changeset.");
@@ -162,6 +167,30 @@ internal static class PlanRuns
             null, null, false, 0, null, ctx.Now, ctx.Now, null);
         await ctx.Session.Operations.InsertRunAsync(run, planJson, ct).ConfigureAwait(false);
         return Accepted(run, migration);
+    }
+
+    /// <summary>
+    /// The open existing changeset a run started by this call publishes into: the changeset of a failed or cancelled run
+    /// it resumes, or the one its plan names (as <see cref="StartAsync"/> picks it when it starts a run).
+    /// </summary>
+    private static async ValueTask<Guid?> PublishingChangesetAsync(OperationContext ctx, PlanDocument plan, string planHash, CancellationToken ct)
+    {
+        foreach (var earlier in await ctx.Session.Operations.FindRunsOfPlanAsync(ctx.Actor.Id, planHash, ct).ConfigureAwait(false))
+        {
+            if (earlier.State is not (RunStates.Failed or RunStates.Cancelled))
+            {
+                return null;
+            }
+            var id = Guid.Parse((string)earlier.Input["changeset"]!);
+            if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is { State: ChangesetStates.Open })
+            {
+                return id;
+            }
+            break;
+        }
+        return plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { State: ChangesetStates.Open } open
+            ? open.Id
+            : null;
     }
 
     /// <summary>

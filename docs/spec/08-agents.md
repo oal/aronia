@@ -741,10 +741,15 @@ change either: the changeset shows none); with `publish: true` it publishes them
 keeps its changeset either way). The entries a plan names are
 locked up front and read once for all of its steps, the changeset once for its writes; a step reads again only what
 the steps before it wrote. A plan that publishes takes the publish lock, then its changeset's lock, then in its one
-entry-lock statement every entry publishing will lock: the changeset's own entries and its steps' entries, their
-stored subtrees, and the pages drafted below them or under a moved anchor
-([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)). Publishing then takes no entry lock after
-the plan's first write, and an entry another writer added before the plan's changeset lock is published with it.
+entry-lock statement every entry publishing will lock: the changeset's own entries and its steps' entries, the whole
+stored subtree of every tree page its changeset holds (also where only a heading changed), and the pages drafted
+below them or under a moved anchor ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)). Publishing
+then takes no entry lock after the plan's first write: a page drafted meanwhile (or whose transaction commits while
+publishing runs) is read again under the draft-routes lock and projected again once everything published is written.
+An entry another writer added before the plan's changeset lock is published with it. A publishing plan's confirm
+token binds to the plan and to what an existing changeset it publishes into holds; a publishing run's token binds to
+the plan and to the changeset it publishes or resumes. Either answers `conflict`/`approvalStale` when that content
+changed after the dry run.
 Each step reports `created`, `updated`, `unchanged`, `moved`, `deleted` or
 `unpublished`. A plan that publishes needs `content:publish`; where the environment's policy needs a person's
 approval for that publish, the plan is refused as a whole (`refused`/`approvalRequired`, nothing kept, with no approval

@@ -213,6 +213,11 @@ internal static class PlanExecutor
             }
         }
         var locked = await LockAsync(ctx, plan, IdOf, ct, keyless.Values, plan.Publish ? existing?.Id : null).ConfigureAwait(false);
+        if (plan.Publish && existing is not null)
+        {
+            // A publishing plan's confirm token binds to what the changeset holds, not only to the plan's own entries.
+            ctx.Observe($"changeset-content:{existing.Id}", await ChangesetRules.ContentHashAsync(ctx, existing.Id, ct).ConfigureAwait(false));
+        }
 
         Guid changesetId;
         var createdHere = false;
@@ -294,6 +299,10 @@ internal static class PlanExecutor
         {
             // The steps observed the state they were applied to; publishing reads what they wrote.
             ctx.SealObservations();
+            // The plan locked every entry publishing needs before its first write; publishing doesn't entry-lock the
+            // drafted pages it projects again, reading them under the draft-routes lock instead.
+            var entriesLocked = ctx.EntriesLocked;
+            ctx.EntriesLocked = true;
             try
             {
                 await ctx.StepAsync(new PublishChangesetHandler(), new PublishChangeset { Changeset = changesetId }, ct).ConfigureAwait(false);
@@ -305,6 +314,10 @@ internal static class PlanExecutor
                 throw Fail.Refused(RefusedReason.ApprovalRequired,
                     $"{e.Problem.Detail} Applying a plan is one transaction, so nothing of it was kept.",
                     "Apply the plan without publishing (publish: false in the plan, or aronia apply --no-publish / aronia seed --no-publish), request a review of its changeset (changesets.requestReview), and have a person approve and publish it.");
+            }
+            finally
+            {
+                ctx.EntriesLocked = entriesLocked;
             }
             published = true;
         }
