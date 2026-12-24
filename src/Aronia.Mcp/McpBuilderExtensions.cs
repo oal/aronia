@@ -251,33 +251,23 @@ internal sealed class McpEndpoints : IAroniaEndpoints
                 return;
             }
             actor = await authenticator.AuthenticateAsync(token, context.RequestAborted, TokenAudiences.Mcp).ConfigureAwait(false);
-            if (HttpMethods.IsPost(context.Request.Method))
-            {
-                // The whole message first (the SDK holds it in memory too, within the server's request limit), then the token
-                // again: a message acts with what its token gives once it has arrived. Free while the first answer is kept.
-                var body = new MemoryStream();
-                await context.Request.Body.CopyToAsync(body, context.RequestAborted).ConfigureAwait(false);
-                body.Position = 0;
-                context.Request.Body = body;
-                actor = await authenticator.AuthenticateAsync(token, context.RequestAborted, TokenAudiences.Mcp).ConfigureAwait(false);
-            }
         }
         catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Unauthenticated)
         {
             await ChallengeAsync(context, "invalid_token", ex.Problem.Detail ?? ex.Problem.Title).ConfigureAwait(false);
             return;
         }
-        // MCP hosts are always agent clients (09: client kinds).
-        actor = actor with { Agent = true };
-        context.Items[McpBuilderExtensions.ActorItem] = actor;
-        context.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, UserOf(actor)), new Claim(ClaimTypes.Name, actor.Name ?? actor.Id)], "aronia"));
+        Accept(actor);
         var sessions = context.RequestServices.GetRequiredService<McpSessions>();
         try
         {
-            // Kestrel's own limit is lower than what a tool may take; the check below holds the message to it.
+            // The check below holds the message to it. The server's own limit is only raised for it, never lowered: over that one it closes the
+            // connection, and a client still sending wouldn't see why it was refused.
             var most = context.RequestServices.GetRequiredService<McpToolset>().MaxMessageBytes;
-            AuthoringEndpoints.LetServerRead(context, most);
+            if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize < most)
+            {
+                AuthoringEndpoints.LetServerRead(context, most);
+            }
             var own = await sessions.EnterAsync(context, UserOf(actor)).ConfigureAwait(false);
             if (!await McpMessages.CheckAsync(context, most, own).ConfigureAwait(false))
             {
@@ -287,7 +277,17 @@ internal sealed class McpEndpoints : IAroniaEndpoints
                 await context.Response.WriteAsync("""{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"Session not found"}}""", context.RequestAborted).ConfigureAwait(false);
                 return;
             }
+            if (HttpMethods.IsPost(context.Request.Method))
+            {
+                // The message has arrived, within its limit: the token again, as a message acts with what its token gives by then.
+                // Free while the first answer is kept.
+                Accept(await authenticator.AuthenticateAsync(token, context.RequestAborted, TokenAudiences.Mcp).ConfigureAwait(false));
+            }
             await inner(context).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Unauthenticated && !context.Response.HasStarted)
+        {
+            await ChallengeAsync(context, "invalid_token", ex.Problem.Detail ?? ex.Problem.Title).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (!context.Response.HasStarted)
         {
@@ -298,6 +298,15 @@ internal sealed class McpEndpoints : IAroniaEndpoints
         finally
         {
             sessions.Leave(context);
+        }
+
+        void Accept(Actor signedIn)
+        {
+            // MCP hosts are always agent clients (09: client kinds).
+            var agent = signedIn with { Agent = true };
+            context.Items[McpBuilderExtensions.ActorItem] = agent;
+            context.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, UserOf(agent)), new Claim(ClaimTypes.Name, agent.Name ?? agent.Id)], "aronia"));
         }
     }
 
