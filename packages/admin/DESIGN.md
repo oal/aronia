@@ -446,7 +446,7 @@ by the text, `spark` among them.
 - **The changeset card** (`.assistant-changeset`): a 3 px edge in the changeset's colour (`--cs`, as the working-in
   switch), its title in ink 600, the count in `--text-2`, Open and Preview as small buttons.
 - **The log** (`.assistant-log`, `role="log"`): the person's messages right-aligned on `--accent-soft`; the assistant's
-  text as rich text, flush left; tool rows (`.assistant-tool`) in `--text-sm` with an outcome icon, the entry as a link;
+  text as rich text, flush left, an external link's host after its text (`.link-note`); tool rows (`.assistant-tool`) in `--text-sm` with an outcome icon, the entry as a link;
   a refusal or an expired confirmation in `--attn`.
 - **The confirmation card** (`.assistant-confirm`): `--attn`'s edge, the dry run as a short list, Apply (primary) and
   Don't.
@@ -570,13 +570,17 @@ close button. It never leaves by itself and there is one at a time; use it only 
   "inserted:"/"deleted:" from `data-mark` out of sight. A block added or removed whole keeps the diff's 3 px edge
   (`.block-added`, `.block-removed`); an edited block shows its words in its own element (`.block-edited`); runs of unchanged
   blocks fold into a quiet `<details>` (`.block-same`). An inserted or deleted hard break shows `↵` in its inset box and
-  names "line break" for assistive technology; an edited code block is one `<pre><code>` without inline-code chips on its
-  lines. Laid-out tables and lists pair changed cells/items: tables use auto layout with a 9 rem minimum column width
-  inside a keyboard-reachable `.diff-table-scroll` region (a 2 px `--focus` ring on focus), so words aren't broken and the
-  box scrolls instead of the page at 320 px; cells have symmetric inline padding aligned with the header, and paired lists
-  are `.block-list` with removed/added item rows in `--removed`/`--added` padded inline by the same inset. Kept words whose formatting or link target changed get
+  names "line break" for assistive technology; newlines inside changed code show the same `↵` and hidden words while keeping
+  the newline, and an edited code block is one `<pre><code>` without inline-code chips on its lines. Laid-out tables and
+  lists pair changed cells/items: tables use auto layout with a 9 rem minimum column width inside a keyboard-reachable
+  `.diff-table-scroll` region (a 2 px `--focus` ring on focus), so words aren't broken and the box scrolls instead of the
+  page at 320 px; cells have symmetric inline padding aligned with the header, and paired lists are `.block-list` with
+  removed/added item rows in `--removed`/`--added` padded inline by the same inset. Kept words whose formatting changed get
   `.diff-mark-change` (dotted underline and 1 px amber box, in shape as well as colour) and a `.diff-change-note` label in
-  `--text-2` ("Formatting changed" / "Link changed").
+  `--text-2` ("Formatting changed").
+- **Where a link goes** (`.link-note`, `ReviewText`): in parentheses after the link's text, `--text-sm` in `--text-2`, upright and
+  regular whatever the text's marks; inside `<ins>` or `<del>` when the link went or came whole (a changed link target is
+  deleted and inserted with both addresses), and shown in paired cells and list items and on whole blocks, rows and items too.
 - **Thumbnails** (`.diff-thumb`): 96 px beside a file's facts (`.diff-file`) or an asset's title, file name and size
   (`.diff-asset`).
 - **Home's Recently published** (`#home-published`): a panel like Scheduled, each row ending in a quiet Compare link

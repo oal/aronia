@@ -5,12 +5,12 @@
 // `sections[k:7Hq2].items`) by its fields' labels. Item keys stay out of the text; they are in each item's tooltip for
 // developers. Holds no rule: it only shows what entries.diff and changesets.diff report.
 import type { JsonValue } from "@aronia-cms/client";
-import { RichText, type RichTextMarks } from "@aronia-cms/react";
-import { isSafeHref, type BlockNode, type ComponentLike, type ComponentNode, type Mark, type RichText as RichTextValue, type TableCellNode, type TableHeaderNode, type TableNode, type TableRowNode } from "@aronia-cms/richtext";
+import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText as RichTextValue, TableCellNode, TableHeaderNode, TableNode, TableRowNode } from "@aronia-cms/richtext";
 import { createContext, createElement, Fragment, useContext, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../app.js";
 import { AssetThumb } from "./assets.js";
+import { LinkNote, ReviewLink, ReviewText } from "./ReviewText.js";
 import {
   canonical,
   diffComponents,
@@ -20,6 +20,8 @@ import {
   isObject,
   isReference,
   isRichText,
+  linkOf,
+  type InlineChange,
   type InlineSpan,
   type ListItemDiff,
   type RichBlock,
@@ -33,6 +35,7 @@ import {
   type OrderChange,
   type OrderItem,
 } from "../model/diff.js";
+import { addressWithHost, linkRuns, linkSuffix } from "../model/links.js";
 import { enumLabel, fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel } from "../model/form.js";
 import { parsePath } from "../model/patch.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
@@ -42,39 +45,6 @@ import { sizeText } from "../model/assets.js";
 
 /** Entries referenced in a diff, by id: their title and type, or null when they couldn't be read. */
 export type Titles = ReadonlyMap<string, { title: string | null; type: string } | null>;
-
-/** A link in reviewed rich text: an external one opens in a new tab; an internal one names the entry it links to. */
-export const reviewMarks: RichTextMarks = {
-  link: ({ mark, children }) =>
-    mark.attrs.kind === "external" ? (
-      isSafeHref(mark.attrs.href) ? (
-        <a href={mark.attrs.href} target="_blank" rel="noreferrer noopener">
-          {children}
-        </a>
-      ) : (
-        <>{children}</>
-      )
-    ) : (
-      <InternalLink id={mark.attrs.ref.id} query={mark.attrs.query} anchor={mark.attrs.anchor}>
-        {children}
-      </InternalLink>
-    ),
-};
-
-function linkSuffix(query: JsonValue | undefined, anchor: JsonValue | undefined): string {
-  return (typeof query === "string" && query.length > 0 ? `?${query}` : "") + (typeof anchor === "string" && anchor.length > 0 ? `#${anchor}` : "");
-}
-
-function InternalLink({ id, query, anchor, children }: { id: string; query: JsonValue | undefined; anchor: JsonValue | undefined; children: React.ReactNode }) {
-  const { t } = useI18n();
-  const suffix = linkSuffix(query, anchor);
-  return (
-    <span className="internal-link" title={t("diff.linksTo", { id }) + suffix}>
-      {children}
-      {suffix ? <span className="muted"> {suffix}</span> : null}
-    </span>
-  );
-}
 
 // ---- The model: where a path's fields are defined, and what they are called.
 
@@ -400,7 +370,7 @@ export function ValueView({ value, def, scope, model, titles }: { value: JsonVal
   if (kind === "richText" || (kind === null && isRichText(value))) {
     return isRichText(value) ? (
       <div className="rich-text">
-        <RichText value={value as unknown as RichTextValue} marks={reviewMarks} />
+        <ReviewText value={value as unknown as RichTextValue} titles={titles} />
       </div>
     ) : (
       <JsonView value={value} />
@@ -415,7 +385,7 @@ export function ValueView({ value, def, scope, model, titles }: { value: JsonVal
     return <ReferenceValue value={value} titles={titles} model={model} />;
   }
   if (kind === "link" && isObject(value)) {
-    if (value["kind"] === "external" && typeof value["href"] === "string") return <span className="text-value">{value["href"]}</span>;
+    if (value["kind"] === "external" && typeof value["href"] === "string") return <span className="text-value">{addressWithHost(value["href"])}</span>;
     if (value["kind"] === "internal" && isReference(value["ref"])) {
       const suffix = linkSuffix(value["query"], value["anchor"]);
       return (
@@ -473,10 +443,10 @@ function WholeBlock({ block, model, titles }: { block: RichBlock; model: FormMod
     const node = block as ComponentNode<ComponentLike>;
     return <ComponentBox item={node.attrs as unknown as JsonValue} model={model} titles={titles} />;
   }
-  return <RichText value={{ type: "doc", attrs: { schemaVersion: 1 }, content: [block as BlockNode] }} marks={reviewMarks} />;
+  return <ReviewText value={{ type: "doc", attrs: { schemaVersion: 1 }, content: [block as BlockNode] }} titles={titles} />;
 }
 
-/** Text with its marks, as the review page renders them (links as reviewMarks does). */
+/** Text with its marks, as the review page renders them (where a link goes is said after it, by InlineSpans). */
 function marked(text: React.ReactNode, marks: readonly Mark[]): React.ReactNode {
   let out = text;
   for (const mark of [...marks].reverse()) {
@@ -502,20 +472,39 @@ function marked(text: React.ReactNode, marks: readonly Mark[]): React.ReactNode 
       case "superscript":
         out = <sup>{out}</sup>;
         break;
-      case "link": {
-        const Link = reviewMarks.link;
-        out = Link ? <Link mark={mark}>{out}</Link> : out;
+      case "link":
+        out = <ReviewLink mark={mark}>{out}</ReviewLink>;
         break;
-      }
     }
   }
   return out;
 }
 
-/** Words kept, inserted or deleted: the inline part of an edited block or table cell, with marks or link changes named. */
-function InlineSpans({ spans }: { spans: readonly InlineSpan[] }) {
+/** Text of one span, with a changed code block's newlines shown as ↵ (keeping the newline itself). */
+function spanText(text: string, marks: readonly Mark[], code: boolean, t: I18n["t"]): React.ReactNode {
+  if (!code || !text.includes("\n")) return marked(text, marks);
+  const pieces = text.split("\n");
+  return pieces.map((piece, i) => (
+    <Fragment key={i}>
+      {piece.length > 0 ? marked(piece, marks) : null}
+      {i < pieces.length - 1 ? (
+        <>
+          <span className="diff-break-marker">
+            <span aria-hidden="true">↵</span>
+            <span className="visually-hidden">{t("diff.lineBreak")}</span>
+          </span>
+          {"\n"}
+        </>
+      ) : null}
+    </Fragment>
+  ));
+}
+
+/** Words kept, inserted or deleted: the inline part of an edited block, table cell or paired list item, with formatting named and where a link goes beside it. */
+function InlineSpans({ spans, titles, code = false }: { spans: readonly InlineSpan[]; titles: Titles; code?: boolean }) {
   const { t } = useI18n();
-  const notes: ("formatting" | "link")[] = [];
+  const links = linkRuns(spans);
+  const notes: InlineChange[] = [];
   for (const span of spans) {
     for (const change of span.changes ?? []) if (!notes.includes(change)) notes.push(change);
   }
@@ -530,7 +519,14 @@ function InlineSpans({ spans }: { spans: readonly InlineSpan[] }) {
         </Tag>
       );
     }
-    const text = marked(span.text, span.marks);
+    const link = links[i];
+    const note = link ? <LinkNote run={link} titles={titles} /> : null;
+    // A link inserted or deleted whole takes its address with it; one with a word changed keeps it beside them.
+    let from = i;
+    while (link && from > 0 && links[from - 1] === null && linkOf(spans[from - 1]!.marks)) from--;
+    const whole = spans.slice(from, i).every((s) => s.op === span.op);
+    const after = whole ? null : note;
+    const text = spanText(span.text, span.marks, code, t);
     const changed =
       span.changes !== undefined && span.changes.length > 0 ? (
         <span className="diff-mark-change" data-change={span.changes.join(" ")}>
@@ -539,26 +535,39 @@ function InlineSpans({ spans }: { spans: readonly InlineSpan[] }) {
       ) : (
         text
       );
+    const content = (
+      <>
+        {changed}
+        {whole ? note : null}
+      </>
+    );
     if (span.op === "ins")
       return (
-        <ins key={i} data-mark={t("diff.inserted")}>
-          {changed}
-        </ins>
+        <Fragment key={i}>
+          <ins data-mark={t("diff.inserted")}>{content}</ins>
+          {after}
+        </Fragment>
       );
     if (span.op === "del")
       return (
-        <del key={i} data-mark={t("diff.deleted")}>
-          {changed}
-        </del>
+        <Fragment key={i}>
+          <del data-mark={t("diff.deleted")}>{content}</del>
+          {after}
+        </Fragment>
       );
-    return <Fragment key={i}>{changed}</Fragment>;
+    return (
+      <Fragment key={i}>
+        {content}
+        {after}
+      </Fragment>
+    );
   });
   return (
     <>
       {rendered}
       {notes.map((change) => (
         <span key={change} className="diff-change-note" data-change={change}>
-          {t(change === "link" ? "diff.linkChanged" : "diff.formattingChanged")}
+          {t("diff.formattingChanged")}
         </span>
       ))}
     </>
@@ -566,23 +575,23 @@ function InlineSpans({ spans }: { spans: readonly InlineSpan[] }) {
 }
 
 /** A block edited in place: the after side's element (paragraph, heading, code), its words kept, inserted or deleted. */
-function EditedBlock({ row, attrs }: { row: Extract<RichTextRow, { kind: "edited" }>; attrs: ChangeAttrs }) {
+function EditedBlock({ row, titles, attrs }: { row: Extract<RichTextRow, { kind: "edited" }>; titles: Titles; attrs: ChangeAttrs }) {
   const block = row.after as { type: string; attrs?: { level?: number } };
   if (block.type === "heading") {
     const level = Math.min(6, Math.max(1, block.attrs?.level ?? 2));
-    return createElement(`h${level}`, { className: "block block-edited", ...attrs }, <InlineSpans spans={row.spans} />);
+    return createElement(`h${level}`, { className: "block block-edited", ...attrs }, <InlineSpans spans={row.spans} titles={titles} />);
   }
   if (block.type === "codeBlock")
     return (
       <pre className="block block-edited" {...attrs}>
         <code>
-          <InlineSpans spans={row.spans} />
+          <InlineSpans spans={row.spans} titles={titles} code />
         </code>
       </pre>
     );
   return (
     <p className="block block-edited" {...attrs}>
-      <InlineSpans spans={row.spans} />
+      <InlineSpans spans={row.spans} titles={titles} />
     </p>
   );
 }
@@ -614,7 +623,7 @@ function CellDiff({ cell, model, titles }: { cell: TableCellDiff; model: FormMod
   if (cell.kind === "same" || cell.kind === "edited") {
     return (
       <CellTag cell={cell.after}>
-        {cell.kind === "same" ? <CellContent cell={cell.after} model={model} titles={titles} /> : <InlineSpans spans={cell.spans} />}
+        {cell.kind === "same" ? <CellContent cell={cell.after} model={model} titles={titles} /> : <InlineSpans spans={cell.spans} titles={titles} />}
       </CellTag>
     );
   }
@@ -714,10 +723,10 @@ function ListItemContent({ item, model, titles }: { item: { content?: readonly u
 function ListDiff({ row, model, titles, attrs }: { row: Extract<RichTextRow, { kind: "list" }>; model: FormModel; titles: Titles; attrs: ChangeAttrs }) {
   const { t } = useI18n();
   const Tag = row.after.type === "orderedList" ? "ol" : "ul";
-  const start = row.after.type === "orderedList" && (row.after as { attrs?: { start?: number } }).attrs?.start;
+  const start = row.after.type === "orderedList" ? (row.after as { attrs?: { start?: number } }).attrs?.start : undefined;
   const children = row.items.map((item: ListItemDiff, i) => {
     if (item.kind === "same") return <li key={i}><ListItemContent item={item.after} model={model} titles={titles} /></li>;
-    if (item.kind === "edited") return <li key={i}><InlineSpans spans={item.spans} /></li>;
+    if (item.kind === "edited") return <li key={i}><InlineSpans spans={item.spans} titles={titles} /></li>;
     if (item.kind === "removed") {
       return (
         <li key={i} className="list-item-removed">
@@ -735,7 +744,7 @@ function ListDiff({ row, model, titles, attrs }: { row: Extract<RichTextRow, { k
   });
   return (
     <div className="block block-list" {...attrs}>
-      {createElement(Tag, start !== undefined && start !== 1 ? { start } : null, ...children)}
+      {createElement(Tag, typeof start === "number" && start !== 1 ? { start } : null, ...children)}
     </div>
   );
 }
@@ -769,7 +778,7 @@ export function RichTextDiff({ before, after, titles, model, changePath }: { bef
     <div className="rich-diff rich-text">
       {rows.map((row, i) => {
         if (row.kind === "same") return <SameBlocks key={i} blocks={row.blocks} model={model} titles={titles} />;
-        if (row.kind === "edited") return <EditedBlock key={i} row={row} attrs={attrs(i)} />;
+        if (row.kind === "edited") return <EditedBlock key={i} row={row} titles={titles} attrs={attrs(i)} />;
         if (row.kind === "table") return <TableDiff key={i} row={row} model={model} titles={titles} rowAttrs={(r) => attrs(i, r)} />;
         if (row.kind === "list") return <ListDiff key={i} row={row} model={model} titles={titles} attrs={attrs(i)} />;
         const whole = <WholeBlock block={row.block} model={model} titles={titles} />;

@@ -43,7 +43,9 @@ below). The principles below hold in both.
     started, holds a shared advisory lock on the user (taken before its first write); `users.delete` and `users.disable`
     take it exclusively first, so they wait for the user's writes in flight and then remove or revoke what they made; a
     write that gets the lock after they committed finds the token it came with gone or revoked and is refused
-    (`unauthenticated`/`tokenRevoked`). Both cancel the user's runs that haven't ended (queued ones at once, running
+    (`unauthenticated`/`tokenRevoked`). **A write asks about its token again as its transaction begins**, a service's as well as a
+    user's: the request was authenticated before its body arrived, and from a cache another host's revoke doesn't reach
+    ([02](02-architecture.md#processes-and-roles)). A read asks nothing more. Both cancel the user's runs that haven't ended (queued ones at once, running
     ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
     access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
     answers a consent page, and looks again there whether the user is disabled, in the lock order
@@ -55,7 +57,7 @@ below). The principles below hold in both.
     (M8-B2, `StoredActors`): a run's chunk, a scheduled changeset when it comes due and an approval when a publish counts
     it re-read the actor in the transaction that acts: the user's row must be the one they acted with (not deleted, nor
     deleted and invited again), not disabled, the token they acted with not revoked (one that merely expired still
-    counts: scheduling outlives a sign-in), and their rights are read again (grants narrowed by the stored scopes) and
+    counts: scheduling outlives a sign-in; revoked after it expired, it doesn't), and their rights are read again (grants narrowed by the stored scopes) and
     enforced: a run authorizes its operation's input again in every chunk and before its publish (the policy, as for a
     call, `IRequiresPermissions` included; M8-C), so a user demoted mid-run (an editor made a viewer, or an author when
     the plan publishes) writes no further chunk and publishes nothing, the run failing with the refusal (audited as
@@ -299,6 +301,8 @@ below). The principles below hold in both.
 - **Tokens.**
   - Authoring API access tokens are opaque reference tokens, stored hashed, validated with a short in-process cache.
     Revoking a connection therefore takes effect within seconds.
+    The cache holds at most 10 000 validated tokens per process and starts over when it is full, which only means reading
+    a token again.
   - Typed prefixes (`aru_` user, `ars_` service, `arr_` read, `arp_` preview, `aro_` OAuth access, `aror_` OAuth
     refresh) make leaked tokens recognisable to secret scanners.
 - **Data Protection keys and signing keys** (preview tokens, image signatures, confirm tokens) are stored in
@@ -520,7 +524,8 @@ the first change, lacks the permission). Roles mapped from an identity provider 
 replaces them (`provider:{name}` grants) without this guard, by design, so a holder whose provider stops mapping the
 role loses it there. A disabled user's grants give
 nothing. `TokenAuthenticator` reads a user's grants with their token and caches both for the same 10 seconds;
-changing a user's roles or state drops that cache at once on the replica that changed it. The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
+changing a user's roles or state drops that cache at once on the replica that changed it, and another replica goes by the
+old ones for those 10 seconds at most (the rate limits look a token up first, which never lengthens what was read of its user). The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
 `content:write` → `content.write`, `assets.upload`, `content.visibility`, `content.backdate`, `assistant.use` and field permissions, `content:publish` → `content.publish`,
 `content:delete` → `content.delete`, `schema:apply` → `schema.apply`, `admin` → everything. Every operation needs its
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a
@@ -646,8 +651,13 @@ As built (M21-A):
   page already is, and a publish with nothing to publish, change nothing: the first answers `unchanged` before any
   check; the second is still checked.
 - **Reading.** A site limit narrows reading: an entry of another site is `not_found` (`entries.get`, `entries.find`,
-  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
-  limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
+  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A write
+  that names an entry of a site the actor doesn't read (a reference, a new page's parent) and is refused for what it is (its type, its
+  site, deleted) is refused as for one that doesn't exist, in the same words. `sync.changes` is every
+  site's content, and a target would take what it leaves out for deleted, so an actor with a site limit on `content.read` is refused it
+  (`refused`/`missingPermission`): a source's token reads without one. A webhook's documents go by its reader's site limit
+  ([10](10-platform.md#documents-in-deliveries-m18-b)). A site
+  limit doesn't narrow the change feed of the Query API or the event log, nor the Query API (read and preview
   tokens are their own grants), but a token (`tokens.create`, `previewTokens.create`) is made only for a site its creator
   reads: another is `not_found`. `system.status` lists reserved pages, shared host names and stored redirects only for
   sites the actor may read. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
@@ -720,7 +730,8 @@ Review fixes (M21-B), each with a test in `M21BReviewFixTests` that failed befor
   `content.write`), so a limited author could delete, or move a page out of their subtree, as a plan step. Each step
   now asks what its own operation asks where the entry is, and is authorized for its scope and permissions as a call of
   its own operation is (`OperationContext.StepAsync`).
-- **Publishing a recorded delete** asked only `content.publish`; it now needs `content.delete` where the entry is too.
+- **Publishing a recorded delete** asked only `content.publish`; it now needs `content.delete` where the entry is too,
+  from an actor without limited grants as well, and so does scheduling one.
 - **`entries.whereUsed`** showed referring entries of sites a site limit leaves out; they are left out of the page.
 - **Counting an approval** asked only `changesets.approve` of the approver; it now asks what approving asks
   (`content.publish` and `changesets.approve`, and `content.delete` where the publish deletes).
@@ -774,7 +785,7 @@ its operator makes ([11](11-dx-testing.md#environment-sync)).
 
 As built (M10-B): "restored" means the database's stored environment identity (name and kind) isn't the host's;
 "enabled" is `aronia env adopt` (`environment.adopt`), which re-stamps it. Restored mode turns off webhooks and outbound
-integrations (email, the embedding provider, sync's blob fall-through) with the scheduler; `test` follows development
+integrations (email, the embedding provider, sync's pulls and blob fall-through) with the scheduler; `test` follows development
 and staging. A production host keeps them on and reports the database as restored until it is adopted
 ([11](11-dx-testing.md#environment-sync)). As built (M10-B2): adopting outside production disables the restored API
 webhooks, drops unsent deliveries, fails queued job runs and clears recovery requests only with the confirm token from
@@ -878,9 +889,11 @@ so production can't be mistaken for anything else.
     expires, nor when a disabled approver is enabled again. The token-lineage system migrations that revoke legacy tokens
     (of already-deleted or already-disabled users) void approvals given with them in the migration's transaction; the
     next `retention.expired` sweep moves an approved changeset left without an approval back to `in_review` and records
-    `changeset.approvalDropped`, as after `users.disable` or `users.delete`. A revoked token's row also stays while a queued or running
-    run, a scheduled changeset or a schema approval names it, so they fail (`tokenRevoked`) rather than act once it is
-    gone: a missing token row only ever means one that expired. A schema approval goes once another schema is applied
+    `changeset.approvalDropped`, as after `users.disable` or `users.delete`. An expired token's row stays, revoked or not, while a queued or running
+    run, a scheduled changeset, a schema approval, an approval that counts or a webhook with documents names it, so that a revoke that
+    comes later (a service client's rotated secret, a connection's end) stops them (`tokenRevoked`). It goes once nothing names it, so
+    there are never more of them than pieces of waiting work. A run resumed after it failed or was cancelled goes on as the
+    sign-in that resumed it. A row that is missing was removed by a version that kept only revoked ones: its work goes on. A schema approval goes once another schema is applied
     (its plan can't run any more; M9-B2), and with it what kept such a row. `users.disable` and `users.delete` hold the user's
     access lock exclusively and don't wait for a changeset row (ADR 0022's lock order): they void the approvals and
     leave the stored state to the next sweep. The review view (`changesets.get`, `changesets.diff`) and the list
@@ -1047,11 +1060,15 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   entry's is written to the entry and applies when it first publishes. The dry run's `visibility` lists `before`,
   `after`, `widens` and the first 100 pages whose effective visibility changes (with `count`); the confirm token binds
   to them. Unchanged is a `nothingToChange` warning. `entry.visibilityChanged` is the event (tags `e:`, the type's
-  listings, and `r:` for routed pages; since the M20 review also the referrers' `e:`), and the feed reports the readers'
-  `upsert` or `remove`.
+  listings, and `r:` for routed pages; since the M20 review also the referrers' `e:`; it carries the
+  `previous` effective visibility, the one the entry was last live with, `null` when it never was live), and the feed reports the readers' `upsert`, or a `remove` to
+  those who could read it before; an entry a reader never could read isn't in their feed ([06](06-api.md#query-api)).
 - **Effective visibility** is the own visibility, the type's minimum and, for a placed tree page, its parent's
-  effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). A draft
-  document's `visibility` is the entry's own in the layer, its type's minimum and its parent's effective one, so the drafts of
+  effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). An entry that
+  is taken down (unpublished or deleted, now, in a changeset or on schedule) keeps the effective visibility it was last
+  live with, its parents' then included, until it is live again: nothing done to it, its parents or its type's minimum meanwhile
+  changes who could read it, which the feed and webhooks go by. A group it alone still names that way can be removed from the model. A draft
+  document's `visibility` is the entry's own in the layer, its type's minimum and its parent's effective one (for a parent that was taken down, the one it was last live with, with its own and its type's minimum now), so the drafts of
   those pages, and of pages drafted under them, are projected again too; also when a page takes its parent's visibility by being
   published for the first time, or again after it was taken down. A preview
   stack's documents show the stack's own value with the type's minimum and the parent's *published* effective value:
@@ -1071,7 +1088,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   then says `restricted`. A singleton the reader isn't admitted to is still `not_found`. Typed reads: `ResolveAsync`
   gives `ResolvedRestricted` (with `SignedIn` and `Visibility`) and `EntryAsync` throws the problem.
 - **Schema plans.** A group rename is `[VisibilityGroup("members", RenamedFrom = ["subscribers"])]` on the group's own
-  attribute (`[RenamedFrom]` is for types and members): `rename` rewrites stored values and read tokens' groups and
+  attribute (`[RenamedFrom]` is for types and members): `rename` rewrites stored values, read tokens' groups and the
+  visibilities in `entry.visibilityChanged` events (so a consumer that polls the feed after it is still told of what the group lost), and
   purges the site (`s:{site}` and `x:{site}`, where `s:` is the revalidation contract's tag for the whole site, and since
   the M20 review its `r:` tags). Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
   tokens that name it aren't counted (they unlock nothing). A type's minimum is `alterType` with
@@ -1082,10 +1100,10 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   `Published<T>` matched single-name visibilities only.
 - **Checks.** The route programs of the property suite set visibility (now and in changesets) and check after every
   step that every live document carries its entry's effective visibility, that it is its own with its parent's, and
-  that resolving every page as nobody gives it only when it is public and `restricted` otherwise; the note programs check
+  that an entry that went keeps the one it was last live with, and that resolving every page as nobody gives it only when it is public and `restricted` otherwise; the note programs check
   the documents' column. `NoteModel` doesn't model visibility (the note entries aren't tree pages, and the route programs
   hold the cascade). `VisibilitySweepTests` reads a members-only article on every surface anonymously, as a visitor
-  who isn't signed in, with the read token and as a signed-in visitor; `EntryVisibilityTests` holds the rest.
+  who isn't signed in, with the read token and as a signed-in visitor; `EntryVisibilityTests` holds the rest, and `LastVisibilityTests` what is told of an entry that went.
 
 *As built (M20-B)*, field visibility, with these differences from the design above:
 
@@ -1122,7 +1140,7 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 - **Typed writes back.** A model's generated `ToFields` leaves a field with a visibility out when it is empty, so
   writing back what an anonymous read gave (the field `null`) never clears it; clearing it is an explicit `unset`.
 - **Webhooks.** Every entry event's `data.visibility` is the entry's effective visibility when the event is
-  dispatched (a list of requirements, `[]` for public; `null` when the entry's row is gone). `visibility: "public"`
+  dispatched, the one it was last live with after it went (a list of requirements, `[]` for public; `null` when the entry's row is gone). `visibility: "public"`
   (webhooks.create/update, and configured webhooks) needs `include: document` and is the only value; `""` on update
   takes it off. With it, an entry the public can't read goes out with ids only (`documentWithheld`, whatever the
   `where`), fields with a visibility are left out of the rest, and a `where` on such a field is refused when saved
@@ -1355,7 +1373,7 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   `Sec-Fetch-*`. As built: every Authoring API answer (problems and rate-limit refusals included) carries
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and
   `Referrer-Policy: no-referrer` (the production rehearsal found them missing; `RehearsalFixTests`), and so does every
-  answer of the remote MCP server at `/mcp` (its 401 challenges and rate-limit refusals too), and routing's 404 and 405
+  answer of the Query API (an asset's file has a policy of its own, above), of the remote MCP server at `/mcp` (its 401 challenges and rate-limit refusals too), and routing's 404 and 405
   problems under both APIs. The host sends no
   `Strict-Transport-Security`: TLS ends at the proxy in front of it, which sets HSTS for the public origin.
 - CORS:

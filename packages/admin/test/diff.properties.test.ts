@@ -86,9 +86,26 @@ function applyEdits(doc: JsonValue, edits: readonly Edit[]): void {
       else words[0] = edit.word;
     } else if (edit.op === 2) {
       words.splice(edit.at % (words.length + 1), 0, edit.word);
-    } else {
+    } else if (edit.op === 3) {
       if (words.length === 0) words.push(edit.word);
       else words[words.length - 1] = `${words[edit.at % words.length] ?? "x"} ${edit.word}`;
+    } else {
+      // Add a link, or change the target of an existing one: the same words in a different link.
+      const linked = node as TextNode & { marks?: JsonValue[] };
+      const marks = linked.marks ?? [];
+      const at = marks.findIndex((m) => typeof m === "object" && m !== null && (m as { type?: unknown }).type === "link");
+      const target = `/link/${edit.word}`;
+      if (at >= 0) {
+        const mark = marks[at] as { attrs?: { kind?: unknown } };
+        marks[at] = {
+          type: "link",
+          attrs: mark.attrs?.kind === "internal" ? { kind: "internal", ref: { id: "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", type: "page" }, query: `to=${edit.word}` } : { kind: "external", href: target },
+        };
+      } else {
+        marks.push({ type: "link", attrs: { kind: "external", href: target } });
+        linked.marks = marks;
+      }
+      continue;
     }
     node.text = words.join(" ");
   }
@@ -180,7 +197,7 @@ function encodeDoc(doc: JsonValue): string {
 const editsArb = fc.array(
   fc.record({
     text: fc.nat(30),
-    op: fc.integer({ min: 0, max: 3 }),
+    op: fc.integer({ min: 0, max: 4 }),
     at: fc.nat(12),
     word: fc.constantFrom(...WORDS),
   }),

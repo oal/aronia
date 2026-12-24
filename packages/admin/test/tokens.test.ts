@@ -129,3 +129,9 @@ it("styles compare diffs safely: auto tables scroll in their own focusable box, 
   expect(css).toContain(".diff-mark-change");
   expect(css).toContain(".diff-change-note");
 });
+
+it("keeps a link's address in its own direction, whatever the link's text holds", () => {
+  const css = read("../src/styles.css");
+  expect(css).toMatch(/\.link-note \{\s*unicode-bidi: isolate;\s*direction: ltr;/);
+  expect(css).toMatch(/\.review-link,\s*\.internal-link \{\s*unicode-bidi: isolate;/);
+});

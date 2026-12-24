@@ -199,7 +199,7 @@ public sealed partial class OperationExecutor(
 
     /// <summary>
     /// Binds JSON input (from any surface) to an operation's input record: validated against the operation's input
-    /// JSON Schema, every error reported with a pointer, then deserialized.
+    /// JSON Schema, its errors reported with pointers (<see cref="InputBinding.MaxErrors"/> at most), then deserialized.
     /// </summary>
     public object BindInput(OperationDescriptor operation, JsonObject input)
     {
@@ -208,7 +208,7 @@ public sealed partial class OperationExecutor(
         if (errors.Count > 0)
         {
             var reason = errors.All(e => e.Code == "badRef") ? UsageReason.BadRef : UsageReason.BadInput;
-            throw Fail.Usage(reason, $"The input for '{operation.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}".Replace("  ", " ", StringComparison.Ordinal),
+            throw Fail.Usage(reason, $"The input for '{operation.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}".Replace("  ", " ", StringComparison.Ordinal) + InputBinding.More(errors.Count),
                 $"See GET /api/authoring/v1/operations/{operation.Name} for the input schema.", errors);
         }
         try
@@ -302,9 +302,9 @@ public sealed partial class OperationExecutor(
             throw new ProblemException(refusal);
         }
 
-        if (input is IValidatableOperation validatable && validatable.Validate().ToList() is { Count: > 0 } errors)
+        if (input is IValidatableOperation validatable && validatable.Validate().Take(InputBinding.MaxErrors).ToList() is { Count: > 0 } errors)
         {
-            throw Fail.Usage(UsageReason.BadInput, errors[0].Message, errors: errors);
+            throw Fail.Usage(UsageReason.BadInput, errors[0].Message + InputBinding.More(errors.Count), errors: errors);
         }
 
         var isRead = operation.Metadata.Effect == Effect.Read;
@@ -383,14 +383,18 @@ public sealed partial class OperationExecutor(
     }
 
     /// <summary>
-    /// A user's write excludes the user's deletion (docs/spec/09-security.md#identity): it takes the user's access lock
-    /// shared before anything is written (<c>users.delete</c> takes it exclusive, so it waits for writes in flight and then
-    /// removes what they made), and a write that got the lock after a deletion committed finds the token it came with gone
-    /// and is refused, so nothing is made for (or names) a deleted user.
+    /// A write's credential is asked about again as its transaction begins (docs/spec/09-security.md#identity): the request was
+    /// authenticated before its body arrived, and by a cache that another host's revoke doesn't reach. A user's write excludes the
+    /// user's deletion too: it takes the user's access lock shared before anything is written (<c>users.delete</c> takes it
+    /// exclusive, so it waits for writes in flight and then removes what they made), and a write that got the lock after a deletion
+    /// committed finds the token it came with gone and is refused, so nothing is made for (or names) a deleted user.
     /// </summary>
-    private static async ValueTask ExcludeDeletionAsync(IStorageSession session, Actor actor, CancellationToken cancellationToken)
+    private static async ValueTask EnsureStillSignedInAsync(IStorageSession session, Actor actor, CancellationToken cancellationToken)
     {
-        await session.Identity.LockUserAccessAsync(actor.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
+        if (actor.Kind == ActorKind.User)
+        {
+            await session.Identity.LockUserAccessAsync(actor.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
+        }
         if (actor.TokenId is { } tokenId && await session.Operations.GetTokenAsync(tokenId, cancellationToken).ConfigureAwait(false) is not { RevokedAt: null })
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token was revoked (or its user deleted).", "Sign in again.");
@@ -450,9 +454,9 @@ public sealed partial class OperationExecutor(
         };
         try
         {
-            if (!isRead && options.Actor.Kind == ActorKind.User)
+            if (!isRead)
             {
-                await ExcludeDeletionAsync(session, options.Actor, cancellationToken).ConfigureAwait(false);
+                await EnsureStillSignedInAsync(session, options.Actor, cancellationToken).ConfigureAwait(false);
             }
             var result = await operation.Invoke(services, call.Input, context, cancellationToken).ConfigureAwait(false);
             result = Entries.WarningResults.Attach(result, context.Warnings);

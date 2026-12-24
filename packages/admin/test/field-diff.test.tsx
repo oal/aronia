@@ -179,6 +179,28 @@ describe("the diff's labels", () => {
     expect(container.textContent).toContain("?tab=all");
   });
 
+  it("shows a changed link's old and new address, and one address for a link with a word changed", () => {
+    const body = (text: string, href: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Sign up on " }, { type: "text", text, marks: [{ type: "link", attrs: { kind: "external", href } }] }, { type: "text", text: " before Friday." }] }],
+    });
+    const read = (before: JsonValue, after: JsonValue) => {
+      const { container } = show("en", [{ path: "body", before, after }]);
+      for (const hidden of container.querySelectorAll(".visually-hidden")) hidden.remove();
+      const block = container.querySelector(".block-edited")!;
+      const texts = (name: string) => [...block.querySelectorAll(name)].map((e) => e.textContent);
+      const out = { all: block.textContent, del: texts("del"), ins: texts("ins") };
+      cleanup();
+      return out;
+    };
+    const [one, two] = ["https://example.org/talk", "https://example.net/talk"];
+    expect(read(body("the page", one), body("the page", two))).toMatchObject({ del: [`the page (${one})`], ins: [`the page (${two})`] });
+    expect(read(body("the page", one), body("the new page", one))).toEqual({ all: `Sign up on the new page (${one}) before Friday.`, del: [], ins: ["new "] });
+    // The changed word is the link's last: the address isn't new.
+    expect(read(body("the page", one), body("the page here", one))).toEqual({ all: `Sign up on the page here (${one}) before Friday.`, del: [], ins: [" here"] });
+  });
+
   it("uses the model's translations in Norwegian", () => {
     const { container } = show("nb");
     const seo = container.querySelector('[data-field="seo"]') as HTMLElement;
@@ -272,7 +294,7 @@ describe("rich-text tables in a diff", () => {
     expect(list.querySelector("li.list-item-added")?.textContent).toContain("Delta four entire");
   });
 
-  it("marks formatting and link target changes on kept words and names them in words, in paragraphs and table cells", () => {
+  it("marks formatting changes on kept words and names them in words, in paragraphs and table cells", () => {
     const doc = (text: string, marks?: JsonValue): JsonValue => ({
       type: "doc",
       attrs: { schemaVersion: 1 },
@@ -289,27 +311,159 @@ describe("rich-text tables in a diff", () => {
     expect(within(formatting.container).getByText("Formatting changed")).toBeTruthy();
     formatting.unmount();
 
-    const link = (href: string): JsonValue => ({ type: "link", attrs: { kind: "external", href } });
-    const linkDoc = doc("Read the guide", link("https://example.com/old"));
-    const linkChanged = show("en", [{ path: "body", before: linkDoc, after: doc("Read the guide", link("https://example.com/new")) }]);
-    expect(linkChanged.container.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("link");
-    expect(within(linkChanged.container).getByText("Link changed")).toBeTruthy();
-    linkChanged.unmount();
-
-    // The same inside a table cell: the cell is diffed word by word, and its changed link is named there too.
-    const cell = (type: "tableHeader" | "tableCell", value: JsonValue) => ({ type, content: [(value as { content: JsonValue[] }).content[0]!] });
-    const tableDoc = (href: string): JsonValue => ({
+    // The same inside a table cell: the cell is diffed word by word, and its formatting is named there too.
+    const cell = (value: JsonValue) => ({ type: "tableCell", content: [(value as { content: JsonValue[] }).content[0]!] });
+    const tableDoc = (marks?: JsonValue): JsonValue => ({
       type: "doc",
       attrs: { schemaVersion: 1 },
-      content: [{ type: "table", content: [{ type: "tableRow", content: [cell("tableCell", doc("Read the guide", link(href)))] }] }],
+      content: [{ type: "table", content: [{ type: "tableRow", content: [cell(doc("Make this bold", marks))] }] }],
     });
-    const table = show("en", [{ path: "body", before: tableDoc("https://example.com/old"), after: tableDoc("https://example.com/new") }]);
+    const table = show("en", [{ path: "body", before: tableDoc(), after: tableDoc(bold) }]);
     const scroller = table.container.querySelector(".diff-table-scroll") as HTMLElement;
     expect(scroller.getAttribute("role")).toBe("region");
     expect(scroller.getAttribute("aria-label")).toBe("Table changes");
     expect(scroller.tabIndex).toBe(0);
-    expect(scroller.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("link");
-    expect(within(scroller).getByText("Link changed")).toBeTruthy();
+    expect(scroller.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("formatting");
+    expect(within(scroller).getByText("Formatting changed")).toBeTruthy();
+  });
+
+  it("shows a changed link target's old and new address in a paired table cell, and addresses in unchanged cells", () => {
+    const txt = (text: string, href?: string): JsonValue => ({ type: "text", text, ...(href ? { marks: [{ type: "link", attrs: { kind: "external", href } }] } : {}) });
+    const paragraph = (...pieces: JsonValue[]): JsonValue => ({ type: "paragraph", content: pieces });
+    const cell = (content: JsonValue): JsonValue => ({ type: "tableCell", content: [content] });
+    const tableDoc = (href: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{
+        type: "table",
+        content: [{
+          type: "tableRow",
+          content: [
+            cell(paragraph(txt("Read our "), txt("guide", href), txt(" first"))),
+            cell(paragraph(txt("Read our "), txt("note", "https://example.org/note"), txt(" first"))),
+          ],
+        }],
+      }],
+    });
+    const [oldUrl, newUrl] = ["https://example.org/old-guide", "https://example.org/new-guide"];
+    const { container } = show("en", [{ path: "body", before: tableDoc(oldUrl), after: tableDoc(newUrl) }]);
+    const row = container.querySelector(".diff-table-row.diff-table-edited") as HTMLElement;
+    expect(row).not.toBeNull();
+    const [changed, unchanged] = [...row.querySelectorAll("td")];
+    expect(unchanged!.textContent).toContain("https://example.org/note");
+    expect(changed!.querySelector("del")?.textContent).toContain("guide");
+    expect(changed!.querySelector("del")?.textContent).toContain(oldUrl);
+    expect(changed!.querySelector("ins")?.textContent).toContain("guide");
+    expect(changed!.querySelector("ins")?.textContent).toContain(newUrl);
+    expect(changed!.querySelector(".diff-mark-change")).toBeNull();
+    expect(container.textContent).not.toContain("Link changed");
+  });
+
+  it("shows a changed link target's old and new address in a paired list item, in unchanged items and in whole items", () => {
+    const txt = (text: string, href?: string): JsonValue => ({ type: "text", text, ...(href ? { marks: [{ type: "link", attrs: { kind: "external", href } }] } : {}) });
+    const item = (...pieces: JsonValue[]): JsonValue => ({ type: "listItem", content: [{ type: "paragraph", content: pieces }] });
+    const listDoc = (guide: string, eventText: string, eventUrl: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{
+        type: "bulletList",
+        content: [
+          item(txt("Keep our "), txt("guide", "https://example.org/keep"), txt(" close")),
+          item(txt("Read our "), txt("guide", guide), txt(" first")),
+          item(txt(eventText), txt(" programme", eventUrl)),
+        ],
+      }],
+    });
+    const [oldUrl, newUrl] = ["https://example.org/old-guide", "https://example.org/new-guide"];
+    const [oldEvent, newEvent] = ["https://example.org/old-festival", "https://example.org/new-programme"];
+    const { container } = show("en", [{ path: "body", before: listDoc(oldUrl, "Old festival", oldEvent), after: listDoc(newUrl, "Brand new", newEvent) }]);
+    const list = container.querySelector(".block-list ul") as HTMLElement;
+    expect(list).not.toBeNull();
+    // Only an ordered list gets a start attribute.
+    expect(list.hasAttribute("start")).toBe(false);
+    const items = [...list.querySelectorAll("li")];
+    expect(items.some((li) => li.classList.contains("list-item-removed"))).toBe(true);
+    expect(items.some((li) => li.classList.contains("list-item-added"))).toBe(true);
+    const unchanged = items[0]!;
+    expect(unchanged.textContent).toContain("https://example.org/keep");
+    const edited = items[1]!;
+    expect(edited.querySelector("del")?.textContent).toContain(oldUrl);
+    expect(edited.querySelector("ins")?.textContent).toContain(newUrl);
+    expect(container.textContent).not.toContain("Link changed");
+    expect(container.querySelector(".list-item-removed")?.textContent).toContain(oldEvent);
+    expect(container.querySelector(".list-item-added")?.textContent).toContain(newEvent);
+  });
+
+  it("shows link addresses in whole blocks and whole table rows added or removed", () => {
+    const txt = (text: string, href: string): JsonValue => ({ type: "text", text, marks: [{ type: "link", attrs: { kind: "external", href } }] });
+    const paragraphDoc = (text: string, href: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [txt(text, href)] }],
+    });
+    const oldUrl = "https://example.org/old-page";
+    const newUrl = "https://example.org/new-page";
+    const blockDiff = show("en", [{ path: "body", before: paragraphDoc("Alpha beta gamma", oldUrl), after: paragraphDoc("Delta epsilon zeta", newUrl) }]).container;
+    expect(blockDiff.querySelector(".block-removed")?.textContent).toContain(oldUrl);
+    expect(blockDiff.querySelector(".block-added")?.textContent).toContain(newUrl);
+    cleanup();
+
+    const tableDoc = (text: string, href: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{
+        type: "table",
+        content: [{ type: "tableRow", content: [{ type: "tableCell", content: [{ type: "paragraph", content: [txt(text, href)] }] }] }],
+      }],
+    });
+    const oldRow = "https://example.org/old-row";
+    const newRow = "https://example.org/new-row";
+    const tableDiff = show("en", [{ path: "body", before: tableDoc("Alpha beta gamma", oldRow), after: tableDoc("Delta epsilon zeta", newRow) }]).container;
+    expect(tableDiff.querySelector("tr.diff-table-removed")?.textContent).toContain(oldRow);
+    expect(tableDiff.querySelector("tr.diff-table-added")?.textContent).toContain(newRow);
+  });
+
+  it("shows newlines inside changed code as arrows with hidden words while keeping the newline", () => {
+    const code = (text: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "codeBlock", attrs: { language: "sh" }, content: [{ type: "text", text }] }],
+    });
+    const { container } = show("en", [{ path: "body", before: code("line one\nline two"), after: code("line one\n\nline two") }]);
+    const inserted = container.querySelector(".block-edited ins") as HTMLElement;
+    expect(inserted).not.toBeNull();
+    expect(inserted.querySelector(".diff-break-marker")?.textContent).toContain("↵");
+    expect(inserted.querySelector(".visually-hidden")?.textContent).toBe("line break");
+    const kept = inserted.cloneNode(true) as HTMLElement;
+    for (const hidden of kept.querySelectorAll(".visually-hidden")) hidden.remove();
+    expect(kept.textContent).toContain("↵\n");
+    cleanup();
+    const removed = show("en", [{ path: "body", before: code("line one\n\nline two"), after: code("line one\nline two") }]).container.querySelector(".block-edited del") as HTMLElement;
+    expect(removed).not.toBeNull();
+    expect(removed.querySelector(".diff-break-marker")?.textContent).toContain("↵");
+    expect(removed.querySelector(".visually-hidden")?.textContent).toBe("line break");
+    cleanup();
+    const nb = show("nb", [{ path: "body", before: code("line one\nline two"), after: code("line one\n\nline two") }]).container;
+    expect(nb.querySelector(".block-edited ins .visually-hidden")?.textContent).toBe("linjeskift");
+  });
+
+  it("marks a table cell's block boundary moved past a hard break", () => {
+    const txt = (text: string): JsonValue => ({ type: "text", text });
+    const paragraph = (...content: JsonValue[]): JsonValue => ({ type: "paragraph", content });
+    const tableDoc = (blocks: JsonValue[]): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", content: blocks }] }] }],
+    });
+    const before = tableDoc([paragraph(txt("one")), paragraph(txt("two"), { type: "hardBreak" }, txt("three"))]);
+    const after = tableDoc([paragraph(txt("one"), { type: "hardBreak" }, txt("two")), paragraph(txt("three"))]);
+    const { container } = show("en", [{ path: "body", before, after }]);
+    const row = container.querySelector(".diff-table-row.diff-table-edited") as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(row.querySelectorAll(".diff-break").length).toBeGreaterThanOrEqual(2);
+    expect(row.querySelector("del.diff-break") ?? row.querySelector("ins.diff-break")).not.toBeNull();
+    expect(row.textContent).toContain("one");
+    expect(row.textContent).toContain("three");
   });
 
   it("shows inserted and deleted line breaks as a visible arrow with words for screen readers", () => {

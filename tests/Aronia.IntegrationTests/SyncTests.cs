@@ -570,6 +570,69 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task On_a_restored_database_nothing_is_pulled_until_it_is_adopted()
+    {
+        await using var source = await SourceAsync();
+        await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        var flaky = new FlakySource();
+        var target = await TargetAsync(source, flaky: flaky);
+        try
+        {
+            await Database.ExecuteAsync(target, "UPDATE aronia.environment SET environment_id = $1, name = 'prod', kind = 'production'", Guid.CreateVersion7());
+            target = await target.RestartAsync();
+            (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "restoredDatabase");
+            Assert.Equal(0, flaky.FeedReads);
+
+            var dry = (await target.Authoring.PostJson("environment/adopt?dryRun=true")).Expect(HttpStatusCode.OK);
+            (await target.Authoring.PostJson("environment/adopt", null, r => r.Headers.Add("Aronia-Confirm-Token", dry.Header("Aronia-Confirm-Token")!))).Expect(HttpStatusCode.OK);
+            await PullAsync(target);
+            Assert.True(flaky.FeedReads > 0);
+        }
+        finally
+        {
+            await target.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task The_feed_of_every_site_is_refused_to_a_reader_of_some()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var elsewhere = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "docs"));
+        await WaitForFeedAsync(host, items => Shows(items, elsewhere, i => i.Live));
+        var access = host.Services.GetRequiredService<Operations.Access.AccessOptions>();
+        var limited = Actor.ForUser("nils@example.com", access, ["*"])
+            .WithGrants([new Operations.Access.GrantedRole("viewer", new Operations.Access.GrantLimits { Site = "main" })], access);
+        foreach (var asked in new[] { new GetSyncChanges(), new GetSyncChanges { Entries = elsewhere } })
+        {
+            var refused = await Assert.ThrowsAsync<ProblemException>(() => host.Executor.ExecuteAsync(asked, new ExecutionOptions(limited), Ct));
+            Assert.Equal(ProblemCode.Refused, refused.Problem.Code);
+            Assert.Equal("missingPermission", refused.Problem.Reason);
+            Assert.DoesNotContain(elsewhere, refused.Problem.Detail, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF")]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n")]
+    public async Task A_page_that_names_a_file_by_something_else_than_its_hash_is_refused_whole(string sha)
+    {
+        await using var source = await SourceAsync();
+        await ImagesAsync(source, 320);
+        var page = await source.ExecuteAsync(new GetSyncChanges());
+        page = page with { Items = [.. page.Items.Select(i => i.Blobs is null ? i : i with { Blobs = [.. i.Blobs.Select(b => b with { Sha256 = sha })] })] };
+        var flaky = new FlakySource { Answer = page };
+        await using var target = await TargetAsync(source, flaky: flaky);
+
+        (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "syncSourceUnavailable");
+        var refused = await Assert.ThrowsAsync<ProblemException>(() => target.ExecuteAsync(new SyncPush { Changes = page }));
+        Assert.Equal("badInput", refused.Problem.Reason);
+        Assert.StartsWith("/changes/items/", Assert.Single(refused.Problem.Errors!).Pointer, StringComparison.Ordinal);
+        Assert.Equal(0, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.blobs"));
+    }
+
+    [Fact]
     public async Task On_a_restored_database_no_file_is_fetched_until_it_is_adopted()
     {
         await using var source = await SourceAsync();
@@ -1361,6 +1424,9 @@ public sealed class SyncTests : IDisposable
         /// <summary>Set once a read of the feed waits for <see cref="Hold"/>.</summary>
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>When set, what the feed answers instead of the source's.</summary>
+        public SyncChanges? Answer { get; set; }
+
         /// <summary>How many times the feed was read.</summary>
         public int FeedReads => _reads;
 
@@ -1381,7 +1447,7 @@ public sealed class SyncTests : IDisposable
                 }
                 return owner.Failing
                     ? throw Fail.Unavailable(UnavailableReason.SyncSourceUnavailable, "The source is down.")
-                    : await inner.GetChangesAsync(source, since, limit, scrub, cancellationToken, entries);
+                    : owner.Answer ?? await inner.GetChangesAsync(source, since, limit, scrub, cancellationToken, entries);
             }
 
             public async ValueTask<Stream?> OpenAssetAsync(string source, Guid asset, string name, CancellationToken cancellationToken)

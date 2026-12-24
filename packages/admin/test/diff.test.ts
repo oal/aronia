@@ -41,7 +41,7 @@ describe("diffRichText", () => {
     expect(diffRichText(null, null)).toEqual([]);
   });
 
-  it("compares marks and link targets on kept words, keeping the after side's marks", () => {
+  it("marks kept words whose formatting changed, keeping the after side's marks", () => {
     const bold: JsonValue = { type: "paragraph", content: [{ type: "text", text: "a b " }, { type: "text", text: "c", marks: [{ type: "bold" }] }] };
     const rows = diffRichText(doc(p("a b c")), doc(bold));
     expect(kinds(rows)).toEqual(["edited"]);
@@ -49,24 +49,54 @@ describe("diffRichText", () => {
     expect(spans.every((s) => s.op === "same")).toBe(true);
     expect(spans.at(-1)).toMatchObject({ text: "c", marks: [{ type: "bold" }], changes: ["formatting"] });
     expect(spans.slice(0, -1).every((s) => s.changes === undefined)).toBe(true);
-    // A link whose target changed on the same words is a link change, not a text edit.
-    const link = (href: string): JsonValue => ({ type: "paragraph", content: [{ type: "text", text: "Read more", marks: [{ type: "link", attrs: { kind: "external", href } }] }] });
-    const linked = diffRichText(doc(link("https://example.com/a")), doc(link("https://example.com/b")));
-    expect(kinds(linked)).toEqual(["edited"]);
-    const linkSpans = linked[0]?.kind === "edited" ? linked[0].spans : [];
-    expect(linkSpans.map((s) => `${s.op}:${s.text}:${(s.changes ?? []).join(",")}`).join("|")).toBe("same:Read more:link");
-    // A link moved to the same target with another title is a link change; the same target with attributes in another
-    // order is not a change at all.
-    const internal = (id: string, query = "a=1"): JsonValue => ({
+  });
+
+  it("shows a word whose link was added, changed or removed as deleted and inserted", () => {
+    const linked = (href: string | null, text = "guide", title?: string): JsonValue => ({
       type: "paragraph",
-      content: [{ type: "text", text: "Entry", marks: [{ type: "link", attrs: { kind: "internal", ref: { id, type: "page", sys: { url: "/one" } }, query } }] }],
+      content: [{ type: "text", text: "Read our " }, { type: "text", text, ...(href ? { marks: [{ type: "link", attrs: { kind: "external", href, ...(title ? { title } : {}) } }] } : {}) }, { type: "text", text: " before you come" }],
     });
-    const targetChanged = diffRichText(doc(internal("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90")), doc(internal("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91")));
-    expect(kinds(targetChanged)).toEqual(["edited"]);
-    expect(targetChanged[0]?.kind === "edited" ? targetChanged[0].spans[0]?.changes : []).toEqual(["link"]);
-    const queryChanged = diffRichText(doc(internal("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "a=1")), doc(internal("0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "a=2")));
-    expect(kinds(queryChanged)).toEqual(["edited"]);
-    expect(queryChanged[0]?.kind === "edited" ? queryChanged[0].spans[0]?.changes : []).toEqual(["link"]);
+    const [one, two] = ["https://example.org/guide", "https://example.net/guide"];
+    const change = (before: JsonValue, after: JsonValue) => inline(diffRichText(doc(before), doc(after))[0]);
+    const swapped = "Read our [-guide][+guide] before you come";
+    expect(change(linked(one), linked(two))).toBe(swapped);
+    expect(change(linked(null), linked(two))).toBe(swapped);
+    expect(change(linked(one), linked(null))).toBe(swapped);
+    expect(change(linked(one), linked(one, "guide", "All of it"))).toBe(swapped);
+    // The link is the same: only the word added to its text is new.
+    expect(change(linked(one), linked(one, "guide again"))).toBe("Read our guide[+ again] before you come");
+    const to = (id: string, title: string): JsonValue => ({ type: "paragraph", content: [{ type: "text", text: "Read our " }, { type: "text", text: "guide", marks: [{ type: "link", attrs: { kind: "internal", ref: { id, type: "article", sys: { title, url: null } } } }] }, { type: "text", text: " first now" }] });
+    expect(change(to("a", "A"), to("b", "B"))).toBe("Read our [-guide][+guide] first now");
+    // The same entry, renamed meanwhile, is the same link.
+    expect(change(to("a", "A"), to("a", "B"))).toBe("Read our guide first now");
+  });
+
+  it("never folds a changed link target into a kept run between neighbouring edits", () => {
+    const linked = (href: string, first: string, last: string): JsonValue => ({
+      type: "paragraph",
+      content: [
+        { type: "text", text: first },
+        { type: "text", text: "a guide", marks: [{ type: "link", attrs: { kind: "external", href } }] },
+        { type: "text", text: last },
+      ],
+    });
+    const [oldHref, newHref] = ["https://example.org/old", "https://example.org/new"];
+    const row = diffRichText(doc(linked(oldHref, "Start ", " for new readers")), doc(linked(newHref, "Begin ", " for old readers")))[0];
+    if (row?.kind !== "edited") throw new Error("expected an edited paragraph");
+    // The changed link word is deleted and inserted, not kept with a note, even beside the word edits around it.
+    expect(row.spans.some((span) => span.op === "del" && span.marks.some((m) => m.type === "link" && m.attrs.kind === "external" && m.attrs.href === oldHref))).toBe(true);
+    expect(row.spans.some((span) => span.op === "ins" && span.marks.some((m) => m.type === "link" && m.attrs.kind === "external" && m.attrs.href === newHref))).toBe(true);
+    expect(row.spans.some((span) => span.op === "same" && span.text.includes("guide"))).toBe(false);
+  });
+
+  it("stays fast with long addresses on every word", () => {
+    const words = (host: string): JsonValue => ({
+      type: "paragraph",
+      content: Array.from({ length: 450 }, (_, i) => ({ type: "text", text: `w${i % 9} `, marks: [{ type: "link", attrs: { kind: "external", href: `https://${host}/${"a".repeat(5_000)}${i % 3}` } }] })),
+    });
+    const started = performance.now();
+    diffRichText(doc(words("example.org")), doc(words("example.net")));
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 
   it("keeps line breaks as their own spans", () => {

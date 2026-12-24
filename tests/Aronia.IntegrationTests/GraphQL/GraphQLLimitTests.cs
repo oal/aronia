@@ -105,19 +105,21 @@ public sealed class GraphQLLimitTests(ITestOutputHelper output)
             query Pages($n: Int) {
               a: articles(first: $n) { nodes { heading author { name } tags { label } } }
               b: articles(first: $n) { nodes { heading author { name } tags { label } } }
+              c: articles(first: $n) { nodes { heading author { name } tags { label } } }
+              d: articles(first: $n) { nodes { heading author { name } tags { label } } }
             }
             """;
         // Each article costs 1, plus its author (1), plus its tags (a list of references: 10).
         var compiled = gql.Executor.Compile(new GraphQLRequest(query, null, new JsonObject { ["n"] = 50 }));
-        Assert.Equal([600, 600], compiled.Select(c => c.Cost));
+        Assert.Equal([600, 600, 600, 600], compiled.Select(c => c.Cost));
         var small = await gql.RunAsync(query, new JsonObject { ["n"] = 50 });
         Assert.True(small["errors"] is null, small.ToJsonString());
 
-        // The same document with a larger page size goes over the budget (10 000) once the variable is bound.
+        // The same document with a larger page size goes over the budget (20 000) once the variable is bound.
         var large = await gql.RunAsync(query, new JsonObject { ["n"] = 500 });
         Assert.Null(large["data"]);
         Assert.Equal("tooComplex", (string?)large["errors"]![0]!["extensions"]!["reason"]);
-        Assert.Contains("12000", (string?)large["errors"]![0]!["message"], StringComparison.Ordinal);
+        Assert.Contains("24000", (string?)large["errors"]![0]!["message"], StringComparison.Ordinal);
         // Stubs (only what a stub carries) cost nothing extra: no expansion.
         var stubs = gql.Executor.Compile(new GraphQLRequest("{ articles(first: 500) { nodes { heading author { id sys { title } } tags { id } } } }"));
         Assert.Equal(500, Assert.Single(stubs).Cost);
@@ -131,22 +133,26 @@ public sealed class GraphQLLimitTests(ITestOutputHelper output)
         static string Counts(int count, string arguments = "by: tags") =>
             (arguments.Contains("$n", StringComparison.Ordinal) ? "query Q($n: Int) { " : "{ ") + string.Concat(Enumerable.Range(0, count).Select(i => $"c{i}: articleCounts({arguments}) {{ items {{ count }} }} ")) + "}";
 
-        // 1 000 each, and the values asked for (the default page, or first), whatever is selected of them.
-        Assert.Equal([1_050, 1_050], gql.Executor.Compile(new GraphQLRequest("query { a: articleCounts(by: tags) { more } b: articleCounts(by: tags) { items { count value { ... on CountedEntry { title } } } } }")).Select(c => c.Cost));
+        // 2 000 each, and the values asked for (the default page, or first), whatever is selected of them.
+        Assert.Equal([2_050, 2_050], gql.Executor.Compile(new GraphQLRequest("query { a: articleCounts(by: tags) { more } b: articleCounts(by: tags) { items { count value { ... on CountedEntry { title } } } } }")).Select(c => c.Cost));
         var first = new JsonObject { ["n"] = 500 };
-        Assert.Equal(1_500, Assert.Single(gql.Executor.Compile(new GraphQLRequest(Counts(1, "by: tags, first: $n"), null, first))).Cost);
+        Assert.Equal(2_500, Assert.Single(gql.Executor.Compile(new GraphQLRequest(Counts(1, "by: tags, first: $n"), null, first))).Cost);
 
-        // Nine fit the budget (10 000); the tenth doesn't, and six of the largest page are enough to keep a seventh out.
+        // Nine fit the budget (20 000); the tenth doesn't, and eight of the largest page are enough to keep a ninth out.
         Assert.True((await gql.RunAsync(Counts(9)))["errors"] is null);
-        foreach (var (document, variables) in new[] { (Counts(10), (JsonObject?)null), (Counts(7, "by: tags, first: $n"), first) })
+        foreach (var (document, variables) in new[] { (Counts(10), (JsonObject?)null), (Counts(9, "by: tags, first: $n"), first) })
         {
             var refused = await gql.RunAsync(document, (JsonObject?)variables?.DeepClone());
             Assert.Null(refused["data"]);
             Assert.Equal("tooComplex", (string?)refused["errors"]![0]!["extensions"]!["reason"]);
         }
         // Beside a listing, they share the budget.
-        var mixed = await gql.RunAsync("{ articles(first: 500) { nodes { author { name } tags { label } } } " + string.Concat(Enumerable.Range(0, 4).Select(i => $"c{i}: articleCounts(by: tags) {{ more }} ")) + "}");
+        var mixed = await gql.RunAsync("{ articles(first: 500) { nodes { author { name } tags { label } } } " + string.Concat(Enumerable.Range(0, 7).Select(i => $"c{i}: articleCounts(by: tags) {{ more }} ")) + "}");
         Assert.Equal("tooComplex", (string?)mixed["errors"]![0]!["extensions"]!["reason"]);
+        // A listing's total is a count too, and a search and a tree cost what they read beside their page.
+        Assert.Equal([2_001, 1, 2_001, 1_001, 501], gql.Executor.Compile(new GraphQLRequest("""
+            { a: articles(first: 1) { totalCount } b: articles(first: 1) { pageInfo { hasNextPage } } c: entries(first: 1) { totalCount } d: search(q: "x", first: 1) { nodes { id } } e: tree(first: 1) { nodes { depth } } }
+            """)).Select(c => c.Cost));
         // The engine's page limit is a listing's.
         var over = await gql.RunAsync("{ articleCounts(by: tags, first: 501) { more } }");
         Assert.Equal("badInput", (string?)over["errors"]![0]!["extensions"]!["reason"]);

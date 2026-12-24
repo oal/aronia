@@ -2192,7 +2192,10 @@ table.list tbody tr:hover td {
   padding: 0 2px;
   text-decoration: none;
 }
-/* Kept words whose formatting or link target changed: marked in shape (a dotted underline and box) and named in words. */
+.rich-diff .diff-break-marker {
+  padding: 0 2px;
+}
+/* Kept words whose formatting changed: marked in shape (a dotted underline and box) and named in words. */
 .diff-mark-change {
   border-radius: 2px;
   box-shadow: 0 0 0 1px var(--attn);
@@ -2320,6 +2323,21 @@ table.list tbody tr:hover td {
 .internal-link {
   text-decoration: underline dotted;
   text-underline-offset: 2px;
+}
+/* Where a link goes, after its text. */
+/* A link's text and its address each on their own, so that no direction set in the text turns the address, or what follows, around. */
+.review-link,
+.internal-link {
+  unicode-bidi: isolate;
+}
+.link-note {
+  unicode-bidi: isolate;
+  direction: ltr;
+  font-size: var(--text-sm);
+  font-style: normal;
+  font-weight: normal;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 .reference .muted {
   font-size: var(--text-sm);
@@ -6309,6 +6327,7 @@ a.button:hover {
 }
 .compare-picker .select-button {
   width: 100%;
+  min-width: 0;
 }
 .compare-picker-progress {
   flex-basis: 100%;
@@ -8833,6 +8852,7 @@ a.asset-card:focus-visible {
 }
 /* A changeset's entries (its page, open): one card each, with what publishing it changes. */
 .changeset-entries .section-head-row {
+  flex-wrap: wrap;
   align-items: center;
 }
 .changeset-entries .section-head-row .section-title {

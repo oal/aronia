@@ -105,6 +105,16 @@ and Settings, which only the sheet holds. Left out for want of data the admin ha
 (the host has none; the origin's host shows), the person's role under their name (the email shows), and a count beside
 Changesets.
 
+### One person per page
+
+A page is one person's from its first token until it is closed. When they sign out, the browser's other tabs hear it (a
+`BroadcastChannel`, once the host has ended the session) and go to the sign-in page. A tab that slept through it finds out at its
+next token: when that is another person's, the call isn't repeated. Either way the page is taken down first, with its open forms, what
+was typed in them and everything it had read, and with what the tab keeps for the person (the changeset it works in, what it kept over
+a step-up, the assistant's conversations); nothing asks about unsaved text, since nobody here can save it. The address then loads again for
+whoever is signed in. The same person signing in again goes on where they were. *As built*: `Session` in `src/session.ts`
+(`followSignOut`, the environment's `drop` in `main.tsx`), `session.test.ts`.
+
 ### Pages that load when opened
 
 Most pages are scripts of their own, loaded when first opened (`lazyPage` in `src/lazyPage.ts`, for every such route in `router.tsx`),
@@ -1284,8 +1294,8 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, and `budge
   editor) starts pointing; the chosen element shows as a chip in the box ("*Hero heading* on *Spring sale*"), removable,
   sent with the next message.
 - **Kept** in `sessionStorage` per user (`aronia:assistant:{user id}`): the conversation, the model and the changeset.
-  Signing out forgets every user's in the browser's open tabs, as for the recent entries; a tab another person signs in
-  to drops what it shows and the turn on its way. A duplicated tab starts with a copy (the
+  Signing out forgets every user's in the browser's open tabs, as for the recent entries, and ends the turn on its way
+  ([One person per page](#one-person-per-page)). A duplicated tab starts with a copy (the
   browser copies `sessionStorage`) and goes on as a conversation of its own in the same changeset; the transcript is
   the tab's, the changeset shared.
 - **Budget.** The panel shows what is left today when the host has a budget, and says when it is spent.
@@ -1867,16 +1877,35 @@ and Text and page share their frames; switching view doesn't reload them). An en
   unpublished article) and the article published again since: its page's list, both frames at their versions, outlines, the note,
   the placeholders, Checked, and Norwegian in dark.
 
+#### Where a link goes
+
+A link's text can say anything, so whoever reviews or follows it is told where it goes. In rich text shown for review (a
+changeset's cards and changes, the compare route's Text and Text-and-page views and its drawer, an entry's history, a conflict)
+an external link's whole address follows its text in parentheses, and an internal link's entry by title with its query and anchor;
+the link's title too. The assistant's answers show an external link's host, as the browser reads it (`xn--` for other scripts). A
+link that bold or other marks split says it once, and one whose text is its address (or, in an answer, its host) says nothing
+more. Characters nobody sees are written percent-encoded, a host that isn't plain from its address (behind a user name, in
+letters of another script) is named after it, and the note keeps its own direction whatever the link's text holds. A link
+field's address is shown the same way.
+
+In a diff, words are matched by their text and the link they are in: a word whose link was added, changed or removed is deleted
+and inserted, with the old and the new address both shown beside their words. When only a word of a link's text changed, the
+link's one address stands beside the changed words. The address is shown wherever rich text is drawn for review: edited
+blocks, table cells and paired list items; whole blocks, rows, cells and list items added, removed or unchanged; and a whole
+field's rich text. A changed link target is a change in the change list and is never folded into a kept run.
+*As built*: `model/links.ts` and `components/ReviewText.tsx`; `links.test.tsx`, `diff.test.ts`, `field-diff.test.tsx`.
+
 **As built (M24-C).** The ways in and the better diffs.
 
 - **Rich text inline** (`model/diff.ts`'s `diffRichText`, `components/FieldDiff.tsx`'s `RichTextDiff`): one column instead of two
   sides. Top-level blocks are matched whole (longest common subsequence over their canonical JSON); between two matched ones, each
   removed block is paired with the added block at the same place when both are text blocks (paragraph, heading, code) of one type and
   attributes and keep at least a third of their words, and is diffed word by word (words and runs of space, each with its text node's
-  marks, matched by text while marks and link targets are compared too: a kept word whose formatting or link target changed is
-  marked and named in words, "Formatting changed" / "Link changed", in paragraphs and table cells alike; kept text takes the
-  after side's marks; a line break is its own token), shown as `<ins>` and `<del>` in the block's own element (each announced by
-  its `data-mark`, "inserted:" or "deleted:", out of sight; an inserted or deleted hard break shows a visible `↵` and names
+  marks, matched by their text and the link they are in, so a word whose link was added, changed or removed is deleted and
+  inserted with both addresses shown beside them (above); other marks are compared and a kept word whose formatting changed is
+  marked and named "Formatting changed", in paragraphs, table cells and paired list items alike; kept text takes the after side's
+  marks; a line break is its own token), shown as `<ins>` and `<del>` in the block's own element (each announced by its
+  `data-mark`, "inserted:" or "deleted:", out of sight; an inserted or deleted hard break shows a visible `↵` and names
   "line break" for assistive technology). Others are removed or added whole, and runs of unchanged blocks fold
   into "… N paragraphs unchanged" (a `<details>`). An unchanged run of fewer than three words between two edits is folded into
   the edits around it only when the edits around it include both a deletion and an insertion, and then appears on both sides (so
@@ -1890,8 +1919,9 @@ and Text and page share their frames; switching view doesn't reload them). An en
   quotes stand whole. It stays linear-ish: the common start and end are matched first, and the rest is compared cell by cell
   only up to `DIFF_LIMITS` (250 000 cells per comparison, 2 000 000 for all of a field's word diffs and pairing together);
   beyond them blocks are shown whole. A changed multi-line code block stays one code block (one `<pre><code>` without inline
-  code chips per line). Whole removed blocks keep their background, bar and accessible "Removed" label without a strikethrough (deleted
-  words in an edited block keep it). Tables use auto layout with a 9 rem minimum column width so words aren't broken, inside a
+  code chips per line), and newlines inside changed code show `↵` with the hidden "line break" words while keeping the newline.
+  Whole removed blocks keep their background, bar and accessible "Removed" label without a strikethrough (deleted words in an
+  edited block keep it). Tables use auto layout with a 9 rem minimum column width so words aren't broken, inside a
   keyboard-reachable scrolling box (`.diff-table-scroll`, a named region) that scrolls sideways instead of the page even at
   320 px.
 - **Files and images** in diffs (`FieldDiff.tsx`): a blob value shows a small thumbnail beside its facts; a reference to an asset (an
@@ -2065,7 +2095,8 @@ tab for each it holds:
 
 - **Webhooks**: the list (kind, URL, events, enabled, failing since), creating and editing, the deliveries (status,
   attempts, the start of the response, redeliver), and "Send test" with the receiver's answer. The secret is shown
-  once, when it is made, with a copy button; header values never (the API returns their names). Webhooks from
+  once, when it is made, with a copy button; header values never (the API returns their names). When the address moves to another server the core
+  asks for the headers again ([10](10-platform.md#webhooks)), and the form says so by the field, where "Send no headers" drops them. Webhooks from
   configuration are read only, saying so; a disabled one says why and offers to enable it again. The event picker
   comes from `events.types` (grouped: entries, changesets, schema, people; labels in en and nb); `where` and `select`
   show only when every chosen event is an entry event and are validated by `webhooks.create`'s dry run as the person

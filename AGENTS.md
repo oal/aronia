@@ -396,8 +396,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `#pragma`).
 - Every path that revokes tokens calls `ChangesetReviews.VoidRevokedAsync` in its transaction (approvals given with a
   revoked token are voided for good; `moveState: false` where the transaction holds a user's access lock exclusively,
-  see ADR 0022's lock order). A new revoking path must call it too; never purge a revoked token's row that stored work
-  still names (`PostgresOperationStore.PruneOAuthTokensSql`).
+  see ADR 0022's lock order). A new revoking path must call it too; never purge a token's row, revoked or not, that stored
+  work still names: what comes to store an `Actor` to act as later joins `PruneOAuthTokensSql`, in both storages.
 - `entries.find`'s sort keys (`entry_find_keys`, M11-A2) are derived: `refresh_entry_find_keys` is
   their definition on Postgres, `SqliteContentStore.FindKeyEntries`/`InsertFindKeys` on SQLite, and the content store calls it at commit for the entries a transaction wrote. A new writer of
   entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the

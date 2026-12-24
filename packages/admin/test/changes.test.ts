@@ -123,6 +123,43 @@ describe("listEntryChanges", () => {
     expect(outlineWindow(blocks, undefined, 64).items).toHaveLength(64);
   });
 
+  it("counts a changed link target in a block, a table row and a list item, and never as unchanged", () => {
+    const txt = (text: string, href?: string): JsonValue => ({ type: "text", text, ...(href ? { marks: [{ type: "link", attrs: { kind: "external", href } }] } : {}) });
+    const paragraph = (text: string, href: string): JsonValue => ({ type: "paragraph", content: [txt("Read the "), txt(text, href), txt(" first")] });
+    const rich = doc(paragraph("guide", "https://example.org/old"));
+    const listOf = (before: JsonValue): EntryLike => ({ type: "eventPage", created: false, parts: [{ locale: "en", changes: [{ path: "body", before, after: doc(paragraph("guide", "https://example.org/new")) }] }], changes: [] });
+    const blockChanges = listEntryChanges(listOf(rich), fieldDefs);
+    expect(blockChanges.map((c) => [c.kind, c.key])).toEqual([["block", "p0:body:b0"]]);
+
+    const table = (href: string): JsonValue => ({
+      type: "table",
+      content: [{ type: "tableRow", content: [{ type: "tableCell", content: [paragraph("guide", href)] }] }],
+    });
+    const rowChanges = listEntryChanges(
+      { type: "eventPage", created: false, parts: [{ locale: "en", changes: [{ path: "body", before: doc(table("https://example.org/old")), after: doc(table("https://example.org/new")) }] }], changes: [] },
+      fieldDefs,
+    );
+    expect(rowChanges.map((c) => c.kind)).toEqual(["tableRow"]);
+    expect(rowChanges[0]!.before).toBeDefined();
+    expect(rowChanges[0]!.after).toBeDefined();
+
+    const list = (href: string): JsonValue => ({
+      type: "bulletList",
+      content: [
+        { type: "listItem", content: [{ type: "paragraph", content: [txt("Keep this first")] }] },
+        { type: "listItem", content: [paragraph("guide", href)] },
+      ],
+    });
+    const listChanges = listEntryChanges(
+      { type: "eventPage", created: false, parts: [{ locale: "en", changes: [{ path: "body", before: doc(list("https://example.org/old")), after: doc(list("https://example.org/new")) }] }], changes: [] },
+      fieldDefs,
+    );
+    // A paired list is one list change, not one per item.
+    expect(listChanges.map((c) => c.kind)).toEqual(["block"]);
+    expect(listChanges[0]!.before).toBeDefined();
+    expect(listChanges[0]!.after).toBeDefined();
+  });
+
   it("counts each changed table row as its own change", () => {
     const cell = (text: string): JsonValue => ({ type: "tableCell", content: [p(text)] });
     const table = (rows: string[][]): JsonValue => ({
