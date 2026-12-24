@@ -83,7 +83,7 @@ const handsOut: Record<string, ((options: adapter.AroniaMiddlewareOptions) => Pr
     }),
   aroniaLoader: load,
   ...Object.fromEntries(
-    ["RestrictedError", "createTagCache", "defineTemplates", "editableFor", "isRestrictedError", "pageHead", "pageKey", "pageOf", "pictureOf", "richTextSegments", "seoHead", "stegaClean", "stegaDecode", "stegaEncode", "stegaSplit", "templateFor", "viewOf"]
+    ["RestrictedError", "createTagCache", "defineShell", "defineTemplates", "editableFor", "isRestrictedError", "pageHead", "pageKey", "pageOf", "pictureOf", "readShell", "richTextSegments", "seoHead", "stegaClean", "stegaDecode", "stegaEncode", "stegaSplit", "templateFor", "viewOf"]
       .map((name) => [name, null]),
   ),
 };
