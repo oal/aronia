@@ -198,13 +198,22 @@ public static class FieldValues
     internal static List<FieldIssue> Check(IFieldSet set, JsonObject fields, ContentSchema? schema, PatternCheck? patterns, string pointer = "/fields", Func<Guid, string?>? targetType = null)
     {
         var issues = new List<FieldIssue>();
+        Check(set, fields, schema, patterns, issues.Add, pointer, targetType);
+        return issues;
+    }
+
+    /// <summary>
+    /// <see cref="Check(IFieldSet, JsonObject, ContentSchema?, string, Func{Guid, string?}?)"/> that hands each issue to <paramref name="found"/>
+    /// instead of holding them all: a value can have as many as it has items.
+    /// </summary>
+    internal static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, PatternCheck? patterns, Action<FieldIssue> found, string pointer = "/fields", Func<Guid, string?>? targetType = null)
+    {
         foreach (var field in set.Fields)
         {
-            var allowed = new AllowedCheck(issues, targetType);
-            Check(field, fields, schema, pointer, issues, allowed, patterns);
+            var allowed = new AllowedCheck(found, targetType);
+            Check(field, fields, schema, pointer, found, allowed, patterns);
             allowed.Finish(pointer + "/" + field.Key);
         }
-        return issues;
     }
 
     /// <summary>
@@ -245,7 +254,7 @@ public static class FieldValues
                 $"'{field.Key}' is {Encoding.UTF8.GetByteCount(text)} bytes; a text that entries are filtered, sorted or named by holds at most {MaxIndexedBytes}")
             : null;
 
-    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
+    private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, Action<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         foreach (var field in set.Fields)
         {
@@ -253,7 +262,7 @@ public static class FieldValues
         }
     }
 
-    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
+    private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, Action<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         var value = fields[field.Key];
         var path = pointer + "/" + field.Key;
@@ -263,17 +272,17 @@ public static class FieldValues
         }
         if (TooLongToIndex(field, value, path) is { } tooLong)
         {
-            issues.Add(tooLong);
+            issues(tooLong);
         }
         if (IsEmpty(field, value))
         {
             if (field.Required)
             {
-                issues.Add(new FieldIssue(path, "requiredMissing", $"'{field.Key}' is required to publish"));
+                issues(new FieldIssue(path, "requiredMissing", $"'{field.Key}' is required to publish"));
             }
             else if (value is null && !field.Nullable && field.Manifest.Default is not null && !field.IsList)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' can't be null"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' can't be null"));
             }
             return;
         }
@@ -285,25 +294,25 @@ public static class FieldValues
             var length = new StringInfo(text).LengthInTextElements;
             if (constraints.MaxLength is { } max && length > max)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the maximum is {max}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the maximum is {max}"));
             }
             if (constraints.MinLength is { } min && length < min)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the minimum is {min}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {length} characters; the minimum is {min}"));
             }
             // Not a text that is too long as it is: what a pattern costs goes by the length, and the value is refused anyway.
             if (patterns is not null && constraints.Pattern is { } pattern && !(length > constraints.MaxLength) && PatternProblem(patterns, pattern, text) is { } mismatch)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {mismatch}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {mismatch}"));
             }
             if (field.TextFormat is { } format && FormatProblem(format, text) is { } problem)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {problem}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {problem}"));
             }
         }
         if (field.Kind == FieldKind.Slug && value is not null && !SlugRule.IsValid(value.GetValue<string>()))
         {
-            issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' must be {SlugRule.Message}"));
+            issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' must be {SlugRule.Message}"));
         }
         if (field.Kind == FieldKind.Decimal && value is not null &&
             decimal.TryParse(value.GetValue<string>(), NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
@@ -311,11 +320,11 @@ public static class FieldValues
             // Compared as decimals: as doubles, 1000.0000000000000000000001 would pass a maximum of 1000.
             if (constraints.Min is { } min && exact < (decimal)min)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the minimum is {min.ToString(CultureInfo.InvariantCulture)}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the minimum is {min.ToString(CultureInfo.InvariantCulture)}"));
             }
             if (constraints.Max is { } max && exact > (decimal)max)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the maximum is {max.ToString(CultureInfo.InvariantCulture)}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the maximum is {max.ToString(CultureInfo.InvariantCulture)}"));
             }
         }
         if (field.Kind == FieldKind.Number && value is not null)
@@ -323,31 +332,30 @@ public static class FieldValues
             var number = AsDouble(value);
             if (constraints.Min is { } min && number < min)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {number.ToString(CultureInfo.InvariantCulture)}; the minimum is {min.ToString(CultureInfo.InvariantCulture)}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {number.ToString(CultureInfo.InvariantCulture)}; the minimum is {min.ToString(CultureInfo.InvariantCulture)}"));
             }
             if (constraints.Max is { } max && number > max)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {number.ToString(CultureInfo.InvariantCulture)}; the maximum is {max.ToString(CultureInfo.InvariantCulture)}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {number.ToString(CultureInfo.InvariantCulture)}; the maximum is {max.ToString(CultureInfo.InvariantCulture)}"));
             }
         }
         if (field.IsList && value is JsonArray list && constraints.MaxItems is { } maxItems && list.Count > maxItems)
         {
-            issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' has {list.Count} items; the maximum is {maxItems}"));
+            issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' has {list.Count} items; the maximum is {maxItems}"));
         }
         if (field.Kind == FieldKind.Enum && value is JsonValue member && !field.EnumValues.Contains(member.GetValue<string>()))
         {
-            issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is '{member.GetValue<string>()}', which isn't one of: {string.Join(", ", field.EnumValues)}"));
+            issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is '{member.GetValue<string>()}', which isn't one of: {string.Join(", ", field.EnumValues)}"));
         }
         if (field.Kind == FieldKind.List && value is JsonArray values && field.Item is { } itemSchema)
         {
             // Each item is checked like a field of the item kind (length, pattern, range, slug format, enum members).
+            var item = new ItemSet(itemSchema);
             for (var i = 0; i < values.Count; i++)
             {
                 var holder = new JsonObject { [itemSchema.Key] = values[i]?.DeepClone() };
-                foreach (var issue in Check(new ItemSet(itemSchema), holder, null, patterns, path + "/" + i))
-                {
-                    issues.Add(issue with { Path = path + "/" + i });
-                }
+                var at = path + "/" + i;
+                Check(item, holder, null, patterns, issue => issues(issue with { Path = at }), at);
             }
         }
 
@@ -401,7 +409,7 @@ public static class FieldValues
     /// (<see cref="ValueNormalizer"/>, <see cref="ReferenceResolver"/>). One is for one of the checked set's fields and everything in it: of
     /// the values a field doesn't allow (wherever in there the field is) the first few are named, and the rest counted.
     /// </summary>
-    private sealed class AllowedCheck(List<FieldIssue> issues, Func<Guid, string?>? targetType)
+    private sealed class AllowedCheck(Action<FieldIssue> issues, Func<Guid, string?>? targetType)
     {
         private Dictionary<FieldSchema, int>? _found;
 
@@ -448,7 +456,7 @@ public static class FieldValues
                 if (count > MaxDisallowed)
                 {
                     var more = count - MaxDisallowed;
-                    issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' has {more} more {(more == 1 ? "value" : "values")} it doesn't allow"));
+                    issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' has {more} more {(more == 1 ? "value" : "values")} it doesn't allow"));
                 }
             }
         }
@@ -484,7 +492,7 @@ public static class FieldValues
             _found ??= new Dictionary<FieldSchema, int>(ReferenceEqualityComparer.Instance);
             if ((_found[field] = _found.GetValueOrDefault(field) + 1) <= MaxDisallowed)
             {
-                issues.Add(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {message}"));
+                issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' {message}"));
             }
         }
     }
@@ -498,7 +506,7 @@ public static class FieldValues
         $"must point to {(allowed.Count == 1 ? "a" : "one of")} {string.Join(", ", allowed.Select(a => $"'{a}'"))}; '{id}' is a '{type}'";
 
     /// <summary>Checks an embedded component's fields: a component in a list (<c>type</c>) or in rich text (<c>componentType</c>).</summary>
-    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
+    private static void CheckComponent(JsonObject item, ContentSchema schema, string pointer, Action<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         if (item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type)
         {
@@ -519,8 +527,8 @@ public static class FieldValues
     internal static List<FieldIssue> CheckField(FieldSchema field, JsonObject fields, string pointer, Func<Guid, string?>? targetType, PatternCheck patterns)
     {
         var issues = new List<FieldIssue>();
-        var allowed = new AllowedCheck(issues, targetType);
-        Check(field, fields, null, pointer, issues, allowed, patterns);
+        var allowed = new AllowedCheck(issues.Add, targetType);
+        Check(field, fields, null, pointer, issues.Add, allowed, patterns);
         allowed.Finish(pointer + "/" + field.Key);
         return issues;
     }

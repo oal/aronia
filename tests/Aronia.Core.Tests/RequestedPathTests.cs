@@ -13,6 +13,25 @@ public sealed class RequestedPathTests
     public void What_a_given_path_has_below_a_prefix_is_as_it_was_given(string path, string rest) => Assert.Equal(rest, RequestedPath.AsGiven(path).Below("/old"));
 
     [Theory]
+    [InlineData("/OLD/A%3Fb", "a%3Fb")]
+    [InlineData("/OLD/%C3%85%41", "%C3%A5a")]
+    [InlineData("/OLD/A%2FB%2fC%FF", "a%2Fb%2fc%FF")]
+    // A percent sign of the text itself stays one, whatever comes after it.
+    [InlineData("/OLD/%252Fx", "%252Fx")]
+    [InlineData("/OLD/%252FX%2525Y%25FFZ", "%252Fx%2525y%25FFz")]
+    [InlineData("/OLD/A%25", "a%25")]
+    [InlineData("/OLD/100%/%%32F", "100%25/%252F")]
+    [InlineData("/OLD/%25%C3%85", "%25%C3%A5")]
+    [InlineData("/OLD/", "")]
+    public void What_is_below_a_prefix_is_lower_cased_and_encoded_as_often_as_it_was(string path, string rest)
+    {
+        var requested = RequestedPath.AsGiven(path);
+        Assert.Equal(rest, requested.BelowLower("/old"));
+        // The rest is what the path is looked up as in the other letter case.
+        Assert.Equal(RoutePaths.LowerInvariant(requested.Path).TrimEnd('/'), RequestedPath.AsGiven("/old/" + rest).Path.TrimEnd('/'));
+    }
+
+    [Theory]
     [InlineData("/bl%C3%A5b%c3%a6r/", "/blåbær")]
     [InlineData("/blåbær", "/blåbær")]
     [InlineData("old%20page?q=%20", "/old page")]

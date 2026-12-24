@@ -734,7 +734,8 @@ under the worker's claim; `attempts` is the fencing token) that never touches `c
 lost and a worker whose lease ran out rolls its chunk back instead of writing beside the worker that took the run over. A dry run of a plan over the limit is
 `usage`/`notSupported`: its unpublished changeset is the reviewable result. `plans.check` is bounded separately by
 `Aronia:Plans:CheckStepLimit` (default 50,000 steps) and a work budget of 1,000,000 JSON nodes plus 20 times the plan's
-own nodes for values it walks and copies (over either `usage`/`tooComplex`). SSE run events come later. Schema plans'
+own nodes for values it walks and copies (over either `usage`/`tooComplex`), and what it allocates goes by the plan's size whatever
+its shape ([08](08-agents.md)). SSE run events come later. Schema plans'
 per-entry actions (`createVariants`, `rewriteDrafts`, rerouting) still apply in the schema apply's transaction; they
 are idempotent per batch, so moving them into runs needs no change to them.
 
@@ -1290,7 +1291,8 @@ entry, `e:{id}`, so removing it purges the answer). A manual redirect with statu
 is served there, as for any manual redirect. A prefix redirect's location ends with what the visitor's URL
 has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
 byte that isn't UTF-8 is left. When the path matched only by letter case and the target is on this site, the rest is
-instead lower-cased after decoding once and percent-encoded again (`/Y/%C3%85%41` leads to `/new/%C3%A5a`); when the target
+instead lower-cased after decoding once and percent-encoded again (`/Y/%C3%85%41` leads to `/new/%C3%A5a`, and a percent
+sign that is part of the address itself stays encoded: `/Y/%252Fx` leads to `/new/%252Fx`); when the target
 is another host, it stays as asked. A prefix redirect whose target is at or below its own prefix does not answer paths at
 or below that target: SQL leaves them out for exact lookups, and the engine applies the same rule to a retry and an
 own-origin absolute target. Publishing a manual prefix redirect like that (for example `/files/*` to `/Files/new`) is allowed and harmless: `/files/a`

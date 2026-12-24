@@ -380,14 +380,41 @@ public static class RichTextValidator
         }
     }
 
-    /// <summary>The pointer to the first string holding U+0000, which Postgres can't store in jsonb.</summary>
-    private static string? FindNul(JsonNode? node, string path) => node switch
+    /// <summary>
+    /// The pointer to the first string holding U+0000, which Postgres can't store in jsonb. It is written on the way back from it: a
+    /// component's JSON can have names of any length around any number of values.
+    /// </summary>
+    private static string? FindNul(JsonNode? node, string path)
     {
-        JsonObject obj => obj.Select(p => FindNul(p.Value, $"{path}/{p.Key}")).FirstOrDefault(p => p is not null),
-        JsonArray array => array.Select((item, i) => FindNul(item, $"{path}/{i}")).FirstOrDefault(p => p is not null),
-        JsonValue value when value.GetValueKind() == JsonValueKind.String && value.GetValue<string>().Contains('\0', StringComparison.Ordinal) => path,
-        _ => null,
-    };
+        return Within(node) is { } below ? path + below : null;
+
+        static string? Within(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject obj:
+                    foreach (var (key, value) in obj)
+                    {
+                        if (HasNul(value))
+                        {
+                            return $"/{key}{Within(value)}";
+                        }
+                    }
+                    return null;
+                case JsonArray array:
+                    for (var i = 0; i < array.Count; i++)
+                    {
+                        if (HasNul(array[i]))
+                        {
+                            return $"/{i}{Within(array[i])}";
+                        }
+                    }
+                    return null;
+                default:
+                    return HasNul(node) ? "" : null;
+            }
+        }
+    }
 
     private static void CheckNode(string fieldKey, Pointer path, JsonNode? node, string expected, Action<JsonObject, string>? internalLink, bool topLevel = false)
     {
