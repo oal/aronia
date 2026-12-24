@@ -79,11 +79,20 @@ internal static class DraftProjection
         // The drafts this projection reads; the store writes nothing if they have been replaced since (a stale projection).
         var source = loaded.AllParts.Select(p => p.Draft?.Revision ?? 0).DefaultIfEmpty(0).Max();
         // A mount's settings move the layer's mount, and with it the routes of the published pages below it, which a publish
-        // of such a page derives at the same time (ADR 0022).
+        // of such a page derives at the same time (ADR 0022). A page whose path comes from published state (its parent, a
+        // reference prefix or a mount) has its draft documents and routes derived from that state too, so it takes the
+        // shared side of the draft-routes lock before reading it: a publish that changes what those derive from takes it
+        // exclusive, so it can't read or rewrite them while this write projects them. A write that also moves routes takes
+        // its layer's exclusive lock below.
         var mountSettings = type.IsSingleton && MountSettings(ctx.Schema).Contains(type.Key);
+        var prefixes = IsReferencePrefixSource(ctx.Schema, type);
+        var derives = type.IsTreePage || type.Route?.Reference is not null || type.Route?.Mount is not null || prefixes || mountSettings;
+        if (derives)
+        {
+            await ctx.Content.LockDraftRoutesSharedAsync(ct).ConfigureAwait(false);
+        }
         if (!loaded.AllParts.Any(p => p.Draft is not null) && changes.Count == 0)
         {
-            var derives = type.IsTreePage || IsReferencePrefixSource(ctx.Schema, type) || type.Route?.Mount is not null || mountSettings;
             if (derives)
             {
                 await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false);
@@ -102,7 +111,6 @@ internal static class DraftProjection
         }
 
         var site = entry.SiteId is { } siteId ? ctx.Schema.FindSite(siteId) : null;
-        var prefixes = IsReferencePrefixSource(ctx.Schema, type);
         var published = type.IsTreePage ? (await ctx.Content.GetEntryRoutesAsync([entry.Id], ct).ConfigureAwait(false))[entry.Id].Where(r => r.Kind == RouteRow.Canonical).ToList() : [];
         var (documents, routes) = await BuildAsync(ctx, loaded, layerId, changes, null, ct).ConfigureAwait(false);
         // A page the layer moves, or moved until now, derives the routes of the pages below it. One whose path changes can move
@@ -381,9 +389,13 @@ internal static class DraftProjection
     /// <summary>
     /// Reprojects entries, in the order given, in every layer that has a draft of them or a structural change to them, and
     /// removes them from the layers that no longer do: what a publish, or discarding a draft, does after writing. What each
-    /// reads is loaded for all of them at once.
+    /// reads is loaded for all of them at once. With <paramref name="lockDraftRoutes"/> false the caller already took the
+    /// global draft-routes lock exclusively (a publish that changes what other drafts derive from), or its changes touch
+    /// no other entry's routes (a publish of a heading only). Each layer whose drafts are dropped still takes its own
+    /// exclusive lock here before any draft document is written, since pages it derives routes for follow the next drafted
+    /// page above them.
     /// </summary>
-    public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct)
+    public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct, bool lockDraftRoutes = true)
     {
         List<Guid> ids = [.. entryIds.Distinct()];
         var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
@@ -396,7 +408,7 @@ internal static class DraftProjection
         var targets = new HashSet<Guid>(routed);
         List<(Guid Entry, Guid Layer)> dropped = [];
         var settingsTypes = MountSettings(ctx.Schema);
-        if (routed.Count > 0 || inputs.Values.Any(i => settingsTypes.Contains(i.Entry.Type)))
+        if (lockDraftRoutes && (routed.Count > 0 || inputs.Values.Any(i => settingsTypes.Contains(i.Entry.Type))))
         {
             // Before any draft document is written, so nobody who derives routes waits for one this holds (ADR 0022). A mount's
             // settings move the layers' mounts, and so the routes they derive below them.
@@ -405,6 +417,13 @@ internal static class DraftProjection
         if (routed.Count > 0)
         {
             dropped = [.. (await ctx.Content.GetDraftingLayersAsync(routed, ct).ConfigureAwait(false)).Where(d => Dropped(d.Entry, d.Layer))];
+            // A layer where a routed page had a draft that is being dropped gets a derived route again below. Take
+            // its exclusive lock before any draft document is written, in a fixed order among layers: a rename in that
+            // layer holds it too (ADR 0022).
+            foreach (var layer in dropped.Select(d => d.Layer).Distinct().Order())
+            {
+                await ctx.Content.LockDraftRoutesAsync(layer, ct).ConfigureAwait(false);
+            }
             if (dropped.Count > 0)
             {
                 // The pages an entry derived routes for where it isn't drafted any more follow the next drafted page above them.
@@ -434,7 +453,7 @@ internal static class DraftProjection
         await SyncMountsAsync(ctx, mounts, ct).ConfigureAwait(false);
     }
 
-    /// <summary><see cref="RefreshAsync(OperationContext, IReadOnlyList{Guid}, CancellationToken)"/> for one entry.</summary>
+    /// <summary><see cref="RefreshAsync(OperationContext, IReadOnlyList{Guid}, CancellationToken, bool)"/> for one entry.</summary>
     public static ValueTask RefreshAsync(OperationContext ctx, Guid entryId, CancellationToken ct) => RefreshAsync(ctx, [entryId], ct);
 
     /// <summary>
