@@ -454,6 +454,8 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         {
             await ExecuteAsync($"UPDATE {table} SET {column} = {Pseudonymized(column)} WHERE {column} ->> 'id' = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         }
+        // Their runs, until they are pruned (a run holds its whole actor, with the name): whoever gets the address later finds none of them.
+        await ExecuteAsync($"UPDATE runs SET actor = ({Pseudonymized("actor")}) || jsonb_build_object('name', $2::text) WHERE actor ->> 'id' = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         await ExecuteAsync("UPDATE recovery_requests SET actor_name = $2 WHERE actor_name = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         // Throttles and queued recovery requests keyed by their address go.
         await ExecuteAsync("DELETE FROM throttle_hits WHERE key = ANY (ARRAY['invite:' || $1, 'recover:' || $1])", ct, Sql.Text(id)).ConfigureAwait(false);
