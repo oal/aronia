@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -406,11 +407,12 @@ public sealed class WithheldResultTests
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var answering = Task.Run(async () =>
         {
-            while (!stop.IsCancellationRequested)
+            while (true)
             {
+                stop.Token.ThrowIfCancellationRequested();
                 using var client = await listener.AcceptTcpClientAsync(stop.Token);
                 await using var stream = client.GetStream();
-                _ = await stream.ReadAsync(new byte[8192], stop.Token);
+                await ReadRequestAsync(stream, stop.Token);
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"kari@{Mark}\r\n\r\n"), stop.Token);
             }
         }, Ct);
@@ -510,5 +512,53 @@ public sealed class WithheldResultTests
         }
         return type.Namespace?.StartsWith("Aronia", StringComparison.Ordinal) == true && !type.IsEnum && seen.Add(type)
             && type.GetProperties(BindingFlags.Public | BindingFlags.Instance).Any(p => Carries(p.PropertyType, seen));
+    }
+
+    /// <summary>Reads a request's headers and its whole declared body, so the connection isn't closed with unread bytes still arriving.</summary>
+    private static async Task ReadRequestAsync(NetworkStream stream, CancellationToken ct)
+    {
+        var buffer = new byte[8192];
+        var pending = new List<byte>();
+        int headerEnd;
+        while ((headerEnd = FindHeaderEnd()) < 0)
+        {
+            var read = await stream.ReadAsync(buffer, ct);
+            if (read == 0)
+            {
+                return;
+            }
+            pending.AddRange(buffer.AsSpan(0, read).ToArray());
+        }
+        var headers = Encoding.ASCII.GetString([.. pending[..headerEnd]]);
+        var contentLength = 0;
+        foreach (var line in headers.Split("\r\n"))
+        {
+            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+            {
+                contentLength = int.Parse(line["Content-Length:".Length..].Trim(), CultureInfo.InvariantCulture);
+            }
+        }
+        var remaining = contentLength - (pending.Count - headerEnd - 4);
+        while (remaining > 0)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, remaining)), ct);
+            if (read == 0)
+            {
+                return;
+            }
+            remaining -= read;
+        }
+
+        int FindHeaderEnd()
+        {
+            for (var i = 0; i + 3 < pending.Count; i++)
+            {
+                if (pending[i] == '\r' && pending[i + 1] == '\n' && pending[i + 2] == '\r' && pending[i + 3] == '\n')
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
     }
 }
