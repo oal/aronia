@@ -44,10 +44,11 @@ public sealed class DocumentHeadTests
     private static async Task FillAsync(NpgsqlDataSource database, bool lz4 = true)
     {
         await RunAsync(database, "CREATE SCHEMA own");
+        const string has = "'lz4' = ANY (enumvals)";
+        // The migration that chooses the compression; later ones needn't mention it.
+        Assert.Contains(Postgres.Migrator.Migrations, m => m.Sql.Contains(has, StringComparison.Ordinal));
         foreach (var (_, _, sql) in Postgres.Migrator.Migrations)
         {
-            const string has = "'lz4' = ANY (enumvals)";
-            Assert.True(lz4 || sql.Contains(has, StringComparison.Ordinal));
             await RunAsync(database, lz4 ? sql : sql.Replace(has, "'none' = ANY (enumvals)", StringComparison.Ordinal));
         }
         // 1: an asset. 2: no text or file. 3: no fields object. 4: nulls. From 5, long: stored out of line.
