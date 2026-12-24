@@ -1006,24 +1006,6 @@ internal sealed partial class PostgresContentStore
             // History keeps one redirect per path: the latest change wins.
             await WriteAsync("DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = $4 AND source_entry_id IS NULL",
                 ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Text(redirect.Kind)).ConfigureAwait(false);
-            // A page live at the path, canonical or fallback (hidden behind another page included), keeps its address.
-            await WriteAsync(
-                """
-                INSERT INTO routes (site_id, locale, path, entry_id, kind, anchor_route_id, anchor_key, anchor_entry_id, status, location, source_entry_id, expires_at, created_at)
-                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM routes r
-                    WHERE r.site_id = $1 AND r.locale = $2 AND r.path = $3 AND r.anchor_route_id IS NULL AND r.kind IN ('canonical', 'fallback')
-                    UNION ALL
-                    SELECT 1 FROM routes a JOIN routes r ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
-                        AND r.path = CASE WHEN a.path = '/' THEN substr($3, 2) ELSE substr($3, length(a.path) + 2) END
-                    WHERE a.site_id = $1 AND a.locale = $2 AND a.kind IN ('mount', 'anchor') AND a.path = ANY($14)
-                )
-                """,
-                ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Uuid(redirect.EntryId), Sql.Text(redirect.Kind),
-                Sql.Uuid((Guid?)null), Sql.Text(redirect.AnchorKey), Sql.Uuid(redirect.AnchorEntryId), Sql.Int(redirect.Status), Sql.Text(redirect.Location),
-                Sql.Uuid(redirect.SourceEntryId), Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt), Sql.TextArray(RoutePaths.Prefixes(redirect.Path))).ConfigureAwait(false);
-            return;
         }
         var anchorId = redirect.AnchorKey is { } key ? await AnchorIdAsync(redirect.SiteId, redirect.Locale, key, redirect.AnchorEntryId, ct).ConfigureAwait(false) : null;
         await WriteAsync(
@@ -1194,9 +1176,33 @@ internal sealed partial class PostgresContentStore
             """
             DELETE FROM routes x
             WHERE x.site_id = $1 AND x.locale = $2 AND x.path ~>=~ $3 AND x.path ~<~ $4 AND x.kind = 'redirect' AND x.source_entry_id IS NULL
-              AND EXISTS (SELECT 1 FROM routes c WHERE c.anchor_route_id = $5 AND c.kind = 'canonical' AND c.path = substr(x.path, $6) OFFSET 0)
+              AND EXISTS (SELECT 1 FROM routes c WHERE c.anchor_route_id = $5 AND c.kind IN ('canonical', 'fallback') AND c.path = substr(x.path, $6) OFFSET 0)
             """,
             ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(prefix + "/"), Sql.Text(prefix + "0"), Sql.Uuid(anchor.Id), Sql.Int(prefix.Length + 2)).ConfigureAwait(false);
+    }
+
+    public async ValueTask DeleteHistoryRedirectsAtLiveRoutesAsync(IReadOnlyList<(string SiteId, string Locale, string Path)> paths, CancellationToken ct)
+    {
+        if (paths.Count == 0)
+        {
+            return;
+        }
+        await WriteAsync(
+            """
+            DELETE FROM routes x
+            USING unnest($1::text[], $2::text[], $3::text[], $4::jsonb[]) WITH ORDINALITY AS k(site_id, locale, path, prefixes, n)
+            WHERE x.site_id = k.site_id AND x.locale = k.locale AND x.path = k.path AND x.kind = 'redirect' AND x.source_entry_id IS NULL
+              AND (
+                  EXISTS (SELECT 1 FROM routes r WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.path = k.path
+                              AND r.anchor_route_id IS NULL AND r.kind IN ('canonical', 'fallback'))
+                  OR EXISTS (SELECT 1 FROM routes a JOIN routes r ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
+                                 AND r.path = CASE WHEN a.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(a.path) + 2) END
+                             WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+                               AND a.path = ANY (ARRAY(SELECT jsonb_array_elements_text(k.prefixes))))
+              )
+            """,
+            ct, Sql.TextArray(paths.Select(p => p.SiteId)), Sql.TextArray(paths.Select(p => p.Locale)), Sql.TextArray(paths.Select(p => p.Path)),
+            PrefixesOf(paths.Select(p => p.Path))).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken ct) =>

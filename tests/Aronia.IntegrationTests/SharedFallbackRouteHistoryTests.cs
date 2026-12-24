@@ -119,6 +119,28 @@ public sealed class SharedFallbackRouteHistoryTests
     }
 
     [Fact]
+    public async Task A_hidden_fallback_exposed_when_the_page_over_it_leaves_keeps_the_old_address_when_the_section_moves()
+    {
+        await using var host = await Routes.StartAsync();
+        var (_, section, make) = await SeedAsync(host);
+        var c = await make("cee", section);
+        await AddNbAsync(host, c, "x");
+        var f = await make("x", section);
+        Assert.Equal(c, (string?)(await ResolveAsync(host, "/nb/seksjon/x"))["entry"]!["id"]);
+
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await RenameNbAsync(host, c, "y");
+        Assert.Equal(f, (string?)(await ResolveAsync(host, "/nb/seksjon/x"))["entry"]!["id"]);
+
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await RenameNbAsync(host, section, "del");
+        var answer = await ResolveAsync(host, "/nb/seksjon/x");
+        Assert.Equal(("redirect", "/nb/del/x", 301), ((string?)answer["kind"], (string?)answer["location"], (int?)answer["status"]));
+        Assert.Equal(f, (string?)(await ResolveAsync(host, "/nb/del/x"))["entry"]!["id"]);
+        Assert.Equal(c, (string?)(await ResolveAsync(host, "/nb/del/y"))["entry"]!["id"]);
+    }
+
+    [Fact]
     public async Task Two_fallback_pages_that_swap_slugs_leave_no_history_redirect_at_their_live_paths()
     {
         await using var host = await Routes.StartAsync();

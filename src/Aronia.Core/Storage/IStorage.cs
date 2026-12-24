@@ -265,6 +265,13 @@ public interface IContentStore
     /// <summary>Removes the redirects from route history at any of these paths (<see cref="DeleteHistoryRedirectsAsync(string, string, string, CancellationToken)"/> for many).</summary>
     ValueTask DeleteHistoryRedirectsAsync(IReadOnlyList<(string SiteId, string Locale, string Path)> paths, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Removes the redirects from route history at any of these paths where a canonical or fallback route is live at the
+    /// full path (below an anchor too): the live route supersedes them, and an exact redirect there would answer before a
+    /// prefix redirect once the page moves. Run after every route and anchor of the publish is written.
+    /// </summary>
+    ValueTask DeleteHistoryRedirectsAtLiveRoutesAsync(IReadOnlyList<(string SiteId, string Locale, string Path)> paths, CancellationToken cancellationToken);
+
     /// <summary>Writes a placement whose stored row the caller knows (<paramref name="stored"/>, null when it has none), so nothing is read first.</summary>
     ValueTask UpsertPlacementAsync(PlacementRow placement, PlacementRow? stored, CancellationToken cancellationToken);
 

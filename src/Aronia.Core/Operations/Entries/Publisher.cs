@@ -734,7 +734,12 @@ internal static class Publisher
             }
             var prefixes = await Routing.SyncAnchorsAsync(ctx, sites, ids, released, earlierPaths, ct).ConfigureAwait(false);
 
-            // A redirect from history at a path a page now holds is superseded (pages that swapped paths leave one behind).
+            // A redirect from history at a path a page holds now or had before the publish, canonical or fallback, is superseded
+            // (pages that swapped paths leave one behind, and a hidden fallback exposed when the page over it leaves).
+            var held = existing.Values.SelectMany(r => r).Concat(outcomes.SelectMany(o => o.Routes))
+                .Where(r => r.Kind is RouteRow.Canonical or RouteRow.Fallback)
+                .Select(r => (r.SiteId, r.Locale, r.Path)).Distinct().ToList();
+            await ctx.Content.DeleteHistoryRedirectsAtLiveRoutesAsync(held, ct).ConfigureAwait(false);
             await ctx.Content.DeleteHistoryRedirectsAsync([.. outcomes.SelectMany(o => o.Routes).Select(r => (r.SiteId, r.Locale, r.Path)).Distinct()], ct).ConfigureAwait(false);
             // The same for the descendants that moved with them.
             foreach (var ((site, locale), moved) in movedIn)
