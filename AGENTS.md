@@ -302,16 +302,29 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `build-storybook`, the admin demonstration's screenshots, in a job of its own the
   suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
-- **The local gate is `scripts/gate.sh`** ([11](docs/spec/11-dx-testing.md#the-local-gate) has how it works). Who runs what:
-  - Implementers run targeted tests while working, then `scripts/gate.sh` once on the committed branch. Reviewers read that result
-    (`scripts/gate.sh --plan` in any worktree with the same content) and run only their own probing tests. Approved branches may be merged
-    locally and gated once.
-  - A branch's gate runs the build, every .NET suite on both storages, `pnpm test`, the generated-file checks and `e2e-m1`, and the E2E scripts
-    the rows of `scripts/gate-lib.mjs` name for the changed paths; a path no row knows runs them all, and docs prose alone has a small set of its own. The last line names what it left out
-    (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script, `src/` or `packages/` folder gets a row.
-  - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`, `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
-  - **Never write a gate script or a lock of your own**: the gate's queue is what keeps the worktrees of this clone from overloading the machine.
-  - A test it calls flaky (it failed, then passed three times alone) gets an issue.
+- **The local gate is `scripts/gate.sh`** ([11](docs/spec/11-dx-testing.md#the-local-gate) has how it works). Full gates are what made every branch wait an hour, so
+  there are two, and who runs which is a rule:
+  - **One branch: the quick check.** While working, run the tests you touch (`dotnet test tests/X --filter …`, one Vitest file). Then commit and run
+    `scripts/gate.sh` once: build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths. That is all a branch needs before its review; never
+    run a full gate, a whole suite by hand or every E2E script for one. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
+  - **A review** starts on the quick check's result (`scripts/gate.sh --plan` in any worktree with the same content) and runs only its own probing tests.
+  - **Approved branches: one full gate together.** Whoever coordinates (never an implementer or a reviewer) merges the approved branches, 4–8 if there are
+    as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh --full` there: every suite on both storages, the timing tests alone, and the E2E
+    scripts of the changed paths. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
+    a time in this clone. A batch of one is fine when nothing else is approved or it can't wait; that is the coordinator's
+    choice, after the review. An implementer never renames a branch to `gate/…` to run a full gate on it.
+  - **When the batch fails:** find the branch it comes from. Fix it in the batch if it's small, else take that branch out. Then run the quick check and the steps that
+    failed (`--only a,b`), with those the fix can have changed; not everything again. A batch is ready to merge when each step of its full gate has passed.
+  - Nothing goes to `main` before its batch's full gate. The last line names what a gate left out (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script,
+    `src/` or `packages/` folder gets a row in `scripts/gate-lib.mjs`; a path no row knows runs every E2E script in the full gate.
+  - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`,
+    `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
+  - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another; an interrupted quick
+    check may simply be run again. The queue is what keeps the worktrees of this clone from
+    overloading the machine.
+  - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. The full gate runs those one at a time, outside the suites, since a
+    busy machine fails them for nothing. Prefer counting (statements, steps, allocations) to measuring time, and give a time that only stops a hang 15 seconds or more.
+  - A test the gate calls flaky (it failed, then passed three times alone) gets an issue.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
   broke CI's locked restore. Their versions follow the SDK's runtime (10.0.16 now, the same in CI); after an SDK
@@ -334,7 +347,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   change content.
 - **There are two storage providers** behind `IStorage` ([ADR 0036](docs/adr/0036-sqlite-as-a-second-storage-provider.md)): `Aronia.Postgres`, the
   reference, and `Aronia.Sqlite`, for small sites in one process (how to run one: [02](docs/spec/02-architecture.md#sqlite-storage); its design:
-  [docs/plans/sqlite.md](docs/plans/sqlite.md)). **A storage change isn't done until both have it and the suites pass on both.**
+  [docs/plans/sqlite.md](docs/plans/sqlite.md)). **A storage change isn't done until both have it and the suites pass on both** (on Postgres and SQLite, in the batch's full gate; a branch runs its own tests on both).
   - `ARONIA_TEST_STORAGE=sqlite dotnet test tests/Aronia.IntegrationTests` (and `PropertyTests`, `Razor.Tests`, `Cli.IntegrationTests`) runs a suite on
     SQLite, with no container. `tests/Aronia.Sqlite.Tests` always does; it has its own entry point (`Program.cs`), since some tests start
     the test program as a second process.
@@ -749,7 +762,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `GET /resolve?url=` by the site's origin, an alias's redirect and `GET /sites`; since M5-B it seeds the site with `aronia login` and `aronia seed` in its own `ARONIA_CONFIG_DIR`): Postgres in Podman, the sample host, content over HTTP, codegen,
   the built front end over HTTP, and a C# model change flowing into the TS types. It stops and removes everything it
   starts (only by PID, in a uniquely named container; `ARONIA_E2E_*` variables override ports and the name) and
-  changes no tracked file. Run it after changes that touch the path from the model to the page.
+  changes no tracked file. The batch's full gate runs it; run it by itself on a branch only for a change to the path from the model to the page.
 
 - Docs as tests: a fenced block whose info string has `aronia-test` (` ```sh aronia-test `, `http`, `graphql`, `yaml`)
   in the README or under `docs/` runs in `DocExampleTests` (Aronia.Cli.IntegrationTests) against a fresh, seeded sample
@@ -1030,7 +1043,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   version. After a change to the starter model, regenerate its committed `aronia.schema.json` and `web/src/aronia.gen.ts`
   (build a generated project, or `aronia codegen --manifest … --out …`; `CodegenTests` and the E2E fail while they are
   stale), and rewrite its skill with `ARONIA_E2E_UPDATE=1 scripts/e2e-template.sh`.
-- npm package changes that the starter uses need the template E2E (the sample front end uses the workspace packages,
+- npm package changes that the starter uses need the template E2E, which the batch's full gate runs (the sample front end uses the workspace packages,
   the starter the packed tarballs).
 - Deploy v0 as a single replica: remote MCP sessions are stateful and the token cache is per replica. The Data
   Protection key ring lives in Postgres (`data_protection_keys`), so sign-ins survive restarts. Persist the blob directory (see

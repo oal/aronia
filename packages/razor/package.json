@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit && vite build && vite build --mode statistics",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json --noEmit && vitest run"
+    "test": "tsc -p tsconfig.json --noEmit && vitest run --testTimeout 30000 --hookTimeout 60000"
   },
   "dependencies": {
     "@aronia-cms/client": "workspace:*",

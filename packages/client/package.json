@@ -40,7 +40,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json --noEmit && vitest run",
+    "test": "tsc -p tsconfig.json --noEmit && vitest run --testTimeout 30000 --hookTimeout 60000",
     "gen:authoring": "node scripts/authoring-gen.mjs"
   },
   "devDependencies": {
