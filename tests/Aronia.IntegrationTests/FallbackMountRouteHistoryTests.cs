@@ -69,7 +69,11 @@ public sealed class FallbackMountRouteHistoryTests
         var row = Assert.Single(rows);
         Assert.Equal(("/nb/news/2027/x", story, 301), (row.Path, row.EntryId.ToString(), row.Status));
         // The prefix redirect still in place covers this fallback page at that path: no redirect of its own is written.
-        await session.Content.InsertEarlierRedirectsAsync(rows, TestContext.Current.CancellationToken);
+        var history = rows.Select(r => new RouteHistoryRow(r.SiteId, r.Locale, r.Path, r.EntryId, r.LeftKind ?? RouteRow.Canonical, r.CreatedAt, r.ExpiresAt, Replaces: false)
+        {
+            AnchorPath = r.AnchorPath,
+        }).ToList();
+        await session.Content.WriteHistoryRedirectsAsync(history, TestContext.Current.CancellationToken);
         await session.CommitAsync(TestContext.Current.CancellationToken);
         Assert.Equal(0, await Database.ScalarAsync(host,
             "SELECT count(*) FROM aronia.routes WHERE site_id = 'docs' AND locale = 'nb' AND path = '/nb/news/2027/x' AND kind = 'redirect' AND source_entry_id IS NULL"));

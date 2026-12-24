@@ -65,8 +65,28 @@ public sealed record AddStory(int Slug) : RouteCommand;
 /// <summary>Gives a story an nb variant with a slug of its own (or renames the one it has).</summary>
 public sealed record PublishStoryNb(int Story, int Slug, bool InChangeset) : RouteCommand;
 
-/// <summary>Renames a story's en variant and publishes it.</summary>
-public sealed record RenameStory(int Story, int Slug) : RouteCommand;
+/// <summary>Renames a story's en variant and publishes it (now, or in a changeset published right after).</summary>
+public sealed record RenameStory(int Story, int Slug, bool InChangeset) : RouteCommand;
+
+/// <summary>Renames an article's en variant and publishes it (now, or in a changeset published right after).</summary>
+public sealed record RenameArticle(int Article, int Slug, bool InChangeset) : RouteCommand;
+
+/// <summary>Which shared path a changeset renames together.</summary>
+public enum SharedRename
+{
+    /// <summary>The tree's canonical nb article and the en-only fallback article hidden behind it.</summary>
+    Articles,
+    /// <summary>The mount's canonical nb story and the en-only fallback story hidden behind it.</summary>
+    Stories,
+    /// <summary>The section over the tree's fallback article, renamed together with that fallback article.</summary>
+    SectionAndFallback,
+}
+
+/// <summary>
+/// One changeset renaming both pages that share an address (or the section and the hidden fallback under it) and
+/// publishing it: their old address belongs to the page that was served there before the publish.
+/// </summary>
+public sealed record RenameShared(SharedRename Kind, int CanonicalSlug, int FallbackSlug, int SectionSlug) : RouteCommand;
 
 /// <summary>Creates a page that isn't published under a page, after a sibling when <c>After</c> names a page (else last).</summary>
 public sealed record AddDraftPage(int Parent, int Slug, int After) : RouteCommand;
@@ -235,13 +255,17 @@ public static class RoutePrograms
     /// lead to the page's current address (#480), on a two- or three-locale site in canonical or redirect fallback mode.
     /// </summary>
     public static readonly Gen<RouteCommand[]> FallbackProgram = Gen.Select(
-        Gen.Int[0, Slugs.Length - 1], Gen.Int[0, Slugs.Length - 1],
+        Gen.Int[0, Slugs.Length - 1], Gen.Int[0, Slugs.Length - 1], Gen.Int[0, 2],
         Gen.Frequency(
         [
             (4, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new Rename(p, s, false))),
             (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishNb(p, s, c))),
             (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishStoryNb(p, s, c))),
-            (2, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new RenameStory(p, s))),
+            (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new RenameStory(p, s, c))),
+            (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new RenameArticle(p, s, c))),
+            (3, Gen.Select(Slug, Slug, Slug, (c, f, s) => (RouteCommand)new RenameShared(SharedRename.Articles, c, f, s))),
+            (3, Gen.Select(Slug, Slug, Slug, (c, f, s) => (RouteCommand)new RenameShared(SharedRename.Stories, c, f, s))),
+            (3, Gen.Select(Slug, Slug, Slug, (c, f, s) => (RouteCommand)new RenameShared(SharedRename.SectionAndFallback, c, f, s))),
             (2, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
             (2, Slug.Select(s => (RouteCommand)new AddStory(s))),
             (2, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new MovePage(p, q, c))),
@@ -251,11 +275,11 @@ public static class RoutePrograms
             (1, Page.Select(p => (RouteCommand)new RepublishPage(p))),
             (1, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new Rename(p, s, c))),
         ]).Array[1, 2],
-        (section, shared, tail) =>
+        (section, shared, sharedKind, tail) =>
         {
             static int Next(int slug, int by) => (slug + by) % Slugs.Length;
-            var (other, moved, sharedNy, storyNy, fb, fbNew) =
-                (Next(shared, 1), Next(section, 1), Next(shared, 2), Next(shared, 3), Next(shared, 4), Next(shared, 5));
+            var (other, moved, sharedNy, storyNy, fb, fbNew, sharedAfter, sharedAfter2) =
+                (Next(shared, 1), Next(section, 1), Next(shared, 2), Next(shared, 3), Next(shared, 4), Next(shared, 5), Next(shared, 6), Next(shared, 4));
             return (RouteCommand[])
             [
                 new AddPage(0, section),
@@ -269,8 +293,14 @@ public static class RoutePrograms
                 new AddStory(fb),
                 new Rename(1, moved, false),
                 new PublishNb(1, sharedNy, false),
+                // An en-only article hidden behind the article whose nb slug is sharedNy.
+                new AddArticle(1, sharedNy),
                 new PublishStoryNb(1, storyNy, false),
-                new RenameStory(2, fbNew),
+                new RenameStory(2, fbNew, false),
+                // An en-only story hidden behind the story whose nb slug is storyNy.
+                new AddStory(storyNy),
+                // Every program renames a shared pair (or its section and the hidden fallback) in one changeset.
+                new RenameShared((SharedRename)sharedKind, sharedAfter, sharedAfter2, Next(section, 2)),
                 .. tail,
             ];
         });
@@ -746,23 +776,44 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     await PublishNbVariantAsync(localizedForNb, slug, inChangeset);
                 }
                 break;
-            case RenameStory(var story, var slug):
+            case RenameStory(var story, var slug, var inChangeset):
             {
-                if (Story(story) is not { } localizedStory)
+                if (Story(story) is { } localizedStory)
                 {
-                    break;
+                    await RenameVariantAsync(localizedStory, "en", slug, inChangeset);
                 }
-                var body = new JsonObject
+                break;
+            }
+            case RenameArticle(var articleIndex, var articleSlug, var articleInChangeset):
+            {
+                if (Article(articleIndex) is { } localizedArticle)
                 {
-                    ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug] },
+                    await RenameVariantAsync(localizedArticle, "en", articleSlug, articleInChangeset);
+                }
+                break;
+            }
+            case RenameShared(var kind, var canonicalSlug, var fallbackSlug, var sectionSlug):
+            {
+                var (canonical, fallback, section) = kind switch
+                {
+                    SharedRename.Articles => ((Guid?)Article(1), (Guid?)Article(2), (Guid?)null),
+                    SharedRename.Stories => ((Guid?)Story(1), (Guid?)Story(3), (Guid?)null),
+                    _ => ((Guid?)Page(1), (Guid?)Article(2), (Guid?)Page(1)),
                 };
-                var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{localizedStory}", body);
-                if (status != HttpStatusCode.OK)
+                if (canonical is null || fallback is null || (kind == SharedRename.SectionAndFallback && section is null))
                 {
-                    Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"renaming {localizedStory}'s en variant answered {(int)status}: {json}");
                     break;
                 }
-                await AllowedAsync($"entries/{localizedStory}/publish");
+                var changeset = await ChangesetAsync();
+                var (canonicalLocale, canonicalTarget) = kind == SharedRename.SectionAndFallback ? ((string?)null, section!.Value) : ((string?)"nb", canonical.Value);
+                var ok = await RenameVariantInChangesetAsync(canonicalTarget, canonicalLocale, kind == SharedRename.SectionAndFallback ? sectionSlug : canonicalSlug, changeset)
+                    && await RenameVariantInChangesetAsync(fallback.Value, "en", fallbackSlug, changeset);
+                if (!ok)
+                {
+                    await AllowedAsync($"changesets/{changeset}/abandon", []);
+                    break;
+                }
+                await AllowedAsync($"changesets/{changeset}/publish");
                 break;
             }
             case SetVisibility(var page, var value, var inChangeset):
@@ -1026,6 +1077,56 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 break;
             }
         }
+    }
+
+    /// <summary>Renames one locale's slug (the invariant slug for null) now, or in a changeset and publishes it.</summary>
+    private async Task RenameVariantAsync(Guid entry, string? locale, int slug, bool inChangeset)
+    {
+        if (inChangeset)
+        {
+            var changeset = await ChangesetAsync();
+            if (!await RenameVariantInChangesetAsync(entry, locale, slug, changeset))
+            {
+                await AllowedAsync($"changesets/{changeset}/abandon", []);
+                return;
+            }
+            await AllowedAsync($"changesets/{changeset}/publish");
+            return;
+        }
+        var body = new JsonObject { ["set"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug] } };
+        if (locale is not null)
+        {
+            body["locale"] = locale;
+        }
+        body["target"] = "shared";
+        var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{entry}", body);
+        if (status != HttpStatusCode.OK)
+        {
+            Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"renaming {entry}'s {locale ?? "invariant"} variant answered {(int)status}: {json}");
+            return;
+        }
+        await AllowedAsync($"entries/{entry}/publish");
+    }
+
+    /// <summary>Renames one locale's slug (the invariant slug for null) in an existing changeset; false on a typed refusal.</summary>
+    private async Task<bool> RenameVariantInChangesetAsync(Guid entry, string? locale, int slug, Guid changeset)
+    {
+        var body = new JsonObject
+        {
+            ["changeset"] = changeset.ToString(),
+            ["set"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug] },
+        };
+        if (locale is not null)
+        {
+            body["locale"] = locale;
+        }
+        var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{entry}", body);
+        if (status == HttpStatusCode.OK)
+        {
+            return true;
+        }
+        Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"renaming {entry}'s {locale ?? "invariant"} variant in a changeset answered {(int)status}: {json}");
+        return false;
     }
 
     /// <summary>

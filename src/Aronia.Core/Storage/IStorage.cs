@@ -266,11 +266,13 @@ public interface IContentStore
     ValueTask DeleteHistoryRedirectsAsync(IReadOnlyList<(string SiteId, string Locale, string Path)> paths, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Removes the redirects from route history at any of these paths where a canonical or fallback route is live at the
-    /// full path (below an anchor too): the live route supersedes them, and an exact redirect there would answer before a
-    /// prefix redirect once the page moves. Run after every route and anchor of the publish is written.
+    /// Writes the publish's route-history redirects, one row per path, after every route and anchor is written: each is
+    /// the page served there before the publish (canonical over fallback, then the oldest fallback entry), none where a
+    /// canonical or fallback route is live at the path now (including below an anchor), and a row from an earlier prefix
+    /// (<see cref="RouteHistoryRow.Replaces"/> false) only fills a path with no history redirect there and not covered by
+    /// a prefix redirect. Manual redirects (<c>source_entry_id</c>) are never touched.
     /// </summary>
-    ValueTask DeleteHistoryRedirectsAtLiveRoutesAsync(IReadOnlyList<(string SiteId, string Locale, string Path)> paths, CancellationToken cancellationToken);
+    ValueTask WriteHistoryRedirectsAsync(IReadOnlyList<RouteHistoryRow> redirects, CancellationToken cancellationToken);
 
     /// <summary>Writes a placement whose stored row the caller knows (<paramref name="stored"/>, null when it has none), so nothing is read first.</summary>
     ValueTask UpsertPlacementAsync(PlacementRow placement, PlacementRow? stored, CancellationToken cancellationToken);
@@ -636,24 +638,14 @@ public interface IContentStore
     ValueTask DeletePrefixRedirectsAsync(Guid anchorId, IReadOnlyCollection<string> paths, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Inserts redirects of route history (one per path, below the earlier path of an anchor that <see cref="RouteRow.AnchorPath"/>
-    /// names) for paths other pages may have left since. Unlike with <see cref="InsertRedirectAsync"/>, one already there is newer and
-    /// stays. None is inserted either where a page left the path later together with its own anchor (that one's prefix redirect
-    /// answers, with a fallback route covering only a redirect left by another fallback route), or below an editor's prefix
-    /// redirect at the anchor's earlier path or longer.
-    /// </summary>
-    ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken cancellationToken);
-
-    /// <summary>
     /// Moves the full-path routes of a tree page's descendants from below <paramref name="oldPath"/> to below
-    /// <paramref name="newPath"/>, keeps each old canonical path as a redirect until <paramref name="redirectExpiry"/>, and
-    /// rewrites their published documents' <c>sys.url</c>. Descendants in the subtree of an entry in
-    /// <paramref name="excludingSubtrees"/> are left alone (another entry's own move in the same publish decides them).
-    /// Returns the entries whose routes moved, and whether each one's was its canonical route: a page that shows a fallback's content there
-    /// has moved too, with no redirect and no document of its own.
+    /// <paramref name="newPath"/> and rewrites their published documents' <c>sys.url</c>. Descendants in the subtree of
+    /// an entry in <paramref name="excludingSubtrees"/> are left alone (another entry's own move in the same publish
+    /// decides them). Returns each moved route: its entry, old path and kind. Route history is decided by the publish's
+    /// single history write, not here.
     /// </summary>
-    ValueTask<IReadOnlyList<(Guid Entry, bool Canonical)>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
-        DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<MovedRoute>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath,
+        IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken cancellationToken);
 
     /// <summary>
     /// Removes the redirects from history at the full paths these entries' canonical routes have now (a subtree moved onto

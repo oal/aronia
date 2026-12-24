@@ -229,6 +229,27 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
 }
 
 /// <summary>
+/// A full-path canonical or fallback route that moved when a tree page's subtree moved: where it was, whose it was and
+/// which route kind left there.
+/// </summary>
+public sealed record MovedRoute(Guid EntryId, string OldPath, string Kind)
+{
+    public bool Canonical => Kind == RouteRow.Canonical;
+}
+
+/// <summary>
+/// A path a route left, for the publish's one route-history write: the page that was there, the kind of route that
+/// left, when it left and whether this publish left it now (<see cref="Replaces"/>) or it was found behind an earlier
+/// prefix redirect.
+/// </summary>
+public sealed record RouteHistoryRow(string SiteId, string Locale, string Path, Guid EntryId, string LeftKind,
+    DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt, bool Replaces)
+{
+    /// <summary>The earlier path of the anchor, for a candidate from behind a prefix redirect; null for a route that left now.</summary>
+    public string? AnchorPath { get; init; }
+}
+
+/// <summary>
 /// Two anchors of a site's locale, by id, one at the other's path or below it. <paramref name="Below"/> is the way from the upper to the
 /// lower, empty at one path and else ending with a slash (<c>2027/</c>): a page at <c>x</c> below the lower one has the URL
 /// of a page at <c>{Below}x</c> below the upper.
