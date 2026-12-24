@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -38,7 +39,7 @@ public sealed class SearchWhereTests
     [Fact]
     public async Task Where_filters_search_across_surfaces_and_a_cursor_is_bound_to_it()
     {
-        await using var host = await Hosts.StartAsync();
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:CursorKey"] = "a test key" });
         var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
         var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
         async Task<string> Article(string slug, string heading, string publishedOn) =>
@@ -109,7 +110,7 @@ public sealed class SearchWhereTests
 
         // A search without a where has the fingerprint it had before where existed: its cursor still decodes.
         var plain = (await host.Query.GetJson("search?site=docs&type=article&q=bike&limit=1")).Expect(HttpStatusCode.OK).Json;
-        Assert.True(QueryCursor.Matches((string)plain["next"]!, QueryCursor.Fingerprint("docs", "en", "article", "bike", "search")));
+        Assert.True(QueryCursor.Matches((string)plain["next"]!, QueryCursor.Fingerprint("docs", "en", "article", "bike", "search"), SHA256.HashData("a test key"u8)));
 
         // A filter on a field some queried types lack or that isn't [Filterable] is refused as for a listing.
         (await host.Query.GetJson($"search?site=docs&type=article,author&q=bike&where[tags][contains]={c}")).Problem(HttpStatusCode.BadRequest, "usage", "notFilterable");

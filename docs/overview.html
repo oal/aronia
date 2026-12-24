@@ -810,7 +810,7 @@ svg text { font-family: var(--font-body); }
 <pre class="formula" style="white-space:pre">articles(where: { publishedOn: { gte: "2027-01-01" } }) {
   nodes { heading author { name } }
 }</pre>
-      <p class="note">The schema is generated from the manifest and committed by the model build (<code>aronia.graphql</code>). Served at <code>/api/query/v1/graphql</code> with REST's cache headers and tags, limits and a cost budget computed after variables bind (M9-B1). Typed with gql.tada (from the introspection <code>aronia codegen</code> writes) or GraphQL Codegen. Trusted documents over GET (<code>?id=</code>, the SHA-256 of the document's text, registered by the front end's deploy), so CDNs can cache them; <code>@aronia-cms/client</code>'s typed <code>graphql</code> call sends ids in production (M9-B2). Not in the v0 cut.</p>
+      <p class="note">The schema is generated from the manifest and committed by the model build (<code>aronia.graphql</code>). Served at <code>/api/query/v1/graphql</code> with REST's cache headers and tags, limits and, computed after variables bind (M9-B1), the cost budget REST and batches have too. Typed with gql.tada (from the introspection <code>aronia codegen</code> writes) or GraphQL Codegen. Trusted documents over GET (<code>?id=</code>, the SHA-256 of the document's text, registered by the front end's deploy), so CDNs can cache them; <code>@aronia-cms/client</code>'s typed <code>graphql</code> call sends ids in production (M9-B2). Not in the v0 cut.</p>
     </div>
   </div>
   <figure>

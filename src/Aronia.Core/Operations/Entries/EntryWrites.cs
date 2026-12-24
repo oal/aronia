@@ -34,7 +34,7 @@ internal static class EntryWrites
         // And one the actor may not change. In a fork the write is judged as what it gives against what the changeset shows,
         // and what it leaves out is then the shared draft's.
         var carried = rights.Carry(held?.Before ?? current, prepared, normalizer.LeftOut);
-        await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, heads, ct, layer, siteId).ConfigureAwait(false);
+        await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, heads, ct, layer, siteId, ctx.Actor.ReadsSite).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);
         // A patch that changes nothing has current itself as its snapshot: every caller builds current for the write alone.
         var outcome = Drafts.Apply(current, prepared, copyUnchanged: false) with { Notes = normalizer.Notes };

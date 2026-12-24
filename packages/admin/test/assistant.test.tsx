@@ -665,9 +665,10 @@ describe("a turn cut short", () => {
     await screen.findByTestId("assistant-stop");
     await type("Ola's draft");
     who = "nora@example.com";
-    await act(async () => void (await services.session.refresh()));
+    await act(async () => void (await services.session.refresh().catch(() => undefined)));
     hold.release();
     await rest();
+    expect(host.navigated).toEqual(["/admin/"]);
     expect(boxText()).toBe("");
     expect(screen.queryByTestId("assistant-person")).toBeNull();
     expect(screen.queryByTestId("assistant-stop")).toBeNull();

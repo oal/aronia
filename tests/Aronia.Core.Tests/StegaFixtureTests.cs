@@ -16,6 +16,8 @@ public sealed class StegaFixtureTests
 
     public static TheoryData<string> DecodeCases() => Names("decode");
 
+    public static TheoryData<string> NestedCases() => Names("nested");
+
     [Theory]
     [MemberData(nameof(EncodeCases))]
     public void Marks_like_the_overlay(string name)
@@ -41,9 +43,22 @@ public sealed class StegaFixtureTests
 
     [Theory]
     [MemberData(nameof(DecodeCases))]
-    public void Reads_and_cleans_like_the_overlay(string name)
+    public void Reads_and_cleans_like_the_overlay(string name) => ReadsAndCleans(Case("decode", name));
+
+    [Theory]
+    [MemberData(nameof(NestedCases))]
+    public void A_mark_inside_another_is_read_and_cleaned_like_the_overlay_and_none_is_stored(string name)
     {
-        var c = Case("decode", name);
+        var c = Case("nested", name);
+        ReadsAndCleans(c);
+        var stored = Stega.Unmark((string)c["input"]!);
+        Assert.Equal((string)c["unmarked"]!, stored);
+        Assert.Null(Stega.Decode(stored));
+        Assert.Same(stored, Stega.Unmark(stored));
+    }
+
+    private static void ReadsAndCleans(JsonNode c)
+    {
         var input = (string)c["input"]!;
         Assert.Equal((string?)c["address"], Stega.Decode(input));
         Assert.Equal((string)c["clean"]!, Stega.Clean(input));
@@ -64,6 +79,65 @@ public sealed class StegaFixtureTests
         Assert.Equal("a\u2064\u200b\u2064b", Stega.Unmark("a\u2064\u200b\u2064b"));
         Assert.Equal("By Kari on Monday", Stega.Unmark($"By {Stega.Mark("Kari", "e1:en:author")} on {Stega.Mark("Monday", "e1:en:day")}"));
         Assert.Same("plain", Stega.Unmark("plain"));
+    }
+
+    [Fact]
+    public void Unmark_leaves_no_address_however_marks_are_cut_and_put_inside_each_other()
+    {
+        var random = new Random(20261223);
+        string[] addresses = ["a:b:c", "e1:en:title", "e1:nb:t\u00edtulo", "e2:en:\u540d"];
+        for (var round = 0; round < 20_000; round++)
+        {
+            var value = "";
+            for (var step = random.Next(1, 9); step > 0; step--)
+            {
+                var piece = random.Next(6) switch
+                {
+                    0 => "\u2064",
+                    1 => "\u200b",
+                    2 => "x",
+                    _ => Stega.Encode(addresses[random.Next(addresses.Length)]),
+                };
+                value = value.Insert(random.Next(value.Length + 1), piece);
+            }
+            var stored = Stega.Unmark(value);
+            Assert.Null(Stega.Decode(stored));
+            Assert.Equal(stored, Stega.Unmark(stored));
+            Assert.Equal(value.Count(c => c == 'x'), stored.Count(c => c == 'x'));
+            // Every delimiter left opens nothing: the rest from it on holds no address either.
+            for (var at = stored.IndexOf('\u2064', StringComparison.Ordinal); at >= 0; at = stored.IndexOf('\u2064', at + 1))
+            {
+                Assert.Null(Stega.Decode(stored[at..]));
+            }
+        }
+    }
+
+    [Fact]
+    public void Reading_cleaning_and_unmarking_take_time_in_step_with_the_length()
+    {
+        var mark = Stega.Encode("a:b:c");
+        var half = mark.Length / 2;
+        string Times(string text, int count) => string.Concat(Enumerable.Repeat(text, count));
+        string[] inputs =
+        [
+            // One mark inside the next, tens of thousands deep.
+            Times(mark[..half], 50_000) + Times(mark[half..], 50_000),
+            // A mark that never ends, whose data grows by a character each time a mark in it is taken out.
+            "\u2064" + Times(mark + "\u200c\u200d\u200c\u200c", 50_000),
+            // Its first two colons are there, so only its end says that it isn't one.
+            Stega.Encode("a:b:c")[..^1] + Times(mark + "\u2060\u200b\u200b\u200b", 50_000),
+            Times("\u2064", 1_000_000),
+            "\u2064" + Times("\u200c", 1_000_000) + "\u2064",
+            Times("\u2064\u200c", 500_000),
+        ];
+        foreach (var input in inputs)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.Null(Stega.Decode(Stega.Unmark(input)));
+            Assert.DoesNotContain('\u2064', Stega.Clean(input));
+            Stega.Split(input);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"{input.Length} characters took {watch.Elapsed}");
+        }
     }
 
     [Fact]

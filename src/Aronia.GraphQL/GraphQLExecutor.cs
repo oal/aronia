@@ -36,8 +36,8 @@ public sealed record GraphQLResponse(JsonObject Body, IReadOnlyList<string> Cach
 /// <summary>One root field compiled: the engine call it makes, named as REST would (for tests, logs and the plan cache), and what it costs.</summary>
 public sealed record CompiledField(string ResponseKey, string Root, string? Select)
 {
-    /// <summary>What the root field costs against <see cref="GraphQLOptions.CostBudget"/>.</summary>
-    public int Cost { get; init; }
+    /// <summary>What the root field costs against <see cref="QueryOptions.CostBudget"/>.</summary>
+    public long Cost { get; init; }
 }
 
 /// <summary>
@@ -427,7 +427,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         public JsonArray Errors { get; } = errors;
     }
 
-    private sealed record Call(string Key, string Name, List<FieldNode> Nodes, string? Site, int Cost, string? Select,
+    private sealed record Call(string Key, string Name, List<FieldNode> Nodes, string? Site, long Cost, string? Select,
         Func<ReadScope, CancellationToken, ValueTask<QueryResult>>? Run, Func<JsonObject, JsonNode?> Project);
 
     private sealed class Prepared
@@ -491,12 +491,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 ? new Call(key, "__typename", nodes, null, 0, null, null, _ => "Query")
                 : CompileRoot(operation, key, nodes));
         }
-        var cost = prepared.Calls.Sum(c => (long)c.Cost);
-        if (cost > Options.CostBudget)
+        // The engine's budget, for all root fields together, as a batch's sub-queries.
+        if (QueryCost.Over(_engine.Options, [.. prepared.Calls.Where(c => c.Run is not null).Select(c => (c.Key, c.Cost))]) is { } over)
         {
-            throw new GraphQLError(
-                $"The operation would cost {cost}, over the budget of {Options.CostBudget} ({string.Join(", ", prepared.Calls.Where(c => c.Run is not null).Select(c => $"{c.Key}: {c.Cost}"))}).",
-                "tooComplex").WithHint("Ask for smaller pages (first), expand fewer references, count by fewer fields, or split the operation (Aronia:GraphQL:CostBudget).").At(definition.Location);
+            throw new GraphQLError(over.Problem.Detail!, "tooComplex").WithHint(over.Problem.Hint!).At(definition.Location);
         }
         return prepared;
     }
@@ -699,7 +697,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 var candidates = types is null ? schema.EntryTypes : [.. types.Select(t => schema.Content.FindType(t)).OfType<ContentTypeSchema>()];
                 var select = EntrySelection(operation, Subfields(operation, nodes, "EntryConnection", "nodes"), candidates, forceFragments: true);
                 var request = ListingRequest(operation, field, types is null ? null : string.Join(",", types), select, Selects(operation, nodes, "EntryConnection", "totalCount"));
-                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit)), select.ToString(),
+                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), request.Count ? QueryCost.Count : 0), select.ToString(),
                     (scope, ct) => _engine.EntriesAsync(scope, request, ct), body => ProjectConnection(operation, nodes, "EntryConnection", body));
             }
             case "search":
@@ -723,7 +721,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                     Cursor = operation.String(field, "after"),
                     Selection = select,
                 };
-                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit)), select.ToString(),
+                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), QueryCost.Search), select.ToString(),
                     (scope, ct) => _engine.SearchAsync(scope, request, ct), body => ProjectConnection(operation, nodes, "SearchConnection", body));
             }
             case "tree":
@@ -741,7 +739,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                     Cursor = operation.String(field, "after"),
                     Selection = select,
                 };
-                return new Call(key, root, nodes, site, Cost(schema, select, treeTypes, PageSize(request.Limit)), select.ToString(),
+                return new Call(key, root, nodes, site, Cost(schema, select, treeTypes, PageSize(request.Limit), QueryCost.Tree), select.ToString(),
                     async (scope, ct) =>
                     {
                         var result = await _engine.TreeAsync(scope, request, ct).ConfigureAwait(false);
@@ -759,7 +757,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             var connection = schema.TypeName(listing.Key) + "Connection";
             var select = EntrySelection(operation, Subfields(operation, nodes, connection, "nodes"), [listing]);
             var request = ListingRequest(operation, field, listing.Key, select, Selects(operation, nodes, connection, "totalCount"));
-            return new Call(key, root, nodes, site, Cost(schema, select, [listing], PageSize(request.Limit)), select.ToString(),
+            return new Call(key, root, nodes, site, Cost(schema, select, [listing], PageSize(request.Limit), request.Count ? QueryCost.Count : 0), select.ToString(),
                 (scope, ct) => _engine.EntriesAsync(scope, request, ct), body => ProjectConnection(operation, nodes, connection, body));
         }
         if (schema.Counts(root) is { } counted)
@@ -772,7 +770,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 Where = WhereOf(operation, field),
                 Limit = operation.Int(field, "first"),
             };
-            return new Call(key, root, nodes, site, CountWeight + PageSize(request.Limit), null,
+            return new Call(key, root, nodes, site, QueryCost.Count + PageSize(request.Limit), null,
                 (scope, ct) => _engine.CountsAsync(scope, request, ct), body => ProjectCounts(operation, nodes, body));
         }
         if (schema.Singleton(root) is { } singleton)
@@ -805,61 +803,11 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         _ => throw new GraphQLError("The argument 'where' must be an object.", "badInput").At(field.Location),
     };
 
-    /// <summary>
-    /// What counting by a field's values costs on top of the values it may return: it reads every entry its filter matches,
-    /// however few values that gives, and how many that is isn't known before it runs. It counts as two of the largest plain
-    /// pages (500 entries each), so a page's listing has room for a few counts beside it, and an operation of nothing but
-    /// counts is refused at ten, which <see cref="GraphQLOptions.MaxRootFields"/> would still let run.
-    /// </summary>
-    private const int CountWeight = 1_000;
+    private int PageSize(int? first) => QueryCost.PageSize(_engine.Options, first);
 
-    /// <summary>What a list of references counts as in the cost budget (its length isn't known before it is read).</summary>
-    private const int RefsWeight = 10;
-
-    private int PageSize(int? first) => first is { } n && n > 0 ? Math.Min(n, _engine.Options.MaxLimit) : _engine.Options.DefaultLimit;
-
-    /// <summary>What a root field costs: the entries it may return times what each expands (see <see cref="GraphQLOptions.CostBudget"/>).</summary>
-    private static int Cost(GraphQLSchema schema, Selection selection, IReadOnlyList<ContentTypeSchema> types, int items) =>
-        (int)Math.Min(int.MaxValue, (long)items * EntryCost(schema, selection, types, 0));
-
-    /// <summary>What one entry of one of <paramref name="types"/> costs with this selection: 1, plus each expanded reference's cost (times <see cref="RefsWeight"/> for a list).</summary>
-    private static long EntryCost(GraphQLSchema schema, Selection selection, IReadOnlyList<ContentTypeSchema> types, int depth)
-    {
-        if (depth > 8)
-        {
-            return 1;
-        }
-        long most = 1;
-        foreach (var type in types)
-        {
-            var own = selection.Fragments.Count == 0 ? selection : selection.ForEntryType(type.Key);
-            most = Math.Max(most, 1 + Expansions(schema, own, type, depth));
-        }
-        return most;
-    }
-
-    private static long Expansions(GraphQLSchema schema, Selection selection, IFieldSet set, int depth)
-    {
-        long cost = 0;
-        foreach (var (name, field) in selection.Fields)
-        {
-            if (set.FindField(name) is not { } schemaField || field.Expand is not { } inner)
-            {
-                continue;
-            }
-            var many = schemaField.IsList ? RefsWeight : 1;
-            cost += schemaField.Kind switch
-            {
-                FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Link => many * EntryCost(schema, inner, schema.Targets(schemaField.Targets), depth + 1),
-                FieldKind.Object or FieldKind.Objects when schemaField.Object is { } obj => many * Expansions(schema, inner, obj, depth + 1),
-                FieldKind.Component or FieldKind.Components => many * inner.Fragments.Select(f => schema.Content.FindType(f.Key) is { } component
-                    ? Expansions(schema, f.Value, component, depth + 1) : 0).DefaultIfEmpty(0).Max(),
-                _ => 0,
-            };
-            cost = Math.Min(cost, int.MaxValue);
-        }
-        return cost;
-    }
+    /// <summary>What a root field costs (see <see cref="QueryOptions.CostBudget"/>).</summary>
+    private static long Cost(GraphQLSchema schema, Selection selection, IReadOnlyList<ContentTypeSchema> types, int items, int weight = 0) =>
+        QueryCost.Of(schema.Content, selection, types, items, weight);
 
     /// <summary><c>[publishedOn_DESC, title_ASC]</c> as REST's <c>-publishedOn,title</c>.</summary>
     private static string? SortOf(JsonNode? sort)

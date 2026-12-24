@@ -13,6 +13,12 @@ const doc = (...paragraphs: (string | JsonValue)[]): JsonValue => ({
   content: paragraphs.map((p) => (typeof p === "string" ? { type: "paragraph", content: [{ type: "text", text: p }] } : p)),
 });
 
+/** A paragraph of texts and links (`[text, address]`). */
+const paragraph = (...pieces: (string | [text: string, href: string])[]): JsonValue => ({
+  type: "paragraph",
+  content: pieces.map((piece) => (typeof piece === "string" ? { type: "text", text: piece } : { type: "text", text: piece[0], marks: [{ type: "link", attrs: { kind: "external", href: piece[1] } }] })),
+});
+
 const quote: JsonValue = { type: "component", attrs: { key: "q1", componentType: "quote", fields: { text: "Plant in April, and the courtyard is green by June.", by: "Ingrid Berg" } } };
 
 const BLOSSOM = "0195f3b0-0000-7000-8000-00000000d001";
@@ -52,6 +58,22 @@ const examples: { [name: string]: Change[] } = {
         "Bring your questions and a cutting or two.",
         "Read about our opening hours before you come.",
         "The talk is in Norwegian, with questions in English welcome.",
+      ),
+    },
+  ],
+  // Links changed, added and removed, with the words around them as they were: each says where it goes.
+  richTextLinks: [
+    {
+      path: "body",
+      before: doc(
+        paragraph("Sign up on ", ["the events page", "https://events.example.org/garden-talk"], " before Friday, or call the desk."),
+        paragraph("The talk is free. Our gardener has written ", ["a guide to cuttings", "https://example.org/cuttings"], " to read at home."),
+        paragraph("Bring a friend, and ask about the summer programme."),
+      ),
+      after: doc(
+        paragraph("Sign up on ", ["the events page", "https://tickets.example.net/garden-talk"], " before Friday, or call the desk."),
+        paragraph("The talk is free. Our gardener has written ", ["a short guide to cuttings", "https://example.org/cuttings"], " to read at home."),
+        paragraph("Bring a friend, and ask about ", ["the summer programme", "https://example.org/summer"], "."),
       ),
     },
   ],
@@ -107,6 +129,8 @@ export const Text: Story = {};
 export const Added: Story = { args: { example: "added" } };
 export const RichText: Story = { args: { example: "richText" } };
 export const RichTextEdits: Story = { args: { example: "richTextEdits" } };
+/** Links in rich text: a changed address is deleted and inserted, a link's address follows its text. */
+export const RichTextLinks: Story = { args: { example: "richTextLinks" } };
 /** An image changed: each side's thumbnail (read through uploads.file) with its title, file name and size. */
 export const Image: Story = { args: { example: "image" }, parameters: { fakeHost: imageHost } };
 export const Instant: Story = { args: { example: "instant" } };

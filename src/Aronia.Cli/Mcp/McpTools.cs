@@ -165,10 +165,9 @@ internal sealed class McpTools
         {
             var args = CheckArguments(arguments);
             var result = await tool.Call(args, cancellationToken).ConfigureAwait(false);
-            if (name == "request_review" && (string?)result["review"]?["approvalPath"] is { } path)
+            if (name == "request_review" && HostAddresses.Page(_server.Connection.BaseUrl, (string?)result["review"]?["approvalPath"]) is { } url)
             {
                 // The step the policy reserves for a person: the approval page, opened through URL elicitation where the host can.
-                var url = new Uri(_server.Connection.BaseUrl, path.TrimStart('/')).ToString();
                 result["approvalUrl"] = url;
                 result["approval"] = await AskForApprovalAsync(url,
                     $"\"{Commands.Render.ChangesetName(result)}\" is ready for review. A person approves it on its approval page (with their passkey); the assistant can't.", cancellationToken).ConfigureAwait(false);
@@ -183,9 +182,8 @@ internal sealed class McpTools
                 ["code"] = p.Code, ["reason"] = p.Reason, ["message"] = p.Message, ["hint"] = p.Hint,
                 ["fix"] = p.Fix?.DeepClone(), ["details"] = p.Details?.DeepClone(),
             };
-            if (p.Reason is "approvalRequired" or "approvalStale" && (string?)p.Details?["approvalPath"] is { } path)
+            if (p.Reason is "approvalRequired" or "approvalStale" && HostAddresses.Page(_server.Connection.BaseUrl, (string?)p.Details?["approvalPath"]) is { } url)
             {
-                var url = new Uri(_server.Connection.BaseUrl, path.TrimStart('/')).ToString();
                 error["approvalUrl"] = url;
                 error["approval"] = await AskForApprovalAsync(url, $"{p.Message} A person approves it on its approval page; then publish it again.", cancellationToken).ConfigureAwait(false);
             }

@@ -111,6 +111,8 @@ internal static class PlanRuns
                 }
                 var resumed = locked with
                 {
+                    // Whoever resumes it is whose rights it goes on with, not the sign-in it stopped under.
+                    Actor = ctx.Actor,
                     State = RunStates.Queued, CancelRequested = false, Problem = null, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = null,
                 };
                 await ctx.Session.Operations.UpdateRunAsync(resumed, ct).ConfigureAwait(false);

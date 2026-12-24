@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Aronia.Json;
 using Aronia.Problems;
 
 namespace Aronia.Query;
@@ -26,6 +25,17 @@ public sealed class QueryOptions
     /// </summary>
     public int MaxWhereTerms { get; set; } = DefaultMaxWhereTerms;
 
+    /// <summary>The default <see cref="CostBudget"/>.</summary>
+    public const int DefaultCostBudget = 20_000;
+
+    /// <summary>
+    /// The most work one request may ask for (<c>Aronia:Query:CostBudget</c>, default 20 000), estimated before anything is
+    /// read (<see cref="QueryCost"/>): the entries each query may return times what each expands (1, plus each expanded
+    /// reference's own cost, times 10 in a list), and a fixed weight for counts, searches and trees. A batch's sub-queries, and a
+    /// GraphQL operation's root fields, share one budget. More is <c>usage</c>/<c>tooComplex</c>, from REST, a batch or GraphQL alike.
+    /// </summary>
+    public int CostBudget { get; set; } = DefaultCostBudget;
+
     /// <summary>
     /// The largest request body the Query API reads (<c>Aronia:Query:MaxRequestBytes</c>, default 64 KiB): a batch or a
     /// GraphQL request sent as a POST. More is <c>usage</c>/<c>tooComplex</c> before it is parsed.
@@ -33,7 +43,7 @@ public sealed class QueryOptions
     public int MaxRequestBytes { get; set; } = 64 * 1024;
 
     /// <summary>
-    /// The key cursors are signed with (HMAC-SHA256), the same on every replica. Unset, a random key made once and kept in
+    /// The secret cursors are sealed with (encrypted and authenticated), the same on every replica. Unset, a random key made once and kept in
     /// the system schema (<c>system_keys</c>) is used, which every replica shares.
     /// </summary>
     public string? CursorKey { get; set; }
@@ -130,7 +140,7 @@ public sealed class QueryOptions
 }
 
 /// <summary>
-/// Opaque, signed keyset cursors: the last row's sort values and id, bound to the query they came from (site, locale,
+/// Opaque, sealed keyset cursors (<see cref="CursorSeal"/>): the last row's sort values and id, bound to the query they came from (site, locale,
 /// types, where and sort), so a cursor sent with another query is <c>usage</c>/<c>badCursor</c>.
 /// </summary>
 public static class QueryCursor
@@ -143,20 +153,17 @@ public static class QueryCursor
             ["id"] = position.EntryId.ToString(),
             ["q"] = fingerprint,
         };
-        var body = Encoding.UTF8.GetBytes(payload.ToJsonString());
-        var mac = HMACSHA256.HashData(key, body).AsSpan(0, 16).ToArray();
-        return Base64Url(body) + "." + Base64Url(mac);
+        return CursorSeal.Seal(Encoding.UTF8.GetBytes(payload.ToJsonString()), key);
     }
 
-    /// <summary>Whether a cursor names this fingerprint (its signature is checked when it is decoded).</summary>
-    public static bool Matches(string cursor, string fingerprint)
+    /// <summary>Whether a cursor is one of the query with this fingerprint.</summary>
+    public static bool Matches(string cursor, string fingerprint, byte[] key)
     {
         try
         {
-            var dot = cursor.IndexOf('.', StringComparison.Ordinal);
-            return dot > 0 && (string?)RequestJson.Parse(FromBase64Url(cursor[..dot]))?["q"] == fingerprint;
+            return CursorSeal.Open(cursor, key) is { } body && (string?)JsonNode.Parse(body)?["q"] == fingerprint;
         }
-        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentOutOfRangeException or InvalidOperationException)
+        catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException)
         {
             return false;
         }
@@ -166,13 +173,7 @@ public static class QueryCursor
     {
         try
         {
-            var dot = cursor.IndexOf('.', StringComparison.Ordinal);
-            var body = FromBase64Url(cursor[..dot]);
-            var mac = FromBase64Url(cursor[(dot + 1)..]);
-            if (!CryptographicOperations.FixedTimeEquals(mac, HMACSHA256.HashData(key, body).AsSpan(0, 16)))
-            {
-                throw Bad("it isn't one this server issued");
-            }
+            var body = CursorSeal.Open(cursor, key) ?? throw Bad("it isn't one this server issued");
             var payload = JsonNode.Parse(body)!.AsObject();
             if ((string?)payload["q"] != fingerprint)
             {
@@ -251,14 +252,6 @@ public static class QueryCursor
     private static ProblemException Bad(string why) =>
         Fail.Usage(UsageReason.BadCursor, $"The cursor can't be used: {why}.", "Send back the next value of the previous page unchanged, with the same query.",
             [new ProblemError("/cursor", "badCursor", why)]);
-
-    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-    private static byte[] FromBase64Url(string text)
-    {
-        var padded = text.Replace('-', '+').Replace('_', '/');
-        return Convert.FromBase64String(padded + new string('=', (4 - padded.Length % 4) % 4));
-    }
 }
 
 /// <summary><c>Aronia:Preview</c>: how the Query API serves preview reads.</summary>

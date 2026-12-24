@@ -28,8 +28,12 @@ public static class ReferenceResolver
     /// Heads read beforehand of entries nobody else can change meanwhile (a plan's locked entries, <see cref="Plans.PlanEntries"/>):
     /// the targets among them aren't read again. Only entries that exist are in it; the others are read.
     /// </param>
+    /// <param name="reads">
+    /// Whether the actor reads a site (a site limit narrows reading, docs/spec/09-security.md#grant-limits-m21); null for every one. A reference refused
+    /// for what its target in another site is, is refused as one to an entry that doesn't exist when they don't.
+    /// </param>
     internal static async ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, IReadOnlyDictionary<Guid, EntryHead>? known, CancellationToken ct,
-        Guid? layer = null, string? siteId = null)
+        Guid? layer = null, string? siteId = null, Func<string?, bool>? reads = null)
     {
         if (pending.Count == 0)
         {
@@ -56,7 +60,7 @@ public static class ReferenceResolver
         }
         foreach (var reference in pending)
         {
-            Check(reference, heads, layer, siteId);
+            Check(reference, heads, layer, siteId, reads);
         }
     }
 
@@ -64,22 +68,27 @@ public static class ReferenceResolver
     /// Checks one pending reference against <paramref name="heads"/> and fills in the target's type; the rule
     /// <see cref="ResolveAsync"/> applies to each, on its own so a check can collect every problem.
     /// </summary>
-    internal static void Check(PendingReference reference, IReadOnlyDictionary<Guid, EntryHead> heads, Guid? layer, string? siteId)
+    internal static void Check(PendingReference reference, IReadOnlyDictionary<Guid, EntryHead> heads, Guid? layer, string? siteId, Func<string?, bool>? reads = null)
     {
         var id = Guid.Parse((string)reference.Node["id"]!);
-        if (heads.TryGetValue(id, out var created) && created.CreatedIn is { } createdIn && createdIn != layer)
+        ProblemException Missing() => Invalid(reference, $"points to '{id}', which doesn't exist", "Point it to an existing entry, or restore the target first.");
+        if (!heads.TryGetValue(id, out var head))
         {
-            throw Invalid(reference, $"points to '{id}', which exists only in another changeset", "Publish that changeset first, or create the entry in this one.");
+            throw Missing();
         }
-        if (!heads.TryGetValue(id, out var head) || head.Lifecycle != "active")
+        // Of another site's entry an actor who doesn't read that site learns nothing: whatever is wrong with it, it isn't there.
+        var unseen = head.SiteId is not null && head.SiteId != siteId && reads?.Invoke(head.SiteId) == false;
+        if (head.CreatedIn is { } createdIn && createdIn != layer)
         {
-            throw Invalid(reference, head is null
-                ? $"points to '{id}', which doesn't exist"
-                : $"points to '{id}', which is deleted", "Point it to an existing entry, or restore the target first.");
+            throw unseen ? Missing() : Invalid(reference, $"points to '{id}', which exists only in another changeset", "Publish that changeset first, or create the entry in this one.");
+        }
+        if (head.Lifecycle != "active")
+        {
+            throw unseen ? Missing() : Invalid(reference, $"points to '{id}', which is deleted", "Point it to an existing entry, or restore the target first.");
         }
         if (reference.AllowedTypes is { } allowed && !allowed.Contains(head.Type))
         {
-            throw Invalid(reference, reference.Kind == ReferenceKind.Component
+            throw unseen ? Missing() : Invalid(reference, reference.Kind == ReferenceKind.Component
                 ? $"refers to '{id}' as a shared '{allowed[0]}', but it is a '{head.Type}'"
                 : FieldValues.WrongTarget(allowed, id, head.Type));
         }
@@ -88,13 +97,13 @@ public static class ReferenceResolver
             var message = siteId is not null
                 ? $"points to '{id}' in the site '{targetSite}', but the entry belongs to the site '{siteId}'"
                 : $"is required, so it can't point to '{id}' in the site '{targetSite}' from a shared entry, which every site serves";
-            throw Fail.Validation(ValidationReason.CrossSite, "A reference crosses sites", $"'{reference.FieldKey}' {message}.",
+            throw unseen ? Missing() : Fail.Validation(ValidationReason.CrossSite, "A reference crosses sites", $"'{reference.FieldKey}' {message}.",
                 siteId is not null ? "Point it to an entry of the same site, or to a shared entry." : "Point it to a shared entry, or make the field optional.",
                 [new ProblemError(reference.Pointer, "crossSite", $"'{reference.FieldKey}' {message}")]);
         }
         if ((string?)reference.Node["type"] is { } given && given != head.Type)
         {
-            throw Invalid(reference, $"says '{id}' is a '{given}', but it is a '{head.Type}'", "Leave out 'type'; it is filled in from the target.");
+            throw unseen ? Missing() : Invalid(reference, $"says '{id}' is a '{given}', but it is a '{head.Type}'", "Leave out 'type'; it is filled in from the target.");
         }
         reference.Node["type"] = head.Type;
     }
