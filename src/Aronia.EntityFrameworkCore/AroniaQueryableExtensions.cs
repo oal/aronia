@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using Aronia.Postgres;
 using Aronia.Query;
+using Aronia.Schema;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 
@@ -39,7 +42,8 @@ public static class AroniaQueryableExtensions
         var bridge = db.GetService<IDbContextOptions>().FindExtension<AroniaOptionsExtension>()
             ?? throw new InvalidOperationException("The DbContext isn't configured with UseAronia().");
         // As every read of content: not by a model this version of Aronia can't read (docs/spec/02-architecture.md#hosts-on-an-older-model).
-        bridge.Registry.View.EnsureReadable();
+        var view = bridge.Registry.View;
+        view.EnsureReadable();
         var (_, type) = bridge.Types.Find(typeof(T));
         var definition = bridge.Registry.FindServedSite(site)
             ?? throw new ArgumentException($"'{site}' isn't a site this host serves.", nameof(site));
@@ -84,6 +88,13 @@ public static class AroniaQueryableExtensions
                 ? $"{sql} AND (pd.visibility = ANY({seen}) OR {admits}(pd.visibility, {seen}))"
                 : $"SELECT {columns} FROM ({sql}) pd WHERE pd.visibility = ANY({seen}) OR {admits}(pd.visibility, {seen})";
         }
+        // EF Core caches a compiled query by its expression, which doesn't include what the bridge read from the schema
+        // (the field keys and whether a text field sorts by its stored key). The schema's hash, hashed again to a fixed
+        // hex text, makes the cache key change when the applied schema changes, as a schema plan applied while the app
+        // runs does. A compiled query (EF.CompileAsyncQuery) keeps the SQL it was built with until the process restarts;
+        // a compiled model (dotnet ef dbcontext optimize) caches only the EF model, not query SQL.
+        var schemaHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(view.ReadSchema.Hash)));
+        sql = $"{sql}\n/* aronia:schema:{schemaHash} */";
 #pragma warning disable EF1002
         var documents = db.Set<PublishedDocument<T>>().FromSqlRaw(sql, [.. parameters]);
 #pragma warning restore EF1002

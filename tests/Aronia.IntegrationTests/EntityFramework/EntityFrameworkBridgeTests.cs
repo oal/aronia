@@ -12,6 +12,7 @@ using Aronia.Testing;
 using Aronia.TestStorage;
 using Example.Model;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Model = Aronia.TestModel;
 
 namespace Aronia.IntegrationTests.EntityFramework;
@@ -771,6 +772,152 @@ public sealed class EntityFrameworkBridgeTests
             .ToQueryString();
         Assert.Contains("-> 'fields' -> 'lede'", whereSql, StringComparison.Ordinal);
         Assert.DoesNotContain("sort_keys ->> 'lede'", whereSql, StringComparison.Ordinal);
+    }
+
+    /// <summary>The manifest of an older applied schema: <paramref name="changes"/> edits it in place.</summary>
+    private static async Task PretendOlderAsync(AroniaTestHost host, Action<JsonArray> changes)
+    {
+        var manifest = JsonNode.Parse(ReadingModel.ManifestJson)!.AsObject();
+        var types = manifest["types"]!.AsArray();
+        changes(types);
+        manifest["hash"] = "sha256:older";
+        await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:older', manifest = $1::jsonb", manifest.ToJsonString());
+    }
+
+    private static JsonObject FieldOf(JsonArray types, string type, string field) =>
+        (JsonObject)types.Single(t => (string?)t!["key"] == type)!["fields"]!.AsArray().Single(f => (string?)f!["key"] == field)!;
+
+    private static void AddObsoleteField(JsonArray types, string type) =>
+        types.Single(t => (string?)t!["key"] == type)!["fields"]!.AsArray().Add(JsonNode.Parse(
+            """{ "key": "obsolete", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }"""));
+
+    private static async Task<Guid> CreateSortedTextAsync(AroniaTestHost host, string heading, string lede, string? deck = null)
+    {
+        var fields = new JsonObject { ["heading"] = heading, ["lede"] = lede };
+        if (deck is not null)
+        {
+            fields["deck"] = deck;
+        }
+        var body = new JsonObject { ["type"] = "sorted", ["locale"] = "en", ["fields"] = fields };
+        return Guid.Parse(await Entries.CreateAndPublishAsync(host, body));
+    }
+
+    [Fact]
+    public async Task A_sortable_field_added_by_a_plan_applied_while_the_app_runs_rebuilds_cached_queries()
+    {
+        var host = await StartSortingAsync();
+        try
+        {
+            var ids = new[]
+            {
+                await CreateSortedTextAsync(host, "Ten", "Chapter 10"),
+                await CreateSortedTextAsync(host, "Two", "Chapter 2"),
+            };
+            await Database.ExecuteAsync(host, "UPDATE aronia.versions SET data = data || '{\"obsolete\":\"old\"}' WHERE entry_id = $1::uuid", ids[0]);
+            await PretendOlderAsync(host, types =>
+            {
+                FieldOf(types, "sorted", "lede").Remove("sortable");
+                AddObsoleteField(types, "sorted");
+            });
+            host = await host.RestartAsync();
+            Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsPending);
+
+            var references = ids.Select(id => new Ref<SortedText>(id)).ToArray();
+            var context = SortingDbContext(host);
+            var entries = context.Published<SortedText>(SortingSite.Definition, "en").Where(d => references.Contains(d.Id));
+            var before = entries.OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
+            var beforeSql = before.ToQueryString();
+            Assert.DoesNotContain("sort_keys ->>", beforeSql, StringComparison.Ordinal);
+            Assert.Contains("-> 'fields' -> 'lede'", beforeSql, StringComparison.Ordinal);
+            Assert.Equal(2, await before.CountAsync(Ct));
+
+            // A query with a captured parameter caches the same way.
+            var wanted = "Two";
+            var filteredBefore = entries.Where(d => d.Field(s => s.Heading) == wanted).OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
+            Assert.DoesNotContain("sort_keys ->>", filteredBefore.ToQueryString(), StringComparison.Ordinal);
+            Assert.Equal(ids[1], (await filteredBefore.SingleAsync(Ct)).Id);
+
+            (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+            Assert.False(host.Services.GetRequiredService<SchemaRegistry>().IsPending);
+            var expected = await QueryApiOrderAsync(host, "sorted", "en", ids, "lede");
+
+            // The same query, in the same context and in a new one, uses the schema the plan applied.
+            await using var fresh = SortingDbContext(host);
+            var sameContext = context.Published<SortedText>(SortingSite.Definition, "en").Where(d => references.Contains(d.Id))
+                .OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
+            var freshContext = fresh.Published<SortedText>(SortingSite.Definition, "en").Where(d => references.Contains(d.Id))
+                .OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
+            Assert.Contains("sort_keys ->> 'lede'", sameContext.ToQueryString(), StringComparison.Ordinal);
+            Assert.Contains("sort_keys ->> 'lede'", freshContext.ToQueryString(), StringComparison.Ordinal);
+            Assert.Equal(expected, (await sameContext.ToListAsync(Ct)).Select(r => r.Id));
+            Assert.Equal(expected, (await freshContext.ToListAsync(Ct)).Select(r => r.Id));
+
+            var filteredFresh = fresh.Published<SortedText>(SortingSite.Definition, "en").Where(d => references.Contains(d.Id))
+                .Where(d => d.Field(s => s.Heading) == wanted).OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
+            Assert.Contains("sort_keys ->> 'lede'", filteredFresh.ToQueryString(), StringComparison.Ordinal);
+            Assert.Equal(ids[1], (await filteredFresh.SingleAsync(Ct)).Id);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_field_renamed_by_a_plan_applied_while_the_app_runs_rebuilds_cached_queries()
+    {
+        var host = await StartSortingAsync();
+        try
+        {
+            var id = await CreateSortedTextAsync(host, "A", "Alta", deck: "Deck value");
+            // Stored under the field's earlier key, with a value of a field the code no longer has (keeping the plan pending).
+            await Database.ExecuteAsync(host, """
+                UPDATE aronia.versions
+                SET data = (data - 'deck') || jsonb_build_object('blurb', data -> 'deck', 'obsolete', 'old')
+                WHERE entry_id = $1::uuid
+                """, id);
+            await Database.ExecuteAsync(host, """
+                UPDATE aronia.published_documents
+                SET doc = jsonb_set(doc, '{fields}', ((doc -> 'fields') - 'deck') || jsonb_build_object('blurb', doc -> 'fields' -> 'deck', 'obsolete', 'old'))
+                WHERE entry_id = $1::uuid
+                """, id);
+            await PretendOlderAsync(host, types =>
+            {
+                var deck = FieldOf(types, "sorted", "deck");
+                deck["key"] = "blurb";
+                deck.Remove("renamedFrom");
+                AddObsoleteField(types, "sorted");
+            });
+            host = await host.RestartAsync();
+            Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsPending);
+            var plan = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!;
+            Assert.Contains(plan["steps"]!.AsArray(), s => (string?)s!["kind"] == "rename");
+
+            var context = SortingDbContext(host);
+            var before = context.Published<SortedText>(SortingSite.Definition, "en").Where(d => d.Field(s => s.Deck) == "Deck value").Select(d => d.Id);
+            var beforeSql = before.ToQueryString();
+            Assert.Contains("-> 'fields' -> 'blurb'", beforeSql, StringComparison.Ordinal);
+            Assert.DoesNotContain("-> 'fields' -> 'deck'", beforeSql, StringComparison.Ordinal);
+            Assert.Equal(id, (await before.SingleAsync(Ct)).Id);
+
+            (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+            Assert.False(host.Services.GetRequiredService<SchemaRegistry>().IsPending);
+
+            var sameContext = context.Published<SortedText>(SortingSite.Definition, "en").Where(d => d.Field(s => s.Deck) == "Deck value").Select(d => d.Id);
+            var afterSql = sameContext.ToQueryString();
+            Assert.Contains("-> 'fields' -> 'deck'", afterSql, StringComparison.Ordinal);
+            Assert.DoesNotContain("-> 'fields' -> 'blurb'", afterSql, StringComparison.Ordinal);
+            Assert.Equal(id, (await sameContext.SingleAsync(Ct)).Id);
+
+            await using var fresh = SortingDbContext(host);
+            var freshQuery = fresh.Published<SortedText>(SortingSite.Definition, "en").Where(d => d.Field(s => s.Deck) == "Deck value").Select(d => d.Id);
+            Assert.Contains("-> 'fields' -> 'deck'", freshQuery.ToQueryString(), StringComparison.Ordinal);
+            Assert.Equal(id, (await freshQuery.SingleAsync(Ct)).Id);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
     }
 
     private static async Task<string> ExplainAsync<T>(DbContext db, IQueryable<T> query)
