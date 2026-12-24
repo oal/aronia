@@ -313,6 +313,36 @@ public sealed class AuthoringApiTests
         (await host.Authoring.PostJson($"runs/{run["id"]}/cancel")).Problem(HttpStatusCode.Conflict, "conflict", "runFinished");
     }
 
+    [Theory, InlineData("disable"), InlineData("delete")]
+    public async Task A_users_runs_end_with_them_and_a_later_user_with_their_address_has_none_of_them(string how)
+    {
+        const string Ola = "ola@example.com";
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Plans:DryRunStepLimit"] = "2",
+            [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
+        });
+        var plan = new JsonObject { ["plan"] = System.Text.Json.JsonSerializer.SerializeToNode(AuthorsPlan(4, publish: false), Aronia.Json.AroniaJson.Context.PlanDocument) };
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.users (id, email, name, created_at) VALUES ($1, $1, 'Ola', $2)", Ola, host.Clock.GetUtcNow());
+        using var ola = Client(host, await host.Services.IssueUserTokenAsync(Ola, Ola, ["admin"], ct));
+        var run = (string)(await ola.PostJson("plans/apply", plan)).Expect(HttpStatusCode.Accepted).Json["run"]!["id"]!;
+
+        (await host.Authoring.PostJson($"users/{Ola}/{how}")).Expect(HttpStatusCode.OK);
+        Assert.Equal("cancelled", (string?)(await host.Authoring.GetJson($"runs/{run}")).Expect(HttpStatusCode.OK).Json["state"]);
+        Assert.Equal(0, await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(ct));
+
+        if (how == "delete")
+        {
+            Assert.StartsWith("deleted-user:", await Database.ScalarTextAsync(host, "SELECT actor ->> 'id' FROM aronia.runs"), StringComparison.Ordinal);
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs WHERE CAST(actor AS text) LIKE '%ola@example.com%'"));
+            await Database.ExecuteAsync(host, "INSERT INTO aronia.users (id, email, name, created_at) VALUES ($1, $1, 'Ola', $2)", Ola, host.Clock.GetUtcNow());
+            using var later = Client(host, await host.Services.IssueUserTokenAsync(Ola, Ola, ["admin"], ct));
+            Assert.Empty((await later.GetJson("runs")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+            (await later.GetJson($"runs/{run}")).Problem(HttpStatusCode.NotFound, "not_found", "run");
+        }
+    }
+
     [Fact]
     public async Task Reading_everyones_runs_doesnt_cancel_them()
     {
