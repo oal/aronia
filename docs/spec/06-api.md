@@ -869,7 +869,7 @@ top-level field, so a component list counts as one field.
 shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same
 key; `components.inline` replaces a shared component reference with an embedded copy of its fields. Both write like
 `entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`.
-Rich text accepts the AST, or Markdown for agent convenience (`{ "$markdown": "## Intro\n…" }`). Markdown is
+Rich text accepts the AST, or Markdown or HTML for agents and imports (`{ "$markdown": "## Intro\n…" }`, `{ "$html": "<h2>Intro</h2>" }`). Markdown is
 converted losslessly for its subset, and the result reports what it couldn't express. As built (M5-A): the domain core
 converts it (`Aronia.Content.Markdown`, the same parser as `fromMarkdown` in `@aronia-cms/richtext`, checked against the
 shared fixtures in `tests/fixtures/richtext/markdown`) wherever a rich-text value is normalised, so every write, a
@@ -904,10 +904,60 @@ components or successive patches carry the nodes. Publishing checks the merged r
 together fields two drafts each kept within the limit; `fieldInvalid` at the value where the count passes it). A part
 that already has more (the limit was lowered) can still be written and published, but not grow: its limit is then
 what it had. Conversion is linear in the
-input whatever its shape (both parsers, timing-checked on adversarial inputs in the shared fixtures). Every rich-text
+input whatever its shape (each parser, timing-checked on its adversarial fixtures; random HTML inputs check that all
+text outside the excluded elements is kept, blocks never run together, and results pass the validator and a field's
+allow-list). Every rich-text
 document, Markdown or not, nests at most 20 levels deep (the document is level 1, a text node the deepest;
 `fieldInvalid` with a pointer to the first node too deep), which keeps every document's JSON well inside
-System.Text.Json's default depth with any envelope around it. `PUT …/parts/{locale}` replaces
+System.Text.Json's default depth with any envelope around it.
+
+**HTML input (`{ "$html": "…" }`).** Wherever a rich-text value is written, HTML for imports is accepted too (`Aronia.Content.Html`
+in the core; fixtures are in `tests/fixtures/richtext/html-input`). HTML is never stored (ADR 0007): it is converted to the document and validated
+like any other write. `{ "$html": … }` must be the only key and a string (`validation`/`fieldInvalid` at
+`…/$html` otherwise), at most 200 000 UTF-16 code units (`fieldInvalid` at `…/$html` beyond it), converted against
+what is left of the part's node limit and the conversion's 4 000 000-unit output budget like Markdown
+(`fieldInvalid` at `…/$html` when either would be passed). The conversion is linear in the input, reads the input
+once, bounds its element tree in depth (64) and keeps the document within the validator's 20 levels; adversarial inputs
+are timing-checked in `html-input/adversarial/cases.json` (including many attributes on one tag). Paragraphs,
+headings (`h1`–`h6`, with an `id`), lists (`ul`/`ol` with `start`, `li`), block quotes, `pre`/`code` (a `language-…`
+class), rules, tables (`thead`/`tbody`/`tfoot`, `tr`, `th`/`td`, `colspan`/`rowspan`), breaks (`br`), bold, italic,
+underline, strike, inline code, sub- and superscript and links are the subset that maps onto the schema. Entities
+decode with `WebUtility.HtmlDecode`'s named set and numeric references (including the whitespace references), and the
+common semicolon-less forms (`nbsp`, `amp`, `lt`, `gt`, `quot`, `copy`, `reg`) decode too; unknown entities stay
+literal, and CDATA text is kept. Attribute values decode `&colon;`, `&Tab;` and `&NewLine;` too, before a link's
+href is checked. Whitespace collapses outside `pre`, and HTML whitespace is one explicit class; a line break or spaces
+right after `br` keep no leading space, and blocks inside a heading are separated by a hard break when the field allows
+it, else a space, while blocks inside `pre` separate by a newline and a block inside an inline element separates the
+text after it from the text before it. Blocks inside an inline element keep that element's marks (a link too). Closing
+a formatting element while another is open keeps the open mark on following text as browsers do; a new `a` closes an
+open one; and `b`/`strong` with `font-weight: normal` (or `400`) is not bold. Head metadata tags read their attributes
+like any tag (an apostrophe in an unquoted value does not swallow the document), and an optional `</head>` ends at
+`<body>` or at the first element or text belonging to the body. `script`, `style`, `template`, `title`, comments,
+`svg` and `math` give no text (`script`, `style`, `comment`, `element`); self-closing syntax counts only for `svg` and
+`math`, which end there, while `script`, `style`, `title`, `template` and `textarea` consume their raw content until
+their closing tag or the end, and `noscript`, `textarea`, `select`/`option`, `object` and `video` keep their fallback
+text. `img` is skipped with a warning (`image`), with no upload or fetch. A link is always an external link (a safe
+scheme or relative path by `Markdown.IsSafeHref`; never resolved to an entry, and `aronia:` stays unsafe); an unsafe
+or empty href loses the link and warns `unsafeLink`, while an anchor without an href (such as `<a name=x>`) unwraps
+quietly. A new link closes an open one; where a paragraph, list, table or other element opened inside the open one, that
+stays whole and the inner link wins for its own text. A link's `target` (`target="_blank"` included) never sets `newTab` — it is off unless an author chose it in
+the document or editor — and warns `newTab`; `newTab` is never made from HTML. Event attributes and `style` are always
+dropped (`attribute`), including on `li`, `tr`, `td`/`th` and table captions and sections. A table's `caption` becomes
+a paragraph before the table, and a `div` or `p` directly in a table or a row (or other stray content there) is
+unwrapped into a paragraph beside it; an open `colgroup` closes at any start tag except `col`/`template` or at
+non-whitespace text, an open `caption` closes before `tr`, `thead`, `tbody`, `tfoot` or `colgroup`, and `colgroup`'s
+children convert too; nothing in a table the field doesn't allow is dropped. Any element rich text can't express is
+unwrapped, keeping its text (`element`), and anything the field's `[RichText(Allow = …)]` doesn't allow is unwrapped or
+dropped the way pasted HTML in the admin is (a heading or code block as a paragraph, a list, quote or table unwrapped, a
+horizontal rule gone, a disallowed mark or hard break dropped/space; `disallowed`); a field that doesn't allow
+paragraphs gets `validation`/`fieldInvalid` from the validator, never a server error. Every construct kept as text or
+left out adds an `htmlUnsupported` warning per kind and name, at the pointer of the top-level block it ended up in
+(`/fields/body/content/1`, including inside a wrapping `div` or `body`), naming what and where in the source
+(`element div, at line 1, column 4`, a tab counts as four columns; names are cut to 64 characters). At most 100 issues
+are listed per value, ranked with real losses (`image`, `script`, `style`, `comment`, excluded `svg`/`math`/`title`/
+`template`) before lost links and disallowed constructs, then generic unwrapping (`element`, `nesting`), then dropped
+attributes (`attribute`, `newTab`); each kind and name gets a slot before a duplicate of another uses one, with the rest
+counted in a final `htmlUnsupported` warning; issues are otherwise in source order. `PUT …/parts/{locale}` replaces
 a part's fields whole, and sending back what `GET` returned is a no-op.
 
 As built, `PUT /entries/{id}/parts/{locale}` is `entries.replacePart`: `locale` is `invariant` or a locale code,

@@ -158,6 +158,26 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Html_rich_text_comes_from_a_file_or_the_flag()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var file = Path.Combine(cli.Home, "page.html");
+        File.WriteAllText(file, "<p>Hello <strong>HTML</strong> and <a href=\"javascript:alert(1)\">bad</a>.</p>");
+        var created = (await cli.RunAsync("create", "landingPage", "slug=from-file", "heading=From file", $"body=@{file}", "--site", "main", "--shared")).Ok();
+        var body = created.Data!["entry"]!["fields"]!["body"]!;
+        Assert.Equal("Hello ", (string?)body["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("bold", (string?)body["content"]![0]!["content"]![1]!["marks"]![0]!["type"]);
+        Assert.Contains(created.Data["warnings"]!.AsArray(), w => (string?)w!["code"] == "htmlUnsupported");
+
+        var flagged = (await cli.RunAsync("create", "landingPage", "slug=from-flag", "heading=From flag", "body=<p>Flag <em>too</em>.</p>", "--html", "--site", "main", "--shared")).Ok();
+        var flagBody = flagged.Data!["entry"]!["fields"]!["body"]!;
+        Assert.Equal("Flag ", (string?)flagBody["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("italic", (string?)flagBody["content"]![0]!["content"]![1]!["marks"]![0]!["type"]);
+    }
+
+    [Fact]
     public async Task History_checkpoint_and_restore_version_work_through_the_catalog()
     {
         await using var host = await SampleHost.StartAsync();

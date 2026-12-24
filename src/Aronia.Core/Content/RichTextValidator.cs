@@ -219,6 +219,10 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, basePath, "takes Markdown only as { \"$markdown\": \"…\" } with nothing beside it; otherwise send the ProseMirror-shaped document");
         }
+        if (doc.ContainsKey("$html"))
+        {
+            throw Invalid(fieldKey, basePath, "takes HTML only as { \"$html\": \"…\" } with nothing beside it; otherwise send the ProseMirror-shaped document");
+        }
         if ((string?)doc["type"] != "doc")
         {
             throw Invalid(fieldKey, basePath + "/type", "must have \"type\": \"doc\" at the top");

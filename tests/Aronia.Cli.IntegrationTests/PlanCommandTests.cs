@@ -549,6 +549,104 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task Plan_html_warnings_show_in_dry_runs_confirmations_and_text()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "html-warnings")).FullName;
+        var plan = Path.Combine(folder, "plan.yaml");
+        File.WriteAllText(plan, """
+            version: 1
+            namespace: 0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c8e
+            changeset: { title: HTML warnings }
+            publish: true
+            steps:
+              - create: landingPage
+                key: page
+                site: main
+                fields:
+                  slug: html-warnings
+                  heading: HTML warnings
+                  body: { $html: "<p>ok <span>inside</span></p>" }
+            """);
+        var dry = (await cli.RunAsync("apply", plan, "--dry-run", "--json")).Ok();
+        Assert.Contains(dry.Envelope["meta"]!["warnings"]!.AsArray(), w => (string?)w!["code"] == "htmlUnsupported" && ((string?)w["message"])!.Contains("element span", StringComparison.Ordinal));
+        var dryData = dry.Data!["warnings"]!.AsArray();
+        Assert.Contains(dryData, w => (string?)w!["code"] == "htmlUnsupported" && (string?)w["path"] == "/steps/0/fields/body/content/0");
+        var dryText = (await cli.RunAsync("apply", plan, "--dry-run", "--text")).Ok();
+        Assert.Contains("warning: Step 0 (create 'page'):", dryText.Error, StringComparison.Ordinal);
+        var applied = (await cli.RunAsync("apply", plan, "--text")).Ok();
+        Assert.Contains("warning: Step 0 (create 'page'):", applied.Error, StringComparison.Ordinal);
+        // An agent publishing a plan confirms it from its dry run; the warnings are in that dry run and the confirmation.
+        using var agent = new CliSession(host, agent: true);
+        await agent.LoginAsync(agent: true);
+        var agentPlan = Path.Combine(folder, "agent-plan.yaml");
+        var pageId = Aronia.Plans.DeterministicId.Create(Guid.Parse("0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c8e"), "page").ToString();
+        File.WriteAllText(agentPlan, $$"""
+            version: 1
+            namespace: 0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c9f
+            changeset: { title: Agent HTML warnings }
+            publish: true
+            steps:
+              - set: {{pageId}}
+                fields:
+                  body: { $html: "<p>agent <span>inside</span></p>" }
+            """);
+        var agentDry = (await agent.RunAsync("apply", agentPlan, "--dry-run", "--json")).Ok();
+        Assert.Contains(agentDry.Envelope["meta"]!["warnings"]!.AsArray(), w => (string?)w!["code"] == "htmlUnsupported");
+        var token = (string?)agentDry.Envelope["meta"]!["confirmToken"] ?? throw new Xunit.Sdk.XunitException("no confirm token from the dry run");
+        var confirmed = (await agent.RunAsync("apply", agentPlan, "--confirm", token, "--json")).Ok();
+        Assert.Contains(confirmed.Envelope["meta"]!["warnings"]!.AsArray(), w => (string?)w!["code"] == "htmlUnsupported" && ((string?)w["message"])!.Contains("element span", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_plan_reads_html_from_its_folder_and_never_outside_it()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "html-plan")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        File.WriteAllText(Path.Combine(folder, "texts", "page.html"), "<h2>Imported</h2><p>Hello <strong>HTML</strong>.</p>");
+        File.WriteAllText(Path.Combine(cli.Home, "secret.html"), "<p>Outside the plan.</p>");
+        string Plan(string reference) => $$"""
+            version: 1
+            namespace: 0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c7e
+            changeset: { title: HTML }
+            publish: true
+            steps:
+              - create: landingPage
+                key: page
+                site: main
+                fields:
+                  slug: imported
+                  heading: Imported
+                  body: { $html: "{{reference}}" }
+            """;
+        var plan = Path.Combine(folder, "plan.yaml");
+        File.WriteAllText(plan, Plan("@texts/page.html"));
+        var applied = (await cli.RunAsync("apply", plan)).Ok();
+        var page = (string)applied.Data!["steps"]![0]!["entry"]!;
+        var body = (await cli.RunAsync("get", page, "--path", "body", "--changeset", (string)applied.Data["changeset"]!)).Ok().Data!;
+        Assert.Equal("heading", (string?)body["content"]![0]!["type"]);
+        Assert.Equal("Imported", (string?)body["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("bold", (string?)body["content"]![1]!["content"]![1]!["marks"]![0]!["type"]);
+        // Export writes the unchanged step back as it was: the HTML file and its $html reference stay.
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Contains("$html: \"@texts/page.html\"", File.ReadAllText(plan), StringComparison.Ordinal);
+        Assert.Equal("<h2>Imported</h2><p>Hello <strong>HTML</strong>.</p>", File.ReadAllText(Path.Combine(folder, "texts", "page.html")));
+
+        foreach (var escaping in new[] { "@../secret.html", "@texts/../../secret.html", "@/etc/secret.html" })
+        {
+            File.WriteAllText(Path.Combine(folder, "bad.yaml"), Plan(escaping));
+            var refused = await cli.RunAsync("apply", Path.Combine(folder, "bad.yaml"));
+            Assert.Equal(1, refused.Exit);
+            Assert.Equal("badInput", (string?)refused.Problem["reason"]);
+        }
+    }
+
+    [Fact]
     public async Task A_plan_with_refused_images_names_them_together_and_applies_nothing()
     {
         await using var host = await SampleHost.StartAsync();

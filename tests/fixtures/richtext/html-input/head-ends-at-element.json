@@ -1,0 +1,33 @@
+{
+  "description": "An optional </head> ends at the first body element.",
+  "html": "<head><title>No</title><p>Body <b>text</b></p>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Body "
+          },
+          {
+            "type": "text",
+            "text": "text",
+            "marks": [
+              {
+                "type": "bold"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "element"
+  ]
+}

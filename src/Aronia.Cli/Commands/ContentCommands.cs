@@ -448,16 +448,17 @@ internal static class ContentCommands
     private static Command CreateEntry(CliContext context, Func<CliOutput> output)
     {
         var type = new Argument<string>("type") { Description = "The content type's key." };
-        var fields = new Argument<string[]>("field=value") { Description = "Field values (field=@file reads a file; Markdown for rich text).", Arity = ArgumentArity.ZeroOrMore };
+        var fields = new Argument<string[]>("field=value") { Description = "Field values (field=@file reads a file; Markdown or HTML for rich text).", Arity = ArgumentArity.ZeroOrMore };
         var site = new Option<string?>("--site") { Description = "The site, for a type that belongs to one (default: the only site).", HelpName = "site" };
         var parent = new Option<string?>("--parent") { Description = "The tree parent's id, for a tree page.", HelpName = "ref" };
         var after = new Option<string?>("--after") { Description = "Place the page after this sibling (in a changeset; by default after the siblings as the changeset leaves them).", HelpName = "ref" };
         var before = new Option<string?>("--before") { Description = "Place the page before this sibling (in a changeset).", HelpName = "ref" };
         var locale = Common.Locale();
         var markdown = new Option<bool>("--markdown") { Description = "Read rich-text values as Markdown even when they look like JSON." };
+        var html = new Option<bool>("--html") { Description = "Read rich-text values as HTML even when they look like JSON." };
         var changeset = Common.Changeset();
         var shared = Common.Shared();
-        var command = new Command("create", "Create an entry (entries.create) in the current write target.") { type, fields, site, parent, after, before, locale, markdown, changeset, shared };
+        var command = new Command("create", "Create an entry (entries.create) in the current write target.") { type, fields, site, parent, after, before, locale, markdown, html, changeset, shared };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
@@ -466,7 +467,7 @@ internal static class ContentCommands
             var input = new JsonObject
             {
                 ["type"] = manifestType.Key,
-                ["fields"] = FieldValues.Parse(context, manifestType, parse.GetValue(fields) ?? [], parse.GetValue(markdown)),
+                ["fields"] = FieldValues.Parse(context, manifestType, parse.GetValue(fields) ?? [], parse.GetValue(markdown), parse.GetValue(html)),
             };
             Put(input, "site", parse.GetValue(site));
             Put(input, "parent", parse.GetValue(parent));
@@ -486,9 +487,10 @@ internal static class ContentCommands
         var fields = new Argument<string[]>("field=value") { Description = "Changes: field=value, a path (seo.title=…), field=@file, or field= to clear.", Arity = ArgumentArity.OneOrMore };
         var locale = Common.Locale();
         var markdown = new Option<bool>("--markdown") { Description = "Read rich-text values as Markdown even when they look like JSON." };
+        var html = new Option<bool>("--html") { Description = "Read rich-text values as HTML even when they look like JSON." };
         var changeset = Common.Changeset();
         var shared = Common.Shared();
-        var command = new Command("set", "Change an entry's fields (entries.update) in the current write target.") { reference, fields, locale, markdown, changeset, shared };
+        var command = new Command("set", "Change an entry's fields (entries.update) in the current write target.") { reference, fields, locale, markdown, html, changeset, shared };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
@@ -496,7 +498,7 @@ internal static class ContentCommands
             var read = await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = entry }, new ExecOptions(), ct).ConfigureAwait(false);
             var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
             var manifestType = FieldValues.Type(schema, (string?)read.Data?["type"] ?? "");
-            var input = new JsonObject { ["entry"] = entry, ["set"] = FieldValues.Parse(context, manifestType, parse.GetValue(fields) ?? [], parse.GetValue(markdown)) };
+            var input = new JsonObject { ["entry"] = entry, ["set"] = FieldValues.Parse(context, manifestType, parse.GetValue(fields) ?? [], parse.GetValue(markdown), parse.GetValue(html)) };
             Put(input, "locale", parse.GetValue(locale));
             Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
             var result = await Exec.RunAsync(connection, "entries.update", input, write.From(parse), ct).ConfigureAwait(false);

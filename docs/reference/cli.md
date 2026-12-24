@@ -10,7 +10,7 @@ Apply a plan file (plans.apply): its steps upsert into one changeset by determin
 
 | Option | Description |
 |---|---|
-| `--files` `<dir>` | Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown files stay relative to the plan's folder. |
+| `--files` `<dir>` | Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown and $html files stay relative to the plan's folder. |
 | `--skip-refused-files` | When the host refuses some of the plan's files, leave them out of optional fields and reference lists, with a warning naming the step, field and file, instead of refusing the plan. A refused file in a required field, a new asset's own file, or one inside rich text still refuses the plan. |
 | `--no-wait` | Return the run (202) instead of following it to its end. |
 | `--no-publish` | Keep the plan's changeset open instead of publishing it (the plan's publish: false), for example where publishing needs a person's approval: request a review of it then. |
@@ -131,6 +131,7 @@ Create an entry (entries.create) in the current write target.
 | `--before` `<ref>` | Place the page before this sibling (in a changeset). |
 | `--locale`, `-l` `<locale>` | The locale to read or write. |
 | `--markdown` | Read rich-text values as Markdown even when they look like JSON. |
+| `--html` | Read rich-text values as HTML even when they look like JSON. |
 | `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
 | `--shared` | Write to the shared draft, even when the current target is a changeset or an agent runs the CLI. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
@@ -732,7 +733,7 @@ Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It 
 
 | Option | Description |
 |---|---|
-| `--files` `<dir>` | Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown files stay relative to the plan's folder. |
+| `--files` `<dir>` | Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown and $html files stay relative to the plan's folder. |
 | `--skip-refused-files` | When the host refuses some of the plan's files, leave them out of optional fields and reference lists, with a warning naming the step, field and file, instead of refusing the plan. A refused file in a required field, a new asset's own file, or one inside rich text still refuses the plan. |
 | `--no-publish` | Keep the plan's changeset open instead of publishing it (the plan's publish: false), for example where publishing needs a person's approval: request a review of it then. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
@@ -747,6 +748,7 @@ Change an entry's fields (entries.update) in the current write target.
 |---|---|
 | `--locale`, `-l` `<locale>` | The locale to read or write. |
 | `--markdown` | Read rich-text values as Markdown even when they look like JSON. |
+| `--html` | Read rich-text values as HTML even when they look like JSON. |
 | `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
 | `--shared` | Write to the shared draft, even when the current target is a changeset or an agent runs the CLI. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |

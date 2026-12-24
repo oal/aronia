@@ -792,7 +792,7 @@ svg text { font-family: var(--font-body); }
   <div class="facts">
     <div class="fact l"><h3>One catch-all route</h3><p><code>resolve(path)</code> returns an entry, a redirect or gone (410), and a typed template registry picks the component by <code>entry.type</code>. A missing template is a type error.</p></div>
     <div class="fact l"><h3>Batch</h3><p><code>cms.batch({ page, menu, related })</code> loads a page shell in one cacheable <code>GET</code> with merged cache tags. From v1, GraphQL gets the same from one document.</p></div>
-    <div class="fact l"><h3>Rich text</h3><p>ProseMirror-shaped JSON under an owned, validated schema. TipTap edits it natively. Pure-JS renderers with typed component maps, no jsdom.</p></div>
+    <div class="fact l"><h3>Rich text</h3><p>ProseMirror-shaped JSON under an owned, validated schema. TipTap edits it natively. Pure-JS renderers with typed component maps, no jsdom. Markdown and HTML go in on writes, converted on the server and never stored.</p></div>
     <div class="fact l"><h3>Images</h3><p>Asset stubs carry the size, focal point, alt text and placeholder. Named presets (<code>hero:card</code> in <code>select</code>) and URLs within the transform policy need no signature.</p></div>
     <div class="fact l"><h3>Cache tags</h3><p>References returned only as stubs add no tags. When an entry's title or URL changes, the publish purges its referrers, found through the reference index. Over the tag budget (200), a response carries <code>s:{site}</code> and <code>x:{site}</code> instead; a publish emits <code>x:{site}</code> for every site whose content it can change, so a collapsed response is still purged.</p></div>
   </div>

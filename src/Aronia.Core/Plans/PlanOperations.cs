@@ -479,10 +479,15 @@ internal static class PlanExecutor
     {
         void Warn(EntryWriteResult updated)
         {
-            // Only what the plan's author should act on: a locale given to a step that sets invariant fields only.
-            foreach (var warning in updated.Warnings.Where(w => w.Code == "invariantFields"))
+            // What the plan's author should act on: a locale given to a step that sets invariant fields only, and the
+            // notes of a rich-text conversion (Markdown or HTML) at the step's path.
+            foreach (var warning in updated.Warnings.Where(w => w.Code is "invariantFields" or "markdownUnsupported" or "htmlUnsupported"))
             {
-                warnings.Add(warning with { Path = $"/steps/{index}", Message = $"{names.Describe(step, index)}: {warning.Message}" });
+                warnings.Add(warning with
+                {
+                    Path = $"/steps/{index}{(warning.Path ?? "")}",
+                    Message = $"{names.Describe(step, index)}: {warning.Message}",
+                });
             }
             // The final state's field warnings are read once all the plan's steps have run.
             if (tracking is not null && (updated.Changes.Count > 0 || (!updated.Unchanged && step.Action == "create")))
@@ -528,6 +533,7 @@ internal static class PlanExecutor
                         throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}' to update.");
                     }
                     var entry = await CreateAsync(ctx, step, id, fields, changeset, idOf, ct).ConfigureAwait(false);
+                    Warn(entry);
                     tracking?.Wrote(entry.Entry.Id, entry.Entry.Locale, step, index);
                     return new PlanStepResult(index, "create", entry.Entry.Id, "created");
                 }
@@ -1201,17 +1207,23 @@ internal static class PlanExecutor
         && (value.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || value.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase))
         && value.Length > (value.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? 4 : 10);
 
+    /// <summary>A <c>$html</c> value that names a file: <c>@</c> and a path without whitespace ending in <c>.html</c> or <c>.htm</c>.</summary>
+    internal static bool IsHtmlFileReference(string value) =>
+        value.Length > 1 && value[0] == '@' && !value.Any(Markdown.IsSpace)
+        && (value.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || value.EndsWith(".htm", StringComparison.OrdinalIgnoreCase))
+        && value.Length > (value.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ? 5 : 4);
+
     /// <summary>
     /// A file reference whose path isn't relative to the plan's folder or leaves it: absolute (<c>@/x.md</c>,
     /// <c>@\x.md</c>), with a drive or scheme (<c>@C:x.md</c>), or with a <c>..</c> segment (<c>@../x.md</c>,
     /// <c>@a/../../x.md</c>). Such a value is refused wherever a plan is read, never read as a file or taken as text.
     /// </summary>
-    internal static bool IsEscapingFileReference(string value)
+    internal static bool IsEscapingFileReference(string value) => IsFileReference(value) && Escapes(value);
+
+    internal static bool IsEscapingHtmlFileReference(string value) => IsHtmlFileReference(value) && Escapes(value);
+
+    private static bool Escapes(string value)
     {
-        if (!IsFileReference(value))
-        {
-            return false;
-        }
         var path = value[1..];
         return path[0] is '/' or '\\' || path.Contains(':', StringComparison.Ordinal)
             || path.Split('/', '\\').Any(segment => segment == "..");
@@ -1231,10 +1243,16 @@ internal static class PlanExecutor
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue escaping && escaping.TryGetValue<string>(out var path) && IsEscapingFileReference(path):
                 throw Fail.Usage(UsageReason.BadInput, $"The file reference '{path}' must be a relative path inside the plan's folder.",
                     "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/hello.md). For Markdown that is literally such a path, write \\@ instead of @.");
+            case JsonObject o when o.Count == 1 && o["$html"] is JsonValue escapingHtml && escapingHtml.TryGetValue<string>(out var htmlPath) && IsEscapingHtmlFileReference(htmlPath):
+                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{htmlPath}' must be a relative path inside the plan's folder.",
+                    "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/page.html).");
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
                 // Markdown for a rich-text field: the field's normaliser converts it (Aronia.Content.Markdown), its key
                 // links (aronia:$routes) with the plan's keys (OperationContext.MarkdownKeys); one it can't resolve is refused here.
                 _ = names.KeyLinks(text, field ?? "");
+                return o.DeepClone();
+            case JsonObject o when o.Count == 1 && o["$html"] is JsonValue htmlText && htmlText.TryGetValue<string>(out var htmlSource) && !IsHtmlFileReference(htmlSource):
+                // HTML for a rich-text field: the field's normaliser converts it (Aronia.Content.Html); links stay external.
                 return o.DeepClone();
             case JsonObject o:
                 if (o.Select(p => p.Key).FirstOrDefault(k => k.StartsWith('$')) is { } directive)

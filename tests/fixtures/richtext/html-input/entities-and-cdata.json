@@ -1,0 +1,31 @@
+{
+  "description": "Entities decode with their whitespace, common semicolon-less forms decode, unknown entities stay literal, and CDATA text is kept.",
+  "html": "<p>a&#10;b&#9;c &nbsp &amp &lt &gt &quot &copy &unknown; <![CDATA[raw <text>]]></p><pre>line&#10;two&#9;tab</pre>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "a b c \u00a0 & < > \" \u00a9 &unknown; raw <text>"
+          }
+        ]
+      },
+      {
+        "type": "codeBlock",
+        "content": [
+          {
+            "type": "text",
+            "text": "line\ntwo\ttab"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": []
+}

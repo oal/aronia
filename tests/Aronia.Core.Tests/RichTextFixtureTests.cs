@@ -22,6 +22,8 @@ public sealed class RichTextFixtureTests
 
     public static TheoryData<string> MarkdownCases => [.. Names("markdown")];
 
+    public static TheoryData<string> HtmlCases => [.. Names("html-input")];
+
     /// <summary>
     /// <c>markdown/*.json</c> is <c>{ description, markdown, doc, unsupported, roundTrip, keys? }</c>: the server's Markdown parser
     /// gives exactly the document <c>fromMarkdown</c> in <c>@aronia-cms/richtext</c> does, and the validator accepts it.
@@ -41,6 +43,33 @@ public sealed class RichTextFixtureTests
         }
         // Components from directives are normalised by the write (their body goes into a field); here they pass as they are.
         RichTextValidator.Validate("body", result.Document, "", null, (node, _) => (JsonObject)node.DeepClone());
+    }
+
+    /// <summary>
+    /// <c>html-input/*.json</c> is <c>{ description, html, doc, unsupported, issues?, omittedIssues?, allow? }</c>: the core's
+    /// HTML conversion gives exactly the document and issues, and the validator accepts it.
+    /// <c>allow</c> (nodes and marks) is the field's allow-list; what it doesn't allow is unwrapped or dropped and reported.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(HtmlCases))]
+    public void Parses_the_html_fixture(string name)
+    {
+        var fixture = Load("html-input", name);
+        HtmlAllow? allow = fixture["allow"] is JsonObject rules
+            ? new HtmlAllow((rules["nodes"] as JsonArray)?.Select(n => (string)n!).ToList(), (rules["marks"] as JsonArray)?.Select(m => (string)m!).ToList())
+            : null;
+        var result = Html.ToRichText((string)fixture["html"]!, allow: allow);
+        Assert.True(JsonNode.DeepEquals(fixture["doc"], result.Document), $"{name}:\nexpected {fixture["doc"]!.ToJsonString()}\nactual   {result.Document.ToJsonString()}");
+        Assert.Equal(fixture["unsupported"]!.AsArray().Select(u => (string)u!), result.Unsupported);
+        if (fixture["omittedIssues"] is JsonValue omitted)
+        {
+            Assert.Equal((int)omitted, result.OmittedIssues);
+        }
+        if (fixture["issues"] is JsonArray issues)
+        {
+            Assert.Equal(issues.Select(i => new HtmlIssue((string)i!["kind"]!, (string)i["name"]!, (int)i["line"]!, (int)i["column"]!, (int)i["block"]!)), result.Issues);
+        }
+        RichTextValidator.Validate("body", result.Document);
     }
 
     /// <summary>The validator's pointers, written only for problems and links, say where in nested content each one is.</summary>
@@ -234,6 +263,97 @@ public sealed class RichTextFixtureTests
         Assert.Equal((int)fixture["depth"]!, Depth(result.Document));
         Assert.True(Depth(result.Document) <= RichTextValidator.MaxDepth);
         Assert.Equal(fixture["unsupported"]!.AsArray().Select(u => (string)u!), result.Unsupported);
+    }
+
+    public static TheoryData<string> HtmlAdversarialCases =>
+        [.. Load("html-input/adversarial", "cases")["cases"]!.AsArray().Select(c => (string)c!["name"]!)];
+
+    /// <summary>
+    /// <c>html-input/adversarial/cases.json</c>: hostile HTML up to the <c>$html</c> limit built from repeated parts. Each
+    /// parses (or is refused as too large) in time linear in its size (at most <c>maxGrowth</c> times as long as the input
+    /// with every repeat count quartered), under the ceiling, and stays within the validator's depth.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(HtmlAdversarialCases))]
+    public void Parses_the_adversarial_html_in_bounded_time(string name)
+    {
+        var fixtures = Load("html-input/adversarial", "cases");
+        var fixture = fixtures["cases"]!.AsArray().Single(c => (string)c!["name"]! == name)!;
+        string Build(int divisor)
+        {
+            if (fixture["attributes"] is JsonValue attributes)
+            {
+                var count = Math.Max(1, (int)attributes / divisor);
+                return "<p " + string.Concat(Enumerable.Range(0, count).Select(i => $"on{i}=\"x\" ")) + ">text</p>";
+            }
+            return string.Concat(fixture["parts"]!.AsArray().Select(p =>
+                string.Concat(Enumerable.Repeat((string)p![0]!, Math.Max(1, (int)p[1]! / divisor)))));
+        }
+        var input = Build(1);
+        var quarter = Build(4);
+        Assert.True(input.Length <= Html.MaxLength, $"{name} is {input.Length} characters");
+        var maxNodes = (int)(fixture["maxNodes"] ?? fixtures["maxNodes"])!;
+        HtmlResult? result = null;
+        (double Milliseconds, long Bytes) Time(string text, out HtmlResult? parsed)
+        {
+            GC.Collect();
+            var noGc = GC.TryStartNoGCRegion(240_000_000);
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            try
+            {
+                parsed = Html.ToRichText(text, maxNodes);
+            }
+            catch (HtmlTooLargeException)
+            {
+                parsed = null;
+            }
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            if (noGc && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion)
+            {
+                try
+                {
+                    GC.EndNoGCRegion();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Allocations elsewhere in the process outgrew the region and a collection ended it.
+                }
+            }
+            return (elapsed, allocated);
+        }
+        double best = double.MaxValue, bestQuarter = double.MaxValue;
+        long bestBytes = long.MaxValue, bestQuarterBytes = long.MaxValue;
+        for (var run = 0; run < 3; run++)
+        {
+            var full = Time(input, out result);
+            best = Math.Min(best, full.Milliseconds);
+            bestBytes = Math.Min(bestBytes, full.Bytes);
+            var quartered = Time(quarter, out _);
+            bestQuarter = Math.Min(bestQuarter, quartered.Milliseconds);
+            bestQuarterBytes = Math.Min(bestQuarterBytes, quartered.Bytes);
+        }
+        Assert.True(best < (int)fixtures["maxMilliseconds"]!, $"{name} took {best:F0} ms");
+        var growth = best / Math.Max(bestQuarter, 5);
+        Assert.True(growth <= (double)fixtures["maxGrowth"]!,
+            $"{name} took {best:F0} ms, {growth:F1} times as long as at a quarter of its size ({bestQuarter:F0} ms): not linear");
+        Assert.True(bestBytes < (long)fixtures["maxAllocatedBytes"]!, $"{name} allocated {bestBytes:N0} bytes");
+        var byteGrowth = (double)bestBytes / Math.Max(bestQuarterBytes, 4096);
+        Assert.True(byteGrowth <= (double)fixtures["maxGrowth"]!,
+            $"{name} allocated {bestBytes:N0} bytes, {byteGrowth:F1} times as much as at a quarter of its size ({bestQuarterBytes:N0} bytes): not linear");
+        if ((string?)fixture["error"] == "tooLarge")
+        {
+            Assert.Null(result);
+            return;
+        }
+        Assert.NotNull(result);
+        Assert.Equal((int)fixture["blocks"]!, result.Document["content"]!.AsArray().Count);
+        Assert.Equal((int)fixture["depth"]!, Depth(result.Document));
+        Assert.True(Depth(result.Document) <= RichTextValidator.MaxDepth);
+        Assert.Equal(fixture["unsupported"]!.AsArray().Select(u => (string)u!), result.Unsupported);
+        Assert.True(result.Issues.Count <= Html.MaxIssues);
+        RichTextValidator.Validate("body", result.Document);
     }
 
     private static int Depth(JsonObject node)

@@ -1,0 +1,58 @@
+{
+  "description": "An unsafe href loses its link and warns; target=_blank never sets newTab and warns; an anchor without href unwraps quietly.",
+  "html": "<p><a href=\"javascript:alert(1)\">bad</a> <a href=\"https://example.org\" target=\"_blank\">new</a> <a name=\"x\">none</a></p>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "bad "
+          },
+          {
+            "type": "text",
+            "text": "new",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "https://example.org"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " none"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "newTab",
+    "unsafeLink"
+  ],
+  "issues": [
+    {
+      "kind": "unsafeLink",
+      "name": "a",
+      "line": 1,
+      "column": 4,
+      "block": 0
+    },
+    {
+      "kind": "newTab",
+      "name": "target",
+      "line": 1,
+      "column": 42,
+      "block": 0
+    }
+  ]
+}

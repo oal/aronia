@@ -1,0 +1,349 @@
+{
+  "maxMilliseconds": 2500,
+  "maxGrowth": 10,
+  "maxNodes": 50000,
+  "cases": [
+    {
+      "name": "deep-divs",
+      "description": "Five thousand divs exceed the DOM depth: deeper wrappers are dropped and reported, the text stays.",
+      "parts": [
+        [
+          "<div>",
+          5000
+        ],
+        [
+          "x",
+          1
+        ],
+        [
+          "</div>",
+          5000
+        ]
+      ],
+      "blocks": 1,
+      "depth": 3,
+      "unsupported": [
+        "element",
+        "nesting"
+      ]
+    },
+    {
+      "name": "deep-blockquotes",
+      "description": "Block quotes nest to the validator's depth and then unwrap, reporting nesting.",
+      "parts": [
+        [
+          "<blockquote>",
+          1000
+        ],
+        [
+          "x",
+          1
+        ],
+        [
+          "</blockquote>",
+          1000
+        ]
+      ],
+      "blocks": 1,
+      "depth": 20,
+      "unsupported": [
+        "nesting"
+      ]
+    },
+    {
+      "name": "deep-lists",
+      "description": "Lists nest to the validator's depth and then unwrap, reporting nesting.",
+      "parts": [
+        [
+          "<ul><li>",
+          800
+        ],
+        [
+          "x",
+          1
+        ],
+        [
+          "</li></ul>",
+          800
+        ]
+      ],
+      "blocks": 1,
+      "depth": 19,
+      "unsupported": [
+        "nesting"
+      ]
+    },
+    {
+      "name": "nested-bold",
+      "description": "Ten thousand open bold tags are one mark; past the DOM depth they are dropped and reported.",
+      "parts": [
+        [
+          "<b>",
+          10000
+        ],
+        [
+          "x",
+          1
+        ],
+        [
+          "</b>",
+          10000
+        ]
+      ],
+      "blocks": 1,
+      "depth": 3,
+      "unsupported": [
+        "nesting"
+      ]
+    },
+    {
+      "name": "deep-spans",
+      "description": "Ten thousand unclosed spans unwrap, past the DOM depth as nesting.",
+      "parts": [
+        [
+          "<span>",
+          10000
+        ],
+        [
+          "x",
+          1
+        ],
+        [
+          "</span>",
+          10000
+        ]
+      ],
+      "blocks": 1,
+      "depth": 3,
+      "unsupported": [
+        "element",
+        "nesting"
+      ]
+    },
+    {
+      "name": "unclosed-paragraphs",
+      "description": "Twenty thousand p tags auto-close each other.",
+      "parts": [
+        [
+          "<p>",
+          20000
+        ],
+        [
+          "x",
+          1
+        ]
+      ],
+      "blocks": 20000,
+      "depth": 3,
+      "unsupported": []
+    },
+    {
+      "name": "many-breaks-too-large",
+      "description": "Fifty thousand breaks pass the node limit.",
+      "parts": [
+        [
+          "<br>",
+          50000
+        ]
+      ],
+      "error": "tooLarge"
+    },
+    {
+      "name": "table-padding-too-large",
+      "description": "Nineteen thousand table rows pass the node limit.",
+      "parts": [
+        [
+          "<table>",
+          1
+        ],
+        [
+          "<tr><td>x",
+          19000
+        ]
+      ],
+      "error": "tooLarge"
+    },
+    {
+      "name": "entity-run",
+      "description": "Thirty thousand entities decode in one linear pass.",
+      "parts": [
+        [
+          "&amp;",
+          30000
+        ]
+      ],
+      "blocks": 1,
+      "depth": 3,
+      "unsupported": []
+    },
+    {
+      "name": "long-tag-attributes",
+      "description": "One tag with ten thousand attributes scans linearly.",
+      "parts": [
+        [
+          "<p>",
+          1
+        ],
+        [
+          "<a ",
+          1
+        ],
+        [
+          "data-x=\"y\" ",
+          10000
+        ],
+        [
+          "href=\"https://example.org\">link</a></p>",
+          1
+        ]
+      ],
+      "blocks": 1,
+      "depth": 3,
+      "unsupported": []
+    },
+    {
+      "name": "long-href",
+      "description": "A 150 000 character href stays linear and within the output budget.",
+      "parts": [
+        [
+          "<p><a href=\"https://example.org/",
+          1
+        ],
+        [
+          "a",
+          150000
+        ],
+        [
+          "\">x</a></p>",
+          1
+        ]
+      ],
+      "blocks": 1,
+      "depth": 3,
+      "unsupported": []
+    },
+    {
+      "name": "unclosed-comment",
+      "description": "An unclosed comment runs to the end and gives no text.",
+      "parts": [
+        [
+          "<!--",
+          1
+        ],
+        [
+          "x",
+          150000
+        ]
+      ],
+      "blocks": 0,
+      "depth": 1,
+      "unsupported": [
+        "comment"
+      ]
+    },
+    {
+      "name": "unclosed-script",
+      "description": "An unclosed script runs to the end and gives no text.",
+      "parts": [
+        [
+          "<script>",
+          1
+        ],
+        [
+          "x",
+          150000
+        ]
+      ],
+      "blocks": 0,
+      "depth": 1,
+      "unsupported": [
+        "script"
+      ]
+    },
+    {
+      "name": "unclosed-tag",
+      "description": "A tag that never closes at the end is text.",
+      "parts": [
+        [
+          "<p>",
+          1
+        ],
+        [
+          "<div ",
+          1
+        ],
+        [
+          "class=\"x\" ",
+          10000
+        ]
+      ],
+      "blocks": 1,
+      "depth": 3,
+      "unsupported": []
+    },
+    {
+      "name": "many-unique-attributes",
+      "description": "Fifteen thousand unique attributes on one tag scan linearly and stay bounded.",
+      "attributes": 15000,
+      "blocks": 1,
+      "depth": 3,
+      "unsupported": [
+        "attribute"
+      ]
+    },
+    {
+      "name": "head-declarations",
+      "description": "One tokenizer burst of declarations inside head stays linear in time and bytes.",
+      "parts": [
+        [
+          "<head>",
+          1
+        ],
+        [
+          "<!>",
+          65000
+        ]
+      ],
+      "blocks": 0,
+      "depth": 1,
+      "unsupported": []
+    },
+    {
+      "name": "head-processing-instructions",
+      "description": "One tokenizer burst of processing instructions inside head stays linear in time and bytes.",
+      "parts": [
+        [
+          "<head>",
+          1
+        ],
+        [
+          "<?>",
+          65000
+        ]
+      ],
+      "blocks": 0,
+      "depth": 1,
+      "unsupported": []
+    },
+    {
+      "name": "head-comments",
+      "description": "Many empty comments inside head stay linear in time and bytes.",
+      "parts": [
+        [
+          "<head>",
+          1
+        ],
+        [
+          "<!---->",
+          28500
+        ]
+      ],
+      "blocks": 0,
+      "depth": 1,
+      "unsupported": [
+        "comment"
+      ]
+    }
+  ],
+  "maxAllocatedBytes": 64000000
+}

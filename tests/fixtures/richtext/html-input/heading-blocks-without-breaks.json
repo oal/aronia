@@ -1,0 +1,34 @@
+{
+  "description": "Blocks in a heading are separated by a space when the field does not allow hard breaks.",
+  "html": "<h2><div>one</div><div>two</div></h2>",
+  "allow": {
+    "nodes": [
+      "paragraph",
+      "heading"
+    ],
+    "marks": []
+  },
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "one two"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "element"
+  ]
+}

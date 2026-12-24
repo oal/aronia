@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:0d808a1d40ad8e5b99245cad507ba71106d22b2d7d1b53cb0e3fbd4652be7f97"
+    "x-aronia-catalog-hash": "sha256:f50af455c750729f1802e1a60011e87ad17430c7a3eaa9875a8c61526f052ed1"
   },
   "servers": [
     {
@@ -26357,7 +26357,7 @@
               "object",
               "null"
             ],
-            "description": "First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }]."
+            "description": "First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document, { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }]."
           },
           "locale": {
             "type": [
@@ -35896,7 +35896,7 @@
               "object",
               "null"
             ],
-            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a list is replaced whole (use ops to change one item)."
+            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a list is replaced whole (use ops to change one item)."
           },
           "unset": {
             "type": [
@@ -36697,7 +36697,7 @@
               "object",
               "null"
             ],
-            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a list is replaced whole (use ops to change one item)."
+            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a list is replaced whole (use ops to change one item)."
           },
           "unset": {
             "type": [

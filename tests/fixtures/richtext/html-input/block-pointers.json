@@ -1,0 +1,89 @@
+{
+  "description": "Warnings inside a wrapping div or body point at the block they are in.",
+  "html": "<div><p>one <span>a</span></p><p>two <img src=\"x\"></p></div><body><p>three <span>b</span></p><p>four <span>c</span></p></body>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "one a"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "two"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "three b"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "four c"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "element",
+    "image"
+  ],
+  "issues": [
+    {
+      "kind": "element",
+      "name": "div",
+      "line": 1,
+      "column": 1,
+      "block": 0
+    },
+    {
+      "kind": "element",
+      "name": "span",
+      "line": 1,
+      "column": 13,
+      "block": 0
+    },
+    {
+      "kind": "image",
+      "name": "img",
+      "line": 1,
+      "column": 38,
+      "block": 1
+    },
+    {
+      "kind": "element",
+      "name": "span",
+      "line": 1,
+      "column": 76,
+      "block": 2
+    },
+    {
+      "kind": "element",
+      "name": "span",
+      "line": 1,
+      "column": 102,
+      "block": 3
+    }
+  ]
+}
