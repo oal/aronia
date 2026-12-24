@@ -21,7 +21,9 @@ public sealed partial class RemoteMcpTests
     /// <summary>One answer from <c>/mcp</c>: its status, session and text.</summary>
     private sealed record McpAnswer(HttpStatusCode Status, string? Session, string Text)
     {
-        public JsonObject Message => JsonNode.Parse(Text.Split('\n').Last(l => l.StartsWith("data: {", StringComparison.Ordinal))["data: ".Length..])!.AsObject();
+        /// <summary>The JSON-RPC answer, from the stream's last event or as plain JSON: the protocol allows both.</summary>
+        public JsonObject Message => JsonNode.Parse(Text.StartsWith('{') ? Text :
+            Text.Split('\n').Last(l => l.StartsWith("data: {", StringComparison.Ordinal))["data: ".Length..])!.AsObject();
     }
 
     private static async Task<McpAnswer> McpAsync(Setup setup, string token, string? json, string? session = null, HttpMethod? method = null, bool chunked = false)
@@ -84,6 +86,45 @@ public sealed partial class RemoteMcpTests
     }
 
     [Fact]
+    public async Task Params_that_are_not_well_formed_are_invalid_params_whatever_the_method()
+    {
+        await using var setup = await StartAsync(configure: cms => cms.AddMcp(mcp => mcp.WithTools<GreetingTools>()));
+        var token = await TokenOfAsync(setup);
+
+        async Task InvalidAsync(string message, string problem, string? session = null)
+        {
+            var answer = await McpAsync(setup, token, message, session);
+            Assert.True(answer.Status == HttpStatusCode.OK, $"{message}: {(int)answer.Status} {answer.Text}");
+            Assert.Equal((message, -32602, problem), (message, (int?)answer.Message["error"]?["code"], (string?)answer.Message["error"]?["message"]));
+        }
+        await InvalidAsync(Initialize(more: ""","protocolVersion":"2025-06-18" """), "The object at '/params' has a property given twice.");
+        await InvalidAsync(Initialize(capabilities: """{"roots":{},"roots":{}}"""), "The object at '/params/capabilities' has a property given twice.");
+        await InvalidAsync(Initialize(name: "\\ud800"), "The text at '/params/clientInfo/name' holds half of a surrogate pair.");
+
+        var session = await SessionAsync(setup, token);
+        string Request(string method, string parameters) => $$$"""{"jsonrpc":"2.0","id":4,"method":"{{{method}}}","params":{{{parameters}}}}""";
+        foreach (var (method, parameters, place) in new[]
+        {
+            ("tools/call", """{"name":"greet","name":"greet","arguments":{"name":"a"}}""", "/params"),
+            ("tools/call", """{"name":"greet","arguments":{"name":"a"},"arguments":{"name":"b"}}""", "/params"),
+            ("tools/call", """{"name":"greet","arguments":{"name":"a"},"_meta":{"a":1,"a":2}}""", "/params/_meta"),
+            ("tools/list", """{"cursor":"a","cursor":"b"}""", "/params"),
+            ("ping", """{"_meta":{"a":1,"a":2}}""", "/params/_meta"),
+            ("nothing/known", """{"a":1,"a":2}""", "/params"),
+        })
+        {
+            await InvalidAsync(Request(method, parameters), $"The object at '{place}' has a property given twice.", session);
+        }
+
+        // A notification has no answer, so the status says it wasn't taken. The session goes on after all of it.
+        var notified = await McpAsync(setup, token, """{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":9,"requestId":9}}""", session);
+        Assert.Equal((HttpStatusCode.BadRequest, -32602), (notified.Status, (int?)JsonNode.Parse(notified.Text)!["error"]!["code"]));
+        var greeted = await McpAsync(setup, token, Request("tools/call", """{"name":"greet","arguments":{"name":"a"}}"""), session);
+        Assert.Equal("Hello, a", (string?)greeted.Message["result"]!["content"]![0]!["text"]);
+        Assert.Equal(HttpStatusCode.OK, await PingAsync(setup, token, session));
+    }
+
+    [Fact]
     public async Task What_a_session_keeps_of_its_client_is_small_and_a_tool_calls_arguments_may_be_large()
     {
         await using var setup = await StartAsync(configure: cms => cms.AddMcp(mcp => mcp.WithTools<GreetingTools>()));
@@ -109,9 +150,9 @@ public sealed partial class RemoteMcpTests
         Assert.Equal("clientInfo's name and version may have 200 characters each.", (string?)(await McpAsync(setup, token, Initialize(name: new string('n', 201)))).Message["error"]!["message"]);
         Assert.Equal("clientInfo's name and version may have 200 characters each.", (string?)(await McpAsync(setup, token, Initialize(version: new string('n', 201)))).Message["error"]!["message"]);
 
-        // The name is the one the SDK goes by, where a client gives two.
+        // One who gives two names has given none.
         var twice = Initialize(name: new string('n', 201)).Replace("\"clientInfo\":{", "\"clientInfo\":{\"name\":\"a\",", StringComparison.Ordinal);
-        Assert.Equal("clientInfo's name and version may have 200 characters each.", (string?)(await McpAsync(setup, token, twice)).Message["error"]!["message"]);
+        Assert.Equal("The object at '/params/clientInfo' has a property given twice.", (string?)(await McpAsync(setup, token, twice)).Message["error"]!["message"]);
 
         // In the session too: a client may introduce itself again, and only the arguments of a call may be large.
         string Call(string arguments, string more = "", string after = "") =>

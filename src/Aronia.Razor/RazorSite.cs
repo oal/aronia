@@ -57,7 +57,8 @@ public sealed class RazorSiteOptions
     /// <summary>
     /// Answers a members-only page the visitor isn't admitted to in place of the challenge or forbid: a "sign in to read this"
     /// page of the app's own, say (with <see cref="Reading.ResolvedRestricted.SignedIn"/> and what the page needs in
-    /// <see cref="Reading.ResolvedRestricted.Visibility"/>). The response is <c>private, no-store</c> before it runs.
+    /// <see cref="Reading.ResolvedRestricted.Visibility"/>). The response is <c>private, no-store</c> before it runs,
+    /// and stays <c>private</c> or <c>no-store</c> whatever it sets.
     /// </summary>
     public Func<HttpContext, Reading.ResolvedRestricted, Task>? OnRestricted { get; set; }
 

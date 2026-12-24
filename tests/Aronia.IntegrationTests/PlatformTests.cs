@@ -270,6 +270,36 @@ public sealed class PlatformTests
         Assert.Equal(0, (int)enabled["failures"]!);
     }
 
+    [Fact]
+    public async Task An_agents_webhook_test_sends_nothing_until_it_is_confirmed()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        await using var host = await StartAsync();
+        var webhook = (string)(await host.Authoring.PostJson("webhooks", new JsonObject
+        {
+            ["name"] = "front-end", ["url"] = receiver.Url(), ["events"] = new JsonArray("entry.*"),
+        })).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+        var sent = 0;
+        receiver.Respond = context =>
+        {
+            Interlocked.Increment(ref sent);
+            context.Response.StatusCode = 204;
+            return Task.CompletedTask;
+        };
+        var agent = host.CreateAuthoringClient((await host.ExecuteAsync(new Operations.Tokens.CreateToken
+        {
+            Name = "Claude", Client = "Claude", Agent = true, Scopes = ["admin"],
+        })).Secret);
+        (await agent.PostJson($"webhooks/{webhook}/test")).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        var asked = (await agent.PostJson($"webhooks/{webhook}/test", null, r => r.Headers.Add("Aronia-Dry-Run", "true"))).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, sent);
+        var test = (await agent.PostJson($"webhooks/{webhook}/test", null, r => r.Headers.Add("Aronia-Confirm-Token", asked.Header("Aronia-Confirm-Token")!))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(("succeeded", 1), ((string?)test["state"], sent));
+
+        var delivery = $"webhooks/deliveries/{(string)test["id"]!}/redeliver";
+        (await agent.PostJson(delivery)).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        (await host.Authoring.PostJson(delivery)).Expect(HttpStatusCode.OK);
+    }
 
     [Fact]
     public async Task A_webhook_test_sends_before_its_transaction_so_other_writes_continue_while_the_receiver_answers()

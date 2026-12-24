@@ -56,7 +56,7 @@ public static class McpToolRules
     public static McpToolAnnotations Annotations(OperationMetadata m)
     {
         var read = m.Effect == Effect.Read;
-        return new McpToolAnnotations(read, !read && (m.Destructive || m.Effect is Effect.Publish or Effect.Destructive or Effect.External),
+        return new McpToolAnnotations(read, ConfirmationRules.AsksFirst(m),
             read || m.Idempotent, m.Effect == Effect.External);
     }
 

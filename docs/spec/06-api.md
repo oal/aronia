@@ -92,6 +92,9 @@ OpenAPI document and the MCP tools' annotations (M5-B and M7):
 public sealed record UpdateEntry : IOperation<EntryWriteResult> { /* … */ }
 ```
 
+`Effect` and `Scope` are always named (`ARN0105`): what is asked of a caller follows from them. An operation that needs no
+scope says so with `Scopes.None`.
+
 Docs tests require a summary, at least one example (valid against the input schema) and documented reasons for every
 operation; every member of the reason enums has a description and a hint (`ReasonCatalog`), and the reasons every
 operation can return (authentication, scopes, permissions, idempotency, confirmation) are listed once as common.
@@ -588,7 +591,9 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   or an expired one, is `usage`/`badConfirmToken`; a repeat carries `Aronia-Repeated: true`. The default policy asks
   agent clients to confirm operations that change published content, scheduling included, whatever the operation's
   declared effect (checked after the handler, from what it did: an agent's unpublish recorded in its changeset needs no
-  token, a `plans.apply` or `migrations.run` with `publish: true` does), and asks for a token for destructive schema
+  token, a `plans.apply` or `migrations.run` with `publish: true` does), and every destructive or external one whatever it changes: an external one is refused without
+  its token before anything of it runs, since what it sends can't be rolled back. Which operations those are is one rule
+  (`ConfirmationRules`), which the remote MCP server's tools and the admin assistant go by too; the CLI, which references no Aronia assembly, has a copy that a test holds to it. It also asks for a token for destructive schema
   steps outside development; a dry run of any publishing, destructive or external operation returns one. A plan over
   the dry-run limit that publishes is confirmed when its run starts (its publish happens later, in the worker): for an
   agent client its dry run applies nothing and returns the confirm token, bound to the plan, with a `notDryRun` warning
