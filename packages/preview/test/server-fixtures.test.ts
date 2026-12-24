@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { exitPreview, enterPreview, bootstrapScript, isSameOriginPost, normalizeOrigin, previewSlotFrom, previewTokenOfRequest, readsPreviewSelector, redirectOfRequest, requestedPreviewLocale, requestedPreviewSlot, safeRedirectPath } from "../src/server.js";
+import { addressLocale, exitPreview, enterPreview, bootstrapScript, isSameOriginPost, normalizeOrigin, previewSlotFrom, previewTokenOfRequest, readsPreviewSelector, redirectOfRequest, requestedPreviewLocale, requestedPreviewSlot, safeRedirectPath, type RequestSite } from "../src/server.js";
 
 // The rules of preview's server half, which Aronia.Razor has in C# too: both run tests/fixtures/preview/cases.json
 // (FixtureTests in tests/Aronia.Razor.Tests).
@@ -13,6 +13,7 @@ interface Cases {
   enter: { name: string; cookies: string | null; form: Record<string, string>; hostAdmin: string | null; expiresAt: string | null; secure: boolean; location: string; setCookies: string[] }[];
   exit: { query: string; fetchSite: string | null; secure: boolean; location: string | null; setCookies: string[] }[];
   redirects: { name: string; location: string; redirectLocale: string | null; locale: string | null; preview: boolean; origins: Record<string, string>; to: string }[];
+  addressLocales: { name: string; site: RequestSite; url: string; path: string; headers: Record<string, string>; preview: boolean; locale: string | null }[];
 }
 
 const cases = JSON.parse(readFileSync(new URL("../../../tests/fixtures/preview/cases.json", import.meta.url), "utf8")) as Cases;
@@ -54,4 +55,6 @@ describe("preview's shared cases", () => {
   });
   it.each(cases.redirects)("redirects a page: $name", ({ location, redirectLocale, locale, preview, origins, to }) =>
     expect(redirectOfRequest({ location, ...(redirectLocale ? { locale: redirectLocale } : {}) }, { origin: null, origins }, locale ?? undefined, preview)).toBe(to));
+  it.each(cases.addressLocales)("reads the address's locale: $name", ({ site, url, path, headers, preview, locale }) =>
+    expect(addressLocale(site, { url, headers: new Headers(headers) }, { path, preview })).toBe(locale));
 });

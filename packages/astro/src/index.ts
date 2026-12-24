@@ -8,6 +8,8 @@ export { aroniaOf, pageOf } from "./locals.js";
 export type { AroniaLocals } from "./locals.js";
 export { resolvePage } from "./page.js";
 export type { PageContext, PageResult, ResolvedPage } from "./page.js";
+export { defineShell, readShell } from "./shell.js";
+export type { Shell, ShellContext, ShellQueries } from "./shell.js";
 export { defineTemplates, pageHead, templateFor } from "./templates.js";
 export type { PageHead, Template, TemplateHead, TemplateProps, Templates } from "./templates.js";
 export { seoHead } from "./seo.js";

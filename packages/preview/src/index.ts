@@ -15,6 +15,7 @@ export {
   slotAdminCookieName,
   slotCookieName,
   PREVIEW_PATH,
+  addressLocale,
   bootstrapPage,
   bootstrapScript,
   checkPreviewToken,

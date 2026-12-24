@@ -1,6 +1,7 @@
 import { ENTRY_HEADER, ORIGIN_HEADER, isAroniaError, isRestrictedError, type RestrictedError, type LocaleOf, type PageEntry, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
-import { redirectOfRequest, resolveOfRequest, type PreviewSession } from "@aronia-cms/preview";
+import { addressLocale, redirectOfRequest, resolveOfRequest, type PreviewSession } from "@aronia-cms/preview";
 import { aroniaOf, setGone, type AroniaLocals } from "./locals.js";
+import { startShell, type Shell, type ShellQueries } from "./shell.js";
 
 /** The page `resolvePage` resolved with the select `X`: what a layout or component that takes the page declares. */
 export type ResolvedPage<S extends SchemaShape, X = undefined> = ResolvedEntry<Selected<S, PageKeyOf<S>, X, LocaleOf<S>>, LocaleOf<S>>;
@@ -69,7 +70,7 @@ export interface PageContext<S extends SchemaShape> {
  */
 export async function resolvePage<S extends SchemaShape, const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(
   astro: PageContext<S>,
-  options: { path?: string; select?: X } = {},
+  options: { path?: string; select?: X; shell?: Shell<S, ShellQueries> } = {},
 ): Promise<PageResult<S, X>> {
   const aronia = aroniaOf(astro.locals);
   aronia.page = null;
@@ -84,6 +85,10 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
     const url = aronia.url ?? astro.url;
     const path = options.path ?? url.pathname;
     const request = { url: url.href, headers: astro.request?.headers ?? { get: () => null } };
+    if (options.shell !== undefined && site !== null) {
+      const shellLocale = addressLocale(site, request, { path, preview: inPreview });
+      if (shellLocale !== null) startShell(astro, aronia, options.shell, shellLocale);
+    }
     const { result, locale, offOrigin } = await resolveOfRequest(site, request, { path, preview: inPreview }, {
       byPath: (locale) =>
         aronia.client.resolve(path, {

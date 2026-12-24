@@ -1,8 +1,9 @@
 ---
 // What is around every page. The menu is the site's tree: the front page gives the blog its name, the pages under it are the links.
-import type { AroniaHead } from "@aronia-cms/astro";
+import { readShell, type AroniaHead } from "@aronia-cms/astro";
 import AroniaPreview from "@aronia-cms/astro/AroniaPreview.astro";
-import { isAroniaError } from "@aronia-cms/client";
+import { isAroniaError, isProblem, unwrap } from "@aronia-cms/client";
+import { shell } from "../shell";
 import Document from "./Document.astro";
 
 interface Props {
@@ -12,22 +13,28 @@ interface Props {
 }
 
 const { head, page } = Astro.props;
-const { client, preview } = Astro.locals.aronia;
-const front = await client.tree({ depth: 1, select: { heading: true } }).then(
-  (tree) => tree.root,
+const { preview } = Astro.locals.aronia;
+// No front page (or no site yet) gives "Blog"; any other failure fails the page.
+const items = await readShell(Astro, shell).then(
+  ({ front }) => {
+    if (!isProblem(front)) return front.items;
+    if (front.code === "not_found") return [];
+    return unwrap<never>(front);
+  },
   (error: unknown) => {
-    if (isAroniaError(error, "not_found")) return null; // no front page is published yet
+    if (isAroniaError(error, "not_found")) return [];
     throw error;
   },
 );
-const name = front?.sys.title ?? "Blog";
+const [home, ...pages] = items;
+const name = home?.sys.title ?? "Blog";
 ---
 <Document head={head}>
   <slot name="head" slot="head" />
   <header class="wrap row site-header">
     <a class="brand" href="/">{name}</a>
     <nav class="row" aria-label="Main">
-      {front?.children.map((item) => <a href={item.sys.url} aria-current={item.id === page ? "page" : undefined}>{item.sys.title}</a>)}
+      {pages.map((item) => <a href={item.sys.url} aria-current={item.id === page ? "page" : undefined}>{item.sys.title}</a>)}
       <a href="/search">Search</a>
     </nav>
   </header>

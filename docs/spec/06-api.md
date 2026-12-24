@@ -1928,6 +1928,12 @@ listing of related articles and site settings. `batch` runs up to 10 named sub-q
   fragment per page type, for one): as a batch of one, whose item is exactly what the single endpoint would have
   answered. The typed client does that by itself ([07](07-frontend.md#the-client-and-the-typed-query-builder)). The response carries the **union of the sub-queries' cache tags** and the strictest
   `Cache-Control` among them.
+- **A page shell** (menus, settings, the reads around every page that need only the site and locale) is sent as a `batch`
+  beside `resolve`, not as side queries on `resolve` or folded into one request with it: a menu publish then purges one
+  answer per site and locale in a shared cache rather than one per page, a path with nothing published stays a 404, and
+  the page keeps its own `Cache-Control` and cost budget while the two requests run in parallel. Astro's `defineShell`,
+  `readShell` and `resolvePage`'s `shell` option do this ([07](07-frontend.md#per-framework)); TanStack Start's root and
+  page loaders already run together.
 - GraphQL needs no batch endpoint, because one GraphQL document can already hold several root fields.
 
 ### GraphQL
