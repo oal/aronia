@@ -26,4 +26,12 @@ public static class DocumentSql
     /// bridge builds the same expression as an EF Core SQL tree (<c>FieldTranslatorPlugin</c>): change both together.
     /// </summary>
     public static string Scalar(string key, string document = "d.doc") => $"NULLIF({document} -> 'fields' -> {Literal(key)}, 'null'::jsonb)";
+
+    /// <summary>
+    /// A stored sort key of a text field, compared as bytes (<c>COLLATE "C"</c>): the title's (<c>sys.title</c>) or a
+    /// <c>[Sortable]</c> text field's. A missing or empty key is SQL NULL, so it sorts last ascending and first
+    /// descending. The schema's key indexes and the Query API use this expression verbatim.
+    /// </summary>
+    public static string SortKey(string key, string? document = "d") =>
+        $"(nullif({(document is null ? "" : document + ".")}sort_keys ->> {Literal(key)}, '!!') COLLATE \"C\")";
 }

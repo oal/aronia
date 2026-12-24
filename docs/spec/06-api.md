@@ -486,11 +486,13 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
     parameters hides typos.
 - **Sorting** (`sort=-publishedOn,title`): a name sorts by the content field when that field is `[Sortable]` in every
   queried type, otherwise by the system field of that name (so `title` sorts by the entry's title when a type's own
-  `title` field isn't `[Sortable]`). The id is always the final tie-breaker. The system `title` sort compares the
-  stored language key (`SortKeys.Of`, docs/plans/sorting.md) as bytes (`COLLATE "C"`/`BINARY`), so both storages give
-  the same order: the site's language alphabet for nb, nn, da, sv, fi, de and en, the general order for other locales,
-  numbers by value, and each document's key made in its own locale's rules. Missing, null and empty titles sort last
-  ascending and first descending. Content text fields still use the database's order.
+  `title` field isn't `[Sortable]`). The id is always the final tie-breaker. The system `title` sort and every
+  `[Sortable]` text field compare the stored language key (`SortKeys.Of`, docs/plans/sorting.md) as bytes
+  (`COLLATE "C"`/`BINARY`), so both storages give the same order: the site's language alphabet for nb, nn, da, sv, fi,
+  de and en, the general order for other locales, numbers by value, and each document's key made in its own locale's
+  rules. Missing, null and empty titles and text fields sort last ascending and first descending. Other `[Sortable]`
+  content fields (numbers, dates, enums, slugs) keep their value order. `where` does not use the keys: `=` stays exact
+  and ranges still compare values as each database does.
 
 ### Errors
 
@@ -1452,17 +1454,18 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   queried type; otherwise it is the system field with that name, if there is one; otherwise it is refused. So a type
   whose own `title` field isn't `[Sortable]` sorts `title` by the entry's title, and if that field later becomes
   `[Sortable]`, `sort=title` sorts by the field. The entry id, ascending, always breaks ties. Missing values sort last
-  ascending and first descending, and a field that is `null` counts as missing (as built, M4-B: content fields are
-  read as `NULLIF(doc->'fields'->'key', 'null')`, the expression the field indexes are built on, so index scans serve
-  both directions).
+  ascending and first descending, and a field that is `null` or empty text counts as missing for `title` and every
+  `[Sortable]` text field (`nullif(sort_keys ->> 'field', '!!')` on Postgres and SQLite, the key indexes' expression);
+  other content fields are read as `NULLIF(doc->'fields'->'key', 'null')` (M4-B), the expression their value indexes
+  are built on. Both directions are served by the indexes.
 - **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM, with keys derived from `Aronia:Query:CursorKey`, the same on
   every replica; unset, a random key made once and kept in the system schema's `system_keys`, which every replica
   shares): it can be passed on in a page's link without saying anything of the row it stands at, which another reader may not see, and the same position is always the same cursor. It is bound to the site, locale, types, `where` and `sort` (`where` canonicalized since M10-A: object keys sorted at
   every level, arrays in order, so the same filter from a query string, a POST body, a GraphQL literal or GraphQL
-  variables shares its cursors); when the sort uses a language key (system `title`) the fingerprint also carries the
-  key version, so a cursor from before #497 or another version is `badCursor`. A cursor sent with another query,
-  altered, or carrying values that don't fit the sort keys (a title key that isn't one `SortKeys.IsKey` makes, or a
-  feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500 (default 50). `count=exact` adds `total`
+  variables shares its cursors); when the sort uses language keys (system `title` or a `[Sortable]` text field) the
+  fingerprint also carries the key version, so a cursor from before #497 or another version is `badCursor`. A cursor
+  sent with another query, altered, or carrying values that don't fit the sort keys (a title or text field key that
+  isn't one `SortKeys.IsKey` makes, or a feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500 (default 50). `count=exact` adds `total`
   from the same snapshot.
 - **Caching.** Every JSON body carries `meta.cacheTags`, the same tags as the header (`Aronia:Cache:TagHeader`, default
   `Cache-Tag`). Entries whose fields or system data are returned (items, tree nodes, expanded references, shared

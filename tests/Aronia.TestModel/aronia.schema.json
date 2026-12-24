@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:92ede07aae57dbc758a1915ad0c40296a1f61fbe0f9001a47a15531161080f3a",
+  "hash": "sha256:fc5a6256f522aaaea5c4fd16eb99bcddb81c96a4e688cf47afd6656b179ef7bc",
   "sites": [
     {
       "id": "canonical",
@@ -1283,7 +1283,8 @@
           "localized": true,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "sortable": true
         },
         {
           "key": "tagline",

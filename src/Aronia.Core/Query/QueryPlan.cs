@@ -884,6 +884,8 @@ public static class QueryParser
                 return value is null || SortKeys.IsKey(value);
             case not null:
                 return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _);
+            case null when key.Field.Content is { SortsByKey: true }:
+                return SortKeys.IsKey(value);
             default:
                 try
                 {
@@ -896,6 +898,10 @@ public static class QueryParser
                 }
         }
     }
+
+    /// <summary>Whether a sort compares language sort keys (system <c>title</c> or a <c>[Sortable]</c> text field).</summary>
+    public static bool UsesSortKeys(SortKey key) =>
+        key.Field.System == SystemField.Title || key.Field.Content is { SortsByKey: true };
 
     private static ProblemException NotFilterable(string pointer, string message, IReadOnlyList<ContentTypeSchema> types)
     {

@@ -458,6 +458,12 @@ public sealed class FieldSchema
 
     public FieldKind Kind { get; }
 
+    /// <summary>
+    /// Whether queries sort this field by its stored sort key (<c>sort_keys</c>) instead of its value: a <c>[Sortable]</c>
+    /// text field. One rule, asked wherever keys are written, queried, planned and checked (docs/plans/sorting.md).
+    /// </summary>
+    public bool SortsByKey => Kind == FieldKind.Text && Manifest.Sortable;
+
     public NumberFormat Format { get; }
 
     /// <summary>Must have a non-empty value to publish. A retired field is never required: it can't be written.</summary>

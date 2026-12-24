@@ -109,7 +109,7 @@ internal static class Statistics
         ["webhook_deliveries_webhook"] = ("webhook_deliveries", "20000 5000 1"),
     };
 
-    /// <summary>Of a field's index (<c>aronia_f_…</c>): a scalar's goes on with the value, the entry and who may see it; a list's stops at the locale.</summary>
+    /// <summary>Of a field's index (<c>aronia_f_…</c> or <c>aronia_s_…</c>): a scalar's goes on with the value, the entry and who may see it (a key's with the key); a list's stops at the locale.</summary>
     public static string OfField(bool scalar) => scalar ? "2000 2000 1000 5 1 1" : "2000 2000 1000";
 
     /// <summary>Of an index a module makes at startup.</summary>
@@ -123,7 +123,7 @@ internal static class Statistics
             SELECT s.name, s.tbl_name, (SELECT count(*) FROM pragma_index_info(s.name)) FROM sqlite_schema s WHERE s.type = 'index'
             """, r => (Index: r.GetString(0), Table: r.GetString(1), Columns: r.GetInt32(2)))
             .Select(i => (i.Table, i.Index, Numbers: System.TryGetValue(i.Index, out var known) ? known.Numbers
-                : i.Index.StartsWith("aronia_f_", StringComparison.Ordinal) ? OfField(i.Columns > 2) : null))
+                : i.Index.StartsWith("aronia_f_", StringComparison.Ordinal) || i.Index.StartsWith("aronia_s_", StringComparison.Ordinal) ? OfField(i.Columns > 2) : null))
             .Where(i => i.Numbers is not null).ToHashSet();
         // Makes the table where there is none, and nothing else.
         db.Run("ANALYZE sqlite_schema");

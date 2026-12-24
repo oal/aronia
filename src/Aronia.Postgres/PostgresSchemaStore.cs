@@ -123,13 +123,16 @@ internal sealed class PostgresSchemaStore(NpgsqlConnection connection, NpgsqlTra
         }
     }
 
-    public async ValueTask CreateFieldIndexAsync(string name, string type, string field, string method, CancellationToken ct)
+    public async ValueTask CreateFieldIndexAsync(string name, string type, string field, string method, bool sortKey, CancellationToken ct)
     {
         // Type and field keys are identifiers (ARN0008) and the name is derived from them; DDL takes no parameters, so they are quoted into it.
         // Scalars index JSON null as SQL NULL (DocumentSql.Scalar), the expressions queries read them with, so null and missing values sort alike.
+        // A sortable text field's key index is on its bounded sort key (COLLATE "C", docs/plans/sorting.md), then the entry id.
         var sql = method == "gin"
             ? $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents USING gin ({DocumentSql.Field(field, "doc")} jsonb_path_ops) WHERE type = {DocumentSql.Literal(type)}"
-            : $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents (site_id, locale, ({DocumentSql.Scalar(field, "doc")})) WHERE type = {DocumentSql.Literal(type)}";
+            : sortKey
+                ? $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents (site_id, locale, {DocumentSql.SortKey(field, null)}, entry_id) WHERE type = {DocumentSql.Literal(type)}"
+                : $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents (site_id, locale, ({DocumentSql.Scalar(field, "doc")})) WHERE type = {DocumentSql.Literal(type)}";
         await ExecuteAsync(sql, ct).ConfigureAwait(false);
     }
 
@@ -137,7 +140,7 @@ internal sealed class PostgresSchemaStore(NpgsqlConnection connection, NpgsqlTra
         await ExecuteAsync($"DROP INDEX IF EXISTS {DocumentSql.Identifier(name)}", ct).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<string>> GetFieldIndexesAsync(CancellationToken ct) =>
-        await ListAsync("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname LIKE 'aronia\\_f\\_%' ORDER BY indexname",
+        await ListAsync("SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND (indexname LIKE 'aronia\\_f\\_%' OR indexname LIKE 'aronia\\_s\\_%') ORDER BY indexname",
             r => r.GetString(0), ct, Sql.Text(schema)).ConfigureAwait(false);
 
     public async ValueTask RecordContentMigrationAsync(string id, Guid changesetId, DateTimeOffset at, Aronia.Operations.ActorRef by, CancellationToken ct) =>

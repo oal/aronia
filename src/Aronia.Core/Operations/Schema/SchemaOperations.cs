@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Aronia.Content;
 using Aronia.Events;
 using Aronia.Json;
 using Aronia.Problems;
@@ -234,8 +235,17 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         // A confirm token binds to the plan the dry run showed.
         ctx.Observe("schema.plan", JsonSerializer.Serialize(SchemaRules.Bound(plan), AroniaJson.Context.SchemaPlan));
         await SchemaRules.CheckDestructiveAsync(ctx, policy, plan, op.AllowDestructive, op.Plan, ct).ConfigureAwait(false);
+        // The plan's own actions keep the keys of the fields it changed up to date, but only when the keys were already
+        // current for the applied model. Otherwise (a database from before fields had keys, say) the marker stays as it
+        // was, and the startup rebuild after this apply fills every field's key.
+        var keysCurrent = applied is null
+            || await ctx.Session.Content.GetSortKeysMarkerAsync(ct).ConfigureAwait(false) == DocumentSortKeys.MarkerFor(applied);
         var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied, tokens,
             new SchemaApplication.Judgement(locked, SchemaAnalysis.RemovingNothing(planned, plan))).ConfigureAwait(false);
+        if (keysCurrent)
+        {
+            await ctx.Session.Content.SetSortKeysMarkerAsync(DocumentSortKeys.MarkerFor(code), ct).ConfigureAwait(false);
+        }
 
         await ctx.Session.Schema.InsertRevisionAsync(new SchemaRevisionRow(
             ctx.NewId(), number, code.Hash, code.Json,

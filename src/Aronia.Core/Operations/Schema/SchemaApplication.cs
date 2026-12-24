@@ -508,22 +508,33 @@ internal static class SchemaAnalysis
         var actions = plan.Steps.SelectMany(s => s.Actions).ToList();
         var created = actions.Where(a => a.Kind == SchemaActionKind.CreateIndex).Select(a => a.Index!).ToHashSet(StringComparer.Ordinal);
         var dropped = actions.Where(a => a.Kind == SchemaActionKind.DropIndex).Select(a => a.Index!).ToHashSet(StringComparer.Ordinal);
-        var expected = new Dictionary<string, (ContentTypeSchema Type, FieldSchema Field)>(StringComparer.Ordinal);
+        var expected = new Dictionary<string, (ContentTypeSchema Type, FieldSchema Field, bool SortKey)>(StringComparer.Ordinal);
         foreach (var type in code.Types)
         {
-            foreach (var field in type.Fields.Where(f => f.Manifest.Filterable || f.Manifest.Sortable))
+            foreach (var field in type.Fields)
             {
-                expected[SchemaPlanner.IndexName(type.Key, field.Key)] = (type, field);
+                if (field.Manifest.Filterable || (field.Manifest.Sortable && !field.SortsByKey))
+                {
+                    expected[SchemaPlanner.IndexName(type.Key, field.Key)] = (type, field, false);
+                }
+                if (field.SortsByKey)
+                {
+                    expected[SchemaPlanner.SortKeyIndexName(type.Key, field.Key)] = (type, field, true);
+                }
             }
         }
         var steps = new List<SchemaStep>(plan.Steps);
-        foreach (var (name, (type, field)) in expected.Where(e => !existing.Contains(e.Key) && !created.Contains(e.Key)))
+        foreach (var (name, (type, field, sortKey)) in expected.Where(e => !existing.Contains(e.Key) && !created.Contains(e.Key)))
         {
             steps.Add(new SchemaStep
             {
                 Kind = SchemaStepKind.Index, Type = type.Key, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
                 Description = $"Create the missing index of '{type.Key}.{field.Key}' ({name})",
-                Actions = [new SchemaAction { Kind = SchemaActionKind.CreateIndex, Type = type.Key, Field = field.Key, Index = name, Method = SchemaPlanner.IndexMethod(field) }],
+                Actions = [new SchemaAction
+                {
+                    Kind = SchemaActionKind.CreateIndex, Type = type.Key, Field = field.Key, Index = name,
+                    Method = sortKey ? "btree" : SchemaPlanner.IndexMethod(field), SortKeyIndex = sortKey,
+                }],
             });
         }
         foreach (var name in existing.Where(n => !expected.ContainsKey(n) && !dropped.Contains(n)).Order(StringComparer.Ordinal))
@@ -962,7 +973,8 @@ internal static class SchemaApplication
             {
                 SchemaActionKind.RenameTypeKey => 0,
                 SchemaActionKind.RebuildDocuments => 2,
-                SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite => 3,
+                SchemaActionKind.RefreshSortKeys => 3,
+                SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite => 4,
                 _ => 1,
             })];
 
@@ -1052,10 +1064,14 @@ internal static class SchemaApplication
         switch (action.Kind)
         {
             case SchemaActionKind.CreateIndex:
-                await ctx.Session.Schema.CreateFieldIndexAsync(action.Index!, action.Type!, action.Field!, action.Method ?? "btree", ct).ConfigureAwait(false);
+                await ctx.Session.Schema.CreateFieldIndexAsync(action.Index!, action.Type!, action.Field!, action.Method ?? "btree", action.SortKeyIndex, ct).ConfigureAwait(false);
                 break;
             case SchemaActionKind.DropIndex:
                 await ctx.Session.Schema.DropFieldIndexAsync(action.Index!, ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.RefreshSortKeys:
+                await ctx.Content.RefreshSortKeysAsync(ctx.Schema, action.Type!, ct).ConfigureAwait(false);
+                tags.AddRange(ListingTags(ctx, action.Type!));
                 break;
             case SchemaActionKind.RenameTypeKey:
                 await ctx.Content.RenameTypeKeyAsync(action.From!, action.Type!, ct).ConfigureAwait(false);

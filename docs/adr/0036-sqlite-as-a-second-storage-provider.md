@@ -37,7 +37,7 @@ both. A test for one storage alone says why, and where the other one's is.
   Postgres it commits on its own. Code must not rely on either.
 - The host does what a database administrator does elsewhere: it makes its own nightly backups, copies the file before an
   upgrade, and checks at startup that the file is whole and its own.
-- Vector search, the EF Core bridge and a database user that may only read stay Postgres's. Titles sort by code point, not by language.
+- Vector search, the EF Core bridge and a database user that may only read stay Postgres's.
 - Changing storage later is an [environment sync](../spec/11-dx-testing.md#environment-sync), not a copy of the database: published content comes over,
   history and users don't.
 - `Aronia.Testing` depends on both providers, so a site's tests can run on the storage the site uses.

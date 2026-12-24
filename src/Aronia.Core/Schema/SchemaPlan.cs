@@ -58,6 +58,9 @@ public enum SchemaActionKind
     /// <summary>Drops a field's expression index.</summary>
     DropIndex,
 
+    /// <summary>Recomputes a type's stored document sort keys from its stored fields (a sortable text field changed).</summary>
+    RefreshSortKeys,
+
     /// <summary>Moves stored entries (and their documents) from a type's earlier key to its current key.</summary>
     RenameTypeKey,
 
@@ -149,10 +152,13 @@ public sealed record SchemaAction
     /// <summary><see cref="SchemaActionKind.RenameGroup"/>: the visibility group's key.</summary>
     public string? Group { get; init; }
 
-    /// <summary>Index actions: the index's name (<c>aronia_f_{type}_{field}</c>) and method (<c>btree</c> or <c>gin</c>).</summary>
+    /// <summary>Index actions: the index's name (<c>aronia_f_{type}_{field}</c>, or <c>aronia_s_{type}_{field}</c> for a sort key) and method (<c>btree</c> or <c>gin</c>).</summary>
     public string? Index { get; init; }
 
     public string? Method { get; init; }
+
+    /// <summary>An index action on a sortable text field's stored sort key (<c>aronia_s_…</c>) rather than its value.</summary>
+    public bool SortKeyIndex { get; init; }
 
     /// <summary>Whether the action works through entries one batch at a time (chunkable), rather than one statement.</summary>
     public bool PerEntry => Kind is SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite or SchemaActionKind.RebuildDocuments or SchemaActionKind.PruneField
@@ -388,10 +394,15 @@ public static class SchemaPlanner
         [.. since.Steps.Where(s => !IsExpandCompatible(s)).Select(s => s.Description),
             .. applied.History.ReusedSince(code).Select(k => $"Rename {k} and use its key again (values stored under it now aren't what it held)")];
 
-    /// <summary>The name of a field's expression index on the read model: after the manifest field, within Postgres' 63 characters.</summary>
-    public static string IndexName(string type, string field)
+    /// <summary>The name of a field's value index on the read model: after the manifest field, within Postgres' 63 characters.</summary>
+    public static string IndexName(string type, string field) => IndexName("aronia_f_", type, field);
+
+    /// <summary>The name of a sortable text field's sort key index, within Postgres' 63 characters.</summary>
+    public static string SortKeyIndexName(string type, string field) => IndexName("aronia_s_", type, field);
+
+    private static string IndexName(string prefix, string type, string field)
     {
-        var name = $"aronia_f_{type}_{field}";
+        var name = $"{prefix}{type}_{field}";
         if (name.Length <= 63)
         {
             return name;
@@ -403,13 +414,75 @@ public static class SchemaPlanner
     /// <summary>The index method a field's kind needs: btree for scalars (filter and sort), GIN for references and lists (containment).</summary>
     public static string IndexMethod(FieldSchema field) => field.Kind is FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.List ? "gin" : "btree";
 
-    private static bool Indexed(FieldSchema field) => field.Manifest.Filterable || field.Manifest.Sortable;
+    /// <summary>Whether the field's value has a value index: a <c>[Filterable]</c> field, or a sortable field not sorted by its key.</summary>
+    private static bool ValueIndexed(FieldSchema field) => field.Manifest.Filterable || (field.Manifest.Sortable && !field.SortsByKey);
+
+    /// <summary>Whether the field is sorted by its key and has a key index: a <c>[Sortable]</c> text field.</summary>
+    private static bool KeyIndexed(FieldSchema field) => field.SortsByKey;
 
     private static SchemaAction CreateIndex(string type, FieldSchema field) =>
         new() { Kind = SchemaActionKind.CreateIndex, Type = type, Field = field.Key, Index = IndexName(type, field.Key), Method = IndexMethod(field) };
 
+    private static SchemaAction CreateKeyIndex(string type, FieldSchema field) =>
+        new() { Kind = SchemaActionKind.CreateIndex, Type = type, Field = field.Key, Index = SortKeyIndexName(type, field.Key), Method = "btree", SortKeyIndex = true };
+
     private static SchemaAction DropIndex(string type, string field) =>
         new() { Kind = SchemaActionKind.DropIndex, Type = type, Field = field, Index = IndexName(type, field) };
+
+    private static SchemaAction DropKeyIndex(string type, string field) =>
+        new() { Kind = SchemaActionKind.DropIndex, Type = type, Field = field, Index = SortKeyIndexName(type, field), SortKeyIndex = true };
+
+    private static List<SchemaAction> CreateIndexes(string type, FieldSchema field)
+    {
+        var actions = new List<SchemaAction>();
+        if (ValueIndexed(field))
+        {
+            actions.Add(CreateIndex(type, field));
+        }
+        if (KeyIndexed(field))
+        {
+            actions.Add(CreateKeyIndex(type, field));
+        }
+        return actions;
+    }
+
+    private static List<SchemaAction> DropIndexes(string type, string fieldKey, FieldSchema field)
+    {
+        var actions = new List<SchemaAction>();
+        if (ValueIndexed(field))
+        {
+            actions.Add(DropIndex(type, fieldKey));
+        }
+        if (KeyIndexed(field))
+        {
+            actions.Add(DropKeyIndex(type, fieldKey));
+        }
+        return actions;
+    }
+
+    private static List<SchemaAction> IndexChanges(string type, FieldSchema old, FieldSchema field)
+    {
+        var actions = new List<SchemaAction>();
+        if (ValueIndexed(old) && !ValueIndexed(field))
+        {
+            actions.Add(DropIndex(type, old.Key));
+        }
+        if (!ValueIndexed(old) && ValueIndexed(field))
+        {
+            actions.Add(CreateIndex(type, field));
+        }
+        if (KeyIndexed(old) && !KeyIndexed(field))
+        {
+            actions.Add(DropKeyIndex(type, old.Key));
+        }
+        if (!KeyIndexed(old) && KeyIndexed(field))
+        {
+            actions.Add(CreateKeyIndex(type, field));
+        }
+        return actions;
+    }
+
+    private static SchemaAction RefreshSortKeys(string type) => new() { Kind = SchemaActionKind.RefreshSortKeys, Type = type };
 
     private static void PlanSites(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
     {
@@ -592,7 +665,7 @@ public static class SchemaPlanner
                 renames[renamed.Key] = type.Key;
                 // Expression indexes are partial on the type key: the old ones go, the new type's are created.
                 List<SchemaAction> actions = [new SchemaAction { Kind = SchemaActionKind.RenameTypeKey, Type = type.Key, From = renamed.Key },
-                    .. renamed.Fields.Where(Indexed).Select(f => DropIndex(renamed.Key, f.Key)), .. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))];
+                    .. renamed.Fields.SelectMany(f => DropIndexes(renamed.Key, f.Key, f)), .. type.Fields.SelectMany(f => CreateIndexes(type.Key, f))];
                 if (type.IsComponent)
                 {
                     // Embedded instances name the type: drafts are rewritten under the new key, versions read through the history.
@@ -614,7 +687,8 @@ public static class SchemaPlanner
                     Kind = SchemaStepKind.AddType, Type = type.Key, ConsumerSafe = true, ExpandCompatible = true,
                     Description = $"Add {type.Manifest.Kind} type '{type.Key}' with {type.Fields.Count} field(s){RetiredNeeds.OfType(code, type)}",
                     // Components from when the model had the type before are its own again.
-                    Actions = [.. applied?.History.RemovedType(type.Key) is null ? [] : RewriteEmbedding(code, type.Key, null), .. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))],
+                    Actions = [.. (applied?.History.RemovedType(type.Key) is null ? new List<SchemaAction>() : RewriteEmbedding(code, type.Key, null)),
+                        .. type.Fields.SelectMany(f => CreateIndexes(type.Key, f))],
                 });
                 continue;
             }
@@ -633,7 +707,7 @@ public static class SchemaPlanner
                     Description = type.Retired
                         ? $"Prune the retired type '{type.Key}'"
                         : $"Remove type '{type.Key}' (mark it [Retired] first to keep serving its entries until consumers move off it)",
-                    Actions = [new SchemaAction { Kind = SchemaActionKind.PruneType, Type = type.Key }, .. type.Fields.Where(Indexed).Select(f => DropIndex(type.Key, f.Key))],
+                    Actions = [new SchemaAction { Kind = SchemaActionKind.PruneType, Type = type.Key }, .. type.Fields.SelectMany(f => DropIndexes(type.Key, f.Key, f))],
                 });
             }
         }
@@ -811,11 +885,15 @@ public static class SchemaPlanner
                 old = renamed;
                 // Documents are projected again (once per type), so they hold the value under the current key: filters,
                 // sorts and the field's index read that key (DocumentSql), and would miss documents published before.
-                List<SchemaAction> actions = Indexed(renamed) ? [DropIndex(key, renamed.Key)] : [];
+                List<SchemaAction> actions = DropIndexes(key, renamed.Key, renamed);
                 if (rebuildForRename)
                 {
                     actions.AddRange(RebuildForRename(code, type));
                     rebuildForRename = false;
+                }
+                if (renamed.SortsByKey || field.SortsByKey)
+                {
+                    actions.Add(RefreshSortKeys(key));
                 }
                 steps.Add(new SchemaStep
                 {
@@ -824,9 +902,9 @@ public static class SchemaPlanner
                         $"the new key; '{renamed.Key}' is served as a deprecated alias while [RenamedFrom] stays)" + Reused(previous, type, field.Key, renamed),
                     Actions = [.. actions, .. EarlierOwner(previous, field.Key) is { } taken && taken != renamed ? Rewrite(code, type) : []],
                 });
-                if (Indexed(renamed) && Indexed(field))
+                if (CreateIndexes(key, field) is { Count: > 0 } created)
                 {
-                    steps.Add(IndexStep(key, field, created: true));
+                    steps.Add(IndexStep(key, field, created));
                 }
             }
             if (old is null)
@@ -834,12 +912,16 @@ public static class SchemaPlanner
                 var note = field.Required && field.Manifest.Default is null
                     ? " (required: entries published before this change need a value before they can be published again)"
                     : "";
+                List<SchemaAction> indexActions = CreateIndexes(key, field);
+                if (field.SortsByKey)
+                {
+                    indexActions.Add(RefreshSortKeys(key));
+                }
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.AddField, Type = key, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
                     Description = $"Add {field.Manifest.Kind} field '{key}.{field.Key}'{note}" + Reused(previous, type, field.Key, null),
-                    Actions = [.. Indexed(field) ? [CreateIndex(key, field)] : Array.Empty<SchemaAction>(),
-                        .. EarlierOwner(previous, field.Key) is not null ? Rewrite(code, type) : []],
+                    Actions = [.. indexActions, .. EarlierOwner(previous, field.Key) is not null ? Rewrite(code, type) : []],
                 });
                 added.Add(field);
                 continue;
@@ -873,9 +955,10 @@ public static class SchemaPlanner
             if (!matched.Contains(field.Key) && type.FindField(field.Key) is null)
             {
                 List<SchemaAction> actions = type.CanBeEntry ? [new SchemaAction { Kind = SchemaActionKind.PruneField, Type = key, Field = field.Key }] : [];
-                if (Indexed(field))
+                actions.AddRange(DropIndexes(key, field.Key, field));
+                if (field.SortsByKey)
                 {
-                    actions.Add(DropIndex(key, field.Key));
+                    actions.Add(RefreshSortKeys(key));
                 }
                 if (type.IsComponent)
                 {
@@ -1300,14 +1383,19 @@ public static class SchemaPlanner
         });
     }
 
-    private static SchemaStep IndexStep(string type, FieldSchema field, bool created) => new()
+    private static SchemaStep IndexStep(string type, FieldSchema field, IReadOnlyList<SchemaAction> actions)
     {
-        Kind = SchemaStepKind.Index, Type = type, Field = field.Key, ConsumerSafe = created, ExpandCompatible = created,
-        Description = created
-            ? $"Index '{type}.{field.Key}' for filtering and sorting ({IndexName(type, field.Key)})"
-            : $"Drop the index of '{type}.{field.Key}' (queries that filter or sort on it stop being supported)",
-        Actions = created ? [CreateIndex(type, field)] : [DropIndex(type, field.Key)],
-    };
+        var created = actions.All(a => a.Kind == SchemaActionKind.CreateIndex);
+        var indexes = string.Join(", ", actions.Select(a => a.Index));
+        return new()
+        {
+            Kind = SchemaStepKind.Index, Type = type, Field = field.Key, ConsumerSafe = created, ExpandCompatible = created,
+            Description = created
+                ? $"Index '{type}.{field.Key}' for {(field.SortsByKey ? "sorting" : "filtering and sorting")} ({indexes})"
+                : $"Drop the index of '{type}.{field.Key}' (queries that filter or sort on it stop being supported)",
+            Actions = actions,
+        };
+    }
 
     /// <summary>
     /// A field's visibility changed (<c>[Visibility]</c> on a field, M20-B): no storage changes, but what the search
@@ -1426,7 +1514,12 @@ public static class SchemaPlanner
         var path = $"{type}.{field.Key}";
         if (KindChange(path, old, field) is { } kindChange)
         {
-            steps.Add(Unsupported(type, field.Key, kindChange));
+            var changed = old.Key == field.Key ? IndexChanges(type, old, field) : [];
+            if (old.SortsByKey || field.SortsByKey)
+            {
+                changed.Add(RefreshSortKeys(type));
+            }
+            steps.Add(Unsupported(type, field.Key, kindChange) with { Actions = changed });
             return;
         }
         if (old.Manifest.Localized != field.Manifest.Localized)
@@ -1478,9 +1571,17 @@ public static class SchemaPlanner
         {
             steps.Add(Require(path, field) with { Type = type });
         }
-        if (Indexed(old) != Indexed(field))
+        if (old.Key == field.Key)
         {
-            steps.Add(IndexStep(type, field, created: Indexed(field)));
+            var indexActions = IndexChanges(type, old, field);
+            if (old.SortsByKey != field.SortsByKey)
+            {
+                indexActions.Add(RefreshSortKeys(type));
+            }
+            if (indexActions.Count > 0)
+            {
+                steps.Add(IndexStep(type, field, indexActions));
+            }
         }
 
         var changes = new List<string>();

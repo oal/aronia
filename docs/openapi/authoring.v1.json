@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:1c65431280007eefa6be79d982b661eb38e7746e893245b29c8936c23a361056"
+    "x-aronia-catalog-hash": "sha256:03f1f429365826410e23f37986f52f0ee5c637ad0ba442a8a40fb6852171dfc8"
   },
   "servers": [
     {
@@ -42103,6 +42103,7 @@
                             "enum": [
                               "createIndex",
                               "dropIndex",
+                              "refreshSortKeys",
                               "renameTypeKey",
                               "rerouteType",
                               "rerouteSite",
@@ -42161,6 +42162,9 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "sortKeyIndex": {
+                            "type": "boolean"
                           },
                           "perEntry": {
                             "type": "boolean"
@@ -42385,6 +42389,7 @@
                             "enum": [
                               "createIndex",
                               "dropIndex",
+                              "refreshSortKeys",
                               "renameTypeKey",
                               "rerouteType",
                               "rerouteSite",
@@ -42443,6 +42448,9 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "sortKeyIndex": {
+                            "type": "boolean"
                           },
                           "perEntry": {
                             "type": "boolean"
@@ -42699,6 +42707,7 @@
                             "enum": [
                               "createIndex",
                               "dropIndex",
+                              "refreshSortKeys",
                               "renameTypeKey",
                               "rerouteType",
                               "rerouteSite",
@@ -42757,6 +42766,9 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "sortKeyIndex": {
+                            "type": "boolean"
                           },
                           "perEntry": {
                             "type": "boolean"
