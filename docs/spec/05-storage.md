@@ -354,13 +354,14 @@ every language mixes in one list.
   ignorable characters (null, untitled, when its title has the empty key); only a missing draft document falls through to the published one. A changeset view's entry with no draft document has its title worked out in SQL,
   then its key made in C# before the title sort's page statement.
 - The startup marker is `system_keys.sort.keys` = `v{SortKeys.Version}:sys.title|type:field,…;…`, naming every type's sortable text fields (sorted).
-  `SortKeysStartup` runs after the schema plan in the same transaction and compares the marker with the applied model's; when they differ it recomputes every row
-  of the three tables in batches of 1 000 (reading just the title and the sortable fields) and refreshes `entry_find_keys` in batches of 1 000. Postgres holds an
+  `SortKeysStartup` runs after the schema plan, in a transaction of its own, and compares the marker with the applied model's; when they differ it recomputes
+  every row of the three tables in batches of 1 000 (reading each type's own title and sortable fields) and refreshes `entry_find_keys` in batches of 1 000. Postgres holds an
   advisory lock, so one host rebuilds and the next waits and finds the marker; SQLite's single writer takes turns likewise. Its commands have no timeout. An interrupted
   transaction leaves the old marker and keys as they were. A site-only host doesn't write; `SchemaFollower` waits for the applied model's marker before it reports ready,
   as it waits for the shared system keys.
 - Schema plans: adding, removing or renaming `[Sortable]` (or pruning a field) adds a `refreshSortKeys` action for the type, which recomputes that type's document
-  keys in batches in all three tables, plus the index actions. A plan applied when the keys were current records the marker for its model; when they weren't (a
+  keys in batches in all three tables (only that type's sortable fields are extracted), plus the index actions; in the apply order the keys are filled before a
+  key index is made over them. A plan applied when the keys were current records the marker for its model; when they weren't (a
   database from before fields had keys) the marker stays old so the startup rebuild fills every field.
 - `published_documents_title` indexes a site's and type's documents in a locale in the title's key order:
   `(site_id, type, locale, (nullif(sort_keys ->> 'sys.title', '!!') COLLATE "C"), entry_id)` on Postgres, the same expression with SQLite's JSON path and `COLLATE BINARY`
@@ -395,7 +396,9 @@ every language mixes in one list.
   `[Sortable]` text fields (`sort_keys ->> field`, then the entry id, [Sort keys](#sort-keys-497)). An entry of a btree
   value index in Postgres has at most 2 704 bytes, and compresses only some texts, so an indexed value text has at most
   2 048 (`FieldValues.MaxIndexedBytes`, as a path has), on SQLite too: publishing and schema plans see to it
-  ([04](04-schema.md#editor-and-query-metadata)). The GIN indexes hold hashes, and `entry_find_keys` a title's first 200
+  ([04](04-schema.md#editor-and-query-metadata)). A sortable text field's key index is on its bounded key, not its value, so
+  only a field with a value index (`[Filterable]`, or a `[Sortable]` slug) and a keyed singleton's key have that bound.
+  The GIN indexes hold hashes, and `entry_find_keys` a title's first 200
   characters; sort keys are bounded by their own 120-character cut. A new index over text someone writes needs a bound too.
 - `draft_documents (layer_id, entry_id)`, and `draft_routes (layer_id, site_id, locale, path)`. Layers are small, so
   preview filters and sorts them without expression indexes. A layer that renames a page or a mount has a route for every page

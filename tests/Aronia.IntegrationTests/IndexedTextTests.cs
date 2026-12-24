@@ -35,7 +35,7 @@ public sealed class IndexedTextTests
 
     private static JsonObject Author(string handle) => Create("author", new JsonObject { ["name"] = Guid.NewGuid().ToString(), ["handle"] = handle });
 
-    private static void Indexed(JsonObject manifest) => EditedModel.Field(manifest, "author", "handle")["sortable"] = true;
+    private static void Indexed(JsonObject manifest) => EditedModel.Field(manifest, "author", "handle")["filterable"] = true;
 
     private static Task<Reply> PublishAsync(AroniaTestHost host, string entry) => host.Authoring.PostJson($"entries/{entry}/publish");
 
@@ -84,6 +84,45 @@ public sealed class IndexedTextTests
             (await Cs.PatchAsync(host, home, null, new JsonObject { ["alias"] = text(2049) })).Expect(HttpStatusCode.OK);
             Refused(await PublishAsync(host, home), "alias", 2049);
         }
+    }
+
+    [Fact]
+    public async Task A_sortable_only_text_field_isnt_bound_to_the_value_index_length()
+    {
+        EditedModel.Use(m => EditedModel.Field(m, "landingPage", "tagline")["sortable"] = true);
+        await using var host = await EditedModel.StartAsync();
+        var longText = Text(4000);
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main", extra: new JsonObject { ["tagline"] = longText }));
+        var written = (await Cs.PatchAsync(host, home, null, new JsonObject { ["tagline"] = Text(4000) })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(written["warnings"]?.AsArray() ?? []);
+        Assert.Equal(0, await Database.ScalarAsync(host, TestDb.Either(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname = 'aronia' AND indexname = 'aronia_f_landingPage_tagline'",
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'aronia_f_landingPage_tagline'")));
+        Assert.Equal(1, await Database.ScalarAsync(host, TestDb.Either(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname = 'aronia' AND indexname = 'aronia_s_landingPage_tagline'",
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'aronia_s_landingPage_tagline'")));
+    }
+
+    [Fact]
+    public async Task Adding_sortable_to_a_text_with_a_long_published_value_is_allowed_and_refreshes_its_key()
+    {
+        EditedModel.Use(_ => { });
+        await using var first = await EditedModel.StartAsync();
+        var longText = Text(4000);
+        var home = await Entries.CreateAndPublishAsync(first, Entries.LandingPage("home", site: "main", extra: new JsonObject { ["tagline"] = longText }));
+        EditedModel.Use(m => EditedModel.Field(m, "landingPage", "tagline")["sortable"] = true);
+        await using var host = await first.RestartAsync();
+
+        Assert.Equal(0, await Database.ScalarAsync(host, TestDb.Either(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname = 'aronia' AND indexname = 'aronia_f_landingPage_tagline'",
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'aronia_f_landingPage_tagline'")));
+        Assert.Equal(1, await Database.ScalarAsync(host, TestDb.Either(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname = 'aronia' AND indexname = 'aronia_s_landingPage_tagline'",
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'aronia_s_landingPage_tagline'")));
+        var keys = JsonNode.Parse((await Database.ScalarTextAsync(host, TestDb.Either(
+            "SELECT sort_keys::text FROM aronia.published_documents WHERE entry_id = $1::uuid AND locale = 'en'",
+            "SELECT sort_keys FROM published_documents WHERE entry_id = $1 AND locale = 'en'"), home))!)!.AsObject();
+        Assert.Equal(SortKeys.Of(longText, "en"), (string?)keys["tagline"]);
     }
 
     [Fact]

@@ -82,9 +82,10 @@ public sealed class FieldSchema
     public bool PersonalData { get; private set; }
 
     /// <summary>
-    /// Whether an index holds the field's text, so that it can be no longer than <see cref="Content.FieldValues.MaxIndexedBytes"/>: a text or
-    /// slug that is <c>[Filterable]</c> or <c>[Sortable]</c>, or the key of a keyed singleton; on a host running an older model than the
-    /// applied one, in either model. (A list's index holds its items' hashes, which no length matters to.)
+    /// Whether a value index holds the field's text, so that it can be no longer than <see cref="Content.FieldValues.MaxIndexedBytes"/>: a
+    /// text or slug that is <c>[Filterable]</c>, a slug that is <c>[Sortable]</c> (a sortable text field is sorted by its bounded key, not
+    /// its value), or the key of a keyed singleton; on a host running an older model than the applied one, in either model. (A list's index
+    /// holds its items' hashes, which no length matters to.)
     /// </summary>
     public bool IndexesText { get; private set; }
 
@@ -176,7 +177,7 @@ public sealed class FieldSchema
             "json" => FieldKind.Json,
             _ => throw new InvalidManifestException($"The field '{owner}.{field.Key}' has kind '{field.Kind}', which this version of Aronia doesn't know."),
         };
-        IndexesText = _indexesText = Kind is FieldKind.Text or FieldKind.Slug && (field.Filterable || field.Sortable);
+        IndexesText = _indexesText = Kind is FieldKind.Text or FieldKind.Slug && (field.Filterable || (field.Sortable && Kind != FieldKind.Text));
         if (Kind == FieldKind.Text && field.Format is not null)
         {
             // [Format] on a text field: a hint for the admin's input, and a check (docs/spec/04-schema.md#editor-and-query-metadata).

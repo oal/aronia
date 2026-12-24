@@ -446,7 +446,7 @@ internal static class UniqueViolations
     public static ProblemException ToProblem(PostgresException ex) => ex.ConstraintName switch
     {
         var index when IsIndexRowTooLong(ex) => Fail.Validation(ValidationReason.FieldInvalid, "A text is too long for its index",
-            $"A text is too long for {(index is null ? "an index" : $"the index '{index}'")}: one that entries are filtered, sorted or named by holds at most {FieldValues.MaxIndexedBytes} bytes.",
+            $"A text is too long for {(index is null ? "an index" : $"the index '{index}'")}: one that holds the value of a filterable field or a keyed singleton holds at most {FieldValues.MaxIndexedBytes} bytes.",
             "Shorten it, then publish again. The index may be of a newer content model that this host hasn't read yet."),
         "entries_pkey" or "parts_pkey" => Fail.Conflict(ConflictReason.EntryExists,
             "An entry with this id already exists.", "Leave out 'id' to have one generated, or update the existing entry."),

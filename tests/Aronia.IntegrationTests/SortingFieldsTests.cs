@@ -550,6 +550,9 @@ public sealed class SortingFieldsTests
 
         var plan = await PlanAsync(host);
         var step = plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "index" && (string?)s["field"] == "subtitle")!;
+        Assert.Equal("Index 'sorted.subtitle' for sorting (aronia_s_sorted_subtitle)", (string?)step["description"]);
+        Assert.True((bool)step["consumerSafe"]!);
+        Assert.True((bool)step["expandCompatible"]!);
         Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "createIndex" && (string?)a["index"] == "aronia_s_sorted_subtitle");
         Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "refreshSortKeys" && (string?)a["type"] == "sorted");
         await ApplyAsync(host);
@@ -583,6 +586,9 @@ public sealed class SortingFieldsTests
 
         var plan = await PlanAsync(host);
         var step = plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "index" && (string?)s["field"] == "note")!;
+        Assert.Equal("Drop the index of 'sorted.note' (queries that filter or sort on it stop being supported)", (string?)step["description"]);
+        Assert.False((bool)step["consumerSafe"]!);
+        Assert.False((bool)step["expandCompatible"]!);
         Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "dropIndex" && (string?)a["index"] == "aronia_s_sorted_note");
         Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "refreshSortKeys" && (string?)a["type"] == "sorted");
         await ApplyAsync(host);
@@ -593,6 +599,35 @@ public sealed class SortingFieldsTests
         Assert.DoesNotContain("note", (await StoredKeysAsync(host, "draft_documents", id, "en", Guid.Empty)).Select(p => p.Key));
         await AssertDocumentKeysAsync(host, "published_documents", id, "en");
         (await host.Query.GetJson("entries?site=main&type=sorted&sort=note")).Problem(HttpStatusCode.BadRequest, "usage", "notSortable");
+    }
+
+    [Fact]
+    public async Task A_plan_swapping_filterable_and_sortable_names_the_dropped_value_index_and_its_flags()
+    {
+        await using var host = await StartAsync();
+        var id = Guid.Parse(await CreateSortedAsync(host, "One", "Ålesund"));
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        // The applied model had 'lede' filterable only: its value index exists, and the code now sorts by its key alone.
+        await DropIndexAsync(host, "aronia_s_sorted_lede");
+        await CreateIndexAsync(host, "aronia_f_sorted_lede", "sorted", "lede", key: false);
+        await PretendAppliedAsync(host, m =>
+        {
+            var lede = ManifestField(m, "sorted", "lede");
+            lede["filterable"] = true;
+            lede.Remove("sortable");
+        });
+
+        var plan = await PlanAsync(host);
+        var step = plan["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "index" && (string?)s["field"] == "lede" && s["actions"]!.AsArray().Any(a => (string?)a!["kind"] == "dropIndex"))!;
+        Assert.Equal("Drop the index of 'sorted.lede' (queries that filter or sort on it stop being supported)", (string?)step["description"]);
+        Assert.False((bool)step["consumerSafe"]!);
+        Assert.False((bool)step["expandCompatible"]!);
+        Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "dropIndex" && (string?)a["index"] == "aronia_f_sorted_lede");
+        Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "createIndex" && (string?)a["index"] == "aronia_s_sorted_lede");
+        Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "refreshSortKeys" && (string?)a["type"] == "sorted");
+        await ApplyAsync(host);
+        Assert.Equal(0, await IndexCountAsync(host, "aronia_f_sorted_lede"));
+        Assert.Equal(1, await IndexCountAsync(host, "aronia_s_sorted_lede"));
     }
 
     [Fact]
@@ -673,8 +708,7 @@ public sealed class SortingFieldsTests
         });
         var changed = await PlanAsync(host);
         var unsupported = changed["steps"]!.AsArray().Single(s => (string?)s!["kind"] == "unsupported" && (string?)s["field"] == "lede")!;
-        Assert.Contains(unsupported["actions"]!.AsArray(), a => (string?)a!["kind"] == "dropIndex" && (string?)a["index"] == "aronia_f_sorted_lede");
-        Assert.Contains(unsupported["actions"]!.AsArray(), a => (string?)a!["kind"] == "createIndex" && (string?)a["index"] == "aronia_s_sorted_lede");
+        Assert.Empty(unsupported["actions"]?.AsArray() ?? []);
         (await host.Authoring.PostJson("schema/apply", new JsonObject())).Problem(HttpStatusCode.BadRequest, "usage", "notSupported");
         Assert.Equal(0, await IndexCountAsync(host, "aronia_f_sorted_lede"));
         Assert.Equal(1, await IndexCountAsync(host, "aronia_s_sorted_lede"));
@@ -820,6 +854,110 @@ public sealed class SortingFieldsTests
             await using var rebuilt = await again.RestartAsync();
             await AssertDocumentKeysAsync(rebuilt, "published_documents", id, "en");
         }
+    }
+
+    private static ContentSchema ManyFieldsSchema(int sortedFields, int sortedPageFields = 0)
+    {
+        var manifest = JsonNode.Parse(ReadingModel.Model.ManifestJson)!.AsObject();
+        manifest["hash"] = $"sha256:many-{sortedFields}-{sortedPageFields}";
+        static JsonArray Fields(JsonObject manifest, string type, int count, string prefix)
+        {
+            var baseField = (JsonObject)ManifestField(manifest, type, "lede").DeepClone();
+            baseField.Remove("renamedFrom");
+            baseField.Remove("filterable");
+            baseField["sortable"] = true;
+            baseField["required"] = false;
+            baseField["nullable"] = true;
+            var fields = new JsonArray((JsonNode)ManifestField(manifest, type, "heading").DeepClone());
+            for (var i = 0; i < count; i++)
+            {
+                var field = (JsonObject)baseField.DeepClone();
+                field["key"] = $"{prefix}{i:D4}";
+                fields.Add(field);
+            }
+            return fields;
+        }
+        ManifestType(manifest, "sorted")["fields"] = Fields(manifest, "sorted", sortedFields, "field");
+        if (sortedPageFields > 0)
+        {
+            ManifestType(manifest, "sortedPage")["fields"] = Fields(manifest, "sortedPage", sortedPageFields, "other");
+        }
+        return ContentSchema.Parse(manifest.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_plan_refresh_extracts_only_the_refreshed_types_keys()
+    {
+        await using var host = await StartAsync();
+        var schema = ManyFieldsSchema(sortedFields: 1, sortedPageFields: 510);
+        var id = Guid.NewGuid();
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            if (!db.IsSqlite)
+            {
+                await db.ExecuteAsync("SET search_path = aronia");
+            }
+            var transaction = await db.BeginAsync();
+            await InsertDocumentAsync(db, id, "sorted", "en", new JsonObject { ["field0000"] = "Ålesund" }, "Title");
+            await db.ExecuteAsync("UPDATE published_documents SET sort_keys = NULL WHERE entry_id = $1", id);
+            await transaction.CommitAsync(Ct);
+            await transaction.DisposeAsync();
+        }
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await session.Content.RefreshSortKeysAsync(schema, "sorted", Ct);
+            await session.CommitAsync(Ct);
+        }
+        var keys = await StoredKeysAsync(host, "published_documents", id, "en");
+        Assert.Equal(SortKeys.Of("Ålesund", "en"), (string?)keys["field0000"]);
+        Assert.Equal(SortKeys.Of("Title", "en"), (string?)keys["sys.title"]);
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(510)]
+    public async Task A_refresh_and_the_startup_rebuild_handle_many_sortable_fields(int count)
+    {
+        await using var host = await StartAsync();
+        var schema = ManyFieldsSchema(count);
+        var id = Guid.NewGuid();
+        var fields = new JsonObject();
+        for (var i = 0; i < count; i++)
+        {
+            fields[$"field{i:D4}"] = $"Value {i:D4}";
+        }
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            if (!db.IsSqlite)
+            {
+                await db.ExecuteAsync("SET search_path = aronia");
+            }
+            var transaction = await db.BeginAsync();
+            await InsertDocumentAsync(db, id, "sorted", "en", fields, "Title");
+            await db.ExecuteAsync("UPDATE published_documents SET sort_keys = NULL WHERE entry_id = $1", id);
+            await transaction.CommitAsync(Ct);
+            await transaction.DisposeAsync();
+        }
+        async Task AssertKeysAsync()
+        {
+            var keys = await StoredKeysAsync(host, "published_documents", id, "en");
+            Assert.Equal(SortKeys.Of("Value 0000", "en"), (string?)keys["field0000"]);
+            Assert.Equal(SortKeys.Of($"Value {count - 1:D4}", "en"), (string?)keys[$"field{count - 1:D4}"]);
+            Assert.Equal(SortKeys.Of("Title", "en"), (string?)keys["sys.title"]);
+        }
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await session.Content.RefreshSortKeysAsync(schema, "sorted", Ct);
+            await session.CommitAsync(Ct);
+        }
+        await AssertKeysAsync();
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await session.Content.SetSortKeysMarkerAsync("v0", Ct);
+            await session.Content.RebuildSortKeysAsync(DocumentSortKeys.MarkerFor(schema), schema, Ct);
+            await session.CommitAsync(Ct);
+        }
+        await AssertKeysAsync();
     }
 
     [Fact]
@@ -986,6 +1124,86 @@ public sealed class SortingFieldsTests
         Assert.Equal(1L, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.system_keys WHERE name = $1", DocumentSortKeys.MarkerKey));
         await AssertDocumentKeysAsync(host, "published_documents", ids[0], "en");
         await AssertDocumentKeysAsync(host, "published_documents", ids[^1], "en");
+    }
+
+    [Fact]
+    public async Task A_preview_stack_sorted_listing_answers_correctly_with_twenty_thousand_documents()
+    {
+        await using var host = await StartAsync();
+        const int count = 20_000;
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            if (!db.IsSqlite)
+            {
+                await db.ExecuteAsync("SET search_path = aronia");
+            }
+            var transaction = await db.BeginAsync();
+            if (!db.IsSqlite)
+            {
+                await db.ExecuteAsync($$"""
+                    CREATE TEMP TABLE seed_sorted AS
+                        SELECT n, ('01990000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid AS id FROM generate_series(0, {{count - 1}}) n;
+                    INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+                        SELECT id, 'sortedPage', 'main', 'active', '2027-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed","client":null}'::jsonb, 1 FROM seed_sorted;
+                    INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys)
+                        SELECT 'main', id, 'en', 'sortedPage',
+                               jsonb_build_object('id', id::text, 'type', 'sortedPage', 'locale', 'en',
+                                   'sys', jsonb_build_object('title', 'Title ' || n), 'fields', jsonb_build_object('lede', 'A' || lpad(n::text, 8, '0'))),
+                               'seed', '2027-01-01T00:00:00.000000Z', id::text,
+                               jsonb_build_object('sys.title', 'B' || lpad(n::text, 8, '0') || '!a!' || lpad(n::text, 8, '0'),
+                                                  'lede', 'A' || lpad(n::text, 8, '0') || '!a!' || lpad(n::text, 8, '0'))
+                        FROM seed_sorted;
+                    """);
+            }
+            else
+            {
+                await db.ExecuteAsync($$"""
+                    WITH RECURSIVE s(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM s WHERE n < {{count - 1}}),
+                        seed_sorted AS (SELECT n, printf('01990000-0000-7000-8000-%012x', n) AS id FROM s)
+                    INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+                        SELECT id, 'sortedPage', 'main', 'active', '2027-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed","client":null}', 1 FROM seed_sorted;
+                    WITH RECURSIVE s(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM s WHERE n < {{count - 1}}),
+                        seed_sorted AS (SELECT n, printf('01990000-0000-7000-8000-%012x', n) AS id FROM s)
+                    INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys)
+                        SELECT 'main', id, 'en', 'sortedPage',
+                               json_object('id', id, 'type', 'sortedPage', 'locale', 'en',
+                                   'sys', json_object('title', 'Title ' || n), 'fields', json_object('lede', 'A' || printf('%08d', n))),
+                               'seed', '2027-01-01T00:00:00.000000Z', id,
+                               json_object('sys.title', 'B' || printf('%08d', n) || '!a!' || printf('%08d', n),
+                                           'lede', 'A' || printf('%08d', n) || '!a!' || printf('%08d', n))
+                        FROM seed_sorted;
+                    """);
+            }
+            // A shared draft sorts the first document last in the preview stack.
+            var first = $"01990000-0000-7000-8000-{0:x12}";
+            var draftDoc = $"{{\"id\":\"{first}\",\"type\":\"sortedPage\",\"locale\":\"en\",\"sys\":{{\"title\":\"Title 0\"}},\"fields\":{{\"lede\":\"Zzz\"}}}}";
+            var draftKeys = """{"sys.title":"B00000000!a!00000000","lede":"Zzz!a!Zzz"}""";
+            await db.ExecuteAsync(db.Of(
+                """
+                INSERT INTO aronia.draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, schema_hash, published_at, etag, sort_keys, doc)
+                VALUES ('00000000-0000-0000-0000-000000000000', 'main', $1::uuid, 'en', false, 'sortedPage', 'public', 'seed', '2027-01-01T00:00:00.000000Z', $2, $3::jsonb, $4::jsonb)
+                """,
+                """
+                INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, schema_hash, published_at, etag, sort_keys, doc)
+                VALUES ('00000000-0000-0000-0000-000000000000', 'main', $1, 'en', 0, 'sortedPage', 'public', 'seed', '2027-01-01T00:00:00.000000Z', $2, $3, $4)
+                """), first, first, draftKeys, draftDoc);
+            await transaction.CommitAsync(Ct);
+            await transaction.DisposeAsync();
+        }
+        static string Id(int n) => $"01990000-0000-7000-8000-{n:x12}";
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+        var asc = (await host.Query.GetJson("entries?site=main&type=sortedPage&sort=lede&limit=50", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([.. Enumerable.Range(1, 50).Select(Id)], asc["items"]!.AsArray().Select(i => (string)i!["id"]!));
+        var second = (await host.Query.GetJson(
+            $"entries?site=main&type=sortedPage&sort=lede&limit=50&cursor={Uri.EscapeDataString((string)asc["next"]!)}", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([.. Enumerable.Range(51, 50).Select(Id)], second["items"]!.AsArray().Select(i => (string)i!["id"]!));
+        var desc = (await host.Query.GetJson("entries?site=main&type=sortedPage&sort=-lede&limit=50", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([Id(0), .. Enumerable.Range(count - 49, 49).Reverse().Select(Id)], desc["items"]!.AsArray().Select(i => (string)i!["id"]!));
+        var descSecond = (await host.Query.GetJson(
+            $"entries?site=main&type=sortedPage&sort=-lede&limit=50&cursor={Uri.EscapeDataString((string)desc["next"]!)}", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([.. Enumerable.Range(count - 99, 50).Reverse().Select(Id)], descSecond["items"]!.AsArray().Select(i => (string)i!["id"]!));
+        var titles = (await host.Query.GetJson("entries?site=main&type=sortedPage&sort=title&limit=50", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([.. Enumerable.Range(0, 50).Select(Id)], titles["items"]!.AsArray().Select(i => (string)i!["id"]!));
     }
 
     [Fact]

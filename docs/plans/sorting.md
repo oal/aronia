@@ -111,7 +111,9 @@ so ETags and API answers don't change. Numbers, dates, enums, slugs and referenc
 - Schema plans that add, remove or rename `[Sortable]` on a text field, add or prune one, or move it under `[RenamedFrom]`
   add a `refreshSortKeys` action for the type (batched, bounded memory, under the publish lock and entry locks) and the index
   actions; a plan applied when the keys were current records the marker for its model, and when they weren't (a database from
-  before fields had keys) leaves it for the startup rebuild. A rename also projects documents again under the new key for
+  before fields had keys) leaves it for the startup rebuild. A refresh (and each type's part of the startup rebuild) extracts
+  only that type's sortable fields' keys, in calls small enough for each database's function argument limit; the apply order
+  fills the keys before creating a key index over them. A rename also projects documents again under the new key for
   `where` and for reading. Part 4 points EF Core's direct `OrderBy`/`ThenBy` at the key column; other shapes keep the
   database's order.
 
@@ -174,8 +176,11 @@ marker stays current: before the newer build starts, delete the `sort.keys` row 
   changeset, stack) keying fields in the document's locale for localized and invariant fields, and a hidden field sorted by key
   for members only; a sortable-only field publishing a 20 000-character value (#594) with only its key index; index plans on
   both storages, statistics on SQLite, and repair of a pre-part-3 value index into a key index; schema plans adding, removing,
-  renaming and pruning sortable fields (and a text kind change's actions refused as unsupported), with keys and indexes filled,
-  dropped and moved and the marker recorded; startup rebuild of missing field keys, an ordinary restart rebuilding nothing, and
-  the rebuild refreshing 1 001 documents in two batches; cursor key version and bad keys; listing round trips not growing with
-  entries; and the property suite's key invariant over every sortable text field in the note, route, tree and query programs
-  (with sortable text reads in `QueryProperties` and `GraphQLProperties`).
+  renaming and pruning sortable fields (and a text kind change refused as unsupported without actions), with keys and indexes filled,
+  dropped and moved, index steps' descriptions and flags, and the marker recorded; startup rebuild of missing field keys, an ordinary
+  restart rebuilding nothing, and the rebuild refreshing 1 001 documents in two batches; refreshes and the startup rebuild with
+  more than 50 and more than 500 sortable fields and only the refreshed type's keys extracted; an older host writing the applied
+  model's keys for fields only it sorts by; cursor key version and bad keys; listing round trips not growing with entries; a
+  20 000-document preview stack sorted listing paging in both directions; and the property suite's key invariant over every
+  sortable text field in the note, route, tree and query programs (with sortable text reads in `QueryProperties` and
+  `GraphQLProperties`).

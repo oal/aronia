@@ -204,7 +204,8 @@ internal static class SchemaAnalysis
     private static async ValueTask<Dictionary<SchemaStep, (SortedSet<string> Fields, HashSet<Guid> Entries, SortedSet<string> Advice)>> TooLongToIndexAsync(OperationContext ctx, SchemaPlan plan, ContentSchema applied, ContentSchema code, CancellationToken ct)
     {
         var tooLong = new Dictionary<SchemaStep, (SortedSet<string> Fields, HashSet<Guid> Entries, SortedSet<string> Advice)>(ReferenceEqualityComparer.Instance);
-        var indexed = plan.Steps.SelectMany(s => s.Actions.Where(a => a.Kind == SchemaActionKind.CreateIndex).Select(a => (Step: s, Type: code.FindType(a.Type!)!, Field: a.Field!)))
+        var indexed = plan.Steps.SelectMany(s => s.Actions.Where(a => a.Kind == SchemaActionKind.CreateIndex && !a.SortKeyIndex)
+                .Select(a => (Step: s, Type: code.FindType(a.Type!)!, Field: a.Field!)))
             .Where(i => i.Type.CanBeEntry && i.Type.FindField(i.Field) is { IndexesText: true })
             .GroupBy(i => i.Type);
         foreach (var type in indexed)
@@ -1066,10 +1067,11 @@ internal static class SchemaApplication
             .OrderBy(a => a.Kind switch
             {
                 SchemaActionKind.RenameTypeKey => 0,
-                SchemaActionKind.RebuildDocuments => 2,
-                SchemaActionKind.RefreshSortKeys => 3,
+                // Fill a type's keys before an index is made over them, so the rows aren't updated one at a time.
+                SchemaActionKind.RefreshSortKeys => 1,
+                SchemaActionKind.RebuildDocuments => 3,
                 SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite => 4,
-                _ => 1,
+                _ => 2,
             })];
 
     private static bool Reroutes(SchemaAction action) => action.Kind is SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite;

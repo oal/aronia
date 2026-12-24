@@ -97,7 +97,7 @@ public sealed record StackOverlay(IReadOnlyList<OverlayDocument> Documents, IRea
 public sealed record OverlayDocument(string? SiteId, Guid EntryId, string Locale, string Type, string Visibility, bool Tombstone, string DocumentJson,
     DateTimeOffset? PublishedAt, long Priority)
 {
-    /// <summary>The document's <c>sort_keys</c> JSON: its title key, or null for a tombstone.</summary>
+    /// <summary>The document's <c>sort_keys</c> JSON: its title key and one key per sortable text field, or null for a tombstone.</summary>
     public string? SortKeysJson { get; init; }
 }
 

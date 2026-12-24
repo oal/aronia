@@ -35,8 +35,14 @@ public static class DocumentSortKeys
     /// Every key a stored document fields object may hold a sortable text field's value under (its current and
     /// earlier keys), for reading just those fields during a rebuild.
     /// </summary>
-    public static IReadOnlyList<string> ExtractionKeys(ContentSchema schema) =>
-        [.. schema.Types.Where(t => t.CanBeEntry).SelectMany(t => t.Fields).Where(f => f.SortsByKey)
+    public static IReadOnlyList<string> ExtractionKeys(ContentSchema schema) => ExtractionKeys(schema, null);
+
+    /// <summary>
+    /// The keys of one entry type's sortable text fields (their current and earlier keys), or of every entry type's when
+    /// <paramref name="type"/> is null.
+    /// </summary>
+    public static IReadOnlyList<string> ExtractionKeys(ContentSchema schema, string? type) =>
+        [.. schema.Types.Where(t => t.CanBeEntry && (type is null || t.Key == type)).SelectMany(t => t.Fields).Where(f => f.SortsByKey)
             .SelectMany(f => f.ReadKeys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
     /// <summary>The key set of a document: its title and each sortable text field of its type, in its own locale.</summary>
@@ -62,6 +68,44 @@ public static class DocumentSortKeys
     /// <summary>The stored JSON of <see cref="Of(ContentTypeSchema, JsonObject, string?, string)"/>.</summary>
     public static string ToJson(ContentTypeSchema type, JsonObject? fields, string? title, string locale) =>
         Of(type, fields, title, locale).ToJsonString();
+
+    /// <summary>
+    /// The stored JSON of the keys of the type in both the code's and the applied/stored model: an older host beside a
+    /// newer model writes the keys of fields only the newer one sorts by, and a newer code's plan adds its own keys, while
+    /// each model's readers find theirs. The same type in both is read once.
+    /// </summary>
+    public static string ToJson(ContentSchema schema, ContentSchema stored, string type, JsonObject? fields, string? title, string locale)
+    {
+        if (ReferenceEquals(schema, stored) || schema.Hash == stored.Hash)
+        {
+            return schema.FindType(type) is { CanBeEntry: true } one ? ToJson(one, fields, title, locale) : ToJson(title, locale);
+        }
+        var keys = new JsonObject { [TitleField] = SortKeys.Of(title, locale) };
+        Add(schema.FindType(type));
+        Add(stored.FindType(type));
+        return keys.ToJsonString();
+
+        void Add(ContentTypeSchema? typeSchema)
+        {
+            if (typeSchema is not { CanBeEntry: true })
+            {
+                return;
+            }
+            foreach (var field in typeSchema.Fields)
+            {
+                if (!field.SortsByKey)
+                {
+                    continue;
+                }
+                string? text = null;
+                if (fields is not null && field.TryRead(fields, out var value) && value is JsonValue json && json.TryGetValue<string>(out var s))
+                {
+                    text = s;
+                }
+                keys[field.Key] = SortKeys.Of(text, locale);
+            }
+        }
+    }
 
     /// <summary>
     /// The stored JSON for a row read during a rebuild: the sortable fields' values as the store's extraction

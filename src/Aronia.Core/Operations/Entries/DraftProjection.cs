@@ -260,7 +260,7 @@ internal static class DraftProjection
                 ctx.Schema.Hash, main.Part.PublishedAt)
             {
                 Visibility = visibility ??= await EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false),
-                SortKeysJson = DocumentSortKeys.ToJson(type, documentFields, document.Sys.Title, locale),
+                SortKeysJson = DocumentSortKeys.ToJson(ctx.Schema, ctx.View.StoredSchema, type.Key, documentFields, document.Sys.Title, locale),
             });
         }
         return (documents, routes);

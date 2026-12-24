@@ -637,7 +637,7 @@ needed for something other than the field's own rules:
 | The field a pattern takes from a referenced entry | A page that refers to an entry without a value, so to any new one |
 | The reference a collection is mounted by | Every page of the collection, in a site where the reference is empty |
 | A singleton's `Key` | No new one can be created |
-| A `[Filterable]` or `[Sortable]` text or slug | A page or entry whose draft, from before the field was retired, has a text there of more than 2 048 bytes that isn't what is published: discard the draft, or leave the attributes off the field. A longer text that is published already is published again |
+| A `[Filterable]` text or slug, or a `[Sortable]` slug | A page or entry whose draft, from before the field was retired, has a text there of more than 2 048 bytes that isn't what is published: discard the draft, or leave the attributes off the field. A longer text that is published already is published again |
 
 Nobody can create an entry of a retired type either, and none is live when it is retired, so a whole type can be needed too:
 
@@ -877,8 +877,8 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   hasn't migrated; the readiness signal is `schemaPending` in the Authoring API's `/meta` and the Query API's `/health`. It then takes the publish lock, locks every entry its actions touch in one statement
   (before its first write; [very many](02-architecture.md#very-many-entries-at-once) with one lock over all entries, so saves wait), runs the actions, and records the revision with the plan and a `schema.applied` event carrying
   the tags of anchors it moved and of what it rewrote. The actions run in an order of their own, not the steps', since a
-  step can name a type another step renames: stored type keys first; then indexes, drafts, prunes, new variants, singleton
-  keys and visibility; then the published documents, projected again once per type; then the routes, recomputed from all
+  step can name a type another step renames: stored type keys first; then refreshed sort keys, indexes, drafts, prunes,
+  new variants, singleton keys and visibility; then the published documents, projected again once per type; then the routes, recomputed from all
   of that through the publishing pipeline, with their events (the prefixes pages take from a reference, such as a
   category's, move first, for a type whose pattern changed and for a site whose URLs did; a mount whose settings type or
   field was renamed keeps nothing under its earlier key, published or in a layer); and last the same types' drafts, in

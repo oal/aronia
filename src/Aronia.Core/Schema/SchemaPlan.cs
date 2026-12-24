@@ -1385,12 +1385,14 @@ public static class SchemaPlanner
 
     private static SchemaStep IndexStep(string type, FieldSchema field, IReadOnlyList<SchemaAction> actions)
     {
-        var created = actions.All(a => a.Kind == SchemaActionKind.CreateIndex);
-        var indexes = string.Join(", ", actions.Select(a => a.Index));
+        // A step that drops an index leaves older hosts without what they read: refreshing sort keys isn't a drop.
+        var drops = actions.Any(a => a.Kind == SchemaActionKind.DropIndex);
+        var safe = !drops;
+        var indexes = string.Join(", ", actions.Where(a => a.Index is not null).Select(a => a.Index));
         return new()
         {
-            Kind = SchemaStepKind.Index, Type = type, Field = field.Key, ConsumerSafe = created, ExpandCompatible = created,
-            Description = created
+            Kind = SchemaStepKind.Index, Type = type, Field = field.Key, ConsumerSafe = safe, ExpandCompatible = safe,
+            Description = safe
                 ? $"Index '{type}.{field.Key}' for {(field.SortsByKey ? "sorting" : "filtering and sorting")} ({indexes})"
                 : $"Drop the index of '{type}.{field.Key}' (queries that filter or sort on it stop being supported)",
             Actions = actions,
@@ -1514,12 +1516,7 @@ public static class SchemaPlanner
         var path = $"{type}.{field.Key}";
         if (KindChange(path, old, field) is { } kindChange)
         {
-            var changed = old.Key == field.Key ? IndexChanges(type, old, field) : [];
-            if (old.SortsByKey || field.SortsByKey)
-            {
-                changed.Add(RefreshSortKeys(type));
-            }
-            steps.Add(Unsupported(type, field.Key, kindChange) with { Actions = changed });
+            steps.Add(Unsupported(type, field.Key, kindChange));
             return;
         }
         if (old.Manifest.Localized != field.Manifest.Localized)

@@ -11,6 +11,9 @@ internal sealed partial class PostgresContentStore
 {
     private const int SortKeyBatch = 1000;
 
+    /// <summary>How many keys each JSON extraction call builds: Postgres caps a function's arguments at 100 (two per key).</summary>
+    private const int KeysPerCall = 25;
+
     /// <summary>The number of batches the last find-keys refresh made (read by tests to hold the work to batches).</summary>
     internal int RefreshBatches { get; private set; }
 
@@ -67,7 +70,29 @@ internal sealed partial class PostgresContentStore
     public async ValueTask RefreshSortKeysAsync(ContentSchema schema, string? type, CancellationToken ct)
     {
         SortKeyBatches = 0;
-        var fields = FieldsSql(schema);
+        if (type is null)
+        {
+            await RefreshEveryTypeAsync(schema, ct).ConfigureAwait(false);
+            return;
+        }
+        await RefreshTypeAsync(schema, type, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Refreshes each stored type with only its own sortable fields' keys (and the title).</summary>
+    private async ValueTask RefreshEveryTypeAsync(ContentSchema schema, CancellationToken ct)
+    {
+        var types = await SortKeysListAsync(
+            "SELECT DISTINCT type FROM published_documents UNION SELECT DISTINCT type FROM draft_documents UNION SELECT DISTINCT type FROM overlay_documents ORDER BY 1",
+            r => r.GetString(0), ct).ConfigureAwait(false);
+        foreach (var type in types)
+        {
+            await RefreshTypeAsync(schema, type, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async ValueTask RefreshTypeAsync(ContentSchema schema, string type, CancellationToken ct)
+    {
+        var fields = FieldsSql(schema, type);
         await RefreshPublishedAsync(schema, type, fields, ct).ConfigureAwait(false);
         await RefreshDraftOrOverlayAsync("draft_documents", schema, type, fields, ct).ConfigureAwait(false);
         await RefreshDraftOrOverlayAsync("overlay_documents", schema, type, fields, ct).ConfigureAwait(false);
@@ -75,17 +100,19 @@ internal sealed partial class PostgresContentStore
 
     /// <summary>
     /// The sortable text fields' values of a document row, as an object: a key the document has holds a one-element
-    /// array of its value (so a present JSON null is told from a missing key), and a missing key is SQL null.
+    /// array of its value (so a present JSON null is told from a missing key), and a missing key is SQL null. Only
+    /// <paramref name="type"/>'s keys are read, in calls small enough for <c>jsonb_build_object</c>'s argument limit.
     /// </summary>
-    private static string FieldsSql(ContentSchema schema)
+    private static string FieldsSql(ContentSchema schema, string type)
     {
-        var keys = DocumentSortKeys.ExtractionKeys(schema);
+        var keys = DocumentSortKeys.ExtractionKeys(schema, type);
         if (keys.Count == 0)
         {
             return "'{}'::jsonb";
         }
-        return "jsonb_build_object(" + string.Join(", ", keys.Select(key =>
-            $"{DocumentSql.Literal(key)}, CASE WHEN (d.doc -> 'fields') ? {DocumentSql.Literal(key)} THEN jsonb_build_array(d.doc -> 'fields' -> {DocumentSql.Literal(key)}) END")) + ")";
+        return string.Join(" || ", keys.Chunk(KeysPerCall).Select(chunk =>
+            "jsonb_build_object(" + string.Join(", ", chunk.Select(key =>
+                $"{DocumentSql.Literal(key)}, CASE WHEN (d.doc -> 'fields') ? {DocumentSql.Literal(key)} THEN jsonb_build_array(d.doc -> 'fields' -> {DocumentSql.Literal(key)}) END")) + ")"));
     }
 
     private async ValueTask RefreshPublishedAsync(ContentSchema schema, string? type, string fields, CancellationToken ct)
