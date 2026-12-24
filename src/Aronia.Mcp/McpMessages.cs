@@ -1,12 +1,16 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using Aronia.Json;
 using Aronia.Problems;
 
 namespace Aronia.Mcp;
 
 /// <summary>
-/// How large a message to <c>/mcp</c> may be, checked before the SDK reads it (docs/spec/08-agents.md#sessions). A session keeps
+/// What is checked of a message to <c>/mcp</c> before the SDK reads it: that its JSON is well formed by the API's rules, and how large
+/// it may be (docs/spec/08-agents.md#sessions). A session keeps
 /// what its client says about itself for as long as it goes on (its name, its capabilities, the protocol version; a client may
 /// say it again), so only a tool call's arguments, which no session keeps, may be large.
 /// </summary>
@@ -111,5 +115,81 @@ internal static class McpMessages
         return call ? bytes : 0;
     }
 
+    /// <summary>
+    /// What is wrong with a message that has a property twice, half a surrogate pair or bytes that aren't UTF-8 (<see cref="RequestJson"/>),
+    /// which the SDK would throw on where it first reads them; null where nothing is. A tool call's arguments are left to the call,
+    /// whose answer the model sees, what a client answers to the server's own requests, and what isn't a JSON object, to the SDK.
+    /// </summary>
+    public static MalformedMessage? Malformed(Stream body)
+    {
+        JsonObject? message;
+        try
+        {
+            message = JsonNode.Parse(body) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        finally
+        {
+            body.Position = 0;
+        }
+        if (message is null)
+        {
+            return null;
+        }
+        JsonNode? id = null;
+        var invalid = McpErrorCode.InvalidRequest;
+        try
+        {
+            RequestJson.Check(message["id"], "id");
+            id = message["id"];
+            RequestJson.Check(message["method"], "method");
+            if (message["method"] is not JsonValue method)
+            {
+                return null;
+            }
+            invalid = McpErrorCode.InvalidParams;
+            if (message["params"] is not JsonObject parameters || !method.TryGetValue<string>(out var name) || name != RequestMethods.ToolsCall)
+            {
+                RequestJson.Check(message["params"], "params");
+                return null;
+            }
+            foreach (var (parameter, value) in parameters)
+            {
+                if (parameter != "arguments")
+                {
+                    RequestJson.Check(value, "params", parameter);
+                }
+            }
+            return null;
+        }
+        catch (JsonException ex)
+        {
+            return new MalformedMessage(id, invalid, ex.Message);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // Of the message itself, or of a call's params: their names are read here, not in the check.
+            return new MalformedMessage(id, invalid, $"The {(invalid == McpErrorCode.InvalidParams ? "object at '/params'" : "message")} has {(ex is ArgumentException ? "a property given twice" : "a property name that isn't well formed")}.");
+        }
+    }
+
     private static ProblemException TooLarge(int most) => Fail.Usage(UsageReason.TooComplex, $"The request body is larger than {most} bytes.", "Send a smaller request.");
+}
+
+/// <summary>The answer to a message that isn't well formed: a JSON-RPC error, as the SDK answers one that is refused.</summary>
+internal sealed record MalformedMessage(JsonNode? Id, McpErrorCode Code, string Message)
+{
+    public async Task WriteAsync(HttpContext context)
+    {
+        // A notification has no answer: the transport's status says it wasn't taken.
+        context.Response.StatusCode = Id is null ? StatusCodes.Status400BadRequest : StatusCodes.Status200OK;
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0", ["id"] = Id?.DeepClone(), ["error"] = new JsonObject { ["code"] = (int)Code, ["message"] = Message },
+        }.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
+    }
 }

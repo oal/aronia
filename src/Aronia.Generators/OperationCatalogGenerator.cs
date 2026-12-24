@@ -20,6 +20,9 @@ internal sealed record OperationModel(
     int HttpStatus,
     LocationInfo? Location)
 {
+    /// <summary>What <c>[Operation]</c> leaves out of what decides who may run it and how (<c>Effect</c>, <c>Scope</c>): ARN0105.</summary>
+    public EquatableArray<string> Unnamed { get; init; } = default;
+
     public EquatableArray<string> Permissions { get; init; } = default;
 
     public bool Destructive { get; init; }
@@ -66,6 +69,8 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
     private const string ReasonsAttribute = "Aronia.Operations.OperationReasonsAttribute";
     private const string CatalogAttribute = "Aronia.Operations.OperationCatalogAttribute";
     private const string OperationInterface = "Aronia.Operations.IOperation<TResult>";
+    /// <summary>The value of <c>Scopes.None</c>, which the catalog writes as an empty scope.</summary>
+    private const string NoScope = "none";
     private const string HandlerInterface = "Aronia.Operations.IOperationHandler<TOperation, TResult>";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -109,6 +114,16 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
         var effectExpression = effect.Kind == TypedConstantKind.Enum
             ? $"(global::Aronia.Operations.Effect){effect.Value}"
             : "global::Aronia.Operations.Effect.Read";
+        var scope = Named("Scope");
+        var unnamed = new List<string>();
+        if (effect.Kind != TypedConstantKind.Enum)
+        {
+            unnamed.Add("Effect");
+        }
+        if (string.IsNullOrWhiteSpace(scope))
+        {
+            unnamed.Add("Scope");
+        }
         var idempotent = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Idempotent").Value.Value as bool? ?? false;
 
         var result = type.AllInterfaces.FirstOrDefault(i => i.OriginalDefinition.ToDisplayString() == OperationInterface);
@@ -137,7 +152,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             result?.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             effectExpression,
-            Named("Scope"),
+            scope == NoScope ? "" : scope,
             Named("Summary"),
             idempotent,
             http?.ConstructorArguments[0].Value as string,
@@ -145,6 +160,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
             status,
             LocationInfo.From(type.Locations.FirstOrDefault()))
         {
+            Unnamed = unnamed.ToEquatableArray(),
             Permissions = (permissions.Kind == TypedConstantKind.Array ? permissions.Values.Select(v => v.Value as string ?? "") : Enumerable.Empty<string>()).ToEquatableArray(),
             Destructive = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Destructive").Value.Value as bool? ?? false,
             LongRunning = attribute.NamedArguments.FirstOrDefault(a => a.Key == "LongRunning").Value.Value as bool? ?? false,
@@ -193,6 +209,11 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
 
         foreach (var operation in operations.OrderBy(o => o.Name, StringComparer.Ordinal))
         {
+            if (operation.Unnamed.Count > 0)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.UndeclaredAccess, operation.Location?.ToLocation(), operation.Name,
+                    string.Join(" and its ", operation.Unnamed.Select(n => n.ToLowerInvariant())), string.Join(" and ", operation.Unnamed)));
+            }
             if (operation.ResultType is null)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Diagnostics.NotAnOperation, operation.Location?.ToLocation(), operation.TypeName));

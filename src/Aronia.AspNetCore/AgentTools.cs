@@ -8,8 +8,8 @@ namespace Aronia.AspNetCore;
 
 /// <summary>
 /// What the tool servers in the host share (the remote MCP server and the admin assistant, docs/spec/08-agents.md#tools):
-/// the inputs a curated tool takes beside its operation's, how its results are shaped for a model, and which tools ask a
-/// person first. The CLI's stdio server keeps its own copy (it references no Aronia assembly).
+/// the inputs a curated tool takes beside its operation's, and how its results are shaped for a model. Which tools ask a
+/// person first is the core's to say (<see cref="ConfirmationRules"/>). The CLI's stdio server keeps its own copy (it references no Aronia assembly).
 /// </summary>
 internal static class AgentTools
 {
@@ -67,10 +67,6 @@ internal static class AgentTools
         input.Remove(name);
         return value;
     }
-
-    /// <summary>Whether a tool's call is a person's to confirm whatever its operation asks: it publishes, destroys or reaches outside.</summary>
-    public static bool AsksFirst(OperationDescriptor operation) =>
-        operation.Metadata.Effect != Effect.Read && (operation.Metadata.Destructive || operation.Metadata.Effect is Effect.Publish or Effect.Destructive or Effect.External);
 
     /// <summary>A result as a JSON object (anything else goes under <c>result</c>).</summary>
     public static JsonObject Serialize(OperationExecutor executor, OperationDescriptor operation, object? result)

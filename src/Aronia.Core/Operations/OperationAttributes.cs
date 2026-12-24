@@ -23,9 +23,13 @@ public sealed class OperationAttribute(string name) : Attribute
 {
     public string Name { get; } = name;
 
+    /// <summary>What the operation does. Every operation names it (<c>ARN0105</c>): a read is neither dry-run nor confirmed.</summary>
     public Effect Effect { get; set; }
 
-    /// <summary>The scope a token needs, such as <c>content:write</c>.</summary>
+    /// <summary>
+    /// The scope a token needs, such as <c>content:write</c>. Every operation names one, or <see cref="Scopes.None"/>
+    /// (<c>ARN0105</c>).
+    /// </summary>
     public string Scope { get; set; } = "";
 
     public string Summary { get; set; } = "";
@@ -151,6 +155,13 @@ public sealed class OperationCatalogAttribute : Attribute
 /// <summary>The OAuth scopes (docs/spec/09-security.md#effective-rights): coarse, picked on the consent page and carried by tokens.</summary>
 public static class Scopes
 {
+    /// <summary>
+    /// What an operation names as its scope when it needs none: whoever is signed in to the Authoring API may run it, whatever
+    /// their token's scopes, unless it names <see cref="OperationAttribute.Permissions"/>. No token has it: the catalog's
+    /// metadata has an empty scope for it.
+    /// </summary>
+    public const string None = "none";
+
     public const string ContentRead = "content:read";
     public const string ContentWrite = "content:write";
     public const string ContentPublish = "content:publish";

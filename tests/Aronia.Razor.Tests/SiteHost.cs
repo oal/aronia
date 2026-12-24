@@ -42,6 +42,17 @@ internal static class SiteHost
         public void Map(IEndpointRouteBuilder endpoints)
         {
             endpoints.MapGet("/en/search", (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
+            // Pages of the app's own that say themselves how they are cached.
+            endpoints.MapGet("/en/search/cached", (HttpContext context, string cache, int? status) =>
+            {
+                context.Response.Headers.CacheControl = cache;
+                return new SitePageResult<SearchPage>(statusCode: status ?? StatusCodes.Status200OK);
+            });
+            endpoints.MapGet("/en/search/fragment", (HttpContext context, string cache) =>
+            {
+                context.Response.Headers.CacheControl = cache;
+                return new SiteFragmentResult<StoryList>();
+            });
             endpoints.MapGet("/own/{**rest}", () => "the app's own");
             endpoints.MapPost("/en/relish", () => "posted");
             // Page endpoints (docs/spec/07-frontend.md#page-endpoints).
@@ -58,6 +69,11 @@ internal static class SiteHost
             endpoints.MapPageEndpoint<Home>("jam", () => "hidden by the page");
             endpoints.MapPageEndpoint<Story>("data.json", (SitePage<Story> story) => new { heading = story.Entry.Heading, intro = story.Entry.Intro, url = story.Request.CanonicalUrl, name = story.Name });
             endpoints.MapPageEndpoint<Story>("print", () => new SitePageResult<PrintPage>());
+            endpoints.MapPageEndpoint<Home>("cached", (HttpContext context, string cache) =>
+            {
+                context.Response.Headers.CacheControl = cache;
+                return new SiteFragmentResult<StoryList>();
+            });
             endpoints.MapPageEndpoint<Story>("none", () => Results.NotFound());
             endpoints.MapPageEndpoint<IPlain>("data.json", (SitePage<IPlain> plain) => new { plain = plain.Entry.Heading });
             endpoints.MapPost("/send/{number:int}", (int number) => number);

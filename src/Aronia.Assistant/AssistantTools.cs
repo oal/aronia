@@ -149,7 +149,7 @@ public sealed partial class AssistantTools
                     input["changeset"] = (changeset ?? throw new InvalidOperationException($"'{name}' writes to a changeset and was given none.")).ToString();
                 }
             }
-            if (AgentTools.AsksFirst(operation) && await AskAsync(actor, operation, input, ct).ConfigureAwait(false) is { } ask)
+            if (ConfirmationRules.AsksFirst(operation.Metadata) && await AskAsync(actor, operation, input, ct).ConfigureAwait(false) is { } ask)
             {
                 return ask;
             }

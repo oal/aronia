@@ -174,6 +174,10 @@ internal static class Diagnostics
     public static readonly DiagnosticDescriptor NotAnOperation = new(
         "ARN0104", "Operation doesn't implement IOperation<TResult>", "'{0}' has [Operation] but doesn't implement IOperation<TResult>",
         Catalog, DiagnosticSeverity.Error, true);
+
+    public static readonly DiagnosticDescriptor UndeclaredAccess = new(
+        "ARN0105", "Operation doesn't name its effect and scope", "The operation '{0}' doesn't name its {1}: set {2} on [Operation] (Scope = Scopes.None where whoever is signed in may run it)",
+        Catalog, DiagnosticSeverity.Error, true);
 }
 
 /// <summary>A diagnostic captured in a pipeline model, with a location that compares by value.</summary>

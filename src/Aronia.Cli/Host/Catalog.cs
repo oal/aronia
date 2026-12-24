@@ -104,7 +104,7 @@ internal sealed record CatalogOperation
     public CatalogMcpTool? McpTool { get; init; }
 
     /// <summary>Changes published content, removes data or acts outside Aronia: confirmed before it runs (08, confirmations).</summary>
-    public bool NeedsConfirmation => Effect is "publish" or "destructive" or "external" || Destructive;
+    public bool NeedsConfirmation => Effect is "publish" or "destructive" or "external" || (Destructive && !IsRead);
 
     public bool IsRead => Effect == "read";
 }

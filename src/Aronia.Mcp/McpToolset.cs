@@ -327,7 +327,7 @@ public sealed partial class McpToolset
         var confirmToken = AgentTools.Words(AgentTools.Take(input, "confirmToken"), "confirmToken");
         var extras = AgentTools.TakeExtras(toolName, input);
         var isRead = operation.Metadata.Effect == Effect.Read;
-        var needsConfirmation = AgentTools.AsksFirst(operation);
+        var needsConfirmation = ConfirmationRules.AsksFirst(operation.Metadata);
         if (!isRead && !dryRun && confirmToken is null && needsConfirmation)
         {
             return await ConfirmAsync(actor, server, toolName, operation, input, ct).ConfigureAwait(false);
