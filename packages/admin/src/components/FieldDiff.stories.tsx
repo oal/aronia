@@ -21,6 +21,9 @@ const paragraph = (...pieces: (string | [text: string, href: string])[]): JsonVa
 
 const quote: JsonValue = { type: "component", attrs: { key: "q1", componentType: "quote", fields: { text: "Plant in April, and the courtyard is green by June.", by: "Ingrid Berg" } } };
 
+const cell = (text: string, header = false): JsonValue => ({ type: header ? "tableHeader" : "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
+const table = (...rows: string[][]): JsonValue => ({ type: "table", content: rows.map((row, i) => ({ type: "tableRow", content: row.map((text) => cell(text, i === 0)) })) });
+
 const BLOSSOM = "0195f3b0-0000-7000-8000-00000000d001";
 const OAK = "0195f3b0-0000-7000-8000-00000000d002";
 
@@ -77,6 +80,13 @@ const examples: { [name: string]: Change[] } = {
       ),
     },
   ],
+  table: [
+    {
+      path: "body",
+      before: doc(table(["Task", "Owner", "When"], ["Plant the beds", "Ingrid", "April"], ["Water the seedlings", "Per", "May"], ["Collect cuttings", "Ingrid", "June"])),
+      after: doc(table(["Task", "Owner", "When"], ["Plant the beds", "Ingrid", "Early April"], ["Water the seedlings", "Per", "May"], ["Collect cuttings", "Ingrid", "June"])),
+    },
+  ],
   image: [{ path: "image", before: { id: BLOSSOM, type: "image" }, after: { id: OAK, type: "image" } }],
   instant: [{ path: "starts", before: "2027-04-14T16:00:00Z", after: "2027-04-21T16:00:00Z" }],
   reference: [{ path: "speaker", before: { id: "0195f3b0-0000-7000-8000-000000000101", type: "author" }, after: { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author" } }],
@@ -131,6 +141,9 @@ export const RichText: Story = { args: { example: "richText" } };
 export const RichTextEdits: Story = { args: { example: "richTextEdits" } };
 /** Links in rich text: a changed address is deleted and inserted, a link's address follows its text. */
 export const RichTextLinks: Story = { args: { example: "richTextLinks" } };
+
+/** A table diffed by row: the header row always shown, unchanged rows folded, a changed cell word by word. */
+export const Table: Story = { args: { example: "table" } };
 /** An image changed: each side's thumbnail (read through uploads.file) with its title, file name and size. */
 export const Image: Story = { args: { example: "image" }, parameters: { fakeHost: imageHost } };
 export const Instant: Story = { args: { example: "instant" } };

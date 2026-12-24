@@ -1941,18 +1941,31 @@ the hover rules say (its outline was transparent before), and with `open: "tap"`
 [plan](../plans/m24-compare.md)). Like M23's `open`, it is a feature of protocol version 2, not a new version: an overlay that does
 this names `compare` in `aronia:ready`'s `features`, and without it each side sends exactly what it sends today.
 
-- **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths? }], style, labels }`: the regions of
-  each entry at those paths (the admin names the changed paths only; without `paths`, all of the entry's) are outlined, `solid` or
-  `dashed`, with one label per entry (`labels` maps an entry's id to its label; an entry without one gets none), above the right end
-  of the entry's first region, clear of the text a region usually starts with, and inside it only at the page's top edge. A region
-  found twice (an attribute and the mark in its own text) is drawn once. A path with no
-  region of its own outlines the closest region around it, as a highlight does. The overlay finds regions from `data-aronia` and
-  stega marks, so an entry is outlined where it renders on another entry's page too (an author card on an article, article cards on
-  a listing), and leaves out a region inside one of the entry's it already outlines. The outlines are a set of their own, apart from
-  the highlight, drawn again after each render, on a resize and on scrolling inside the page. An empty `entries` clears them. It is
-  accepted only from the admin origin, as a highlight is, and it is the admin's cue: the page sends no `aronia:scroll` before one
-  came. A reference shown only through a stub's title (a byline) has no mark and isn't outlined. A site can recolour them with
-  `--aronia-compare-after-color` and `--aronia-compare-before-color`.
+- **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths?, blocks?, current?, currentPath? }],
+  style, labels }`: the regions of each entry at those paths (the admin names the changed paths only; without `paths`, all of
+  the entry's) are outlined, `solid` or `dashed`, with one label per entry (`labels` maps an entry's id to its label; an entry
+  without one gets none), above the right end of the entry's first region, clear of the text a region usually starts with, and
+  inside it only at the page's top edge. A region found twice (an attribute and the mark in its own text) is drawn once. A path
+  with no region of its own outlines the closest region around it, as a highlight does. The overlay finds regions from
+  `data-aronia` and stega marks, so an entry is outlined where it renders on another entry's page too (an author card on an
+  article, article cards on a listing), and leaves out a region inside one of the entry's it already outlines. `blocks` (at most
+  64, read strictly) names changed blocks inside a field's region as `{ path, text, occurrence }` — `text` a fingerprint of the
+  block's, list's or table row's text without stega marks, whitespace collapsed, at most 64 characters, `occurrence` the match
+  among the field's same-text blocks — and `current` indexes the one being reviewed on this side; the admin sends each side
+  only the blocks it has (a one-sided block marks nothing on the other side) and past 64 sends a window around the current one.
+  `currentPath` names a changed field or rich-text component (`body[k:q]`) whose own regions are the current one when it has no
+  block fingerprint: the admin adds it to `paths` beside the field's other changed paths instead of the field's whole path, so
+  a changed component beside another changed block still outlines its own region. The overlay finds the block-level elements
+  inside that field's region whose text matches, and outlines them faintly, the current one stronger; a block not found falls
+  back to the field's region outline only (never filled, even when current). The outlines are a set of their own, apart from
+  the highlight, drawn again after each render and on a resize, and on any scrolling — the page's own too, so an outline in a
+  sticky or fixed element follows it, at most once per animation frame and re-measuring only the regions already found. An
+  empty `entries` clears them. It is accepted only from the admin origin, as a highlight is, and it is the admin's cue: the
+  page sends no `aronia:scroll` before one came. A reference shown only through a stub's title (a byline) has no mark and
+  isn't outlined. A site can recolour them with `--aronia-compare-after-color` and `--aronia-compare-before-color`. An overlay
+  that names only `compare` (not the additive feature `blocks`) gets the outline without blocks, `current` or `currentPath`,
+  and the old scroll target, keeping the field's whole outline, so older packages keep working beside a new admin; a new
+  overlay keeps reading an older admin's messages.
 - **The page says where it is** with `{ type: "aronia:scroll", version, anchors, ratio }`, at most once per animation frame and only
   within about 600 ms of the person's own wheel, touch, key or pointer gesture in that frame, so two frames never echo each other.
   Only the page's own scrolling is said, not an element's inside it. `anchors` (at most 24) are
@@ -1962,7 +1975,8 @@ this names `compare` in `aronia:ready`'s `features`, and without it each side se
   that address on the page in document order, with where the line is from its top (`offset`, signed CSS pixels: negative while
   the region is below the line) and its `height` in CSS pixels. A whole rich-text field is one region, and every block's mark has
   its path, so a block also carries `text`, a short fingerprint of its text (without marks, whitespace collapsed, at most 64
-  characters), to be told apart; a region holding others carries `text: null`. `ratio` is how far down the page is, from 0 to 1.
+  characters), to be told apart; a region holding others carries `text: null`. A region inside a sticky or fixed element
+  isn't an anchor, since it doesn't scroll with the page. `ratio` is how far down the page is, from 0 to 1.
 - **The admin moves the other frame** with `{ type: "aronia:scrollTo", version, anchors, ratio }`: the overlay finds each anchor on
   its page (the same address and text, nearest in occurrence, else the same address and occurrence) and maps the other page onto
   its own through the tops and bottoms found, as a diff viewer does: the line goes between the nearest point found at or above it
@@ -1971,9 +1985,12 @@ this names `compare` in `aronia:ready`'s `features`, and without it each side se
   is sure when its text matched, or when its address is the only one of its kind (a changed heading); others count only where a
   side has no sure one. With no anchor found it goes to the ratio. It scrolls at once rather than smoothly (`behavior:
   "instant"`, whatever the site's `scroll-behavior`), applies it again while the body resizes for about a second (images that load
-  late), and sends no `aronia:scroll` for a scroll it made itself. With `entry` (`{ …, anchors: [], ratio: 0, entry }`) it brings
-  that entry's first outlined region (else its first region) into view instead, its top 15 % down the viewport, and stays put on a
-  page without one: the admin's way to show what a pick in its rail is about.
+  late), and sends no `aronia:scroll` for a scroll it made itself. With `entry` (`{ …, anchors: [], ratio: 0, entry, path?,
+  block? }`) it brings that entry's field (`path`, else its first outlined region, else its first region) into view instead, its
+  top 15 % down the viewport, and stays put on a page without one: the admin's way to show what a pick in its rail or a step
+  through its changes is about. `block` (the same `{ path, text, occurrence }` as in an outline, only to an overlay naming
+  `blocks`) names a changed block to bring into view; when it isn't found, or the block exists on one side only, the admin names
+  the nearest kept block before it on the other side and the overlay falls back to the field's region.
 - **Without `compare`** the admin posts `aronia:highlight` of the selected entry to that frame and doesn't sync its scrolling.
 - **Two sessions in one tab.** Each frame has a slot of its own, the tab's slot with `a` or `b` after it, so the two frames'
   cookies never overwrite each other ([The admin preview pane](#the-admin-preview-pane)). Two frames of one site in one tab also
@@ -2008,8 +2025,9 @@ M24-B1 (`PreviewSession.versions` in `@aronia-cms/preview`'s `server.ts`, `{ cha
 `@aronia-cms/preview`, and the admin's `editor/preview/link.ts` (`PreviewChannel.outline` and `scrollTo`, `readPreviewMessage`'s
 `scroll`, `previewLink`'s `static`), which change together with this page. The bootstrap's script is written twice, in
 `server.ts` and `Aronia.Razor`'s `PreviewRules`, and pinned by `tests/fixtures/preview/cases.json`. The tests are
-`test/compare.test.ts` and `test/slots.test.ts` in the preview package and `test/compare-link.test.ts` in the admin. The Razor
-overlay has it once `packages/razor` is built again, and the React and Astro adapters re-export the overlay.
+`test/compare.test.ts` and `test/slots.test.ts` in the preview package and `test/compare-link.test.ts` in the admin (including
+changed blocks, their cap and the older/newer pairing both ways). The Razor overlay has it once `packages/razor` is built
+again, and the React and Astro adapters re-export the overlay.
 
 ## Rich text
 

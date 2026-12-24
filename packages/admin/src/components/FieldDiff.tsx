@@ -5,8 +5,8 @@
 // `sections[k:7Hq2].items`) by its fields' labels. Item keys stay out of the text; they are in each item's tooltip for
 // developers. Holds no rule: it only shows what entries.diff and changesets.diff report.
 import type { JsonValue } from "@aronia-cms/client";
-import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText as RichTextValue } from "@aronia-cms/richtext";
-import { createContext, createElement, Fragment, useContext } from "react";
+import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText as RichTextValue, TableCellNode, TableHeaderNode, TableNode, TableRowNode } from "@aronia-cms/richtext";
+import { createContext, createElement, Fragment, useContext, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../app.js";
 import { AssetThumb } from "./assets.js";
@@ -21,8 +21,13 @@ import {
   isReference,
   isRichText,
   linkOf,
+  type InlineChange,
+  type InlineSpan,
+  type ListItemDiff,
   type RichBlock,
   type RichTextRow,
+  type TableCellDiff,
+  type TableRowDiff,
   type ComponentRow,
   type FieldChanges as FieldChangesValue,
   type ItemChanges,
@@ -34,6 +39,7 @@ import { addressWithHost, linkRuns, linkSuffix } from "../model/links.js";
 import { enumLabel, fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel } from "../model/form.js";
 import { parsePath } from "../model/patch.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
+import { richTextChangeKey } from "../model/changes.js";
 import { builtInLabel } from "./fieldLabels.js";
 import { sizeText } from "../model/assets.js";
 
@@ -156,6 +162,15 @@ function sharedRef(item: JsonObject): string | null {
 
 /** Where a diff's asset references are read from (for their file's thumbnail): the changeset and the part's locale. */
 export const DiffReads = createContext<{ changeset: string | null; locale: string | null }>({ changeset: null, locale: null });
+
+/** The change a rendered part is in and the current change being reviewed (the compare route marks and scrolls to it). */
+export const DiffChanges = createContext<{ part: number; current: string | null } | null>(null);
+
+type ChangeAttrs = { "data-change-key"?: string; "data-change-current"?: "true" };
+function changeAttrs(key: string | undefined, current: string | null | undefined): ChangeAttrs {
+  if (key === undefined) return {};
+  return { "data-change-key": key, ...(current === key ? { "data-change-current": "true" as const } : {}) };
+}
 
 /** A blob value's file, as a thumbnail reads it. */
 function fileOf(value: JsonValue | undefined): { sha256: string; mediaType: string | null; name: string | null; size: number | null; focalPoint: { x: number; y: number } | null } | null {
@@ -431,7 +446,7 @@ function WholeBlock({ block, model, titles }: { block: RichBlock; model: FormMod
   return <ReviewText value={{ type: "doc", attrs: { schemaVersion: 1 }, content: [block as BlockNode] }} titles={titles} />;
 }
 
-/** Text with its marks, as the review page renders them (where a link goes is said after it, by EditedBlock). */
+/** Text with its marks, as the review page renders them (where a link goes is said after it, by InlineSpans). */
 function marked(text: React.ReactNode, marks: readonly Mark[]): React.ReactNode {
   let out = text;
   for (const mark of [...marks].reverse()) {
@@ -465,58 +480,273 @@ function marked(text: React.ReactNode, marks: readonly Mark[]): React.ReactNode 
   return out;
 }
 
-/** A block edited in place: the after side's element (paragraph, heading, code), its words kept, inserted or deleted. */
-function EditedBlock({ row, titles }: { row: Extract<RichTextRow, { kind: "edited" }>; titles: Titles }) {
+/** Text of one span, with a changed code block's newlines shown as ↵ (keeping the newline itself). */
+function spanText(text: string, marks: readonly Mark[], code: boolean, t: I18n["t"]): React.ReactNode {
+  if (!code || !text.includes("\n")) return marked(text, marks);
+  const pieces = text.split("\n");
+  return pieces.map((piece, i) => (
+    <Fragment key={i}>
+      {piece.length > 0 ? marked(piece, marks) : null}
+      {i < pieces.length - 1 ? (
+        <>
+          <span className="diff-break-marker">
+            <span aria-hidden="true">↵</span>
+            <span className="visually-hidden">{t("diff.lineBreak")}</span>
+          </span>
+          {"\n"}
+        </>
+      ) : null}
+    </Fragment>
+  ));
+}
+
+/** Words kept, inserted or deleted: the inline part of an edited block, table cell or paired list item, with formatting named and where a link goes beside it. */
+function InlineSpans({ spans, titles, code = false }: { spans: readonly InlineSpan[]; titles: Titles; code?: boolean }) {
   const { t } = useI18n();
-  const links = linkRuns(row.spans);
-  const spans = row.spans.map((span, i) => {
-    if (span.hardBreak) return span.op === "del" ? null : <br key={i} />;
+  const links = linkRuns(spans);
+  const notes: InlineChange[] = [];
+  for (const span of spans) {
+    for (const change of span.changes ?? []) if (!notes.includes(change)) notes.push(change);
+  }
+  const rendered = spans.map((span, i) => {
+    if (span.hardBreak) {
+      if (span.op === "same") return <br key={i} />;
+      const Tag = span.op === "ins" ? "ins" : "del";
+      return (
+        <Tag key={i} data-mark={t(span.op === "ins" ? "diff.inserted" : "diff.deleted")} className="diff-break">
+          <span aria-hidden="true">↵</span>
+          <span className="visually-hidden">{t("diff.lineBreak")}</span>
+        </Tag>
+      );
+    }
     const link = links[i];
     const note = link ? <LinkNote run={link} titles={titles} /> : null;
     // A link inserted or deleted whole takes its address with it; one with a word changed keeps it beside them.
     let from = i;
-    while (link && from > 0 && links[from - 1] === null && linkOf(row.spans[from - 1]!.marks)) from--;
-    const whole = row.spans.slice(from, i).every((s) => s.op === span.op);
-    const text = (
+    while (link && from > 0 && links[from - 1] === null && linkOf(spans[from - 1]!.marks)) from--;
+    const whole = spans.slice(from, i).every((s) => s.op === span.op);
+    const after = whole ? null : note;
+    const text = spanText(span.text, span.marks, code, t);
+    const changed =
+      span.changes !== undefined && span.changes.length > 0 ? (
+        <span className="diff-mark-change" data-change={span.changes.join(" ")}>
+          {text}
+        </span>
+      ) : (
+        text
+      );
+    const content = (
       <>
-        {marked(span.text, span.marks)}
+        {changed}
         {whole ? note : null}
       </>
     );
-    const after = whole ? null : note;
     if (span.op === "ins")
       return (
         <Fragment key={i}>
-          <ins data-mark={t("diff.inserted")}>{text}</ins>
+          <ins data-mark={t("diff.inserted")}>{content}</ins>
           {after}
         </Fragment>
       );
     if (span.op === "del")
       return (
         <Fragment key={i}>
-          <del data-mark={t("diff.deleted")}>{text}</del>
+          <del data-mark={t("diff.deleted")}>{content}</del>
           {after}
         </Fragment>
       );
     return (
       <Fragment key={i}>
-        {text}
+        {content}
         {after}
       </Fragment>
     );
   });
+  return (
+    <>
+      {rendered}
+      {notes.map((change) => (
+        <span key={change} className="diff-change-note" data-change={change}>
+          {t("diff.formattingChanged")}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** A block edited in place: the after side's element (paragraph, heading, code), its words kept, inserted or deleted. */
+function EditedBlock({ row, titles, attrs }: { row: Extract<RichTextRow, { kind: "edited" }>; titles: Titles; attrs: ChangeAttrs }) {
   const block = row.after as { type: string; attrs?: { level?: number } };
   if (block.type === "heading") {
     const level = Math.min(6, Math.max(1, block.attrs?.level ?? 2));
-    return createElement(`h${level}`, { className: "block block-edited" }, ...spans);
+    return createElement(`h${level}`, { className: "block block-edited", ...attrs }, <InlineSpans spans={row.spans} titles={titles} />);
   }
   if (block.type === "codeBlock")
     return (
-      <pre className="block block-edited">
-        <code>{spans}</code>
+      <pre className="block block-edited" {...attrs}>
+        <code>
+          <InlineSpans spans={row.spans} titles={titles} code />
+        </code>
       </pre>
     );
-  return <p className="block block-edited">{spans}</p>;
+  return (
+    <p className="block block-edited" {...attrs}>
+      <InlineSpans spans={row.spans} titles={titles} />
+    </p>
+  );
+}
+
+/** A cell's blocks as the site renders them (a table cell holds blocks, usually a paragraph). */
+function CellContent({ cell, model, titles }: { cell: TableHeaderNode | TableCellNode; model: FormModel; titles: Titles }) {
+  return (
+    <>
+      {(cell.content ?? []).map((block, i) => (
+        <WholeBlock key={i} block={block} model={model} titles={titles} />
+      ))}
+    </>
+  );
+}
+
+function CellTag({ cell, children }: { cell: TableHeaderNode | TableCellNode; children: React.ReactNode }) {
+  const attrs = cell.attrs;
+  const colSpan = attrs?.colspan && attrs.colspan > 1 ? attrs.colspan : undefined;
+  const rowSpan = attrs?.rowspan && attrs.rowspan > 1 ? attrs.rowspan : undefined;
+  return cell.type === "tableHeader" ? (
+    <th colSpan={colSpan} rowSpan={rowSpan}>{children}</th>
+  ) : (
+    <td colSpan={colSpan} rowSpan={rowSpan}>{children}</td>
+  );
+}
+
+function CellDiff({ cell, model, titles }: { cell: TableCellDiff; model: FormModel; titles: Titles }) {
+  const { t } = useI18n();
+  if (cell.kind === "same" || cell.kind === "edited") {
+    return (
+      <CellTag cell={cell.after}>
+        {cell.kind === "same" ? <CellContent cell={cell.after} model={model} titles={titles} /> : <InlineSpans spans={cell.spans} titles={titles} />}
+      </CellTag>
+    );
+  }
+  return (
+    <CellTag cell={cell.cell}>
+      <span className="visually-hidden">{t(cell.kind === "added" ? "diff.added" : "diff.removed")}</span>
+      <CellContent cell={cell.cell} model={model} titles={titles} />
+    </CellTag>
+  );
+}
+
+function WholeRow({ row, model, titles }: { row: TableRowNode; model: FormModel; titles: Titles }) {
+  return (
+    <>
+      {(row.content ?? []).map((cell, i) => (
+        <CellTag key={i} cell={cell}>
+          <CellContent cell={cell} model={model} titles={titles} />
+        </CellTag>
+      ))}
+    </>
+  );
+}
+
+/** Rows of a paired table: unchanged rows folded away (the header row always shown), changed rows by cell. */
+function TableDiff({ row, model, titles, rowAttrs }: { row: Extract<RichTextRow, { kind: "table" }>; model: FormModel; titles: Titles; rowAttrs: (rowIndex: number) => ChangeAttrs }) {
+  const { t } = useI18n();
+  const rowColumns = (r: TableRowDiff) => (r.kind === "edited" ? r.cells.length : r.kind === "same" ? r.after.content.length : r.row.content.length);
+  const columns = Math.max(...row.rows.map(rowColumns), 1);
+  const body: React.ReactNode[] = [];
+  let sameRun: TableRowDiff[] = [];
+  const flush = () => {
+    if (sameRun.length === 0) return;
+    body.push(
+      <tr key={`fold-${body.length}`} className="diff-table-fold">
+        <td colSpan={columns}>{t("diff.unchangedRows", { count: sameRun.length })}</td>
+      </tr>,
+    );
+    sameRun = [];
+  };
+  row.rows.forEach((r, i) => {
+    if (r.kind === "same" && i > 0) {
+      sameRun.push(r);
+      return;
+    }
+    flush();
+    const key = `row-${i}`;
+    if (r.kind === "same") {
+      body.push(
+        <tr key={key} className="diff-table-row diff-table-same">
+          <WholeRow row={r.after} model={model} titles={titles} />
+        </tr>,
+      );
+    } else if (r.kind === "edited") {
+      body.push(
+        <tr key={key} className="diff-table-row diff-table-edited" {...rowAttrs(i)}>
+          {r.cells.map((cell, j) => (
+            <CellDiff key={j} cell={cell} model={model} titles={titles} />
+          ))}
+        </tr>,
+      );
+    } else if (r.kind === "removed") {
+      body.push(
+        <tr key={key} className="diff-table-row diff-table-removed" aria-label={t("diff.removed")} {...rowAttrs(i)}>
+          <WholeRow row={r.row} model={model} titles={titles} />
+        </tr>,
+      );
+    } else {
+      body.push(
+        <tr key={key} className="diff-table-row diff-table-added" aria-label={t("diff.added")} {...rowAttrs(i)}>
+          <WholeRow row={r.row} model={model} titles={titles} />
+        </tr>,
+      );
+    }
+  });
+  flush();
+  return (
+    <div className="diff-table-scroll" role="region" aria-label={t("diff.table")} tabIndex={0} data-testid="diff-table-scroll">
+      <table className="diff-table">
+        <tbody>{body}</tbody>
+      </table>
+    </div>
+  );
+}
+
+/** A list item's blocks as the site renders them. */
+function ListItemContent({ item, model, titles }: { item: { content?: readonly unknown[] }; model: FormModel; titles: Titles }) {
+  return (
+    <>
+      {(item.content ?? []).map((block, i) => (
+        <WholeBlock key={i} block={block as RichBlock} model={model} titles={titles} />
+      ))}
+    </>
+  );
+}
+
+/** A paired list, item by item: unchanged items kept, changed ones word-diffed inside their paragraph, and added or removed items whole. */
+function ListDiff({ row, model, titles, attrs }: { row: Extract<RichTextRow, { kind: "list" }>; model: FormModel; titles: Titles; attrs: ChangeAttrs }) {
+  const { t } = useI18n();
+  const Tag = row.after.type === "orderedList" ? "ol" : "ul";
+  const start = row.after.type === "orderedList" ? (row.after as { attrs?: { start?: number } }).attrs?.start : undefined;
+  const children = row.items.map((item: ListItemDiff, i) => {
+    if (item.kind === "same") return <li key={i}><ListItemContent item={item.after} model={model} titles={titles} /></li>;
+    if (item.kind === "edited") return <li key={i}><InlineSpans spans={item.spans} titles={titles} /></li>;
+    if (item.kind === "removed") {
+      return (
+        <li key={i} className="list-item-removed">
+          <span className="visually-hidden">{t("diff.removed")}</span>
+          <ListItemContent item={item.item} model={model} titles={titles} />
+        </li>
+      );
+    }
+    return (
+      <li key={i} className="list-item-added">
+        <span className="visually-hidden">{t("diff.added")}</span>
+        <ListItemContent item={item.item} model={model} titles={titles} />
+      </li>
+    );
+  });
+  return (
+    <div className="block block-list" {...attrs}>
+      {createElement(Tag, typeof start === "number" && start !== 1 ? { start } : null, ...children)}
+    </div>
+  );
 }
 
 /** A run of unchanged blocks, collapsed: how many, opened on demand. */
@@ -537,18 +767,30 @@ function SameBlocks({ blocks, model, titles }: { blocks: RichBlock[]; model: For
  * A rich-text change in one column, as the site would render it: unchanged blocks collapsed, a block edited in place
  * with its inserted and deleted words marked, and blocks added or removed whole.
  */
-export function RichTextDiff({ before, after, titles, model }: { before: JsonValue; after: JsonValue; titles: Titles; model: FormModel }) {
+export function RichTextDiff({ before, after, titles, model, changePath }: { before: JsonValue; after: JsonValue; titles: Titles; model: FormModel; changePath?: string | undefined }) {
   const { t } = useI18n();
-  const rows = diffRichText(before, after);
+  const ctx = useContext(DiffChanges);
+  const rows = useMemo(() => diffRichText(before, after), [before, after]);
+  const keyOf = (i: number, tableRow?: number) => (ctx === null ? undefined : richTextChangeKey(ctx.part, changePath ?? "", i, tableRow));
+  const attrs = (i: number, tableRow?: number) => changeAttrs(keyOf(i, tableRow), ctx?.current);
   if (rows.length === 0) return <p className="muted">{t("diff.empty")}</p>;
   return (
     <div className="rich-diff rich-text">
       {rows.map((row, i) => {
         if (row.kind === "same") return <SameBlocks key={i} blocks={row.blocks} model={model} titles={titles} />;
-        if (row.kind === "edited") return <EditedBlock key={i} row={row} titles={titles} />;
+        if (row.kind === "edited") return <EditedBlock key={i} row={row} titles={titles} attrs={attrs(i)} />;
+        if (row.kind === "table") return <TableDiff key={i} row={row} model={model} titles={titles} rowAttrs={(r) => attrs(i, r)} />;
+        if (row.kind === "list") return <ListDiff key={i} row={row} model={model} titles={titles} attrs={attrs(i)} />;
+        const whole = <WholeBlock block={row.block} model={model} titles={titles} />;
         return (
-          <div key={i} className={`block block-${row.kind}`} role="group" aria-label={t(row.kind === "added" ? "diff.added" : "diff.removed")}>
-            <WholeBlock block={row.block} model={model} titles={titles} />
+          <div key={i} className={`block block-${row.kind}`} role="group" aria-label={t(row.kind === "added" ? "diff.added" : "diff.removed")} {...attrs(i)}>
+            {row.block.type === "table" ? (
+              <div className="diff-table-scroll" role="region" aria-label={t("diff.table")} tabIndex={0} data-testid="diff-table-scroll">
+                {whole}
+              </div>
+            ) : (
+              whole
+            )}
           </div>
         );
       })}
@@ -598,19 +840,22 @@ function Side({ side, value, def, scope, model, titles }: { side: "before" | "af
 }
 
 /** One value's change: rendered rich text, a component list by component, or the values before and after by their kind. */
-function ValueDiff({ path, label, def, scope, before, after, model, titles }: { path: string; label: string; def: FieldDef | null; scope: Scope | null; before: JsonValue; after: JsonValue; model: FormModel; titles: Titles }) {
+function ValueDiff({ path, changePath, label, def, scope, before, after, model, titles }: { path: string; changePath?: string | undefined; label: string; def: FieldDef | null; scope: Scope | null; before: JsonValue; after: JsonValue; model: FormModel; titles: Titles }) {
   const { t } = useI18n();
+  const ctx = useContext(DiffChanges);
   const unchanged = canonical(before) === canonical(after);
   const richText = def?.kind === "richText" || (def === null && [before, after].every((v) => v === null || isRichText(v)) && [before, after].some(isRichText));
   const components = def?.kind === "components" || (def === null && [before, after].every((v) => v === null || (Array.isArray(v) && v.every(isComponentItem))) && [before, after].some((v) => Array.isArray(v) && v.length > 0));
   const inner = (value: JsonValue) => scopeInside(def, value, scope);
+  const keyPath = changePath ?? path;
+  const attrs = richText || ctx === null ? {} : changeAttrs(`p${ctx.part}:${keyPath}`, ctx.current);
   return (
-    <div className="field-diff" data-field={path} data-kind={richText ? "richText" : components ? "components" : (def?.kind ?? "other")}>
+    <div className="field-diff" data-field={path} data-kind={richText ? "richText" : components ? "components" : (def?.kind ?? "other")} {...attrs}>
       <h4 className="field-name">
         {label} {unchanged ? <span className="muted">{t("diff.unchangedField")}</span> : null}
       </h4>
       {richText ? (
-        <RichTextDiff before={before} after={after} titles={titles} model={model} />
+        <RichTextDiff before={before} after={after} titles={titles} model={model} changePath={keyPath} />
       ) : components ? (
         <ul className="component-rows">
           {diffComponents(before, after).map((row) => (
@@ -628,10 +873,10 @@ function ValueDiff({ path, label, def, scope, before, after, model, titles }: { 
 }
 
 /** A top-level field's change, whole: its label from the model and its values by kind. */
-export function FieldDiff({ field, type, model, before, after, titles }: { field: string; type: string; model: FormModel; before: JsonValue; after: JsonValue; titles: Titles }) {
+export function FieldDiff({ field, type, model, before, after, titles, changePath }: { field: string; type: string; model: FormModel; before: JsonValue; after: JsonValue; titles: Titles; changePath?: string | undefined }) {
   const { t } = useI18n();
   const d = describe(model, { type }, field, t);
-  return <ValueDiff path={field} label={d.label} def={d.def} scope={d.scope} before={before} after={after} model={model} titles={titles} />;
+  return <ValueDiff path={field} changePath={changePath} label={d.label} def={d.def} scope={d.scope} before={before} after={after} model={model} titles={titles} />;
 }
 
 const ITEM_STATUS = { added: "diff.added", removed: "diff.removed", replaced: "diff.replaced", changed: "diff.changed" } as const;
@@ -639,6 +884,7 @@ const ITEM_STATUS = { added: "diff.added", removed: "diff.removed", replaced: "d
 /** One item of a keyed list: added, removed or replaced whole, or the fields that changed inside it. */
 function ItemChange({ item, type, model, titles, types }: { item: ItemChanges; type: string; model: FormModel; titles: Titles; types: ReadonlyMap<string, string | null> }) {
   const { t } = useI18n();
+  const ctx = useContext(DiffChanges);
   const list = describe(model, { type }, item.list, t, types);
   const objectScope: Scope | null = list.def?.kind === "objects" && list.def.object ? objectOf(list.def, list.scope) : null;
   // An item of a list of plain objects has no type of its own (the change names the component it is in).
@@ -661,8 +907,9 @@ function ItemChange({ item, type, model, titles, types }: { item: ItemChanges; t
     ) : (
       <JsonView value={v} />
     );
+  const wholeAttrs = item.status === "changed" || ctx === null ? {} : changeAttrs(`p${ctx.part}:${item.path}`, ctx.current);
   return (
-    <li className={`component-row component-${status}`} data-item={item.path}>
+    <li className={`component-row component-${status}`} data-item={item.path} {...wholeAttrs}>
       <p title={t("diff.key", { key: item.key })}>
         <span className={`badge badge-${status}`}>{t(ITEM_STATUS[item.status])}</span> <strong>{typeName}</strong>
         {summary ? <span className="component-summary"> {summary}</span> : null}
@@ -684,7 +931,8 @@ function ItemChange({ item, type, model, titles, types }: { item: ItemChanges; t
       ) : (
         item.fields.map((change) => {
           const d = describe(model, scope, change.path, t);
-          return <ValueDiff key={change.path} path={change.path} label={d.label} def={d.def} scope={d.scope} before={change.before} after={change.after} model={model} titles={titles} />;
+          const full = `${item.path}.${change.path}`;
+          return <ValueDiff key={change.path} path={change.path} changePath={full} label={d.label} def={d.def} scope={d.scope} before={change.before} after={change.after} model={model} titles={titles} />;
         })
       )}
     </li>
@@ -699,6 +947,7 @@ const ORDER_STATUS = { moved: "diff.moved", added: "diff.new", removed: "diff.re
  */
 function OrderDiff({ order, type, model, types, values }: { order: OrderChange; type: string; model: FormModel; types: ReadonlyMap<string, string | null>; values: ReadonlyMap<string, JsonValue> }) {
   const { t } = useI18n();
+  const ctx = useContext(DiffChanges);
   const list = describe(model, { type }, order.list, t, types);
   const objectScope: Scope | null = list.def?.kind === "objects" && list.def.object ? objectOf(list.def, list.scope) : null;
   // Each item by its type and summary (from the item itself, or its value elsewhere in the diff), else by where it was.
@@ -731,7 +980,7 @@ function OrderDiff({ order, type, model, types, values }: { order: OrderChange; 
     </div>
   );
   return (
-    <li className="component-row component-moved" data-order={order.list}>
+    <li className="component-row component-moved" data-order={order.list} {...(ctx === null ? {} : changeAttrs(`p${ctx.part}:${order.list}#order`, ctx.current))}>
       <p>
         {moved ? <span className="badge badge-moved">{t("diff.reordered")}</span> : <span className="badge badge-added">{t("diff.insertedInPlace")}</span>}
         {list.inner.length > 0 ? <span className="muted"> {list.inner}</span> : null}
@@ -770,7 +1019,7 @@ export function FieldChanges({ group, type, model, titles }: { group: FieldChang
       <ul className="component-rows">
         {group.whole !== null ? (
           <li className="component-row">
-            <FieldDiff field={group.field} type={type} model={model} before={group.whole.before} after={group.whole.after} titles={titles} />
+            <FieldDiff field={group.field} changePath={group.whole.path} type={type} model={model} before={group.whole.before} after={group.whole.after} titles={titles} />
           </li>
         ) : null}
         {group.rows.map((row) => {

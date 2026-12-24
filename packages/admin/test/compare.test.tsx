@@ -66,6 +66,10 @@ async function frameOf(side: "before" | "after"): Promise<HTMLIFrameElement> {
 }
 const siteOf = (iframe: HTMLIFrameElement) => windows.get(iframe)!;
 const sent = (iframe: HTMLIFrameElement, type: string) => siteOf(iframe).postMessage.mock.calls.map((c) => c[0] as { type: string; [key: string]: unknown }).filter((m) => m.type === type);
+const display = async (testId: string) => {
+  if (screen.queryByTestId(testId) === null) fireEvent.click(screen.getByTestId("compare-display"));
+  fireEvent.click(await screen.findByTestId(testId));
+};
 
 function fromSite(iframe: HTMLIFrameElement, data: Json, origin = SITE_ORIGIN) {
   act(() => void window.dispatchEvent(new MessageEvent("message", { data, origin, source: siteOf(iframe) as unknown as Window })));
@@ -101,16 +105,17 @@ describe("the compare route", () => {
     await waitFor(() => expect(sent(after, "aronia:outline").at(-1)).toBeDefined());
     const solid = sent(after, "aronia:outline").at(-1)!;
     expect(solid["style"]).toBe("solid");
-    expect(solid["entries"]).toContainEqual({ entry: ids.gardenTalk, paths: ["summary", "starts", "body"] });
-    // Each side labels an entry with its type and its own title; one the changeset creates has no title before.
+    // Only the selected entry is outlined (an open changeset and a published one): its changed paths.
+    expect(solid["entries"]).toHaveLength(1);
+    expect(solid["entries"]).toContainEqual(expect.objectContaining({ entry: ids.gardenTalk, paths: ["summary", "starts", "body"] }));
     expect((solid["labels"] as Record<string, string>)[ids.gardenTalk]).toMatch(/^.+: Garden talk in April$/);
     const dashed = sent(before, "aronia:outline").at(-1)!;
     expect(dashed["style"]).toBe("dashed");
     await waitFor(() => expect((sent(before, "aronia:outline").at(-1)!["labels"] as Record<string, string>)[ids.gardenTalk]).toMatch(/^.+: Garden talk in April$/));
     const labels = sent(before, "aronia:outline").at(-1)!["labels"] as Record<string, string>;
-    expect(labels[ids.springHours]).not.toContain("Spring opening hours");
+    expect(Object.keys(labels)).toEqual([ids.gardenTalk]);
     // Outline changes off: the outlines go.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Outline changes" }));
+    await display("compare-outline");
     await waitFor(() => expect(sent(after, "aronia:outline").at(-1)!["entries"]).toEqual([]));
   });
 
@@ -127,7 +132,7 @@ describe("the compare route", () => {
     expect(relayed(after)).toEqual([]);
     fromSite(before, scroll);
     expect(relayed(after)).toHaveLength(1);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Scroll together" }));
+    await display("compare-together");
     fromSite(after, scroll);
     expect(relayed(before)).toHaveLength(1);
   });
@@ -184,8 +189,7 @@ describe("the compare route", () => {
     await waitFor(() => expect(within(picker).getByText("Page")).toBeTruthy());
     await frameOf("after");
     expect(document.querySelector(".compare-frames")!.getAttribute("data-device")).toBe("phone");
-    expect(screen.getByTestId("compare-flip-hint").textContent).toBe("F flips");
-    fireEvent.click(screen.getByTestId("compare-device-desktop"));
+    await display("compare-device-desktop");
     await waitFor(() => expect((router.state.location.search as { device?: string }).device).toBe("desktop"));
     expect(document.querySelector(".compare-frames")!.getAttribute("data-device")).toBe("desktop");
   });
@@ -234,9 +238,21 @@ describe("the compare route", () => {
     const { router } = open(at());
     const rail = await screen.findByTestId("compare-rail");
     const pages = await within(rail).findAllByTestId("compare-page");
-    expect(pages.map((p) => p.textContent)).toEqual(["/garden-talk-in-april", "/Used by Welcome to the library"]);
+    // Its own address, and the pages that use it folded away under one disclosure.
+    expect(pages.map((p) => p.textContent)).toEqual(["/garden-talk-in-april"]);
+    // An open changeset's moved entry carries its Moved badge.
+    const moved = within(rail).getAllByTestId("compare-entry").find((e) => e.textContent?.includes("Board members"))!;
+    expect(within(moved).getByText("Moved")).toBeTruthy();
+    const toggle = within(rail).getByTestId("compare-uses-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toBe("Used on 1 other page");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    // Its items lead with the page's title, its path second.
+    const all = await within(rail).findAllByTestId("compare-page");
+    expect(all.map((p) => p.textContent)).toEqual(["/garden-talk-in-april", "Welcome to the library/"]);
     expect(within(rail).getByTestId("compare-without-page").textContent).toBe("Used by 1 entry without a page.");
-    fireEvent.click(pages[1]!);
+    fireEvent.click(all[1]!);
     await waitFor(() => expect((router.state.location.search as { path?: string }).path).toBe("/"));
     await waitFor(async () => expect(new URL((await frameOf("before")).src).searchParams.get("path")).toBe("/"));
     expect(new URL((await frameOf("after")).src).searchParams.get("path")).toBe("/");
@@ -415,13 +431,17 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
     expect(frameNow("after")).toBe(after);
   });
 
-  it("says an entry is on no page once that is known", async () => {
+  it("shows the text alone for an entry without any page once that is known", async () => {
     const { after, answer } = await openHeld("nowhere");
     await pick("Board members");
     expect(frameNow("after")).toBe(after);
     await answer(ids.board);
-    expect(await screen.findByText("No page to show")).toBeTruthy();
+    expect(await screen.findByTestId("compare-diff")).toBeTruthy();
     expect(screen.queryByTestId("compare-frame-after")).toBeNull();
+    expect(screen.queryByTestId("compare-drawer")).toBeNull();
+    // An entry without a page has no view switch: it shows its text alone.
+    expect(screen.queryByTestId("compare-view-text")).toBeNull();
+    expect(screen.queryByTestId("compare-view-pages")).toBeNull();
   });
 
   it("opens a page of another site at that site's preview address, at the page itself", async () => {
@@ -552,9 +572,11 @@ describe("the ways in", () => {
   });
 
   it("reads and writes its address", () => {
-    expect(readCompareSearch({ entry: "e1", path: "news", device: "phone", locale: "", resume: "n1" })).toEqual({ entry: "e1", path: "/news", device: "phone", resume: "n1" });
-    expect(readCompareSearch({ device: "tablet" })).toEqual({});
-    expect(compareHref("c1", { entry: "e1", path: "/a b", device: "phone" })).toBe("/admin/changesets/c1/compare?entry=e1&path=%2Fa+b&device=phone");
+    expect(readCompareSearch({ entry: "e1", path: "news", device: "phone", view: "both", locale: "", resume: "n1" })).toEqual({ entry: "e1", path: "/news", device: "phone", view: "both", resume: "n1" });
+    expect(readCompareSearch({ device: "tablet", view: "cards" })).toEqual({});
+    expect(readCompareSearch({ view: "text-and-page" })).toEqual({});
+    expect(readCompareSearch({ view: "textAndPage" })).toEqual({});
+    expect(compareHref("c1", { entry: "e1", path: "/a b", device: "phone", view: "text" })).toBe("/admin/changesets/c1/compare?entry=e1&path=%2Fa+b&device=phone&view=text");
   });
 });
 

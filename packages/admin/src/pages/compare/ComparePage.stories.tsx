@@ -37,6 +37,12 @@ export const NewPage: Story = { args: { search: { entry: ids.springHours } } };
 /** A page the changeset moves: each frame at its own address. */
 export const MovedPage: Story = { args: { search: { entry: ids.board } } };
 
+/** Text and page: the diff beside one frame, with a Before/After toggle (the default for an entry that only changed text). */
+export const TextAndPage: Story = { args: { search: { view: "both" } } };
+
+/** The text alone, full height: the changed text leads and the pages are one choice away. */
+export const TextOnly: Story = { args: { search: { view: "text" } } };
+
 /** Frames drawn at a phone's width on a wide screen. */
 export const PhoneWidth: Story = { args: { search: { device: "phone" } } };
 
@@ -50,7 +56,7 @@ export const Flipped: Story = { globals: { viewport: { value: "tablet", isRotate
 export const OpenNotInReview: Story = { args: { id: changesets.april }, parameters: { fakeHost: compareHost(changesets.april) } };
 
 /**
- * A published changeset (M24-B2): Before this changeset and As it published it, when and by whom in the bar, Looked at ticks,
+ * A published changeset (M24-B2): Before this changeset and Published version, when and by whom in the bar, Checked ticks,
  * at an entry published again since (the note says After still shows this changeset's version).
  */
 export const Published: Story = { args: { id: changesets.published }, parameters: { fakeHost: publishedCompareHost() } };
@@ -58,7 +64,7 @@ export const Published: Story = { args: { id: changesets.published }, parameters
 /** A page a published changeset created: Before this changeset has a placeholder. */
 export const PublishedCreated: Story = { args: { id: changesets.published, search: { entry: ids.springHours } }, parameters: { fakeHost: publishedCompareHost() } };
 
-/** A page a published changeset unpublished: As it published it has a placeholder naming its last address. */
+/** A page a published changeset unpublished: Published version has a placeholder naming its last address. */
 export const PublishedUnpublished: Story = { args: { id: changesets.published, search: { entry: ids.readingRoom } }, parameters: { fakeHost: publishedCompareHost() } };
 
 /** A page a published changeset moved: both sides at today's address, the note naming the old one. */
