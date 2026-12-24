@@ -39,14 +39,23 @@ public static class AccessGrants
             return access.LocalDeveloperAllowed ? UserAccess.Everything : new UserAccess([], [], false);
         }
         var user = await store.GetUserAsync(userId, cancellationToken).ConfigureAwait(false);
+        return Of(access, userId, user, user is null or { DisabledAt: not null } ? [] : await store.GetGrantsAsync(userId, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>A user's access from their row (null: they have none) and stored grants, as read already.</summary>
+    public static UserAccess Of(AccessOptions access, string userId, UserRow? user, IReadOnlyList<UserGrantRow> storedGrants)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+        if (userId == Actor.LocalDeveloperId)
+        {
+            return access.LocalDeveloperAllowed ? UserAccess.Everything : new UserAccess([], [], false);
+        }
         if (user?.DisabledAt is not null)
         {
             return new UserAccess([], [], true) { Since = user.CreatedAt };
         }
         // A grant the local developer stored applies on a development host only (docs/spec/09-security.md#identity).
-        var stored = (user is null ? [] : await store.GetGrantsAsync(userId, cancellationToken).ConfigureAwait(false))
-            .Where(g => access.LocalDeveloperAllowed || !g.LocalDeveloper)
-            .ToList();
+        var stored = storedGrants.Where(g => access.LocalDeveloperAllowed || !g.LocalDeveloper).ToList();
         var grants = access.GrantsOf(userId).Concat(stored.Select(g => new GrantedRole(g.Role, g.Limits))).Distinct().ToList();
         var roles = grants.Select(g => g.Role).Distinct(StringComparer.Ordinal).ToList();
         return new UserAccess(roles, AccessRules.GrantedSomewhere(grants, access.AllRoles), false) { Since = user?.CreatedAt, Grants = grants };

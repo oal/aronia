@@ -85,6 +85,8 @@ public sealed class GraphQLProperties
         Const(new Scalar("heading")), Const(new Scalar("summary")), Const(new Scalar("slug")), Const(new Scalar("publishedOn")), Const(new Rich("body")),
         // Fields with a visibility (M20-B): left out for an anonymous reader, the members' note shown in a preview.
         Const(new Scalar("memberNote")), Const(new Scalar("editorNote")),
+        // Computed values, with and without one of their own.
+        Const(new Scalar("memberNoteLine")), Const(new Scalar("editorNoteLine")), Const(new Scalar("seoLine")),
         depth >= 2 ? Const(new Stub("author", false)) : Gen.OneOf(Const(new Stub("author", false)), AuthorFields().Select(f => (Sel)new Expand("author", false, [("author", f)]))),
         depth >= 2 ? Const(new Stub("tags", true)) : Gen.OneOf(Const(new Stub("tags", true)), TagFields(depth + 1).Select(f => (Sel)new Expand("tags", true, [("tag", f)]))),
         // Ref<IPage>: GraphQL's interface Page, REST's per-type selection on the reference.

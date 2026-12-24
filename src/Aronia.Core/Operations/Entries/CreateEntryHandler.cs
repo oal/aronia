@@ -62,6 +62,10 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             // The lock taken below, before the siblings' keys are read, is then the same one.
             await MoveEntryHandler.LockPlacementAsync(ctx, siteId!, target.Changeset?.Id, parentRef.Id, ct).ConfigureAwait(false);
             parentId = await CheckParentAsync(ctx, type, parentRef, siteId!, target.Layer, ct).ConfigureAwait(false);
+            if (type.IsTreePage && !ctx.DepthCheckedByPublish && await ctx.Content.GetTreeDepthAsync(parentRef.Id, target.Changeset?.Id, ct).ConfigureAwait(false) >= RoutePaths.MaxDepth)
+            {
+                throw Routing.TooDeep(null, null, "/parent");
+            }
         }
         else if (type.IsTreePage && !type.AllowsRoot)
         {
@@ -100,7 +104,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             if (op.After is null && op.Before is null)
             {
                 sortKey = FractionalIndex.Between(target.Changeset is { } layer
-                    ? await MoveEntryHandler.LastKeyAsync(ctx, layer.Id, siteId!, parentId, id, ct).ConfigureAwait(false)
+                    ? ctx.PlanEntries?.LastKeys.TryGetValue((layer.Id, siteId!, parentId), out var known) == true ? known : await MoveEntryHandler.LastKeyAsync(ctx, layer.Id, siteId!, parentId, id, ct).ConfigureAwait(false)
                     : await ctx.Content.GetLastChildKeyAsync(siteId!, parentId, ct).ConfigureAwait(false), null);
             }
             else
@@ -166,6 +170,18 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             {
                 created["parent"] = parentId?.ToString();
                 created["sortKey"] = sortKey;
+                if (ctx.PlanEntries?.LastKeys is { } lastKeys)
+                {
+                    // A page put after all its siblings is the last one now; one placed among them is looked up again.
+                    if (op.After is null && op.Before is null)
+                    {
+                        lastKeys[(changeset.Id, siteId!, parentId)] = sortKey;
+                    }
+                    else
+                    {
+                        lastKeys.Remove((changeset.Id, siteId!, parentId));
+                    }
+                }
             }
             await ctx.Content.InsertChangeAsync(new ChangeRow(changeset.Id, id, null, ChangeKinds.Create, created, ctx.Now, ctx.Actor.ToRef()), ct).ConfigureAwait(false);
         }

@@ -254,6 +254,9 @@ public enum ConflictReason
     /// <summary>The run has finished, so it can't be cancelled.</summary>
     RunFinished,
 
+    /// <summary>The caller has as many unfinished runs as one actor may have: another starts when one of them ends.</summary>
+    TooManyRuns,
+
     /// <summary>The address is a user who has signed in already (or is disabled), so there is nobody to invite.</summary>
     UserExists,
 
@@ -355,6 +358,12 @@ public enum ValidationReason
     /// <summary>A page or manual redirect would be at an address of the CMS, which shares its host name with the site, or of the front end.</summary>
     AddressReserved,
 
+    /// <summary>A page would be at a path longer than one may be (<c>RoutePaths.MaxBytes</c>).</summary>
+    PathTooLong,
+
+    /// <summary>A page would be more levels below its site's root than one may be (<c>RoutePaths.MaxDepth</c>).</summary>
+    TreeTooDeep,
+
     /// <summary>Singletons can't be deleted.</summary>
     Singleton,
 
@@ -399,6 +408,9 @@ public enum UnavailableReason
 
     /// <summary>The admin assistant is off on this host (M22): no model configured, a restored database, or a site-only host.</summary>
     AssistantOff,
+
+    /// <summary>A run was taken up several times without getting further: its workers stopped each time.</summary>
+    RunInterrupted,
 }
 
 public enum RateLimitedReason

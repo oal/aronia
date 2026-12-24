@@ -53,7 +53,7 @@ public static partial class OpenApiDocument
             {
                 ["title"] = "Aronia Authoring API",
                 ["version"] = "v1",
-                ["description"] = "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token."
+                ["description"] = "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes."
                     + (catalog.Operations.Any(o => o.Metadata.Module is not null) ? " An operation with x-aronia-module comes with that module: a host without it answers 404 not_found." : ""),
                 ["x-aronia-catalog-hash"] = catalog.Hash,
             },
@@ -238,6 +238,11 @@ public static partial class OpenApiDocument
         result["x-aronia-dry-run"] = m.DryRunnable;
         result["x-aronia-destructive"] = m.Destructive;
         result["x-aronia-long-running"] = m.LongRunning;
+        if (hasBody && m.MaxInputBytes != InputSizes.Default)
+        {
+            // Unless a host sets another; what every other operation takes is said in the document's description.
+            result["x-aronia-max-input-bytes"] = m.MaxInputBytes;
+        }
         if (m.Module is not null)
         {
             result["x-aronia-module"] = m.Module;

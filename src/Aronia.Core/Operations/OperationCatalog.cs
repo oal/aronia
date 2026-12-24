@@ -98,7 +98,7 @@ public sealed class OperationCatalog
             var m = op.Metadata;
             sb.Append(m.Name).Append('|').Append(m.Effect).Append('|').Append(m.Scope).Append('|').Append(m.Idempotent)
                 .Append('|').Append(string.Join(",", m.RequiredPermissions)).Append('|').Append(m.Destructive).Append('|').Append(m.LongRunning)
-                .Append('|').Append(string.Join(",", m.Reasons))
+                .Append('|').Append(string.Join(",", m.Reasons)).Append('|').Append(m.MaxInputBytes)
                 .Append('|').Append(op.Http?.Method).Append(' ').Append(op.Http?.Path)
                 .Append('|').Append(InputSchema(op).GetRawText())
                 .Append('|').Append(ResultSchema(op).GetRawText())
@@ -146,6 +146,18 @@ public sealed class OperationCatalog
             {
                 described["minimum"] = minimum;
                 described["maximum"] = maximum;
+            }
+        }
+        // [MaxItems] and [MaxLength] are the schema's own, which binding checks before it looks inside: a list's, an object's properties and a text's.
+        if (context.PropertyInfo is { AttributeProvider: { } limits } limited && schema is JsonObject bounded)
+        {
+            if (limits.GetCustomAttributes(typeof(MaxItemsAttribute), true) is [MaxItemsAttribute items, ..])
+            {
+                bounded[limited.PropertyType == typeof(JsonObject) ? "maxProperties" : "maxItems"] = items.Count;
+            }
+            if (limits.GetCustomAttributes(typeof(MaxLengthAttribute), true) is [MaxLengthAttribute length, ..])
+            {
+                bounded["maxLength"] = length.Length;
             }
         }
         return schema;

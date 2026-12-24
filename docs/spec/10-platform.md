@@ -609,13 +609,31 @@ public sealed class NotifySlack : IEventHandler
   - **Storage**, in the host's database and system schema, made by the package's startup task (never by the system
     migrations, so hosts without the package need no pgvector): `CREATE EXTENSION IF NOT EXISTS vector` (in the system
     schema when it isn't installed yet; its type and operators are then named through the schema it lives in),
-    `vector_meta` (the model and dimensions the index was built for, and when a full build finished) and
+    `vector_meta` (the model and dimensions the index was built for, when a full build finished, and `fields`: which
+    fields' text it holds, by type) and
     `vector_chunks` (`site_id`, `entry_id`, `locale`, `chunk`, `type`, `visibility`, `text_hash`, `embedding
     vector(Dimensions)`, an HNSW index with `vector_cosine_ops`). Another model or dimensions at startup drop and make
     `vector_chunks` again (under an advisory lock), and the indexer builds it from the published documents.
-  - **Chunks.** A published document's text is its title and its `[Searchable]` fields (rich text block by block),
+  - **Chunks.** A published document's text is its title and its `[Searchable]` fields without personal data (rich text block by block),
     as paragraphs packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with
     `ChunkOverlap` (200) repeated, at most `MaxChunksPerDocument` (64); one row per (entry, locale, site) chunk.
+  - **What the provider gets.** Those chunks, for every published entry, the ones only members may read included: a
+    search finds them for the readers they admit, which takes an embedding. And what visitors search for, in the
+    vector modes. Never a field with a visibility, and never a `[PersonalData]` field: neither goes in a chunk, though full-text search, which
+    stays in the database, has personal data where the field is `[Searchable]`. A title that is a personal field's text is
+    left out too. A component's or plain object's values aren't in any chunk (rich text gives its blocks' text only), so there are no nested
+    ones to leave out. Whether the site's text may go to the provider at all is the operator's decision; one on the
+    host's own network (Ollama) keeps it there.
+  - **When a field becomes personal data** (or gets a visibility), the index holds text it shouldn't. The indexer compares `vector_meta.fields`
+    with the applied model on every pass; when they differ it first removes the chunks of the types that had such a
+    field, whether or not the provider answers, then builds the index again. An index from before it kept `fields`
+    is treated as one that held personal data, so upgrading rebuilds it only where the model has some. What a provider already received is
+    beyond the host's reach.
+  - **After a rolling deploy with such a change**, have the index built once more. A worker still on the previous version of Aronia (the one
+    that sent personal data) or of the model can embed an entry by the old rule after the new one has rebuilt, and that chunk stays until the
+    entry is published again or the index is built again. Once the last old host has stopped, run
+    `UPDATE aronia.vector_meta SET fields = NULL, built_at = NULL WHERE id = 1` (with the site's own schema name): a worker's next pass builds the index, and sends the provider only text it has no embedding for. Stopping
+    the old workers before the new version starts avoids it.
   - **The indexer** (`VectorIndexer`, consumer `search.vector`, the worker role's `VectorIndexService` every
     `IndexInterval`, 5 s, or when events are committed) works like the full-text one: it claims the events after its
     cursor, re-embeds every entry they name (and removes what is no longer published), rebuilds everything after
@@ -723,7 +741,7 @@ decompression-bomb checks):
   cuts the stream off at that type's limit (`Aronia:Media:MaxImageBytes` 30 MB, `MaxVideoBytes` 1 GB,
   `MaxAudioBytes` 200 MB, `MaxFileBytes` 100 MB), refuses an image made of too many parts (below), reads an image's header (no decoding) and refuses one over
   `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose metadata has coordinates (the
-  re-encoded file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). Coordinates are EXIF's GPS latitude and
+  re-encoded file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`; no copy stays behind when that fails partway). Coordinates are EXIF's GPS latitude and
   longitude, XMP's GPS properties (UTF-8 or UTF-16, and the same names in a content credential's JSON or CBOR), and the position of a
   video a phone keeps behind a photo; empty ones don't count. The name of a place (a city, a country, a sublocation) is text someone wrote for the photo, not
   a coordinate, and an image without coordinates is stored byte for byte. Metadata that a file has in parts is put together

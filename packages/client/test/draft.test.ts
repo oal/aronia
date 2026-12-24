@@ -46,6 +46,10 @@ type Article = Entry<
     memberPick?: boolean | null;
     editorNote?: string | null;
     memberFile?: AssetStub<"file"> | null;
+    // Computed values with rules of their own.
+    memberNoteLine?: string | null;
+    editorNoteLine?: string | null;
+    seoLine: string | null;
   }
 >;
 
@@ -98,6 +102,9 @@ const draft: Draft<Article> = {
     memberPick: null,
     editorNote: null,
     memberFile: null,
+    memberNoteLine: null,
+    editorNoteLine: null,
+    seoLine: null,
   },
 };
 

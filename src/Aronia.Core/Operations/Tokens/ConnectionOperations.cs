@@ -224,9 +224,11 @@ public sealed record CreateClient : IOperation<CreatedClient>, IValidatableOpera
     public required string Name { get; init; }
 
     /// <summary>The roles its tokens act with.</summary>
+    [MaxItems(100)]
     public required IReadOnlyList<string> Roles { get; init; }
 
     /// <summary>The scopes its tokens may carry. Default <c>content:read content:write</c>.</summary>
+    [MaxItems(100)]
     public IReadOnlyList<string>? Scopes { get; init; }
 
     public IEnumerable<ProblemError> Validate()

@@ -784,7 +784,8 @@ public static class SchemaPlanner
         }
         PlanTreeRules(previous, type, steps);
         PlanSingleton(previous, type, steps);
-        if (!Same(previous.Manifest.Computed, type.Manifest.Computed))
+        // Their rules change nothing stored: those are steps of their own, below.
+        if (!Same(ShapesOf(previous), ShapesOf(type)))
         {
             var removed = (previous.Manifest.Computed ?? []).Where(c => !(type.Manifest.Computed ?? []).Any(n => n.Key == c.Key && n.Kind == c.Kind && n.Nullable == c.Nullable)).ToList();
             steps.Add(new SchemaStep
@@ -854,6 +855,15 @@ public static class SchemaPlanner
             if (previous.Computed.FirstOrDefault(c => c.Key == computed.Key) is { } old)
             {
                 PlanEnumRenames(previous, type, old, computed, code, history, steps, ref rebuildForRename);
+                PlanFieldVisibility(type, old, computed, steps, GroupRenames(steps));
+                if (PermissionChange(old, computed) is { } permission)
+                {
+                    steps.Add(new SchemaStep
+                    {
+                        Kind = SchemaStepKind.AlterField, Type = key, Field = computed.Key, ConsumerSafe = true,
+                        Description = Change($"{key}.{computed.Key}", [permission], check: false),
+                    });
+                }
             }
         }
 
@@ -1488,12 +1498,20 @@ public static class SchemaPlanner
             changes.Add(tighter ? "allow fewer rich-text nodes or marks" : "allow more rich-text nodes or marks");
             check |= tighter;
         }
-        if (old.Manifest.RequiresPermission != field.Manifest.RequiresPermission)
+        if (PermissionChange(old, field) is { } permission)
         {
-            changes.Add(field.Manifest.RequiresPermission is { } permission ? $"require the permission {permission}" : "require no permission");
+            changes.Add(permission);
         }
         return (safe, check);
     }
+
+    private static string? PermissionChange(FieldSchema old, FieldSchema field) =>
+        old.Manifest.RequiresPermission == field.Manifest.RequiresPermission ? null
+        : field.Manifest.RequiresPermission is { } permission ? $"require the permission {permission}" : "require no permission";
+
+    /// <summary>A type's computed values without their rules: what its documents hold.</summary>
+    private static List<ManifestComputed> ShapesOf(ContentTypeSchema type) =>
+        [.. (type.Manifest.Computed ?? []).Select(c => c with { RequiresPermission = null, PersonalData = false, Visibility = null })];
 
     private static string Change(string path, List<string> changes, bool check) =>
         $"Change '{path}': {string.Join(", ", changes)}" + (check ? " (published values that break the new rules stay until they are published again)" : "");

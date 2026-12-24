@@ -725,6 +725,11 @@ HTTP client for .NET.
 - **`[Include]`** on a template or component view names the references to read whole. `[Include("Author", "Company")]` goes
   a level deeper. The analyzer reports a name the type doesn't have. Reading an `Entry` that wasn't included
   throws, naming the include to add; a reference that was included and isn't live is `null`.
+- **An instance has what its visitor may read.** A field or computed value whose `[Visibility]` doesn't admit the visitor is `null`, or an
+  empty list, in a template's `Entry`, a query's entries and an included reference's, so `@if (Entry.MemberTeaser is { } teaser)` is all a page
+  needs. The page of a visitor with groups is `private`; the one without the value may be kept by any cache. `[RequiresPermission]` and
+  `[PersonalData]` hide nothing from a site's visitors, on a field or a computed value: use `[Visibility]` for that
+  ([04](04-schema.md#computed-values-rules)).
 - **A small typed query** reads lists:
 
   ```csharp
@@ -830,10 +835,9 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   stays whole there and is cut by the shaper. A field the
   reader isn't shown is never named or read as an input, put in the model or written to the document; those inputs
   don't make the answer restricted, only returned fields (and `where`/`sort`/counts on a field with a visibility) do,
-  so a projected computed value is as cacheable as REST's `select` of the same key. Computed values are public stored
-  fields, not automatically restricted by the visibility of their inputs; `[Visibility]` on a computed property is
-  refused by the generator, so derive computed values only from fields the intended readers may see, or narrow the
-  entry's visibility.
+  so a projected computed value is as cacheable as REST's `select` of the same key. A computed value isn't
+  restricted by the visibility of its inputs, only by its own ([04](04-schema.md#computed-values-rules)): a projection
+  reads one its rule doesn't admit the reader to as null (an empty list for a list, a value type's default), never from the getter.
   The selector is parsed, checked and compiled once per structural expression shape in a bounded cache (literal
   constants and their types are part of the key); captured closure values are parameters of the cached delegate, so
   each call supplies its own captures without recompiling. The selector may chain LINQ operators that keep or return

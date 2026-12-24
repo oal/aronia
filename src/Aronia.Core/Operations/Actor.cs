@@ -171,6 +171,13 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     public DateTimeOffset? TokenExpiresAt { get; init; }
 
     /// <summary>
+    /// Until when what was read of the token and its user's rights is trusted without asking again (set by
+    /// <see cref="Tokens.TokenAuthenticator"/>, which <see cref="OperationExecutor"/> asks): null for one that has to be asked about.
+    /// </summary>
+    [JsonIgnore]
+    internal Tokens.SignInLook? Look { get; init; }
+
+    /// <summary>
     /// When the user's row was created, as the token named it (<c>details.userSince</c>): work stored to run later as this
     /// actor (a run, a scheduled changeset, an approval) counts only while that same row exists, never for a later user
     /// with the same id (<see cref="Access.StoredActors"/>).

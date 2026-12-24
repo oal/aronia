@@ -43,6 +43,7 @@ public static class ReasonCatalog
     public static IReadOnlyList<ReasonRef> Common { get; } =
     [
         ReasonRef.From(UsageReason.BadInput),
+        ReasonRef.From(UsageReason.TooComplex),
         ReasonRef.From(UsageReason.BadConfirmToken),
         ReasonRef.From(UnauthenticatedReason.MissingToken),
         ReasonRef.From(UnauthenticatedReason.InvalidToken),
@@ -85,7 +86,7 @@ public static class ReasonCatalog
         Info(UsageReason.ImageTooLarge, "The image's dimensions exceed the pixel limit (read from its header, before decoding).", "Scale the image down before uploading it (Aronia:Media:MaxPixels)."),
         Info(UsageReason.BadDocument, "A GraphQL document doesn't parse, isn't valid against the schema (aronia.graphql), or doesn't say which operation to run.", "Check the document against the committed aronia.graphql; errors[] carries the locations."),
         Info(UsageReason.BadVariables, "A GraphQL operation's variables don't coerce to their declared types (a missing required one, an unknown input field, a wrong type).", "Send variables that match the operation's declarations; the error names the variable and the path inside it."),
-        Info(UsageReason.TooComplex, "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields; the cost budget of what a read, a batch or a GraphQL operation asks for; a where with too many terms; a request body that is too large; an answer whose references and shared components come to too much.", "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:CostBudget, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."),
+        Info(UsageReason.TooComplex, "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields; the cost budget of what a read, a batch or a GraphQL operation asks for; a where with too many terms; a request body that is too large; a plan whose steps come before too many of the parents they need; an answer whose references and shared components come to too much.", "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:CostBudget, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."),
         Info(UsageReason.UnsafeUrl, "A webhook URL isn't an absolute http(s) URL, or points to a private, loopback or link-local address outside development.", "Use a public https URL, or allow private targets in development (Aronia:Webhooks:AllowPrivateTargets)."),
         Info(UsageReason.MethodNotAllowed, "The API has the path, but not for the request's method (HTTP 405).", "Use a method the Allow header lists."),
         Info(UsageReason.BadConfirmToken, "The confirm token is unknown, expired, or was issued for another actor, operation or input.", "Run the operation with dryRun=true again and confirm with the token it returns."),
@@ -167,6 +168,7 @@ public static class ReasonCatalog
         Info(ConflictReason.IdempotencyKeyReused, "The Idempotency-Key was used for a different request in the last 24 hours.", "Use a new key for a new request; reuse a key only to retry the same request."),
         Info(ConflictReason.ApprovalStale, "What was confirmed or approved has changed since: the confirm token's dry run, or the changeset or plan a person approved (an edit after approval drops it).", "Run the dry run again and confirm with its new token; for an approval, request a review again and have it approved as it is now."),
         Info(ConflictReason.RunFinished, "The run has finished, so it can't be cancelled.", "Read the run's result instead."),
+        Info(ConflictReason.TooManyRuns, "You have as many unfinished runs as one actor may have at once.", "Wait until one of them ends (runs.list), or cancel one (runs.cancel), then start this one."),
         Info(ConflictReason.SchemaMismatch, "The sync source runs another schema than this environment: sync moves content, not schema.",
             "Deploy the same content model to both environments (apply the schema plan on the older one), then sync again."),
         Info(ConflictReason.SyncSourceChanged, "The sync source is another environment or database than the one the stored cursor was read from (it was restored or replaced).",
@@ -199,6 +201,8 @@ public static class ReasonCatalog
             "Move it under a page outside its subtree; for a changeset that can't publish, move one of the pages out of the loop in the changeset."),
         Info(ValidationReason.RedirectLoop, "The redirect would lead back to itself.", "Point it at a page, not a redirect chain back to it."),
         Info(ValidationReason.AddressReserved, "The address belongs to the CMS, which shares its host name with the site (/admin, /api and the rest), or to the site's front end (/__aronia).", "Choose another address, or give the CMS a host name of its own."),
+        Info(ValidationReason.PathTooLong, "The change would put the page, or one below it, at a path of more than 2048 bytes (UTF-8), longer than the one it has. A draft of such a page has no URL.", "Give the page, or one above it, a shorter slug, or move it up."),
+        Info(ValidationReason.TreeTooDeep, "The change would put the page, or one below it, more than 64 levels below its site's root page, deeper than it is.", "Put the page further up."),
         Info(ValidationReason.Singleton, "Singletons can't be deleted.", "Change its fields instead."),
 
         Info(NeedsConfirmationReason.ConfirmTokenRequired, "The operation needs the confirm token from its dry run here (an agent publishing, say).", "Run it with dryRun=true, show the result, then repeat it with the confirmToken."),
@@ -218,6 +222,8 @@ public static class ReasonCatalog
         Info(UnavailableReason.LockTableFull, "The database had no room for another lock, so the operation was rolled back.", "Try again when less is running; if it happens again, raise max_locks_per_transaction on the Postgres server and restart it."),
         Info(UnavailableReason.EntriesBusy, "Another operation was writing very many entries at once and held every entry's lock for longer than a write waits. Nothing was changed.", "Try again when it is done (Retry-After); raising max_locks_per_transaction on the Postgres server lets larger operations run beside other writes."),
         Info(UnavailableReason.AssistantOff, "The admin assistant is off on this host: no model is configured (Aronia:Assistant:Models), the database was restored from another environment, or this is a site-only host.", "Configure a model, or adopt the database (aronia env adopt); aronia doctor says why it is off."),
+        Info(UnavailableReason.RunInterrupted, "A run was taken up several times and never finished its next steps: its worker stopped, or lost the database, each time. What it finished before is kept in its changeset, unpublished.",
+            "See the host's log for why it stopped, then apply the plan again, which resumes the run."),
         Info(UnavailableReason.BlobStoreUnavailable, "The blob store didn't take the file (a folder that isn't writable, a bucket or container out of reach). Nothing was uploaded.",
             "Upload it again later; the host's log says why."),
         Info(UnavailableReason.RestoredDatabase, "The database belongs to another environment (a restored copy): jobs, webhooks, email and other outbound work are off here.",

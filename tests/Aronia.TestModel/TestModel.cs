@@ -266,6 +266,10 @@ public sealed partial record Author : IEntry
     [PersonalData]
     public string? Email { get; init; }
 
+    /// <summary>A computed value with personal data.</summary>
+    [Computed, PersonalData]
+    public string? EmailLine => Email is null ? null : $"Email: {Email}";
+
     /// <summary>Retired: still served, read-only, until it is pruned.</summary>
     [Retired]
     public string? Nickname { get; init; }
@@ -344,6 +348,22 @@ public sealed partial record Article : IPage<Article>
     /// <summary>A members-only file (M20-D's check of a restricted asset in a field with a visibility).</summary>
     [Visibility("members")]
     public Asset<Aronia.Assets.File>? MemberFile { get; init; }
+
+    /// <summary>A computed value with the rule of the field it reads.</summary>
+    [Computed, Visibility("members")]
+    public partial string? MemberNoteLine { get; }
+
+    private string? ComputeMemberNoteLine() => MemberNote is null ? null : $"Note: {MemberNote}";
+
+    /// <summary>A computed value for authoring only.</summary>
+    [Computed, Visibility(Visibility.Nobody)]
+    public partial string? EditorNoteLine { get; }
+
+    private string? ComputeEditorNoteLine() => EditorNote is null ? null : $"Note: {EditorNote}";
+
+    /// <summary>A computed value a webhook's reader gets with the permission only.</summary>
+    [Computed, RequiresPermission<SeoPermission>]
+    public string? SeoLine => Seo.Title is null ? null : $"SEO: {Seo.Title}";
 }
 
 /// <summary>A taxonomy term whose label is per locale, with a built-in parent term.</summary>

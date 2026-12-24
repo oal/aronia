@@ -33,6 +33,10 @@ public sealed class TokenLineageConcurrencyTests
         Token(id, kind, null, new JsonObject { ["parent"] = parent.Id.ToString() },
             new ActorRef(ActorKind.Service, "service:" + parent.Id, null), site);
 
+    /// <summary>Gives a user the administrator's role: an operation goes by the rights stored, not by those of the actor it is given.</summary>
+    private static async Task AdministratorAsync(AroniaTestHost host, string user) =>
+        (await host.Authoring.PutJson($"users/{user}/roles", new JsonObject { ["roles"] = new JsonArray("admin") })).Expect(HttpStatusCode.OK);
+
     private static async Task WaitForAdvisoryWaiterAsync(AroniaTestHost host)
     {
         var until = DateTime.UtcNow.AddSeconds(10);
@@ -211,6 +215,7 @@ public sealed class TokenLineageConcurrencyTests
                 with { ExpiresAt = rootExpires }, Ct);
             await setup.CommitAsync(Ct);
         }
+        await AdministratorAsync(host, user);
         var actor = new Actor(ActorKind.User, user, "Kari", TokenAudiences.Authoring, ["*"])
         {
             Permissions = [Permissions.All],
@@ -254,9 +259,10 @@ public sealed class TokenLineageConcurrencyTests
             await setup.Operations.InsertTokenAsync(Token(rootId, TokenKinds.OAuth, user, new JsonObject { ["session"] = sessionId.ToString(), ["audience"] = TokenAudiences.Authoring })
                 with { ExpiresAt = now.AddDays(1) }, Ct);
             await setup.Operations.InsertTokenAsync(Token(serviceId, TokenKinds.Service, null, new JsonObject { ["parent"] = rootId.ToString() },
-                new ActorRef(ActorKind.Service, "service:" + rootId, null)), Ct);
+                new ActorRef(ActorKind.Service, "service:" + rootId, null)) with { Roles = ["admin"] }, Ct);
             await setup.CommitAsync(Ct);
         }
+        await AdministratorAsync(host, user);
         var actor = new Actor(ActorKind.Service, "service:" + serviceId, "child", TokenAudiences.Authoring, ["*"])
         {
             Permissions = [Permissions.All],
@@ -297,6 +303,7 @@ public sealed class TokenLineageConcurrencyTests
                 new JsonObject { ["authorization"] = authorizationId.ToString(), ["audience"] = TokenAudiences.Authoring }) with { ExpiresAt = now.AddDays(1) }, Ct);
             await setup.CommitAsync(Ct);
         }
+        await AdministratorAsync(host, user);
         var actor = new Actor(ActorKind.User, user, "Kari", "Client", ["*"])
         {
             Permissions = [Permissions.All],

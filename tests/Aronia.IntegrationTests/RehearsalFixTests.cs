@@ -94,7 +94,7 @@ public sealed class RehearsalFixTests
     {
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
         var roles = new JsonArray();
-        for (var i = 0; i < 20_000; i++)
+        for (var i = 0; i < 100; i++)
         {
             roles.Add((JsonNode)i);
         }

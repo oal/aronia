@@ -311,8 +311,10 @@ public interface IIdentityStore
 
     /// <summary>
     /// A transaction-scoped advisory lock on a user's access: shared by every write the user makes through the operation
-    /// executor (taken before its first write; it assigns no transaction id, ADR 0022), exclusive for <c>users.delete</c>,
-    /// so a deletion waits for the user's writes in flight and the writes after it see that the user is gone.
+    /// executor (taken before its first read; it assigns no transaction id, ADR 0022), exclusive for what changes what they may
+    /// do (<c>users.setRoles</c>, <c>users.invite</c> with roles, <c>users.disable</c>, <c>users.delete</c>, a provider's sign-in that
+    /// changes their mapped roles, a recovery that replaces their ways in): it waits for the user's writes in flight, and
+    /// the writes after it read the user's rights as it left them.
     /// </summary>
     ValueTask LockUserAccessAsync(string userId, bool exclusive, CancellationToken ct);
 
@@ -425,8 +427,11 @@ public interface IIdentityStore
     /// <summary>Marks a link used, once: true for the one caller that claimed it (unexpired and unused).</summary>
     ValueTask<bool> ClaimLinkAsync(byte[] tokenHash, DateTimeOffset now, CancellationToken ct);
 
-    /// <summary>Removes a user's unused links of a kind (a new invitation replaces the old ones).</summary>
-    ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct);
+    /// <summary>
+    /// Removes a user's unused links of a kind (a new invitation replaces the old ones): all of them, or, with
+    /// <paramref name="askedForOnly"/>, those nobody else made (<see cref="UserLinkRow.CreatedBy"/> is null).
+    /// </summary>
+    ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct, bool askedForOnly = false);
 
     /// <summary>Queues an account email (the <c>users.recovery</c> job handles it outside the request or operation).</summary>
     ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct);

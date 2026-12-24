@@ -834,6 +834,11 @@ validation computed, and so runs the code once for each document. Sync sets such
 ([11](11-dx-testing.md#environment-sync)). Computed values in input are ignored. Until a schema change's
 documents are rebuilt, they keep their previous values.
 
+A computed value has **rules of its own**: `[Visibility]`, `[RequiresPermission]` and `[PersonalData]` on the property hold for it as for a
+stored field ([04](04-schema.md#computed-values-rules)). It doesn't take them from the fields it is computed from, which would hide a word
+count because the text is for members. The build warns (`ARN0041`) of a getter that reads a field with a visibility or personal data when the
+value doesn't declare the same.
+
 ## Assets
 
 - An asset is an entry whose content type derives from a built-in asset type (`Image`, `Video`, `Audio`, `File`).
@@ -1007,6 +1012,14 @@ their anchor ([Routes](#routes)).
   - They are stored in a routes table, unique per (site, locale, path) for canonical routes.
   - **Tree pages store full paths.** A publish recomputes the entry and its subtree. Subtree moves are rare and
     usually small.
+  - **A path has at most 2 048 bytes (UTF-8), and a page is at most 64 levels below its site's root page.** A change that
+    puts a page beyond either (its own publish, a slug or a move above it, a mount, a category's slug) is `validation`/`pathTooLong` or
+    `treeTooDeep`, on every storage. Creating a page or moving one, with the pages below it, is `treeTooDeep` in the shared draft and in a
+    changeset too; a draft whose path is too long is kept, without a URL in its layer, as those below it are. **A page that is beyond a
+    limit already stays editable**: only a change that takes it further (deeper than it is, a longer path than it has, or had last
+    when it is taken down) is refused, so its text can be published, it can be moved up (in a changeset also back, no deeper than it is published) or taken down, and a slug above it can change to one no longer. A
+    schema plan that recomputes routes never refuses either, so an update of the model can't be stopped by a page that is there. Environment
+    sync's steps aren't refused for depth: its publish checks, and sets aside what is too deep ([11](11-dx-testing.md#environment-sync)).
   - **Anchored routes are stored relative to their anchor:** the anchor plus the rest of the path (`2027/hello`).
     An anchor is a mount page, or a prefix taken from a referenced entry, stored as a non-resolving `anchor` route
     keyed by that entry (`/en/products/bikes`). Resolving a path finds the longest anchor prefix, then looks up the

@@ -9,7 +9,7 @@ namespace Aronia.Plans;
 /// <summary>
 /// What a plan's steps read about the entries it locked up front (<see cref="PlanExecutor.LockAsync"/>), read for all of
 /// them at once (<see cref="IContentStore.GetEntryInputsAsync"/>) instead of once per step: their rows, the inputs of the
-/// view <see cref="EntryLoader.LoadAsync"/> builds, their heads for references, and the plan's changeset's changes.
+/// view <see cref="EntryLoader.LoadAsync"/> builds, and their heads for references.
 /// Nobody else writes those entries while the plan holds their locks, and a hit is exactly what a fresh read would return:
 /// a step that writes an entry drops what is kept of it, and anything else that changes something drops everything
 /// (<see cref="OperationContext.StepAsync"/>, <see cref="Forget"/>, <see cref="Clear"/>). The operation's rules don't
@@ -20,12 +20,11 @@ internal sealed class PlanEntries
     private readonly Dictionary<Guid, EntryRow?> _rows = [];
     private readonly Dictionary<Guid, EntryInputs> _inputs = [];
     private readonly Dictionary<Guid, EntryHead> _heads = [];
-    private readonly Dictionary<Guid, IReadOnlyList<ChangeRow>> _changes = [];
 
     /// <summary>Reads the entries with these ids (locked by the caller) in a fixed number of statements.</summary>
     public static async ValueTask<PlanEntries> ReadAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
-        var entries = new PlanEntries();
+        var entries = ctx.PlanEntries is { } before ? new PlanEntries { LastKeys = before.LastKeys } : new PlanEntries();
         var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
         foreach (var id in ids)
         {
@@ -94,35 +93,34 @@ internal sealed class PlanEntries
         Changes = [.. inputs.Changes.Select(c => c with { Payload = (JsonObject)c.Payload.DeepClone() })],
     };
 
-    /// <summary>A changeset's structural changes (<see cref="IContentStore.GetChangesAsync(Guid, CancellationToken)"/>), read once until something changes.</summary>
-    public async ValueTask<IReadOnlyList<ChangeRow>> ChangesAsync(OperationContext ctx, Guid changeset, CancellationToken ct)
-    {
-        if (!_changes.TryGetValue(changeset, out var changes))
-        {
-            _changes[changeset] = changes = await ctx.Content.GetChangesAsync(changeset, ct).ConfigureAwait(false);
-        }
-        return changes;
-    }
+    /// <summary>
+    /// The greatest key under each parent as the plan's changeset leaves its pages (<see cref="MoveEntryHandler.LastKeyAsync"/>),
+    /// read once per parent: whoever adds a page there holds the parent's placement lock to the end of its transaction, so only
+    /// the plan's own creates raise it. Kept through creates and updates, unlike the rest.
+    /// </summary>
+    public Dictionary<(Guid Changeset, string Site, Guid? Parent), string?> LastKeys { get; private init; } = [];
 
-    /// <summary>A step wrote the entry (its drafts, parts or revision): what is kept of it, and the changes, are read again.</summary>
+    /// <summary>A step wrote the entry (its drafts, parts or revision): what is kept of it is read again.</summary>
     public void Forget(Guid id)
     {
         _rows.Remove(id);
         _inputs.Remove(id);
         _heads.Remove(id);
-        _changes.Clear();
     }
 
     /// <summary>
     /// A step changed something else (created, moved, placed, deleted or unpublished an entry, recorded a change): it may
-    /// have written other entries too (siblings re-keyed, a subtree), so everything is read again.
+    /// have written other entries too (siblings re-keyed, a subtree), so everything is read again. A
+    /// <paramref name="created"/> page leaves the last keys, which its create brought up to date.
     /// </summary>
-    public void Clear()
+    public void Clear(bool created = false)
     {
         _rows.Clear();
         _inputs.Clear();
         _heads.Clear();
-        _changes.Clear();
+        if (!created)
+        {
+            LastKeys.Clear();
+        }
     }
-
 }

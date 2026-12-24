@@ -53,7 +53,7 @@ public static class GraphQLDocumentIds
     }
 }
 
-[Operation("graphql.registerDocuments", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.GraphQLRegister], Idempotent = true,
+[Operation("graphql.registerDocuments", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.GraphQLRegister], Idempotent = true, MaxInputBytes = InputSizes.Content,
     Summary = "Register trusted GraphQL documents, which the Query API runs in production by id (GET /api/query/v1/graphql?id=<sha256>): a front end's deploy pipeline sends the documents aronia codegen extracted (aronia graphql register). Each is checked against the current schema (parsed, within the limits, valid) and stored by the SHA-256 of its text, so registering one again changes nothing. One that doesn't check refuses the whole call.")]
 [HttpEndpoint("POST", "graphql/documents")]
 [OperationExample("Register a page's query", """{ "documents": ["query ArticlePage($path: String!) { resolve(path: $path) { __typename } }"] }""")]

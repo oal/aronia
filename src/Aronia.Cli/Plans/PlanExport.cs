@@ -140,23 +140,30 @@ internal static class PlanExport
         // Entries that aren't tree pages first, referenced ones before the entries that refer to them where the references
         // allow it (a cycle is fine: a plan creates its entries before its first step), then the tree pages in tree order.
         var sorted = new List<string>();
-        var state = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Both walks keep their own stack: content says how long a chain of references, or a tree, is.
+        var visiting = new Stack<(string Id, IEnumerator<string> References)>();
         void Visit(string id)
         {
-            if (state.GetValueOrDefault(id) != 0)
+            if (visited.Add(id))
             {
-                return;
+                visiting.Push((id, exported[id].References.Where(r => exported.TryGetValue(r, out var e) && !e.Tree).GetEnumerator()));
             }
-            state[id] = 1;
-            foreach (var dependency in exported[id].References.Where(r => exported.TryGetValue(r, out var e) && !e.Tree))
-            {
-                Visit(dependency);
-            }
-            sorted.Add(id);
         }
         foreach (var id in order.Where(id => !exported[id].Tree))
         {
             Visit(id);
+            while (visiting.TryPeek(out var top))
+            {
+                if (top.References.MoveNext())
+                {
+                    Visit(top.References.Current);
+                }
+                else
+                {
+                    sorted.Add(visiting.Pop().Id);
+                }
+            }
         }
         var trees = order.Where(id => exported[id].Tree).ToList();
         var children = trees.GroupBy(id => exported[id].Parent is { } p && exported.ContainsKey(p) ? p : "", StringComparer.OrdinalIgnoreCase)
@@ -165,17 +172,14 @@ internal static class PlanExport
         {
             children[parent] = await TreeOrderAsync(connection, parent.Length == 0 ? null : parent, exported[siblings[0]].Site, siblings, ct).ConfigureAwait(false);
         }
-        void Place(string id)
+        var places = new Stack<string>(Enumerable.Reverse(children.GetValueOrDefault("") ?? []));
+        while (places.TryPop(out var id))
         {
             sorted.Add(id);
-            foreach (var child in children.GetValueOrDefault(id) ?? [])
+            foreach (var child in Enumerable.Reverse(children.GetValueOrDefault(id) ?? []))
             {
-                Place(child);
+                places.Push(child);
             }
-        }
-        foreach (var top in children.GetValueOrDefault("") ?? [])
-        {
-            Place(top);
         }
         return new Export(sorted, exported, referenceNodes, schema);
     }

@@ -109,11 +109,14 @@ public sealed class AssistantCoreTests
         // entries.get: the value is gone, the field is named; a person's read has it.
         var read = await AsAsync(host, assistant, new GetEntry { Entry = new EntryRef(author), Locale = "en" });
         Assert.False(read.Fields.ContainsKey("email"));
-        Assert.Equal(["email"], read.Withheld);
+        // A computed value that is personal data goes as a field does.
+        Assert.False(read.Fields.ContainsKey("emailLine"));
+        Assert.Equal(["email", "emailLine"], read.Withheld);
         Assert.Equal("Kari Nordmann", read.Sys.Title);
         Assert.Equal("Writes", (string?)read.Fields["bio"]);
         var person = await host.ExecuteAsync(new GetEntry { Entry = new EntryRef(author), Locale = "en" });
         Assert.Equal("kari@example.com", (string?)person.Fields["email"]);
+        Assert.Equal("Email: kari@example.com", (string?)person.Fields["emailLine"]);
         Assert.Null(person.Withheld);
         // Without a value there is nothing to withhold; without the flag (SendPersonalData) nothing is withheld.
         var empty = await AsAsync(host, assistant, new GetEntry { Entry = new EntryRef(quiet), Locale = "en" });
@@ -129,7 +132,7 @@ public sealed class AssistantCoreTests
         var changeset = (await AsAsync(host, assistant, new CreateChangeset { Title = "Assistant: shorter bio" })).Id;
         var updated = await AsAsync(host, assistant, new UpdateEntry { Entry = new EntryRef(author), Locale = "en", Set = new JsonObject { ["bio"] = "Short" }, Changeset = changeset });
         Assert.False(updated.Entry.Fields.ContainsKey("email"));
-        Assert.Equal(["email"], updated.Entry.Withheld);
+        Assert.Equal(["email", "emailLine"], updated.Entry.Withheld);
         var inChangeset = await host.ExecuteAsync(new GetEntry { Entry = new EntryRef(author), Locale = "en", Changeset = changeset });
         Assert.Equal("kari@example.com", (string?)inChangeset.Fields["email"]);
         Assert.Equal("Short", (string?)inChangeset.Fields["bio"]);
@@ -142,11 +145,11 @@ public sealed class AssistantCoreTests
         Assert.Equal(["email"], held.Withheld);
         Assert.Equal("kari@example.com", (string?)(await host.ExecuteAsync(new GetVersion { Entry = new EntryRef(author), Version = version })).Fields["email"]);
         var asOf = await AsAsync(host, assistant, new GetEntry { Entry = new EntryRef(author) with { Version = version }, Locale = "en" });
-        Assert.Equal(["email"], asOf.Withheld);
+        Assert.Equal(["email", "emailLine"], asOf.Withheld);
 
         // The assistant may still set the field when the person tells it the value: no write is refused.
         var set = await AsAsync(host, assistant, new UpdateEntry { Entry = new EntryRef(author), Set = new JsonObject { ["email"] = "kari@example.org" }, Changeset = changeset });
-        Assert.Equal(["email"], set.Entry.Withheld);
+        Assert.Equal(["email", "emailLine"], set.Entry.Withheld);
         Assert.Equal("kari@example.org", (string?)(await host.ExecuteAsync(new GetEntry { Entry = new EntryRef(author), Changeset = changeset })).Fields["email"]);
     }
 

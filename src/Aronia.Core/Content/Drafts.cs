@@ -86,28 +86,40 @@ public static partial class Drafts
             }
             given.Add((path, null, true));
         }
-        var nested = given.Any(g => given.Any(o => IsInside(g.Path, o.Path)));
+        // The paths inside another one given, and the paths that have such a path inside them.
+        var paths = new HashSet<string>(given.Select(g => g.Path), StringComparer.Ordinal);
+        var (inside, around) = (new HashSet<string>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
+        foreach (var (path, _, _) in given)
+        {
+            foreach (var outer in Outers(path, paths))
+            {
+                inside.Add(path);
+                around.Add(outer);
+            }
+        }
+        var nested = inside.Count > 0;
         if (nested)
         {
             // Outer paths first (a stable sort, so the rest keep their order).
             given = [.. given.OrderBy(g => Depth(g.Path))];
         }
         var view = nested ? (JsonObject)snapshot.DeepClone() : snapshot;
+        var positions = new ItemPositions();
 
         var targets = new List<(string Path, JsonNode? Value, bool Unset, FieldSchema Field, List<PathSegment> Segments, string Pointer)>();
         foreach (var (path, value, isUnset) in given)
         {
             var (field, segments, pointer, current) = ResolveIn(path);
             targets.Add((path, value, isUnset, field, segments, pointer));
-            if (normalizer is not null && !isUnset && !(nested && given.Any(o => IsInside(path, o.Path))))
+            if (normalizer is not null && !isUnset && !inside.Contains(path))
             {
                 // What the write replaces doesn't count against its part's rich-text budget (a value inside another the
                 // patch writes is part of what that one replaces).
                 Budget(segments).Remaining += RichTextBudget.CountValue(normalizer.Schema, field, current, item: segments[^1].Key is not null);
             }
-            if (nested && given.Any(o => IsInside(o.Path, path)))
+            if (around.Contains(path))
             {
-                Lay(view, segments, isUnset ? field.CreateDefault() : value?.DeepClone());
+                Lay(view, segments, isUnset ? field.CreateDefault() : value?.DeepClone(), positions);
             }
         }
         foreach (var (path, value, isUnset, field, segments, pointer) in targets)
@@ -204,16 +216,15 @@ public static partial class Drafts
         {
             if (!nested || ReferenceEquals(view, snapshot))
             {
-                return Resolve(type, snapshot, path, normalizer?.Schema);
+                return Resolve(type, snapshot, path, normalizer?.Schema, positions);
             }
             try
             {
-                return Resolve(type, view, path, normalizer?.Schema);
+                return Resolve(type, view, path, normalizer?.Schema, positions);
             }
-            catch (ProblemException) when (given.Any(o => IsInside(path, o.Path)) && Resolves(path))
+            catch (ProblemException) when (inside.Contains(path) && Resolves(path))
             {
-                var outer = given.First(o => IsInside(path, o.Path)).Path;
-                throw BadPath(path, $"this patch also writes '{outer}' (whole, or with list ops), and what it writes there no longer has what the path addresses " +
+                throw BadPath(path, $"this patch also writes '{Outers(path, paths).First()}' (whole, or with list ops), and what it writes there no longer has what the path addresses " +
                     "(an op removes the item, or the value set whole leaves it out)");
             }
         }
@@ -222,7 +233,7 @@ public static partial class Drafts
         {
             try
             {
-                Resolve(type, snapshot, path, normalizer?.Schema);
+                Resolve(type, snapshot, path, normalizer?.Schema, positions);
                 return true;
             }
             catch (ProblemException)
@@ -236,19 +247,47 @@ public static partial class Drafts
     internal static bool IsInside(string path, string outer) =>
         path.Length > outer.Length && path.StartsWith(outer, StringComparison.Ordinal) && path[outer.Length] is '.' or '[';
 
+    /// <summary>
+    /// Those of <paramref name="paths"/> that <paramref name="path"/> is inside (<see cref="IsInside"/>), the outermost
+    /// first. Looks as deep as a value can be nested (<see cref="MaxDepth"/>): a longer path addresses nothing.
+    /// </summary>
+    internal static List<string> Outers(string path, HashSet<string> paths)
+    {
+        var found = new List<string>();
+        var lookup = paths.GetAlternateLookup<ReadOnlySpan<char>>();
+        var end = 0;
+        for (var depth = 0; depth < MaxDepth && end < path.Length; depth++)
+        {
+            var next = path.AsSpan(end + 1).IndexOfAny('.', '[');
+            if (next < 0)
+            {
+                break;
+            }
+            end += 1 + next;
+            if (lookup.TryGetValue(path.AsSpan(0, end), out var outer))
+            {
+                found.Add(outer);
+            }
+        }
+        return found;
+    }
+
+    /// <summary>How deep JSON is read, and so the most steps a path to anything stored has.</summary>
+    private const int MaxDepth = 64;
+
     private static int Depth(string path) => path.Count(c => c is '.' or '[');
 
     /// <summary>Puts a value the patch writes (as given) into its view, so the paths inside it resolve against it.</summary>
-    private static void Lay(JsonObject view, IReadOnlyList<PathSegment> segments, JsonNode? value)
+    private static void Lay(JsonObject view, IReadOnlyList<PathSegment> segments, JsonNode? value, ItemPositions positions)
     {
-        var container = Navigate(view, segments, out var leaf, out _);
+        var container = Navigate(view, segments, positions, out var leaf, out _);
         if (leaf.Key is { } key && container is JsonArray list)
         {
             if (value is JsonObject item && item["key"] is null)
             {
                 item["key"] = key;
             }
-            list[IndexOf(list, key)] = value;
+            positions.Replace(list, IndexOf(list, key, positions), value);
         }
         else if (leaf.Field is { } name && container is JsonObject obj)
         {
@@ -276,14 +315,15 @@ public static partial class Drafts
         // The copy is made when the first change applies: until then the snapshot is what it would hold.
         JsonObject? result = null;
         var applied = new List<(PreparedChange Change, JsonNode? Before, string? Component)>();
+        var positions = new ItemPositions();
         foreach (var change in prepared)
         {
-            var container = Navigate(result ?? snapshot, change.Segments, out var leaf, out var component);
+            var container = Navigate(result ?? snapshot, change.Segments, positions, out var leaf, out var component);
             JsonNode? before;
             if (leaf.Key is { } key)
             {
                 var list = (JsonArray)container!;
-                var index = IndexOf(list, key, change.Path);
+                var index = IndexOf(list, key, positions, change.Path);
                 before = list[index];
                 if (JsonNode.DeepEquals(before, change.Value))
                 {
@@ -292,10 +332,10 @@ public static partial class Drafts
                 if (result is null)
                 {
                     result = (JsonObject)snapshot.DeepClone();
-                    list = (JsonArray)Navigate(result, change.Segments, out _, out _)!;
+                    list = (JsonArray)Navigate(result, change.Segments, positions, out _, out _)!;
                     before = list[index];
                 }
-                list[index] = change.Value?.DeepClone();
+                positions.Replace(list, index, change.Value?.DeepClone());
             }
             else
             {
@@ -308,7 +348,7 @@ public static partial class Drafts
                 if (result is null)
                 {
                     result = (JsonObject)snapshot.DeepClone();
-                    obj = (JsonObject)Navigate(result, change.Segments, out _, out _)!;
+                    obj = (JsonObject)Navigate(result, change.Segments, positions, out _, out _)!;
                     before = obj[leaf.Field!];
                 }
                 obj[leaf.Field!] = change.Value?.DeepClone();
@@ -322,17 +362,19 @@ public static partial class Drafts
 
         var changes = new List<FieldChange>();
         var top = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var paths = new HashSet<string>(applied.Select(a => a.Change.Path), StringComparer.Ordinal);
         foreach (var (change, before, component) in applied)
         {
-            if (!top.Contains(change.Field, StringComparer.Ordinal))
+            if (seen.Add(change.Field))
             {
                 top.Add(change.Field);
             }
-            if (applied.Any(o => IsInside(change.Path, o.Change.Path)))
+            if (Outers(change.Path, paths).Count > 0)
             {
                 continue;
             }
-            var after = ValueAt(result, change.Segments);
+            var after = ValueAt(result, change.Segments, positions);
             if (change.Schema is { } field)
             {
                 FieldChanges.Of(field, change.Path, before, after, item: change.Segments[^1].Key is not null, changes, component);
@@ -347,10 +389,10 @@ public static partial class Drafts
     }
 
     /// <summary>The value a path holds in <paramref name="root"/>.</summary>
-    private static JsonNode? ValueAt(JsonObject root, IReadOnlyList<PathSegment> segments)
+    private static JsonNode? ValueAt(JsonObject root, IReadOnlyList<PathSegment> segments, ItemPositions positions)
     {
-        var container = Navigate(root, segments, out var leaf, out _);
-        return leaf.Key is { } key ? ((JsonArray)container!)[IndexOf((JsonArray)container!, key)] : ((JsonObject)container!)[leaf.Field!];
+        var container = Navigate(root, segments, positions, out var leaf, out _);
+        return leaf.Key is { } key ? ((JsonArray)container!)[IndexOf((JsonArray)container!, key, positions)] : ((JsonObject)container!)[leaf.Field!];
     }
 
     /// <summary>The top-level fields whose values differ from the base, in schema order.</summary>
@@ -407,12 +449,12 @@ public static partial class Drafts
         ArgumentNullException.ThrowIfNull(fields);
         ArgumentNullException.ThrowIfNull(path);
         var canonical = CanonicalPath(type, path);
-        var (field, segments, _, value) = Resolve(type, fields, canonical, type.Schema);
+        var (field, segments, _, value) = Resolve(type, fields, canonical, type.Schema, new ItemPositions());
         return (field, type.FindField(segments[0].Field!)!, value);
     }
 
     /// <summary>Parses a patch path into segments and finds the field it sets, with a JSON Pointer for errors and the value the path holds now.</summary>
-    private static (FieldSchema Field, List<PathSegment> Segments, string Pointer, JsonNode? Current) Resolve(IFieldSet type, JsonObject snapshot, string path, ContentSchema? schema)
+    private static (FieldSchema Field, List<PathSegment> Segments, string Pointer, JsonNode? Current) Resolve(IFieldSet type, JsonObject snapshot, string path, ContentSchema? schema, ItemPositions positions)
     {
         var segments = Parse(path);
         var field = type.FindField(segments[0].Field!) ?? throw UnknownField(type, segments[0].Field!, path);
@@ -431,7 +473,7 @@ public static partial class Drafts
                 {
                     throw BadPath(path, $"'{field.Key}' isn't a list of components or plain objects, so it can't be addressed by key");
                 }
-                var index = IndexOf(list, key, path);
+                var index = IndexOf(list, key, positions, path);
                 value = list[index];
                 pointer += "/" + index;
                 segments[i] = segment with { HasFields = true, PlainObject = field.Kind == FieldKind.Objects };
@@ -517,7 +559,7 @@ public static partial class Drafts
     }
 
     /// <summary>The object or list that holds the last segment of a path, and the type of the innermost component it is in.</summary>
-    private static JsonNode? Navigate(JsonObject root, IReadOnlyList<PathSegment> segments, out PathSegment leaf, out string? component)
+    private static JsonNode? Navigate(JsonObject root, IReadOnlyList<PathSegment> segments, ItemPositions positions, out PathSegment leaf, out string? component)
     {
         JsonNode? container = root;
         component = null;
@@ -528,7 +570,7 @@ public static partial class Drafts
             JsonNode? value;
             if (segment.Key is { } key)
             {
-                value = ((JsonArray)container!)[IndexOf((JsonArray)container!, key)];
+                value = ((JsonArray)container!)[IndexOf((JsonArray)container!, key, positions)];
             }
             else
             {
@@ -547,17 +589,8 @@ public static partial class Drafts
         return container;
     }
 
-    private static int IndexOf(JsonArray list, string key, string? path = null)
-    {
-        for (var i = 0; i < list.Count; i++)
-        {
-            if (list[i] is JsonObject item && item["key"] is JsonValue k && k.GetValueKind() == JsonValueKind.String && k.GetValue<string>() == key)
-            {
-                return i;
-            }
-        }
-        throw BadPath(path ?? key, $"there is no item with the key '{key}'");
-    }
+    private static int IndexOf(JsonArray list, string key, ItemPositions positions, string? path = null) =>
+        positions.Find(list, key) is >= 0 and var index ? index : throw BadPath(path ?? key, $"there is no item with the key '{key}'");
 
     private static ProblemException UnknownField(IFieldSet type, string key, string path)
     {

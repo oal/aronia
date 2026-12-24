@@ -175,7 +175,7 @@ public static class WebhookDocuments
         e.EntryId ?? (e.Payload["entry"] is JsonValue v && v.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) ? id : null);
 
     /// <summary>
-    /// What a reader may not see: the fields whose <c>[RequiresPermission]</c> it doesn't hold, on types, component types and
+    /// What a reader may not see: the fields (and computed values) whose <c>[RequiresPermission]</c> it doesn't hold, on types, component types and
     /// plain objects, under every key a value of theirs may be under, and the <c>sys</c> values derived from them (the title
     /// from a gated title field; the URL and alternates from a gated slug or a gated field the route names). For an actor that
     /// <see cref="Actor.WithholdsPersonalData"/>, <c>[PersonalData]</c> fields too.
@@ -285,13 +285,14 @@ public static class WebhookDocuments
     {
         foreach (var (key, value) in fields.ToList())
         {
-            var field = set.Fields.FirstOrDefault(f => f.IsReadFrom(key, set));
-            if (set.Fields.Any(f => gate.Hides(f) && f.IsReadFrom(key, set)))
+            var known = set.DocumentFields();
+            var field = known.FirstOrDefault(f => f.IsReadFrom(key, set));
+            if (known.Any(f => gate.Hides(f) && f.IsReadFrom(key, set)))
             {
                 fields.Remove(key);
-                if (value is not null && gate.Withholds(field!))
+                if (value is not null && known.FirstOrDefault(f => gate.Withholds(f) && f.IsReadFrom(key, set)) is { } personal)
                 {
-                    withheld.Add(field!.Key);
+                    withheld.Add(personal.Key);
                 }
                 continue;
             }
@@ -415,7 +416,7 @@ internal sealed class DocumentGate
     internal DocumentGate(ContentSchema? schema, Actor? reader, bool publicOnly = false)
     {
         (Schema, _reader, _publicOnly) = (schema, reader, publicOnly);
-        IsOpen = schema is null || !schema.Types.SelectMany(t => t.Fields).Concat(schema.Objects.SelectMany(o => o.Fields)).Any(Hides);
+        IsOpen = schema is null || !schema.Types.SelectMany(t => t.DocumentFields).Concat(schema.Objects.SelectMany(o => o.Fields)).Any(Hides);
         if (IsOpen)
         {
             return;
@@ -458,7 +459,7 @@ internal sealed class DocumentGate
         [("alt", ["alt"]), ("blob", ["url", "mediaType", "width", "height", "focalPoint", "placeholder", "presets"])];
 
     /// <summary>Whether a value stored under <paramref name="key"/> is of a field the reader may not see.</summary>
-    public bool HidesKey(ContentTypeSchema type, string key) => type.Fields.Any(f => Hides(f) && f.IsReadFrom(key, type));
+    public bool HidesKey(ContentTypeSchema type, string key) => type.DocumentFields.Any(f => Hides(f) && f.IsReadFrom(key, type));
 
     public bool HidesTitle(ContentTypeSchema type) => _titles.Contains(type.Key);
 
