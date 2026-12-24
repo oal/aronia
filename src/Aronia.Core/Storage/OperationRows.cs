@@ -26,8 +26,8 @@ public sealed record TokenRow(
 /// <summary>A token with its user's row (null for a service's, or a user without one) and their stored grants.</summary>
 public sealed record SignInRows(TokenRow Token, UserRow? User, IReadOnlyList<UserGrantRow> Grants);
 
-/// <summary>A stored result under an idempotency key.</summary>
-public sealed record IdempotencyRow(string Actor, string Key, string Operation, string RequestHash, string ResultJson, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
+/// <summary>A stored result under an idempotency key, or a key claimed before an external operation acts (result null until it stores one).</summary>
+public sealed record IdempotencyRow(string Actor, string Key, string Operation, string RequestHash, string? ResultJson, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
 
 /// <summary>A confirm token from a dry run.</summary>
 public sealed record ConfirmTokenRow(
@@ -127,11 +127,20 @@ public interface IOperationStore
 
     ValueTask TouchTokenAsync(Guid id, DateTimeOffset at, CancellationToken cancellationToken);
 
-    /// <summary>The stored result under a key, unless it has expired.</summary>
+    /// <summary>The stored result under a key, unless it has expired; a claimed key has no result until its call stores one.</summary>
     ValueTask<IdempotencyRow?> GetIdempotencyAsync(string actor, string key, DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>Stores a result under a key (replacing an expired one); false when another request holds the key.</summary>
     ValueTask<bool> InsertIdempotencyAsync(IdempotencyRow row, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Claims a key with no result yet for an operation that acts outside Aronia (replacing an expired one); false when
+    /// another request holds the key.
+    /// </summary>
+    ValueTask<bool> ClaimIdempotencyAsync(IdempotencyRow row, CancellationToken cancellationToken);
+
+    /// <summary>Records the result of a key claimed without one, if none was recorded yet.</summary>
+    ValueTask RecordIdempotencyResultAsync(string actor, string key, string resultJson, CancellationToken cancellationToken);
 
     ValueTask InsertConfirmTokenAsync(ConfirmTokenRow token, CancellationToken cancellationToken);
 

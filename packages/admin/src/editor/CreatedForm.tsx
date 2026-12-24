@@ -51,7 +51,7 @@ export function CreatedForm({ entry, type, onDone }: { entry: Entry; type: TypeD
     }
     const titleField = type.titleField;
     const value = titleField ? session.values[titleField] : undefined;
-    onDone({ id: entry.id, type: type.key, title: typeof value === "string" && value.length > 0 ? value : session.sys.title, status: session.sys.status });
+    onDone({ id: entry.id, type: type.key, title: typeof value === "string" && value.length > 0 ? value : session.sys.title, status: session.sys.status, url: session.sys.url });
   }, [session, type, entry.id, onDone]);
   return (
     <FormContext.Provider value={ctx}>

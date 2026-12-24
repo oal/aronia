@@ -10,7 +10,7 @@ import { Button, Notice, RelativeTime } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { FieldDef } from "../model/form.js";
 import { useForm } from "./context.js";
-import { ValuePreview } from "./fields.js";
+import { ConflictReferences, ValuePreview } from "./fields.js";
 import type { Marker } from "./session.js";
 
 export function MarkerBox({ marker, field, label }: { marker: Marker; field: FieldDef; label: string }) {
@@ -58,30 +58,32 @@ export function MarkerBox({ marker, field, label }: { marker: Marker; field: Fie
         ) : null}{" "}
         <span className="marker-text">{t("marker.text")}</span>
       </p>
-      <div className="conflict-sides marker-sides">
-        <div className="conflict-side">
-          <span className={`conflict-label${ctx.changeset ? " conflict-label-cs" : ""}`}>{t("marker.mine")}</span>
-          <div className="conflict-value">
-            <ValuePreview field={field} value={ctx.valueAt(field.key) ?? marker.mine} />
-          </div>
-          {keep}
-        </div>
-        <div className="conflict-side">
-          <span className="conflict-label">{t("marker.theirs")}</span>
-          <div className="conflict-value">
-            <ValuePreview field={field} value={marker.theirs} />
-          </div>
-          {take}
-        </div>
-        {marker.base !== null ? (
-          <div className="conflict-side conflict-side-base">
-            <span className="conflict-label">{t("marker.base")}</span>
+      <ConflictReferences ctx={ctx} values={[ctx.valueAt(field.key) ?? marker.mine, marker.theirs, base.data?.fields[marker.field]]}>
+        <div className="conflict-sides marker-sides">
+          <div className="conflict-side">
+            <span className={`conflict-label${ctx.changeset ? " conflict-label-cs" : ""}`}>{t("marker.mine")}</span>
             <div className="conflict-value">
-              {base.data ? <ValuePreview field={field} value={base.data.fields[marker.field]} /> : base.isError ? <span className="muted">{t("marker.baseGone")}</span> : <span className="muted">…</span>}
+              <ValuePreview field={field} value={ctx.valueAt(field.key) ?? marker.mine} />
             </div>
+            {keep}
           </div>
-        ) : null}
-      </div>
+          <div className="conflict-side">
+            <span className="conflict-label">{t("marker.theirs")}</span>
+            <div className="conflict-value">
+              <ValuePreview field={field} value={marker.theirs} />
+            </div>
+            {take}
+          </div>
+          {marker.base !== null ? (
+            <div className="conflict-side conflict-side-base">
+              <span className="conflict-label">{t("marker.base")}</span>
+              <div className="conflict-value">
+                {base.data ? <ValuePreview field={field} value={base.data.fields[marker.field]} /> : base.isError ? <span className="muted">{t("marker.baseGone")}</span> : <span className="muted">…</span>}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </ConflictReferences>
       {error ? <ProblemNotice error={error} /> : null}
     </div>
   );

@@ -435,17 +435,50 @@ internal static class Publisher
     }
 
     /// <summary>
+    /// The drafted pages a publish projects again after writing its published state, and what it reads to find them: the
+    /// parents whose drafted children follow it (<see cref="Parents"/>) and the types whose routed drafts follow a moved
+    /// anchor (<see cref="AnchoredTypes"/>). <see cref="Drafted"/> are those locked before the first write, when there
+    /// are any; the rest are read under the draft-routes lock just before projecting them. <see cref="AffectsDrafts"/> is
+    /// whether what the publish changes can move other entries' drafted documents or routes (a path, place, mount,
+    /// reference prefix or effective visibility changes, or a tree page goes live or comes down): only then does it take
+    /// the draft-routes lock exclusively.
+    /// </summary>
+    internal sealed record PublishDrafts(IReadOnlyCollection<Guid> Drafted, IReadOnlyCollection<Guid> Parents, IReadOnlyCollection<string> AnchoredTypes, bool AffectsDrafts)
+    {
+        public bool ReadsDrafts => Parents.Count > 0 || AnchoredTypes.Count > 0;
+
+        /// <summary>Reads the drafted pages again (under the draft-routes lock, when the caller takes it): pages drafted
+        /// under the parents and entries of the anchored types.</summary>
+        public async ValueTask<IReadOnlyCollection<Guid>> ReadAsync(OperationContext ctx, CancellationToken ct)
+        {
+            var drafted = new HashSet<Guid>(Drafted);
+            if (AnchoredTypes.Count > 0)
+            {
+                drafted.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, AnchoredTypes, ct).ConfigureAwait(false));
+            }
+            if (Parents.Count > 0)
+            {
+                drafted.UnionWith(await ctx.Content.GetDraftedChildrenAsync(Parents, ct).ConfigureAwait(false));
+            }
+            return drafted;
+        }
+    }
+
+    /// <summary>
     /// Locks the stored descendants of every tree page whose path the publish changes: their routes and documents are
     /// rewritten with it. Call it after validating and before the transaction's first write (entry locks must precede
     /// writes, ADR 0022). Returns the drafted pages to project again after the writes: those below a moved anchor, and
-    /// those drafted under a page whose path or effective visibility may change, or under one of its descendants.
+    /// those drafted under a page whose path or effective visibility may change, or under one of its descendants. When
+    /// <see cref="OperationContext.EntriesLocked"/> (a plan's or schema's entries were locked up front), the drafted
+    /// pages are not entry-locked here: they are read again under the draft-routes lock and projected without one.
     /// </summary>
-    public static async ValueTask<IReadOnlyCollection<Guid>> LockSubtreesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    public static async ValueTask<PublishDrafts> LockSubtreesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {
         var locked = outcomes.Select(o => o.After.Entry.Id).ToHashSet();
         var more = new SortedSet<Guid>();
-        var trees = outcomes.Where(o => o.After.Type.IsTreePage).ToList();
-        var routes = await ctx.Content.GetEntryRoutesAsync([.. trees.Select(o => o.After.Entry.Id).Distinct()], ct).ConfigureAwait(false);
+        var pages = outcomes.Where(o => o.After.Type.IsPage).ToList();
+        var trees = pages.Where(o => o.After.Type.IsTreePage).ToList();
+        var routes = await ctx.Content.GetEntryRoutesAsync([.. pages.Select(o => o.After.Entry.Id).Distinct()], ct).ConfigureAwait(false);
         var effective = await EffectiveChangedAsync(ctx, trees, ct).ConfigureAwait(false);
         // Pages drafted under these aren't placed there, so no subtree has them: below a page whose effective visibility
         // changes, or whose paths change (it moves, or goes live: a page a layer creates or moves under it takes its parent's
@@ -457,7 +490,7 @@ internal static class Publisher
             // A page whose own visibility changes, or that moves under another parent, recomputes its subtree's effective visibility.
             var visibility = effective.Contains(outcome.After.Entry.Id) || outcome.After.Entry.Visibility != outcome.Before.Entry.Visibility ||
                 (outcome.Plan.Move is { } move && outcome.Before.Placement is { } placed && move.ParentId != placed.ParentId);
-            var moves = stored.Count > 0 && !stored.All(s => outcome.Routes.Any(r => r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
+            var moves = stored.Count > 0 && !stored.All(s => outcome.Routes.Any(r => r.Kind == s.Kind && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
             var gains = outcome.CanonicalRoutes.Any(r => !stored.Any(s => s.Kind == RouteRow.Canonical && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
             if (!visibility && !moves && !gains)
             {
@@ -479,14 +512,33 @@ internal static class Publisher
         }
         // Drafted pages below a moved anchor get their draft documents and routes projected again, in every layer.
         var anchoredTypes = AnchoredTypes(ctx, outcomes);
-        var drafted = new HashSet<Guid>(anchoredTypes.Count > 0 ? await ctx.Content.GetDraftedEntriesAsync(null, anchoredTypes, ct).ConfigureAwait(false) : []);
-        drafted.UnionWith(await ctx.Content.GetDraftedChildrenAsync(parents, ct).ConfigureAwait(false));
-        more.UnionWith(drafted.Where(id => !locked.Contains(id)));
+        var drafted = new HashSet<Guid>();
         if (!ctx.EntriesLocked)
         {
+            if (anchoredTypes.Count > 0)
+            {
+                drafted.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, anchoredTypes, ct).ConfigureAwait(false));
+            }
+            drafted.UnionWith(await ctx.Content.GetDraftedChildrenAsync(parents, ct).ConfigureAwait(false));
+            more.UnionWith(drafted.Where(id => !locked.Contains(id)));
             await ctx.Content.LockEntriesAsync([.. more], ct).ConfigureAwait(false);
         }
-        return drafted;
+        // Whether a page goes live, comes down or changes its path: its published routes differ from those it will have.
+        var changesRoutes = pages.Any(o =>
+        {
+            var stored = routes[o.After.Entry.Id].ToList();
+            var moves = stored.Count > 0 && !stored.All(s => o.Routes.Any(r => r.Kind == s.Kind && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
+            var gains = o.CanonicalRoutes.Any(r => !stored.Any(s => s.Kind == RouteRow.Canonical && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
+            return moves || gains;
+        });
+        // What the publish changes that other entries' drafts derive from: a page's path, place or effective visibility,
+        // or going live or coming down; a moved reference or mount anchor; a reference-prefix source or mount settings
+        // (whose values can move others' paths); or a tree move to another place.
+        var affectsDrafts = changesRoutes || parents.Count > 0 || anchoredTypes.Count > 0
+            || outcomes.Any(o => DraftProjection.IsReferencePrefixSource(ctx.Schema, o.After.Type))
+            || outcomes.Any(o => o.After.Type.IsSingleton && ctx.Schema.Types.Any(t => t.Route?.Mount is { } mount && mount.SettingsType == o.After.Type.Key))
+            || outcomes.Any(o => o.After.Type.IsTreePage && o.Plan.Move is not null);
+        return new PublishDrafts(drafted, parents, anchoredTypes, affectsDrafts);
     }
 
     /// <summary>The publish's tree pages whose effective visibility it changes, as <see cref="WriteAsync"/> will compute it.</summary>
@@ -671,7 +723,7 @@ internal static class Publisher
     /// off the mounts), then the anchors again. Returns what was written per entry, in the outcomes' order.
     /// </summary>
     public static async ValueTask<List<EntryPublication>> WriteAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, Guid? changesetId,
-        IReadOnlyCollection<Guid> lockedDrafted, CancellationToken ct, IReadOnlyList<RouteRow>? earlier = null)
+        PublishDrafts lockedDrafts, CancellationToken ct, IReadOnlyList<RouteRow>? earlier = null)
     {
         // The confirmation policy asks about operations that change published state.
         ctx.ChangedPublishedState = true;
@@ -771,13 +823,24 @@ internal static class Publisher
 
             // Draft documents and routes, projected again once everything is written: the published entries (their drafts
             // were consumed or rebased), descendants that moved with a page or whose visibility followed one, and the drafted
-            // pages below a moved anchor or under a page whose visibility changed. All but the first were locked before the
-            // first write (LockSubtreesAsync).
+            // pages below a moved anchor or under a page whose visibility changed. The drafted pages are read again under
+            // the draft-routes lock: one written meanwhile takes that lock shared, so it either committed before this read
+            // (and is projected here from the published state just written) or waits until after the commit and derives
+            // from the published state this publish leaves. No entry lock is taken for them here.
+            var drafted = lockedDrafts.Drafted;
+            if (lockedDrafts.AffectsDrafts)
+            {
+                await ctx.Content.LockDraftRoutesAsync(null, ct).ConfigureAwait(false);
+                if (lockedDrafts.ReadsDrafts)
+                {
+                    drafted = await lockedDrafts.ReadAsync(ctx, ct).ConfigureAwait(false);
+                }
+            }
             var refresh = new SortedSet<Guid>(written.Values.SelectMany(w => w.Moved));
             refresh.UnionWith(cascaded);
-            refresh.UnionWith(lockedDrafted);
+            refresh.UnionWith(drafted);
             await DraftProjection.RefreshAsync(ctx, [.. first.Concat(outcomes.Where(o => o.After.Type.IsPage && !o.After.Type.IsTreePage)).Select(o => o.After.Entry.Id),
-                .. refresh.Where(id => !written.ContainsKey(id))], ct).ConfigureAwait(false);
+                .. refresh.Where(id => !written.ContainsKey(id))], ct, lockDraftRoutes: false).ConfigureAwait(false);
             await ctx.Content.FlushWritesAsync(ct).ConfigureAwait(false);
             return [.. outcomes.Select(o => written[o.After.Entry.Id])];
         }

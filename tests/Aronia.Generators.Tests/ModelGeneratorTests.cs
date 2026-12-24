@@ -797,6 +797,12 @@ public sealed class CompleteModelGeneratorTests
     [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Sortable] public string? N => null; }""")]
     [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Retired] public string? N => null; }""")]
     [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, RenamedFrom("old")] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, MaxLength(10)] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, MinLength(2)] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Pattern("[a-z]+")] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Unique] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Localized] public string? N => null; }""")]
+    [InlineData("ARN0025", """[Entry("e")] public sealed partial record E : IEntry { [Computed, Invariant] public string? N => null; }""")]
     // ARN0012: a geo point or JSON value has no recordable default.
     [InlineData("ARN0012", """[Entry("e")] public sealed partial record E : IEntry { public GeoPoint Where { get; init; } }""")]
     // ARN0015: a term type has a built-in parent.
@@ -808,12 +814,18 @@ public sealed class CompleteModelGeneratorTests
     }
 
     [Theory]
-    [InlineData("Searchable", "[Computed, Searchable] public string? Name => null;")]
-    [InlineData("Filterable", "[Computed, Filterable] public string? Name => null;")]
-    [InlineData("Sortable", "[Computed, Sortable] public string? Name => null;")]
-    [InlineData("Retired", "[Computed, Retired] public string? Name => null;")]
-    [InlineData("RenamedFrom", "[Computed, RenamedFrom(\"old\")] public string? Name => null;")]
-    public void Attributes_that_dont_apply_to_a_computed_value_name_their_attribute(string attribute, string member)
+    [InlineData("Searchable", "[Computed, Searchable] public string? Name => null;", "never searched, filtered, sorted, retired or renamed")]
+    [InlineData("Filterable", "[Computed, Filterable] public string? Name => null;", "never searched, filtered, sorted, retired or renamed")]
+    [InlineData("Sortable", "[Computed, Sortable] public string? Name => null;", "never searched, filtered, sorted, retired or renamed")]
+    [InlineData("Retired", "[Computed, Retired] public string? Name => null;", "never searched, filtered, sorted, retired or renamed")]
+    [InlineData("RenamedFrom", "[Computed, RenamedFrom(\"old\")] public string? Name => null;", "never searched, filtered, sorted, retired or renamed")]
+    [InlineData("MaxLength", "[Computed, MaxLength(10)] public string? Name => null;", "put the rule on the fields it is computed from")]
+    [InlineData("MinLength", "[Computed, MinLength(2)] public string? Name => null;", "put the rule on the fields it is computed from")]
+    [InlineData("Pattern", "[Computed, Pattern(\"[a-z]+\")] public string? Name => null;", "put the rule on the fields it is computed from")]
+    [InlineData("Unique", "[Computed, Unique] public string? Name => null;", "put the rule on the fields it is computed from")]
+    [InlineData("Localized", "[Computed, Localized] public string? Name => null;", "put the rule on the fields it is computed from")]
+    [InlineData("Invariant", "[Computed, Invariant] public string? Name => null;", "put the rule on the fields it is computed from")]
+    public void Attributes_that_dont_apply_to_a_computed_value_name_their_attribute(string attribute, string member, string hint)
     {
         var run = Run($$"""
             [Entry("note")]
@@ -826,6 +838,7 @@ public sealed class CompleteModelGeneratorTests
         var diagnostic = Assert.Single(run.GeneratorDiagnostics);
         Assert.Equal("ARN0025", diagnostic.Id);
         Assert.Contains($"[{attribute}]", diagnostic.GetMessage(), StringComparison.Ordinal);
+        Assert.Contains(hint, diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
     [Fact]

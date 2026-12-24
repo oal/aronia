@@ -75,7 +75,8 @@ internal sealed class ContentTypes(SchemaRegistry registry)
     /// <summary>The generated reader and the schema reads use (the applied manifest, or the pending view of it).</summary>
     public (IContentTypeInfo Info, ContentTypeSchema Schema) Find(Type clr) => Find(clr, registry.View);
 
-    private (IContentTypeInfo Info, ContentTypeSchema Schema) Find(Type clr, SchemaView view)
+    /// <summary>As <see cref="Find(Type)"/>, for a view already taken for one piece of work.</summary>
+    public (IContentTypeInfo Info, ContentTypeSchema Schema) Find(Type clr, SchemaView view)
     {
         if (!_byClr.TryGetValue(clr, out var info))
         {
@@ -87,9 +88,11 @@ internal sealed class ContentTypes(SchemaRegistry registry)
     }
 
     /// <summary>The generated reader and the code's own schema for it: the shape the reader reads, pending plan or not.</summary>
-    public (IContentTypeInfo Info, ContentTypeSchema Schema) Current(Type clr)
+    public (IContentTypeInfo Info, ContentTypeSchema Schema) Current(Type clr) => Current(clr, registry.View);
+
+    /// <summary>As <see cref="Current(Type)"/>, for a view already taken for one piece of work.</summary>
+    public (IContentTypeInfo Info, ContentTypeSchema Schema) Current(Type clr, SchemaView view)
     {
-        var view = registry.View;
         var (info, _) = Find(clr, view);
         return (info, view.Schema.FindType(info.Key)!);
     }

@@ -726,7 +726,10 @@ wherever it appears on either side—a single reference, a reference list, a com
 including insertions, removals and reorders—while differing titles add nothing; a component by its type's label and a short
 summary (its title field, else its first text), a shared one with the entry it comes from; a place inside
 a value by its fields' labels (`Sections › Questions`), an order change's items by type and summary (else their former
-position). Item keys are only in tooltips. **Restore…** runs `entries.restoreVersion` as a dry
+position). Item keys are only in tooltips. The editor's conflict box and conflict markers follow the same rule for
+references on either side (`ValuePreview`, internal links included), using the stubs and what the form has already
+read, with no extra request per reference; a marker's sides from the core hold only ids, so a side's title shows where
+the form knows it. **Restore…** runs `entries.restoreVersion` as a dry
 run (what it changes, or that the draft already has these values) and restores with the dry run's confirm token when it
 gave one. **Discard draft…** (in the header's More menu, for an actor who may run `drafts.discard`) asks for this
 locale's variant or every part (a localized type), runs the dry run (each part's changed fields and conflicts, plus the

@@ -1085,6 +1085,14 @@ public interface IContentStore
     /// </summary>
     ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Takes the shared side of the draft-routes lock (transaction-scoped, advisory, held to the end of the transaction):
+    /// enough to exclude a publish that changes published routes or derived drafts from reading or writing routes
+    /// alongside a draft write that only reads published state. It does not exclude another such read, nor another
+    /// layer's derived routes.
+    /// </summary>
+    ValueTask LockDraftRoutesSharedAsync(CancellationToken cancellationToken);
+
     /// <summary>A layer's own mount for a mount key, with the page it is at, when the layer moves it (an empty path: the layer has no mount where the published one is).</summary>
     ValueTask<DraftRouteRow?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);
 

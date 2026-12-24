@@ -51041,7 +51041,7 @@
             "code": "conflict",
             "reason": "concurrentChange",
             "description": "A concurrent change got there first, the same idempotency key or confirm token is still claimed, or an external operation failed after it may have acted outside Aronia.",
-            "hint": "Retry; read the current state first. If an external operation may already have acted outside Aronia, check there (for a webhook, at its receiver) before confirming again with a new dry run."
+            "hint": "Retry; read the current state first. If an external operation may already have acted outside Aronia, check there (for a webhook, at its receiver) before confirming again with a new dry run or retrying with a new key."
           },
           {
             "code": "conflict",

@@ -197,18 +197,33 @@ internal static class PlanExecutor
             // publish holding it may be waiting for those entries, or for the lock that covers them all.
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
-        var locked = await LockAsync(ctx, plan, IdOf, ct, keyless.Values).ConfigureAwait(false);
+        // The changeset: the open one the plan names, or a new one. A plan that publishes takes the changeset's lock
+        // before its entries too, so no write can add an entry to it between our lock and publishing it.
+        ChangesetRow? existing = null;
+        if (plan.Changeset?.Id is { } named)
+        {
+            existing = await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false);
+            if (existing is not null && plan.Publish)
+            {
+                existing = await ChangesetRules.LockAsync(ctx, named, exclusive: true, ct).ConfigureAwait(false);
+            }
+            if (existing is not null && existing.State != ChangesetStates.Open)
+            {
+                throw ChangesetRules.NotOpen(existing, "Apply the plan into a new changeset (leave out changeset.id).");
+            }
+        }
+        var locked = await LockAsync(ctx, plan, IdOf, ct, keyless.Values, plan.Publish ? existing?.Id : null).ConfigureAwait(false);
+        if (plan.Publish && existing is not null)
+        {
+            // A publishing plan's confirm token binds to what the changeset holds, not only to the plan's own entries.
+            ctx.Observe($"changeset-content:{existing.Id}", await ChangesetRules.ContentHashAsync(ctx, existing.Id, ct).ConfigureAwait(false));
+        }
 
-        // The changeset: the open one the plan names, or a new one.
         Guid changesetId;
         var createdHere = false;
-        if (plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { } open)
+        if (existing is not null)
         {
-            if (open.State != ChangesetStates.Open)
-            {
-                throw ChangesetRules.NotOpen(open, "Apply the plan into a new changeset (leave out changeset.id).");
-            }
-            changesetId = open.Id;
+            changesetId = existing.Id;
         }
         else
         {
@@ -284,6 +299,10 @@ internal static class PlanExecutor
         {
             // The steps observed the state they were applied to; publishing reads what they wrote.
             ctx.SealObservations();
+            // The plan locked every entry publishing needs before its first write; publishing doesn't entry-lock the
+            // drafted pages it projects again, reading them under the draft-routes lock instead.
+            var entriesLocked = ctx.EntriesLocked;
+            ctx.EntriesLocked = true;
             try
             {
                 await ctx.StepAsync(new PublishChangesetHandler(), new PublishChangeset { Changeset = changesetId }, ct).ConfigureAwait(false);
@@ -295,6 +314,10 @@ internal static class PlanExecutor
                 throw Fail.Refused(RefusedReason.ApprovalRequired,
                     $"{e.Problem.Detail} Applying a plan is one transaction, so nothing of it was kept.",
                     "Apply the plan without publishing (publish: false in the plan, or aronia apply --no-publish / aronia seed --no-publish), request a review of its changeset (changesets.requestReview), and have a person approve and publish it.");
+            }
+            finally
+            {
+                ctx.EntriesLocked = entriesLocked;
             }
             published = true;
         }
@@ -1023,11 +1046,13 @@ internal static class PlanExecutor
 
     /// <summary>
     /// Locks, in one statement and in id order, the entries the plan's steps name (and parents), and, when it publishes,
-    /// the stored subtrees of the tree pages among them and the drafted pages below anchors they may move. Returns the
-    /// entries the steps name (the subtrees left out), which the steps then read from <see cref="PlanEntries"/>.
+    /// everything publishing it may lock: the entries its changeset already holds (<paramref name="changeset"/>), the
+    /// stored subtrees of the tree pages among them, the pages drafted below those, and the drafted entries with
+    /// anchors a publish may move. Returns the entries the steps name (the rest left out), which the steps then read
+    /// from <see cref="PlanEntries"/>.
     /// </summary>
     internal static async ValueTask<IReadOnlyCollection<Guid>> LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct,
-        IEnumerable<Guid>? keyless = null)
+        IEnumerable<Guid>? keyless = null, Guid? changeset = null)
     {
         // The steps' placement locks come as each step places a page, after the steps before it wrote.
         ctx.PlacesInSteps = true;
@@ -1059,15 +1084,30 @@ internal static class PlanExecutor
         IReadOnlyCollection<Guid> named = [.. ids];
         if (plan.Publish)
         {
-            var existing = await ctx.Content.GetEntryHeadsAsync(named, ct).ConfigureAwait(false);
-            foreach (var head in existing.Values.Where(h => ctx.Schema.FindType(h.Type)?.IsTreePage == true))
+            if (changeset is { } held)
             {
-                ids.UnionWith(await ctx.Content.GetSubtreeAsync(head.Id, ct).ConfigureAwait(false));
+                var (entries, _) = await ctx.Content.ListChangesetEntriesAsync(held, null, int.MaxValue, ct).ConfigureAwait(false);
+                ids.UnionWith(entries);
             }
-            var anchored = ctx.Schema.Types.Where(t => t.Route?.AnchorKey is not null).Select(t => t.Key).ToList();
-            if (existing.Count > 0 && anchored.Count > 0)
+            var existing = await ctx.Content.GetEntryHeadsAsync([.. ids], ct).ConfigureAwait(false);
+            if (existing.Count > 0)
             {
-                ids.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, anchored, ct).ConfigureAwait(false));
+                // Every stored descendant of a tree page the publish may move or take live, in one read; a page that isn't
+                // placed, or isn't a tree page, has none.
+                var parents = new SortedSet<Guid>(ids);
+                foreach (var row in await ctx.Content.GetVisibilityTreeAsync([.. ids], ct).ConfigureAwait(false))
+                {
+                    parents.Add(row.EntryId);
+                }
+                // Drafted pages below any of them (a move or a visibility change re-projects them), and drafted entries of a
+                // type whose route hangs off a reference anchor (a moved anchor re-projects them).
+                parents.UnionWith(await ctx.Content.GetDraftedChildrenAsync([.. parents], ct).ConfigureAwait(false));
+                var anchored = ctx.Schema.Types.Where(t => t.Route?.AnchorKey is not null).Select(t => t.Key).ToList();
+                if (anchored.Count > 0)
+                {
+                    parents.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, anchored, ct).ConfigureAwait(false));
+                }
+                ids.UnionWith(parents);
             }
         }
         await ctx.Content.LockEntriesAsync([.. ids], ct).ConfigureAwait(false);

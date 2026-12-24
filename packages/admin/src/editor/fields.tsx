@@ -3,20 +3,20 @@
 // (a conflict's two sides, a field without an editor). Each is a `FieldEditorProps` component the registry names; none
 // decides a content rule: a value that isn't a value yet (half a number, unparsed JSON, a slug with a character it can't
 // hold) waits in the input, said so, and is sent once it is one.
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { BlockNode, RichText as RichTextValue } from "@aronia-cms/richtext";
-import { ComponentBox, FieldValue, JsonView } from "../components/FieldDiff.js";
+import { ComponentBox, FieldValue, JsonView, ReferenceAddresses, useReferenceAddresses, type Titles } from "../components/FieldDiff.js";
 import { ReviewText } from "../components/ReviewText.js";
 import { useSite } from "../app.js";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
-import { canonical, isObject, isReference, isRichText } from "../model/diff.js";
+import { canonical, isObject, isReference, isRichText, referencedIds } from "../model/diff.js";
 import { enumLabel, typeLabel, type FieldDef, type FormModel } from "../model/form.js";
 import { isValidSlug, slugify } from "../model/slug.js";
 import { useUnfinished } from "./unfinished.js";
 import { hostOf, originOf } from "../model/site.js";
-import { useForm } from "./context.js";
+import { useForm, type FormContextValue } from "./context.js";
 import type { FieldEditorProps } from "./registry.js";
 
 /** A text input's value: a string, or empty for none. */
@@ -703,6 +703,58 @@ function referenceTitle(value: JsonValue | undefined): string | null {
   return isObject(sys) && typeof sys["title"] === "string" ? sys["title"] : null;
 }
 
+/** The titles and addresses of the entries these values reference: from the stubs themselves, else what the form read. */
+function previewTitles(ctx: FormContextValue, values: readonly (JsonValue | undefined | null)[]): Titles {
+  const ids = new Set<string>();
+  const stubs = new Map<string, { title: string | null; type: string | null; url: string | null }>();
+  const scan = (value: JsonValue | undefined | null) => {
+    if (Array.isArray(value)) {
+      for (const item of value) scan(item);
+    } else if (isObject(value)) {
+      if (isReference(value)) {
+        const sys = isObject(value["sys"]) ? value["sys"] : null;
+        const title = typeof sys?.["title"] === "string" ? sys["title"] : null;
+        const url = typeof sys?.["url"] === "string" ? sys["url"] : null;
+        const type = typeof value["type"] === "string" ? value["type"] : null;
+        const known = stubs.get(value.id);
+        stubs.set(value.id, { title: title ?? known?.title ?? null, type: type ?? known?.type ?? null, url: url ?? known?.url ?? null });
+        ids.add(value.id);
+      }
+      for (const [key, item] of Object.entries(value)) if (key !== "id") scan(item);
+    }
+  };
+  for (const value of values) scan(value);
+  for (const value of values) referencedIds(value ?? undefined, ids);
+  const titles = new Map<string, { title: string | null; type: string | null; url: string | null }>();
+  for (const id of ids) {
+    const stub = stubs.get(id);
+    const known = ctx.titles.get(id);
+    titles.set(id, { title: stub?.title ?? known?.title ?? id, type: stub?.type ?? known?.type ?? null, url: stub?.url ?? known?.url ?? null });
+  }
+  return titles;
+}
+
+/** The addresses to show for the references on both sides of a conflict (or a marker), by id. */
+export function ConflictReferences({ ctx, values, children }: { ctx: FormContextValue; values: readonly (JsonValue | undefined | null)[]; children: ReactNode }) {
+  const titles = useMemo(() => previewTitles(ctx, values), [ctx, values]);
+  return (
+    <ReferenceAddresses values={values} titles={titles}>
+      {children}
+    </ReferenceAddresses>
+  );
+}
+
+function PreviewReference({ ctx, value }: { ctx: FormContextValue; value: JsonValue | undefined }) {
+  const address = useReferenceAddresses()?.get(isReference(value) ? value.id : "");
+  if (!isReference(value)) return null;
+  return (
+    <span>
+      {referenceTitle(value) ?? ctx.titles.get(value.id)?.title ?? value.id}
+      {address ? <span className="reference-address"> ({address})</span> : null}
+    </span>
+  );
+}
+
 /** A value shown, not edited: one side of a conflict. */
 export function ValuePreview({ field, value }: { field: FieldDef; value: JsonValue | undefined }) {
   const { t } = useI18n();
@@ -715,12 +767,24 @@ export function ValuePreview({ field, value }: { field: FieldDef; value: JsonVal
       return <span>{typeof value === "string" ? enumLabel(ctx.model, field.enum ?? "", value) : <JsonView value={value} />}</span>;
     case "ref":
     case "asset":
-      return <span>{referenceTitle(value) ?? (isReference(value) ? (ctx.titles.get(value.id)?.title ?? value.id) : "")}</span>;
-    case "refs":
-      return <span>{(Array.isArray(value) ? value : []).map((v) => referenceTitle(v) ?? (isReference(v) ? (ctx.titles.get(v.id)?.title ?? v.id) : "")).join(", ")}</span>;
+      return <PreviewReference ctx={ctx} value={value} />;
+    case "refs": {
+      const items = Array.isArray(value) ? value : [];
+      return (
+        <span>
+          {items.map((v, i) => (
+            <Fragment key={isReference(v) ? v.id : i}>
+              {i > 0 ? ", " : null}
+              <PreviewReference ctx={ctx} value={v} />
+            </Fragment>
+          ))}
+        </span>
+      );
+    }
     case "link": {
       if (!isObject(value)) return <JsonView value={value} />;
       if (value["kind"] === "external") return <span>{textOf(value["href"])}</span>;
+      if (value["kind"] === "internal" && isReference(value["ref"])) return <PreviewReference ctx={ctx} value={value["ref"]} />;
       return <span>{referenceTitle(value["ref"]) ?? textOf(value["url"])}</span>;
     }
     case "components":

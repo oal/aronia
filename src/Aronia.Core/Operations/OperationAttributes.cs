@@ -84,13 +84,20 @@ public sealed class OperationReasonsAttribute(params object[] reasons) : Attribu
 }
 
 /// <summary>
-/// An operation input whose permissions depend on its values: a plan that publishes needs <c>content.publish</c>.
+/// An input whose permissions depend on its values: a plan that publishes needs <c>content.publish</c>.
 /// The executor checks them with the static ones, before the handler runs.
 /// </summary>
 public interface IRequiresPermissions
 {
     IEnumerable<string> RequiredPermissions { get; }
 }
+
+/// <summary>
+/// An operation with effect <see cref="Effect.External"/> whose handler only writes in its transaction, such as one
+/// that queues work for a job to send later: a failure in the handler hasn't reached outside Aronia and gets no warning
+/// that it may have acted. Operations that send in a preparer or handler don't implement it.
+/// </summary>
+internal interface IExternalHandlerWritesOnly;
 
 /// <summary>
 /// An operation input that changes what a user may do (their grants, whether they may act at all). The executor takes that

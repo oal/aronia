@@ -1087,6 +1087,13 @@ internal static class ModelParser
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
                         $"[{name.Substring(0, name.Length - "Attribute".Length)}] doesn't apply to a computed value: it is never searched, filtered, sorted, retired or renamed"));
                 }
+                else if (attributeName is "Aronia.MaxLengthAttribute" or "Aronia.MinLengthAttribute" or "Aronia.PatternAttribute"
+                    or "Aronia.UniqueAttribute" or "Aronia.LocalizedAttribute" or "Aronia.InvariantAttribute")
+                {
+                    var name = attribute.AttributeClass!.Name;
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
+                        $"[{name.Substring(0, name.Length - "Attribute".Length)}] doesn't apply to a computed value: it is never validated as input or given a locale; put the rule on the fields it is computed from"));
+                }
             }
             return new FieldModel(
                 CamelCase(property.Name), property.Name, kind, format, accessor, Required: false, Nullable: clrNullable, ClrNullable: clrNullable,
