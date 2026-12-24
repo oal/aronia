@@ -456,7 +456,7 @@ console.log("timing passed"); process.exit(0);
   assert.equal(once.result.rows[0].result, "flaky");
   assert.deepEqual(once.result.rows[0].flakyTests, ["timing-npm"]);
   assert.equal(Number(fs.readFileSync(count, "utf8")), 2);
-  assert.match(once.out, /FLAKY .*timing-npm.*passed=2\/2-attempts/);
+  assert.match(once.out, /FLAKY .*timing-npm.*passed=1\/2-attempts/);
   assert.match(once.out, /PASSED with 1 flaky test\s*$/);
   const again = await runFake(repo, [s("timing-npm", "once")], { t, aux, shared });
   assert.equal(again.result.rows[0].reused, false, "a flaky timing step is never reused");
@@ -472,20 +472,25 @@ console.log("timing passed"); process.exit(0);
   assert.equal(Number(fs.readFileSync(count, "utf8")), 1, "an ordinary step is never retried");
 });
 
-test("acquireSlot cancels its waiter and closes its lock file when another slot can't be opened", async (t) => {
+test("acquireSlot cancels all its waiters and closes their lock files when a later slot can't be opened (3 slots)", async (t) => {
   const aux = tempDir(t), shared = path.join(aux, "shared"), slots = path.join(shared, "slots");
   fs.mkdirSync(slots, { recursive: true });
   const stop = { stopped: false, onStop: () => () => {} };
-  const held = await acquireSlot(shared, 1, stop);
-  fs.mkdirSync(path.join(slots, "slot-1.lock"));
-  await assert.rejects(() => acquireSlot(shared, 2, stop), /EISDIR|directory|illegal/i);
-  held.release();
+  const held0 = await acquireSlot(shared, 1, stop);
+  const held1 = await acquireSlot(shared, 2, stop);
+  fs.mkdirSync(path.join(slots, "slot-2.lock"));
+  await assert.rejects(() => acquireSlot(shared, 3, stop), /EISDIR|directory|illegal/i);
+  held0.release();
+  held1.release();
   const leaked = fs.readdirSync("/proc/self/fd").filter((fd) => {
-    try { return fs.readlinkSync(`/proc/self/fd/${fd}`).includes(path.join(slots, "slot-0.lock")); } catch { return false; }
+    try {
+      const target = fs.readlinkSync(`/proc/self/fd/${fd}`);
+      return target.includes(path.join(slots, "slot-0.lock")) || target.includes(path.join(slots, "slot-1.lock"));
+    } catch { return false; }
   });
-  assert.deepEqual(leaked, [], "the first slot's waiter and fd were leaked");
+  assert.deepEqual(leaked, [], "a slot waiter or fd was leaked");
   const next = await acquireSlot(shared, 1, stop);
-  assert.ok(next, "the slot is still available after the failed acquisition");
+  assert.ok(next, "slot 0 is still available after the failed acquisition");
   next.release();
 });
 
@@ -841,7 +846,7 @@ setTimeout(() => fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: pr
 });
 
 test("a pid that isn't above 0 is never signalled", (t) => {
-  for (const pid of [0, -1, null, undefined, NaN]) assert.equal(groupAlive(pid), false, String(pid));
+  for (const pid of [0, -1, 1, null, undefined, NaN]) assert.equal(groupAlive(pid), false, String(pid));
   const dir = tempDir(t), script = path.join(dir, "zero.mjs");
   fs.writeFileSync(script, `import { signalGroup, groupAlive } from ${JSON.stringify(gateUrl)};
 for (const pid of [0, null, undefined, NaN]) {

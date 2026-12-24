@@ -164,9 +164,13 @@ async function acquireSlot(sharedDir, count, stop) {
       if (stop.stopped) { settled = true; resolve(null); }
     });
   } finally {
-    for (const w of waiters) if (w !== winner) w.cancel?.();
-    for (const w of waiters) if (w !== winner) closeQuietly(w.fd);
-    for (const w of waiters) if (w !== winner && w.promise) { try { await w.promise; } catch { /* reported */ } }
+    const pending = [];
+    for (const w of waiters) if (w !== winner) {
+      w.cancel?.();
+      closeQuietly(w.fd);
+      if (w.promise) pending.push(w.promise);
+    }
+    await Promise.allSettled(pending);
   }
   return winner ? { release: makeRelease(winner.fd) } : null;
 }
@@ -257,7 +261,7 @@ const resultFile = (sharedDir, tree, name) => path.join(sharedDir, "results", tr
 function readLastResult(sharedDir, tree, name) {
   try { return JSON.parse(fs.readFileSync(resultFile(sharedDir, tree, name), "utf8")); } catch { return null; }
 }
-const isPid = (pid) => Number.isInteger(pid) && pid > 0;
+const isPid = (pid) => Number.isInteger(pid) && pid > 1;
 const groupAlive = (pgid) => { if (!isPid(pgid)) return false; try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 const signalGroup = (pgid, sig) => { if (!isPid(pgid)) return; try { process.kill(-pgid, sig); } catch { /* gone */ } };
 async function supervise(cfg) {
@@ -510,7 +514,7 @@ function emitRow(write, row) {
     const f = row.reusedFrom || {};
     write(`REUSED ${base} passed=${f.when || "?"} where=${f.where || "?"}${f.hostname ? ` (${f.hostname})` : ""}\n`);
   } else if (row.result === "passed") write(`PASS   ${base}\n`);
-  else if (row.result === "flaky") write(`FLAKY  ${base} failedTest=${row.flakyTests.join(", ")}${row.retries ? ` passed=${row.retries + 1}/${row.retries + 1}-attempts` : " passed=3/3-retries"}\n`);
+  else if (row.result === "flaky") write(`FLAKY  ${base} failedTest=${row.flakyTests.join(", ")}${row.retries ? ` passed=${row.retries}/${row.retries + 1}-attempts` : " passed=3/3-retries"}\n`);
   else if (row.result === "failed") write(`FAIL   ${base}${row.failedTests?.length ? ` failedTest=${row.failedTests.join(", ")}` : ""}${row.reason ? ` (${row.reason})` : ""}\n`);
   else if (row.result === "skipped") write(`SKIP   ${row.name} (${row.reason || "skipped"})${row.log ? ` log=${row.log}` : ""}\n`);
   else write(`INFO   ${row.name} ${row.result}\n`);
