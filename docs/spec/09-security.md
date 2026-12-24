@@ -1183,8 +1183,11 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 - **Declared groups** are checked (`tokens.create`'s groups, Razor's `VisitorGroups` and `ReadRequest.VisitorGroups`)
   only when the model declares groups, so a model from before M20 keeps its free-form (ASCII) groups until it declares them.
 - **`restricted`** is 401 `unauthenticated` for a reader who isn't signed in and 403 `refused` for one who is, with
-  `visibility` and `Cache-Control: no-store`. A fallback route or a route-history redirect leads to the page, which
-  then says `restricted`. A singleton the reader isn't admitted to is still `not_found`. Typed reads: `ResolveAsync`
+  `visibility` and `Cache-Control: no-store`. A fallback route leads to the page, which then says `restricted`. A
+  route-history redirect carries only the entry's current address, so a redirect from the old address of a restricted
+  fallback page (including one that later got a variant of its own) shows its new address to a reader who can't read
+  the page, as any route-history redirect does; following it then says `restricted`. A singleton the reader isn't
+  admitted to is still `not_found`. Typed reads: `ResolveAsync`
   gives `ResolvedRestricted` (with `SignedIn` and `Visibility`) and `EntryAsync` throws the problem.
 - **Schema plans.** A group rename is `[VisibilityGroup("members", RenamedFrom = ["subscribers"])]` on the group's own
   attribute (`[RenamedFrom]` is for types and members): `rename` rewrites stored values, read tokens' groups and the

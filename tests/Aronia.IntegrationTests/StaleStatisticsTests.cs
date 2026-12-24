@@ -42,9 +42,29 @@ public sealed class StaleStatisticsTests(ITestOutputHelper output)
                 FROM entries e, (SELECT unnest(ARRAY['{Guid.Empty}'::uuid, uuidv7()]) AS id) l WHERE e.type = 'story';
             INSERT INTO routes (site_id, locale, path, entry_id, kind, status, created_at)
                 SELECT 'main', 'en', '/was/p-' || e.revision, e.id, 'redirect', 301, e.created_at FROM entries e WHERE e.type = 'story';
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'main', 'en', '/moved/p-' || e.revision, e.id, 'canonical', e.created_at FROM entries e WHERE e.type = 'story';
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'main', 'en', '/moved/p-' || e.revision, e.id, 'redirect', e.created_at FROM entries e WHERE e.type = 'story';
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'canonical', 'nb', '/nb/fallback/p-' || e.revision, e.id, 'fallback', e.created_at FROM entries e WHERE e.type = 'story';
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'canonical', 'nb', '/nb/fallback/p-' || e.revision, e.id, 'redirect', e.created_at FROM entries e WHERE e.type = 'story';
             """);
         var pages = (Guid[])(await ScalarAsync(connection, "SELECT array_agg(id) FROM entries WHERE type = 'story'"))!;
         var paths = Enumerable.Range(1, Pages).Select(n => $"/was/p-{n}").ToArray();
+        var sites = Enumerable.Repeat("main", Pages).ToArray();
+        var locales = Enumerable.Repeat("en", Pages).ToArray();
+        var replaces = Enumerable.Repeat(true, Pages).ToArray();
+        var leftKinds = Enumerable.Repeat(RouteRow.Canonical, Pages).ToArray();
+        var created = Enumerable.Repeat(DateTimeOffset.UnixEpoch, Pages).ToArray();
+        var expires = Enumerable.Repeat(DateTimeOffset.UnixEpoch.AddYears(3), Pages).ToArray();
+        var anchors = Enumerable.Repeat("", Pages).ToArray();
+        NpgsqlParameter Prefixes() => new()
+        {
+            Value = paths.Select(p => new JsonArray([.. Aronia.Content.RoutePaths.Prefixes(p).Select(x => (JsonNode?)x)]).ToJsonString()).ToArray(),
+            NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Jsonb,
+        };
         var (shared, one) = (Guid.Empty, pages[..1]);
 
         var tooMany = new List<string>();
@@ -63,6 +83,12 @@ public sealed class StaleStatisticsTests(ITestOutputHelper output)
                 ("the canonical routes of all pages are read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, pages], Pages),
                 ("the canonical route of one page is read", PostgresContentStore.CanonicalDraftRoutesSql, [new[] { shared }, one], 1),
                 ("redirects at the paths of all pages are deleted", PostgresContentStore.DeleteHistoryRedirectsSql, ["main", "en", paths], Pages),
+                ("history redirects a publish replaces or a live fallback supersedes are deleted", PostgresContentStore.DeleteHistoryRedirectsForWriteSql,
+                    [sites, locales, paths, replaces, Prefixes()], Pages),
+                ("history redirects a publish writes are inserted", PostgresContentStore.InsertHistoryRedirectsSql,
+                    [sites, locales, paths, pages, leftKinds, created, expires, replaces, anchors, Prefixes()], Pages),
+                ("redirects at the paths of the moved pages' canonical routes are deleted", PostgresContentStore.DeleteSupersededRedirectsSql, [pages, "main", "en"], Pages),
+                ("redirects at the paths of the moved pages' fallback routes are deleted", PostgresContentStore.DeleteSupersededRedirectsSql, [pages, "canonical", "nb"], Pages),
             })
             {
                 var (rows, plan) = await RowsAsync(connection, sql, parameters);
@@ -192,7 +218,12 @@ public sealed class StaleStatisticsTests(ITestOutputHelper output)
         await using var explain = new NpgsqlCommand("EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) " + sql, connection, transaction);
         foreach (var value in parameters)
         {
-            explain.Parameters.Add(value is DBNull ? new NpgsqlParameter { Value = value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid } : new NpgsqlParameter { Value = value });
+            explain.Parameters.Add(value switch
+            {
+                NpgsqlParameter parameter => parameter,
+                DBNull => new NpgsqlParameter { Value = value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid },
+                _ => new NpgsqlParameter { Value = value },
+            });
         }
         var plan = JsonNode.Parse((string)(await explain.ExecuteScalarAsync(Ct))!)![0]!["Plan"]!;
         await transaction.RollbackAsync(Ct);

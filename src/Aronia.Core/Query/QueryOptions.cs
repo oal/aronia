@@ -75,9 +75,11 @@ public sealed class QueryOptions
 
     /// <summary>
     /// How long a vector search's exact ranking may take (<c>Aronia:Query:ExactSearchTimeout</c>, default 1 second): at
-    /// most this, or what is left of <see cref="StatementTimeout"/> if that is less. When it runs out, the search returns
-    /// what the approximate HNSW scan found (for hybrid, fused with full text), uncached, with a warning (docs/spec/06-api.md#search).
-    /// Zero never ranks exactly: every search whose scan comes back short is answered that way.
+    /// most this, or what is left of <see cref="StatementTimeout"/> if that is less. It covers every search whose
+    /// approximate scan comes back short or groups its chunks into fewer documents than wanted while more matching
+    /// chunks exist. When it runs out, the search returns what the approximate HNSW scan found (for hybrid, fused with
+    /// full text), uncached, with a warning (docs/spec/06-api.md#search). Zero never ranks exactly: those searches are
+    /// answered that way too.
     /// </summary>
     public TimeSpan ExactSearchTimeout { get; set; } = DefaultExactSearchTimeout;
 

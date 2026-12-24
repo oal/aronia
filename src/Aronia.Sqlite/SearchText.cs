@@ -110,7 +110,12 @@ internal static class SearchText
     /// <c>words</c>): each weight's text on a line of its own, title first, which begins with its weight as a character
     /// the index passes over (<see cref="Weights"/>).
     /// </summary>
-    public static string Vector(SearchDocumentText text, string config)
+    public static string Vector(SearchDocumentText text, string config) => Vector(text.Weighted, config);
+
+    /// <summary>A document's words per weight, without the parts or snippet text (<see cref="SearchTexts.CollectWeighted"/>).</summary>
+    public static string Vector(SearchWeightedText text, string config) => Vector(text.Weighted, config);
+
+    private static string Vector(IReadOnlyList<(string Weight, string Text)> weighted, string config)
     {
         var vector = new StringBuilder();
         var terms = new Dictionary<string, string>(StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
@@ -132,7 +137,7 @@ internal static class SearchText
             }
             vector.Append('\n');
         }
-        foreach (var (weight, body) in text.Weighted)
+        foreach (var (weight, body) in weighted)
         {
             Add(body, weight);
         }
@@ -140,12 +145,18 @@ internal static class SearchText
     }
 
     /// <summary>A document read with the schema's rules, as index words in <paramref name="config"/>.</summary>
-    public static string Vector(JsonObject document, SearchRules rules, string type, string config) =>
-        Vector(SearchTexts.Collect(document, rules, type), config);
+    public static string Vector(JsonObject document, SearchRules rules, string type, string config)
+    {
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return Vector(SearchTexts.Collect(parsed.RootElement, rules, type), config);
+    }
 
     /// <summary>Compatibility for top-level searchable fields: a document read with rules for <paramref name="fields"/>.</summary>
-    public static string Vector(JsonObject document, IReadOnlyList<SearchField> fields, string config) =>
-        Vector(document, SearchRules.Of("document", [.. fields]), "document", config);
+    public static string Vector(JsonObject document, IReadOnlyList<SearchField> fields, string config)
+    {
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return Vector(SearchTexts.Collect(parsed.RootElement, SearchRules.Of("document", [.. fields]), "document"), config);
+    }
 
     /// <summary>How a line of a vector begins, by weight (A, B, C, D).</summary>
     public const string Weights = "*+-.";

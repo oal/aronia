@@ -686,23 +686,25 @@ public sealed class NotifySlack : IEventHandler
   - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search)):
     The reader's visibility, the sought types and locale, the site, a preview stack's replaced documents and `where`
     all filter the documents inside the nearest-chunk scan (and in full text before its candidate cap), so a filtered
-    search chooses its candidates from those it admits. The chunk limit counts chunks: at most `Candidates * 4` (800
-    by default) chunks are taken and grouped to at most `Candidates` (200) documents. If the approximate HNSW scan
-    returns fewer chunks than its limit (the iterative scan stops at `hnsw.max_scan_tuples`, and any search with fewer
-    than that many matching chunks is short too, so a small site always runs both statements), a second statement ranks
-    every matching chunk exactly instead, with a deadline of its own of at most `Aronia:Query:ExactSearchTimeout`
-    (default 1 second) or the Query API's remaining statement timeout, whichever is less; the exact statement is
-    skipped when the approximate scan is full, and vector searches run without JIT. If that deadline runs out, the
-    answer is what the approximate scan found (hybrid keeps its full-text list), uncached and with a
+    search chooses its candidates from those it admits. A vector search ranks at most `Candidates` (200) documents,
+    each at its nearest matching chunk; its approximate HNSW scan reads at most `Candidates * 4` (800 by default)
+    chunks and groups them into documents. If the chunks already give `Candidates` documents or there are no more
+    matching chunks, nothing else runs. If the approximate scan returns fewer chunks than its limit (the iterative
+    scan stops at `hnsw.max_scan_tuples`, and any search with fewer than that many matching chunks is short too, so a
+    small site always runs both statements), or its chunks group into fewer documents than `Candidates` while more
+    matching chunks exist, a second statement ranks every matching document by its nearest matching chunk instead,
+    with a deadline of its own of at most `Aronia:Query:ExactSearchTimeout` (default 1 second) or the Query API's
+    remaining statement timeout, whichever is less, and vector searches run without JIT. If that deadline runs out,
+    the answer is what the approximate scan found (hybrid keeps its full-text list), uncached and with a
     `searchApproximate` warning. The query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
     one within the request's `search` rate policy and this replica's own query budget, `MaxQueryEmbeddingsPerMinute`
     120 and `MaxConcurrentQueryEmbeddings` 4, apart from the indexer's pace; without room the search ranks by full
     text with a `searchFallback` warning, M10-B), the nearest chunks in the site and locale that the reader may see
     (each chunk carries its document's visibility as indexed) are read through the HNSW index (`hnsw.iterative_scan = relaxed_order`, `ef_search` 400, set for the
     transaction, so filtered scans keep going), each document at its nearest chunk's cosine distance, at most
-    `Candidates * 4` (800) chunks grouped to at most `Candidates` (200) documents, joined to the read source so only
-    documents it still has as published count (a stack's drafts and takedowns replace them) with visibility as full
-    text applies it. `semantic` ranks by
+    `Candidates * 4` (800) chunks grouped to at most `Candidates` (200) documents (ranked as documents by their
+    nearest chunk, with the exact ranking as above), joined to the read source so only documents it still has as
+    published count (a stack's drafts and takedowns replace them) with visibility as full text applies it. `semantic` ranks by
     similarity (1 − distance); `hybrid` fuses the full-text list and the vector list by **reciprocal rank**: each list's
     rank r (1 first) adds 1 / (60 + r), so a document found both ways ranks above one found one way. In a preview
     stack, drafted documents rank by full text only: their embeddings aren't computed per request (`hybrid` finds them,

@@ -267,6 +267,29 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                select route with { Visibility = visibility },
         ], ct);
 
+    public ValueTask<IReadOnlyList<RouteRow>> GetRoutesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<RouteRow>>([]) : ReadAsync<IReadOnlyList<RouteRow>>(source, db =>
+        {
+            var canonical = (from id in ids.Distinct().OrderBy(Sql.Id, StringComparer.Ordinal)
+                             from route in RouteSql.Of(db, source, id, siteId, null)
+                             let visibility = Visibility(db, source, id, siteId, route.Locale)
+                             where visibility is not null
+                             select route with { Visibility = visibility }).ToList();
+            var fallback = db.List(
+                $"""
+                SELECT fr.site_id, fr.locale, CASE WHEN fa.id IS NULL THEN fr.path WHEN fa.path = '/' THEN '/' || fr.path ELSE fa.path || '/' || fr.path END, fr.entry_id, fr.created_at,
+                       coalesce(fr.anchor_key, fa.anchor_key), coalesce(fr.anchor_entry_id, fa.anchor_entry_id), fa.path, fr.id, fr.anchor_route_id
+                FROM routes fr LEFT JOIN routes fa ON fa.id = fr.anchor_route_id
+                WHERE fr.kind = 'fallback' AND fr.site_id = $1 AND fr.entry_id IN (SELECT value FROM json_each($2))
+                ORDER BY fr.entry_id, fr.locale
+                """,
+                r => new RouteRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetGuid(3), RouteRow.Fallback, r.GetTimeOrNull(4) ?? DateTimeOffset.MinValue)
+                {
+                    AnchorKey = r.GetText(5), AnchorEntryId = r.GetUuid(6), AnchorPath = r.GetText(7), Id = r.GetUuid(8), AnchorRouteId = r.GetUuid(9),
+                }, Sql.Text(siteId), Sql.UuidArray(ids));
+            return [.. canonical, .. fallback];
+        }, ct);
+
     public ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf,
         bool hostUrls, CancellationToken ct) =>
         ReadAsync<IReadOnlyList<BreadcrumbRow>>(source, db =>

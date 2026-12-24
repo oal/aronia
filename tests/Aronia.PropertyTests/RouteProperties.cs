@@ -62,6 +62,43 @@ public sealed record DraftRename(int Page, int Slug, Dropping Dropping) : RouteC
 /// <summary>Creates and publishes a story below the mount.</summary>
 public sealed record AddStory(int Slug) : RouteCommand;
 
+/// <summary>Gives a story an nb variant with a slug of its own (or renames the one it has).</summary>
+public sealed record PublishStoryNb(int Story, int Slug, bool InChangeset) : RouteCommand;
+
+/// <summary>Renames a story's en variant and publishes it (now, or in a changeset published right after).</summary>
+public sealed record RenameStory(int Story, int Slug, bool InChangeset) : RouteCommand;
+
+/// <summary>Renames an article's en variant and publishes it (now, or in a changeset published right after).</summary>
+public sealed record RenameArticle(int Article, int Slug, bool InChangeset) : RouteCommand;
+
+/// <summary>Which shared path a changeset renames together.</summary>
+public enum SharedRename
+{
+    /// <summary>The tree's canonical nb article and the en-only fallback article hidden behind it.</summary>
+    Articles,
+    /// <summary>The mount's canonical nb story and the en-only fallback story hidden behind it.</summary>
+    Stories,
+    /// <summary>The section over the tree's fallback article, renamed together with that fallback article.</summary>
+    SectionAndFallback,
+    /// <summary>The mount page renamed together with the hidden fallback story (or in two publishes).</summary>
+    MountAndStory,
+    /// <summary>A reference-prefix category renamed together with the hidden fallback story (or in two publishes).</summary>
+    CategoryAndStory,
+}
+
+/// <summary>
+/// One changeset renames both pages that share an address (or the section, mount or reference prefix and the hidden
+/// fallback under it) and publishes it (or, with <c>Together</c> false, does the two renames in two publishes): the old
+/// address belongs to the page that was served there before the publish.
+/// </summary>
+public sealed record RenameShared(SharedRename Kind, int CanonicalSlug, int FallbackSlug, int SectionSlug, bool Together = true, int Index = 0) : RouteCommand;
+
+/// <summary>Creates and publishes a localized category with en and nb slugs for a reference-prefix fallback program.</summary>
+public sealed record AddPrefixCategory(int Slug, int NbSlug) : RouteCommand;
+
+/// <summary>Creates and publishes a story below a category's reference prefix (fields the route's category reference needs).</summary>
+public sealed record AddPrefixedStory(int Category, int Slug) : RouteCommand;
+
 /// <summary>Creates a page that isn't published under a page, after a sibling when <c>After</c> names a page (else last).</summary>
 public sealed record AddDraftPage(int Parent, int Slug, int After) : RouteCommand;
 
@@ -214,7 +251,106 @@ public static class RoutePrograms
         (8, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishNb(p, s, c))),
         (3, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
         (2, Page.Select(p => (RouteCommand)new UnpublishNb(p))),
+        // Pages above pages live only in en get nb variants renamed, and sections above fallback pages move, more often.
+        (8, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishNb(p, s, c))),
+        (6, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new Rename(p, s, c))),
+        (5, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
+        (4, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new MovePage(p, q, c))),
+        (3, Slug.Select(s => (RouteCommand)new AddStory(s))),
+        (3, Page.Select(p => (RouteCommand)new Mount(p))),
     ]).Array[1, 18];
+
+    /// <summary>
+    /// Programs that first put fallback pages below a section, a mount and an nb variant of an article (a page live only
+    /// in en hangs below it), then rename the nb variant and move the section and mount: every old fallback address must
+    /// lead to the page's current address (#480), on a two- or three-locale site in canonical or redirect fallback mode.
+    /// </summary>
+    public static readonly Gen<RouteCommand[]> FallbackProgram = Gen.Select(
+        Gen.Int[0, Slugs.Length - 1], Gen.Int[0, Slugs.Length - 1], Gen.Int[0, 3],
+        Gen.Frequency(
+        [
+            (4, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new Rename(p, s, false))),
+            (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishNb(p, s, c))),
+            (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishStoryNb(p, s, c))),
+            (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new RenameStory(p, s, c))),
+            (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new RenameArticle(p, s, c))),
+            (3, Gen.Select(Slug, Slug, Slug, (c, f, s) => (RouteCommand)new RenameShared(SharedRename.Articles, c, f, s))),
+            (3, Gen.Select(Slug, Slug, Slug, (c, f, s) => (RouteCommand)new RenameShared(SharedRename.Stories, c, f, s))),
+            (3, Gen.Select(Slug, Slug, Slug, (c, f, s) => (RouteCommand)new RenameShared(SharedRename.SectionAndFallback, c, f, s))),
+            (4, Gen.Select(Slug, Slug, Gen.Bool, (f, s, t) => (RouteCommand)new RenameShared(SharedRename.MountAndStory, 0, f, s, t))),
+            (2, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
+            (2, Slug.Select(s => (RouteCommand)new AddStory(s))),
+            (2, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new MovePage(p, q, c))),
+            (2, Page.Select(p => (RouteCommand)new Mount(p))),
+            (2, Page.Select(p => (RouteCommand)new UnpublishNb(p))),
+            (1, Page.Select(p => (RouteCommand)new UnpublishPage(p))),
+            (1, Page.Select(p => (RouteCommand)new RepublishPage(p))),
+            (1, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new Rename(p, s, c))),
+        ]).Array[1, 2],
+        (section, shared, sharedKind, tail) =>
+        {
+            static int Next(int slug, int by) => (slug + by) % Slugs.Length;
+            var (other, moved, sharedNy, storyNy, fb, fbNew, sharedAfter, sharedAfter2) =
+                (Next(shared, 1), Next(section, 1), Next(shared, 2), Next(shared, 3), Next(shared, 4), Next(shared, 5), Next(shared, 6), Next(shared, 4));
+            return (RouteCommand[])
+            [
+                new AddPage(0, section),
+                new AddArticle(1, shared),
+                new AddArticle(1, other),
+                new PublishNb(1, shared, false),
+                new Mount(1),
+                new AddStory(shared),
+                new AddStory(other),
+                new PublishStoryNb(1, shared, false),
+                new AddStory(fb),
+                new Rename(1, moved, false),
+                new PublishNb(1, sharedNy, false),
+                // An en-only article hidden behind the article whose nb slug is sharedNy.
+                new AddArticle(1, sharedNy),
+                new PublishStoryNb(1, storyNy, false),
+                new RenameStory(2, fbNew, false),
+                // An en-only story hidden behind the story whose nb slug is storyNy.
+                new AddStory(storyNy),
+                // Every program renames a shared pair (or its section and the hidden fallback) in one changeset.
+                new RenameShared((SharedRename)sharedKind, sharedAfter, sharedAfter2, Next(section, 2)),
+                .. tail,
+            ];
+        });
+
+    /// <summary>
+    /// Programs over stories below a category's reference prefix: rename the category and the hidden fallback story
+    /// together in one changeset and in two publishes, plus weighted further renames and variants.
+    /// </summary>
+    public static readonly Gen<RouteCommand[]> PrefixFallbackProgram = Gen.Select(
+        Gen.Int[0, Slugs.Length - 1],
+        Gen.Frequency(
+        [
+            (4, Gen.Select(Slug, Slug, Gen.Bool, Gen.Int[0, 1], (f, s, t, i) => (RouteCommand)new RenameShared(SharedRename.CategoryAndStory, 0, f, s, t, i))),
+            (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishStoryNb(p, s, c))),
+            (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new RenameStory(p, s, c))),
+            (2, Gen.Select(Gen.Int[0, 1], Slug, (c, s) => (RouteCommand)new AddPrefixedStory(c, s))),
+        ]).Array[1, 2],
+        (baseSlug, tail) =>
+        {
+            static int Next(int slug, int by) => (slug + by) % Slugs.Length;
+            var (f0, c0, f1, c1) = (Next(baseSlug, 2), Next(baseSlug, 3), Next(baseSlug, 6), baseSlug);
+            return (RouteCommand[])
+            [
+                new AddPrefixCategory(baseSlug, Next(baseSlug, 1)),
+                new AddPrefixedStory(0, f0),
+                new AddPrefixedStory(0, c0),
+                new PublishStoryNb(1, f0, false),
+                new AddPrefixCategory(Next(baseSlug, 4), Next(baseSlug, 5)),
+                new AddPrefixedStory(1, f1),
+                new AddPrefixedStory(1, c1),
+                new PublishStoryNb(3, f1, false),
+                // Pair 0: the category and its hidden story in one changeset.
+                new RenameShared(SharedRename.CategoryAndStory, 0, Next(baseSlug, 5), Next(baseSlug, 4), true, 0),
+                // Pair 1: the same in two publishes.
+                new RenameShared(SharedRename.CategoryAndStory, 0, Next(baseSlug, 2), Next(baseSlug, 6), false, 1),
+                .. tail,
+            ];
+        });
 
     /// <summary>
     /// Mostly the open changeset's commands, among the published and shared-draft writes that change the paths above its pages:
@@ -315,6 +451,92 @@ public sealed class RouteProperties
     }
 
     /// <summary>
+    /// The same programs on a site in redirect fallback mode: its nb fallback routes answer redirects to en's content,
+    /// and the fallback routes and redirects keep every invariant.
+    /// </summary>
+    [Fact]
+    public async Task Routes_hold_on_a_site_in_redirect_mode()
+    {
+        await RoutePrograms.TwoLocaleProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackRedirectSite>());
+                await new RouteRunner(host, "fallbackredirect").RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(5, Iterations / 2),
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
+    /// A fallback page's old addresses lead to the page after its section and mount move and after it gets or loses its
+    /// own nb variant, in a three-locale chain (nn -> nb -> en, nb -> en) where fallback routes serve content canonically.
+    /// </summary>
+    [Fact]
+    public async Task Fallback_addresses_lead_to_the_page_on_a_three_locale_chain()
+    {
+        await RoutePrograms.FallbackProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackChainSite>());
+                await new RouteRunner(host, "fallbackchain", locales: ["en", "nb", "nn"]).RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(5, Iterations / 2),
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>The same old fallback addresses in redirect fallback mode, where they redirect before the fallback does.</summary>
+    [Fact]
+    public async Task Fallback_addresses_lead_to_the_page_in_redirect_mode()
+    {
+        await RoutePrograms.FallbackProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackRedirectSite>());
+                await new RouteRunner(host, "fallbackredirect").RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(5, Iterations / 2),
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>A category's reference prefix and the hidden fallback story below it, renamed together in one changeset and in two publishes.</summary>
+    [Fact]
+    public async Task Prefix_fallback_addresses_lead_to_the_page()
+    {
+        await RoutePrograms.PrefixFallbackProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<PrefixFallbackPropertyModel>(cms => cms.AddSite<PrefixFallbackSite>());
+                await new RouteRunner(host, "prefixfallback", locales: ["en", "nb"]).RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(5, Iterations / 2),
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>The narrowed program CsCheck found at af974f1db; a younger fallback must not cover an older one's old address.</summary>
+    [Fact]
+    public async Task Fallback_addresses_keep_the_served_page_for_the_shared_path_seed_5_YdpGL_USl2()
+    {
+        RouteCommand[] program =
+        [
+            new AddPage(0, 0), new AddArticle(1, 0), new AddArticle(1, 1), new PublishNb(1, 0, false), new Mount(1),
+            new AddStory(0), new AddStory(1), new PublishStoryNb(1, 0, false), new AddStory(4), new Rename(1, 1, false),
+            new PublishNb(1, 2, false), new AddArticle(1, 2), new PublishStoryNb(1, 3, false), new RenameStory(2, 5, false),
+            new AddStory(3), new RenameShared(SharedRename.SectionAndFallback, 6, 4, 2), new PublishStoryNb(1, 5, true),
+            new RenameShared(SharedRename.SectionAndFallback, 5, 3, 6),
+        ];
+        await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackChainSite>());
+        await new RouteRunner(host, "fallbackchain", locales: ["en", "nb", "nn"]).RunAsync(program);
+    }
+
+    /// <summary>
     /// The same programs with moves by a person whose grant covers only the section page's subtree (grant limits, M21-A):
     /// a move whose page or new parent is outside the subtree, now or in a changeset, never takes effect and, when refused
     /// for that, is refused with missingPermission; a move inside it is never refused for the limits, nor is publishing the
@@ -349,6 +571,19 @@ public sealed class RouteProperties
         await new RouteRunner(host).RunAsync([new AddDraftPage(0, 1, -1), new Mount(1), new DiscardEdit(1, TakeDown: false)]);
     }
 
+    /// <summary>
+    /// A mounted page moved under a page another open changeset renamed: the derived route that moves the mount page's
+    /// path in that layer moves the layer's own mount row with it (#573).
+    /// </summary>
+    [Fact]
+    public async Task A_mount_moved_under_a_page_renamed_in_the_same_program_keeps_its_row()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+        await new RouteRunner(host).RunAsync([
+            new AddPage(5, 3), new Mount(1), new AddArticle(6, 5), new Rename(2, 3, InChangeset: true), new MovePage(1, 5, InChangeset: true),
+        ]);
+    }
+
     [Fact]
     public async Task A_manual_prefix_redirect_below_its_prefix_in_another_case_ends()
     {
@@ -358,7 +593,7 @@ public sealed class RouteProperties
 }
 
 /// <summary>Runs a route program against a host of its own and checks the invariants after every step.</summary>
-public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool limitedMover = false)
+public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool limitedMover = false, string[]? locales = null)
 {
     /// <summary>The person limited to the section's subtree (reading everywhere from configuration; the limited grant is stored).</summary>
     public const string Mover = "mover@example.com";
@@ -367,7 +602,10 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     private Guid _section;
 
     /// <summary>The site's locales: the invariants are checked in each.</summary>
-    private readonly string[] _locales = site == "main" ? ["en"] : ["en", "nb"];
+    private readonly string[] _locales = locales ?? (site == "main" ? ["en"] : ["en", "nb"]);
+
+    // On the prefix-fallback site, stories hang below a category reference prefix rather than a mount page.
+    private readonly bool _prefixStories = site == "prefixfallback";
 
     private readonly List<Guid> _pages = [];
     private Guid? _settings;
@@ -377,6 +615,10 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
 
     // The effective visibility each entry had at the last check it was live at.
     private readonly Dictionary<Guid, string> _lastVisibility = [];
+
+    // The page served at each locale's address at the last check, canonical routes and served fallback routes: an address
+    // that stops serving it leads to the page now.
+    private readonly Dictionary<(string Locale, string Path), Guid> _servedBefore = [];
 
     public async Task RunAsync(IReadOnlyList<RouteCommand> program)
     {
@@ -409,6 +651,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         {
             try
             {
+                host.Clock.Advance(TimeSpan.FromSeconds(1));
                 await ExecuteAsync(program[step]);
                 await CheckAsync();
             }
@@ -423,12 +666,24 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
 
     private readonly List<Guid> _articles = [];
 
+    private readonly List<Guid> _stories = [];
+    private readonly List<Guid> _categories = [];
+
     /// <summary>An article the program made (null before the first): the pages whose last locale a take-down unpublishes.</summary>
     private Guid? Article(int index)
     {
         lock (_gate)
         {
             return _articles.Count == 0 ? null : _articles[index % _articles.Count];
+        }
+    }
+
+    /// <summary>A story the program made (null before the first).</summary>
+    private Guid? Story(int index)
+    {
+        lock (_gate)
+        {
+            return _stories.Count == 0 ? null : _stories[index % _stories.Count];
         }
     }
 
@@ -455,6 +710,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         {
             try
             {
+                host.Clock.Advance(TimeSpan.FromSeconds(1));
                 await Task.WhenAll(rounds[round].Select(c => ExecuteAsync(c)));
                 await CheckAsync();
             }
@@ -592,27 +848,103 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 break;
             }
             case PublishNb(var page, var slug, var inChangeset):
+                if (Article(page) is { } localized)
+                {
+                    await PublishNbVariantAsync(localized, slug, inChangeset);
+                }
+                break;
+            case PublishStoryNb(var story, var slug, var inChangeset):
+                if (Story(story) is { } localizedForNb)
+                {
+                    await PublishNbVariantAsync(localizedForNb, slug, inChangeset);
+                }
+                break;
+            case RenameStory(var story, var slug, var inChangeset):
             {
-                if (Article(page) is not { } localized)
+                if (Story(story) is { } localizedStory)
+                {
+                    await RenameVariantAsync(localizedStory, "en", slug, inChangeset);
+                }
+                break;
+            }
+            case RenameArticle(var articleIndex, var articleSlug, var articleInChangeset):
+            {
+                if (Article(articleIndex) is { } localizedArticle)
+                {
+                    await RenameVariantAsync(localizedArticle, "en", articleSlug, articleInChangeset);
+                }
+                break;
+            }
+            case RenameShared(var kind, var canonicalSlug, var fallbackSlug, var sectionSlug, var together, var index):
+            {
+                Guid? canonical, fallback, section;
+                Guid? category = null;
+                switch (kind)
+                {
+                    case SharedRename.Articles:
+                        (canonical, fallback, section) = (Article(1), Article(2), null);
+                        break;
+                    case SharedRename.Stories:
+                        (canonical, fallback, section) = (Story(1), Story(3), null);
+                        break;
+                    case SharedRename.MountAndStory:
+                        (canonical, fallback, section) = (null, Story(3), Page(1));
+                        break;
+                    case SharedRename.CategoryAndStory:
+                        lock (_gate)
+                        {
+                            category = _categories.Count == 0 ? null : _categories[index % _categories.Count];
+                        }
+                        (canonical, fallback, section) = (null, Story(2 * index), category);
+                        break;
+                    default:
+                        (canonical, fallback, section) = (Page(1), Article(2), Page(1));
+                        break;
+                }
+                if (fallback is null || (kind == SharedRename.MountAndStory && section is null)
+                    || (kind == SharedRename.CategoryAndStory && category is null))
                 {
                     break;
                 }
-                var nb = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Artikkel " + RoutePrograms.Slugs[slug] };
-                // A first nb variant is added in the shared draft; one it has is renamed now or in a changeset.
-                var (added, _) = await SendAsync(HttpMethod.Post, $"entries/{localized}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = nb.DeepClone() });
-                Guid? changeset = added != HttpStatusCode.Created && inChangeset ? await ChangesetAsync() : null;
-                if (added != HttpStatusCode.Created)
+                Guid? anchor = kind switch
                 {
-                    var body = new JsonObject { ["locale"] = "nb", ["set"] = nb };
-                    body[changeset is null ? "target" : "changeset"] = changeset?.ToString() ?? "shared";
-                    var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{localized}", body);
-                    if (status != HttpStatusCode.OK)
+                    SharedRename.MountAndStory => section,
+                    SharedRename.CategoryAndStory => category,
+                    SharedRename.SectionAndFallback => section,
+                    _ => canonical,
+                };
+                string? anchorLocale = kind switch
+                {
+                    SharedRename.MountAndStory => null,
+                    SharedRename.CategoryAndStory => "nb",
+                    SharedRename.SectionAndFallback => null,
+                    _ => "nb",
+                };
+                var anchorSlug = kind is SharedRename.MountAndStory or SharedRename.SectionAndFallback or SharedRename.CategoryAndStory ? sectionSlug : canonicalSlug;
+                if (anchor is null)
+                {
+                    break;
+                }
+                if (together)
+                {
+                    var changeset = await ChangesetAsync();
+                    var ok = await RenameVariantInChangesetAsync(anchor.Value, anchorLocale, anchorSlug, changeset)
+                        && await RenameVariantInChangesetAsync(fallback.Value, "en", fallbackSlug, changeset);
+                    if (!ok)
                     {
-                        Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"renaming {localized}'s nb variant answered {(int)status}: {json}");
+                        await AllowedAsync($"changesets/{changeset}/abandon", []);
                         break;
                     }
+                    await AllowedAsync($"changesets/{changeset}/publish");
                 }
-                await AllowedAsync(changeset is null ? $"entries/{localized}/publish" : $"changesets/{changeset}/publish");
+                else
+                {
+                    await RenameVariantAsync(anchor.Value, anchorLocale, anchorSlug, inChangeset: true);
+                    // Two publishes are two states: check the address after the first, as a separate step would.
+                    await CheckAsync();
+                    host.Clock.Advance(TimeSpan.FromSeconds(1));
+                    await RenameVariantAsync(fallback.Value, "en", fallbackSlug, inChangeset: true);
+                }
                 break;
             }
             case SetVisibility(var page, var value, var inChangeset):
@@ -865,10 +1197,148 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     ["fields"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Story", ["publishedOn"] = "2027-03-01" },
                 });
                 Expect(status == HttpStatusCode.Created, $"creating a story: {json}");
-                await AllowedAsync($"entries/{json!["entry"]!["id"]}/publish");
+                var storyId = Guid.Parse((string)json!["entry"]!["id"]!);
+                if (await AllowedAsync($"entries/{storyId}/publish"))
+                {
+                    lock (_gate)
+                    {
+                        _stories.Add(storyId);
+                    }
+                }
+                break;
+            }
+            case AddPrefixCategory(var slug, var nbSlug):
+            {
+                var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+                {
+                    ["type"] = "category", ["site"] = site,
+                    ["fields"] = new JsonObject { ["name"] = "Category " + RoutePrograms.Slugs[slug], ["slug"] = RoutePrograms.Slugs[slug] },
+                });
+                if (status != HttpStatusCode.Created || !await AllowedAsync($"entries/{json!["entry"]!["id"]}/publish"))
+                {
+                    break;
+                }
+                var categoryId = Guid.Parse((string)json["entry"]!["id"]!);
+                var (made, _) = await SendAsync(HttpMethod.Post, $"entries/{categoryId}/locales", new JsonObject
+                {
+                    ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[nbSlug] },
+                });
+                if (made != HttpStatusCode.Created || !await AllowedAsync($"entries/{categoryId}/publish"))
+                {
+                    break;
+                }
+                lock (_gate)
+                {
+                    _categories.Add(categoryId);
+                }
+                break;
+            }
+            case AddPrefixedStory(var category, var slug):
+            {
+                Guid? parentCategory;
+                lock (_gate)
+                {
+                    parentCategory = _categories.Count == 0 ? null : _categories[category % _categories.Count];
+                }
+                if (parentCategory is null)
+                {
+                    break;
+                }
+                var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+                {
+                    ["type"] = "story", ["site"] = site,
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Prefixed story", ["publishedOn"] = "2027-03-01",
+                        ["category"] = parentCategory.ToString(),
+                    },
+                });
+                if (status != HttpStatusCode.Created || !await AllowedAsync($"entries/{json!["entry"]!["id"]}/publish"))
+                {
+                    break;
+                }
+                var storyId = Guid.Parse((string)json["entry"]!["id"]!);
+                lock (_gate)
+                {
+                    _stories.Add(storyId);
+                }
                 break;
             }
         }
+    }
+
+    /// <summary>Renames one locale's slug (the invariant slug for null) now, or in a changeset and publishes it.</summary>
+    private async Task RenameVariantAsync(Guid entry, string? locale, int slug, bool inChangeset)
+    {
+        if (inChangeset)
+        {
+            var changeset = await ChangesetAsync();
+            if (!await RenameVariantInChangesetAsync(entry, locale, slug, changeset))
+            {
+                await AllowedAsync($"changesets/{changeset}/abandon", []);
+                return;
+            }
+            await AllowedAsync($"changesets/{changeset}/publish");
+            return;
+        }
+        var body = new JsonObject { ["set"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug] } };
+        if (locale is not null)
+        {
+            body["locale"] = locale;
+        }
+        body["target"] = "shared";
+        var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{entry}", body);
+        if (status != HttpStatusCode.OK)
+        {
+            Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"renaming {entry}'s {locale ?? "invariant"} variant answered {(int)status}: {json}");
+            return;
+        }
+        await AllowedAsync($"entries/{entry}/publish");
+    }
+
+    /// <summary>Renames one locale's slug (the invariant slug for null) in an existing changeset; false on a typed refusal.</summary>
+    private async Task<bool> RenameVariantInChangesetAsync(Guid entry, string? locale, int slug, Guid changeset)
+    {
+        var body = new JsonObject
+        {
+            ["changeset"] = changeset.ToString(),
+            ["set"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug] },
+        };
+        if (locale is not null)
+        {
+            body["locale"] = locale;
+        }
+        var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{entry}", body);
+        if (status == HttpStatusCode.OK)
+        {
+            return true;
+        }
+        Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"renaming {entry}'s {locale ?? "invariant"} variant in a changeset answered {(int)status}: {json}");
+        return false;
+    }
+
+    /// <summary>
+    /// Gives an article or story an nb variant with a slug of its own (or renames the one it has), published now or in
+    /// a changeset.
+    /// </summary>
+    private async Task PublishNbVariantAsync(Guid localized, int slug, bool inChangeset)
+    {
+        var nb = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Artikkel " + RoutePrograms.Slugs[slug] };
+        // A first nb variant is added in the shared draft; one it has is renamed now or in a changeset.
+        var (added, _) = await SendAsync(HttpMethod.Post, $"entries/{localized}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = nb.DeepClone() });
+        Guid? changeset = added != HttpStatusCode.Created && inChangeset ? await ChangesetAsync() : null;
+        if (added != HttpStatusCode.Created)
+        {
+            var body = new JsonObject { ["locale"] = "nb", ["set"] = nb };
+            body[changeset is null ? "target" : "changeset"] = changeset?.ToString() ?? "shared";
+            var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{localized}", body);
+            if (status != HttpStatusCode.OK)
+            {
+                Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"renaming {localized}'s nb variant answered {(int)status}: {json}");
+                return;
+            }
+        }
+        await AllowedAsync(changeset is null ? $"entries/{localized}/publish" : $"changesets/{changeset}/publish");
     }
 
     /// <summary>The changeset the pending commands write into: opened by the first of them after the last one was closed.</summary>
@@ -1710,11 +2180,16 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                         Expect(placement.TreePath == entry.ToString(), $"The root {entry} has the tree path {placement.TreePath}.");
                     }
                 }
-                else
+                else if (type == "story" && !_prefixStories)
                 {
                     var mountPage = await NewsPageAsync(connection);
                     Expect(mountPage is { } m && paths.ContainsKey(m), $"The live story {entry} has no live mount page.");
                     expected = (paths[mountPage!.Value] == "/" ? "" : paths[mountPage.Value]) + "/2027/" + slug;
+                }
+                else
+                {
+                    // A story below a category reference prefix: its path is checked by canonical uniqueness and by resolve.
+                    expected = paths[entry];
                 }
                 Expect(paths[entry] == expected, $"The page {entry} is at '{paths[entry]}' in {locale}, but its pattern gives '{expected}'.");
             }
@@ -1766,30 +2241,33 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             foreach (var address in addresses)
             {
                 var at = address;
-                var seen = new HashSet<string>(StringComparer.Ordinal) { RoutePaths.Normalize(at) ?? at };
+                var atLocale = locale;
+                var seen = new HashSet<(string Locale, string Path)> { (atLocale, RoutePaths.Normalize(at) ?? at) };
                 for (var hop = 0; ; hop++)
                 {
-                    var resolved = await ResolveAsync(at, locale);
+                    var resolved = await ResolveAsync(at, atLocale);
                     if (resolved.Status == HttpStatusCode.NotFound)
                     {
                         break;
                     }
-                    Expect(resolved.Status == HttpStatusCode.OK, $"Resolving '{at}' in {locale} (from '{address}') answered {(int)resolved.Status}.");
+                    Expect(resolved.Status == HttpStatusCode.OK, $"Resolving '{at}' in {atLocale} (from '{address}') answered {(int)resolved.Status}.");
                     var kind = (string?)resolved.Json?["kind"];
                     if (kind is "entry" or "gone")
                     {
                         break;
                     }
                     var location = (string?)resolved.Json?["location"];
-                    Expect(kind == "redirect" && location is not null, $"Resolving '{at}' in {locale} gave {resolved.Json}.");
+                    Expect(kind == "redirect" && location is not null, $"Resolving '{at}' in {atLocale} gave {resolved.Json}.");
                     location ??= "";
                     if (location.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || location.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                     {
                         break;
                     }
                     var next = RoutePaths.Normalize(location) ?? location;
-                    Expect(seen.Add(next) && hop < 6, $"The redirect '{address}' in {locale} loops at '{location}'.");
+                    var nextLocale = (string?)resolved.Json?["locale"] ?? atLocale;
+                    Expect(seen.Add((nextLocale, next)) && hop < 6, $"The redirect '{address}' in {locale} loops at '{location}' in '{nextLocale}'.");
                     at = location;
+                    atLocale = nextLocale;
                 }
             }
 
@@ -1809,45 +2287,90 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     fallbacks.Add((reader.GetGuid(0), reader.GetString(1)));
                 }
             }
+            // The page actually served at each address: canonical routes win over fallback routes, and among fallback
+            // routes the oldest entry wins (as resolve picks).
+            var served = new Dictionary<string, Guid>(StringComparer.Ordinal);
+            foreach (var (entry, address) in paths)
+            {
+                served[address] = entry;
+            }
+            foreach (var group in fallbacks.GroupBy(f => f.Path))
+            {
+                if (!served.ContainsKey(group.Key))
+                {
+                    served[group.Key] = group.OrderBy(f => f.Entry.ToString(), StringComparer.Ordinal).First().Entry;
+                }
+            }
+            foreach (var ((oldLocale, oldPath), entry) in _servedBefore.Where(f => f.Key.Locale == locale).ToList())
+            {
+                if (served.ContainsKey(oldPath))
+                {
+                    continue;
+                }
+                var nowPath = paths.TryGetValue(entry, out var canonical) ? canonical : fallbacks.Where(f => f.Entry == entry).Select(f => f.Path).Order(StringComparer.Ordinal).FirstOrDefault();
+                if (nowPath is null)
+                {
+                    continue;
+                }
+                var moved = await ResolveAsync(oldPath, locale);
+                Expect(moved.Status == HttpStatusCode.OK && (string?)moved.Json?["kind"] == "redirect" && (string?)moved.Json?["location"] == nowPath
+                        && (int?)moved.Json?["status"] == 301,
+                    $"The old served address '{oldPath}' of {entry} in {locale} answered {(int)moved.Status} {moved.Json?.ToJsonString()}, not a redirect to its current address '{nowPath}'.");
+            }
             foreach (var (entry, path) in fallbacks)
             {
                 Expect(!live.ContainsKey(entry), $"The page {entry}, live in {locale}, also has a fallback route there ('{path}').");
                 foreach (var address in new[] { path, path.ToUpperInvariant(), path.ToLowerInvariant() }.Distinct(StringComparer.Ordinal))
                 {
                     var at = address;
-                    var seen = new HashSet<string>(StringComparer.Ordinal) { RoutePaths.Normalize(at) ?? at };
+                    var atLocale = locale;
+                    var seen = new HashSet<(string Locale, string Path)> { (atLocale, RoutePaths.Normalize(at) ?? at) };
                     for (var hop = 0; ; hop++)
                     {
-                        var followed = await ResolveAsync(at, locale);
+                        var followed = await ResolveAsync(at, atLocale);
                         if (followed.Status == HttpStatusCode.NotFound)
                         {
                             break;
                         }
-                        Expect(followed.Status == HttpStatusCode.OK, $"Resolving the fallback '{at}' in {locale} answered {(int)followed.Status}.");
+                        Expect(followed.Status == HttpStatusCode.OK, $"Resolving the fallback '{at}' in {atLocale} answered {(int)followed.Status}.");
                         var kind = (string?)followed.Json?["kind"];
                         if (kind is "entry" or "gone")
                         {
                             break;
                         }
                         var location = (string?)followed.Json?["location"];
-                        Expect(kind == "redirect" && location is not null, $"Resolving the fallback '{at}' in {locale} gave {followed.Json}.");
+                        Expect(kind == "redirect" && location is not null, $"Resolving the fallback '{at}' in {atLocale} gave {followed.Json}.");
                         location ??= "";
                         if (location.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || location.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                         {
                             break;
                         }
                         var next = RoutePaths.Normalize(location) ?? location;
-                        Expect(seen.Add(next) && hop < 6, $"The fallback '{address}' in {locale} loops at '{location}'.");
+                        var nextLocale = (string?)followed.Json?["locale"] ?? atLocale;
+                        Expect(seen.Add((nextLocale, next)) && hop < 6, $"The fallback '{address}' in {locale} loops at '{location}' in '{nextLocale}'.");
                         at = location;
+                        atLocale = nextLocale;
                     }
                 }
                 var resolved = await ResolveAsync(path, locale);
                 var shown = (string?)resolved.Json?["entry"]?["id"];
+                if ((string?)resolved.Json?["kind"] == "redirect")
+                {
+                    // Redirect mode: the fallback route goes to the fallback locale's canonical address.
+                    var target = (string?)resolved.Json?["location"];
+                    var targetLocale = (string?)resolved.Json?["locale"] ?? locale;
+                    var reached = target is null ? resolved : await ResolveAsync(target, targetLocale);
+                    shown = reached.Status == HttpStatusCode.OK ? (string?)reached.Json?["entry"]?["id"] : null;
+                }
                 // Two pages below different parents can get one fallback path (a parent hidden by a page at its own): the older is served.
-                var served = routes.Where(r => r.Path == path).Select(r => r.Entry.ToString()).FirstOrDefault()
+                var expected = routes.Where(r => r.Path == path).Select(r => r.Entry.ToString()).FirstOrDefault()
                     ?? fallbacks.Where(f => f.Path == path).Select(f => f.Entry.ToString()).Min(StringComparer.Ordinal);
-                Expect(resolved.Status == HttpStatusCode.OK && shown == served,
+                Expect(resolved.Status == HttpStatusCode.OK && shown == expected,
                     $"Resolving the fallback route '{path}' of {entry} in {locale} gave {(int)resolved.Status}: {resolved.Json}");
+            }
+            foreach (var (path, entry) in served)
+            {
+                _servedBefore[(locale, path)] = entry;
             }
         }
     }

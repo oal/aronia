@@ -314,6 +314,43 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             """, r => RouteSql.Map(r) with { Visibility = r.GetString(10) }, ct, Sql.Text(siteId), Sql.UuidArray(ids)).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        return await LookupAsync(source,
+            $"""
+            SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, r.anchor_path, r.id, r.anchor_route_id, d.visibility
+            FROM (
+                SELECT e.site_id, e.locale, e.path, e.entry_id, 'canonical' AS kind, e.created_at, e.anchor_key, e.anchor_entry_id, e.anchor_path, e.id, e.anchor_route_id
+                FROM {RouteSql.Effective(source)} e
+                WHERE e.site_id = $1 AND e.entry_id = ANY($2)
+                UNION ALL
+                SELECT fr.site_id, fr.locale,
+                       CASE WHEN fa.id IS NULL THEN fr.path WHEN fa.path = '/' THEN '/' || fr.path ELSE fa.path || '/' || fr.path END,
+                       fr.entry_id, 'fallback', fr.created_at, coalesce(fr.anchor_key, fa.anchor_key), coalesce(fr.anchor_entry_id, fa.anchor_entry_id),
+                       fa.path, fr.id, fr.anchor_route_id
+                FROM routes fr LEFT JOIN routes fa ON fa.id = fr.anchor_route_id
+                WHERE fr.kind = 'fallback' AND fr.site_id = $1 AND fr.entry_id = ANY($2)
+            ) r
+            LEFT JOIN LATERAL (SELECT dv.visibility FROM {QuerySql.Relation(source)} dv
+                               WHERE dv.entry_id = r.entry_id AND dv.site_id = r.site_id AND dv.locale = r.locale LIMIT 1) d ON true
+            WHERE r.kind = 'fallback' OR d.visibility IS NOT NULL
+            ORDER BY r.entry_id, r.locale, r.kind
+            """,
+            r => new RouteRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4), r.GetTimeOrNull(5) ?? DateTimeOffset.MinValue)
+            {
+                AnchorKey = r.GetText(6),
+                AnchorEntryId = r.GetUuid(7),
+                AnchorPath = r.GetText(8),
+                Id = r.GetUuid(9),
+                AnchorRouteId = r.GetUuid(10),
+                Visibility = r.GetText(11),
+            }, ct, Sql.Text(siteId), Sql.UuidArray(ids)).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// An entry's tree parent as the source sees it: for a stack, the drafted parent of the highest layer with a document
     /// of the entry (any locale: a layer projects every locale of an entry it drafts), else the published placement's.
@@ -1009,19 +1046,21 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             await StackMatchDraftsAsync(run, query, stack, ct).ConfigureAwait(false);
         }
-        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? Short)> ReadHitsAsync(NpgsqlBatch batch, bool withShort)
+        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? Short, bool? Crowded)> ReadHitsAsync(NpgsqlBatch batch, bool withMetadata)
         {
             var items = new List<DocumentHit>();
             var fallback = new List<bool>();
             bool? scanShort = null;
+            bool? crowded = null;
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await NextResultSetAsync(reader, ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                if (withShort && reader.IsDBNull(0))
+                if (withMetadata && reader.IsDBNull(0))
                 {
-                    // The approximate statement's final metadata row: null entry id, the short-scan flag last.
+                    // The approximate statement's final metadata row: null entry id, crowded then short last.
                     scanShort = reader.GetBoolean(reader.FieldCount - 1);
+                    crowded = reader.GetBoolean(reader.FieldCount - 2);
                     continue;
                 }
                 var hit = MapHit(reader) with { SortValues = [reader.GetText(6)] };
@@ -1042,7 +1081,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 }
                 items.Add(hit);
             }
-            return (items, fallback, scanShort);
+            return (items, fallback, scanShort, crowded);
         }
 
         var vector = query.Mode != SearchMode.Fts;
@@ -1050,21 +1089,28 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         List<DocumentHit> items;
         List<bool> fallback;
         bool scanShort;
+        bool crowded;
         await using (var batch = run.Begin(sql, parameters))
         {
             bool? shortFlag;
-            (items, fallback, shortFlag) = await ReadHitsAsync(batch, withShort: vector).ConfigureAwait(false);
+            bool? crowdedFlag;
+            (items, fallback, shortFlag, crowdedFlag) = await ReadHitsAsync(batch, withMetadata: vector).ConfigureAwait(false);
             scanShort = vector
                 ? shortFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its scan came back short.")
                 : false;
+            crowded = vector
+                ? crowdedFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its chunks grouped into too few documents.")
+                : false;
         }
-        // When the HNSW scan came back short, rank every matching chunk exactly in a second statement of its own, with a
-        // deadline of its own: at most ExactSearchTimeout or what is left of the search's whole deadline. If it runs out,
-        // keep what the index scan found, roll back to the savepoint (a timed-out statement aborts the transaction) and
-        // say the answer is approximate; hybrid still has its full-text list fused in. A successful statement is rolled
-        // back to the savepoint too, so its statement_timeout does not stay in force for the snippet statement.
+        // When the HNSW scan came back short, or its chunks grouped into fewer documents than wanted while more matching
+        // chunks exist, rank every matching document by its nearest matching chunk in a second statement of its own,
+        // with a deadline of its own: at most ExactSearchTimeout or what is left of the search's whole deadline. If it
+        // runs out, keep what the index scan found, roll back to the savepoint (a timed-out statement aborts the
+        // transaction) and say the answer is approximate; hybrid still has its full-text list fused in. A successful
+        // statement is rolled back to the savepoint too, so its statement_timeout does not stay in force for the
+        // snippet statement.
         var approximate = false;
-        if (vector && scanShort)
+        if (vector && (scanShort || crowded))
         {
             if (run.TryExactTimeout(_exactSearchTimeout, out var exactTimeout))
             {
@@ -1073,7 +1119,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 {
                     await using (var batch = run.BeginExact(exactSql, exactParameters, exactTimeout))
                     {
-                        (items, fallback, _) = await ReadHitsAsync(batch, withShort: false).ConfigureAwait(false);
+                        (items, fallback, _, _) = await ReadHitsAsync(batch, withMetadata: false).ConfigureAwait(false);
                     }
                     await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
                 }
@@ -1394,9 +1440,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             var (a, b, c, d) = (title ?? "", "", "", "");
             try
             {
-                if (JsonNode.Parse(reader.GetString(5), documentOptions: SearchSections.Stored) is JsonObject parsedDocument)
+                using var parsedDocument = JsonDocument.Parse(reader.GetString(5), SearchSections.Stored);
+                if (parsedDocument.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    var text = SearchTexts.Collect(parsedDocument, query.Fields, type);
+                    var text = SearchTexts.CollectWeighted(parsedDocument.RootElement, query.Fields, type);
                     (a, b, c, d) = (text.WeightedText("A"), text.WeightedText("B"), text.WeightedText("C"), text.WeightedText("D"));
                 }
             }
@@ -1476,9 +1523,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             PublishedTextRow? row = null;
             try
             {
-                if (JsonNode.Parse(reader.GetString(6), documentOptions: SearchSections.Stored) is JsonObject parsed)
+                using var parsed = JsonDocument.Parse(reader.GetString(6), SearchSections.Stored);
+                if (parsed.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    var text = SearchTexts.Collect(parsed, fields, type);
+                    var text = SearchTexts.Collect(parsed.RootElement, fields, type);
                     row = new PublishedTextRow(entry, site, locale, etag, etag, text.Source,
                         text.WeightedText("A"), text.WeightedText("B"), text.WeightedText("C"), text.WeightedText("D"));
                 }
@@ -1611,9 +1659,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             var (a, b, c, d) = (title ?? "", "", "", "");
             try
             {
-                if (JsonNode.Parse(reader.GetString(7), documentOptions: SearchSections.Stored) is JsonObject parsed)
+                using var parsed = JsonDocument.Parse(reader.GetString(7), SearchSections.Stored);
+                if (parsed.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    var text = SearchTexts.Collect(parsed, fields, type);
+                    var text = SearchTexts.CollectWeighted(parsed.RootElement, fields, type);
                     (a, b, c, d) = (text.WeightedText("A"), text.WeightedText("B"), text.WeightedText("C"), text.WeightedText("D"));
                 }
             }

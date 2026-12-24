@@ -193,6 +193,12 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
     /// <summary>When a redirect from route history stops resolving.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 
+    /// <summary>
+    /// The kind of route that left this path (<c>canonical</c> or <c>fallback</c>), for a redirect from route history
+    /// below an anchor's earlier prefix; null otherwise.
+    /// </summary>
+    public string? LeftKind { get; init; }
+
     /// <summary>The stored row's id, when read from storage.</summary>
     public Guid? Id { get; init; }
 
@@ -220,6 +226,27 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
 
     /// <summary>An anchor's path joined with the rest below it.</summary>
     public static string Join(string anchor, string rest) => anchor == "/" ? "/" + rest : anchor + "/" + rest;
+}
+
+/// <summary>
+/// A full-path canonical or fallback route that moved when a tree page's subtree moved: where it was, whose it was and
+/// which route kind left there.
+/// </summary>
+public sealed record MovedRoute(Guid EntryId, string OldPath, string Kind)
+{
+    public bool Canonical => Kind == RouteRow.Canonical;
+}
+
+/// <summary>
+/// A path a route left, for the publish's one route-history write: the page that was there, the kind of route that
+/// left, when it left and whether this publish left it now (<see cref="Replaces"/>) or it was found behind an earlier
+/// prefix redirect.
+/// </summary>
+public sealed record RouteHistoryRow(string SiteId, string Locale, string Path, Guid EntryId, string LeftKind,
+    DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt, bool Replaces)
+{
+    /// <summary>The earlier path of the anchor, for a candidate from behind a prefix redirect; null for a route that left now.</summary>
+    public string? AnchorPath { get; init; }
 }
 
 /// <summary>

@@ -1171,7 +1171,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 anchorId = await InsertAnchorRowAsync(RouteRow.Anchor, route.SiteId, route.Locale, route.AnchorPath, anchorEntry, key, anchorEntry, route.CreatedAt, ct).ConfigureAwait(false);
             }
         }
-        if (route.Kind == RouteRow.Canonical)
+        if (route.Kind is RouteRow.Canonical or RouteRow.Fallback)
         {
             // A redirect from route history at this path is superseded by the page now there.
             await WriteAsync("DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'redirect' AND source_entry_id IS NULL",
@@ -1186,12 +1186,6 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public async ValueTask InsertRedirectAsync(RouteRow redirect, CancellationToken ct)
     {
-        if (redirect.SourceEntryId is null)
-        {
-            // History keeps one redirect per path: the latest change wins.
-            await WriteAsync("DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = $4 AND source_entry_id IS NULL",
-                ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Text(redirect.Kind)).ConfigureAwait(false);
-        }
         var anchorId = redirect.AnchorKey is { } key ? await AnchorIdAsync(redirect.SiteId, redirect.Locale, key, redirect.AnchorEntryId, ct).ConfigureAwait(false) : null;
         await WriteAsync(
             "INSERT INTO routes (site_id, locale, path, entry_id, kind, anchor_route_id, anchor_key, anchor_entry_id, status, location, source_entry_id, expires_at, created_at) " +
@@ -1215,15 +1209,16 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         DateTimeOffset now, CancellationToken ct) =>
         await ListAsync(
             """
-            SELECT x.path, c.path, c.entry_id, x.created_at, x.expires_at
+            SELECT x.path, c.path, c.entry_id, x.created_at, x.expires_at, c.kind
             FROM routes x INDEXED BY routes_prefix_redirect
-            CROSS JOIN routes c INDEXED BY routes_anchored ON c.anchor_route_id = x.anchor_route_id AND c.kind = 'canonical' AND c.created_at < x.created_at
+            CROSS JOIN routes c INDEXED BY routes_anchored ON c.anchor_route_id = x.anchor_route_id AND c.kind IN ('canonical', 'fallback') AND c.created_at < x.created_at
             WHERE x.site_id = $1 AND x.locale = $2 AND x.path IN (SELECT value FROM json_each($3)) AND x.kind = 'prefixRedirect' AND x.source_entry_id IS NULL
               AND x.anchor_route_id NOT IN (SELECT value FROM json_each($4)) AND (x.expires_at IS NULL OR x.expires_at > $5)
+            ORDER BY x.path, CASE WHEN c.kind = 'canonical' THEN 0 ELSE 1 END, c.entry_id
             """,
             r => new RouteRow(siteId, locale, RouteRow.Join(r.GetString(0), r.GetString(1)), r.GetGuid(2), RouteRow.Redirect, r.GetTime(3))
             {
-                AnchorPath = r.GetString(0), Status = 301, ExpiresAt = r.GetTimeOrNull(4),
+                AnchorPath = r.GetString(0), LeftKind = r.GetString(5), Status = 301, ExpiresAt = r.GetTimeOrNull(4),
             },
             ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(paths), Sql.UuidArray(exceptAnchors), Sql.Time(now)).ConfigureAwait(false);
 
@@ -1231,29 +1226,72 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await WriteAsync("DELETE FROM routes WHERE anchor_route_id = $1 AND kind = 'prefixRedirect' AND path IN (SELECT value FROM json_each($2))", ct,
             Sql.Uuid(anchorId), Sql.TextArray(paths)).ConfigureAwait(false);
 
-    public async ValueTask InsertEarlierRedirectsAsync(IReadOnlyList<RouteRow> redirects, CancellationToken ct)
+    private const string DeleteHistoryRedirectsForWriteSql =
+        """
+        DELETE FROM routes WHERE id IN (
+            SELECT h.id
+            FROM (
+                SELECT value ->> 0 AS site_id, value ->> 1 AS locale, value ->> 2 AS path, value ->> 7 AS replaces, value ->> 9 AS prefixes
+                FROM json_each($1)) k
+            CROSS JOIN routes h INDEXED BY routes_redirect ON h.site_id = k.site_id AND h.locale = k.locale AND h.path = k.path
+                                                           AND h.kind = 'redirect' AND h.source_entry_id IS NULL
+            WHERE CAST(k.replaces AS INTEGER) = 1
+               OR EXISTS (SELECT 1 FROM routes r INDEXED BY routes_full_path WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.path = k.path
+                                                                                AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL)
+               OR EXISTS (SELECT 1 FROM routes a INDEXED BY routes_anchor_lookup
+                          JOIN routes r INDEXED BY routes_anchored ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
+                            AND r.path = CASE WHEN a.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(a.path) + 2) END
+                          WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+                            AND a.path IN (SELECT value FROM json_each(k.prefixes)))
+        )
+        """;
+
+    private const string InsertHistoryRedirectsSql =
+        """
+        INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at)
+        SELECT k.site_id, k.locale, k.path, k.entry_id, 'redirect', 301, k.expires_at, k.created_at
+        FROM (
+            SELECT value ->> 0 AS site_id, value ->> 1 AS locale, value ->> 2 AS path, value ->> 3 AS entry_id, value ->> 4 AS left_kind,
+                   value ->> 5 AS created_at, value ->> 6 AS expires_at, value ->> 7 AS replaces, value ->> 8 AS anchor_path, value ->> 9 AS prefixes
+            FROM json_each($1)) k
+        WHERE NOT EXISTS (SELECT 1 FROM routes r INDEXED BY routes_full_path WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.path = k.path
+                                                                                AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM routes a INDEXED BY routes_anchor_lookup
+                          JOIN routes r INDEXED BY routes_anchored ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
+                            AND r.path = CASE WHEN a.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(a.path) + 2) END
+                          WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+                            AND a.path IN (SELECT value FROM json_each(k.prefixes)))
+          AND ((
+              (CAST(k.replaces AS INTEGER) = 1 OR NOT EXISTS (SELECT 1 FROM routes x INDEXED BY routes_redirect WHERE x.site_id = k.site_id AND x.locale = k.locale AND x.path = k.path
+                                                                              AND x.kind = 'redirect' AND x.source_entry_id IS NULL))
+              AND NOT EXISTS (SELECT 1 FROM routes p INDEXED BY routes_prefix_redirect
+                              WHERE p.site_id = k.site_id AND p.locale = k.locale AND p.kind = 'prefixRedirect'
+                                AND p.path IN (SELECT value FROM json_each(k.prefixes))
+                                AND CASE WHEN p.source_entry_id IS NOT NULL THEN NOT (CAST(k.replaces AS INTEGER) = 1) AND length(p.path) >= length(k.anchor_path)
+                                    ELSE p.created_at >= k.created_at AND EXISTS (
+                                        SELECT 1 FROM routes c INDEXED BY routes_anchored WHERE c.anchor_route_id = p.anchor_route_id AND c.kind IN ('canonical', 'fallback')
+                                          AND (c.kind = 'canonical' OR (k.left_kind = 'fallback' AND c.entry_id <= k.entry_id)) AND c.created_at < p.created_at
+                                          AND c.path = CASE WHEN p.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(p.path) + 2) END) END)))
+        """;
+
+    public async ValueTask WriteHistoryRedirectsAsync(IReadOnlyList<RouteHistoryRow> redirects, CancellationToken ct)
     {
-        foreach (var redirect in redirects)
+        if (redirects.Count == 0)
         {
-            await WriteAsync(
-                """
-                INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at)
-                SELECT $1, $2, $3, $4, 'redirect', 301, $5, $6
-                WHERE NOT EXISTS (SELECT 1 FROM routes x WHERE x.site_id = $1 AND x.locale = $2 AND x.path = $3 AND x.kind = 'redirect' AND x.source_entry_id IS NULL)
-                  AND NOT EXISTS (SELECT 1 FROM routes p
-                                  WHERE p.site_id = $1 AND p.locale = $2 AND p.kind = 'prefixRedirect' AND p.path IN (SELECT value FROM json_each($8))
-                                    AND CASE WHEN p.source_entry_id IS NOT NULL THEN length(p.path) >= length($7)
-                                        ELSE p.created_at >= $6 AND EXISTS (
-                                            SELECT 1 FROM routes c WHERE c.anchor_route_id = p.anchor_route_id AND c.kind = 'canonical' AND c.created_at < p.created_at
-                                              AND c.path = CASE WHEN p.path = '/' THEN substr($3, 2) ELSE substr($3, length(p.path) + 2) END) END)
-                """,
-                ct, Sql.Text(redirect.SiteId), Sql.Text(redirect.Locale), Sql.Text(redirect.Path), Sql.Uuid(redirect.EntryId), Sql.Time(redirect.ExpiresAt), Sql.Time(redirect.CreatedAt),
-                Sql.Text(redirect.AnchorPath), Sql.TextArray(Aronia.Content.RoutePaths.Prefixes(redirect.Path))).ConfigureAwait(false);
+            return;
         }
+        var rows = redirects.Select(r => new string?[]
+        {
+            r.SiteId, r.Locale, r.Path, Sql.Id(r.EntryId), r.LeftKind, Sql.TimeText(r.CreatedAt),
+            r.ExpiresAt is { } expiry ? Sql.TimeText(expiry) : null, r.Replaces ? "1" : "0", r.AnchorPath ?? "",
+            new JsonArray([.. RoutePaths.Prefixes(r.Path).Select(x => (JsonNode?)x)]).ToJsonString(),
+        }).ToArray();
+        await WriteAsync(DeleteHistoryRedirectsForWriteSql, ct, Sql.TextRows(rows)).ConfigureAwait(false);
+        await WriteAsync(InsertHistoryRedirectsSql, ct, Sql.TextRows(rows)).ConfigureAwait(false);
     }
 
-    public async ValueTask<IReadOnlyList<(Guid Entry, bool Canonical)>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath, DateTimeOffset now,
-        DateTimeOffset redirectExpiry, IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<MovedRoute>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath,
+        IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
         // Postgres does this in one statement whose parts write; here each part is a statement, over the rows the first one finds.
         var oldPrefix = oldPath == "/" ? "" : oldPath;
@@ -1265,17 +1303,18 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
               AND r.entry_id IN (SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $3 AND p.tree_path > t.tree_path || '/' AND p.tree_path < t.tree_path || '0')
               AND substr(r.path, 1, length($4) + 1) = $4 || '/'
+            ORDER BY r.path, CASE WHEN r.kind = 'canonical' THEN 0 ELSE 1 END, r.entry_id
             """,
             r => (Id: r.GetGuid(0), Path: r.GetString(1), Kind: r.GetString(2), Entry: r.GetGuid(3), TreePath: r.GetString(4)), ct,
             Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix)).ConfigureAwait(false);
         // A tree path names every page down to the entry itself.
         var excluded = excludingSubtrees.Select(id => id.ToString()).ToHashSet(StringComparer.Ordinal);
-        var moved = new List<(Guid Entry, bool Canonical)>();
+        var moved = new List<MovedRoute>();
         foreach (var row in rows.Where(r => excluded.Count == 0 || !r.TreePath.Split('/').Any(excluded.Contains)))
         {
             var path = newPrefix + row.Path[oldPrefix.Length..];
             await WriteAsync("UPDATE routes SET path = $2 WHERE id = $1", ct, Sql.Uuid(row.Id), Sql.Text(path)).ConfigureAwait(false);
-            moved.Add((row.Entry, row.Kind == RouteRow.Canonical));
+            moved.Add(new MovedRoute(row.Entry, row.Path, row.Kind));
             if (row.Kind != RouteRow.Canonical)
             {
                 continue;
@@ -1287,9 +1326,6 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3 AND s.entry_id = $1 AND s.site_id = $2 AND s.locale = $3 AND s.snippet_etag = d.etag
                 """,
                 ct, Sql.Uuid(row.Entry), Sql.Text(siteId), Sql.Text(locale), Sql.Text(path)).ConfigureAwait(false);
-            await WriteAsync(
-                "INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at) VALUES ($1, $2, $3, $4, 'redirect', 301, $5, $6)",
-                ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(row.Path), Sql.Uuid(row.Entry), Sql.Time(redirectExpiry), Sql.Time(now)).ConfigureAwait(false);
             await WriteAsync(
                 """
                 UPDATE published_documents SET doc = json_set(doc, '$.sys.url', $4), etag = etag(json_set(doc, '$.sys.url', $4))
@@ -1304,7 +1340,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await WriteAsync(
             """
             DELETE FROM routes WHERE kind = 'redirect' AND source_entry_id IS NULL AND site_id = $2 AND locale = $3 AND path IN (
-                SELECT c.path FROM routes c WHERE c.kind = 'canonical' AND c.anchor_route_id IS NULL AND c.site_id = $2 AND c.locale = $3
+                SELECT c.path FROM routes c WHERE c.kind IN ('canonical', 'fallback') AND c.anchor_route_id IS NULL AND c.site_id = $2 AND c.locale = $3
                                               AND c.entry_id IN (SELECT value FROM json_each($1)))
             """,
             ct, Sql.UuidArray(entryIds), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
@@ -1318,7 +1354,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             """
             DELETE FROM routes AS x
             WHERE x.site_id = $1 AND x.locale = $2 AND x.path >= $3 AND x.path < $4 AND x.kind = 'redirect' AND x.source_entry_id IS NULL
-              AND EXISTS (SELECT 1 FROM routes c WHERE c.anchor_route_id = $5 AND c.kind = 'canonical' AND c.path = substr(x.path, $6))
+              AND EXISTS (SELECT 1 FROM routes c WHERE c.anchor_route_id = $5 AND c.kind IN ('canonical', 'fallback') AND c.path = substr(x.path, $6))
             """,
             ct, Sql.Text(anchor.SiteId), Sql.Text(anchor.Locale), Sql.Text(prefix + "/"), Sql.Text(prefix + "0"), Sql.Uuid(anchor.Id), Sql.Int(prefix.Length + 2)).ConfigureAwait(false);
     }

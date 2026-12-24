@@ -152,11 +152,12 @@ public sealed class KeptPlansTests
             for (var i = 0; i < 3; i++)
             {
                 await store.FindRouteAsync("docs", "en", "/nothing", DateTimeOffset.UnixEpoch, Ct);
+                await store.GetRoutesAsync(ReadSource.Published, "docs", [Guid.NewGuid()], Ct);
                 await store.GetTreePageAsync(new TreeQuery(ReadSource.Published, "docs", "en", null, 1, 10, 100, null, []), Ct);
             }
             await using var command = source.CreateCommand("SELECT count(*) FROM pg_prepared_statements");
-            // The route's holders, its redirect and the settings they are planned with; the tree's walk and its own setting.
-            Assert.Equal(prepares ? 5L : 0L, await command.ExecuteScalarAsync(Ct));
+            // The route's holders, its redirect, the entry's routes, and the settings they are planned with; the tree's walk and its own setting.
+            Assert.Equal(prepares ? 6L : 0L, await command.ExecuteScalarAsync(Ct));
         }
         await stop.CancelAsync();
         await relay.ContinueWith(_ => { }, TaskScheduler.Default);
@@ -220,6 +221,7 @@ public sealed class KeptPlansTests
                 await store.FindRouteAsync("main", "en", "/nothing", DateTimeOffset.UnixEpoch, Ct),
                 await store.FindRedirectsAsync("main", ["en"], "/nothing", DateTimeOffset.UnixEpoch, Ct),
                 await store.GetCanonicalRoutesAsync(ReadSource.Published, "main", ids, Ct),
+                await store.GetRoutesAsync(ReadSource.Published, "main", ids, Ct),
                 await store.GetBreadcrumbsAsync(ReadSource.Published, "main", ["en"], ids[0], true, false, Ct),
                 await store.GetReferencedAsync(ReadSource.Published, "main", ["en"], ids, null, urls, Ct),
                 await store.GetUrlsInLocaleAsync(ReadSource.Published, "main", ids, urls, Ct),
@@ -247,7 +249,7 @@ public sealed class KeptPlansTests
         }
         var kept = await PreparedAsync();
         // The two routes at a path share a statement.
-        Assert.Equal(9, kept.Count);
+        Assert.Equal(10, kept.Count);
         Assert.All(kept, k => Assert.True(k is { Generic: >= 2, Custom: 0 }, k.Statement));
         // A read whose text is written after what a request selects is planned each time, and so are documents by id.
         var cut = new DocumentFieldCut(new Dictionary<string, IReadOnlyList<string>?> { ["article"] = ["heading"] });
@@ -257,7 +259,7 @@ public sealed class KeptPlansTests
             await store.GetReferencedAsync(ReadSource.Published, "main", ["en"], [root], null, null, Ct, cut);
             await store.GetDocumentsInLocalesAsync(ReadSource.Published, "main", [root], ["en"], Ct);
         }
-        Assert.Equal(9, (await PreparedAsync()).Count);
+        Assert.Equal(10, (await PreparedAsync()).Count);
 
         // Rows read in the tables, by scans and through indexes: a plan can walk a whole index too.
         async Task<(long Scanned, long Fetched)> RowsAsync()
@@ -308,7 +310,7 @@ public sealed class KeptPlansTests
             Assert.Equal(first, await ReadAsync(page));
         }
         // Prepared again, once each. (Npgsql leaves the outdated ones to the connection's end.)
-        Assert.Equal(18, (await PreparedAsync()).Count);
+        Assert.Equal(20, (await PreparedAsync()).Count);
     }
 
     [Fact]

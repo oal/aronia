@@ -1149,10 +1149,20 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   later one moves above it. The pages below a section are read when its own changeset is checked, not again for what is checked after it.
   A manual redirect is held against the pages that come along with a scheduled prefix or mount, or with anything its own changeset moves,
   in the same way (#344), once those moves are checked.
-- **Route history.** When a canonical path changes or goes away, the old path becomes a redirect to the entry for three
-  years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
-  `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so
-  does one that comes to it because its mount or reference prefix moves. A page that leaves its path below a mount or a
+- **Route history.** When a canonical path changes or goes away, or a page's fallback path in a locale where it isn't
+  live changes or goes away, the old path becomes a redirect to the entry for three years (05). Resolve follows it to
+  the entry's current URL in the same locale with a 301 (its canonical path, else its fallback route there), or answers
+  404 with reason `gone` while the entry isn't live there. A route-history redirect carries only the entry and its
+  current address, not its document: it shows the new address to a reader who can't read the entry, also from the old
+  address of a restricted fallback page that later gets a variant of its own in that locale, as for any page with its
+  own variant; following it to the page then says `restricted` ([09](09-security.md#visibility-m20)). A fallback route,
+  by contrast, serves the fallback's document, so a reader who can't read it gets `restricted` at that address itself.
+  When routes of two pages leave one path together (a canonical route and a fallback route hidden behind it, or two
+  fallback routes), the old address keeps belonging to the page that was served there: a canonical route over a
+  fallback route, and among fallback routes the oldest entry, as in resolve. A page published at a path supersedes the redirect there,
+  and so does one that comes to it because its mount or reference prefix moves, or a fallback route that lands there; a
+  page that later gets a variant of its own in that locale keeps the redirect from its old fallback path, and moving
+  back takes it again and keeps one redirect at the path it left. A page that leaves its path below a mount or a
   reference prefix that has moved since the page got that path leaves a redirect below each of the prefix's earlier paths
   too, unless another page is there or was there later, or a manual prefix redirect covers it from that prefix's path or
   below (one row per move, dated and expiring as that move's prefix
@@ -1222,9 +1232,10 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   drafted there (discarded, undone, taken out of the changeset), and when a publish elsewhere moves it or one above it, or
   makes it live. A layer that moves a mount (the
   singleton's reference, also to another page at the published mount's path, or the mount page's path) records its own
-  `mount` row, with the page it is at (a publish that moves that page moves the row too, and one that moves the published
-  mount away from a path they share doesn't), so preview (M4) can resolve draft-only
-  paths and pages below a moved mount; the published pages below the published mount that the layer doesn't draft get
+  `mount` row, with the page it is at (a publish that moves that page, also by a derived route that follows a renamed
+  page above it, moves the row too, and one that moves the published mount away from a path they share doesn't), so
+  preview (M4) can resolve draft-only paths and pages below a moved mount; the published pages below the published mount
+  that the layer doesn't draft get
   derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes
   (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A draft write whose document or route derives from published state (a tree page, a page routed by a
   reference prefix or a mount, a reference prefix source, or a mount's settings) holds the shared side of the draft-routes
