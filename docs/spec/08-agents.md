@@ -1006,11 +1006,18 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
 - **External actions** (`Effect.External`, such as "send newsletter" or "purge CDN") use the action-tool
   pattern:
   1. a preview returns a `confirmToken` bound to exactly what will happen;
-  2. the run requires that token of an agent, on every surface, before the handler runs; it claims the token durably and
-     checks the state the preview observed before anything is sent;
+  2. the run requires that token of an agent, on every surface, before the preparation or handler runs; it claims the
+     token durably and checks the state the preview observed before anything is sent. A preparer sends outside the
+     operation's transaction, without holding one; a handler that sends runs inside the operation's transaction and
+     holds it while it sends;
   3. an idempotency key is passed on to the external system;
   4. a repeated token returns the first result; while the first call is still running, or after one failed before
-     storing a result, the others answer `conflict`/`concurrentChange` without acting and a failed call needs a new dry run.
+     storing a result, the others answer `conflict`/`concurrentChange` without acting. The answer says the operation may
+     already have acted outside Aronia: check there (for a webhook, at its receiver) before confirming again with a new
+     dry run;
+  5. an external operation whose sending isn't in a preparer is never rerun once its real handler has been entered: a
+     failure after it may have sent ends in a typed problem saying so. One with a preparer may rerun its handler, since
+     the preparer ran once.
 
 ### Stdio MCP for coding agents
 

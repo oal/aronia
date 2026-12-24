@@ -29,5 +29,5 @@ internal sealed class StalePreparationException(ProblemException problem) : Exce
     public ProblemException Problem { get; } = problem;
 }
 
-/// <summary>What a preparer gets: the actor, whether it is a dry run, storage to read from in a session of its own, and the clock.</summary>
-internal sealed record PreparationContext(Actor Actor, bool DryRun, IStorage Storage, TimeProvider Clock);
+/// <summary>What a preparer gets: the actor, whether it is a dry run, storage to read from in a session of its own, the clock, and the confirm token's state hash when the call carries one.</summary>
+internal sealed record PreparationContext(Actor Actor, bool DryRun, IStorage Storage, TimeProvider Clock, string? ConfirmStateHash = null);

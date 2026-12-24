@@ -118,13 +118,15 @@ public sealed class ExternalConfirmTests
         const string path = "test-module/announce";
         var body = new JsonObject { ["word"] = word, ["failOnce"] = true };
         var token = await DryRunAsync(host.Authoring, path, body);
-        (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
-            .Expect(HttpStatusCode.InternalServerError);
+        var failed = (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+        Assert.Contains("may already have acted", (string?)failed["detail"], StringComparison.Ordinal);
         Assert.Equal(1, Announced(word));
 
         // The token was spent by the call that failed: it never acts again.
-        (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
+        var again = (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
             .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+        Assert.Contains("check there", (string?)again["hint"], StringComparison.Ordinal);
         Assert.Equal(1, Announced(word));
 
         // A new dry run's token runs it once.
@@ -148,12 +150,13 @@ public sealed class ExternalConfirmTests
             Assert.True(await session.Operations.ClaimConfirmTokenAsync(OperationExecutor.HashToken(token), host.Clock.GetUtcNow(), null, Ct));
             await session.CommitAsync(Ct);
         }
-        (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
+        var again = (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
             .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+        Assert.Contains("check there", (string?)again["hint"], StringComparison.Ordinal);
         Assert.Equal(0, Announced(word));
 
         var fresh = await DryRunAsync(host.Authoring, path, body);
-        (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", fresh)))
+        (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", fresh)).WaitAsync(TimeSpan.FromSeconds(15), Ct))
             .Expect(HttpStatusCode.OK);
         Assert.Equal(1, Announced(word));
     }
@@ -171,32 +174,130 @@ public sealed class ExternalConfirmTests
             new ExecutionOptions(host.Actor) { ConfirmToken = waiting }, cts.Token);
         await waiter.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
         cts.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await call);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await call.WaitAsync(TimeSpan.FromSeconds(15), Ct));
         Assert.Equal(0, Announced(word));
 
+        using var retry = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        retry.CancelAfter(TimeSpan.FromSeconds(15));
         var again = await Assert.ThrowsAsync<ProblemException>(() => host.Executor.ExecuteAsync(new Announce { Word = word, Wait = true },
-            new ExecutionOptions(host.Actor) { ConfirmToken = waiting }, Ct));
+            new ExecutionOptions(host.Actor) { ConfirmToken = waiting }, retry.Token)).WaitAsync(TimeSpan.FromSeconds(20), Ct);
         Assert.Equal(("conflict", "concurrentChange"), (again.Problem.Code.WireName(), again.Problem.Reason));
+        Assert.Contains("check there", again.Problem.Hint, StringComparison.Ordinal);
         Assert.Equal(0, Announced(word));
 
         var body = new JsonObject { ["word"] = word };
         var fresh = await DryRunAsync(host.Authoring, path, body);
-        (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", fresh)))
+        (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", fresh)).WaitAsync(TimeSpan.FromSeconds(15), Ct))
             .Expect(HttpStatusCode.OK);
         Assert.Equal(1, Announced(word));
     }
 
     [Fact]
-    public async Task An_executor_rerun_does_not_find_its_own_claim()
+    public async Task An_external_handler_that_asks_to_run_again_after_sending_is_not_rerun()
     {
         await using var host = await StartModuleAsync();
         var word = $"rerun-{Guid.NewGuid():n}";
         const string path = "test-module/announce";
         var body = new JsonObject { ["word"] = word, ["runAgain"] = 1 };
         var token = await DryRunAsync(host.Authoring, path, body);
-        (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
-            .Expect(HttpStatusCode.OK);
+        var failed = (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains("may already have acted", (string?)failed["hint"], StringComparison.Ordinal);
         Assert.Equal(1, Announced(word));
+
+        var again = (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+        Assert.Contains("check there", (string?)again["hint"], StringComparison.Ordinal);
+        Assert.Equal(1, Announced(word));
+
+        var fresh = await DryRunAsync(host.Authoring, path, body);
+        (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", fresh)))
+            .Expect(HttpStatusCode.OK);
+        Assert.Equal(2, Announced(word));
+    }
+
+    [Fact]
+    public async Task A_transient_failure_after_sending_is_not_rerun()
+    {
+        await using var host = await StartModuleAsync();
+        var word = $"deadlock-{Guid.NewGuid():n}";
+        const string path = "test-module/announce";
+        var body = new JsonObject { ["word"] = word, ["transient"] = true };
+        var token = await DryRunAsync(host.Authoring, path, body);
+        var failed = (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+        Assert.Contains("may already have acted", (string?)failed["detail"], StringComparison.Ordinal);
+        Assert.Equal(1, Announced(word));
+
+        var again = (await host.Authoring.PostJson(path, body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+        Assert.Contains("check there", (string?)again["hint"], StringComparison.Ordinal);
+        Assert.Equal(1, Announced(word));
+    }
+
+    [Fact]
+    public async Task A_webhook_deleted_while_the_receiver_answers_still_says_the_message_may_have_been_sent()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        receiver.Respond = async context =>
+        {
+            arrived.TrySetResult();
+            await release.Task;
+            context.Response.StatusCode = 204;
+        };
+        var started = await StartAsync(receiver);
+        await using var host = started.Host;
+        using var agent = started.Agent;
+        var webhook = started.Webhook;
+        var path = $"webhooks/{webhook}/test";
+        var token = await DryRunAsync(agent, path);
+        var call = agent.PostJson(path, null, r => r.Headers.Add("Aronia-Confirm-Token", token));
+        try
+        {
+            await arrived.Task.WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            (await host.Authoring.PostJson($"webhooks/{webhook}/delete")).Expect(HttpStatusCode.OK);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        var failed = (await call.WaitAsync(TimeSpan.FromSeconds(15), Ct)).Problem(HttpStatusCode.NotFound, "not_found", "webhook");
+        Assert.Contains("may already have acted", (string?)failed["hint"], StringComparison.Ordinal);
+        Assert.Contains("receiver", (string?)failed["hint"], StringComparison.Ordinal);
+        Assert.Single(receiver.Requests);
+
+        var again = (await agent.PostJson(path, null, r => r.Headers.Add("Aronia-Confirm-Token", token)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+        Assert.Contains("check there", (string?)again["hint"], StringComparison.Ordinal);
+        Assert.Single(receiver.Requests);
+    }
+
+    [Fact]
+    public async Task The_webhook_test_preparer_refuses_a_webhook_that_changed_after_the_comparison()
+    {
+        await using var receiver = await FakeReceiver.StartAsync();
+        var started = await StartAsync(receiver);
+        await using var host = started.Host;
+        using var agent = started.Agent;
+        var webhook = started.Webhook;
+        var path = $"webhooks/{webhook}/test";
+        var token = await DryRunAsync(agent, path);
+        var storage = host.Services.GetRequiredService<IStorage>();
+        ConfirmTokenRow row;
+        await using (var read = await storage.BeginReadAsync(Ct))
+        {
+            row = (await read.Operations.GetConfirmTokenAsync(OperationExecutor.HashToken(token), Ct))!;
+        }
+        (await host.Authoring.PatchJson($"webhooks/{webhook}", new JsonObject { ["url"] = receiver.Url("renamed") })).Expect(HttpStatusCode.OK);
+        var preparer = new TestWebhookPreparer(host.Services.GetRequiredService<WebhookSender>());
+        var stale = await Assert.ThrowsAsync<ProblemException>(async () =>
+        {
+            _ = await preparer.PrepareAsync(new TestWebhook { Webhook = Guid.Parse(webhook) }, new PreparationContext(host.Actor, false, storage, host.Clock, row.StateHash), Ct);
+        });
+        Assert.Equal(("conflict", "approvalStale"), (stale.Problem.Code.WireName(), stale.Problem.Reason));
+        Assert.Empty(receiver.Requests);
     }
 
     [Fact]

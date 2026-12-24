@@ -390,6 +390,10 @@ public sealed partial class OperationExecutor(
         {
             // Before the transaction, and once: a retry below runs the handler again on what it prepared, unless the handler says it is out of date.
             await PrepareAsync(preparer).ConfigureAwait(false);
+            if (!options.DryRun && operation.Metadata.Effect == Effect.External)
+            {
+                call.ExternalMayHaveActed = true;
+            }
         }
 
         // Deadlocks and serialization failures roll the transaction back; the operation runs again from the start,
@@ -403,15 +407,21 @@ public sealed partial class OperationExecutor(
             }
             catch (Exception ex) when (attempt < MaxAttempts && RunsAgain(ex))
             {
+                if (operation.Metadata.Effect == Effect.External && call.RealHandlerEntered && preparer is null)
+                {
+                    // A handler that sends may already have acted: it is never run again under the same claim.
+                    throw ExternalFailure(call, ex);
+                }
                 LogRetrying(logger, operation.Name, attempt);
                 // Not on the TimeProvider: a test's fake clock would never let the retry run.
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
             }
             catch (StalePreparationException ex)
             {
-                if (preparer is null || preparations >= MaxAttempts)
+                if (preparer is null || preparations >= MaxAttempts || operation.Metadata.Effect == Effect.External)
                 {
-                    throw ex.Problem;
+                    // A preparer already ran; preparing again could send outside a second time.
+                    throw call.ExternalMayHaveActed ? ExternalFailure(call, ex.Problem) : ex.Problem;
                 }
                 // Rolled back, so nothing is held while it prepares again. Not a deadlock, so not an attempt.
                 attempt--;
@@ -419,6 +429,10 @@ public sealed partial class OperationExecutor(
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
             {
+                if (operation.Metadata.Effect == Effect.External && call.RealHandlerEntered && preparer is null)
+                {
+                    throw ExternalFailure(call, ex);
+                }
                 // Not a deadlock, so not an attempt.
                 attempt--;
                 call.Turn = await busy.WaitAsync(ex, operation.Name, cancellationToken).ConfigureAwait(false);
@@ -426,14 +440,18 @@ public sealed partial class OperationExecutor(
             catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
             {
                 LogOutOfLocks(logger, ex, operation.Name);
-                throw Fail.LockTableFull();
+                throw call.ExternalMayHaveActed ? ExternalFailure(call, ex) : Fail.LockTableFull();
+            }
+            catch (Exception ex) when (call.ExternalMayHaveActed && ex is not OperationCanceledException)
+            {
+                throw ExternalFailure(call, ex);
             }
         }
 
         async ValueTask PrepareAsync(IOperationPreparer by)
         {
             preparations++;
-            call.Prepared = await by.PrepareAsync(input, new PreparationContext(caller.Actor, options.DryRun, storage, clock), cancellationToken).ConfigureAwait(false);
+            call.Prepared = await by.PrepareAsync(input, new PreparationContext(caller.Actor, options.DryRun, storage, clock, call.Confirm?.StateHash), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -494,6 +512,12 @@ public sealed partial class OperationExecutor(
         /// <summary>This call claimed its confirm token durably before acting (an external operation).</summary>
         public bool ExternalClaimed { get; set; }
 
+        /// <summary>The real handler of an external operation has been entered.</summary>
+        public bool RealHandlerEntered { get; set; }
+
+        /// <summary>An external operation has reached the point where it may have acted outside Aronia.</summary>
+        public bool ExternalMayHaveActed { get; set; }
+
         /// <summary>The turn the next attempt waits for every entry's lock in (<see cref="IStorage.WaitForEntriesAsync"/>).</summary>
         public EntriesTurn? Turn { get; set; }
 
@@ -534,6 +558,14 @@ public sealed partial class OperationExecutor(
                 Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
                 Prepared = call.Prepared,
             };
+            if (!options.DryRun && operation.Metadata.Effect == Effect.External)
+            {
+                call.RealHandlerEntered = true;
+                if (call.ExternalClaimed)
+                {
+                    call.ExternalMayHaveActed = true;
+                }
+            }
             var result = await operation.Invoke(services, call.Input, context, cancellationToken).ConfigureAwait(false);
             result = Entries.WarningResults.Attach(result, context.Warnings);
             result = Entries.EntryLoader.Withhold(call.Actor, context.Schema, result);
@@ -664,6 +696,22 @@ public sealed partial class OperationExecutor(
         }
     }
 
+    private const string ExternalActedWarning =
+        "It may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before confirming again.";
+
+    private static Problem WithExternalWarning(Problem problem) =>
+        problem with { Hint = problem.Hint is { Length: > 0 } hint ? hint + " " + ExternalActedWarning : ExternalActedWarning };
+
+    /// <summary>
+    /// An external operation that may already have acted answers with a typed problem saying so; an error it threw keeps
+    /// its code and reason with the warning added to its hint.
+    /// </summary>
+    private static ProblemException ExternalFailure(Call call, Exception ex) => ex is ProblemException problem
+        ? new ProblemException(WithExternalWarning(problem.Problem)) { Entry = problem.Entry }
+        : Fail.Conflict(ConflictReason.ConcurrentChange,
+            $"The external operation '{call.Operation.Name}' failed before it finished, and it may already have acted outside Aronia (for a webhook, its message was sent or may have been).",
+            "Check outside Aronia (for a webhook, at its receiver) before confirming again; the confirm token is spent and needs a new dry run.");
+
     private OperationOutcome Repeated(OperationDescriptor operation, ConfirmTokenRow row)
     {
         if (row.ResultJson is { } first)
@@ -671,8 +719,8 @@ public sealed partial class OperationExecutor(
             return new OperationOutcome(Deserialize(operation, first), false) { Repeated = true };
         }
         throw Fail.Conflict(ConflictReason.ConcurrentChange,
-            $"A call with the confirm token for '{operation.Name}' claimed it and hasn't stored a result: it is still running or it failed before it finished.",
-            "If it is still running, retry with the same token when it is done. Otherwise run the dry run again and confirm with its new token.");
+            $"A call with the confirm token for '{operation.Name}' claimed it and hasn't stored a result: it is still running, or it failed after it may have acted outside Aronia.",
+            "If it is still running, retry with the same token when it is done. Otherwise it may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before confirming again with a new dry run.");
     }
 
     /// <summary>
@@ -719,7 +767,7 @@ public sealed partial class OperationExecutor(
         }
         throw Fail.Conflict(ConflictReason.ConcurrentChange,
             $"Another call with the confirm token for '{call.Operation.Name}' is claiming it.",
-            "Retry with the same token in a moment. If it fails, run the dry run again and confirm with its new token.");
+            "Retry with the same token in a moment. If it fails, check outside Aronia (for a webhook, at its receiver) before confirming again with a new dry run.");
     }
 
     /// <summary>

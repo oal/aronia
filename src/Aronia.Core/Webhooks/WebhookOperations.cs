@@ -265,16 +265,18 @@ internal static partial class WebhookHandlers
     [GeneratedRegex(@"^[A-Za-z0-9-]{1,64}\z")]
     private static partial Regex HeaderName();
 
-    public static void Observe(OperationContext ctx, WebhookRow webhook)
+    public static string State(WebhookRow webhook)
     {
         var headers = string.Join("\u001f", webhook.Headers.OrderBy(p => p.Key, StringComparer.Ordinal)
             .Select(p => p.Key + "=" + (p.Value?.ToJsonString() ?? "null")));
-        ctx.Observe($"webhook:{webhook.Id}", string.Join("\n",
+        return string.Join("\n",
             webhook.Name, webhook.Kind, webhook.Source, webhook.Url, webhook.Secret, headers,
             string.Join(",", webhook.Events), string.Join(",", webhook.Sites), string.Join(",", webhook.Types), string.Join(",", webhook.Locales),
             webhook.Enabled ? "enabled" : "disabled", webhook.Include ?? "", webhook.Where?.ToJsonString() ?? "", webhook.Select ?? "", webhook.Visibility ?? "",
-            webhook.Reader is null ? "" : System.Text.Json.JsonSerializer.Serialize(webhook.Reader, Json.AroniaJson.Context.Actor)));
+            webhook.Reader is null ? "" : System.Text.Json.JsonSerializer.Serialize(webhook.Reader, Json.AroniaJson.Context.Actor));
     }
+
+    public static void Observe(OperationContext ctx, WebhookRow webhook) => ctx.Observe($"webhook:{webhook.Id}", State(webhook));
 
     public static void Observe(OperationContext ctx, DeliveryRow delivery) =>
         ctx.Observe($"delivery:{delivery.Id}", string.Join("\n",
@@ -512,6 +514,13 @@ internal sealed class TestWebhookPreparer(WebhookSender sender, Hosting.Environm
         {
             webhook = await read.Platform.GetWebhookAsync(operation.Webhook, cancellationToken).ConfigureAwait(false)
                 ?? throw Fail.NotFound(NotFoundReason.Webhook, $"There is no webhook {operation.Webhook}.", "List the webhooks with webhooks.list.");
+        }
+        if (context.ConfirmStateHash is { } expected &&
+            OperationContext.StateHashOf(new Dictionary<string, string>(StringComparer.Ordinal) { [$"webhook:{webhook.Id}"] = WebhookHandlers.State(webhook) }) != expected)
+        {
+            throw Fail.Conflict(ConflictReason.ApprovalStale,
+                "What the dry run of 'webhooks.test' showed has changed since it issued the confirm token.",
+                "Run the dry run again, review what it shows now, and confirm with its new token.");
         }
         var now = context.Clock.GetUtcNow();
         var at = now.AddTicks(-(now.Ticks % 10));

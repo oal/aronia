@@ -112,6 +112,9 @@ public sealed record Announce : IOperation<RememberResult>
     /// <summary>Decides by what it read to run again from the start this many times, as the executor's own retry.</summary>
     public int? RunAgain { get; init; }
 
+    /// <summary>Meets the database's transient failure (a deadlock on Postgres, a locked database on SQLite) after announcing.</summary>
+    public bool? Transient { get; init; }
+
     /// <summary>Waits for the call's cancellation before acting.</summary>
     public bool? Wait { get; init; }
 }
@@ -131,16 +134,20 @@ internal sealed class AnnounceHandler : IOperationHandler<Announce, RememberResu
     {
         if (!ctx.DryRun)
         {
-            if (op.RunAgain is { } times && Runs.AddOrUpdate(op.Word, 1, (_, n) => n + 1) <= times)
-            {
-                throw new ProblemException(Fail.Usage(UsageReason.BadInput, "Asking to run again, as asked.").Problem) { RunAgain = true };
-            }
             if (op.Wait == true)
             {
                 Waiters.GetOrAdd(op.Word, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             }
             Announced.Enqueue(op.Word);
+            if (op.RunAgain is { } times && Runs.AddOrUpdate(op.Word, 1, (_, n) => n + 1) <= times)
+            {
+                throw new ProblemException(Fail.Usage(UsageReason.BadInput, "Asking to run again, as asked.").Problem) { RunAgain = true };
+            }
+            if (op.Transient == true)
+            {
+                throw Aronia.TestStorage.TestDb.TransientFailure();
+            }
             if (op.Fail == true || (op.FailOnce == true && Failures.AddOrUpdate(op.Word, 1, (_, n) => n + 1) == 1))
             {
                 throw new InvalidOperationException("Failed after announcing, as asked.");

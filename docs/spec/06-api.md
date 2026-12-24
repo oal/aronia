@@ -590,18 +590,26 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
 - **Confirm tokens are single use.** The real call claims the token atomically, so it runs exactly once even when
   retried against several replicas. A repeated call with the same token returns the first result with `repeated: true`.
   An operation with effect `External` claims its token durably and checks the state its dry run observed before its
-  preparation or handler sends anything, in short transactions of its own (no transaction or connection is held while it
-  acts outside). A call whose state changed so fails `conflict`/`approvalStale` without acting. A call that fails after
-  the claim (a handler error, cancellation or crash) leaves the token claimed with no result: the same token never acts
-  again and needs a new dry run. A call that finds the token claimed by another that hasn't stored a result answers
-  `conflict`/`concurrentChange` without acting; once the first stored its result, a repeat answers it with
-  `repeated: true`.
+  preparation or handler runs. A call whose state changed so fails `conflict`/`approvalStale` without acting. A
+  preparer (such as `webhooks.test`'s sender) runs outside the transaction and sends without holding one; a handler that
+  sends runs inside its operation's transaction and holds that transaction and connection while it sends. An external
+  operation whose sending is not in a preparer is never rerun once its real handler has been entered: a deadlock,
+  serialization failure, `RunAgain`, entries busy or handler failure ends in a typed problem saying it may already have
+  acted outside Aronia. One with a preparer may rerun its handler, because the preparer ran once.
+  A call that fails after the claim (a handler error, cancellation or crash) leaves the token claimed with no result:
+  the same token never acts again. A call that finds the token claimed by another that hasn't stored a result answers
+  `conflict`/`concurrentChange` without acting and says the operation may already have acted outside Aronia; check
+  there (for a webhook, at its receiver) before confirming again with a new dry run. A call whose own failure came after
+  it may have sent says the message was sent or may have been in its answer. Once the first stored its result, a repeat
+  answers it with `repeated: true`.
 - As built (M3): the dry run returns the token in the `Aronia-Confirm-Token` header (with
   `Aronia-Confirm-Token-Expires`), and the real call sends it back in the same header (or `?confirmToken=`). The
   state the token binds to is what the operation observed while it ran: each entry's lifecycle, parts and drafts as
   loaded, each changeset's state and row version, a schema apply's plan. A token for another actor, operation or input,
   or an expired one, is `usage`/`badConfirmToken`; a repeat carries `Aronia-Repeated: true`. For an external operation
-  (`webhooks.test`, `webhooks.redeliver`) that is the webhook or delivery it read; the check happens before it sends.
+  (`webhooks.test`, `webhooks.redeliver`) that is the webhook or delivery it read; `webhooks.test`'s preparer compares
+  the webhook it read again with that state before sending, and the other external operations compare it before their
+  handler runs.
   The default policy asks
   agent clients to confirm operations that change published content, scheduling included, whatever the operation's
   declared effect (checked after the handler, from what it did: an agent's unpublish recorded in its changeset needs no
@@ -662,10 +670,13 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   (`contentChanged`).
 - Every write accepts `Idempotency-Key`. A retry with the same key and body returns the stored response
   (`Aronia-Idempotent-Replay: true`). A different body with the same key is a `conflict`. As built (M3): keys are per
-  actor and kept 24 hours (`idempotency_keys`); the result is stored in the operation's own transaction, so concurrent
-  requests with one key run once (the others get the stored result, or `conflict`/`concurrentChange` while the first
-  is still running). A secret shown once (a token's, a service client's, a webhook's, a preview link) is never stored: the
-  replay has `null` in its place ([09](09-security.md#identity)). Dry runs and reads ignore the key.
+  actor and kept 24 hours (`idempotency_keys`); the result is stored in the operation's own transaction, so for
+  operations that aren't external, concurrent requests with one key run once (the others get the stored result, or
+  `conflict`/`concurrentChange` while the first is still running). An external operation can act before that
+  transaction (in its preparer, or in a handler before its commit), so concurrent external requests with one key can
+  act more than once; claiming its confirm token is what keeps one token to one action. A secret shown once (a token's,
+  a service client's, a webhook's, a preview link) is never stored: the replay has `null` in its place
+  ([09](09-security.md#identity)). Dry runs and reads ignore the key.
 
 ### Write results
 
