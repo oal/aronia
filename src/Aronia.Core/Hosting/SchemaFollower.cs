@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Aronia.Operations;
 using Aronia.Operations.Schema;
+using Aronia.Content;
 using Aronia.Schema;
 using Aronia.Storage;
 
@@ -73,7 +74,16 @@ public sealed partial class SchemaFollower(IStorage storage, SchemaRegistry regi
                     return Wait();
                 }
             }
-            if (await session.Content.GetSortKeysMarkerAsync(cancellationToken).ConfigureAwait(false) != Content.DocumentSortKeys.CurrentMarker)
+            // The keys are rebuilt for the model the database has applied, which is the one this site serves.
+            ContentSchema? applied = null;
+            try
+            {
+                applied = ContentSchema.Parse(latest.ManifestJson);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidManifestException)
+            {
+            }
+            if (applied is not null && await session.Content.GetSortKeysMarkerAsync(cancellationToken).ConfigureAwait(false) != DocumentSortKeys.MarkerFor(applied))
             {
                 return Wait();
             }

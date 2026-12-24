@@ -47,6 +47,12 @@ public static class ShopEndpoints
             .Select(d => new { id = d.Id.Id, heading = d.Field(a => a.Heading), summary = d.Field(a => a.Summary), publishedOn = d.Field(a => a.PublishedOn), locale = d.Locale })
             .ToListAsync());
 
+        // A direct OrderBy on a [Sortable] text field uses its stored language key ("Chapter 2" before "Chapter 10", missing last).
+        shop.MapGet("/articles/sorted", async (string? locale, ShopDb db) => await db.Published<Article>(MainSite.Definition, locale ?? "en")
+            .OrderBy(d => d.Field(a => a.Lede))
+            .Select(d => new { heading = d.Field(a => a.Heading), lede = d.Field(a => a.Lede) })
+            .ToListAsync());
+
         shop.MapGet("/articles/without-summary", async (ShopDb db) => (await db.Published<Article>(MainSite.Definition, "en")
             .Where(d => d.Field(a => a.Summary) == null)
             .Select(d => d.Id)

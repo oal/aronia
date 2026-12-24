@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:890c0aa009976009e83de8775b8a3a2b705c5f750435d046f0ea4b3193a49070"
+    "x-aronia-catalog-hash": "sha256:0d6ea739fbe5a8fe7640886154e241f38b1c0b2ae233dde58028cd8257ccff28"
   },
   "servers": [
     {
@@ -42181,6 +42181,7 @@
                             "enum": [
                               "createIndex",
                               "dropIndex",
+                              "refreshSortKeys",
                               "renameTypeKey",
                               "rerouteType",
                               "rerouteSite",
@@ -42239,6 +42240,9 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "sortKeyIndex": {
+                            "type": "boolean"
                           },
                           "perEntry": {
                             "type": "boolean"
@@ -42463,6 +42467,7 @@
                             "enum": [
                               "createIndex",
                               "dropIndex",
+                              "refreshSortKeys",
                               "renameTypeKey",
                               "rerouteType",
                               "rerouteSite",
@@ -42521,6 +42526,9 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "sortKeyIndex": {
+                            "type": "boolean"
                           },
                           "perEntry": {
                             "type": "boolean"
@@ -42777,6 +42785,7 @@
                             "enum": [
                               "createIndex",
                               "dropIndex",
+                              "refreshSortKeys",
                               "renameTypeKey",
                               "rerouteType",
                               "rerouteSite",
@@ -42835,6 +42844,9 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "sortKeyIndex": {
+                            "type": "boolean"
                           },
                           "perEntry": {
                             "type": "boolean"
@@ -50571,8 +50583,8 @@
           {
             "code": "usage",
             "reason": "badCursor",
-            "description": "The cursor is malformed, was tampered with, or belongs to another query.",
-            "hint": "Send back the next value of the previous page unchanged, with the same query."
+            "description": "The cursor is malformed, was tampered with, belongs to another query, or comes from before a language-sort key version.",
+            "hint": "Send back the next value of the previous page unchanged, with the same query; reload the first page after a key version change."
           },
           {
             "code": "usage",

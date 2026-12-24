@@ -96,7 +96,7 @@ internal static class ContentCommands
         var status = new Option<string?>("--status") { Description = "Only entries with this status (in --locale when given): draft, published, changed, scheduled or deleted.", HelpName = "status" };
         var editedBy = new Option<string?>("--edited-by") { Description = "Only entries a part of which this actor last wrote: me, or an actor's id.", HelpName = "actor" };
         var mediaType = new Option<string?>("--media-type") { Description = "Only assets whose file has this media type (image/png, or image/* for any image).", HelpName = "type" };
-        var sort = new Option<string?>("--sort") { Description = "createdAt, updatedAt (the last edit) or title; a leading - for descending (default -createdAt).", HelpName = "key" };
+        var sort = new Option<string?>("--sort") { Description = "createdAt, updatedAt (the last edit) or title (in the language's alphabet); a leading - for descending (default -createdAt).", HelpName = "key" };
         var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 100, default 20).", HelpName = "n" };
         var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
         var command = new Command("find", "Find entries (entries.find): by type, site, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).")

@@ -97,7 +97,7 @@ public sealed record StackOverlay(IReadOnlyList<OverlayDocument> Documents, IRea
 public sealed record OverlayDocument(string? SiteId, Guid EntryId, string Locale, string Type, string Visibility, bool Tombstone, string DocumentJson,
     DateTimeOffset? PublishedAt, long Priority)
 {
-    /// <summary>The document's <c>sort_keys</c> JSON: its title key, or null for a tombstone.</summary>
+    /// <summary>The document's <c>sort_keys</c> JSON: its title key and one key per sortable text field, or null for a tombstone.</summary>
     public string? SortKeysJson { get; init; }
 }
 
@@ -884,6 +884,8 @@ public static class QueryParser
                 return value is null || SortKeys.IsKey(value);
             case not null:
                 return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _);
+            case null when key.Field.Content is { SortsByKey: true }:
+                return SortKeys.IsKey(value);
             default:
                 try
                 {
@@ -896,6 +898,10 @@ public static class QueryParser
                 }
         }
     }
+
+    /// <summary>Whether a sort compares language sort keys (system <c>title</c> or a <c>[Sortable]</c> text field).</summary>
+    public static bool UsesSortKeys(SortKey key) =>
+        key.Field.System == SystemField.Title || key.Field.Content is { SortsByKey: true };
 
     private static ProblemException NotFilterable(string pointer, string message, IReadOnlyList<ContentTypeSchema> types)
     {

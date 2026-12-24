@@ -1,4 +1,5 @@
 using Aronia.Events;
+using Aronia.Schema;
 
 namespace Aronia.Storage;
 
@@ -180,12 +181,16 @@ public interface ISchemaStore
     /// </summary>
     ValueTask UpsertLocalesAsync(IReadOnlyList<string> locales, CancellationToken cancellationToken);
 
-    /// <summary>Creates a field's expression index on the published documents (<c>btree</c> on the site, locale and value, or <c>gin</c> on the value).</summary>
-    ValueTask CreateFieldIndexAsync(string name, string type, string field, string method, CancellationToken cancellationToken);
+    /// <summary>
+    /// Creates a field's index on the published documents: its value's (<c>btree</c> on site, locale and value, or
+    /// <c>gin</c> on the value), or with <paramref name="sortKey"/> its sort key's in <c>sort_keys</c> (btree on site,
+    /// locale, the key's bytes and the entry id).
+    /// </summary>
+    ValueTask CreateFieldIndexAsync(string name, string type, string field, string method, bool sortKey, CancellationToken cancellationToken);
 
     ValueTask DropFieldIndexAsync(string name, CancellationToken cancellationToken);
 
-    /// <summary>The names of the field indexes schema plans created (<c>aronia_f_…</c>).</summary>
+    /// <summary>The names of the field indexes schema plans created (<c>aronia_f_…</c> and <c>aronia_s_…</c>).</summary>
     ValueTask<IReadOnlyList<string>> GetFieldIndexesAsync(CancellationToken cancellationToken);
 
     /// <summary>Records a content migration as applied, with the migration changeset it wrote.</summary>
@@ -749,11 +754,22 @@ public interface IContentStore
 
     /// <summary>
     /// When the stored marker isn't <paramref name="marker"/>, recomputes every document's sort keys in every layer from
-    /// its title and locale, refreshes <c>entry_find_keys</c>, and records the marker in the same transaction. Hosts
-    /// starting at once take turns: the next finds the marker and leaves the database as it is. Startup calls this; an
-    /// interrupted transaction leaves the old marker.
+    /// its title, its sortable text fields (by <paramref name="schema"/>) and its locale, refreshes
+    /// <c>entry_find_keys</c>, and records the marker in the same transaction. Hosts starting at once take turns: the
+    /// next finds the marker and leaves the database as it is. Startup calls this; an interrupted transaction leaves
+    /// the old marker.
     /// </summary>
-    ValueTask RebuildSortKeysAsync(string marker, CancellationToken cancellationToken);
+    ValueTask RebuildSortKeysAsync(string marker, ContentSchema schema, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Recomputes the stored sort keys of every document row of a type (or every type, when null) from its stored
+    /// fields under <paramref name="schema"/>, in batches: schema plans call this when a sortable text field is added,
+    /// removed or renamed, and the startup rebuild uses it for every type.
+    /// </summary>
+    ValueTask RefreshSortKeysAsync(ContentSchema schema, string? type, CancellationToken cancellationToken);
+
+    /// <summary>Records which rules the stored sort keys were made with, in the caller's transaction.</summary>
+    ValueTask SetSortKeysMarkerAsync(string marker, CancellationToken cancellationToken);
 
     /// <summary>Removes an entry's published documents except those in <paramref name="keep"/>.</summary>
     ValueTask DeletePublishedDocumentsAsync(Guid entryId, IReadOnlyCollection<DocumentKey> keep, CancellationToken cancellationToken);

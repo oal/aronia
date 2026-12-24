@@ -1043,7 +1043,7 @@ var rows = await (
 - **`d.Field(x => x.Property)`** reads a field in a query as the read model's own expression,
   `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)` (defined by `Aronia.Postgres.DocumentSql`, which the schema plan's
   indexes and the Query API's listings use; the bridge builds the same expression as an EF Core SQL tree), with parameters written as the stored JSON, so
-  filters and sorts compare as the Query API's `where` and `sort` and use the `aronia_f_{type}_{field}` indexes. A
+  filters and comparisons compare as the Query API's `where` and use the `aronia_f_{type}_{field}` indexes. A
   stored JSON null and a missing key both read as null (`== null`, `!= value`). It takes scalar fields (text, slug,
   number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
   `<`, `>`, sorts, `Min` and `Max` on it are refused, as the Query API refuses them; the check runs on the translated
@@ -1054,6 +1054,18 @@ var rows = await (
   lambda that casts the property to anything but its nullable form. The property names its field by the generator's
   rule (camel case), checked against the schema. Like the Query API's filters, it reads the current key; a field
   rename projects the type's documents again under it (04), so documents published before the rename are found.
+  A direct `OrderBy`, `OrderByDescending`, `ThenBy` or `ThenByDescending` whose key selector is exactly
+  `d.Field(x => x.SomeText)` on a `[Sortable]` text field sorts by that field's stored language key
+  (`nullif(sort_keys ->> 'field', '!!') COLLATE "C"`, `DocumentSql.SortKey` and the `aronia_s_{type}_{field}` index),
+  as the Query API's `sort` does: missing, null and empty text sort last ascending and first descending. It works
+  across joins, over several `Published<T>` in one query, through the fallback chain's `DISTINCT ON`, with
+  `Skip`/`Take`, inside a subquery and in a compiled query; `Published<T>` selects `sort_keys` for it (the column is
+  internal, never part of the query surface). Everything else sorts by the stored value and the database's collation,
+  as before: comparisons, `==`, `Where`, `Contains`, `GroupBy`, sorting after a projection, other field kinds,
+  text fields that aren't `[Sortable]`, and the title (the bridge exposes no `sys.title` ordering; a `[Title]` text
+  field sorts by its value unless it is `[Sortable]` too). Sorting a field with a `[Visibility]` or
+  `[RequiresPermission]` is no more reachable than reading it with `Field`: `Field` reads the stored JSON, and the
+  stored keys of hidden fields stay internal.
 - **`d.Entry`** is the entry as its C# type: the stored fields brought to the code's manifest's shape (renamed keys,
   defaults: `ContentTypeSchema.Upgrade`), then the generated reader (`FromFields`). The code's shape even while a plan
   is pending, when queries read with the applied manifest: the generated reader reads the code's. It is read in
@@ -1071,12 +1083,15 @@ var rows = await (
   operation and no pending model change). A compiled model (`dotnet ef dbcontext optimize`) holds the content types
   it was compiled with: optimize again after adding an entry type.
 - The tests (`EntityFrameworkBridgeTests`) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
-  documents, that a field's filter and sort use its index and a join from the app's rows uses
-  `published_documents_key`; and null tests on JSON nulls, collections and joins between two `Published<T>`, the
-  refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending. `scripts/e2e-efcore.sh`
-  proves it end to end: an app from `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over
-  its own endpoints while content is edited, published in a changeset, unpublished and renamed, and on a compiled
-  model.
+  documents, that a field's filter uses its value index, a direct sort on a `[Sortable]` text field uses its key
+  index, and a join from the app's rows uses `published_documents_key`; the sorting word fixtures in nb, sv and en
+  match the Query API's listing for the same reader (ascending and descending, with nulls, paging, `ThenBy`, joins,
+  several `Published<T>`, the fallback chain's `DISTINCT ON`, a subquery and a compiled query), renamed fields sort
+  by their keys, and no sort key column is exposed; and null tests on JSON nulls, collections and joins between two
+  `Published<T>`, the refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending.
+  `scripts/e2e-efcore.sh` proves it end to end: an app from `dotnet new aronia` on the packed packages, migrated
+  with `dotnet ef`, read over its own endpoints (including a sorted `[Sortable]` text field) while content is
+  edited, published in a changeset, unpublished and renamed, and on a compiled model.
 
 ## Statistics
 

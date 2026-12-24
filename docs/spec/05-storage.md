@@ -196,7 +196,7 @@ sorted index, which made listings about 20 times slower in the M24 spike.
 | As built (M14-A4) | <a id="drafted-places"></a>**Drafted places.** M14-A2 and M14-A3 kept an unplaced page's parent and key on its shared invariant draft, and every path that drops a draft changing nothing (an edit undone or autosave, `drafts.discard`, the rebase after a changeset publishes an invariant change) deleted it with the place: the page fell to the site's top level and, published again, went last. `draft_places` holds the place in a row of its own: written by `entries.create` and `entries.move` in the shared draft, re-keys beside them, `entries.restore` (a key a sibling took), and publishing, which writes the parent and key a page had when it takes the page down (unpublished in its last locale, deleted) or moves or publishes it unplaced (a recorded move's key, a changeset's create's) and removes the row when it places the page (taking the key as a recorded one through `SiblingPlacer`). The row cascades with the entry (purge, a changeset's entry removed); deleting, restoring and abandoning a changeset keep it. It is written through `IContentStore.SetDraftPlaceAsync` and `DeleteDraftPlaceAsync` only; whoever chooses its key takes the parent's placement lock first (publishing writes the key a page already had, under the publish lock). `drafts.sort_key` and `drafts_tree` are gone, and so are the empty invariant drafts that carried a place (`InsertDraftIfAbsentAsync` with them). Readers: the entry loader (`LoadedEntry.SharedPlace`, its `CurrentParent` and `Created`, also through `GetEntryInputsAsync`, read with the placements in one statement), unplaced siblings (`GetDraftChildrenAsync`, `GetLastChildKeyAsync`, `draft_places_children`), `entry_find_keys.tree_parent`/`tree_key` (`refresh_entry_find_keys`, so `sites.tree`), and a preview stack's draft keys (`StackPlacements`). The route programs check every unplaced page has a keyed place under a parent outside changesets, that `sites.tree` shows it there, and that edits undone, discards and changeset publishes keep it (`Invariants.DraftPlacesSql`). |
 | As built (M14-B) | `reference_index_to_page`: a partial index on `(to_entry_id, from_entry_id, from_locale COLLATE "C", draft, coalesce(from_changeset_id, nil), field_path COLLATE "C") WHERE published OR draft`, the keyset `entries.whereUsed` pages incoming references by ([06](06-api.md#where-used)). Draft checkpoints record the part's current tree parent (`versions.parent_id`): for the invariant part the drafted place's parent when the page has no placement, else its placement's (the draft no longer carries one since M14-A4), so a restored checkpoint and the history name where the page was. `entries.find` counts a deleted page's unplaced children from `draft_places` (`CountDraftChildrenAsync`, entries outside changesets that are still active). |
 | As built (M14-B2) | `reference_index.id` (`bigint` identity) ends `reference_index_to_page`'s key, so where-used pages have a total order (two references can agree on everything else). Assets written without a title get their file's name as `sys.title` (the core's title since M14-B2). |
-| As built (#497) | `published_documents`, `draft_documents` and `overlay_documents` gain `sort_keys` (the title's language key, jsonb on Postgres and JSON text on SQLite); `entry_find_keys.title_key`/`default_title_key` hold the key and are `COLLATE "C"` on Postgres; `published_documents_title` serves title-sorted listings; `sort.keys` in `system_keys` marks the keys' rules and the startup rebuild fills older rows. See [Sort keys](#sort-keys-497). |
+| As built (#497) | `published_documents`, `draft_documents` and `overlay_documents` gain `sort_keys` (jsonb on Postgres and JSON text on SQLite): the title's language key and one per `[Sortable]` text field; `entry_find_keys.title_key`/`default_title_key` hold the title key and are `COLLATE "C"` on Postgres; `published_documents_title` and `aronia_s_{type}_{field}` serve sorted listings; `sort.keys` in `system_keys` marks the key version and every type's sortable text fields, and the startup rebuild and schema plans fill older or changed rows. See [Sort keys](#sort-keys-497). |
 | As built (M8-A2) | `recovery_requests` (`id`, `email`, `base_url`: the issuer the request came in at, which the link points at, `requested_at`, `kind`: `recovery` for a request from `/auth/recover`, `invitation` or `invitationProvider` for an invitation, `adminRecovery` for an administrator's recovery link, plus the user, name, language, link expiry, inviter or administrator, who made it and the local developer flag the job needs): queued account emails for the `users.recovery` job, peeked oldest first, its user's row locked, then claimed by id and removed as they are handled (and by `retention.expired` after a day); `job_runs.trigger` may be `request` (a run queued by a request for work it left). No secret is stored: the job makes the link first. Deleting a user also rewrites `users.invited_by`, `user_links.created_by`, `api_tokens.created_by` and `recovery_requests.created_by` that name them, and removes their `throttle_hits` and `recovery_requests` ([09](09-security.md#audit)). |
 | As built (M8-B1) | `clients` (`id`: `dcr_…` or `svc_…`; `kind` `dynamic` or `service`; `name`; `metadata`: what a dynamic client registered, its `redirect_uris`, `grant_types`, `client_uri`, `logo_uri`, `scope`; `secret_hash` and `secret_display` for a service client's `arcs_` secret; `roles` and `scopes` its tokens act with; `created_by`, `secret_rotated_at`, `last_used_at`; `expires_at`: a dynamic client's end, a day after registering until a connection is made, then its longest connection's end, after which the `oauth.registrations` job removes it). `oauth_grants` gains the `device` kind (a device code by its hash, `user_code_hash` unique, no `authorization_id` until approved; `details`: client, scopes, audience, issuer, `interval`, `polledAt`, `state` pending, approved or denied) and `authorization_id` becomes nullable. `authorizations` are indexed by client and user (remembered consent, a client's connections). A service client's access tokens are `api_tokens` of kind `oauth` with no user (`details.clientId`, indexed; `roles` the client's). Personal and OAuth tokens made while their user's row exists name its creation time as `details.userSince`, and stop working when the row is gone or made again. |
 | As built (M9-B1) | `changeset_reviews.voided_at`: an approval voided because the token it was given with was revoked (set in the revoke's transaction, and by `retention.expired` before it removes token rows; [09](09-security.md#approvals)), indexed by the approval's `actor ->> 'tokenId'` while not voided. `retention.expired` keeps a revoked OAuth token's row while a queued or running run, a scheduled changeset, a schema approval or an approval not voided names it. |
@@ -296,7 +296,7 @@ without a `fields` object, as a tombstone's, is its own head. (#354)
 - **It is generated by the database** (`GENERATED ALWAYS AS … STORED`; `document_head(doc)` on Postgres, `DocumentHead.Sql` on SQLite), not written
   by the stores. Documents are written by publishing, drafts, overlays, schema actions and URL rewrites, some in SQL that changes `doc` in place. None of them can leave the head behind.
 - **What isn't a field is read from `head`, never from `doc`:** filters by `title`, sorts and filters by `createdAt`, `updatedAt` and `firstPublishedAt` (`publishedAt` has a column of its own), stubs, breadcrumbs, the tree, titles in the admin's
-  lists, and everything but `fields` in a document cut to a selection. Sorting by `title` reads `sort_keys` ([Sort keys](#sort-keys-497)), not `head`, so it follows the language's alphabet. A selection that names no stored field doesn't open the document.
+  lists, and everything but `fields` in a document cut to a selection. Sorting by `title` or a `[Sortable]` text field reads `sort_keys` ([Sort keys](#sort-keys-497)), not `head` or `doc`, so it follows the language's alphabet. A selection that names no stored field doesn't open the document.
 - Preview relations carry both columns through their `UNION ALL`; the rows a request's overlay sends get their head in the statement, by the same function.
 - Expression indexes of fields and the EF Core bridge read `doc` as before.
 
@@ -336,27 +336,41 @@ the longer the documents are. Per row, in microseconds, before → after (SQLite
 
 ### Sort keys (#497)
 
-A document's titles sort by the language's alphabet, not by the database's default collation (docs/plans/sorting.md, [ADR 0040](../adr/0040-sort-keys-for-the-languages-alphabet.md)).
-The keys are made in the core (`Aronia.Content.SortKeys.Of` and `DocumentSortKeys`), never in SQL: one ASCII key per sorted text field for now, `{"sys.title": key}`,
-from the document's own `sys.title` and locale (a missing or empty title has the empty key `"!!"`). Keys are compared as bytes, so Postgres `COLLATE "C"`, SQLite `BINARY`
-and ordinary ordinal comparison agree, and every language mixes in one list.
+A document's titles and `[Sortable]` text fields sort by the language's alphabet, not by the database's default collation (docs/plans/sorting.md,
+[ADR 0040](../adr/0040-sort-keys-for-the-languages-alphabet.md)). The keys are made in the core (`Aronia.Content.SortKeys.Of` and
+`DocumentSortKeys`), never in SQL: `{"sys.title": key, "field": key, …}` holds the title's key and one key per `[Sortable]` text field of the
+entry type (the one rule `FieldSchema.SortsByKey`: kind text and `[Sortable]`), each from the document's value in its own locale (a missing or empty
+text has the empty key `"!!"`). A retired sortable text field still has a key until it is pruned. Numbers, dates, enums, slugs and references keep
+their values and existing indexes. Keys are compared as bytes, so Postgres `COLLATE "C"`, SQLite `BINARY` and ordinary ordinal comparison agree, and
+every language mixes in one list.
 
 - `published_documents`, `draft_documents` and `overlay_documents` have a nullable `sort_keys` column (jsonb on Postgres, JSON text before `head` and `doc` on SQLite;
   tombstones leave it null). It stays out of `doc`, so ETags and API answers don't change. Every writer of a document sets it from the document it writes: publishing,
-  drafts and draft projections, stack overlays, and stored version overlays. Before the startup rebuild has filled older rows it is null.
-- `entry_find_keys.title_key` and `default_title_key` hold that key (null without a title), instead of the old lower-cased, 200-character title prefix. On Postgres both
-  columns are `COLLATE "C"`; on SQLite they compare `BINARY`. `refresh_entry_find_keys` copies the stored keys from `draft_documents`/`published_documents`, and the
+  drafts and draft projections, stack overlays, and stored version overlays. Before the startup rebuild has filled older rows it is null. Rebuilds read a field's value
+  under any key it is read from (its current key and earlier keys, and not ones history gave to another field), the same rule its documents are read by.
+- `entry_find_keys.title_key` and `default_title_key` hold the title's key (null without a title), instead of the old lower-cased, 200-character title prefix. On Postgres both
+  columns are `COLLATE "C"`; on SQLite they compare `BINARY`. `refresh_entry_find_keys` copies the stored title keys from `draft_documents`/`published_documents`, and the
   SQLite key refresh makes the keys in C# from the titles its one statement reads. A draft document that exists (not a tombstone) supplies the key, even when its title is null, empty or only
   ignorable characters (null, untitled, when its title has the empty key); only a missing draft document falls through to the published one. A changeset view's entry with no draft document has its title worked out in SQL,
   then its key made in C# before the title sort's page statement.
-- The startup marker is `system_keys.sort.keys` = `v{SortKeys.Version}:sys.title`. `SortKeysStartup` compares it with the code's marker in its own transaction and,
-  when they differ, recomputes every row of the three tables in batches of 1 000 and refreshes `entry_find_keys`. Postgres holds an advisory lock, so one host
-  rebuilds and the next waits and finds the marker; SQLite's single writer takes turns likewise. An interrupted transaction leaves the old marker and keys as they were. A
-  site-only host doesn't write; `SchemaFollower` waits for the current marker before it reports ready, as it waits for the shared system keys.
+- The startup marker is `system_keys.sort.keys` = `v{SortKeys.Version}:sys.title|type:field,…;…`, naming every type's sortable text fields (sorted).
+  `SortKeysStartup` runs after the schema plan, in a transaction of its own, and compares the marker with the applied model's; when they differ it recomputes
+  every row of the three tables in batches of 1 000 (reading each type's own title and sortable fields) and refreshes `entry_find_keys` in batches of 1 000. Postgres holds an
+  advisory lock, so one host rebuilds and the next waits and finds the marker; SQLite's single writer takes turns likewise. Its commands have no timeout. An interrupted
+  transaction leaves the old marker and keys as they were. A site-only host doesn't write; `SchemaFollower` waits for the applied model's marker before it reports ready,
+  as it waits for the shared system keys.
+- Schema plans: adding, removing or renaming `[Sortable]` (or pruning a field) adds a `refreshSortKeys` action for the type, which recomputes that type's document
+  keys in batches in all three tables (only that type's sortable fields are extracted), plus the index actions; in the apply order the keys are filled before a
+  key index is made over them. A plan applied when the keys were current records the marker for its model; when they weren't (a
+  database from before fields had keys) the marker stays old so the startup rebuild fills every field.
 - `published_documents_title` indexes a site's and type's documents in a locale in the title's key order:
   `(site_id, type, locale, (nullif(sort_keys ->> 'sys.title', '!!') COLLATE "C"), entry_id)` on Postgres, the same expression with SQLite's JSON path and `COLLATE BINARY`
-  on SQLite. It serves `sort=title` in both directions. The existing `entry_find_keys` title indexes serve `entries.find`; they now order by the key's bytes. The property
-  suite checks every stored key equals the key of its document's title and locale (`Invariants.CheckSortKeysAsync`) and that `entry_find_keys` agrees (`Invariants.FindKeysSql`,
+  on SQLite. It serves `sort=title` in both directions. Each `[Sortable]` text field has `aronia_s_{type}_{field}`: on Postgres
+  `(site_id, locale, (nullif(sort_keys ->> 'field', '!!') COLLATE "C"), entry_id)`, on SQLite the same with its JSON path, `COLLATE BINARY` and the value index's
+  trailing `entry_id, visibility`, partial on the type. A field that is also `[Filterable]` keeps its value index `aronia_f_{type}_{field}`; a field that is only
+  `[Sortable]` has no value index (so a value longer than a value index holds publishes). Names are cut and hashed to Postgres' 63 bytes. The existing
+  `entry_find_keys` title indexes serve `entries.find`; they order by the key's bytes. The property suite checks every stored title key and every sortable text
+  field key equals the key its document makes in its locale (`Invariants.CheckSortKeysAsync`) and that `entry_find_keys` agrees (`Invariants.FindKeysSql`,
   `SqliteChecks.FindKeys`).
 
 ## Indexes worth calling out
@@ -376,12 +390,16 @@ and ordinary ordinal comparison agree, and every language mixes in one list.
   pages.
 - `routes (anchor_route_id, path)` for routes below an anchor; `(anchor_entry_id)` for a referenced entry's anchors.
 - `published_documents (site_id, type, locale, published_at desc, entry_id)` for default listings; generated
-  expression indexes for `[Filterable]`/`[Sortable]` fields, named after the manifest field so plans can manage
-  them (`aronia_f_{type}_{field}`: btree on `(site_id, locale, doc->'fields'->field)` for scalars, GIN for references
-  and lists, partial on the type). An entry of a btree index in Postgres has at most 2 704 bytes, and compresses only some texts, so an indexed
-  text has at most 2 048 (`FieldValues.MaxIndexedBytes`, as a path has), on SQLite too: publishing and schema plans see to it
-  ([04](04-schema.md#editor-and-query-metadata)). The GIN indexes hold hashes, and `entry_find_keys` a title's first 200 characters. A new index over
-  text someone writes needs a bound too.
+  expression indexes for `[Filterable]` fields and `[Sortable]` fields that aren't text, named after the manifest
+  field so plans can manage them (`aronia_f_{type}_{field}`: btree on `(site_id, locale, doc->'fields'->field)` for
+  scalars, GIN for references and lists, partial on the type), and key indexes `aronia_s_{type}_{field}` for
+  `[Sortable]` text fields (`sort_keys ->> field`, then the entry id, [Sort keys](#sort-keys-497)). An entry of a btree
+  value index in Postgres has at most 2 704 bytes, and compresses only some texts, so an indexed value text has at most
+  2 048 (`FieldValues.MaxIndexedBytes`, as a path has), on SQLite too: publishing and schema plans see to it
+  ([04](04-schema.md#editor-and-query-metadata)). A sortable text field's key index is on its bounded key, not its value, so
+  only a field with a value index (`[Filterable]`, or a `[Sortable]` slug) and a keyed singleton's key have that bound.
+  The GIN indexes hold hashes, and `entry_find_keys` a title's first 200
+  characters; sort keys are bounded by their own 120-character cut. A new index over text someone writes needs a bound too.
 - `draft_documents (layer_id, entry_id)`, and `draft_routes (layer_id, site_id, locale, path)`. Layers are small, so
   preview filters and sorts them without expression indexes. A layer that renames a page or a mount has a route for every page
   below it, though, so its own mounts have an index too: `(layer_id, site_id, locale, anchor_key) WHERE kind = 'mount'`.

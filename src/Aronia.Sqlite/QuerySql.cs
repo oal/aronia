@@ -198,7 +198,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         SystemField.UpdatedAt => "time_text(d.head -> 'sys' ->> 'updatedAt')",
         SystemField.CreatedAt => "time_text(d.head -> 'sys' ->> 'createdAt')",
         SystemField.FirstPublishedAt => "time_text(d.head -> 'sys' ->> 'firstPublishedAt')",
-        SystemField.Title => "(nullif(d.sort_keys ->> '$.\"sys.title\"', '!!') COLLATE BINARY)",
+        SystemField.Title => DocumentSql.SortKey("sys.title", "d"),
         _ => throw new InvalidOperationException($"'{field}' isn't sortable."),
     };
 
@@ -208,6 +208,11 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         {
             var expression = System(system);
             return new(expression, expression, false, key.Descending);
+        }
+        if (key.Field.Content is { SortsByKey: true } field)
+        {
+            var keyExpression = DocumentSql.SortKey(field.Key, "d");
+            return new(keyExpression, keyExpression, false, key.Descending);
         }
         var scalar = DocumentSql.Scalar(key.Field.Content!.Key);
         return new(scalar, $"CASE WHEN {scalar} IS NOT NULL THEN {DocumentSql.Field(key.Field.Content.Key)} END", true, key.Descending);
