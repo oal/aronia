@@ -1594,8 +1594,10 @@ answer changes only when the host restarts: it carries an ETag and the usual `Ca
 without a token), no cache tags, and `Aronia-Schema`. Since nothing purges it (configuration isn't content, so no
 publish names it), a cache may serve the old answer for up to `s-maxage` plus `stale-while-revalidate` after a
 restart with new configuration; so may an alias's redirect from `resolve?url=`, which carries no cache tags either.
-The client keeps a `site()` or `sites()` answer for 60 seconds itself. The client reads it with `cms.site()` and `cms.sites()`
-([07](07-frontend.md#seo-and-i18n-helpers)).
+The client keeps a `site()` or `sites()` answer for 60 seconds itself, and answers `cms.site()` from a kept `cms.sites()`
+answer when it holds the site (so a front end serving several sites reads one request for both). That includes another
+public site a read token for one site sees in the list, where `GET /sites/{site}` with that token answers 403. The client
+reads it with `cms.site()` and `cms.sites()` ([07](07-frontend.md#seo-and-i18n-helpers)).
 
 ### Counts
 

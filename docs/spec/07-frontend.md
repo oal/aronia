@@ -312,7 +312,9 @@ generated `Schema`, with no `any`:
 - Preview is a per-request `token` (`cms.withToken(pdp)` or `{ token }` on any call).
 - The site: `cms.site(id?)` (`GET /sites/{site}`, default the client's site) and `cms.sites()` (`GET /sites`) give each
   site's locales, URL strategy, `origin` (and `origins` per locale) and `indexable` as the host configures them in this
-  environment ([06](06-api.md#sites)); not batchable.
+  environment ([06](06-api.md#sites)); not batchable. A kept `sites()` answer that holds the site answers `site()` for it,
+  so a front end serving several sites asks only `GET /sites` for both within the minute; that includes another public
+  site a read token for one site sees in the list, where `GET /sites/{site}` with the token answers 403.
 - SEO helpers: `alternateLinks(entry, { site, baseUrl, xDefault })` (hreflang links from `sys.url` and
   `sys.alternates`), `canonicalUrl(entryOrResolved, { site, baseUrl, canonical })` (a resolved route's `canonical`, else the
   page's URL; `canonical` is [one the page gives](#the-canonical-url-of-a-paged-list) instead), `sitemap(routes, { site, baseUrl })` (sitemaps.org XML with `xhtml:link` alternates from `routes`),
@@ -2501,7 +2503,10 @@ site beside the page (`site`, null when it can't be read) and `seoHead(page, { s
 `cms.site()` keeps its answer a minute, and when a refresh fails for a reason that passes (the host unreachable or
 timing out, a 5xx, a 429) it keeps using the last answer for up to a day (`SITE_STALE_MS`; never for another 4xx, such as
 a site no longer served): sites change only when the host restarts, so a blip neither renders pages `noindex` nor leaves
-a site with a host per locale without its locales. A page rendered with no site at all (the first read failed) is
+a site with a host per locale without its locales. When `cms.sites()` has been read within the minute and its answer holds
+the site, `cms.site()` is answered from it, so a front end serving several sites reads one request for both. That
+includes another public site a token for one site sees in the list, though `GET /sites/{site}` with that token answers
+403. A page rendered with no site at all (the first read failed) is
 `noindex` and sent `Cache-Control: no-store`, so the page cache and a CDN never keep it past the blip.
 
 ### The canonical URL of a paged list
