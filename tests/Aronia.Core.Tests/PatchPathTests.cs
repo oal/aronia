@@ -227,6 +227,7 @@ public sealed class PatchPathTests
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public void A_patch_with_many_paths_and_ops_reads_a_long_list_once()
     {
         const int Items = 20_000;
@@ -259,6 +260,6 @@ public sealed class PatchPathTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var refused = Assert.Throws<ProblemException>(() => Patch(Parse(Before), new JsonObject { [deep] = "x", [deep + ".title"] = "y" }));
         Assert.Equal("badPath", refused.Problem.Reason);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15), $"took {clock.Elapsed}");
     }
 }

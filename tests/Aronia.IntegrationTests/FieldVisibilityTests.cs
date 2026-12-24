@@ -56,8 +56,8 @@ public sealed class FieldVisibilityTests
 
     private static string GraphQL(string root) => $$"""
         {
-          articles(site: "docs", first: 10) { nodes { id memberNote editorNote } }
-          entry(id: "{{root}}", site: "docs") { ... on Article { related { ... on Article { memberNote editorNote } } } }
+          articles(site: "docs", first: 10) { nodes { id memberNote editorNote memberNoteLine editorNoteLine } }
+          entry(id: "{{root}}", site: "docs") { ... on Article { related { ... on Article { memberNote editorNote memberNoteLine editorNoteLine } } } }
         }
         """;
 
@@ -68,7 +68,8 @@ public sealed class FieldVisibilityTests
         foreach (var url in new[]
         {
             $"entries/{child}?site=docs",
-            $"entries/{child}?site=docs&select=heading,memberNote,editorNote",
+            $"entries/{child}?site=docs&select=heading,memberNote,editorNote,memberNoteLine,editorNoteLine",
+            $"entries/{child}?site=docs&select=memberNoteLine,editorNoteLine",
             "entries?site=docs&type=article",
             $"entries/{root}?site=docs&select=heading,related{{*}}",
             "sites/docs/resolve?path=/en/noted",
@@ -101,6 +102,9 @@ public sealed class FieldVisibilityTests
         var anonymous = (await host.Query.GetJson($"entries/{child}?site=docs")).Expect(HttpStatusCode.OK);
         Assert.False(anonymous.Json["fields"]!.AsObject().ContainsKey("memberNote"));
         Assert.False(anonymous.Json["fields"]!.AsObject().ContainsKey("editorNote"));
+        // Computed values have rules of their own.
+        Assert.False(anonymous.Json["fields"]!.AsObject().ContainsKey("memberNoteLine"));
+        Assert.False(anonymous.Json["fields"]!.AsObject().ContainsKey("editorNoteLine"));
         Assert.Equal("An open summary", (string?)anonymous.Json["fields"]!["summary"]);
         Assert.True(anonymous.Response.Headers.CacheControl!.Public);
         var graphql = (await host.Query.PostJson("graphql", new JsonObject { ["query"] = GraphQL(root) })).Expect(HttpStatusCode.OK).Json;
@@ -114,6 +118,11 @@ public sealed class FieldVisibilityTests
         Assert.All(memberBodies, b => Assert.Contains(Secret, b, StringComparison.Ordinal));
         var member = (await host.Query.GetJson($"entries/{child}?site=docs", As(token, "members"))).Expect(HttpStatusCode.OK);
         Assert.Equal($"Members {Secret}", (string?)member.Json["fields"]!["memberNote"]);
+        Assert.Equal($"Note: Members {Secret}", (string?)member.Json["fields"]!["memberNoteLine"]);
+        // Selecting nothing but the computed value makes the answer theirs alone too.
+        var line = (await host.Query.GetJson($"entries/{child}?site=docs&select=memberNoteLine", As(token, "members"))).Expect(HttpStatusCode.OK);
+        Assert.Equal([$"Note: Members {Secret}"], line.Json["fields"]!.AsObject().Select(f => (string?)f.Value));
+        Assert.True(line.Response.Headers.CacheControl!.Private);
         Assert.True(member.Response.Headers.CacheControl!.Private);
         Assert.Contains("Aronia-Visitor-Groups", member.Header("Vary")!, StringComparison.Ordinal);
         foreach (var body in await ReadAllAsync(host, root, child, As(token, "signedIn")))
@@ -126,6 +135,8 @@ public sealed class FieldVisibilityTests
         var previewed = (await host.Query.GetJson($"entries/{child}?site=docs", PreviewTests.With(preview))).Expect(HttpStatusCode.OK).Json;
         Assert.Equal($"Members {Secret}", (string?)previewed["fields"]!["memberNote"]);
         Assert.False(previewed["fields"]!.AsObject().ContainsKey("editorNote"));
+        Assert.Equal($"Note: Members {Secret}", (string?)previewed["fields"]!["memberNoteLine"]);
+        Assert.False(previewed["fields"]!.AsObject().ContainsKey("editorNoteLine"));
         var authoring = (await host.Authoring.GetJson($"entries/{child}")).Expect(HttpStatusCode.OK).Json.ToJsonString();
         Assert.Contains(Secret, authoring, StringComparison.Ordinal);
         Assert.Contains(Editorial, authoring, StringComparison.Ordinal);
@@ -284,6 +295,8 @@ public sealed class FieldVisibilityTests
         Assert.Equal("Noted", (string?)fields["heading"]);
         Assert.False(fields.ContainsKey("memberNote"));
         Assert.False(fields.ContainsKey("editorNote"));
+        Assert.False(fields.ContainsKey("memberNoteLine"));
+        Assert.False(fields.ContainsKey("editorNoteLine"));
         var withheld = Data(publicItems.Single(d => (string?)Data(d)["entryId"] == inside));
         Assert.Null(withheld["document"]);
         Assert.Equal(WebhookDocuments.Withheld, (string?)withheld["documentReason"]);

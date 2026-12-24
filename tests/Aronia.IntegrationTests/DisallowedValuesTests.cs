@@ -233,7 +233,12 @@ public sealed class DisallowedValuesTests
     [Fact]
     public async Task A_plan_reroutes_pages_with_such_values_and_reads_renamed_types_under_their_keys()
     {
-        static void Before(JsonObject m) => EditedModel.Field(m, "article", "tags")["targets"] = new JsonArray("author", "tag");
+        static void Before(JsonObject m)
+        {
+            EditedModel.Field(m, "article", "tags")["targets"] = new JsonArray("author", "tag");
+            // Its getters read the page as the C# type, which has the types under their old names.
+            SchemaPlanTests.Type(m, "article").Remove("computed");
+        }
         static void Renamed(JsonObject m)
         {
             Before(m);

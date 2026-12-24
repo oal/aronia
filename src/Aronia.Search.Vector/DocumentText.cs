@@ -5,7 +5,7 @@ using Aronia.Query;
 namespace Aronia.Search.Vector;
 
 /// <summary>
-/// What a published document contributes to vector search: its title and its <c>[Searchable]</c> fields (rich text by
+/// What a published document contributes to vector search: its title and its <c>[Searchable]</c> fields without personal data (rich text by
 /// its blocks' text), as paragraphs, cut into chunks of about <see cref="VectorSearchOptions.ChunkCharacters"/>: whole
 /// paragraphs packed together, a paragraph longer than a chunk cut at word boundaries with
 /// <see cref="VectorSearchOptions.ChunkOverlap"/> characters repeated.
@@ -17,12 +17,15 @@ public static class DocumentText
         "paragraph", "heading", "codeBlock", "blockquote", "listItem", "tableCell", "tableHeader", "callout",
     };
 
-    /// <summary>The document's paragraphs: the title first, then each searchable field's text in the model's order.</summary>
-    public static IReadOnlyList<string> Paragraphs(JsonObject document, IReadOnlyList<SearchField> fields)
+    /// <summary>The document's paragraphs: the title first, then each given field's text in the model's order.</summary>
+    /// <param name="document">The published document.</param>
+    /// <param name="title">Its title, or null to leave it out.</param>
+    /// <param name="fields">The fields whose text is taken.</param>
+    public static IReadOnlyList<string> Paragraphs(JsonObject document, string? title, IReadOnlyList<SearchField> fields)
     {
         ArgumentNullException.ThrowIfNull(document);
         var paragraphs = new List<string>();
-        if ((string?)document["sys"]?["title"] is { Length: > 0 } title)
+        if (title is { Length: > 0 })
         {
             paragraphs.Add(title.Trim());
         }

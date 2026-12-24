@@ -1298,8 +1298,8 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   is kept is internal, never returned in `fields`. Reference stubs are cut
   to what they show; selected/expanded whole reference documents are still read whole. A computed value's
   key can be selected in REST and in GraphQL (it is an output field of its type) too, and returns its stored value;
-  it is a public stored field like any other, not automatically restricted by the visibility of the fields it derives
-  from (derive computed values only from fields the intended readers may see, or narrow the entry's visibility), so a
+  it is a stored field like any other, with its own visibility where it declares one
+  ([04](04-schema.md#computed-values-rules)) and none from the fields it is computed from, so a
   hidden input doesn't make the answer restricted or private. Its inputs are never read or returned for that
   selection. A typed selector that reads a computed property takes that same stored value; only the computed field
   and the other selected fields are read, with visible fields kept as **computed inputs** only when a pending plan

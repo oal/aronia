@@ -66,6 +66,27 @@ public sealed class PageCacheTests
     }
 
     [Fact]
+    public async Task A_computed_value_for_signed_in_visitors_is_on_their_page_only_and_no_cache_keeps_it()
+    {
+        await using var host = await StartAsync(o => o.VisitorGroups = context =>
+            ValueTask.FromResult<IReadOnlyCollection<string>?>(context.Request.Headers["X-Test-Groups"] is { Count: > 0 } groups ? groups.ToString().Split(',') : null));
+        // The signed-in visitor first: nothing of their page may answer the next one.
+        var signedIn = await host.GetAsync("/en/jam", headers: ("X-Test-Groups", "members"));
+        Assert.Contains("<p class=\"inside\">Inside: Jam</p>", signedIn.Text, StringComparison.Ordinal);
+        Assert.Equal("private, max-age=0", signedIn.Header("Cache-Control"));
+
+        var anyone = await host.GetAsync("/en/jam");
+        Assert.Contains("<h1>Jam</h1>", anyone.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Inside:", anyone.Text, StringComparison.Ordinal);
+        Assert.StartsWith("public", anyone.Header("Cache-Control"), StringComparison.Ordinal);
+        Assert.Equal(("miss", "hit"), (anyone.Header("X-Aronia-Cache"), await CacheAsync(host, "/en/jam")));
+
+        var again = await host.GetAsync("/en/jam", headers: ("X-Test-Groups", "members"));
+        Assert.Contains("Inside: Jam", again.Text, StringComparison.Ordinal);
+        Assert.NotEqual("hit", again.Header("X-Aronia-Cache"));
+    }
+
+    [Fact]
     public async Task It_is_off_until_a_size_is_set()
     {
         await using var host = await SiteHost.StartAsync().SeededAsync();

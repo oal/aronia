@@ -25,7 +25,7 @@ public sealed record VectorChunk(string? SiteId, Guid EntryId, string Locale, in
 /// <summary>
 /// The package's storage (docs/spec/10-platform.md#search), in the host's database and system schema: the <c>vector</c>
 /// extension (created here, only when the package is used; never by the system migrations), <c>vector_meta</c> (the model
-/// and dimensions the index was built for, and when a full build finished) and <c>vector_chunks</c> (one row per chunk of
+/// and dimensions the index was built for, when a full build finished, and which fields' text it holds) and <c>vector_chunks</c> (one row per chunk of
 /// each published document: its embedding, with an HNSW index for cosine distance). A different model or dimensions
 /// drop and recreate the chunks, which the indexer then builds again.
 /// </summary>
@@ -71,8 +71,10 @@ public sealed class VectorStore : IAsyncDisposable
                 id          int PRIMARY KEY CHECK (id = 1),
                 model       text NOT NULL,
                 dimensions  int NOT NULL,
-                built_at    timestamptz NULL
-            )
+                built_at    timestamptz NULL,
+                fields      text NULL
+            );
+            ALTER TABLE vector_meta ADD COLUMN IF NOT EXISTS fields text NULL
             """, ct).ConfigureAwait(false);
         string? storedModel = null;
         int? storedDimensions = null;
@@ -109,7 +111,7 @@ public sealed class VectorStore : IAsyncDisposable
                 CREATE INDEX vector_chunks_hash ON vector_chunks (text_hash);
                 CREATE INDEX vector_chunks_embedding ON vector_chunks USING hnsw (embedding {Ident(ns)}.vector_cosine_ops);
                 INSERT INTO vector_meta (id, model, dimensions, built_at) VALUES (1, @model, @dimensions, NULL)
-                ON CONFLICT (id) DO UPDATE SET model = EXCLUDED.model, dimensions = EXCLUDED.dimensions, built_at = NULL
+                ON CONFLICT (id) DO UPDATE SET model = EXCLUDED.model, dimensions = EXCLUDED.dimensions, built_at = NULL, fields = NULL
                 """, ct, ("model", model), ("dimensions", dimensions)).ConfigureAwait(false);
         }
         await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -138,6 +140,27 @@ public sealed class VectorStore : IAsyncDisposable
     {
         await using var command = _dataSource.CreateCommand("SELECT built_at IS NOT NULL FROM vector_meta WHERE id = 1");
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is true;
+    }
+
+    /// <summary>The fields whose text the index holds (<see cref="EmbeddedFields"/>); null for one from before it remembered them.</summary>
+    internal async Task<string?> FieldsAsync(CancellationToken ct)
+    {
+        await using var command = _dataSource.CreateCommand("SELECT fields FROM vector_meta WHERE id = 1");
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+    }
+
+    /// <summary>
+    /// Remembers the fields the index holds the text of from now on, and removes the chunks of <paramref name="outdated"/> types with it. With
+    /// <paramref name="rebuild"/> the index counts as not built until everything has been indexed again.
+    /// </summary>
+    internal async Task SetFieldsAsync(string fields, IReadOnlyList<string> outdated, bool rebuild, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await ExecuteAsync(connection, transaction, "DELETE FROM vector_chunks WHERE type = ANY(@types)", ct, ("types", outdated.ToArray())).ConfigureAwait(false);
+        await ExecuteAsync(connection, transaction, "UPDATE vector_meta SET fields = @fields, built_at = CASE WHEN @rebuild THEN NULL ELSE built_at END WHERE id = 1", ct,
+            ("fields", fields), ("rebuild", rebuild)).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
 
     public async Task MarkBuiltAsync(DateTimeOffset at, CancellationToken ct)

@@ -224,7 +224,7 @@ internal sealed partial class ReadModel
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "The model's generated types keep their public properties.")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The model's computed properties are read by name.")]
-    private static void AttachComputedValues(object instance, ContentTypeSchema type, Type clr, JsonObject stored, JsonObject fields)
+    private static void AttachComputedValues(object instance, ContentTypeSchema type, ContentTypeSchema? read, Type clr, JsonObject stored, JsonObject fields, Reader reader)
     {
         if (type.Computed.Count == 0)
         {
@@ -236,6 +236,12 @@ internal sealed partial class ReadModel
             var property = PropertyOf(clr, field.Key);
             if (property is null)
             {
+                continue;
+            }
+            if (!(read?.Computed.FirstOrDefault(c => c.Key == field.Key) ?? field).Admits(reader))
+            {
+                // The engine left it out: no value, as REST gives none, instead of what the getter makes of the fields the reader has.
+                values[field.Key] = ReadStored(field.Kind == FieldKind.List ? new JsonArray() : null, property.PropertyType);
                 continue;
             }
             // Only a key the stored document actually has (including an explicit null) shadows the getter. A computed

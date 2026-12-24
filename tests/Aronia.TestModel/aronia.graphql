@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:0281d9de27bb251dff6f455d4b32d298410a8aaa25916d5009acc92a0fc0b324). The model build writes it; don't edit it by hand.
+# manifest (sha256:7ccbb07d654b5d33c86bb528db610ac914315af9dc6bc63e7c84fab0dd7bb277). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -317,6 +317,9 @@ type Article implements Entry & Page {
   memberPick: Boolean
   editorNote: String
   memberFile: File
+  memberNoteLine: String
+  editorNoteLine: String
+  seoLine: String
 }
 
 input ArticleWhere {
@@ -384,6 +387,7 @@ type Author implements Entry {
   links: [LinkItem!]! @deprecated(reason: "Retired: it will be pruned.")
   internalNote: String
   handle: String
+  emailLine: String
 }
 
 input AuthorWhere {

@@ -1019,9 +1019,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   hide a front end's bug). Fields with a visibility are never indexed for search (full text or vector), so a search
   can't find a public entry by a hidden value. The strictest form, no reader on the Query API, is
   `[Visibility(Visibility.Nobody)]`: the field exists for authoring only. A computed value is a stored field of its
-  own, public by default and not automatically restricted by the visibility of fields it derives from: `[Visibility]`
-  is refused on a computed property (derive it only from fields the intended readers may see, or narrow the entry's
-  visibility).
+  own: it takes a `[Visibility]` as a field does, and none from the fields it is computed from (the build warns,
+  [04](04-schema.md#computed-values-rules)).
 - **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
   required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
   refuses one to an entry that isn't live ([03](03-content-model.md#references)). A schema plan's step that makes a
@@ -1126,13 +1125,13 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 
 *As built (M20-B)*, field visibility, with these differences from the design above:
 
-- **Where it goes.** `[Visibility]` on an entry type's own field (`signedIn`, declared groups, or `Visibility.Nobody`
-  alone), recorded as `fields[].visibility` in the manifest (names sorted). The generator refuses it (ARN0036) on a
-  component's or plain object's field, a computed value, the `[Title]` field, a field the type's route pattern names
+- **Where it goes.** `[Visibility]` on an entry type's own field or computed value (`signedIn`, declared groups, or `Visibility.Nobody`
+  alone), recorded as `fields[].visibility` (`computed[].visibility`) in the manifest (names sorted). The generator refuses it (ARN0036) on a
+  component's or plain object's field, the `[Title]` field, a field the type's route pattern names
   (its own segments; a `ref:` segment's target field on another type isn't checked), `public`, an undeclared group,
   and `nobody` or `signedIn` combined with other names. Its property must be nullable (`string?`, `required string?`
   for a value publishing requires) or a list: a reader it doesn't admit gets the entry without it, and a typed read has
-  it `null` (a list empty).
+  it `null` (a list empty). A computed value's property is `partial`, so that an instance keeps its rule ([04](04-schema.md#computed-values-rules)).
 - **Who reads it.** Its rule is admitted as an entry's is (`VisibilityRule`). A preview reads every group's fields but
   never a `nobody` field (it shows what a member would see); the Authoring API, and a webhook's documents unless it
   has `visibility: public`, read every field. A response that carries a field with a visibility is `private`, as a
@@ -1531,6 +1530,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 | Content that instructs the admin assistant (M22, designed) | Its writes go to a changeset per conversation and never to the shared draft; the loop, not the model, sets the target; it has no tool to publish, approve or change the platform; confirmations go to the person (Apply in the panel) and the host keeps the confirm token ([08](08-agents.md#where-its-writes-go), [ADR 0035](../adr/0035-the-assistant-writes-in-its-own-changeset.md)). Its writes' actor is confined to that changeset (`Actor.ConfinedTo`), so the core refuses content a module's tool writes elsewhere (`outsideChangeset`). Personal data is withheld from entry reads, write results and conflict markers, not from titles, diffs and search; whether content may go to the provider is the operator's decision |
 | Someone spending the host's model budget through the assistant (M22, designed) | Only a session-bound token calls its endpoint, and the session and the person's rights are read again at every step; `assistant.use`; one running turn per person across replicas; a daily budget per person, which charges an estimate when the provider reports no usage, a step limit per turn, a size limit on the conversation and the `assistant` rate policy; off in restored mode |
 | Anonymous searches spending the embedding provider (M10-B) | A query embedding is cached per replica (LRU); a new one counts against the `search` rate policy and the replica's query budget (a rate and a concurrency, apart from the indexer's); past either the search ranks by full text (uncached, with a warning), so cost stays bounded and search keeps answering |
+| Content sent to the embedding provider | With vector search on, the title and `[Searchable]` text of every published entry goes to the configured provider, those of entries only members read included, and so do visitors' searches; fields with a visibility and `[PersonalData]` fields never do ([10](10-platform.md#search)). Which provider may have the rest is the operator's decision |
 | An IPv6 client rotating addresses inside its /64 to get around per-IP throttles (M10-A) | Every per-IP limit and throttle keys on the network: an IPv4 address or an IPv6 /64 (recovery and password attempts too, since M10-A) |
 | A user administrator disables or deletes someone with more rights (as built, M8-A2) | `users.disable`, `users.enable` and `users.delete` need every permission the target holds, in the domain core; since M8-B1 so do `tokens.revoke` on another user's token, `connections.revoke` on another user's connection and `users.invite` of an existing user (it renames them and replaces their pending link), dry runs included |
 | A second identity provider vouching for an address takes over the account of someone who signs in another way (M8-B1) | A trusted email finds only a user with no sign-in method yet, unless the provider sets `LinkByEmail` (its directory's addresses are the people's); the person is told to sign in the usual way, not how; the profile changes only from a linked provider |

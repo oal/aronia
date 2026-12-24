@@ -18,13 +18,13 @@ internal static class McpMessages
     /// <summary>
     /// Refuses a message larger than <paramref name="most"/>, or one with more than <see cref="MaxEnvelopeBytes"/> beside a tool
     /// call's arguments. Only the caller's own session (<paramref name="own"/>) takes a larger one than that: false for one that
-    /// names another, which is as good as gone. The body is read into memory only where its size doesn't already say it is
-    /// small, and takes the memory of what has arrived, never of what was announced.
+    /// names another, which is as good as gone. The whole message is read into memory (the SDK holds it too), and takes the memory
+    /// of what has arrived, never of what was announced.
     /// </summary>
     public static async Task<bool> CheckAsync(HttpContext context, int most, bool own)
     {
         var request = context.Request;
-        if (!HttpMethods.IsPost(request.Method) || request.ContentLength <= MaxEnvelopeBytes)
+        if (!HttpMethods.IsPost(request.Method))
         {
             return true;
         }

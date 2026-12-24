@@ -1194,7 +1194,7 @@ it from the first turn, and the host checks it as before. Nothing changed on the
 
 Best effort, not a guarantee. Most providers offer zero data retention, and whether the site's content may go to the
 configured provider at all is the operator's decision; the setup docs say so plainly. Unless
-`Aronia:Assistant:SendPersonalData` is true, the assistant leaves `[PersonalData]` values out where that is simple and
+`Aronia:Assistant:SendPersonalData` is true, the assistant leaves `[PersonalData]` values, computed ones included, out where that is simple and
 safe:
 
 - **Entry reads.** `get_entry`, `get_version` and `get_history` read through `EntryLoader`, which leaves `[PersonalData]`

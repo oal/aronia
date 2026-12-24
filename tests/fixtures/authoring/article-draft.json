@@ -84,6 +84,9 @@
     "memberNote": null,
     "memberPick": null,
     "editorNote": null,
-    "memberFile": null
+    "memberFile": null,
+    "memberNoteLine": null,
+    "editorNoteLine": null,
+    "seoLine": null
   }
 }
