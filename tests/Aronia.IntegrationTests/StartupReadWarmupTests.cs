@@ -11,6 +11,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
+using Aronia.Operations;
 using Aronia.Postgres;
 using Aronia.RateLimits;
 using Aronia.Schema;
