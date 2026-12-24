@@ -1601,6 +1601,13 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public ValueTask LockDraftRoutesSharedAsync(CancellationToken ct) => Session.BecomeWriterAsync(ct);
 
     /// <summary>One writer at a time: who writes is the only one, and what it read since is what is committed.</summary>
+    public async ValueTask<bool> LockDraftRoutesLayersSharedAsync(IReadOnlyCollection<Guid> layerIds, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return false;
+    }
+
+    /// <summary>One writer at a time: who writes is the only one, and what it read since is what is committed.</summary>
     public async ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken ct)
     {
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);

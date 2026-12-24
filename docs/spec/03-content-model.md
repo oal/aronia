@@ -1242,16 +1242,18 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   preview (M4) can resolve draft-only paths and pages below a moved mount; the published pages below the published mount
   that the layer doesn't draft get
   derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes
-  (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A draft write whose document or route derives from published state (a tree page, a page routed by a
-  reference prefix or a mount, a reference prefix source, or a mount's settings) holds the shared side of the draft-routes
-  lock before reading it, and its layer's own exclusive lock too when it moves a page, changes a path, drafts a reference
-  prefix or mount settings, or removes its drafts. A publish holds the exclusive lock when its changes can move
-  other entries' drafted documents or routes (a path, place, visibility, anchor, reference prefix or mount), and then
-  projects the late drafts again without their entry locks, so neither misses what the other writes. When publishing drops
-  an entry's own draft in a layer (its drafts were published or spent), it takes that layer's exclusive lock too before
-  writing draft documents, since the pages it derives routes for there follow the nearest page above them the layer drafts
-  again. A heading-only publish holds no exclusive lock over other layers and waits for no plan, but one that spends a shared
-  draft takes the shared layer's lock, as a rename there does (ADR 0022). A layer that clears the reference, or
+  (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A draft write whose document or route derives from routes (a tree page, a page routed by a
+  reference prefix or a mount, a reference prefix source, or a mount's settings) holds the shared side of the global draft-routes
+  lock and of its layer's own lock before reading them, and its layer's exclusive lock too when it moves a page, changes a path
+  (a slug or route field, a move, a new locale), drafts a reference prefix or mount settings, or removes its drafts. A publish
+  holds the global exclusive lock when its changes can move other entries' drafted documents or routes (a path, place,
+  visibility, anchor, reference prefix or mount), and then projects the late drafts again without their entry locks, so neither
+  misses what the other writes. When publishing drops an entry's own draft in a layer (its drafts were published or spent), it
+  takes that layer's exclusive lock too before writing draft documents, since the pages it derives routes for there follow the
+  nearest page above them the layer drafts again. A heading-only publish holds no exclusive lock over other layers and waits
+  for no plan, but takes each layer's shared lock before projecting a drafted page there (so a first rename in that layer takes
+  turns with it), and one that spends a shared draft takes the shared layer's lock, as a rename there does (ADR 0022). A layer
+  that clears the reference, or
   whose mount page has no address there, records a `mount` row without a path where a mount is published (else there is none to hide): the
   pages below the mount have no address in that layer, as publishing it would leave them. The row lasts as long as the
   layer moves or clears the mount: once the settings, or the

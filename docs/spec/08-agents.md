@@ -747,7 +747,8 @@ below them or under a moved anchor ([ADR 0022](../adr/0022-event-consumers-read-
 then takes no entry lock after the plan's first write: when its changes can move other entries' drafts, a page drafted
 meanwhile (or whose transaction commits while publishing runs) is read again under the draft-routes lock and projected
 again once everything published is written; a publish that only changes a heading holds no exclusive draft-routes lock
-over other layers and waits for no plan. When publishing drops an entry's draft in a layer (publishing it or spending it),
+over other layers and waits for no plan, but takes the shared side of the lock of each layer whose drafted page it projects
+again, so a first rename there takes turns with it. When publishing drops an entry's draft in a layer (publishing it or spending it),
 it takes that layer's exclusive lock before deriving routes there, so a heading publish that spends a shared draft takes the
 shared layer's lock, as a rename there does. An entry another writer added before the plan's changeset lock is published with it. A publishing plan's confirm
 token binds to the plan and to what an existing changeset it publishes into holds; a publishing run's token binds to

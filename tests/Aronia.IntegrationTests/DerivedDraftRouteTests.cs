@@ -507,6 +507,235 @@ public sealed class DerivedDraftRouteTests
         }
     }
 
+    /// <summary>
+    /// Publishing headings of pages whose section a changeset renames for the first time: whichever commits first, the pages'
+    /// draft routes in that changeset follow the section's new path.
+    /// </summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    public async Task Publishing_headings_while_their_section_is_renamed_for_the_first_time_keeps_the_new_path(int pages, bool publishFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "guides", root);
+        var ids = new List<string>();
+        for (var i = 0; i < pages; i++)
+        {
+            ids.Add(await Routes.PageAsync(host, $"p{i}", section));
+        }
+        var layer = await Cs.CreateAsync(host, "Layer");
+        var other = await Cs.CreateAsync(host, "Headings");
+        foreach (var id in ids)
+        {
+            (await Cs.PatchAsync(host, id, layer, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
+            (await Cs.PatchAsync(host, id, other, new JsonObject { ["heading"] = "New" })).Expect(HttpStatusCode.OK);
+        }
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{section}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "handbooks" }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task PublishAsync() => (await host.Authoring.PostJson($"changesets/{other}/publish", new JsonObject(), r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
+        await AtOnceAsync(host, publishFirst ? PublishAsync : RenameAsync, publishFirst ? RenameAsync : PublishAsync);
+        foreach (var id in ids)
+        {
+            Assert.Equal($"/handbooks/p{ids.IndexOf(id)}", await PathsAsync(host, id, layer));
+        }
+    }
+
+    /// <summary>
+    /// Moving a section in a changeset for the first time while another changeset publishes headings of a page below it:
+    /// whichever commits first, the page's draft route in the changeset follows the section's new path.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Publishing_headings_while_their_section_is_moved_for_the_first_time_keeps_the_new_path(bool publishFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "guides", root);
+        var other = await Routes.PageAsync(host, "other", root);
+        var page = await Routes.PageAsync(host, "p0", section);
+        var layer = await Cs.CreateAsync(host, "Layer");
+        var headings = await Cs.CreateAsync(host, "Headings");
+        (await Cs.PatchAsync(host, page, layer, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, page, headings, new JsonObject { ["heading"] = "New" })).Expect(HttpStatusCode.OK);
+        async Task MoveAsync() => (await host.Authoring.PostJson($"entries/{section}/move",
+            new JsonObject { ["parent"] = other, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "move"))).Expect(HttpStatusCode.OK);
+        async Task PublishAsync() => (await host.Authoring.PostJson($"changesets/{headings}/publish", new JsonObject(), r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
+        await AtOnceAsync(host, publishFirst ? PublishAsync : MoveAsync, publishFirst ? MoveAsync : PublishAsync);
+        Assert.Equal("/other/guides/p0", await PathsAsync(host, page, layer));
+    }
+
+    /// <summary>
+    /// Pointing a changeset's mount settings at another page for the first time while another changeset publishes a heading of
+    /// a page drafted below the mount: the page's draft route in the first changeset follows the new mount, whichever commits first.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Publishing_headings_below_a_mount_pointed_at_another_page_for_the_first_time_keeps_the_new_path(bool publishFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var guides = await Routes.PageAsync(host, "guides", root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("story"));
+        var layer = await Cs.CreateAsync(host, "Layer");
+        var headings = await Cs.CreateAsync(host, "Headings");
+        (await Cs.PatchAsync(host, story, layer, new JsonObject { ["heading"] = "Drafted" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, story, headings, new JsonObject { ["heading"] = "New" })).Expect(HttpStatusCode.OK);
+        async Task PointAsync() => (await host.Authoring.PatchJson($"entries/{settings}",
+            new JsonObject { ["set"] = new JsonObject { ["newsPage"] = guides }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "point"))).Expect(HttpStatusCode.OK);
+        async Task PublishAsync() => (await host.Authoring.PostJson($"changesets/{headings}/publish", new JsonObject(), r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
+        await AtOnceAsync(host, publishFirst ? PublishAsync : PointAsync, publishFirst ? PointAsync : PublishAsync);
+        Assert.Equal("/guides/2027/story", await PathsAsync(host, story, layer));
+    }
+
+    /// <summary>
+    /// Renaming a category a changeset prefixes product routes with for the first time while another changeset publishes a
+    /// heading of a product drafted there: the product's draft route follows the new prefix, whichever commits first.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Publishing_headings_below_a_reference_prefix_renamed_for_the_first_time_keeps_the_new_path(bool publishFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var bikes = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" } });
+        var roadster = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "roadster", ["name"] = "Roadster", ["category"] = bikes },
+        });
+        var layer = await Cs.CreateAsync(host, "Layer");
+        var headings = await Cs.CreateAsync(host, "Headings");
+        (await Cs.PatchAsync(host, roadster, layer, new JsonObject { ["name"] = "Drafted" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, roadster, headings, new JsonObject { ["name"] = "New" })).Expect(HttpStatusCode.OK);
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{bikes}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "cycles" }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task PublishAsync() => (await host.Authoring.PostJson($"changesets/{headings}/publish", new JsonObject(), r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
+        await AtOnceAsync(host, publishFirst ? PublishAsync : RenameAsync, publishFirst ? RenameAsync : PublishAsync);
+        Assert.Equal("/products/cycles/roadster", await PathsAsync(host, roadster, layer));
+    }
+
+    /// <summary>A publish that only changes a page's visibility takes the global draft-routes lock, so a first rename in a changeset waits for it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Publishing_a_visibility_change_while_its_section_is_renamed_for_the_first_time_keeps_the_new_path(bool publishFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "guides", root);
+        var page = await Routes.PageAsync(host, "p0", section);
+        var layer = await Cs.CreateAsync(host, "Layer");
+        var other = await Cs.CreateAsync(host, "Visibility");
+        (await Cs.PatchAsync(host, page, layer, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{page}/visibility",
+            new JsonObject { ["visibility"] = new JsonArray("members"), ["changeset"] = other })).Expect(HttpStatusCode.OK);
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{section}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "handbooks" }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task PublishAsync() => (await host.Authoring.PostJson($"changesets/{other}/publish", new JsonObject(), r => r.Headers.Add("Idempotency-Key", "publish"))).Expect(HttpStatusCode.OK);
+        await AtOnceAsync(host, publishFirst ? PublishAsync : RenameAsync, publishFirst ? RenameAsync : PublishAsync);
+        Assert.Equal("/handbooks/p0", await PathsAsync(host, page, layer));
+    }
+
+    /// <summary>Discarding a page's draft while its section is renamed there for the first time leaves it at the section's new derived path.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Discarding_a_draft_while_its_section_is_renamed_for_the_first_time_keeps_the_new_path(bool renameFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "guides", root);
+        var page = await Routes.PageAsync(host, "p0", section);
+        var layer = await Cs.CreateAsync(host, "Layer");
+        (await Cs.PatchAsync(host, page, layer, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{section}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "handbooks" }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task DiscardAsync() => (await host.Authoring.PostJson($"entries/{page}/drafts/discard",
+            new JsonObject { ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "discard"))).Expect(HttpStatusCode.OK);
+        await AtOnceAsync(host, renameFirst ? RenameAsync : DiscardAsync, renameFirst ? DiscardAsync : RenameAsync);
+        Assert.Equal("/handbooks/p0", await PathsAsync(host, page, layer));
+    }
+
+    /// <summary>An autosave of a page below a section renamed in the same changeset for the first time keeps the section's new path.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Autosaving_below_a_section_renamed_in_the_same_changeset_for_the_first_time_keeps_the_new_path(bool renameFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "guides", root);
+        var page = await Routes.PageAsync(host, "p0", section);
+        var layer = await Cs.CreateAsync(host, "Layer");
+        (await Cs.PatchAsync(host, page, layer, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{section}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "handbooks" }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task SaveAsync() => (await host.Authoring.PatchJson($"entries/{page}",
+            new JsonObject { ["set"] = new JsonObject { ["heading"] = "New" }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "save"))).Expect(HttpStatusCode.OK);
+        await AtOnceAsync(host, renameFirst ? RenameAsync : SaveAsync, renameFirst ? SaveAsync : RenameAsync);
+        Assert.Equal("/handbooks/p0", await PathsAsync(host, page, layer));
+    }
+
+    /// <summary>A page created below a section renamed in the same changeset for the first time takes the section's new path.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Creating_below_a_section_renamed_in_the_same_changeset_for_the_first_time_takes_the_new_path(bool renameFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "guides", root);
+        var layer = await Cs.CreateAsync(host, "Layer");
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{section}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "handbooks" }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task CreateAsync()
+        {
+            var body = Entries.LandingPage("n", "N", "main", section).With("changeset", layer);
+            (await host.Authoring.PostJson("entries", body, r => r.Headers.Add("Idempotency-Key", "create"))).Expect(HttpStatusCode.Created);
+        }
+        await AtOnceAsync(host, renameFirst ? RenameAsync : CreateAsync, renameFirst ? CreateAsync : RenameAsync);
+        var created = await Database.ScalarTextAsync(host, "SELECT id::text FROM aronia.entries WHERE created_in = $1::uuid", layer);
+        Assert.Equal("/handbooks/n", await PathsAsync(host, created!, layer));
+    }
+
+    /// <summary>Adding a locale to a page below a section renamed in the same changeset for the first time keeps the new path.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Adding_a_locale_below_a_section_renamed_in_the_same_changeset_for_the_first_time_keeps_the_new_path(bool renameFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        var section = await Entries.CreateAndPublishAsync(host, Entries.Article("guides", "Guides", author, parent: root));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.Article("setup", "Setup", author, parent: section));
+        var layer = await Cs.CreateAsync(host, "Layer");
+        (await Cs.PatchAsync(host, page, layer, new JsonObject { ["summary"] = "S" }, locale: "en")).Expect(HttpStatusCode.OK);
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{section}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "handbooks" }, ["changeset"] = layer }, r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task AddLocaleAsync() => (await host.Authoring.PostJson($"entries/{page}/locales",
+            new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["slug"] = "start", ["heading"] = "Start" }, ["changeset"] = layer },
+            r => r.Headers.Add("Idempotency-Key", "locale"))).Expect(HttpStatusCode.Created);
+        await AtOnceAsync(host, renameFirst ? RenameAsync : AddLocaleAsync, renameFirst ? AddLocaleAsync : RenameAsync);
+        Assert.Equal("/en/handbooks/setup", await Database.ScalarTextAsync(host,
+            "SELECT path FROM aronia.draft_routes WHERE entry_id = $1::uuid AND layer_id = $2::uuid AND locale = 'en' AND kind = 'canonical'", page, layer));
+    }
+
     /// <summary>Runs two writes that take the draft-routes lock at once: the first is held at its last step until the second waits for its lock.</summary>
     private static async Task AtOnceAsync(AroniaTestHost host, Func<Task> one, Func<Task> other)
     {

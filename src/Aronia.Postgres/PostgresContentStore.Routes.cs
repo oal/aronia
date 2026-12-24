@@ -1,5 +1,6 @@
 using Aronia.Content;
 using Npgsql;
+using NpgsqlTypes;
 using Aronia.Storage;
 
 namespace Aronia.Postgres;
@@ -1703,6 +1704,7 @@ internal sealed partial class PostgresContentStore
     }
 
     private readonly HashSet<Guid> _heldDraftRoutes = [];
+    private readonly HashSet<Guid> _heldDraftRoutesSharedByLayer = [];
     private bool _heldAllDraftRoutes;
     private bool _holdsDraftRoutesShared;
 
@@ -1714,6 +1716,38 @@ internal sealed partial class PostgresContentStore
         }
         _holdsDraftRoutesShared = true;
         await AdvisoryLockAsync("draftRoutes", exclusive: false, beforeWrites: false, ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask<bool> LockDraftRoutesLayersSharedAsync(IReadOnlyCollection<Guid> layerIds, CancellationToken ct)
+    {
+        if (_heldAllDraftRoutes)
+        {
+            return false;
+        }
+        List<Guid> wanted = [.. layerIds.Where(id => !_heldDraftRoutes.Contains(id) && !_heldDraftRoutesSharedByLayer.Contains(id)).Distinct().Order()];
+        if (wanted.Count == 0)
+        {
+            return false;
+        }
+        var keys = wanted.Select(id => Migrator.LockKey(_lockPrefix + $"draftRoutes:{id}")).ToArray();
+        var parameters = new NpgsqlParameter { Value = keys, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint };
+        _heldDraftRoutesSharedByLayer.UnionWith(wanted);
+        if (_holdsDraftRoutesShared)
+        {
+            await ExecuteAsync(
+                "SELECT count(pg_advisory_xact_lock_shared(k)) FROM (SELECT k FROM unnest($1::bigint[]) WITH ORDINALITY AS t(k, n) ORDER BY n) s",
+                ct, parameters).ConfigureAwait(false);
+            return true;
+        }
+        _holdsDraftRoutesShared = true;
+        // Both in one round trip, the global lock first: everything takes them in this order.
+        await ExecuteAsync(
+            """
+            WITH first AS MATERIALIZED (SELECT pg_advisory_xact_lock_shared($1))
+            SELECT count(pg_advisory_xact_lock_shared(k)) FROM (SELECT k FROM unnest($2::bigint[]) WITH ORDINALITY AS t(k, n) ORDER BY n) s, first
+            """,
+            ct, Sql.Long(Migrator.LockKey(_lockPrefix + "draftRoutes")), parameters).ConfigureAwait(false);
+        return true;
     }
 
     public async ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken ct)

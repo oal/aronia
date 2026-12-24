@@ -143,17 +143,29 @@ internal static class DraftProjection
         var mountSettings = type.IsSingleton && MountSettings(ctx.Schema).Contains(type.Key);
         var prefixes = IsReferencePrefixSource(ctx.Schema, type);
         var derives = type.IsTreePage || type.Route?.Reference is not null || type.Route?.Mount is not null || prefixes || mountSettings;
+        var empty = !loaded.AllParts.Any(p => p.Draft is not null) && changes.Count == 0;
         if (derives)
         {
-            await ctx.Content.LockDraftRoutesSharedAsync(ct).ConfigureAwait(false);
-        }
-        if (!loaded.AllParts.Any(p => p.Draft is not null) && changes.Count == 0)
-        {
-            if (derives && await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false) && ctx.DraftProjection is not null)
+            // A write that changes a path in this layer (a slug or route field, a move, a mount, a reference prefix) takes the
+            // layer's exclusive lock before it reads anything; an ordinary projection of a page into the layer takes its
+            // shared side, so it waits for a path-changing write in this layer and a later one waits for it (ADR 0022). Both
+            // take the global shared side first, which a publish that changes published routes excludes.
+            if (empty || ChangesLayerPath(loaded, mountSettings, prefixes))
+            {
+                if (await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false) && ctx.DraftProjection is not null)
+                {
+                    // Another transaction may have committed while this waited for the lock; what the batch cached before it is stale.
+                    ctx.DraftProjection = new DraftProjectionCache(ctx);
+                }
+            }
+            else if (await ctx.Content.LockDraftRoutesLayersSharedAsync([layerId], ct).ConfigureAwait(false) && ctx.DraftProjection is not null)
             {
                 // Another transaction may have committed while this waited for the lock; what the batch cached before it is stale.
                 ctx.DraftProjection = new DraftProjectionCache(ctx);
             }
+        }
+        if (empty)
+        {
             await ReplaceDraftDocumentsAsync(ctx, layerId, loaded, [], [], source, ct).ConfigureAwait(false);
             if (derives)
             {
@@ -174,8 +186,8 @@ internal static class DraftProjection
         // the layer's mount (also when the page is only drafted), and with it the routes of the pages below the published one. A publish can change either at the same time: both hold the draft-routes lock from before
         // they read to their commit, and before they write any draft document or route (ADR 0022).
         if (mountSettings || (prefixes ? loaded.AllParts.Any(p => p.Published is not null)
-            : type.IsTreePage && (Moved(routes, published).Any() || (await GetDerivedDraftRoutesAsync(ctx, [layerId], [entry.Id], ct).ConfigureAwait(false)).Count > 0
-                || (site is not null && await MovesMountAsync(ctx, layerId, entry.Id, site, routes, ct).ConfigureAwait(false)))))
+            : type.IsTreePage && (await MovesRouteAsync(ctx, layerId, entry.Id, site, routes, ct).ConfigureAwait(false)
+                || (await GetDerivedDraftRoutesAsync(ctx, [layerId], [entry.Id], ct).ConfigureAwait(false)).Count > 0)))
         {
             if (await ctx.Content.LockDraftRoutesAsync(layerId, ct).ConfigureAwait(false))
             {
@@ -203,20 +215,81 @@ internal static class DraftProjection
     }
 
     /// <summary>
-    /// Whether a tree page's path in a layer changes with <paramref name="routes"/> and a mount can be at the page or below it,
-    /// whether the page is published or not. A page that had a path in the layer counts also where the layer has no mount yet: its
-    /// settings may be pointed at the page at the same time. One read when the path stays.
+    /// Whether this write changes a path in its layer, before reading any route: a mount's settings, a published reference
+    /// prefix source, or a tree page whose own route fields, move or new locale differ from what is published. Such a write
+    /// takes its layer's exclusive draft-routes lock before reading, so it never waits for a writer it already excludes
+    /// (ADR 0022).
     /// </summary>
-    private static async ValueTask<bool> MovesMountAsync(OperationContext ctx, Guid layerId, Guid entryId, SiteDefinition site, IReadOnlyCollection<DraftRouteRow> routes, CancellationToken ct)
+    private static bool ChangesLayerPath(LoadedEntry loaded, bool mountSettings, bool prefixes)
     {
-        var before = (await GetEntryDraftRoutesAsync(ctx, layerId, [entryId], ct).ConfigureAwait(false)).Where(IsOwn).Select(r => (r.Locale, r.Path)).ToHashSet();
-        if (before.SetEquals(routes.Select(r => (r.Locale, r.Path))))
+        if (mountSettings)
+        {
+            return true;
+        }
+        if (prefixes)
+        {
+            return loaded.AllParts.Any(p => p.Published is not null);
+        }
+        if (loaded.Type is not { IsTreePage: true, Route: { } route })
         {
             return false;
         }
-        if (before.Count > 0)
+        if (loaded.Moved
+            || (loaded.AllParts.Any(p => p.Published is not null) && loaded.AllParts.Any(p => p.Published is null && p.Draft is not null)))
         {
             return true;
+        }
+        var fields = new HashSet<string>(StringComparer.Ordinal) { "slug" };
+        foreach (var token in route.Tokens)
+        {
+            if (token.Field is { } field)
+            {
+                fields.Add(field);
+            }
+        }
+        foreach (var part in loaded.AllParts)
+        {
+            if (part.Published is null)
+            {
+                continue;
+            }
+            var current = part.CurrentFields;
+            var published = part.Schema.Upgrade(part.Published.Data);
+            foreach (var field in fields)
+            {
+                if (part.Schema.FindField(field) is not null && !JsonNode.DeepEquals(current[field], published[field]))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a tree page's path in a layer changes with <paramref name="routes"/> (its effective path there before,
+    /// own or derived, against the new own one), or it has no path in the layer yet and a mount can be at it or below it,
+    /// whether the page is published or not. A page that had a path in the layer counts also where the layer has no mount
+    /// yet: its settings may be pointed at the page at the same time. One read when the path stays.
+    /// </summary>
+    private static async ValueTask<bool> MovesRouteAsync(OperationContext ctx, Guid layerId, Guid entryId, SiteDefinition? site, IReadOnlyCollection<DraftRouteRow> routes,
+        CancellationToken ct)
+    {
+        var existing = await GetEntryDraftRoutesAsync(ctx, layerId, [entryId], ct).ConfigureAwait(false);
+        var own = existing.Where(IsOwn).ToList();
+        var after = routes.Where(r => r.Kind == RouteRow.Canonical)
+            .GroupBy(r => (r.SiteId, r.Locale))
+            .ToDictionary(g => g.Key, g => g.First().Path);
+        var before = existing.Where(r => r.Kind == RouteRow.Canonical)
+            .GroupBy(r => (r.SiteId, r.Locale))
+            .ToDictionary(g => g.Key, g => g.OrderBy(r => r.DerivedFrom is not null).First().Path);
+        if (before.Count > 0 && (before.Count != after.Count || before.Any(p => !after.TryGetValue(p.Key, out var path) || path != p.Value)))
+        {
+            return true;
+        }
+        if (own.Count > 0 || after.Count == 0 || site is null)
+        {
+            return false;
         }
         foreach (var key in ctx.Schema.Types.Where(t => t.Route?.Mount is not null).Select(t => t.Route!.AnchorKey!).Distinct(StringComparer.Ordinal))
         {
@@ -508,15 +581,51 @@ internal static class DraftProjection
             ctx.Content.DeferWrites();
             try
             {
-                var derives = inputs.Values.Any(input => ctx.Schema.FindType(input.Entry.Type) is { } type
+                bool Derives(EntryRow entry) => ctx.Schema.FindType(entry.Type) is { } type
                     && (type.IsTreePage || type.Route?.Reference is not null || type.Route?.Mount is not null
-                        || IsReferencePrefixSource(ctx.Schema, type) || (type.IsSingleton && settingsTypes.Contains(type.Key))));
-                if (derives)
-                {
-                    // The batch reads what routes derive from; take the shared side of the draft-routes lock before it does (ADR 0022).
-                    await ctx.Content.LockDraftRoutesSharedAsync(ct).ConfigureAwait(false);
-                }
+                        || IsReferencePrefixSource(ctx.Schema, type) || (type.IsSingleton && settingsTypes.Contains(type.Key)));
+                var deriving = inputs.Values.Where(input => Derives(input.Entry)).ToList();
                 var layers = keep.Values.SelectMany(v => v).Select(layer => layer ?? ChangesetRules.SharedLayer).Distinct().ToList();
+                if (deriving.Count > 0)
+                {
+                    // The batch reads what routes derive from; take the shared side of the draft-routes lock, and of each
+                    // layer it projects such an entry into, before it does (ADR 0022). A layer whose projection changes a
+                    // path is locked exclusively from here, so it never has to upgrade a shared lock it holds.
+                    var lockLayers = deriving.SelectMany(input => keep[input.Entry.Id]).Select(layer => layer ?? ChangesetRules.SharedLayer).Distinct().ToList();
+                    var exclusiveLayers = new HashSet<Guid>();
+                    foreach (var input in deriving)
+                    {
+                        foreach (var layer in keep[input.Entry.Id])
+                        {
+                            var layerId = layer ?? ChangesetRules.SharedLayer;
+                            var loaded = EntryLoader.Load(ctx, input, layer);
+                            var type = loaded.Type;
+                            var mountSettings = type.IsSingleton && settingsTypes.Contains(type.Key);
+                            var prefixes = IsReferencePrefixSource(ctx.Schema, type);
+                            var layerChanges = layer is { } changeset
+                                ? input.Changes.Where(c => c.ChangesetId == changeset && c.EntryId == input.Entry.Id).ToList()
+                                : [];
+                            var empty = !loaded.AllParts.Any(p => p.Draft is not null) && layerChanges.Count == 0;
+                            if (empty || ChangesLayerPath(loaded, mountSettings, prefixes))
+                            {
+                                exclusiveLayers.Add(layerId);
+                            }
+                        }
+                    }
+                    foreach (var layer in exclusiveLayers.Order())
+                    {
+                        await ctx.Content.LockDraftRoutesAsync(layer, ct).ConfigureAwait(false);
+                    }
+                    var sharedLayers = lockLayers.Where(layer => !exclusiveLayers.Contains(layer)).ToList();
+                    if (sharedLayers.Count > 0)
+                    {
+                        await ctx.Content.LockDraftRoutesLayersSharedAsync(sharedLayers, ct).ConfigureAwait(false);
+                    }
+                    else if (lockLayers.Count == 0)
+                    {
+                        await ctx.Content.LockDraftRoutesSharedAsync(ct).ConfigureAwait(false);
+                    }
+                }
                 await cache.InitializeAsync(ids, inputs, ParentIds(inputs).ToList(), layers, ct).ConfigureAwait(false);
             }
             catch
