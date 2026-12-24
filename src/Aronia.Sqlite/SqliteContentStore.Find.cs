@@ -136,7 +136,7 @@ internal sealed partial class SqliteContentStore
                                               WHERE x.entry_id = {id} AND x.layer_id = {directLayer} AND x.locale = d.locale AND NOT x.tombstone))
                  {(changeset is null ? "" : $"""
                  OR EXISTS (SELECT 1 FROM draft_documents d
-                            WHERE d.entry_id = {id} AND d.layer_id = {sharedLayer} AND NOT d.tombstone AND {Like(title)}
+                            WHERE d.entry_id = {id} AND d.layer_id = {sharedLayer} AND NOT d.tombstone AND {Like(title)} AND {ReadsShared(id)}
                               AND NOT EXISTS (SELECT 1 FROM draft_documents x
                                               WHERE x.entry_id = {id} AND x.layer_id = {changeset} AND x.locale = d.locale AND NOT x.tombstone)
                               AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE x.entry_id = {id} AND x.locale = d.locale))
