@@ -1253,9 +1253,9 @@ The front ends' part of visibility ([09](09-security.md#visibility-m20)):
   included. The app's own `cms`, from `createClient`, is not an adapter's: what it reads for the public it reads through
   `cms.withVisitor(null)`. Each adapter's `visitor.test.ts` holds this for everything the adapter's modules export.
 - A group is named as the read token holds it. The header lists names with commas, so a name `tokens.create` wouldn't take (empty,
-  over 64 characters, with a space, `|`, `&`, `,` or a control character, or `public` or `signedIn`) fails each read with a `TypeError` that
+  over 64 characters, with a space, `|`, `&`, `,`, a control character or anything outside ASCII, or `public` or `signedIn`) fails each read with a `TypeError` that
   says which; a page that reads nothing still answers. An app whose sign-in provider has groups of its own maps them to the
-  token's: the model's where it declares groups ([04](04-schema.md#visibility-groups-m20)), else the free-form names it uses
+  token's: the model's where it declares groups ([04](04-schema.md#visibility-groups-m20)), else the free-form ASCII names it uses
   ([09](09-security.md#visibility-m20)).
 - `cms.withVisitor(visitor)` makes a client for one; the header goes only with a token, given as `token` or as an
   `Authorization` header in `createClient`'s `headers` (one a custom `fetch` adds is unknown to the client). `RestrictedError` has

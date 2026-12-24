@@ -28,6 +28,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 export ARONIA_CRASH_PG_PORT="${ARONIA_CRASH_PG_PORT:-55460}"
 export ARONIA_CRASH_CONTAINER="${ARONIA_CRASH_CONTAINER:-aronia-crash-pg-$$}"
 export ARONIA_CRASH_WORK="$ROOT/artifacts/stress/crash"
@@ -64,7 +65,8 @@ cd "$ROOT"
 
 if [[ "${ARONIA_CRASH_NO_BUILD:-0}" != "1" ]]; then
   step "Building the sample host"
-  dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly
+  build_retry "$ROOT" "$WORK/build.log" dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
 fi
 [[ -f samples/Example.Cms/bin/Debug/net10.0/Example.Cms.dll ]] || fail "the sample host isn't built"
 

@@ -10,6 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 WORK="$ROOT/artifacts/e2e-cli-dist"
 VERSION="0.1.0-e2e.$(date +%s)"
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
@@ -25,11 +26,8 @@ mkdir -p "$WORK/bin/linux-x64" "$WORK/dist" "$WORK/npm" "$WORK/project"
 cd "$ROOT"
 
 step "Native AOT publish for linux-x64 ($VERSION)"
-for attempt in 1 2 3; do
-  rm -rf src/Aronia.Cli/obj/Release/net10.0/linux-x64/native
-  dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror -p:Version="$VERSION" -o "$WORK/publish" >"$WORK/publish.log" 2>&1 && break
-  grep -q "Internal CLR error" "$WORK/publish.log" && [[ $attempt -lt 3 ]] || { tail -30 "$WORK/publish.log" >&2; fail "the native AOT publish failed"; }
-done
+build_retry "$ROOT" "$WORK/publish.log" bash -c 'rm -rf src/Aronia.Cli/obj/Release/net10.0/linux-x64/native && exec dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror -p:Version="$1" -o "$2"' _ "$VERSION" "$WORK/publish" \
+  || { tail -30 "$WORK/publish.log" >&2; fail "the native AOT publish failed"; }
 git diff --quiet -- src/Aronia.Cli/packages.lock.json src/Aronia.Cli/packages.aot.lock.json || fail "the publish changed a lock file"
 [[ "$("$WORK/publish/aronia" --version)" == "$VERSION"* ]] || fail "the binary doesn't report $VERSION"
 file "$WORK/publish/aronia" | grep -q "ELF 64-bit" || fail "the binary isn't a native executable"

@@ -145,7 +145,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
             .WithCommand(settings)
             .WithCreateParameterModifier(ContainerRuntime.KeepLog)
             .Build();
-        await container.StartAsync().ConfigureAwait(false);
+        await ContainerRuntime.StartAsync(container).ConfigureAwait(false);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => container.DisposeAsync().AsTask().GetAwaiter().GetResult();
         var builder = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = "postgres" };
         return new AroniaPostgres(builder.ConnectionString, container);
@@ -175,7 +175,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
                 .Build();
             try
             {
-                await container.StartAsync().ConfigureAwait(false);
+                await ContainerRuntime.StartAsync(container).ConfigureAwait(false);
             }
             // "Address already in use", or "Address in use" on Alpine.
             catch (ContainerNotRunningException e) when (attempt < Attempts && e.Message.Contains("could not bind", StringComparison.Ordinal)
@@ -372,6 +372,29 @@ public static class ContainerRuntime
     /// </summary>
     internal static void KeepLog(Docker.DotNet.Models.CreateContainerParameters parameters) =>
         (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).LogConfig = new Docker.DotNet.Models.LogConfig { Type = "json-file" };
+
+    /// <summary>
+    /// Starts a container, starting again from the beginning if Testcontainers lost its reaper (Ryuk) as it started: the reaper
+    /// is created and waited for by <c>Started</c> in its log before the first container is, and Podman's journald can drop that
+    /// line, after which Ryuk exits by itself and the start fails as a missing container. The failed reaper wasn't kept, so
+    /// a later attempt starts a new one.
+    /// </summary>
+    internal static async Task StartAsync(IContainer container, CancellationToken cancellationToken = default)
+    {
+        const int Attempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await container.StartAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (Docker.DotNet.DockerContainerNotFoundException) when (attempt < Attempts)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
 
     public static void Configure()
     {

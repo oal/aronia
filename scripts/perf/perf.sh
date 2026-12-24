@@ -33,6 +33,19 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# release.sh copies the helper beside perf.sh; an older benchy layout without it still runs with PERF_SKIP_BUILD=1.
+if [[ -f "$ROOT/scripts/build-retry.sh" ]]; then
+  source "$ROOT/scripts/build-retry.sh"
+elif [[ "${PERF_SKIP_BUILD:-0}" == 1 ]]; then
+  build_retry() {
+    local dir="$1" log="$2"
+    shift 2
+    (cd "$dir" && "$@") >"$log" 2>&1
+  }
+else
+  echo "perf.sh needs $ROOT/scripts/build-retry.sh to build; copy it beside scripts/perf." >&2
+  exit 2
+fi
 export PERF_ROOT="$ROOT" PERF_CALLER="$PWD"
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0
 case "${1:-run}" in
@@ -77,7 +90,8 @@ publish() { # <project> <folder>
   echo "Publishing $(basename "$1") (Release)"
   rm -rf "$2"
   # Lock files of its own: a newer SDK would otherwise write the committed ones again.
-  dotnet publish "$1" -c Release -o "$2" -p:NuGetLockFilePath=obj/perf.packages.lock.json -nologo -v q -clp:ErrorsOnly || exit 2
+  build_retry "$ROOT" "$PERF_WORK/build.log" dotnet publish "$1" -c Release -o "$2" -p:NuGetLockFilePath=obj/perf.packages.lock.json -nologo -v q -clp:ErrorsOnly \
+    || { tail -30 "$PERF_WORK/build.log" >&2; exit 2; }
 }
 publish "$ROOT/scripts/perf/probe" "$PERF_PROBE"
 publish "$ROOT/src/Aronia.Cli" "$PERF_CLI"

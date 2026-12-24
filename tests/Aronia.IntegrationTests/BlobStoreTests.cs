@@ -70,7 +70,7 @@ public sealed class BlobEmulators : IAsyncDisposable
             }
             ContainerRuntime.Configure();
             var container = create();
-            await container.StartAsync().ConfigureAwait(false);
+            await ContainerRuntime.StartAsync(container).ConfigureAwait(false);
             set(container);
             return container;
         }

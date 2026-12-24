@@ -18,6 +18,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 PG_PORT="${ARONIA_E2E_AOT_PG_PORT:-55451}"
 CMS_PORT="${ARONIA_E2E_AOT_CMS_PORT:-5202}"
 CONTAINER="aronia-e2e-aot-pg-$$"
@@ -61,12 +62,13 @@ mkdir -p "$WORK"
 cd "$ROOT"
 
 step "Publishing the sample host as native AOT"
-rm -rf samples/Example.Cms/obj/Release/net10.0/linux-x64/native
-dotnet publish samples/Example.Cms -p:ExampleAot=true -warnaserror -o "$WORK/host" >"$WORK/publish.log" 2>&1 || { tail -30 "$WORK/publish.log" >&2; fail "the AOT publish failed"; }
+build_retry "$ROOT" "$WORK/publish.log" bash -c 'rm -rf samples/Example.Cms/obj/Release/net10.0/linux-x64/native && exec dotnet publish samples/Example.Cms -p:ExampleAot=true -warnaserror -o "$1"' _ "$WORK/host" \
+  || { tail -30 "$WORK/publish.log" >&2; fail "the AOT publish failed"; }
 if grep -E '(warning|error) IL[0-9]{4}' "$WORK/publish.log" >&2; then fail "the AOT publish has trim or AOT warnings"; fi
 BINARY="$WORK/host/Example.Cms"
 [[ -x "$BINARY" && ! -e "$WORK/host/Example.Cms.dll" ]] || fail "the publish isn't a native binary"
-dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly
+build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
+  || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
 ok "$(du -h "$BINARY" | cut -f1) binary, no trim or AOT warnings"
 
 step "Starting it and seeding it with the CLI"

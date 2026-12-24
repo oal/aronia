@@ -280,10 +280,25 @@ public sealed class DevPostgresTests : IAsyncLifetime
         return (process.ExitCode, output);
     }
 
+    /// <summary>
+    /// A port below the ephemeral range other tests' outgoing sockets and Testcontainers draw from, so another test doesn't take it
+    /// between this check and Postgres binding it.
+    /// </summary>
     private static int FreePort()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var port = Random.Shared.Next(20_000, 30_000);
+            try
+            {
+                using var listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+                return ((IPEndPoint)listener.LocalEndpoint).Port;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+            }
+        }
+        throw new InvalidOperationException("No free port between 20000 and 29999 for a dev Postgres.");
     }
 }
