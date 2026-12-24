@@ -1084,6 +1084,16 @@ internal static class ModelParser
                     "a computed value is a primitive (text, a number, bool, decimal, a date or time, an enum, a Slug) or a list of them"));
                 return null;
             }
+            foreach (var attribute in property.GetAttributes())
+            {
+                var attributeName = attribute.AttributeClass?.ToDisplayString();
+                if (attributeName is "Aronia.SearchableAttribute" or "Aronia.FilterableAttribute" or "Aronia.SortableAttribute" or "Aronia.RetiredAttribute" or "Aronia.RenamedFromAttribute")
+                {
+                    var name = attribute.AttributeClass!.Name;
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
+                        $"[{name.Substring(0, name.Length - "Attribute".Length)}] doesn't apply to a computed value: it is never searched, filtered, sorted, retired or renamed"));
+                }
+            }
             return new FieldModel(
                 CamelCase(property.Name), property.Name, kind, format, accessor, Required: false, Nullable: clrNullable, ClrNullable: clrNullable,
                 kind == "list" ? FieldDefault.EmptyList : FieldDefault.None, null, null, null, null, BuiltIn: false,
