@@ -430,7 +430,7 @@ public sealed class GrantLimitTests
         }
         Assert.Equal(trips[0][..2], trips[1][..2]);
         // What publishing asks varies by up to about 20 from run to run, by what else it finds to do; a read for each of the 60 entries more would add 60.
-        Assert.All(trips[0][2..].Zip(trips[1][2..], (few, many) => many - few), more => Assert.InRange(more, -30, 30));
+        Assert.All(trips[0][2..].Zip(trips[1][2..], (few, many) => many - few), more => Assert.True(more <= 30, $"a changeset of 66 entries asked {more} round trips more than one of 6"));
 
         // A list of more changesets asks no more either.
         await ApprovedAsync(3);
