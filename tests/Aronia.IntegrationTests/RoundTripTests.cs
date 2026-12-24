@@ -169,7 +169,7 @@ public sealed class RoundTripTests
             seo.Remove("metaTitle");
         }
         // Fields with a visibility (M20-B) are the authoring view's only: an anonymous read leaves them out.
-        foreach (var hidden in new[] { "memberNote", "memberPick", "editorNote", "memberFile" })
+        foreach (var hidden in new[] { "memberNote", "memberPick", "editorNote", "memberFile", "memberNoteLine", "editorNoteLine" })
         {
             Assert.False(query.AsObject().ContainsKey(hidden));
             authoring.AsObject().Remove(hidden);

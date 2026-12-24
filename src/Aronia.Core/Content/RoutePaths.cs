@@ -7,6 +7,24 @@ namespace Aronia.Content;
 public static class RoutePaths
 {
     /// <summary>
+    /// The longest path a change may give a page, in UTF-8: what every storage can index. A page that had a longer one keeps it, or a
+    /// shorter one that is still longer than this.
+    /// </summary>
+    public const int MaxBytes = 2048;
+
+    /// <summary>
+    /// How many levels below its site's root a change may put a page: its place in its tree is stored, and indexed, as the ids above it. A
+    /// page that was deeper stays, and may go anywhere that isn't deeper still.
+    /// </summary>
+    public const int MaxDepth = 64;
+
+    /// <summary>Whether a path is longer than <see cref="MaxBytes"/>.</summary>
+    public static bool IsTooLong(string path) => path.Length > MaxBytes || (path.Length > MaxBytes / 3 && Encoding.UTF8.GetByteCount(path) > MaxBytes);
+
+    /// <summary>Whether a page may not get a path: it is too long, and longer than the one the page had (<paramref name="was"/>, if any).</summary>
+    public static bool IsTooLong(string path, string? was) => IsTooLong(path) && (was is null || Encoding.UTF8.GetByteCount(path) > Encoding.UTF8.GetByteCount(was));
+
+    /// <summary>
     /// The path of a tree page: the site's root page sits at the locale prefix (<c>/</c> or <c>/en</c>), and every
     /// other page appends its slug to its parent's path.
     /// </summary>
@@ -22,7 +40,7 @@ public static class RoutePaths
 
     /// <summary>
     /// Normalises a requested path: a leading slash, no trailing slash (except the root), no empty, <c>.</c> or
-    /// <c>..</c> segments, no U+0000. A query string or a fragment ends it. Returns null for a path that can never match a route.
+    /// <c>..</c> segments, no U+0000, no more than 2 048 characters. A query string or a fragment ends it. Returns null for a path that can never match a route.
     /// </summary>
     public static string? Normalize(string? path) => string.IsNullOrEmpty(path) ? null : NormalizePath(path.Split('?', '#')[0]);
 

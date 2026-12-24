@@ -81,7 +81,7 @@ internal sealed partial class PostgresContentStore
         await WriteAsync("""
             TRUNCATE draft_leases, reference_index, search_documents, draft_search_documents, draft_routes, draft_documents, overlay_documents, overlay_routes, version_overlays,
                 changeset_reviews, changeset_authors, changes, published_documents, routes, placements, draft_places,
-                drafts, versions, parts, entries, entry_find_keys, changesets, events, runs, content_migrations, idempotency_keys, consumers, handler_failures
+                drafts, versions, parts, entries, entry_find_keys, changesets, events, runs, run_plans, content_migrations, idempotency_keys, consumers, handler_failures
             """, ct).ConfigureAwait(false);
         _findKeysTouched.Clear();
         _findKeyTitlesTouched.Clear();
@@ -563,6 +563,19 @@ internal sealed partial class PostgresContentStore
         return rows[0];
     }
 
+    public async ValueTask<string?> GetLastChangedChildKeyAsync(Guid changesetId, Guid? parentId, Guid excluding, CancellationToken ct)
+    {
+        var rows = await ListAsync(
+            $"""
+            SELECT c.payload ->> 'sortKey' FROM changes c
+            WHERE c.changeset_id = $1 AND c.kind IN ('create', 'move') AND c.payload ->> 'parent' {(parentId is null ? "IS NULL" : "= $2")}
+              AND (c.payload ->> 'sortKey') COLLATE "C" > '' AND c.entry_id <> $3
+            ORDER BY (c.payload ->> 'sortKey') COLLATE "C" DESC LIMIT 1
+            """,
+            r => r.GetString(0), ct, Sql.Uuid(changesetId), Sql.Text(parentId?.ToString()), Sql.Uuid(excluding)).ConfigureAwait(false);
+        return rows.FirstOrDefault();
+    }
+
     public async ValueTask<IReadOnlySet<Guid>> GetTreeParentsAsync(string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid> excluded, CancellationToken ct)
     {
         if (ids.Count == 0)
@@ -610,6 +623,45 @@ internal sealed partial class PostgresContentStore
             .ConfigureAwait(false);
         return [.. rows.OrderBy(x => x.Depth).ThenBy(x => x.Row.EntryId).Select(x => x.Row)];
     }
+
+    public async ValueTask<int> GetTreeDepthAsync(Guid entryId, Guid? changesetId, CancellationToken ct) =>
+        (await ListAsync(
+            """
+            WITH RECURSIVE up(id) AS (
+                SELECT $1::uuid
+                UNION
+                SELECT CASE
+                    WHEN EXISTS (SELECT 1 FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'move')
+                        THEN (SELECT (c.payload ->> 'parent')::uuid FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'move')
+                    WHEN EXISTS (SELECT 1 FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'create')
+                        THEN (SELECT (c.payload ->> 'parent')::uuid FROM changes c WHERE c.changeset_id = $2 AND c.entry_id = up.id AND c.kind = 'create')
+                    WHEN EXISTS (SELECT 1 FROM placements p WHERE p.entry_id = up.id) THEN (SELECT p.parent_id FROM placements p WHERE p.entry_id = up.id)
+                    ELSE (SELECT d.parent_id FROM draft_places d WHERE d.entry_id = up.id)
+                END
+                FROM up WHERE up.id IS NOT NULL)
+            SELECT count(id) - 1 FROM up
+            """,
+            r => (int)r.GetInt64(0), ct, Sql.Uuid(entryId), Sql.Uuid(changesetId)).ConfigureAwait(false))[0];
+
+    public async ValueTask<bool> IsTreeDeeperAsync(string siteId, Guid entryId, Guid? changesetId, int levels, CancellationToken ct) =>
+        (await ListAsync(
+            """
+            WITH RECURSIVE changed AS MATERIALIZED (
+                SELECT DISTINCT ON (c.entry_id) c.entry_id, (c.payload ->> 'parent')::uuid AS parent_id FROM changes c
+                WHERE c.changeset_id = $2 AND c.kind IN ('move', 'create') ORDER BY c.entry_id, c.kind DESC),
+            down(id, depth) AS (
+                SELECT $1::uuid, 0
+                UNION
+                SELECT child.id, down.depth + 1 FROM down CROSS JOIN LATERAL (
+                    SELECT p.entry_id AS id FROM placements p WHERE p.site_id = $3 AND p.parent_id = down.id AND NOT EXISTS (SELECT 1 FROM changed c WHERE c.entry_id = p.entry_id)
+                    UNION ALL
+                    SELECT d.entry_id FROM draft_places d WHERE d.parent_id = down.id AND NOT EXISTS (SELECT 1 FROM changed c WHERE c.entry_id = d.entry_id)
+                    UNION ALL
+                    SELECT c.entry_id FROM changed c WHERE c.parent_id = down.id) child
+                WHERE down.depth <= $4)
+            SELECT EXISTS (SELECT 1 FROM down WHERE depth > $4)
+            """,
+            r => r.GetBoolean(0), ct, Sql.Uuid(entryId), Sql.Uuid(changesetId), Sql.Text(siteId), Sql.Int(levels)).ConfigureAwait(false))[0];
 
     public ValueTask<DraftPlaceRow?> GetDraftPlaceAsync(Guid entryId, CancellationToken ct) =>
         SingleAsync("SELECT entry_id, parent_id, sort_key FROM draft_places WHERE entry_id = $1", r => new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)), ct,
@@ -1227,6 +1279,11 @@ internal sealed partial class PostgresContentStore
         await ListAsync(
             $"SELECT entry_id, path FROM routes WHERE anchor_route_id = $1 AND kind = 'canonical'{(segments is null ? "" : " AND lower(split_part(path, '/', 1)) = ANY($2)")} ORDER BY path LIMIT 1000",
             r => (r.GetGuid(0), r.GetString(1)), ct, segments is null ? [Sql.Uuid(anchorRouteId)] : [Sql.Uuid(anchorRouteId), Sql.TextArray(segments)]).ConfigureAwait(false);
+
+    public async ValueTask<Guid?> FindLongAnchoredAsync(Guid anchorRouteId, int bytes, IReadOnlyCollection<Guid> except, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT entry_id FROM routes WHERE anchor_route_id = $1 AND kind = 'canonical' AND octet_length(path) > $2 AND entry_id <> ALL($3) LIMIT 1",
+            r => r.GetGuid(0), ct, Sql.Uuid(anchorRouteId), Sql.Int(bytes), Sql.UuidArray(except)).ConfigureAwait(false) is [var entry] ? entry : null;
 
     public async ValueTask<IReadOnlyList<(Guid Entry, string Path)>> FindPagesUnderAsync(string siteId, string locale, IReadOnlyCollection<string> segments, int limit, CancellationToken ct) =>
         await ListAsync(

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:6e841c44c62c0ad1f861061ee3598e19bee7e4db1ea963141d511553ffe48cce",
+  "hash": "sha256:92ede07aae57dbc758a1915ad0c40296a1f61fbe0f9001a47a15531161080f3a",
   "sites": [
     {
       "id": "canonical",
@@ -287,6 +287,29 @@
           "targets": ["file"],
           "visibility": ["members"]
         }
+      ],
+      "computed": [
+        {
+          "key": "memberNoteLine",
+          "kind": "text",
+          "format": null,
+          "nullable": true,
+          "visibility": ["members"]
+        },
+        {
+          "key": "editorNoteLine",
+          "kind": "text",
+          "format": null,
+          "nullable": true,
+          "visibility": ["nobody"]
+        },
+        {
+          "key": "seoLine",
+          "kind": "text",
+          "format": null,
+          "nullable": true,
+          "requiresPermission": "SeoPermission"
+        }
       ]
     },
     {
@@ -406,6 +429,15 @@
           "constraints": {},
           "builtIn": false,
           "stega": false
+        }
+      ],
+      "computed": [
+        {
+          "key": "emailLine",
+          "kind": "text",
+          "format": null,
+          "nullable": true,
+          "personalData": true
         }
       ]
     },

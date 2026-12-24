@@ -532,29 +532,12 @@ internal static class EntryWrites
         {
             return;
         }
-        var seen = new HashSet<Guid>();
-        var pending = new Queue<Guid>([parentId]);
-        while (pending.Count > 0)
+        if (parentId == entryId || await ctx.Content.IsTermUnderAsync(parentId, entryId, ct).ConfigureAwait(false))
         {
-            var id = pending.Dequeue();
-            if (id == entryId)
-            {
-                throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
-                    parentId == entryId ? "'parent' can't be the term itself." : "'parent' would make a cycle: the parent term is under this term.",
-                    "Choose a parent that isn't this term or one of its descendants.",
-                    [new ProblemError("/fields/parent", "fieldInvalid", "The parent would make a cycle")]);
-            }
-            if (!seen.Add(id))
-            {
-                continue;
-            }
-            foreach (var row in await ctx.Content.GetReferencesFromAsync(id, publishedOnly: false, ct).ConfigureAwait(false))
-            {
-                if (row.FieldPath == "parent")
-                {
-                    pending.Enqueue(row.ToEntryId);
-                }
-            }
+            throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
+                parentId == entryId ? "'parent' can't be the term itself." : "'parent' would make a cycle: the parent term is under this term.",
+                "Choose a parent that isn't this term or one of its descendants.",
+                [new ProblemError("/fields/parent", "fieldInvalid", "The parent would make a cycle")]);
         }
     }
 

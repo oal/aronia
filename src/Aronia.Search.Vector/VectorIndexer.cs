@@ -23,7 +23,7 @@ namespace Aronia.Search.Vector;
 /// change (a republish, a rebuild) costs no provider call; the provider gets batches of
 /// <see cref="VectorSearchOptions.BatchSize"/> texts, at most <see cref="VectorSearchOptions.MaxRequestsPerMinute"/> a
 /// minute. A failing provider fails the pass before the batch is acknowledged, so it is tried again on the next. Indexing
-/// is idempotent.
+/// is idempotent. The provider never gets <c>[PersonalData]</c> (<see cref="EmbeddedFields"/>).
 /// </summary>
 public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry registry, VectorStore store, VectorState state,
     IEmbeddingGenerator<string, Embedding<float>> generator, VectorSearchOptions options, TimeProvider clock, ILogger<VectorIndexer> logger,
@@ -55,7 +55,8 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
                 return processed;
             }
             var built = await store.IsBuiltAsync(cancellationToken).ConfigureAwait(false);
-            if ((!built || batch.Events.Count > 0) && storage.IsShared && follower is not null)
+            var current = await store.FieldsAsync(cancellationToken).ConfigureAwait(false) == EmbeddedFields.Of(registry.View.StoredSchema);
+            if ((!built || !current || batch.Events.Count > 0) && storage.IsShared && follower is not null)
             {
                 // Another host may have applied a plan this one hasn't seen yet: what is indexed goes by the applied model.
                 await follower.FollowAsync(cancellationToken).ConfigureAwait(false);
@@ -64,6 +65,8 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
                     return processed;
                 }
             }
+            // What may no longer be in the index goes before the provider is asked for anything.
+            built &= !await AdoptAsync(cancellationToken).ConfigureAwait(false);
             if (!built)
             {
                 // The build reads every published document after the claimed events committed: they are covered.
@@ -118,6 +121,7 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
     /// </summary>
     public async Task RebuildAsync(CancellationToken cancellationToken = default)
     {
+        await AdoptAsync(cancellationToken).ConfigureAwait(false);
         LogRebuilding(logger, options.Model!);
         Guid? after = null;
         while (!cancellationToken.IsCancellationRequested)
@@ -134,13 +138,35 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
         await store.MarkBuiltAsync(clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Has the index hold what the applied model lets a provider have: when that changed since the index was built (a field became personal data,
+    /// or the index is from before it left those out), chunks that may hold the text are removed at once, and the index is to be built again.
+    /// Returns whether it is.
+    /// </summary>
+    private async Task<bool> AdoptAsync(CancellationToken cancellationToken)
+    {
+        var schema = registry.View.StoredSchema;
+        var fields = EmbeddedFields.Of(schema);
+        var stored = await store.FieldsAsync(cancellationToken).ConfigureAwait(false);
+        if (stored == fields)
+        {
+            return false;
+        }
+        var outdated = EmbeddedFields.Outdated(stored, schema);
+        // An index that only starts to remember its fields, with nothing in it that it shouldn't have, is as it should be.
+        var rebuild = stored is not null || outdated.Count > 0;
+        await store.SetFieldsAsync(fields, outdated, rebuild, cancellationToken).ConfigureAwait(false);
+        return rebuild;
+    }
+
     private async Task IndexAsync(IReadOnlyCollection<Guid> entries, IReadOnlyList<PublishedText> rows, bool sweep, CancellationToken cancellationToken)
     {
-        var fields = QueryEngine.SearchFields(registry.View.StoredSchema);
+        var schema = registry.View.StoredSchema;
+        var fields = QueryEngine.SearchFields(schema, personal: false);
         var pending = new List<(PublishedText Row, int Chunk, string Text, byte[] Hash)>();
         foreach (var row in rows)
         {
-            var paragraphs = DocumentText.Paragraphs(row.Document, fields, row.Type);
+            var paragraphs = DocumentText.Paragraphs(row.Document, EmbeddedFields.Title(schema.FindTypeOrAlias(row.Type), row.Document), fields, row.Type);
             var chunks = DocumentText.Chunks(paragraphs, options.ChunkCharacters, options.ChunkOverlap, options.MaxChunksPerDocument);
             for (var i = 0; i < chunks.Count; i++)
             {

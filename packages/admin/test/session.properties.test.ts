@@ -33,7 +33,7 @@ import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import { AroniaError, type JsonValue } from "@aronia-cms/client";
 import { describe, expect, it } from "vitest";
 import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
-import { isWithin, parsePath, pathOf, topOf, type Change, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
+import { isWithin, parsePath, pathOf, topOf, type Change, type EditBuffer, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
 import { EditorSession, type Entry } from "../src/editor/session.js";
 
 // ---- The model: an article with text, a component list, an object and a single component holding a list and an object.
@@ -655,7 +655,7 @@ type OpenInTest = { path: string; mine: Set<string>; before: Map<string, JsonVal
 /** How often the property's runs undid something, so the property can't pass by never getting there. */
 const undone = { mine: 0, besideOthers: 0 };
 
-async function run(commands: readonly Command[]): Promise<void> {
+async function run(commands: readonly Command[], limits?: EditBuffer["limits"]): Promise<void> {
   const host = new Host();
   const ref: { current: EditorSession | null } = { current: null };
   const { api, queue } = fakeApi(host, ref);
@@ -667,6 +667,7 @@ async function run(commands: readonly Command[]): Promise<void> {
     newKey: () => `k${++keys}`,
   });
   ref.current = session;
+  if (limits) session.buffer.limits = limits;
   // A refusal's problems held on the changes they name: a held change carrying a BAD value's message is at (or around)
   // a place the host named, and every place the host named has its change held.
   const refuse = session.buffer.refuse.bind(session.buffer);
@@ -692,6 +693,8 @@ async function run(commands: readonly Command[]): Promise<void> {
     const before = session.buffer.local();
     const batch = take();
     const after = session.buffer.local();
+    const count = (op: boolean) => (batch?.changes ?? []).filter((c) => (c.kind === "op") === op).length;
+    if (limits && (count(true) > limits.ops || count(false) > limits.values)) host.violations.push({ kind: "batchTooLarge", detail: JSON.stringify(batch!.changes) });
     if (!same(before, after)) host.violations.push({ kind: "shownBySending", detail: `${canonical(before)} -> ${canonical(after)}` });
     return batch;
   };
@@ -1324,10 +1327,28 @@ describe("saving under concurrent edits (property)", () => {
   );
 
   it(
-    "Undo in a field open over the page takes back the person's changes only, whoever else writes there, and nothing it writes is refused",
+    "holds as much when one batch takes less than what waits",
     async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40 }), fc.integer({ min: 1, max: 3 }), fc.integer({ min: 1, max: 3 }), (commands, ops, values) => run(commands, { ops, values })),
+        { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
+      );
+    },
+    Math.max(120_000, iterations * 5),
+  );
+
+  const small = fc.record({ ops: fc.integer({ min: 1, max: 3 }), values: fc.integer({ min: 1, max: 3 }) });
+  it.each([
+    { batches: "", limits: fc.constant(undefined) },
+    { batches: ", when one batch takes less than what waits", limits: small },
+  ])(
+    "Undo in a field open over the page takes back the person's changes only, whoever else writes there, and nothing it writes is refused$batches",
+    async ({ limits }) => {
       undone.mine = undone.besideOthers = 0;
-      await fc.assert(fc.asyncProperty(onField, (commands) => run(commands)), { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) });
+      await fc.assert(
+        fc.asyncProperty(onField, limits, (commands, most) => run(commands, most)),
+        { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
+      );
       // It was tried, alone and with another writer in the same field.
       expect(undone.mine).toBeGreaterThan(iterations / 20);
       expect(undone.besideOthers).toBeGreaterThan(iterations / 50);

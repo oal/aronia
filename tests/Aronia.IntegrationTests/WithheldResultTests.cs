@@ -229,7 +229,7 @@ public sealed class WithheldResultTests
         Assert.True(replay.Replayed);
         Assert.DoesNotContain(Mark, Text(host, operation, replay.Result), StringComparison.Ordinal);
         var result = Assert.IsType<EntryWriteResult>(replay.Result);
-        Assert.Equal(["email"], result.Entry.Withheld);
+        Assert.Equal(["email", "emailLine"], result.Entry.Withheld);
         Assert.Equal(["email"], result.Undo!.Withheld);
     }
 
@@ -379,8 +379,8 @@ public sealed class WithheldResultTests
         var failed = unknown with { Id = Guid.CreateVersion7(now), State = RunStates.Failed, Problem = stopped, FinishedAt = now };
         await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
         {
-            await session.Operations.InsertRunAsync(unknown, Ct);
-            await session.Operations.InsertRunAsync(failed, Ct);
+            await session.Operations.InsertRunAsync(unknown, null, Ct);
+            await session.Operations.InsertRunAsync(failed, null, Ct);
             await session.CommitAsync(Ct);
         }
         await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);

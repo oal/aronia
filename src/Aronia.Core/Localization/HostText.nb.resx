@@ -164,10 +164,7 @@
     <value>Innloggingen ble avvist</value>
   </data>
   <data name="SignIn.RemoteFailure" xml:space="preserve">
-    <value>Innloggingen hos identitetsleverandøren ble ikke fullført ({0}). Begynn på nytt fra appen.</value>
-  </data>
-  <data name="SignIn.UnknownError" xml:space="preserve">
-    <value>ukjent feil</value>
+    <value>Innloggingen hos identitetsleverandøren ble ikke fullført. Begynn på nytt fra appen. Skjer det igjen, kan en administrator se i loggen til verten.</value>
   </data>
   <data name="App.CantSignInTitle" xml:space="preserve">
     <value>Denne appen kan ikke logge inn</value>
@@ -463,6 +460,9 @@
   <data name="Link.RevokeOthersMade" xml:space="preserve">
     <value>{0} har laget denne lenken til deg, så de andre passnøklene og passordet ditt fjernes, og du logges ut alle andre steder (tokenene dine og tilkoblede apper trekkes tilbake).</value>
   </data>
+  <data name="Account.RecoveryDone" xml:space="preserve">
+    <value>Du har logget inn etter at denne gjenopprettingslenken ble sendt, så den virker ikke lenger. Logg inn slik du pleier, eller be om en ny lenke.</value>
+  </data>
   <data name="Account.FlowGone" xml:space="preserve">
     <value>Denne siden er ikke lenger gyldig i denne nettleseren. Åpne lenken fra e-posten på nytt.</value>
   </data>
@@ -491,10 +491,7 @@
     <value>For mange forsøk herfra. Prøv igjen om 15 minutter.</value>
   </data>
   <data name="Account.BadPassword" xml:space="preserve">
-    <value>E-postadressen eller passordet er feil.</value>
-  </data>
-  <data name="Account.Locked" xml:space="preserve">
-    <value>For mange mislykkede forsøk: brukeren er sperret en stund. Prøv igjen senere, eller gjenopprett med en passnøkkel via e-post.</value>
+    <value>E-postadressen eller passordet er feil. Etter flere mislykkede forsøk slutter et passord å virke en stund: Prøv igjen senere, eller be om en gjenopprettingslenke på e-post.</value>
   </data>
   <data name="Account.NotInvited" xml:space="preserve">
     <value>Det finnes ingen bruker her for {0}. Be en administrator om en invitasjon.</value>

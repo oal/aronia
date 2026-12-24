@@ -384,7 +384,7 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
   (checked with the CMS, `GET /preview`), resolves with the preview token in preview, throws the router's `redirect`
   and `notFound()` (with status 410 for a gone path), and sets `Cache-Tag` from a tag collector (misses included) and `Cache-Control` (`private,
   no-store` in preview; `no-store` when the server function fails with anything but a redirect or a not-found (M10-C2:
-  an error is never cached for a year); otherwise `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`,
+  an error is never cached for a year) or the answer is an error, whatever was set before it failed; otherwise `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`,
   since a publish purges). `withRequest(cms, run)` does the same for any other server-side read (a listing beside the page); every
   server function a request calls adds its tags to the response's one `Cache-Tag` (the union, so a page purges when
   anything any of its loaders read changes), and a `private`/`no-store` `Cache-Control` set by any of them wins;
@@ -442,9 +442,9 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   cookie, checked with the CMS) and a tag collector, and the preview session. A response that read from the CMS gets
   `Cache-Tag` (failed reads included), capped to the budget (`maxTags`, default 200: `s:{site}` and `x:{site}` for
   each site named by the tags or the request's resolved site), and `Cache-Control` (`private, no-store` in preview, set on every response then;
-  `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2); otherwise TanStack
+  `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2), whatever the page set; otherwise TanStack
   Start's public value unless the page set `private` or `no-store`); one that read nothing is left
-  as it is. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
+  as it is, but for an error's `no-store` and the `Vary: Host` or `no-store` its site was picked with. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
   page (`stream: true` streams, and then only the page's frontmatter tags it). A prerendered page gets the plain
   client. Astro 7's own route cache isn't used: its memory provider answers before middleware runs (a preview request
   would get the published page) and purges exact tags only (no `s:{site}`).
@@ -539,7 +539,8 @@ a probe `Host` that is no configured origin keeps Astro's URL and the first site
 Astro's URL and marks the response `no-store`, outside the page cache. A server route outside a page's server function
 (`/sitemap.xml`, `/robots.txt`) takes a client for its
 request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
-`robots` take the site they are given. A prerendered Astro page reads the `site` option, else the client's own. A single
+`robots` take the site they are given. What such a route answers differs by host, so where a shared cache may keep it it says
+`Vary: Host`, and it is `no-store` where the site has no origin and its addresses come from the request. A prerendered Astro page reads the `site` option, else the client's own. A single
 site app asks nothing more than before: its client has its site.
 
 **The sample front end** (`samples/web`) and the starter (`dotnet new aronia`, `web/`) are this pattern: `src/server.ts`
@@ -707,6 +708,11 @@ HTTP client for .NET.
 - **`[Include]`** on a template or component view names the references to read whole. `[Include("Author", "Company")]` goes
   a level deeper. The analyzer reports a name the type doesn't have. Reading an `Entry` that wasn't included
   throws, naming the include to add; a reference that was included and isn't live is `null`.
+- **An instance has what its visitor may read.** A field or computed value whose `[Visibility]` doesn't admit the visitor is `null`, or an
+  empty list, in a template's `Entry`, a query's entries and an included reference's, so `@if (Entry.MemberTeaser is { } teaser)` is all a page
+  needs. The page of a visitor with groups is `private`; the one without the value may be kept by any cache. `[RequiresPermission]` and
+  `[PersonalData]` hide nothing from a site's visitors, on a field or a computed value: use `[Visibility]` for that
+  ([04](04-schema.md#computed-values-rules)).
 - **A small typed query** reads lists:
 
   ```csharp
@@ -812,10 +818,9 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   stays whole there and is cut by the shaper. A field the
   reader isn't shown is never named or read as an input, put in the model or written to the document; those inputs
   don't make the answer restricted, only returned fields (and `where`/`sort`/counts on a field with a visibility) do,
-  so a projected computed value is as cacheable as REST's `select` of the same key. Computed values are public stored
-  fields, not automatically restricted by the visibility of their inputs; `[Visibility]` on a computed property is
-  refused by the generator, so derive computed values only from fields the intended readers may see, or narrow the
-  entry's visibility.
+  so a projected computed value is as cacheable as REST's `select` of the same key. A computed value isn't
+  restricted by the visibility of its inputs, only by its own ([04](04-schema.md#computed-values-rules)): a projection
+  reads one its rule doesn't admit the reader to as null (an empty list for a list, a value type's default), never from the getter.
   The selector is parsed, checked and compiled once per structural expression shape in a bounded cache (literal
   constants and their types are part of the key); captured closure values are parameters of the cached delegate, so
   each call supplies its own captures without recompiling. The selector may chain LINQ operators that keep or return
@@ -1286,7 +1291,7 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
 - The token travels in the URL **fragment**, which browsers never send to servers, so it doesn't end up in server,
   proxy or CDN logs. A tiny bootstrap page posts it to the adapter route, which swaps it for an HttpOnly cookie
   straight away. It never sits in client-readable storage. The redirect target must be a same-origin relative
-  path. Preview links use the site's `preview` host when one is configured. The cookie is partitioned (CHIPS) so the preview also works inside the admin's iframe.
+  path without dot segments, so it stays one whatever is done to it afterwards. Preview links use the site's `preview` host when one is configured. The cookie is partitioned (CHIPS) so the preview also works inside the admin's iframe.
 - **Live preview through server re-rendering.** When a draft changes, the bridge receives an SSE event and asks the
   framework to refresh. The server re-renders with the new draft data, so it works the same with server components,
   islands and plain SSR, and no client-side data patching is needed. Since M17-B the admin's pane also
@@ -1314,7 +1319,7 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
     `#token=arp_…`, removes it from the address bar and posts it with the path as a form;
   - `POST /__aronia/preview` checks the token with the CMS, sets `aronia_preview` (`HttpOnly; Secure; SameSite=None;
     Partitioned; Path=/; Expires=` the token's expiry) and answers 303 to the path (`safeRedirectPath`: one leading
-    `/`, no scheme, host, backslash or control character; anything else goes to `/`); an invalid token is 401 and sets
+    `/`, no scheme, host, backslash, control character or dot segment (`.`, `..`, `%2e` included); anything else goes to `/`); an invalid token is 401 and sets
     nothing;
   - `GET /__aronia/preview/exit?path=…` clears the cookie and redirects; a browser that says the request comes from another site
     (`Sec-Fetch-Site: cross-site`) gets a 403, since only the site's own badge links there (`Aronia.Razor`'s does the same);

@@ -128,9 +128,9 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
             failures.Add("Aronia:Worker:ScheduledPublishingInterval, Aronia:Worker:RunInterval and Aronia:Worker:SearchIndexInterval must be positive.");
         }
         failures.AddRange(options.Access.GrantProblems());
-        if (options.Plans.DryRunStepLimit < 1 || options.Plans.ChunkSize < 1)
+        if (options.Plans.DryRunStepLimit < 1 || options.Plans.ChunkSize < 1 || options.Plans.MaxUnfinishedRuns < 1)
         {
-            failures.Add("Aronia:Plans:DryRunStepLimit and Aronia:Plans:ChunkSize must be at least 1.");
+            failures.Add("Aronia:Plans:DryRunStepLimit, Aronia:Plans:ChunkSize and Aronia:Plans:MaxUnfinishedRuns must be at least 1.");
         }
         if (options.Plans.CheckStepLimit < 1)
         {
@@ -138,6 +138,13 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
         }
         if (configuration is not null)
         {
+            foreach (var setting in Aronia.Operations.CoreOperations.Descriptors.Select(o => o.Metadata.MaxInputBytesSetting).OfType<string>().Distinct())
+            {
+                if (configuration[setting] is { Length: > 0 } value && InputSize(value) is null)
+                {
+                    failures.Add($"{setting} is '{value}'; give a number of bytes, at least {SmallestInput} and at most {int.MaxValue - 65536}.");
+                }
+            }
             failures.AddRange(GrantConfigurationProblems(configuration.GetSection(AroniaHostOptions.Section + ":Access:Grants")));
             failures.AddRange(SiteOrigins.ConfigurationProblems(configuration.GetSection(AroniaHostOptions.Section + ":Sites")));
             // One preview address for every site became one per site (docs/adr/0029-site-host-names-in-configuration.md).
@@ -157,6 +164,16 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
 
     /// <summary>The keys a grant's section takes with one value, and those with a list (<see cref="Aronia.Operations.Access.AccessGrant"/>).</summary>
     private static readonly string[] GrantKeys = ["User", "Roles", "Site", "Subtree", "Types", "Locales", "OwnOnly"], GrantLists = ["Roles", "Types", "Locales"];
+
+    /// <summary>What a setting may bring an operation's input down to: less wouldn't take a small plan.</summary>
+    private const int SmallestInput = 64 * 1024;
+
+    /// <summary>The size an operation's input may have by a setting; null where it isn't set.</summary>
+    internal static int? InputSize(Microsoft.Extensions.Configuration.IConfiguration configuration, string setting) =>
+        configuration[setting] is { Length: > 0 } value ? InputSize(value) : null;
+
+    private static int? InputSize(string value) =>
+        int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var bytes) && bytes is >= SmallestInput and <= int.MaxValue - 65536 ? bytes : null;
 
     /// <summary>
     /// The problems of <c>Aronia:Access:Grants</c> that only the raw configuration shows: a key no grant takes, a list

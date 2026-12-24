@@ -26,6 +26,10 @@ internal sealed record OperationModel(
 
     public bool LongRunning { get; init; }
 
+    public int? MaxInputBytes { get; init; }
+
+    public string? MaxInputBytesSetting { get; init; }
+
     /// <summary>Summary and input JSON of each example.</summary>
     public EquatableArray<string> Examples { get; init; } = default;
 
@@ -144,6 +148,8 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
             Permissions = (permissions.Kind == TypedConstantKind.Array ? permissions.Values.Select(v => v.Value as string ?? "") : Enumerable.Empty<string>()).ToEquatableArray(),
             Destructive = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Destructive").Value.Value as bool? ?? false,
             LongRunning = attribute.NamedArguments.FirstOrDefault(a => a.Key == "LongRunning").Value.Value as bool? ?? false,
+            MaxInputBytes = attribute.NamedArguments.FirstOrDefault(a => a.Key == "MaxInputBytes").Value.Value as int?,
+            MaxInputBytesSetting = attribute.NamedArguments.FirstOrDefault(a => a.Key == "MaxInputBytesSetting").Value.Value as string,
             Examples = examples.ToEquatableArray(),
             Reasons = reasons.ToEquatableArray(),
             McpToolName = mcpTool?.ConstructorArguments.FirstOrDefault().Value as string,
@@ -228,6 +234,14 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
                 sb.Append("                Permissions = [").Append(string.Join(", ", op.Permissions.Select(Literal))).Append("],\n");
                 sb.Append("                Destructive = ").Append(op.Destructive ? "true" : "false").Append(",\n");
                 sb.Append("                LongRunning = ").Append(op.LongRunning ? "true" : "false").Append(",\n");
+                if (op.MaxInputBytes is { } maxInputBytes)
+                {
+                    sb.Append("                MaxInputBytes = ").Append(maxInputBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(",\n");
+                }
+                if (op.MaxInputBytesSetting is not null)
+                {
+                    sb.Append("                MaxInputBytesSetting = ").Append(Literal(op.MaxInputBytesSetting)).Append(",\n");
+                }
                 sb.Append("                Examples = [");
                 for (var i = 0; i + 1 < op.Examples.Count; i += 2)
                 {

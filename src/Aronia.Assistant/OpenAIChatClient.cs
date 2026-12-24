@@ -16,7 +16,7 @@ namespace Aronia.Assistant;
 /// Chat Completions has no field for it.
 /// </summary>
 public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model, string? apiKey, int maxOutputTokens, string? effort)
-    : HttpChatClient(http, endpoint, model, apiKey, AssistantProtocols.OpenAI)
+    : HttpChatClient(http, endpoint, model, apiKey, AssistantProtocols.OpenAI, maxOutputTokens)
 {
     protected override string Path => "chat/completions";
 
@@ -36,7 +36,7 @@ public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model
         writer.WriteStartObject("stream_options");
         writer.WriteBoolean("include_usage", true);
         writer.WriteEndObject();
-        writer.WriteNumber("max_completion_tokens", options?.MaxOutputTokens ?? maxOutputTokens);
+        writer.WriteNumber("max_completion_tokens", options?.MaxOutputTokens ?? MaxOutputTokens);
         if (effort is { Length: > 0 })
         {
             writer.WriteString("reasoning_effort", effort);
@@ -177,9 +177,9 @@ public sealed class OpenAIChatClient(HttpClient http, Uri endpoint, string model
             id ??= (string?)chunk["id"];
             if (chunk["usage"] is JsonObject counts)
             {
-                var prompt = Long(counts["prompt_tokens"]);
-                var cached = Long(counts["prompt_tokens_details"]?["cached_tokens"]);
-                var completion = Long(counts["completion_tokens"]);
+                var prompt = Count(counts["prompt_tokens"]);
+                var cached = Count(counts["prompt_tokens_details"]?["cached_tokens"]);
+                var completion = Count(counts["completion_tokens"]);
                 usage = new UsageDetails
                 {
                     InputTokenCount = prompt,

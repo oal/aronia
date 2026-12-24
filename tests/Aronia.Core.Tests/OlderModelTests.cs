@@ -279,6 +279,44 @@ public sealed class OlderModelTests
         Assert.Equal((false, false), (older.FindType("article")!.HoldsPersonalData, older.FindType("article")!.IsPersonal("phone")));
     }
 
+    /// <summary>The test manifest with an article's computed value <c>line</c>, with these rules.</summary>
+    private static ContentSchema Computing(string hash, string rules, string kind = "text") => TestSchemas.With(hash, ("""
+        "titleField": "heading",
+        """.Trim(), $$"""
+        "titleField": "heading", "computed": [ { "key": "line", "kind": "{{kind}}", "format": null, "nullable": true{{(rules.Length == 0 ? "" : ", " + rules)}} } ],
+        """.Trim()));
+
+    [Theory]
+    [InlineData("", Personal)]
+    [InlineData(Personal, "")]
+    [InlineData("", "\"visibility\": [\"members\"]")]
+    [InlineData("\"visibility\": [\"members\"]", "")]
+    [InlineData("", "\"requiresPermission\": \"Seo\"")]
+    [InlineData("\"requiresPermission\": \"Seo\"", "")]
+    public void A_computed_values_rules_are_both_models(string own, string applied)
+    {
+        var line = Assert.Single(Followed(Computing("sha256:older", own), Computing("sha256:newer", applied)).FindType("article")!.Computed);
+        var rule = own + applied;
+        Assert.Equal((rule == Personal, rule.Contains("visibility", StringComparison.Ordinal), rule.Contains("requires", StringComparison.Ordinal) ? 1 : 0),
+            (line.PersonalData, !line.Admits(Reader.Anonymous), line.RequiredPermissions.Count));
+        Assert.Equal(line.PersonalData, Followed(Computing("sha256:older", own), Computing("sha256:newer", applied)).FindType("article")!.IsPersonal("line"));
+    }
+
+    [Theory]
+    // As for a stored field: narrowing breaks consumers, widening is confirmed, a permission is a safe change, and personal data takes no step.
+    [InlineData("", "\"visibility\": [\"members\"]", "AlterField False False PurgeType")]
+    [InlineData("\"visibility\": [\"members\"]", "", "AlterField True True PurgeType")]
+    [InlineData("", "\"requiresPermission\": \"Seo\"", "AlterField True False ")]
+    [InlineData("", Personal, null)]
+    public void A_computed_values_rule_is_planned_as_a_fields_and_builds_no_document_again(string was, string now, string? step)
+    {
+        var plan = SchemaPlanner.Plan(Computing("sha256:older", was), Computing("sha256:newer", now));
+        Assert.False(plan.IsEmpty);
+        Assert.Equal(step is null ? [] : [step], plan.Steps.Select(s => $"{s.Kind} {s.ConsumerSafe} {s.Destructive} {string.Join(',', s.Actions.Select(a => a.Kind))}"));
+        // Its shape does.
+        Assert.Contains(SchemaPlanner.Plan(Computing("sha256:older", was), Computing("sha256:newer", now, "boolean")).Steps, s => s.Actions.Any(a => a.Kind != SchemaActionKind.PurgeType));
+    }
+
     [Theory]
     [InlineData("", "a-{hash}", "a-{hash}")]
     [InlineData("b-{hash}", "", "b-{hash}")]

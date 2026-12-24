@@ -19,17 +19,28 @@ internal sealed partial class AssistantJsonContext : JsonSerializerContext;
 /// <summary>One server-sent event: its name (<c>message</c> when it has none) and its data lines joined.</summary>
 public readonly record struct ServerSentEvent(string Event, string Data);
 
+/// <summary>
+/// What a stream of server-sent events may hold (characters): <paramref name="Event"/> in one line, and in one event's data;
+/// <paramref name="Total"/> in all, comments and what a client ignores included. More fails with <see cref="InvalidDataException"/>.
+/// </summary>
+public sealed record ServerSentEventLimits(long Event, long Total);
+
 /// <summary>Reads server-sent events (the WHATWG format): <c>event:</c> and <c>data:</c> lines, a blank line ending each.</summary>
 public static class ServerSentEvents
 {
-    public static async IAsyncEnumerable<ServerSentEvent> ReadAsync(Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    /// <param name="stream">The response's body.</param>
+    /// <param name="limits">What it may hold; anything when null.</param>
+    /// <param name="heard">Called whenever something arrived, a comment or a part of a line too: the stream isn't idle.</param>
+    /// <param name="cancellationToken">Stops the reading.</param>
+    public static async IAsyncEnumerable<ServerSentEvent> ReadAsync(Stream stream, ServerSentEventLimits? limits = null, Action? heard = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         string? name = null;
         var data = new StringBuilder();
         var any = false;
-        while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+        await foreach (var line in LinesAsync(reader, limits, heard, cancellationToken).ConfigureAwait(false))
         {
             if (line.Length == 0)
             {
@@ -65,12 +76,74 @@ public static class ServerSentEvents
                     }
                     data.Append(value);
                     any = true;
+                    if (data.Length > limits?.Event)
+                    {
+                        throw new InvalidDataException($"one event is longer than {limits.Event} characters");
+                    }
                     break;
             }
         }
         if (any)
         {
             yield return new ServerSentEvent(name ?? "message", data.ToString());
+        }
+    }
+
+    /// <summary>The lines, ended by CRLF, LF or CR: <see cref="StreamReader.ReadLineAsync()"/> would hold a line of any length.</summary>
+    private static async IAsyncEnumerable<string> LinesAsync(StreamReader reader, ServerSentEventLimits? limits, Action? heard, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var buffer = new char[4096];
+        var line = new StringBuilder();
+        long total = 0;
+        var afterReturn = false;
+        int read;
+        while ((read = await reader.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            heard?.Invoke();
+            total += read;
+            if (total > limits?.Total)
+            {
+                throw new InvalidDataException($"it is longer than {limits.Total} characters");
+            }
+            var start = 0;
+            if (afterReturn && buffer[0] == '\n')
+            {
+                start = 1;
+            }
+            afterReturn = false;
+            while (start < read)
+            {
+                var length = buffer.AsSpan(start, read - start).IndexOfAny('\r', '\n');
+                line.Append(buffer, start, length < 0 ? read - start : length);
+                if (line.Length > limits?.Event)
+                {
+                    throw new InvalidDataException($"one line is longer than {limits.Event} characters");
+                }
+                if (length < 0)
+                {
+                    break;
+                }
+                var end = start + length;
+                start = end + 1;
+                if (buffer[end] == '\r')
+                {
+                    if (start < read && buffer[start] == '\n')
+                    {
+                        start++;
+                    }
+                    else
+                    {
+                        afterReturn = start == read;
+                    }
+                }
+                var whole = line.ToString();
+                line.Clear();
+                yield return whole;
+            }
+        }
+        if (line.Length > 0)
+        {
+            yield return line.ToString();
         }
     }
 }
@@ -86,6 +159,9 @@ public enum ModelProviderFailure
 
     /// <summary>The provider is busy or down, or stopped sending: 5xx, 529, an overloaded error, an idle stream.</summary>
     Overloaded,
+
+    /// <summary>The answer was still coming when its time was up.</summary>
+    TooSlow,
 
     /// <summary>Anything else (a request it refused, a stream cut short).</summary>
     Other,
@@ -126,8 +202,9 @@ public abstract class HttpChatClient : IChatClient
     private readonly HttpClient _http;
     private readonly ChatClientMetadata _metadata;
 
-    protected HttpChatClient(HttpClient http, Uri endpoint, string model, string? apiKey, string provider)
+    protected HttpChatClient(HttpClient http, Uri endpoint, string model, string? apiKey, string provider, int maxOutputTokens)
     {
+        MaxOutputTokens = maxOutputTokens;
         _http = http;
         Endpoint = endpoint;
         Model = model;
@@ -135,6 +212,9 @@ public abstract class HttpChatClient : IChatClient
         Provider = provider;
         _metadata = new ChatClientMetadata(provider, endpoint, model);
     }
+
+    /// <summary>The most a call may write, when the call doesn't say.</summary>
+    protected int MaxOutputTokens { get; }
 
     protected Uri Endpoint { get; }
 
@@ -153,8 +233,8 @@ public abstract class HttpChatClient : IChatClient
         var endpoint = new Uri((model.Endpoint is { Length: > 0 } configured ? configured : anthropic ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1").TrimEnd('/') + "/");
         var http = new HttpClient(SafeHttp.CreateHandler(model.AllowPrivateNetwork || development, TimeSpan.FromSeconds(10))) { Timeout = options.RequestTimeout };
         return anthropic
-            ? new AnthropicChatClient(http, endpoint, model.Model!, model.ApiKey, model.MaxOutputTokens, model.Effort, options.CacheTtl) { IdleTimeout = options.StreamIdleTimeout }
-            : new OpenAIChatClient(http, endpoint, model.Model!, model.ApiKey, model.MaxOutputTokens, model.Effort) { IdleTimeout = options.StreamIdleTimeout };
+            ? new AnthropicChatClient(http, endpoint, model.Model!, model.ApiKey, model.MaxOutputTokens, model.Effort, options.CacheTtl) { IdleTimeout = options.StreamIdleTimeout, StreamTimeout = options.StreamTimeout }
+            : new OpenAIChatClient(http, endpoint, model.Model!, model.ApiKey, model.MaxOutputTokens, model.Effort) { IdleTimeout = options.StreamIdleTimeout, StreamTimeout = options.StreamTimeout };
     }
 
     /// <summary>The request body for a conversation: the bytes tests pin.</summary>
@@ -193,9 +273,12 @@ public abstract class HttpChatClient : IChatClient
         }
         // The provider took the request: from here the call may be charged, whether or not its usage arrives.
         yield return new ChatResponseUpdate(ChatRole.Assistant, []);
-        using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var whole = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        whole.CancelAfter(StreamTimeout);
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(whole.Token);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await foreach (var update in ReadAsync(Watched(ServerSentEvents.ReadAsync(stream, idle.Token), idle, cancellationToken), cancellationToken).ConfigureAwait(false))
+        var events = ServerSentEvents.ReadAsync(stream, LimitsFor(options?.MaxOutputTokens ?? MaxOutputTokens), () => idle.CancelAfter(IdleTimeout), idle.Token);
+        await foreach (var update in ReadAsync(Watched(events, whole, idle, cancellationToken), cancellationToken).ConfigureAwait(false))
         {
             yield return update;
         }
@@ -235,13 +318,26 @@ public abstract class HttpChatClient : IChatClient
         AgentTools.Cut(ApiKey is { Length: > 0 } key ? (text ?? "").Replace(key, "[key]", StringComparison.Ordinal) : text ?? "", MaxErrorText);
 
     /// <summary>
+    /// What an answer of so many tokens may take of its stream, with much room: a token is about four characters, but some
+    /// providers send each in an event of its own, with several hundred characters around it (and its text twice). One event
+    /// can hold a whole tool call or a thought.
+    /// </summary>
+    internal static ServerSentEventLimits LimitsFor(int maxOutputTokens) => new(65_536 + 64L * maxOutputTokens, 1_048_576 + 1024L * maxOutputTokens);
+
+    /// <summary>
+    /// How long an answer may take in all, from when it starts, however steadily it arrives: what ends a stream that never does
+    /// (<see cref="IdleTimeout"/> starts again with every keep-alive).
+    /// </summary>
+    public TimeSpan StreamTimeout { get; init; } = TimeSpan.FromHours(1);
+
+    /// <summary>
     /// How long the stream may send nothing (not even a keep-alive) before the answer counts as failed:
     /// <c>HttpClient.Timeout</c> covers only the wait for the headers.
     /// </summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(90);
 
-    /// <summary>The events, with <see cref="IdleTimeout"/> restarted before each: a stall becomes a provider failure.</summary>
-    private async IAsyncEnumerable<ServerSentEvent> Watched(IAsyncEnumerable<ServerSentEvent> events, CancellationTokenSource idle, [EnumeratorCancellation] CancellationToken cancellationToken)
+    /// <summary>The events, with <see cref="IdleTimeout"/> restarted before each: a stall, an answer without end and one too long become provider failures.</summary>
+    private async IAsyncEnumerable<ServerSentEvent> Watched(IAsyncEnumerable<ServerSentEvent> events, CancellationTokenSource whole, CancellationTokenSource idle, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await using var reader = events.GetAsyncEnumerator(idle.Token);
         while (true)
@@ -251,6 +347,14 @@ public abstract class HttpChatClient : IChatClient
             try
             {
                 more = await reader.MoveNextAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException && whole.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw new ModelProviderException($"The model provider ({Provider}) was still answering after {StreamTimeout.TotalMinutes:0.#} minutes (Aronia:Assistant:StreamTimeout).", kind: ModelProviderFailure.TooSlow);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new ModelProviderException($"The model provider ({Provider}) sent more than an answer can be: {ex.Message}.");
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -369,6 +473,9 @@ public abstract class HttpChatClient : IChatClient
     }
 
     protected static long Long(JsonNode? node) => node is JsonValue value && value.TryGetValue<long>(out var number) ? number : 0;
+
+    /// <summary>A provider's count of tokens: never below none, nor so large that adding a few up overflows.</summary>
+    protected static long Count(JsonNode? node) => Math.Clamp(Long(node), 0, int.MaxValue);
 }
 
 /// <summary>The keys the loop sets in <see cref="ChatOptions.AdditionalProperties"/> for the built-in clients.</summary>

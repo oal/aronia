@@ -44,6 +44,15 @@ public sealed class OperationAttribute(string name) : Attribute
 
     /// <summary>The operation can return a run (202) instead of its result, for work applied in chunks.</summary>
     public bool LongRunning { get; set; }
+
+    /// <summary>
+    /// The most bytes of JSON its input may have (<see cref="InputSizes"/>), which every surface holds it to: a larger one is
+    /// refused (<c>usage</c>/<c>tooComplex</c>) without being read. Declare the smallest that takes what the operation is for.
+    /// </summary>
+    public int MaxInputBytes { get; set; } = InputSizes.Default;
+
+    /// <summary>The configuration key a host can change <see cref="MaxInputBytes"/> with, where some sites need more (<c>Aronia:Plans:MaxRequestBytes</c>).</summary>
+    public string? MaxInputBytesSetting { get; set; }
 }
 
 /// <summary>
@@ -76,6 +85,18 @@ public sealed class OperationReasonsAttribute(params object[] reasons) : Attribu
 public interface IRequiresPermissions
 {
     IEnumerable<string> RequiredPermissions { get; }
+}
+
+/// <summary>
+/// An operation input that changes what a user may do (their grants, whether they may act at all). The executor takes that
+/// user's access lock exclusively before anything is read (docs/adr/0022-event-consumers-read-in-transaction-order.md, lock
+/// order): the user's writes in flight finish first, and a later one reads their rights as they are then. Never take the lock
+/// in the handler instead: the actor's own is held by then, and the two are taken in one order.
+/// </summary>
+internal interface IChangesAccess
+{
+    /// <summary>The id of the user whose access changes, as stored; null when this call changes nobody's.</summary>
+    string? AccessOf { get; }
 }
 
 /// <summary>

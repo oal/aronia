@@ -380,7 +380,9 @@ publish: true
     open transaction for minutes and stall every event consumer. The unpublished changeset is then the reviewable
     result: its diff, validation and preview show what publishing will do. A failed run leaves the changeset partly
     applied, never published, and applying the plan again resumes it
-    ([ADR 0020](../adr/0020-chunked-plan-application.md)).
+    ([ADR 0020](../adr/0020-chunked-plan-application.md)). A plan of 50,000 small entries is about 6 MB of
+    JSON, within the 30 MB a plan may have; larger entries need `Aronia:Plans:MaxRequestBytes` raised or several plans
+    ([06](06-api.md#input-limits)).
 - As built (M3): `plans.apply` over `Aronia:Plans:DryRunStepLimit` steps returns `202` with a run, applied by the
   worker in chunks of `Aronia:Plans:ChunkSize` steps with the checkpoint in each chunk's transaction; `runs.get` polls
   it, `runs.cancel` stops it, and applying the same plan again resumes it. Content migrations do the same.
@@ -553,6 +555,9 @@ publish: true
   their fields, before the first step runs (in step order, a parent before its children), and each create step then
   writes its fields, so a parent can link to its children and two entries can refer to each other. A plan applied as a
   run does this per chunk, along with the entries of later chunks that the chunk refers to.
+  Children may come before their parents (and an entry before the one its route hangs from) through at most 100 later
+  steps: a longer chain is `usage`/`tooComplex`, naming the step, before anything is written. A plan that lists parents
+  first, as an export does, has no such limit.
 - **Key links.** In a plan's `$markdown` (inline, or the file `@texts/hello.md` the CLI reads), `[the routes
   guide](aronia:$routes)` links to the entry the plan names `routes`, forward or backward, as `{ $key: routes }` does: the
   domain core's Markdown parser resolves it with the plan's keys while the plan applies, so the link is an internal
@@ -953,6 +958,27 @@ metadata.
   - what this environment allows (publishing, deleting, approvals);
   - the site's own additions from configuration.
 
+### Sessions
+
+A client's `initialize` starts a session, which one replica keeps in memory (elicitation needs its stream). What a session may take
+is bounded:
+
+- **What a session keeps of its client is small.** A message to `/mcp` has at most 64 KiB beside a tool call's
+  `arguments`, which no session keeps, and at most 64 KiB in all where it names no session of the caller's own. `initialize` is held to that whether
+  it starts a session or comes again within one. The arguments may have the 16 MiB an entry's content may have. Anything
+  larger is 400 `usage`/`tooComplex`, before it is read as a message (404 where it names a session that ended or is another's). A
+  message takes the memory of what has arrived of it, not of the length it announces. `clientInfo`'s `name` and `version` have at most 200
+  characters each (the protocol's `invalid params` otherwise), since every line logged about a session has them.
+- **An idle session ends** after `Aronia:Mcp:SessionIdleTimeout` (`00:30:00`). A session with a request running or its event stream
+  open isn't idle.
+- **A person has at most `Aronia:Mcp:MaxSessionsPerPerson` sessions** (50) on a replica, over all their clients. One more ends their own
+  that was idle longest; where none is idle, the one used longest ago that has only its event stream open, since a client that
+  vanished can leave one behind. A session with a request or a tool call running, such as one that waits for the person's
+  confirmation, is never ended for another, nor is another person's. With one running in each, the new session is
+  refused: 429 `rate_limited`/`tooManySessions`.
+- **A session that ended is answered 404**, as the protocol says, however it ended, and the client starts a new one with `initialize`.
+  Nothing of the work is lost with it: changesets, drafts and confirm tokens aren't the session's.
+
 ### Module tools
 
 Modules expose operations as MCP tools with `[McpTool]`. As built (M5-B, M7): `[McpTool("send_newsletter", Title = …,
@@ -1141,7 +1167,7 @@ where this section was silent or differs:
   message as `<context>{json}</context>` (a `<` in the JSON written as `\u003c`, so no value in it can end the block), the
   request after it. Requests without `model` use the default: the model
   named `default`, else the first by name (configuration doesn't keep the order models were written in).
-- **The body limit** is `Aronia:Assistant:MaxRequestBytes` (4 MiB): the Authoring API has no setting of its own. `message`
+- **The body limit** is `Aronia:Assistant:MaxRequestBytes` (4 MiB): a turn isn't an operation, so [their limits](06-api.md#input-limits) don't hold for it. `message`
   is at most 20 000 characters and `context` 16 000.
 - **`messages`** carries the whole conversation as it stands after the turn (the one sent, byte for byte, then what the
   turn added; a confirmation's answer fills the pending tool message in place), with `changeset`: the admin replaces its
@@ -1151,7 +1177,7 @@ where this section was silent or differs:
   `{ toolCall, tool, input, dryRun }`. `usage` has `estimated: true` when the host counted instead of the provider
   ([below](#limits-and-cost)). A provider failure or timeout after the stream started ends the turn with `done`'s stop
   `failed` and a `problem` (`message`, and `reason` where there is one): what was done stays, and the conversation can go
-  on. The message says what kind of failure it was (the key refused, limited, busy, unreachable, too slow); what the
+  on. The message says what kind of failure it was (the key refused, limited, busy, unreachable, silent, too slow); what the
   provider said goes to the host's log only, since it may name the account or echo the request.
 - **Every call is answered.** Whatever ends a turn, the conversation it returns has a result for every tool call (but
   those of a `confirm`), or no later message could be sent. A call the turn didn't reach is answered "not run". A write
@@ -1167,6 +1193,9 @@ where this section was silent or differs:
   following it, so the conversation still alternates and goes on.
 - **The stream.** The built-in clients fail a call whose stream sends nothing, not even a keep-alive, for
   `Aronia:Assistant:StreamIdleTimeout` (90 s). `RequestTimeout` (5 minutes) covers only the wait for the response's headers.
+  Keep-alives (comments and pings) keep a call alive but don't make it endless: an answer has `Aronia:Assistant:StreamTimeout` (1 hour, from its
+  headers) in all, so a slow local model has time to finish. One event is at most 64 KB and 64 characters for each of the model's
+  `MaxOutputTokens`, the whole stream 1 MB and 1 024 for each: far past what an answer of that many tokens takes. More is a provider failure.
   A stream that ends without its end (Anthropic's `message_stop`, OpenAI's `[DONE]` or a `finish_reason`) is a provider
   failure, not a short answer. A tool call whose input isn't a JSON object keeps the call with `inputError`, and is
   answered to the model as a `badInput` tool error without running. A tool call without an id, or with one its answer
@@ -1292,7 +1321,7 @@ it from the first turn, and the host checks it as before. Nothing changed on the
 
 Best effort, not a guarantee. Most providers offer zero data retention, and whether the site's content may go to the
 configured provider at all is the operator's decision; the setup docs say so plainly. Unless
-`Aronia:Assistant:SendPersonalData` is true, the assistant leaves `[PersonalData]` values out where that is simple and
+`Aronia:Assistant:SendPersonalData` is true, the assistant leaves `[PersonalData]` values, computed ones included, out where that is simple and
 safe:
 
 - **Entry reads.** `get_entry`, `get_version` and `get_history` read through `EntryLoader`, which leaves `[PersonalData]`
@@ -1430,7 +1459,8 @@ answer starts. OpenAI reports usage only at the end, and some compatible servers
 reported nothing is charged an estimate. One that broke off or was stopped after its input was reported is charged at
 least what arrived as output. The estimate: everything sent (the system text, the tools, the conversation) as uncached
 input, and everything that arrived as output, at 4 characters a token. It errs high, since what was read from a cache
-isn't known, and a person who stops an answer before it begins is charged for what was sent. A call the provider refused,
+isn't known, and a person who stops an answer before it begins is charged for what was sent. A count below none is none, so no
+answer gives budget back. A call the provider refused,
 or that never reached it, is free. Each call's tokens, estimated ones too, also go to
 `aronia.assistant.tokens` on the `Aronia.Assistant` meter. The table lives in the system schema on a pool of its own of at
 most 2 connections, with `assistant_turns` ([above](#one-turn-at-a-time)); the startup task makes both, under an advisory

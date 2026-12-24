@@ -15,6 +15,13 @@ namespace Aronia.AspNetCore;
 /// access tokens arrive with identity, behind this same interface. Query API tokens (read and preview tokens) are a
 /// separate mechanism and never authenticate here.
 /// </summary>
+/// <remarks>
+/// An actor with a <see cref="Actor.TokenId"/> has its rights read again from that token once the request's body is here and as
+/// each write begins (docs/spec/09-security.md#identity): <see cref="Actor.Permissions"/> and <see cref="Actor.Grants"/> are replaced
+/// by what the token's roles or its user's grants give then, narrowed by <see cref="Actor.Scopes"/>. An implementation that narrows
+/// what the token gives does it with the scopes; narrower permissions alone are lost. One whose rights come from elsewhere leaves
+/// <see cref="Actor.TokenId"/> null, and the actor stays as it was made.
+/// </remarks>
 public interface IAuthoringAuthenticator
 {
     /// <summary>Returns the actor, or throws an <c>unauthenticated</c> problem.</summary>

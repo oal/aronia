@@ -30,6 +30,9 @@ public sealed class PlanOptions
     /// to hold the plan and its problems in memory. Default 50,000.
     /// </summary>
     public int CheckStepLimit { get; set; } = 50_000;
+
+    /// <summary>How many unfinished runs (waiting or running) one actor may have; another is refused (<c>tooManyRuns</c>). Default 5.</summary>
+    public int MaxUnfinishedRuns { get; set; } = 5;
 }
 
 /// <summary>
@@ -69,9 +72,11 @@ internal static class PlanRuns
         {
             throw Fail.Usage(UsageReason.BadInput, $"The plan has version {plan.Version}; this version of Aronia applies version 1.", "Write the plan in format version 1.");
         }
-        PlanExecutor.ValidatePublishedTimes(plan, new PlanNames(plan));
-        var planJson = JsonSerializer.SerializeToNode(plan, AroniaJson.Context.PlanDocument)!;
-        var planHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + migration + "\n" + planJson.ToJsonString())));
+        var names = new PlanNames(plan);
+        PlanExecutor.ValidatePublishedTimes(plan, names);
+        PlanExecutor.ValidateParentOrder(ctx, plan, names);
+        var planJson = JsonSerializer.SerializeToNode(plan, AroniaJson.Context.PlanDocument)!.ToJsonString();
+        var planHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + migration + "\n" + planJson)));
         if (plan.Publish && ctx.ConfirmsPublishedChanges)
         {
             // The run publishes in the worker, where nobody can confirm: an agent confirms when the run starts. Its dry run
@@ -96,22 +101,28 @@ internal static class PlanRuns
                 "Check it first with aronia apply --check (plans.check: no transaction or dry-run limit (the host's check step cap applies)), or apply it with publish: false: its unpublished changeset is the reviewable result (diff, validate, preview), and publishing it is one step.");
         }
 
+        // One start at a time for an actor, so the runs counted below are all there are.
+        await ctx.Session.Operations.LockRunsOfAsync(ctx.Actor.Id, ct).ConfigureAwait(false);
+
         // The same plan applied again after its run failed or was cancelled resumes that run from its checkpoint.
-        foreach (var earlier in await ctx.Session.Operations.ListRunsAsync(ctx.Actor.Id, 50, ct).ConfigureAwait(false))
+        foreach (var earlier in await ctx.Session.Operations.FindRunsOfPlanAsync(ctx.Actor.Id, planHash, ct).ConfigureAwait(false))
         {
-            if ((string?)earlier.Input["planHash"] == planHash && earlier.State is RunStates.Failed or RunStates.Cancelled)
+            if (earlier.State is RunStates.Failed or RunStates.Cancelled)
             {
                 if (await ctx.Content.GetChangesetAsync(Guid.Parse((string)earlier.Input["changeset"]!), ct).ConfigureAwait(false) is not { State: ChangesetStates.Open })
                 {
                     // Its changeset was published or abandoned since: there is nothing to resume into, so the plan starts afresh.
                     break;
                 }
+                await EnsureMayStartAsync(ctx, options, ct).ConfigureAwait(false);
                 if (await ctx.Session.Operations.LockRunAsync(earlier.Id, ct).ConfigureAwait(false) is not { State: RunStates.Failed or RunStates.Cancelled } locked)
                 {
                     continue;
                 }
                 var resumed = locked with
                 {
+                    // Its claims count afresh (GiveUpAsync). When it ended stays recorded, for its actor's turn (ClaimRunAsync).
+                    Checkpoint = WithClaims((JsonObject)locked.Checkpoint.DeepClone(), locked.Attempts),
                     // Whoever resumes it is whose rights it goes on with, not the sign-in it stopped under.
                     Actor = ctx.Actor,
                     State = RunStates.Queued, CancelRequested = false, Problem = null, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = null,
@@ -119,11 +130,9 @@ internal static class PlanRuns
                 await ctx.Session.Operations.UpdateRunAsync(resumed, ct).ConfigureAwait(false);
                 return Accepted(resumed, migration);
             }
-            if ((string?)earlier.Input["planHash"] == planHash && earlier.State is RunStates.Queued or RunStates.Running)
-            {
-                return Accepted(earlier, migration);
-            }
+            return Accepted(earlier, migration);
         }
+        await EnsureMayStartAsync(ctx, options, ct).ConfigureAwait(false);
 
         Guid changesetId;
         if (plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { } open)
@@ -147,12 +156,26 @@ internal static class PlanRuns
         }
 
         var run = new RunRow(ctx.NewId(), ApplyOperation, ctx.Actor, RunStates.Queued,
-            new JsonObject { ["plan"] = planJson, ["kind"] = kind, ["migration"] = migration, ["changeset"] = changesetId.ToString(), ["planHash"] = planHash },
+            new JsonObject { ["kind"] = kind, ["migration"] = migration, ["changeset"] = changesetId.ToString(), ["planHash"] = planHash },
             new JsonObject { ["next"] = 0 },
             new JsonObject { ["done"] = 0, ["total"] = plan.Steps.Count },
             null, null, false, 0, null, ctx.Now, ctx.Now, null);
-        await ctx.Session.Operations.InsertRunAsync(run, ct).ConfigureAwait(false);
+        await ctx.Session.Operations.InsertRunAsync(run, planJson, ct).ConfigureAwait(false);
         return Accepted(run, migration);
+    }
+
+    /// <summary>
+    /// Refuses another run when the actor has as many unfinished ones as one may have. The caller holds the lock of the actor's runs
+    /// (<see cref="IOperationStore.LockRunsOfAsync"/>), so starts at the same moment are counted one after another.
+    /// </summary>
+    private static async ValueTask EnsureMayStartAsync(OperationContext ctx, PlanOptions options, CancellationToken ct)
+    {
+        var most = options.MaxUnfinishedRuns;
+        if (await ctx.Session.Operations.CountUnfinishedRunsAsync(ctx.Actor.Id, ct).ConfigureAwait(false) is var unfinished && unfinished >= most)
+        {
+            throw Fail.Conflict(ConflictReason.TooManyRuns, $"You have {unfinished} unfinished runs, and one actor may have {most} at once (Aronia:Plans:MaxUnfinishedRuns).",
+                "Wait until one of them ends (runs.list), or cancel one (runs.cancel), then apply the plan again.");
+        }
     }
 
     private static PlanApplyResult Accepted(RunRow run, string? migration) =>
@@ -161,6 +184,33 @@ internal static class PlanRuns
     /// <summary>The keyless create entries earlier chunks made, kept in the run's checkpoint so a resumed run doesn't report them.</summary>
     private static List<Guid> KeylessIn(JsonObject checkpoint) =>
         [.. (checkpoint["keyless"] as JsonArray ?? []).Select(id => Guid.Parse((string)id!))];
+
+    /// <summary>
+    /// How many times a run is claimed without getting a chunk (or its end) committed before it fails. A worker that dies says
+    /// nothing, so a chunk that ends its worker is only seen by this: without it, the run would do the same to the next one.
+    /// </summary>
+    internal const int MaxClaimsWithoutProgress = 5;
+
+    /// <summary>The checkpoint with the run's claims so far, from which those without progress are counted.</summary>
+    private static JsonObject WithClaims(JsonObject checkpoint, int attempts)
+    {
+        checkpoint["claims"] = attempts;
+        return checkpoint;
+    }
+
+    /// <summary>Fails a run that <see cref="MaxClaimsWithoutProgress"/> workers took up since its last checkpoint and none got any further with.</summary>
+    public static async Task<bool> GiveUpAsync(OperationExecutor executor, RunRow run, TimeProvider clock, CancellationToken ct)
+    {
+        // One asked to stop ends as cancelled.
+        if (run.CancelRequested || run.Attempts - ((int?)run.Checkpoint["claims"] ?? 0) <= MaxClaimsWithoutProgress)
+        {
+            return false;
+        }
+        await FailAsync(executor, run, TreeCycles.ToStored(Fail.Unavailable(UnavailableReason.RunInterrupted,
+            $"The run was taken up {MaxClaimsWithoutProgress} times without finishing its next steps: its worker stopped, or lost the database, each time.",
+            "See the host's log for why it stopped (it may have run out of memory). Applying the plan again resumes the run where it stopped.").Problem), clock, ct).ConfigureAwait(false);
+        return true;
+    }
 
     /// <summary>
     /// Applies a plan run's remaining chunks, then publishes when the plan asks; the run's row records every step. Each
@@ -172,7 +222,9 @@ internal static class PlanRuns
     /// </summary>
     public static async Task ContinueAsync(OperationExecutor executor, RunRow run, PlanOptions options, TimeProvider clock, CancellationToken ct)
     {
-        var plan = run.Input["plan"].Deserialize(AroniaJson.Context.PlanDocument)!;
+        var plan = await PlanOfAsync(executor, run, ct).ConfigureAwait(false);
+        // What is worked out from the whole plan (its ids by key, its create steps) is worked out once, not for every chunk.
+        var names = new PlanNames(plan);
         var changesetId = Guid.Parse((string)run.Input["changeset"]!);
         var migration = (string?)run.Input["migration"];
         var operation = executor.Catalog.Find(ApplyOperation)!;
@@ -203,7 +255,7 @@ internal static class PlanRuns
                         return;
                     }
                     var next = (int)row.Checkpoint["next"]!;
-                    (var results, var warned) = await PlanExecutor.ApplyStepsAsync(ctx, plan, changesetId, next, chunk, token).ConfigureAwait(false);
+                    (var results, var warned) = await PlanExecutor.ApplyStepsAsync(ctx, plan, names, changesetId, next, chunk, token).ConfigureAwait(false);
                     chunkWarnings = [.. warned];   // set, not added: the transaction can start over
                     var progress = (JsonObject)row.Progress.DeepClone();
                     progress["done"] = next + results.Count;
@@ -214,7 +266,7 @@ internal static class PlanRuns
                     // The checkpoint commits with the chunk's writes: a crash resumes after the last committed chunk.
                     var keyless = KeylessIn(row.Checkpoint);
                     keyless.AddRange(results.Where(r => PlanExecutor.IsKeylessCreate(plan.Steps[r.Index])).Select(r => r.Entry));
-                    var checkpoint = new JsonObject { ["next"] = next + results.Count };
+                    var checkpoint = WithClaims(new JsonObject { ["next"] = next + results.Count }, run.Attempts);
                     if (keyless.Count > 0)
                     {
                         checkpoint["keyless"] = new JsonArray([.. keyless.Distinct().Order().Select(id => (JsonNode)id.ToString())]);
@@ -298,6 +350,13 @@ internal static class PlanRuns
         }
     }
 
+    private static async Task<PlanDocument> PlanOfAsync(OperationExecutor executor, RunRow run, CancellationToken ct)
+    {
+        await using var session = await executor.Storage.BeginAsync(ct).ConfigureAwait(false);
+        var json = await session.Operations.GetRunPlanAsync(run.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException($"The run '{run.Id}' has no plan.");
+        return JsonSerializer.Deserialize(json, AroniaJson.Context.PlanDocument)!;
+    }
+
     /// <summary>The run's row while it is still this worker's: running, and not claimed by another worker since.</summary>
     private static async ValueTask<RunRow?> OwnedAsync(OperationContext ctx, RunRow claimed, CancellationToken ct) =>
         await ctx.Session.Operations.GetRunAsync(claimed.Id, ct).ConfigureAwait(false) is { State: RunStates.Running } row && row.Attempts == claimed.Attempts
@@ -358,6 +417,11 @@ public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions
                 return count;
             }
             count++;
+            if (await PlanRuns.GiveUpAsync(executor, run, clock, cancellationToken).ConfigureAwait(false))
+            {
+                LogRunGivenUp(logger, run.Id, PlanRuns.MaxClaimsWithoutProgress);
+                continue;
+            }
             using var beating = new CancellationTokenSource();
             var beater = BeatAsync(run, beating.Token);
             try
@@ -450,6 +514,9 @@ public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Run {Run} was interrupted by the database; it resumes from its last checkpoint when its lease runs out")]
     private static partial void LogRunInterrupted(ILogger logger, Exception exception, Guid run);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Run {Run} failed: {Claims} workers took it up and stopped before finishing its next steps")]
+    private static partial void LogRunGivenUp(ILogger logger, Guid run, int claims);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Run {Run} failed unexpectedly")]
     private static partial void LogRunFailed(ILogger logger, Exception exception, Guid run);

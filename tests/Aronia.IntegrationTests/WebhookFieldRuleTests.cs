@@ -494,6 +494,7 @@ public sealed class WebhookFieldRuleTests
         var shown = await host.Executor.ExecuteAsync(new ListDeliveries { Webhook = Guid.Parse(webhook), Payloads = true }, new ExecutionOptions(actor), Ct);
         var body = (JsonObject)shown.Items[0].Payload!["data"]!["document"]!["body"]!;
         Assert.False(body["fields"]!.AsObject().ContainsKey("email"));
-        Assert.Equal(["email"], body["withheld"]!.AsArray().Select(k => (string?)k));
+        Assert.False(body["fields"]!.AsObject().ContainsKey("emailLine"));
+        Assert.Equal(["email", "emailLine"], body["withheld"]!.AsArray().Select(k => (string?)k));
     }
 }

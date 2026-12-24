@@ -262,12 +262,15 @@ public sealed class RunAuthorizationTests
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs WHERE id = $1", old));
         Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs"));
 
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.run_plans (run_id, plan) SELECT id, '{}' FROM aronia.runs");
         await using (var session = await storage.BeginAsync(Ct))
         {
             await session.Platform.QuietRestoredOutboundAsync("restored", [], host.Clock.GetUtcNow(), Ct);
             await session.CommitAsync(Ct);
         }
         Assert.Equal("{}", await Database.ScalarTextAsync(host, "SELECT input::text FROM aronia.runs WHERE id = $1", newer));
+        Assert.Equal("queued", await Database.ScalarTextAsync(host, "SELECT r.state FROM aronia.run_plans p JOIN aronia.runs r ON r.id = p.run_id"));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.run_plans"));
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs WHERE state = 'queued' AND input ->> 'planHash' IS NOT NULL"));
     }
 

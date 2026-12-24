@@ -279,19 +279,21 @@ public sealed record GetUser : IOperation<UserView>
 [OperationReasons(ConflictReason.UserExists, ConflictReason.ConcurrentChange, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails, RefusedReason.MissingPermission,
     RefusedReason.PersonRequired, RefusedReason.StepUpRequired, UsageReason.NotSupported)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation, IRequiresPermissions
+public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation, IRequiresPermissions, IChangesAccess
 {
     public required string Email { get; init; }
 
     public string? Name { get; init; }
 
     /// <summary>Roles to grant (assigned; replacing those of an earlier invitation): needs <c>roles.manage</c>, and each role's permissions must be the inviter's own.</summary>
+    [MaxItems(100)]
     public IReadOnlyList<string>? Roles { get; init; }
 
     /// <summary>
     /// Roles to grant with limits (docs/spec/09-security.md#grant-limits-m21), assigned with <see cref="Roles"/>: needs
     /// <c>roles.manage</c>, and a grant of the inviter's own that gives each permission with limits no narrower.
     /// </summary>
+    [MaxItems(100)]
     public IReadOnlyList<GrantInput>? Grants { get; init; }
 
     /// <summary>The invitation's language, which becomes the person's (<c>en</c> or <c>nb</c>); null leaves it unset.</summary>
@@ -306,6 +308,9 @@ public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation
 
     /// <summary>Roles given at all (an empty list clears the assigned ones) need <c>roles.manage</c>.</summary>
     public IEnumerable<string> RequiredPermissions => Roles is not null || Grants is not null ? [Access.Permissions.RolesManage] : [];
+
+    /// <inheritdoc/>
+    string? IChangesAccess.AccessOf => Roles is not null || Grants is not null ? UserEmails.Normalize(Email) : null;
 
     public IEnumerable<ProblemError> Validate()
     {
@@ -356,11 +361,15 @@ public sealed record SetUserPreferences : IOperation<UserPreferences>, IValidata
 [OperationExample("An author of the blog, who also keeps the authors and tags", """{ "user": "ola@example.com", "roles": [], "grants": [{ "role": "author", "site": "main", "subtree": "0190a8c4-7c1e-7a4d-9b2f-3e5d6c7b8a91" }, { "role": "author", "types": ["author", "tag"] }] }""")]
 [OperationReasons(NotFoundReason.User, RefusedReason.MissingPermission, RefusedReason.OwnUser, RefusedReason.LastRoleManager, RefusedReason.StepUpRequired, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record SetUserRoles : IOperation<UserView>
+public sealed record SetUserRoles : IOperation<UserView>, IChangesAccess
 {
     public required string User { get; init; }
 
+    /// <inheritdoc/>
+    string? IChangesAccess.AccessOf => User;
+
     /// <summary>The roles assigned without limits (everywhere).</summary>
+    [MaxItems(100)]
     public required IReadOnlyList<string> Roles { get; init; }
 
     /// <summary>
@@ -368,6 +377,7 @@ public sealed record SetUserRoles : IOperation<UserView>
     /// own entries. With <see cref="Roles"/> they replace the assigned grants; the same role can be granted more than once with
     /// different limits.
     /// </summary>
+    [MaxItems(100)]
     public IReadOnlyList<GrantInput>? Grants { get; init; }
 }
 
@@ -377,9 +387,12 @@ public sealed record SetUserRoles : IOperation<UserView>
 [OperationExample("Disable a user", """{ "user": "ola@example.com" }""")]
 [OperationReasons(NotFoundReason.User, RefusedReason.OwnUser, RefusedReason.ConfiguredInCode, RefusedReason.MissingPermission, RefusedReason.LastRoleManager)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record DisableUser : IOperation<UserDisabled>
+public sealed record DisableUser : IOperation<UserDisabled>, IChangesAccess
 {
     public required string User { get; init; }
+
+    /// <inheritdoc/>
+    string? IChangesAccess.AccessOf => User;
 }
 
 [Operation("users.enable", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.UsersManage], Idempotent = true,
@@ -436,9 +449,12 @@ public sealed record RecoverUser : IOperation<UserRecoveryLink>, IValidatableOpe
 [OperationExample("Delete a user", """{ "user": "ola@example.com" }""")]
 [OperationReasons(NotFoundReason.User, RefusedReason.OwnUser, RefusedReason.ConfiguredInCode, RefusedReason.MissingPermission, RefusedReason.LastRoleManager, RefusedReason.StepUpRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record DeleteUser : IOperation<UserDeleted>
+public sealed record DeleteUser : IOperation<UserDeleted>, IChangesAccess
 {
     public required string User { get; init; }
+
+    /// <inheritdoc/>
+    string? IChangesAccess.AccessOf => User;
 }
 
 [Operation("roles.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
@@ -972,8 +988,6 @@ internal sealed class DisableUserHandler(AccessOptions access, UserOptions users
         {
             throw Fail.Refused(RefusedReason.ConfiguredInCode, "The local developer identity can't be disabled: it exists in development environments only.", null);
         }
-        // As for a deletion: the user's writes in flight finish first, later ones find their token revoked.
-        await ctx.Session.Identity.LockUserAccessAsync(op.User, exclusive: true, ct).ConfigureAwait(false);
         var user = await UserViews.GetAsync(ctx, op.User, lockIt: true, ct).ConfigureAwait(false);
         await UserViews.CheckManageableAsync(ctx, access, user, "disable them", ct).ConfigureAwait(false);
         await UserViews.GuardRoleManagersAsync(ctx, access, user, RoleManagerChange.Disable, null, ct).ConfigureAwait(false);
@@ -1064,9 +1078,6 @@ internal sealed class DeleteUserHandler(AccessOptions access, TokenAuthenticator
         {
             throw Fail.Refused(RefusedReason.ConfiguredInCode, "The local developer identity can't be deleted: it exists in development environments only.", null);
         }
-        // Before anything is locked or written: the user's own writes in flight finish first (they hold this lock shared),
-        // and the ones after see their token gone (OperationExecutor), so nothing they make outlives the deletion.
-        await ctx.Session.Identity.LockUserAccessAsync(op.User, exclusive: true, ct).ConfigureAwait(false);
         var user = await UserViews.GetAsync(ctx, op.User, lockIt: true, ct).ConfigureAwait(false);
         await UserViews.CheckManageableAsync(ctx, access, user, "delete them", ct).ConfigureAwait(false);
         // The users they invited name them (invited_by), which the deletion rewrites: their rows are locked before the role

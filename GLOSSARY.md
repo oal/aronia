@@ -60,8 +60,8 @@ _Avoid_: Taxonomy term table, keyword, label (for the entry)
 
 **Computed value**:
 A read-only stored field of an entry, computed from its fields by a `[Computed]` property when it is published, and
-returned with its fields. It is public by default and not restricted by the visibility of the fields it derives from;
-derive it only from fields the intended readers may see, or narrow the entry's visibility.
+returned with its fields. It has a visibility, a permission or personal data only where it declares so itself, never from the fields it is
+computed from.
 _Avoid_: Derived field, virtual field, formula
 
 **Computed input**:

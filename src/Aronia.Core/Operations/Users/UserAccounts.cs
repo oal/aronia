@@ -512,6 +512,7 @@ public sealed partial class UserAccounts(
                     }
                     case AdminRecoveryEmailKind:
                     {
+                        // Sent though they signed in since it was asked for: a sign-in doesn't end an administrator's link.
                         if (user is null || user.DisabledAt is not null || request.ExpiresAt is not { } expires || !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
                         {
                             break;
@@ -533,7 +534,8 @@ public sealed partial class UserAccounts(
                     {
                         if (user is { DisabledAt: null } && sender is not null && await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
                         {
-                            await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
+                            // Anyone can ask for one: it replaces those asked for before, never an administrator's.
+                            await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct, askedForOnly: true).ConfigureAwait(false);
                             var secret = Secret();
                             var expires = now + options.RecoveryLifetime;
                             await store.InsertLinkAsync(new UserLinkRow(Hash(secret), RecoveryKind, user.Id, request.Email, now, expires, null, null), ct).ConfigureAwait(false);
@@ -653,14 +655,19 @@ public sealed partial class UserAccounts(
 
     /// <summary>
     /// A link stops working when what it was sent for has changed: an invitation once its person has signed in, whichever
-    /// way they did (it lets in someone who has no way in yet; later it would add one beside theirs), and a recovery link when
-    /// the user was linked to an identity provider since (unless that is allowed).
+    /// way they did (it lets in someone who has no way in yet; later it would add one beside theirs), and a recovery link the
+    /// person asked for themselves once they have signed in since (they found their way in). One an administrator made stays: it replaces
+    /// the person's ways in, whoever may be using them. Any recovery link stops when the user was linked to an identity provider since (unless that is allowed).
     /// </summary>
     private async ValueTask EnsureStillMeantAsync(IIdentityStore store, UserLinkRow link, UserRow user, CancellationToken ct)
     {
         if (link.Kind == InvitationKind && user.LastSignInAt is not null)
         {
             throw new UserAccountException(UserAccountException.SignedIn, new HostMessage("Account.InvitationDone"));
+        }
+        if (link is { Kind: RecoveryKind, CreatedBy: null } && user.LastSignInAt > link.CreatedAt)
+        {
+            throw new UserAccountException(UserAccountException.SignedIn, new HostMessage("Account.RecoveryDone"));
         }
         if (link.Kind == RecoveryKind && !await MayRecoverAsync(store, user.Id, ct).ConfigureAwait(false))
         {
@@ -752,21 +759,34 @@ public sealed partial class UserAccounts(
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
         var flow = await GetFlowAsync(store, id, binding, now, ct).ConfigureAwait(false);
+        var recovery = flow.Link.Kind == RecoveryKind;
+        // A recovery link someone else made (an administrator's users.recover, the host's recovery-link command) never adds
+        // a passkey quietly beside the person's own: it replaces them, so a link taken by someone other than its person
+        // can't impersonate them unnoticed (docs/spec/09-security.md#identity).
+        revokeOthers |= recovery && flow.Link.CreatedBy is not null;
+        if (recovery && revokeOthers)
+        {
+            // As disabling them does: what their sessions and tokens are writing (a passkey, say) finishes first and is
+            // replaced with the rest, and what comes after finds them ended.
+            await store.LockUserAccessAsync(flow.User.Id, exclusive: true, ct).ConfigureAwait(false);
+        }
         // The user before their link, as whoever replaces or ends a user's links locks them (ADR 0022).
         var user = await store.LockUserAsync(flow.User.Id, ct).ConfigureAwait(false);
         if (user is null || user.DisabledAt is not null)
         {
             throw new UserAccountException("disabled", new HostMessage("Account.Disabled"));
         }
-        // Checked again under the user's lock: a sign-in since the flow was read ends an invitation, a provider linked since a recovery.
+        // Checked again under the user's lock: a sign-in since the flow was read ends either, a provider linked since a recovery.
         await EnsureStillMeantAsync(store, flow.Link, user, ct).ConfigureAwait(false);
         if (!await store.ClaimLinkAsync(flow.Link.TokenHash, now, ct).ConfigureAwait(false))
         {
             throw new UserAccountException("badLink", new HostMessage("Account.LinkUsed"));
         }
-        // The person has their way in: no recovery link sent to them before, or queued, adds another. (Signing in ends their invitation.)
-        await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct).ConfigureAwait(false);
-        await store.DeletePendingEmailsAsync(user.Id, PendingEmailKinds, ct).ConfigureAwait(false);
+        // The person has their way in: no recovery link they asked for before adds another. (Signing in ends their invitation.)
+        // An administrator's ends only by being used itself, as at any sign-in.
+        var replaces = recovery && flow.Link.CreatedBy is not null;
+        await store.DeleteUnusedLinksAsync(user.Id, RecoveryKind, ct, askedForOnly: !replaces).ConfigureAwait(false);
+        await store.DeletePendingEmailsAsync(user.Id, replaces ? PendingEmailKinds : InvitationEmailKinds, ct).ConfigureAwait(false);
         var method = credential.Passkey is not null ? "passkey" : "password";
         if (credential.Passkey is { } passkey)
         {
@@ -780,11 +800,6 @@ public sealed partial class UserAccounts(
         {
             throw new ArgumentException("A passkey or a password hash.", nameof(credential));
         }
-        var recovery = flow.Link.Kind == RecoveryKind;
-        // A recovery link someone else made (an administrator's users.recover, the host's recovery-link command) never adds
-        // a passkey quietly beside the person's own: it replaces them, so a link taken by someone other than its person
-        // can't impersonate them unnoticed (docs/spec/09-security.md#identity).
-        revokeOthers |= recovery && flow.Link.CreatedBy is not null;
         RevokedAccess? revoked = null;
         if (recovery && revokeOthers)
         {
@@ -794,7 +809,7 @@ public sealed partial class UserAccounts(
                 await store.PutSecretAsync(new UserSecretRow(user.Id, null, 0, null, now), ct).ConfigureAwait(false);
             }
             revoked = await store.RevokeUserAccessAsync(user.Id, now, keepSession: null, ct).ConfigureAwait(false);
-            await Changesets.ChangesetReviews.VoidRevokedAsync(session, Actor.System, now, ct).ConfigureAwait(false);
+            await Changesets.ChangesetReviews.VoidRevokedAsync(session, Actor.System, now, ct, moveState: false).ConfigureAwait(false);
             foreach (var authorization in revoked.Authorizations)
             {
                 await AppendAsync(session, EventTypes.AuthorizationRevoked, user.Id, AuthorizationPayload.From(authorization), AroniaJson.Context.AuthorizationPayload, now, ct)
@@ -865,7 +880,7 @@ public sealed partial class UserAccounts(
     /// <summary>
     /// A password sign-in (where passwords are allowed): throttled per IP, locked out after
     /// <see cref="UserOptions.LockoutAttempts"/> failures for <see cref="UserOptions.LockoutDuration"/>; an unknown
-    /// address costs the same hashing work as a known one.
+    /// address and a locked-out one cost the same hashing work as any other, and get a wrong password's answer.
     /// </summary>
     public async Task<SignedIn> PasswordSignInAsync(string email, string password, string? ip, CancellationToken ct)
     {
@@ -889,23 +904,37 @@ public sealed partial class UserAccounts(
                 throw new UserAccountException("throttled", new HostMessage("Account.PasswordThrottled"));
             }
         }
+        // Hashed before the user is locked, so attempts at one address don't wait for each other's hashing; what the password
+        // is worth is decided under the lock below, by the attempts counted until then. An address without a password costs the
+        // same work, so the answer's timing doesn't tell whether it is a user.
+        string? hash = null;
+        if (address is not null)
+        {
+            await using var reading = await storage.BeginReadAsync(ct).ConfigureAwait(false);
+            hash = (await reading.Identity.GetSecretAsync(address, ct).ConfigureAwait(false))?.PasswordHash;
+        }
+        var check = passwords!.Verify(hash is null ? "nobody" : address!, hash ?? DummyHash.Value, password);
         await using var session = await storage.BeginAsync(ct).ConfigureAwait(false);
         var store = session.Identity;
         var user = address is null ? null : await store.LockUserAsync(address, ct).ConfigureAwait(false);
         var secret = user is null ? null : await store.GetSecretAsync(user.Id, ct).ConfigureAwait(false);
         if (user is null || secret?.PasswordHash is null)
         {
-            // The same work as a real check, so the answer's timing doesn't tell whether the address is a user.
-            passwords!.Verify("nobody", DummyHash.Value, password);
             await session.CommitAsync(ct).ConfigureAwait(false);
             throw new UserAccountException("badPassword", new HostMessage("Account.BadPassword"));
         }
+        if (secret.PasswordHash != hash)
+        {
+            // Changed meanwhile: only the one that counts now is checked.
+            check = passwords.Verify(user.Id, secret.PasswordHash, password);
+        }
         if (secret.LockedUntil is { } locked && locked > now)
         {
+            // Checked all the same and answered as a wrong one, right or not: the answer, which mentions the lockout to
+            // everyone, tells neither that the address is a user nor that the password was right.
             await session.CommitAsync(ct).ConfigureAwait(false);
-            throw new UserAccountException("locked", new HostMessage("Account.Locked"));
+            throw new UserAccountException("badPassword", new HostMessage("Account.BadPassword"));
         }
-        var check = passwords!.Verify(user.Id, secret.PasswordHash, password);
         if (check == PasswordCheck.Failed)
         {
             var failures = secret.FailedAttempts + 1;
@@ -950,6 +979,17 @@ public sealed partial class UserAccounts(
     public async Task<SignedIn> ExternalSignInAsync(ExternalSignIn signIn, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(signIn);
+        // Only a sign-in that changes what the person may do waits for what they are writing.
+        return await ExternalSignInAsync(signIn, changesAccess: false, ct).ConfigureAwait(false)
+            ?? (await ExternalSignInAsync(signIn, changesAccess: true, ct).ConfigureAwait(false))!;
+    }
+
+    /// <summary>
+    /// The sign-in, or null (and nothing written) when it changes an existing user's mapped roles without
+    /// <paramref name="changesAccess"/>: with it, the user's access lock is held exclusively, which comes before every other lock (ADR 0022).
+    /// </summary>
+    private async Task<SignedIn?> ExternalSignInAsync(ExternalSignIn signIn, bool changesAccess, CancellationToken ct)
+    {
         var now = clock.GetUtcNow();
         var trusted = signIn.EmailVerified == true || (signIn.EmailVerified is null && signIn.TrustEmailWithoutVerification);
         var email = trusted ? UserEmails.Normalize(signIn.Email) : null;
@@ -963,6 +1003,10 @@ public sealed partial class UserAccounts(
         var subjectKey = !reserved && UserEmails.Normalize(signIn.Subject) is null ? signIn.Subject : null;
         // An existing user is found by the link (this provider's subject, linked before) or by a trusted email, never by a
         // bare subject: another provider's user with the same id is someone else (subjects are unique per provider only).
+        if (changesAccess && (linked ?? email) is { } changed)
+        {
+            await store.LockUserAccessAsync(changed, exclusive: true, ct).ConfigureAwait(false);
+        }
         var user = linked is not null ? await store.LockUserAsync(linked, ct).ConfigureAwait(false)
             : email is not null ? await store.LockUserAsync(email, ct).ConfigureAwait(false)
             : null;
@@ -971,6 +1015,7 @@ public sealed partial class UserAccounts(
             // The local developer signs in over loopback in development, never through a provider.
             throw new UserAccountException("notInvited", new HostMessage("Account.ReservedKey"));
         }
+        var existing = user is not null;
         if (user is null)
         {
             if (!signIn.Provisioning)
@@ -1018,6 +1063,10 @@ public sealed partial class UserAccounts(
             var before = (await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false)).Where(g => g.Source == source).Select(g => g.Role).ToList();
             if (!before.Order(StringComparer.Ordinal).SequenceEqual(roles.Order(StringComparer.Ordinal), StringComparer.Ordinal))
             {
+                if (existing && !changesAccess)
+                {
+                    return null;
+                }
                 await store.SetGrantsAsync(user.Id, source, roles, now, ct).ConfigureAwait(false);
                 await AppendAsync(session, EventTypes.UserRolesChanged, user.Id, new UserRolesChangedPayload(user.Id, source, [.. roles.Order(StringComparer.Ordinal)],
                     [.. roles.Except(before, StringComparer.Ordinal).Order(StringComparer.Ordinal)], [.. before.Except(roles, StringComparer.Ordinal).Order(StringComparer.Ordinal)]),

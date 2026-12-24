@@ -23,6 +23,7 @@ public sealed record RequestChangesetReview : IOperation<ChangesetView>, IValida
     public required Guid Changeset { get; init; }
 
     /// <summary>A note for the reviewer (at most 2000 characters).</summary>
+    [MaxLength(2000)]
     public string? Comment { get; init; }
 
     public long? Version { get; init; }
@@ -50,6 +51,7 @@ public sealed record ApproveChangeset : IOperation<ChangesetView>, IValidatableO
     /// <summary>The content hash the approver reviewed (from changesets.get or changesets.diff): the approval binds to it.</summary>
     public required string ContentHash { get; init; }
 
+    [MaxLength(2000)]
     public string? Comment { get; init; }
 
     public IEnumerable<ProblemError> Validate()
@@ -72,6 +74,7 @@ public sealed record RejectChangeset : IOperation<ChangesetView>, IValidatableOp
     public required Guid Changeset { get; init; }
 
     /// <summary>Why (1 to 2000 characters): the author reads it.</summary>
+    [MaxLength(2000)]
     public required string Comment { get; init; }
 
     public IEnumerable<ProblemError> Validate()
@@ -514,7 +517,7 @@ public static class ChangesetReviews
     /// is voided for good (docs/spec/09-security.md#approvals: its <c>voided_at</c>, shown as a <c>voided</c> step in the
     /// history), so it never counts again, not even once the token's row is gone; an approved changeset left with no
     /// approval moves back to <c>in_review</c> (<c>changeset.approvalDropped</c>), its row read locked as a side effect's
-    /// drop does. Where the transaction holds a user's access lock exclusively (<c>users.disable</c>, <c>users.delete</c>)
+    /// drop does. Where the transaction holds a user's access lock exclusively (<c>users.disable</c>, <c>users.delete</c>, a recovery that replaces their ways in)
     /// <paramref name="moveState"/> is false: nothing holding that lock may wait for a changeset (ADR 0022's lock order),
     /// so the changeset keeps its stored state until the next sweep, and every view shows it as the gate counts it.
     /// </summary>
@@ -526,12 +529,12 @@ public static class ChangesetReviews
     }
 
     /// <inheritdoc cref="VoidRevokedAsync(OperationContext, CancellationToken, bool)"/>
-    public static async ValueTask VoidRevokedAsync(IStorageSession session, Actor by, DateTimeOffset now, CancellationToken ct)
+    public static async ValueTask VoidRevokedAsync(IStorageSession session, Actor by, DateTimeOffset now, CancellationToken ct, bool moveState = true)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(by);
         var events = new List<EventRecord>();
-        await VoidRevokedAsync(session, now, true, (id, payload) => events.Add(new EventRecord(Guid.CreateVersion7(now), EventTypes.ChangesetApprovalDropped.Name,
+        await VoidRevokedAsync(session, now, moveState, (id, payload) => events.Add(new EventRecord(Guid.CreateVersion7(now), EventTypes.ChangesetApprovalDropped.Name,
             EventTypes.ChangesetApprovalDropped.Retention, null, id, by.ToRef(), JsonSerializer.SerializeToNode(payload, AroniaJson.Context.ChangesetReviewPayload)!.AsObject(), [], now)), ct)
             .ConfigureAwait(false);
         if (events.Count > 0)

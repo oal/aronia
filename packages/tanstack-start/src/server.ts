@@ -16,6 +16,7 @@ import {
   isAroniaError,
   isDevelopment,
   isRestrictedError,
+  uncachedError,
   type AnyEntry,
   type AroniaClient,
   type ResolvedEntry,
@@ -304,7 +305,8 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
 /**
  * A client bound to the site of a request outside a page's server function, such as a server route's `/sitemap.xml`
  * or `/robots.txt`, by the same rule as `withRequest` (the `site` option, the client's own, else the request's host name;
- * no preview): an app serving several sites answers each host with its own site's routes and indexability.
+ * no preview): an app serving several sites answers each host with its own site's routes and indexability, so what a shared
+ * cache may keep of it says `Vary: Host`.
  */
 export async function clientForRequest<S extends SchemaShape>(cms: AroniaClient<S>, request: Request, options: { site?: string } = {}): Promise<AroniaClient<S>> {
   const { site } = await siteOfRequest(cms, request, { site: options.site ?? null });
@@ -376,8 +378,12 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;
   const collector = options.statistics === false ? null : createCollector({ url: () => cmsUrl(options), token: () => env("ARONIA_STATISTICS_TOKEN") });
-  /** Caps a response's tag header on the way out (server functions merge the full set until the end) and drops the site and entry headers. */
-  const capped = (response: Response): Response => {
+  /**
+   * Caps a response's tag header on the way out (server functions merge the full set until the end), drops the site and entry
+   * headers, and takes an error out of shared caches: a render can fail after its reads set the page's `Cache-Control`.
+   */
+  const capped = (rendered: Response): Response => {
+    const response = uncachedError(rendered);
     const bound = response.headers.get(SITE_HEADER)?.trim() || options.site;
     const value = response.headers.get(tagHeader);
     const tags = tagsOf(value);

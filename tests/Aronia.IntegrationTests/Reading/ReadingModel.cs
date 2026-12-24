@@ -50,8 +50,10 @@ public sealed partial record Person : IEntry
     [Visibility(Visibility.SignedIn), RenamedFrom("oldSecret")]
     public string? Secret { get; init; }
 
+#pragma warning disable ARN0041 // Computed values that every reader gets, from fields they don't, on purpose.
     [Computed]
     public int SecretLength => Secret?.Length ?? 0;
+#pragma warning restore ARN0041
 
     public Ref<Company>? Company { get; init; }
 
@@ -107,6 +109,7 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     [Computed]
     public string SEOHeadline => Heading.ToUpperInvariant();
 
+#pragma warning disable ARN0041 // Computed values that every reader gets, from a field they don't, on purpose.
     /// <summary>A computed value whose input is restricted to signed-in readers.</summary>
     [Computed]
     public int NoteLength => Note?.Length ?? 0;
@@ -119,9 +122,27 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     [Computed]
     public string AuthorTitle => Author?.Title ?? "";
 
-    /// <summary>A computed value from a hidden input; it is public because computed values are public stored fields.</summary>
+    /// <summary>A computed value from a hidden input; it is public because it declares no rule itself.</summary>
     [Computed]
     public int NoteEchoLength => (Note?.Length ?? 0) + 1;
+#pragma warning restore ARN0041
+
+    /// <summary>Computed values for signed-in readers, from a field everyone gets: the rule is the value's own.</summary>
+    [Computed, Visibility(Visibility.SignedIn)]
+    public partial string? InsideLine { get; }
+
+    private string ComputeInsideLine() => $"Inside: {Heading}";
+
+    [Computed, Visibility(Visibility.SignedIn)]
+    public partial IReadOnlyList<string> InsideWords { get; }
+
+    private string[] ComputeInsideWords() => Heading.Split(' ');
+
+    /// <summary>Its method gives an int: hidden, it is null all the same, not 0.</summary>
+    [Computed, Visibility(Visibility.SignedIn)]
+    public partial int? InsideCount { get; }
+
+    private int ComputeInsideCount() => Heading.Length;
 
     [Invariant, Filterable, Sortable]
     public EssayKind Kind { get; init; } = EssayKind.Story;

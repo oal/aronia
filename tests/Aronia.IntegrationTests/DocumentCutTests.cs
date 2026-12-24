@@ -141,9 +141,10 @@ public sealed class DocumentCutTests
         var engine = host.Services.GetRequiredService<QueryEngine>();
         var articleType = engine.Schema.FindType("article")!;
         var anonymous = Cut(engine, "heading,memberNote,editorNote", "article");
-        Assert.Equal(["heading"], anonymous.Types["article"]!.Order(StringComparer.Ordinal));
+        // Computed values are read whatever is selected, but for those the reader isn't admitted to.
+        Assert.Equal(["heading", "seoLine"], anonymous.Types["article"]!.Order(StringComparer.Ordinal));
         var member = Cut(engine, "heading,memberNote,editorNote", Reader.WithGroups(["members"]), "article");
-        Assert.Equal(["heading", "memberNote"], member.Types["article"]!.Order(StringComparer.Ordinal));
+        Assert.Equal(["heading", "memberNote", "memberNoteLine", "seoLine"], member.Types["article"]!.Order(StringComparer.Ordinal));
 
         // A reader copy with with gets its own cache key (the key is derived from the instance, never copied):
         // Preview with SeesAuthoringFields sees the authoring-only field, even after Preview's key was cached.
@@ -166,7 +167,7 @@ public sealed class DocumentCutTests
         }, Ct);
         var plainHit = plain.Items.Single(h => h.EntryId == Guid.Parse(article));
         var plainFields = Document(plainHit.DocumentJson)["fields"]!.AsObject();
-        Assert.Equal(["heading"], plainFields.Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal(["heading", "seoLine"], plainFields.Select(p => p.Key).Order(StringComparer.Ordinal));
         Assert.DoesNotContain(Members, plainHit.DocumentJson, StringComparison.Ordinal);
         Assert.DoesNotContain(Editors, plainHit.DocumentJson, StringComparison.Ordinal);
 
@@ -176,7 +177,7 @@ public sealed class DocumentCutTests
         }, Ct);
         var memberHit = asMember.Items.Single(h => h.EntryId == Guid.Parse(article));
         var memberFields = Document(memberHit.DocumentJson)["fields"]!.AsObject();
-        Assert.Equal(["heading", "memberNote"], memberFields.Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal(["heading", "memberNote", "memberNoteLine", "seoLine"], memberFields.Select(p => p.Key).Order(StringComparer.Ordinal));
         Assert.Equal(Members, (string?)memberFields["memberNote"]);
         Assert.DoesNotContain(Editors, memberHit.DocumentJson, StringComparison.Ordinal);
 
@@ -463,7 +464,7 @@ public sealed class DocumentCutTests
         var page = await store.SearchAsync(query, Ct);
         var hit = Assert.Single(page.Items, h => h.EntryId == Guid.Parse(article));
         var fields = Document(hit.DocumentJson)["fields"]!.AsObject();
-        Assert.Equal(["heading"], fields.Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal(["heading", "seoLine"], fields.Select(p => p.Key).Order(StringComparer.Ordinal));
         Assert.DoesNotContain("zebralookup", hit.DocumentJson, StringComparison.Ordinal);
         Assert.DoesNotContain("How searching works", hit.DocumentJson, StringComparison.Ordinal);
         Assert.NotNull(hit.Snippet);

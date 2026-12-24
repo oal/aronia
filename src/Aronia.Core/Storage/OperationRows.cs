@@ -23,6 +23,9 @@ public sealed record TokenRow(
     DateTimeOffset? LastUsedAt,
     DateTimeOffset? RevokedAt);
 
+/// <summary>A token with its user's row (null for a service's, or a user without one) and their stored grants.</summary>
+public sealed record SignInRows(TokenRow Token, UserRow? User, IReadOnlyList<UserGrantRow> Grants);
+
 /// <summary>A stored result under an idempotency key.</summary>
 public sealed record IdempotencyRow(string Actor, string Key, string Operation, string RequestHash, string ResultJson, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
 
@@ -38,7 +41,7 @@ public sealed record ConfirmTokenRow(
     DateTimeOffset? UsedAt,
     string? ResultJson);
 
-/// <summary>A run: a long-running operation, applied in chunks from its checkpoint.</summary>
+/// <summary>A run: a long-running operation, applied in chunks from its checkpoint. A plan it applies is stored beside it (<see cref="IOperationStore.GetRunPlanAsync"/>).</summary>
 public sealed record RunRow(
     Guid Id,
     string Operation,
@@ -76,6 +79,12 @@ public interface IOperationStore
     ValueTask<TokenRow?> FindTokenAsync(byte[] tokenHash, CancellationToken cancellationToken);
 
     ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What a sign-in with a token stands on now, in one statement: the token, its user's row and the user's stored grants
+    /// (in <see cref="IIdentityStore.GetGrantsAsync"/>'s order). Null when the token's row is gone.
+    /// </summary>
+    ValueTask<SignInRows?> GetSignInAsync(Guid tokenId, CancellationToken cancellationToken);
 
     /// <summary>
     /// The token, as <see cref="GetTokenAsync"/> reads it, for a transaction that acts because it isn't revoked: when it is
@@ -131,7 +140,23 @@ public interface IOperationStore
     /// <summary>Claims an unused, unexpired token with the call's result; false when it was used (or has expired) meanwhile.</summary>
     ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string resultJson, CancellationToken cancellationToken);
 
-    ValueTask InsertRunAsync(RunRow run, CancellationToken cancellationToken);
+    /// <summary>Stores a run, and the plan it applies (its JSON), if any.</summary>
+    ValueTask InsertRunAsync(RunRow run, string? plan, CancellationToken cancellationToken);
+
+    /// <summary>The JSON of the plan a run applies: as large as an import, so only its worker reads it, once.</summary>
+    ValueTask<string?> GetRunPlanAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Starting runs as an actor, one transaction at a time until it ends: what <see cref="CountUnfinishedRunsAsync"/> says then holds
+    /// until the run is stored. Taken before the transaction's first write (ADR 0022).
+    /// </summary>
+    ValueTask LockRunsOfAsync(string actorId, CancellationToken cancellationToken);
+
+    /// <summary>How many of an actor's runs wait or run.</summary>
+    ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken cancellationToken);
+
+    /// <summary>An actor's runs of the plan with a hash (<c>input.planHash</c>) that haven't succeeded, newest first.</summary>
+    ValueTask<IReadOnlyList<RunRow>> FindRunsOfPlanAsync(string actorId, string planHash, CancellationToken cancellationToken);
 
     ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken cancellationToken);
 
@@ -141,7 +166,9 @@ public interface IOperationStore
     ValueTask UpdateRunAsync(RunRow run, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Claims the oldest queued or running run whose lease has expired (FOR UPDATE SKIP LOCKED); null when there is none.
+    /// Claims a queued run, or a running one whose lease has expired (FOR UPDATE SKIP LOCKED); null when there is none. Actors take
+    /// turns: the one with the fewest runs being worked on comes first, then the one whose last run ended longest ago (or who
+    /// had none), and of one actor's runs the oldest.
     /// The lease begins when the claim gets to write, which may be after a wait (SQLite has one writer), so the store reads
     /// the clock; which runs are due is decided as of when the claim asked, so that it never takes a run whose worker's
     /// heartbeat waits behind it.

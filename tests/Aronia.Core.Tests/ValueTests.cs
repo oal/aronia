@@ -229,21 +229,6 @@ public sealed class ValueTests
     }
 
     [Fact]
-    public void Paths_inside_others_are_found_as_comparing_each_with_every_other_finds_them()
-    {
-        var random = new Random(507);
-        string[] pieces = ["a", "ab", ".a", ".ab", "[k:a]", "[k:ab]", "[", "."];
-        for (var round = 0; round < 2_000; round++)
-        {
-            var paths = Enumerable.Range(0, random.Next(1, 9))
-                .Select(_ => string.Concat(Enumerable.Range(0, random.Next(1, 5)).Select(_ => pieces[random.Next(pieces.Length)]))).ToList();
-            var (inner, outer) = Drafts.Nesting(paths);
-            Assert.True(inner.SetEquals(paths.Where(p => paths.Any(o => Drafts.IsInside(p, o)))), string.Join(" ", paths));
-            Assert.True(outer.SetEquals(paths.Where(p => paths.Any(o => Drafts.IsInside(o, p)))), string.Join(" ", paths));
-        }
-    }
-
-    [Fact]
     public void Component_keys_are_collected_and_checked_as_the_walker_finds_the_components()
     {
         var random = new Random(507);

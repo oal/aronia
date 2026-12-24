@@ -36,15 +36,18 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     private static NpgsqlParameter Bytes(byte[] value) => new() { Value = value, NpgsqlDbType = NpgsqlDbType.Bytea };
 
-    private static UserRow MapUser(NpgsqlDataReader r) => new(r.GetString(0), r.GetText(1), r.GetText(2), r.GetTime(3), r.GetTimeOrNull(4))
+    private static UserRow MapUser(NpgsqlDataReader r) => MapUser(r, 0);
+
+    /// <summary>A user whose columns start at <paramref name="at"/>.</summary>
+    internal static UserRow MapUser(NpgsqlDataReader r, int at) => new(r.GetString(at + 0), r.GetText(at + 1), r.GetText(at + 2), r.GetTime(at + 3), r.GetTimeOrNull(at + 4))
     {
-        InvitedAt = r.GetTimeOrNull(5),
-        InvitedBy = r.IsDBNull(6) ? null : r.GetActor(6),
-        DisabledAt = r.GetTimeOrNull(7),
-        Language = r.GetText(8),
+        InvitedAt = r.GetTimeOrNull(at + 5),
+        InvitedBy = r.IsDBNull(at + 6) ? null : r.GetActor(at + 6),
+        DisabledAt = r.GetTimeOrNull(at + 7),
+        Language = r.GetText(at + 8),
     };
 
-    private const string UserColumns = "id, email, name, created_at, last_sign_in_at, invited_at, invited_by::text, disabled_at, language";
+    internal const string UserColumns = "id, email, name, created_at, last_sign_in_at, invited_at, invited_by::text, disabled_at, language";
 
     private const string UserInsertColumns = "id, email, name, created_at, last_sign_in_at";
 
@@ -490,20 +493,23 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         $"jsonb_set({column}, '{{id}}', to_jsonb($2::text)) || CASE WHEN strpos({column} ->> 'client', $1) > 0 " +
         $"THEN jsonb_build_object('client', replace({column} ->> 'client', $1, $2)) ELSE '{{}}'::jsonb END";
 
-    private const string RoleGrantColumns = "user_id, role, source, created_at, granted_by::text, local_developer, site, subtree, types, locales, own_only";
+    internal const string RoleGrantColumns = "user_id, role, source, created_at, granted_by::text, local_developer, site, subtree, types, locales, own_only";
 
-    private static UserGrantRow MapRoleGrant(NpgsqlDataReader r) =>
-        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetTime(3))
+    private static UserGrantRow MapRoleGrant(NpgsqlDataReader r) => MapRoleGrant(r, 0);
+
+    /// <summary>A grant whose columns start at <paramref name="at"/>.</summary>
+    internal static UserGrantRow MapRoleGrant(NpgsqlDataReader r, int at) =>
+        new(r.GetString(at + 0), r.GetString(at + 1), r.GetString(at + 2), r.GetTime(at + 3))
         {
-            GrantedBy = r.IsDBNull(4) ? null : r.GetActor(4),
-            LocalDeveloper = r.GetBoolean(5),
+            GrantedBy = r.IsDBNull(at + 4) ? null : r.GetActor(at + 4),
+            LocalDeveloper = r.GetBoolean(at + 5),
             Limits = new Operations.Access.GrantLimits
             {
-                Site = r.IsDBNull(6) ? null : r.GetString(6),
-                Subtree = r.IsDBNull(7) ? null : r.GetGuid(7),
-                Types = r.IsDBNull(8) ? null : r.GetFieldValue<string[]>(8),
-                Locales = r.IsDBNull(9) ? null : r.GetFieldValue<string[]>(9),
-                OwnOnly = r.GetBoolean(10),
+                Site = r.IsDBNull(at + 6) ? null : r.GetString(at + 6),
+                Subtree = r.IsDBNull(at + 7) ? null : r.GetGuid(at + 7),
+                Types = r.IsDBNull(at + 8) ? null : r.GetFieldValue<string[]>(at + 8),
+                Locales = r.IsDBNull(at + 9) ? null : r.GetFieldValue<string[]>(at + 9),
+                OwnOnly = r.GetBoolean(at + 10),
             }.Normalized(),
         };
 
@@ -623,8 +629,8 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         await ExecuteAsync("UPDATE user_links SET used_at = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2", ct, Bytes(tokenHash), Sql.Time(now))
             .ConfigureAwait(false) == 1;
 
-    public async ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct) =>
-        await ExecuteAsync("DELETE FROM user_links WHERE user_id = $1 AND kind = $2 AND used_at IS NULL", ct, Sql.Text(userId), Sql.Text(kind)).ConfigureAwait(false);
+    public async ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct, bool askedForOnly = false) =>
+        await ExecuteAsync("DELETE FROM user_links WHERE user_id = $1 AND kind = $2 AND used_at IS NULL" + (askedForOnly ? " AND created_by IS NULL" : ""), ct, Sql.Text(userId), Sql.Text(kind)).ConfigureAwait(false);
 
     public async ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct) =>
         await ExecuteAsync("""

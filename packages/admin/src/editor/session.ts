@@ -553,6 +553,7 @@ export class EditorSession {
     for (let rounds = 0; rounds < 8; rounds++) {
       const batch = this.buffer.retry() ?? this.buffer.take();
       if (batch === null) break;
+      const more = this.buffer.pending.length > 0;
       this.state = "saving";
       this.changed();
       try {
@@ -579,6 +580,8 @@ export class EditorSession {
           return path ? [{ path, warning }] : [];
         });
         this.savedAt = result.entry.sys.updatedAt;
+        // More than one batch takes: the ones that follow aren't new rounds.
+        if (more) rounds--;
       } catch (error) {
         if (isConflict(error)) {
           if (!(await this.settle())) return;

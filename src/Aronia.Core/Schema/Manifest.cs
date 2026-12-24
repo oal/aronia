@@ -197,7 +197,7 @@ public sealed record ManifestType
     public IReadOnlyList<ManifestComputed>? Computed { get; init; }
 }
 
-/// <summary>A computed value: its key and shape.</summary>
+/// <summary>A computed value: its key, shape and rules.</summary>
 public sealed record ManifestComputed
 {
     public required string Key { get; init; }
@@ -206,6 +206,15 @@ public sealed record ManifestComputed
     public bool Nullable { get; init; }
     public string? Enum { get; init; }
     public ManifestItem? Item { get; init; }
+
+    /// <summary>The permission a webhook's reader needs to get the value (<c>[RequiresPermission&lt;T&gt;]</c>); nobody writes it.</summary>
+    public string? RequiresPermission { get; init; }
+
+    /// <summary>The value is personal data (<c>[PersonalData]</c>).</summary>
+    public bool PersonalData { get; init; }
+
+    /// <summary>Who reads the value on the Query API (<c>[Visibility]</c>), as a field's (<see cref="ManifestField.Visibility"/>). Absent for every reader.</summary>
+    public IReadOnlyList<string>? Visibility { get; init; }
 }
 
 /// <summary>The items of a <c>list</c> field.</summary>

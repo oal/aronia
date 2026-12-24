@@ -43,9 +43,20 @@ below). The principles below hold in both.
     started, holds a shared advisory lock on the user (taken before its first write); `users.delete` and `users.disable`
     take it exclusively first, so they wait for the user's writes in flight and then remove or revoke what they made; a
     write that gets the lock after they committed finds the token it came with gone or revoked and is refused
-    (`unauthenticated`/`tokenRevoked`). **A write asks about its token again as its transaction begins**, a service's as well as a
-    user's: the request was authenticated before its body arrived, and from a cache another host's revoke doesn't reach
-    ([02](02-architecture.md#processes-and-roles)). A read asks nothing more. Both cancel the user's runs that haven't ended (queued ones at once, running
+    (`unauthenticated`/`tokenRevoked`). **A change of what someone may do excludes their writes the same way**: setting their
+    roles, inviting them again with others, a provider's sign-in that changes their mapped roles, and a recovery that replaces
+    their ways in. What they were writing finishes first, and what comes after goes by the rights left, so nobody gives
+    themselves back what was just taken from them; of two administrators who take each other's roles at once, one does. **A request goes by its token as it is once its body has arrived**, however long that took:
+    its expiry, its revocation, its user and their grants (a service's roles), on every surface that reads a body (the
+    Authoring API, uploads and plans, `/mcp`, the assistant, statistics). The executor asks again for every operation
+    (`TokenAuthenticator.CurrentAsync`), so no endpoint has a rule of its own; only the rights are read anew, narrowed by the scopes
+    the request came with, and what else narrows the actor (its client, session, changeset, withheld personal data) stays. A host that
+    replaces the sign-in (`IAuthoringAuthenticator`) and gives a token's actor less than the token does so with its scopes, which
+    are kept, never with its permissions alone, which are read anew.
+    A write reads them from the database as its transaction begins, so what another host changed counts at once. A read
+    goes by the first look for as long as a new request with the same token would there: up to 10 seconds from when it was read, never past the
+    token's expiry, and not after this process changed a token or a user's access
+    ([02](02-architecture.md#processes-and-roles)). The Query API looks at its tokens after the body. Deleting and disabling both cancel the user's runs that haven't ended (queued ones at once, running
     ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
     access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
     answers a consent page, and looks again there whether the user is disabled, in the lock order
@@ -92,8 +103,11 @@ below). The principles below hold in both.
     checked, so an answer can't be replayed). Attestation statements aren't verified (`none` is accepted): a passkey
     proves possession, not a device model.
   - **Passwords** are off by default (`Aronia:Identity:Passwords`): ASP.NET Core Identity's hasher (PBKDF2 with
-    HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes,
-    and an unknown address costs the same hashing work. TOTP stays after v1.
+    HMAC-SHA512), at least 12 characters, a lockout after 5 failures for 15 minutes, 20 attempts per IP in 15 minutes.
+    An unknown address, an address without a password, a wrong password and a locked account (with the right password too)
+    get the same answer for the same hashing work, which is done before the user is locked (attempts made at once don't wait for each other's), so the page doesn't say which addresses are users. That answer tells everyone
+    that a password stops working for a while after several failed attempts, and names the recovery link. TOTP stays after v1.
+  - **A provider sign-in that fails** shows a message of the host's own, in the person's language. What the provider said goes to the host's log only.
   - **The per-flow throttles count one at a time.** Attempts under one key made at once (password attempts, recovery
     requests, device codes, registrations) wait for each other to be counted, on both storages, so a limit is the number it
     says however the attempts arrive. The cap on unused registered clients is held the same way
@@ -106,8 +120,13 @@ below). The principles below hold in both.
     verified email finds the invited user (with `Provisioning: false` too). **An invitation ends at its person's first
     sign-in**, whichever way they signed in: it lets in someone who has no way in yet, and the page then says to sign in
     as usual. Asking for a recovery link, which anyone can do for any address, doesn't end it.
+    **A recovery link someone asked for themselves ends the same way**: once they have signed in after it was made, they
+    have a way in, and the page says to ask for a new one if it is still needed. **An administrator's doesn't**: it is there to
+    replace the person's ways in, whoever is using them, so it works, and its queued email is sent, whether anyone signs in
+    meanwhile. It ends when it is used, expires, is replaced by another administrator's, or its user is disabled, deleted or linked to a provider.
   - **One link, one way in.** Completing an invitation or a recovery link ends the person's other unused ones, and the
-    emails to them that are queued. Disabling a user ends theirs too, so enabling them again brings none back:
+    emails to them that are queued, except an administrator's recovery link, which only completing one of an administrator's ends;
+    nor does asking for a link on `/auth/recover`, which anyone can. Disabling a user ends theirs too, so enabling them again brings none back:
     `users.recover` makes a new one. What someone asked for on `/auth/recover` a moment before and the job hasn't taken up yet
     is still answered, to the user's own address.
   - **Links handed back** (`delivery: link` on `users.invite` and `users.recover`): the link is the credential and
@@ -524,8 +543,8 @@ the first change, lacks the permission). Roles mapped from an identity provider 
 replaces them (`provider:{name}` grants) without this guard, by design, so a holder whose provider stops mapping the
 role loses it there. A disabled user's grants give
 nothing. `TokenAuthenticator` reads a user's grants with their token and caches both for the same 10 seconds;
-changing a user's roles or state drops that cache at once on the replica that changed it, and another replica goes by the
-old ones for those 10 seconds at most (the rate limits look a token up first, which never lengthens what was read of its user). The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
+changing a user's roles or state drops that cache at once on the replica that changed it, and another replica's reads go by the
+old ones for those 10 seconds at most (a write reads them again; the rate limits look a token up first, which never lengthens what was read of its user). The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
 `content:write` → `content.write`, `assets.upload`, `content.visibility`, `content.backdate`, `assistant.use` and field permissions, `content:publish` → `content.publish`,
 `content:delete` → `content.delete`, `schema:apply` → `schema.apply`, `admin` → everything. Every operation needs its
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a
@@ -889,12 +908,12 @@ so production can't be mistaken for anything else.
     expires, nor when a disabled approver is enabled again. The token-lineage system migrations that revoke legacy tokens
     (of already-deleted or already-disabled users) void approvals given with them in the migration's transaction; the
     next `retention.expired` sweep moves an approved changeset left without an approval back to `in_review` and records
-    `changeset.approvalDropped`, as after `users.disable` or `users.delete`. An expired token's row stays, revoked or not, while a queued or running
+    `changeset.approvalDropped`, as after `users.disable`, `users.delete` or a recovery that replaces a person's ways in. An expired token's row stays, revoked or not, while a queued or running
     run, a scheduled changeset, a schema approval, an approval that counts or a webhook with documents names it, so that a revoke that
     comes later (a service client's rotated secret, a connection's end) stops them (`tokenRevoked`). It goes once nothing names it, so
     there are never more of them than pieces of waiting work. A run resumed after it failed or was cancelled goes on as the
     sign-in that resumed it. A row that is missing was removed by a version that kept only revoked ones: its work goes on. A schema approval goes once another schema is applied
-    (its plan can't run any more; M9-B2), and with it what kept such a row. `users.disable` and `users.delete` hold the user's
+    (its plan can't run any more; M9-B2), and with it what kept such a row. `users.disable`, `users.delete` and a recovery that replaces a person's ways in hold the user's
     access lock exclusively and don't wait for a changeset row (ADR 0022's lock order): they void the approvals and
     leave the stored state to the next sweep. The review view (`changesets.get`, `changesets.diff`) and the list
     (`changesets.list`, with `?state=approved` and `?state=in_review` filtered by it) count approvals the same way as
@@ -1000,9 +1019,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   hide a front end's bug). Fields with a visibility are never indexed for search (full text or vector), so a search
   can't find a public entry by a hidden value. The strictest form, no reader on the Query API, is
   `[Visibility(Visibility.Nobody)]`: the field exists for authoring only. A computed value is a stored field of its
-  own, public by default and not automatically restricted by the visibility of fields it derives from: `[Visibility]`
-  is refused on a computed property (derive it only from fields the intended readers may see, or narrow the entry's
-  visibility).
+  own: it takes a `[Visibility]` as a field does, and none from the fields it is computed from (the build warns,
+  [04](04-schema.md#computed-values-rules)).
 - **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
   required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
   refuses one to an entry that isn't live ([03](03-content-model.md#references)). A schema plan's step that makes a
@@ -1107,13 +1125,13 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 
 *As built (M20-B)*, field visibility, with these differences from the design above:
 
-- **Where it goes.** `[Visibility]` on an entry type's own field (`signedIn`, declared groups, or `Visibility.Nobody`
-  alone), recorded as `fields[].visibility` in the manifest (names sorted). The generator refuses it (ARN0036) on a
-  component's or plain object's field, a computed value, the `[Title]` field, a field the type's route pattern names
+- **Where it goes.** `[Visibility]` on an entry type's own field or computed value (`signedIn`, declared groups, or `Visibility.Nobody`
+  alone), recorded as `fields[].visibility` (`computed[].visibility`) in the manifest (names sorted). The generator refuses it (ARN0036) on a
+  component's or plain object's field, the `[Title]` field, a field the type's route pattern names
   (its own segments; a `ref:` segment's target field on another type isn't checked), `public`, an undeclared group,
   and `nobody` or `signedIn` combined with other names. Its property must be nullable (`string?`, `required string?`
   for a value publishing requires) or a list: a reader it doesn't admit gets the entry without it, and a typed read has
-  it `null` (a list empty).
+  it `null` (a list empty). A computed value's property is `partial`, so that an instance keeps its rule ([04](04-schema.md#computed-values-rules)).
 - **Who reads it.** Its rule is admitted as an entry's is (`VisibilityRule`). A preview reads every group's fields but
   never a `nobody` field (it shows what a member would see); the Authoring API, and a webhook's documents unless it
   has `visibility: public`, read every field. A response that carries a field with a visibility is `private`, as a
@@ -1517,6 +1535,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 | Content that instructs the admin assistant (M22, designed) | Its writes go to a changeset per conversation and never to the shared draft; the loop, not the model, sets the target; it has no tool to publish, approve or change the platform; confirmations go to the person (Apply in the panel) and the host keeps the confirm token ([08](08-agents.md#where-its-writes-go), [ADR 0035](../adr/0035-the-assistant-writes-in-its-own-changeset.md)). Its writes' actor is confined to that changeset (`Actor.ConfinedTo`), so the core refuses content a module's tool writes elsewhere (`outsideChangeset`). Personal data is withheld from entry reads, write results and conflict markers, not from titles, diffs and search; whether content may go to the provider is the operator's decision |
 | Someone spending the host's model budget through the assistant (M22, designed) | Only a session-bound token calls its endpoint, and the session and the person's rights are read again at every step; `assistant.use`; one running turn per person across replicas; a daily budget per person, which charges an estimate when the provider reports no usage, a step limit per turn, a size limit on the conversation and the `assistant` rate policy; off in restored mode |
 | Anonymous searches spending the embedding provider (M10-B) | A query embedding is cached per replica (LRU); a new one counts against the `search` rate policy and the replica's query budget (a rate and a concurrency, apart from the indexer's); past either the search ranks by full text (uncached, with a warning), so cost stays bounded and search keeps answering |
+| Content sent to the embedding provider | With vector search on, the title and `[Searchable]` text of every published entry goes to the configured provider, those of entries only members read included, and so do visitors' searches; fields with a visibility and `[PersonalData]` fields never do ([10](10-platform.md#search)). Which provider may have the rest is the operator's decision |
 | An IPv6 client rotating addresses inside its /64 to get around per-IP throttles (M10-A) | Every per-IP limit and throttle keys on the network: an IPv4 address or an IPv6 /64 (recovery and password attempts too, since M10-A) |
 | A user administrator disables or deletes someone with more rights (as built, M8-A2) | `users.disable`, `users.enable` and `users.delete` need every permission the target holds, in the domain core; since M8-B1 so do `tokens.revoke` on another user's token, `connections.revoke` on another user's connection and `users.invite` of an existing user (it renames them and replaces their pending link), dry runs included |
 | A second identity provider vouching for an address takes over the account of someone who signs in another way (M8-B1) | A trusted email finds only a user with no sign-in method yet, unless the provider sets `LinkByEmail` (its directory's addresses are the people's); the person is told to sign in the usual way, not how; the profile changes only from a linked provider |
