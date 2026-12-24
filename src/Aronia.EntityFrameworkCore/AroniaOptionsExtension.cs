@@ -109,7 +109,9 @@ internal sealed class ContentTypes(SchemaRegistry registry)
             // A type whose old key has gone to another type: the applied model's type under that key isn't this one.
             var history = stored.History;
             var revision = history.RevisionOf(view.Schema.Hash);
-            if (KeyHistory.AnotherRenamedInto(history.Data.Types, code.Key, code.RenamedFrom))
+            // Removing a type leaves no reading of its key, so ask where the older model's other types went. A key it
+            // doesn't have is no sign: the history keeps every rename, also those the code no longer declares.
+            if (view.Schema.Types.Any(t => t.Key != code.Key && KeyHistory.LeadsTo(history.Data.Types, t.Key, code.Key)))
             {
                 throw new InvalidOperationException(
                     $"The content type '{code.Key}' isn't in the applied content model: its key was removed and then given to another type, and this host runs an older model than the database's. Deploy the newer model to this host.");
@@ -134,5 +136,4 @@ internal sealed class ContentTypes(SchemaRegistry registry)
             ? $"The content type '{code.Key}' isn't in the applied content model: this host runs an older model than the database's. Deploy the newer model to this host."
             : $"The content type '{code.Key}' isn't in the applied schema.");
     }
-
 }

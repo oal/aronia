@@ -636,6 +636,27 @@ public sealed class EntityFrameworkBridgeTests
         Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_type_renamed_long_ago_is_still_read_by_an_older_host()
+    {
+        // The code dropped the attribute of an old rename, whose pair the history keeps for good.
+        var currentJson = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        currentJson["hash"] = "sha256:current";
+        var current = ContentSchema.Parse(currentJson.ToJsonString());
+        var newerJson = (JsonObject)currentJson.DeepClone();
+        newerJson["hash"] = "sha256:newer";
+        var newer = ContentSchema.Parse(newerJson.ToJsonString());
+        var data = SchemaHistory.Fold(new SchemaHistoryData { Types = new() { ["person"] = "author" } }, null, current, 2);
+        data = SchemaHistory.Fold(data, current, newer, 3);
+        Assert.Equal("author", data.Types?["person"]);
+        newer.AttachHistory(new SchemaHistory(data, new Dictionary<string, int>(StringComparer.Ordinal) { [current.Hash] = 2, [newer.Hash] = 3 }));
+        var view = new SchemaView(current) { Stored = newer, IsApplied = true, AppliedHash = newer.Hash };
+        Assert.True(view.IsOlder);
+        var types = new ContentTypes(new SchemaRegistry(Model.TestModel.Model, Model.TestModel.Model.Sites));
+
+        Assert.Equal("author", types.Stored(current.FindType("author")!, view).Key);
+    }
+
     private static string RepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
