@@ -1157,7 +1157,9 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   address of a restricted fallback page that later gets a variant of its own in that locale, as for any page with its
   own variant; following it to the page then says `restricted` ([09](09-security.md#visibility-m20)). A fallback route,
   by contrast, serves the fallback's document, so a reader who can't read it gets `restricted` at that address itself.
-  A page published at a path supersedes the redirect there,
+  When routes of two pages leave one path together (a canonical route and a fallback route hidden behind it, or two
+  fallback routes), the old address keeps belonging to the page that was served there: a canonical route over a
+  fallback route, and among fallback routes the oldest entry, as in resolve. A page published at a path supersedes the redirect there,
   and so does one that comes to it because its mount or reference prefix moves, or a fallback route that lands there; a
   page that later gets a variant of its own in that locale keeps the redirect from its old fallback path, and moving
   back takes it again and keeps one redirect at the path it left. A page that leaves its path below a mount or a

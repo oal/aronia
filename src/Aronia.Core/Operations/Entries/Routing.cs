@@ -1394,7 +1394,7 @@ internal static class Routing
             .SelectMany(route => prefixes[route.AnchorRouteId!.Value].Where(p => p.CreatedAt > route.CreatedAt).Select(p =>
                 new RouteRow(route.SiteId, route.Locale, RouteRow.Join(p.Path, route.StoredPath), route.EntryId, RouteRow.Redirect, p.CreatedAt)
                 {
-                    AnchorPath = p.Path, Status = 301, ExpiresAt = p.ExpiresAt,
+                    AnchorPath = p.Path, LeftKind = route.Kind, Status = 301, ExpiresAt = p.ExpiresAt,
                 }))];
     }
 
@@ -1409,7 +1409,12 @@ internal static class Routing
         {
             return;
         }
-        var redirects = earlier.GroupBy(r => (r.SiteId, r.Locale, r.Path)).Select(g => g.MaxBy(r => r.CreatedAt)!).ToList();
+        var redirects = earlier.GroupBy(r => (r.SiteId, r.Locale, r.Path))
+            .Select(g => g.OrderByDescending(r => r.CreatedAt)
+                .ThenBy(r => r.LeftKind == RouteRow.Canonical ? 0 : 1)
+                .ThenBy(r => r.EntryId.ToString(), StringComparer.Ordinal)
+                .First())
+            .ToList();
         var holders = await ctx.Content.FindRouteHoldersAsync([.. redirects.Select(r => (r.SiteId, r.Locale, r.Path))], ct).ConfigureAwait(false);
         await ctx.Content.InsertEarlierRedirectsAsync([.. redirects.Where((_, i) => holders[i].Count == 0)], ct).ConfigureAwait(false);
     }

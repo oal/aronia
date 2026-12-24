@@ -735,7 +735,7 @@ internal static class Publisher
             var prefixes = await Routing.SyncAnchorsAsync(ctx, sites, ids, released, earlierPaths, ct).ConfigureAwait(false);
 
             // A redirect from history at a path a page now holds is superseded (pages that swapped paths leave one behind).
-            await ctx.Content.DeleteHistoryRedirectsAsync([.. outcomes.SelectMany(o => o.CanonicalRoutes).Select(r => (r.SiteId, r.Locale, r.Path))], ct).ConfigureAwait(false);
+            await ctx.Content.DeleteHistoryRedirectsAsync([.. outcomes.SelectMany(o => o.Routes).Select(r => (r.SiteId, r.Locale, r.Path)).Distinct()], ct).ConfigureAwait(false);
             // The same for the descendants that moved with them.
             foreach (var ((site, locale), moved) in movedIn)
             {

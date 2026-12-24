@@ -193,6 +193,12 @@ public sealed record RouteRow(string SiteId, string Locale, string Path, Guid En
     /// <summary>When a redirect from route history stops resolving.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 
+    /// <summary>
+    /// The kind of route that left this path (<c>canonical</c> or <c>fallback</c>), for a redirect from route history
+    /// below an anchor's earlier prefix; null otherwise.
+    /// </summary>
+    public string? LeftKind { get; init; }
+
     /// <summary>The stored row's id, when read from storage.</summary>
     public Guid? Id { get; init; }
 
