@@ -355,6 +355,10 @@ public sealed partial class RemoteMcpTests
         // The last way to sign in goes only when asked explicitly.
         var lastRefused = (await ola.PostJson($"passkeys/{last}/delete")).Problem(HttpStatusCode.Forbidden, "refused", "lastSignInMethod");
         Assert.Contains("recovery link", (string?)lastRefused["detail"], StringComparison.Ordinal);
+        Assert.Contains("recovery-link command", (string?)lastRefused["detail"], StringComparison.Ordinal);
+        Assert.DoesNotContain("invitation", lastRefused.ToJsonString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("recovery-link command", (string?)lastRefused["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("invitation", (string?)lastRefused["hint"], StringComparison.OrdinalIgnoreCase);
         Assert.Empty((await ola.PostJson($"passkeys/{last}/delete", new JsonObject { ["allowLastSignInMethod"] = true })).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
         // The session began with it, so it ended too.
         (await ola.GetJson("passkeys")).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "tokenExpired");

@@ -223,6 +223,7 @@ public sealed class M10BFixTests : IDisposable
             extra: new JsonObject { ["summary"] = "Baking with the kids." }));
         if (index)
         {
+            await host.WaitForEventsAsync(Ct);
             await host.Services.GetRequiredService<VectorIndexer>().RunAsync(Ct);
             await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
         }
@@ -322,6 +323,7 @@ public sealed class M10BFixTests : IDisposable
         var (host, _) = await StartVectorAsync();
         await using var _ = host;
         await SeedAsync(host, index: false);
+        await host.WaitForEventsAsync(Ct);
         var indexer = host.Services.GetRequiredService<VectorIndexer>();
         var store = host.Services.GetRequiredService<VectorStore>();
         await store.EnsureAsync("concepts-v1", 32, Ct);
@@ -349,6 +351,7 @@ public sealed class M10BFixTests : IDisposable
         var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
         var visible = await Entries.CreateAndPublishAsync(host, Entries.Article("second", "Another family choice", author, parent: root,
             extra: new JsonObject { ["summary"] = "A car, a vehicle and some driving." }));
+        await host.WaitForEventsAsync(Ct);
         await host.Services.GetRequiredService<VectorIndexer>().RunAsync(Ct);
         // The nearest document is members-only (as published and as indexed): the anonymous reader gets the next one.
         await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid", cars);

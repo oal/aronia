@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Net;
 using System.Text.Json.Nodes;
 using System.Net.Http.Headers;
@@ -138,23 +139,28 @@ public sealed class M10DFixTests
     }
 
     /// <summary>Follows the feed from a cursor until it ends, a response at a time; each response's items and how long it took.</summary>
-    private static async Task<List<(JsonArray Items, TimeSpan Took)>> FeedPagesAsync(AroniaTestHost host, string since, int limit, Func<List<(JsonArray Items, TimeSpan Took)>, bool> done)
+    private static async Task<List<(JsonArray Items, TimeSpan Took)>> FeedPagesAsync(AroniaTestHost host, string since, int limit,
+        Func<List<(JsonArray Items, TimeSpan Took)>, bool> done, [CallerArgumentExpression(nameof(done))] string waitedFor = "the expected pages")
     {
+        await host.WaitForEventsAsync(Ct);
         var pages = new List<(JsonArray, TimeSpan)>();
         var next = since;
-        for (var attempt = 0; attempt < 2000 && !done(pages); attempt++)
+        for (var page = 0; page < 2000; page++)
         {
             var started = Stopwatch.GetTimestamp();
             var feed = (await host.Query.GetJson($"feed?site=main&limit={limit}&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
             pages.Add(((JsonArray)feed["items"]!.DeepClone(), Stopwatch.GetElapsedTime(started)));
             next = (string)feed["next"]!;
+            if (done(pages))
+            {
+                return pages;
+            }
             if (!(bool)feed["more"]!)
             {
-                // The horizon may hold the last events back a moment.
-                await Task.Delay(50, Ct);
+                throw new InvalidOperationException($"The feed didn't reach {waitedFor} from {since}: it gave {pages.Count} pages and {pages.Sum(p => p.Item1.Count)} items.");
             }
         }
-        return pages;
+        throw new InvalidOperationException($"The feed didn't reach {waitedFor} from {since} in 2000 pages.");
     }
 
     private static HashSet<string> Upserted(IEnumerable<(JsonArray Items, TimeSpan Took)> pages) =>

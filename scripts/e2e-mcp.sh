@@ -21,6 +21,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 PG_PORT="${ARONIA_E2E_MCP_PG_PORT:-55433}"
 CMS_PORT="${ARONIA_E2E_MCP_CMS_PORT:-5183}"
 OIDC_PORT="${ARONIA_E2E_MCP_OIDC_PORT:-3290}"
@@ -64,9 +65,11 @@ step "Postgres, the fake OIDC provider and the sample host"
 node scripts/mcp-claude.mjs oidc "$OIDC_PORT" >"$WORK/oidc.log" 2>&1 &
 OIDC_PID=$!
 if [[ -z "${ARONIA_E2E_HOST_BINARY:-}" ]]; then
-  dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
+  build_retry "$ROOT" "$WORK/build.log" dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
 fi
-dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly >>"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the CLI didn't build"; }
+build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
+  || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
 for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
 (
   cd samples/Example.Cms

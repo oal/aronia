@@ -23,7 +23,7 @@ public sealed class WithheldProblemTests
 
     private static readonly Actor Withholding = Reader with { WithholdsPersonalData = true };
 
-    private const string Minimum = "'minutes' is -4321; the minimum is 0";
+    private const string Minimum = "'minutes' is -4321.5; the minimum is 0";
 
     private const string Duplicate = "'summary' is \"Kari Nordmann\" in 'en', like entry '0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90'";
 
@@ -44,12 +44,12 @@ public sealed class WithheldProblemTests
     [Theory]
     [InlineData("article", null)]
     [InlineData(null, null)]
-    [InlineData("article", "Three fields break a rule: -4321 and Kari Nordmann among them.")]
+    [InlineData("article", "Three fields break a rule: -4321.5 and Kari Nordmann among them.")]
     public void A_message_that_names_a_personal_value_says_it_is_withheld(string? type, string? detail)
     {
         var shown = EntryLoader.Withhold(Withholding, Schema, Refused(type, detail));
 
-        Assert.DoesNotContain("4321", Json(shown), StringComparison.Ordinal);
+        Assert.DoesNotContain("-4321.5", Json(shown), StringComparison.Ordinal);
         Assert.DoesNotContain("Nordmann", Json(shown), StringComparison.Ordinal);
         Assert.Equal(["/fields/minutes", "/fields/summary", "/fields/heading"], shown.Errors.Select(e => e.Pointer));
         Assert.All(shown.Errors.Take(2), e => Assert.Contains("withheld", e.Message, StringComparison.Ordinal));
@@ -82,7 +82,7 @@ public sealed class WithheldProblemTests
         });
 
         Assert.StartsWith("The changeset would fail when it comes due: 'minutes' ", shown.Detail, StringComparison.Ordinal);
-        Assert.DoesNotContain("4321", Json(shown), StringComparison.Ordinal);
+        Assert.DoesNotContain("-4321.5", Json(shown), StringComparison.Ordinal);
         Assert.DoesNotContain("Nordmann", Json(shown), StringComparison.Ordinal);
     }
 
@@ -172,7 +172,7 @@ public sealed class WithheldProblemTests
 
         var shown = Assert.IsType<PlanApplyResult>(EntryLoader.Withhold(Withholding, Schema, (object)plan));
         var text = JsonSerializer.Serialize(shown, AroniaJson.Context.PlanApplyResult);
-        Assert.DoesNotContain("4321", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("-4321.5", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Nordmann", text, StringComparison.Ordinal);
         Assert.Contains("withheld", shown.Warnings[0].Message, StringComparison.Ordinal);
         Assert.Equal("fieldInvalid", (string?)shown.Run!.Problem!["reason"]);

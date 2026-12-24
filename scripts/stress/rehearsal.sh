@@ -26,6 +26,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 PG_PORT="${ARONIA_REHEARSAL_PG_PORT:-55490}"
 CMS_PORT="${ARONIA_REHEARSAL_CMS_PORT:-5240}"
 STAGING_PORT="${ARONIA_REHEARSAL_STAGING_PORT:-5241}"
@@ -79,8 +80,10 @@ cd "$ROOT"
 if [[ "${ARONIA_REHEARSAL_SKIP_BUILD:-0}" != "1" ]]; then
   step "Publishing samples/Example.Cms (Release) and building the CLI (Release)"
   rm -rf "$PUBLISH"
-  dotnet publish samples/Example.Cms -c Release -o "$PUBLISH" -nologo -v q -clp:ErrorsOnly
-  dotnet build src/Aronia.Cli -c Release -nologo -v q -clp:ErrorsOnly
+  build_retry "$ROOT" "$WORK/publish.log" dotnet publish samples/Example.Cms -c Release -o "$PUBLISH" -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/publish.log" >&2; fail "the sample host didn't publish"; }
+  build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -c Release -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
   dotnet build-server shutdown >/dev/null 2>&1 || true
 fi
 [[ -f "$PUBLISH/Example.Cms.dll" ]] || fail "$PUBLISH/Example.Cms.dll is missing"

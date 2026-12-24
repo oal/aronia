@@ -592,12 +592,6 @@ internal static class ModelParser
         return names.Distinct().OrderBy(n => n, StringComparer.Ordinal).ToList();
     }
 
-    /// <summary>A visibility group's name: a lowercase letter, then letters, digits and hyphens, at most 64 characters.</summary>
-    private static readonly Regex GroupPattern = new(@"^[a-z][A-Za-z0-9-]{0,63}\z", RegexOptions.CultureInvariant);
-
-    /// <summary>The names no group can have: the visibilities that aren't groups.</summary>
-    private static readonly string[] ReservedGroups = ["public", "signedIn", "nobody"];
-
     /// <summary>The visibility groups the model assembly declares (<c>[assembly: VisibilityGroup]</c>), sorted by name.</summary>
     public static GroupsModel ParseGroups(Compilation compilation)
     {
@@ -614,10 +608,10 @@ internal static class ModelParser
             var renamed = attribute.NamedArguments.FirstOrDefault(a => a.Key == "RenamedFrom").Value is { Kind: TypedConstantKind.Array, IsNull: false } array
                 ? array.Values.Select(v => v.Value as string).OfType<string>().ToList()
                 : [];
-            if (!GroupPattern.IsMatch(name) || ReservedGroups.Contains(name))
+            if (!Aronia.VisibilityGroupNames.IsDeclaredName(name))
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, $"[VisibilityGroup(\"{name}\")]",
-                    "a group's name starts with a lowercase letter and holds letters, digits and hyphens (public, signedIn and nobody are reserved)"));
+                    "a group's name has 1 to 64 ASCII characters: a lowercase letter, then letters, digits and hyphens (public, signedIn and nobody are reserved)"));
                 continue;
             }
             if (groups.Any(g => g.Name == name))
@@ -1083,6 +1077,16 @@ internal static class ModelParser
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
                     "a computed value is a primitive (text, a number, bool, decimal, a date or time, an enum, a Slug) or a list of them"));
                 return null;
+            }
+            foreach (var attribute in property.GetAttributes())
+            {
+                var attributeName = attribute.AttributeClass?.ToDisplayString();
+                if (attributeName is "Aronia.SearchableAttribute" or "Aronia.FilterableAttribute" or "Aronia.SortableAttribute" or "Aronia.RetiredAttribute" or "Aronia.RenamedFromAttribute")
+                {
+                    var name = attribute.AttributeClass!.Name;
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
+                        $"[{name.Substring(0, name.Length - "Attribute".Length)}] doesn't apply to a computed value: it is never searched, filtered, sorted, retired or renamed"));
+                }
             }
             return new FieldModel(
                 CamelCase(property.Name), property.Name, kind, format, accessor, Required: false, Nullable: clrNullable, ClrNullable: clrNullable,

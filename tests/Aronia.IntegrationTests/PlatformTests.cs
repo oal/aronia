@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -521,21 +522,15 @@ public sealed class PlatformTests
             .Problem(HttpStatusCode.Unauthorized, "unauthenticated", "tokenExpired");
     }
 
-    /// <summary>Runs the dispatcher and the sender until <paramref name="done"/> (events of other tests' transactions can hold the log back a moment).</summary>
-    private static async Task DeliverAsync(AroniaTestHost host, Func<bool> done)
+    /// <summary>Runs the dispatcher and the sender once over everything committed, after waiting for it to pass the event log's horizon.</summary>
+    private static async Task DeliverAsync(AroniaTestHost host, Func<bool> done, [CallerArgumentExpression(nameof(done))] string waitedFor = "the delivery")
     {
-        var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
-        var sender = host.Services.GetRequiredService<WebhookSender>();
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!done())
+        await host.WaitForEventsAsync(Ct);
+        await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+        await host.Services.GetRequiredService<WebhookSender>().RunAsync(Ct);
+        if (!done())
         {
-            Assert.True(DateTime.UtcNow < deadline, "the webhook deliveries arrive");
-            await dispatcher.RunAsync(Ct);
-            await sender.RunAsync(Ct);
-            if (!done())
-            {
-                await Task.Delay(100, Ct);
-            }
+            throw new InvalidOperationException($"The webhook deliveries didn't reach {waitedFor}.");
         }
     }
 }

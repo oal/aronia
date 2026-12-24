@@ -577,6 +577,137 @@ public sealed partial class RemoteMcpTests
         }
     }
 
+    [Fact]
+    public async Task Approval_questions_that_time_out_return_the_url_and_a_note_for_review_and_publish()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Approvals:Clients:0"] = "agent" });
+        var host = setup.Host;
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser, scope: "content:read content:write content:publish");
+        var token = (string)tokens["access_token"]!;
+        var session = (await McpAsync(setup, token, Initialize(capabilities: """{"elicitation":{"form":{},"url":{}}}"""))).Session!;
+        var created = await McpAsync(setup, token, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_entry","arguments":{"type":"author","fields":{"name":"Ada"}}}}""", session);
+        var changeset = (string)JsonNode.Parse((string)created.Message["result"]!["content"]![0]!["text"]!)!["target"]!["changeset"]!["id"]!;
+        var approvalUrl = host.Address!.ToString().TrimEnd('/') + $"/admin/changesets/{changeset}";
+        async Task<JsonObject> AskAndTimeoutAsync(string tool, string arguments, int id)
+        {
+            using var http = new HttpClient(new SocketsHttpHandler { ResponseDrainTimeout = TimeSpan.Zero });
+            var call = $$$$$"""{"jsonrpc":"2.0","id":{{{{{id}}}}},"method":"tools/call","params":{"name":"{{{{{tool}}}}}","arguments":{{{{{arguments}}}}}}}""";
+            using var calling = await http.SendAsync(McpRequest(setup, token, call, session), HttpCompletionOption.ResponseHeadersRead, Ct);
+            using var reader = new StreamReader(await calling.Content.ReadAsStreamAsync(Ct));
+            JsonObject? Message(string line) => line.StartsWith("data: ", StringComparison.Ordinal) ? JsonNode.Parse(line["data: ".Length..]) as JsonObject : null;
+            JsonObject? question = null;
+            for (string? line; (line = await reader.ReadLineAsync(Ct)) is not null;)
+            {
+                if (Message(line) is { } message && (string?)message["method"] == "elicitation/create")
+                {
+                    question = message;
+                    break;
+                }
+            }
+            Assert.NotNull(question);
+            Assert.Equal("url", (string?)question["params"]!["mode"]);
+            host.Clock.Advance(OperationExecutor.ConfirmTokenLifetime);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            JsonObject? answer = null;
+            for (string? line; (line = await reader.ReadLineAsync(timeout.Token)) is not null;)
+            {
+                if (Message(line) is { } message && !message.ContainsKey("method") && (int?)message["id"] == id)
+                {
+                    answer = message;
+                    break;
+                }
+            }
+            Assert.NotNull(answer);
+            return answer;
+        }
+
+        // request_review has already put the changeset in review: the timeout still returns that result and the URL.
+        var reviewedAnswer = await AskAndTimeoutAsync("request_review", $$$"""{"changeset": "{{{changeset}}}"}""", 4);
+        var reviewedResult = reviewedAnswer["result"]!.AsObject();
+        Assert.False((bool?)reviewedResult["isError"] == true, reviewedAnswer.ToJsonString());
+        var reviewed = JsonNode.Parse((string)reviewedResult["content"]![0]!["text"]!)!;
+        Assert.Equal("in_review", (string?)reviewed["state"]);
+        Assert.Equal(approvalUrl, (string?)reviewed["approvalUrl"]);
+        Assert.Equal(approvalUrl, (string?)reviewed["approval"]!["url"]);
+        Assert.False((bool?)reviewed["approval"]!["elicited"]);
+        Assert.Equal("timeout", (string?)reviewed["approval"]!["action"]);
+        Assert.True((bool?)reviewed["approval"]!["timedOut"]);
+        Assert.Contains("Nobody answered", (string?)reviewed["approval"]!["message"], StringComparison.Ordinal);
+
+        // publish_changeset refused for want of an approval keeps approvalRequired, the URL and the timed-out note.
+        var publishAnswer = await AskAndTimeoutAsync("publish_changeset", $$$"""{"changeset": "{{{changeset}}}"}""", 5);
+        var publishResult = publishAnswer["result"]!.AsObject();
+        Assert.True((bool?)publishResult["isError"] == true, publishAnswer.ToJsonString());
+        var error = JsonNode.Parse((string)publishResult["content"]![0]!["text"]!)!["error"]!;
+        Assert.Equal("refused", (string?)error["code"]);
+        Assert.Equal("approvalRequired", (string?)error["reason"]);
+        Assert.Equal(approvalUrl, (string?)error["approvalUrl"]);
+        Assert.Equal(approvalUrl, (string?)error["approval"]!["url"]);
+        Assert.False((bool?)error["approval"]!["elicited"]);
+        Assert.Equal("timeout", (string?)error["approval"]!["action"]);
+        Assert.True((bool?)error["approval"]!["timedOut"]);
+        Assert.Contains("Nobody answered", (string?)error["approval"]!["message"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_confirmation_question_ends_with_a_typed_answer_after_the_confirm_tokens_lifetime()
+    {
+        await using var setup = await StartAsync();
+        var host = setup.Host;
+        var home = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Welcome" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{home}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser, scope: "content:read content:write content:publish");
+        var token = (string)tokens["access_token"]!;
+        var session = (await McpAsync(setup, token, Initialize(capabilities: """{"elicitation":{"form":{}}}"""))).Session!;
+        var edited = await McpAsync(setup, token, """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"update_entry","arguments":{"entry":""" + JsonSerializer.Serialize(home) + ""","set":{"heading":"Asked"}}}}""", session);
+        var changeset = (string)JsonNode.Parse((string)edited.Message["result"]!["content"]![0]!["text"]!)!["target"]!["changeset"]!["id"]!;
+        using var http = new HttpClient(new SocketsHttpHandler { ResponseDrainTimeout = TimeSpan.Zero });
+        using var calling = await http.SendAsync(McpRequest(setup, token,
+            $$$$$"""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"publish_changeset","arguments":{"changeset":"{{{{{changeset}}}}}"}}}""", session),
+            HttpCompletionOption.ResponseHeadersRead, Ct);
+        using var reader = new StreamReader(await calling.Content.ReadAsStreamAsync(Ct));
+        JsonObject? Message(string line) => line.StartsWith("data: ", StringComparison.Ordinal) ? JsonNode.Parse(line["data: ".Length..]) as JsonObject : null;
+        JsonObject? question = null;
+        for (string? line; (line = await reader.ReadLineAsync(Ct)) is not null;)
+        {
+            if (Message(line) is { } message && (string?)message["method"] == "elicitation/create")
+            {
+                question = message;
+                break;
+            }
+        }
+        Assert.NotNull(question);
+        // While the question waits, another operation runs: no database connection or lock is held meanwhile.
+        (await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Ada" } })).Expect(HttpStatusCode.Created);
+        host.Clock.Advance(OperationExecutor.ConfirmTokenLifetime);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        JsonObject? answer = null;
+        for (string? line; (line = await reader.ReadLineAsync(timeout.Token)) is not null;)
+        {
+            if (Message(line) is { } message && !message.ContainsKey("method") && (int?)message["id"] == 4)
+            {
+                answer = message;
+                break;
+            }
+        }
+        Assert.NotNull(answer);
+        var result = answer["result"]!.AsObject();
+        var text = (string)result["content"]![0]!["text"]!;
+        Assert.True((bool?)result["isError"] == true, text);
+        var error = JsonNode.Parse(text)!["error"]!;
+        Assert.Equal("unavailable", (string?)error["code"]);
+        Assert.Equal("confirmationTimeout", (string?)error["reason"]);
+        Assert.Contains("minutes", (string?)error["message"], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Welcome", (string?)(await host.Query.GetJson("sites/main/resolve?path=/")).Json["entry"]!["fields"]!["heading"]);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("""{ "role": "editor", "types": ["article"] }""")]
