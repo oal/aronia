@@ -25,7 +25,7 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
             ? new Visitor(bridge).Visit(queryExpression)
             : queryExpression;
 
-    private sealed record ResolvedField(Type EntryType, PropertyInfo Property, FieldSchema Field, string Key);
+    private sealed record ResolvedField(Type EntryType, PropertyInfo Property, FieldSchema Field, string Key, bool SortsByKey);
 
     private sealed class Visitor(AroniaOptionsExtension bridge) : ExpressionVisitor
     {
@@ -55,7 +55,7 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
                 CheckUse(node);
                 return base.VisitMethodCall(node);
             }
-            var (entryType, property, field, key) = resolved;
+            var (entryType, property, field, key, _) = resolved;
             var method = field.Kind switch
             {
                 FieldKind.Ref => ReferenceMethod,
@@ -95,7 +95,7 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
                 || StripConvert(body) != body
                 || body is not MethodCallExpression call
                 || Resolve(call) is not { } field
-                || !field.Field.SortsByKey)
+                || !field.SortsByKey)
             {
                 return false;
             }
@@ -155,24 +155,91 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
             var (_, current) = bridge.Types.Current(entryType, _view);
             var codeField = current.FindField(key)
                 ?? throw new InvalidOperationException($"{entryType.Name}.{property.Name} isn't a content field of '{current.Key}'.");
-            var (_, schema) = bridge.Types.Find(entryType, _view);
-            // While a schema plan is pending the applied schema can still hold the field under its earlier key (a rename).
-            FieldSchema field;
-            if (schema.FindField(key) is { } readField)
+            var schema = bridge.Types.Stored(current, _view);
+            // The applied model can hold the field under another key: an earlier key while a plan is pending, or a
+            // newer key a model applied on another host renamed it to. Tell which field it is by key history; if it is
+            // gone, or more than one field could be it, don't guess (an empty answer would look like no content).
+            FieldSchema? stored = null;
+            if (_view.IsOlder)
             {
-                field = readField;
+                var history = _view.StoredSchema.History;
+                var revision = history.RevisionOf(_view.Schema.Hash);
+                var taken = history.Data.Taken?.GetValueOrDefault(schema.Key)?.GetValueOrDefault(codeField.Key);
+                var reading = taken?.FirstOrDefault(r => revision < r.Until);
+                IReadOnlyList<string>? mappedKeys = null;
+                if (reading is not null)
+                {
+                    mappedKeys = reading.Fields;
+                }
+                else if (history.Data.Fields?.GetValueOrDefault(schema.Key) is { } renames && renames.TryGetValue(codeField.Key, out var renamed) && renamed != codeField.Key)
+                {
+                    mappedKeys = [renamed];
+                }
+                if (mappedKeys is not null)
+                {
+                    if (mappedKeys.Count != 1 || schema.FindField(mappedKeys[0]) is not { } mapped)
+                    {
+                        throw Unresolved(entryType, property, key, schema);
+                    }
+                    stored = mapped;
+                }
             }
-            else if (schema.Fields.FirstOrDefault(f => codeField.ReadKeys.Contains(f.Key)) is { } earlier)
+            var candidates = new List<FieldSchema>();
+            void Add(FieldSchema? candidate)
             {
-                field = earlier;
-                key = earlier.Key;
+                if (candidate is not null && candidates.All(c => c.Key != candidate.Key))
+                {
+                    candidates.Add(candidate);
+                }
             }
-            else
+            if (stored is null)
             {
-                throw new InvalidOperationException($"{entryType.Name}.{property.Name} isn't a content field of '{schema.Key}'.");
+                if (codeField.NewerKeys.Count > 0)
+                {
+                    foreach (var newer in codeField.NewerKeys)
+                    {
+                        Add(schema.FindField(newer));
+                    }
+                    if (candidates.Count == 0)
+                    {
+                        throw Unresolved(entryType, property, key, schema);
+                    }
+                    if (schema.FindField(codeField.Key) is { } same && candidates.All(c => c.Key != same.Key))
+                    {
+                        throw Unresolved(entryType, property, key, schema);
+                    }
+                }
+                else
+                {
+                    Add(schema.FindField(codeField.Key));
+                    foreach (var earlier in codeField.EarlierKeys)
+                    {
+                        Add(schema.FindField(earlier));
+                    }
+                    foreach (var other in schema.Fields.Where(f => f.EarlierKeys.Contains(codeField.Key)))
+                    {
+                        Add(other);
+                    }
+                    if (candidates.Count != 1)
+                    {
+                        throw Unresolved(entryType, property, key, schema);
+                    }
+                }
+                stored = candidates[0];
             }
-            return new ResolvedField(entryType, property, field, key);
+            if (codeField.Kind != stored.Kind || codeField.Format != stored.Format || codeField.Item?.Kind != stored.Item?.Kind || codeField.Item?.Format != stored.Item?.Format)
+            {
+                throw new InvalidOperationException(_view.IsOlder
+                    ? $"{entryType.Name}.{property.Name} ('{codeField.Key}') is a {stored.Kind} field in the applied content model, not the {codeField.Kind} this host's model has: this host runs an older model than the database's. Deploy the newer model to this host."
+                    : $"{entryType.Name}.{property.Name} is a {stored.Kind} field in '{schema.Key}', not a {codeField.Kind} field.");
+            }
+            return new ResolvedField(entryType, property, codeField, stored.Key, stored.SortsByKey);
         }
+
+        private InvalidOperationException Unresolved(Type entryType, PropertyInfo property, string key, ContentTypeSchema schema) =>
+            new(_view.IsOlder
+                ? $"{entryType.Name}.{property.Name} ('{key}') isn't a field of the applied content model, or can't be told which field it is there: this host runs an older model than the database's. Deploy the newer model to this host."
+                : $"{entryType.Name}.{property.Name} isn't a content field of '{schema.Key}'.");
 
         private static LambdaExpression? Lambda(Expression argument)
         {

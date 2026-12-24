@@ -96,4 +96,31 @@ internal sealed class ContentTypes(SchemaRegistry registry)
         var (info, _) = Find(clr, view);
         return (info, view.Schema.FindType(info.Key)!);
     }
+
+    /// <summary>
+    /// The applied model's type for a code type, through the key history: a newer applied model may have renamed the
+    /// type, and a pending plan may still store its earlier key.
+    /// </summary>
+    public ContentTypeSchema Stored(ContentTypeSchema code, SchemaView view)
+    {
+        var stored = view.StoredSchema;
+        if (stored.FindType(code.Key) is { } same)
+        {
+            return same;
+        }
+        if (stored.FindTypeOrAlias(code.Key) is { } alias)
+        {
+            return alias;
+        }
+        foreach (var earlier in code.RenamedFrom)
+        {
+            if (stored.FindType(earlier) is { } old)
+            {
+                return old;
+            }
+        }
+        throw new InvalidOperationException(view.IsOlder
+            ? $"The content type '{code.Key}' isn't in the applied content model: this host runs an older model than the database's. Deploy the newer model to this host."
+            : $"The content type '{code.Key}' isn't in the applied schema.");
+    }
 }

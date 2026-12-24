@@ -351,6 +351,74 @@ public sealed class EntityFrameworkBridgeTests
         }
     }
 
+    private static async Task<AroniaTestHost> OlderHostAsync() =>
+        await AroniaTestHost.StartAsync<RunningHostTests.Versioned>(cms => cms.AddSite<Model.MainSite>().AddSite<Model.DocsSite>());
+
+    private static void Remove(JsonObject manifest, string type, string key) =>
+        SchemaPlanTests.Type(manifest, type)["fields"]!.AsArray().Remove(RunningHostTests.Field(manifest, type, key));
+
+    [Fact]
+    public async Task An_older_host_reads_a_renamed_field_by_its_applied_key_and_uses_its_applied_sort_rule()
+    {
+        await using var host = await OlderHostAsync();
+        var root = await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("home", "Home", "main", extra: new JsonObject { ["summary"] = "Short", ["tagline"] = "Ålesund" }));
+        var first = Guid.Parse(root);
+        var second = Guid.Parse(await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("two", "Two", "main", parent: root, extra: new JsonObject { ["summary"] = "Long", ["tagline"] = "Alta" })));
+        var beforeSql = TestModelDb(host).Published<Model.LandingPage>(Model.MainSite.Definition, "en")
+            .Where(d => d.Field(p => p.Summary) == "Short").ToQueryString();
+
+        await using var newer = await RunningHostTests.Versioned.StartAsync(host, "sha256:newer", m =>
+        {
+            RunningHostTests.Rename(m, "landingPage", "summary", "lead");
+            RunningHostTests.Field(m, "landingPage", "tagline")["sortable"] = true;
+        });
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var query = pages.Where(d => d.Field(p => p.Summary) == "Short").Select(d => new { d.Id, Summary = d.Field(p => p.Summary), d.Entry });
+        var afterSql = query.ToQueryString();
+        Assert.Contains("-> 'fields' -> 'lead'", afterSql, StringComparison.Ordinal);
+        Assert.DoesNotContain("-> 'fields' -> 'summary'", afterSql, StringComparison.Ordinal);
+        Assert.NotEqual(beforeSql, afterSql);
+        var found = await query.SingleAsync(Ct);
+        Assert.Equal((first, "Short", "Short"), (found.Id.Id, found.Summary, found.Entry.Summary));
+        Assert.Equal(1, await pages.CountAsync(d => d.Field(p => p.Summary) == "Long", Ct));
+
+        // The applied model made tagline sortable, and its plan filled the stored sort keys: order by them.
+        var sorted = pages.OrderBy(d => d.Field(p => p.Tagline)).Select(d => d.Id);
+        Assert.Contains("sort_keys ->> 'tagline'", sorted.ToQueryString(), StringComparison.Ordinal);
+        var expected = (await newer.Query.GetJson("entries?site=main&type=landingPage&locale=en&sort=tagline")).Expect(HttpStatusCode.OK).Json["items"]!
+            .AsArray().Select(i => Guid.Parse((string)i!["id"]!)).ToList();
+        Assert.Equal(expected, (await sorted.ToListAsync(Ct)).Select(r => r.Id).ToList());
+        Assert.Contains(second, expected);
+    }
+
+    [Fact]
+    public async Task An_older_host_refuses_a_field_the_applied_model_removed()
+    {
+        await using var host = await OlderHostAsync();
+        var page = await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("one", "One", "main", extra: new JsonObject { ["tagline"] = "Tag" }));
+        await using (var newer = await RunningHostTests.Versioned.StartAsync(host, "sha256:newer", m => Remove(m, "landingPage", "tagline")))
+        {
+            (await newer.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        }
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        // Other fields still read, by the newer model.
+        Assert.Equal(Guid.Parse(page), (await pages.Select(d => d.Id).SingleAsync(Ct)).Id);
+        var refused = Assert.Throws<InvalidOperationException>(() => pages.Where(d => d.Field(p => p.Tagline) == "Tag").ToQueryString());
+        Assert.Contains("Tagline", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
+    }
+
     private static string RepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

@@ -1062,6 +1062,12 @@ var rows = await (
   lambda that casts the property to anything but its nullable form. The property names its field by the generator's
   rule (camel case), checked against the schema. Like the Query API's filters, it reads the current key; a field
   rename projects the type's documents again under it (04), so documents published before the rename are found.
+  On a host running an older model than the database's applied one (`SchemaFollower`), it follows the applied model as
+  the Query API and typed reads do: the field is found by key history, under the key the applied model gives it now,
+  and the applied model's kind and whether a text field sorts by its stored key are used. A field removed from the
+  applied model, or case that can't be told apart, is refused at query compilation with an error naming the field and
+  saying that the host runs an older model, never answered as empty; filter, sort and field visibility rules are the
+  applied model's where the bridge applies them (`ContentSchema.Follow`).
   A direct `OrderBy`, `OrderByDescending`, `ThenBy` or `ThenByDescending` whose key selector is exactly
   `d.Field(x => x.SomeText)` on a `[Sortable]` text field sorts by that field's stored language key
   (`nullif(sort_keys ->> 'field', '!!') COLLATE "C"`, `DocumentSql.SortKey` and the `aronia_s_{type}_{field}` index),
@@ -1093,8 +1099,8 @@ var rows = await (
   queries follow a schema plan as other contexts do.
 - **Schema plans applied while the app runs.** EF Core caches a query by its expression, which doesn't carry what
   the bridge read from the schema (a field's key, whether a text field sorts by its stored key). `Published<T>` puts
-  the read schema's hash, hashed to hex, in a comment in its SQL, so a plan applied on a running host changes the
-  cache key. A query built again with `Published<T>` (with the same shape, in the same context or a new one) then
+  the code's and the applied schema's hashes, hashed to hex, in a comment in its SQL, so a plan applied on a running
+  host, or a newer model another host applied and this one followed, changes the cache key. A query built again with `Published<T>` (with the same shape, in the same context or a new one) then
   compiles with the applied keys and sorts: a direct sort on a field that became `[Sortable]`, and a field renamed by
   the plan (read under its applied key while the plan waits, then its new key), agree with the Query API afterwards,
   and a query with captured parameters changes with it. An `IQueryable` built before the plan and kept, then run
