@@ -185,7 +185,7 @@ public sealed class IndexedTextTests
             (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
         }
         EditedModel.Use(Indexed);
-        await using var next = await host.StartReplicaAsync();
+        await using var next = await OnceMadeAsync(() => host.StartReplicaAsync());
         Assert.Equal(1, await CountIndexAsync(next));
     }
 
@@ -211,18 +211,25 @@ public sealed class IndexedTextTests
         // It can be mended there too.
         (await Cs.PatchAsync(host, author, null, new JsonObject { ["handle"] = "ola" })).Expect(HttpStatusCode.OK);
         (await PublishAsync(host, author)).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PostJson("schema/apply", new JsonObject())).Expect(HttpStatusCode.OK);
+        await OnceMadeAsync(async () =>
+        {
+            var applied = await host.Authoring.PostJson("schema/apply", new JsonObject());
+            return applied.Status == HttpStatusCode.Conflict ? throw new InvalidOperationException((string?)applied.Json["detail"]) : applied.Expect(HttpStatusCode.OK);
+        });
         Assert.Equal(1, await CountIndexAsync(host));
     }
 
-    [Fact]
-    public async Task An_index_waits_for_the_transactions_that_can_read_a_text_from_before_it_was_shortened()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_index_waits_for_the_transactions_from_before_a_text_was_shortened(bool inAnotherDatabase)
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "Only Postgres indexes rows that were replaced; SQLite has no such limit.");
         EditedModel.Use(_ => { });
         await using var host = await EditedModel.StartAsync();
         var author = await Entries.CreateAndPublishAsync(host, Author(Text(4000)));
-        await using var reader = await TestDb.OpenAsync(host);
+        await using var other = inAnotherDatabase ? await Hosts.StartAsync() : null;
+        await using var reader = await TestDb.OpenAsync(other ?? host);
         await using (var open = await reader.BeginAsync())
         {
             // A transaction with an id keeps what was there when it began.
@@ -234,8 +241,26 @@ public sealed class IndexedTextTests
             Assert.Contains("'author.handle' can't be made yet", stopped.Message, StringComparison.Ordinal);
             await open.RollbackAsync(TestContext.Current.CancellationToken);
         }
-        await using var next = await host.StartReplicaAsync();
+        await using var next = await OnceMadeAsync(() => host.StartReplicaAsync());
         Assert.Equal(1, await CountIndexAsync(next));
+    }
+
+    /// <summary>What makes an index after a text was shortened, once no transaction from before that is open: the other tests' on the same server count too.</summary>
+    private static async Task<T> OnceMadeAsync<T>(Func<Task<T>> make)
+    {
+        var until = DateTimeOffset.UtcNow.AddSeconds(60);
+        while (true)
+        {
+            try
+            {
+                return await make();
+            }
+            catch (Exception ex) when (ex is AroniaStartupException or InvalidOperationException && ex.Message.Contains("can't be made yet", StringComparison.Ordinal)
+                && DateTimeOffset.UtcNow < until)
+            {
+                await Task.Delay(200, TestContext.Current.CancellationToken);
+            }
+        }
     }
 
     [Fact]
