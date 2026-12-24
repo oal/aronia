@@ -198,11 +198,11 @@ extracts and registers trusted documents. As built (M9-B1): the model build writ
 ## The client and the typed query builder
 
 ```ts
-import { createClient } from "@aronia-cms/client";
+import { aroniaUrl, createClient } from "@aronia-cms/client";
 import { schema, type Schema } from "./aronia.gen";
 
 export const cms = createClient<Schema>({
-  baseUrl: process.env.ARONIA_URL!,
+  baseUrl: aroniaUrl("http://localhost:5180"),   // ARONIA_URL; the address here is development's
   site: "main",
   token: process.env.ARONIA_READ_TOKEN,   // optional for public sites; server-only
   schema,
@@ -396,7 +396,7 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
   a failed `fetch`, which becomes a plain error. In development (`isDevelopment()`) the original is thrown, for the starters'
   error pages to show. Await reads inside the function: one returned as an unawaited promise is thrown as it is, and its cache
   tags are missed.
-- `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site })` wraps the server entry's `fetch` (`src/server.ts`): the preview
+- `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site, contentSecurity, frameAncestors })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in
   development (`isDevelopment()`: Vite's `import.meta.env.DEV`, else `NODE_ENV=development`), where a dev server, which
@@ -548,8 +548,39 @@ site app asks nothing more than before: its client has its site.
 mounts `aroniaHandler()`, `src/server/page.ts` is `createServerFn(…).validator(pathInput).handler(({ data }) =>
 loadPage(cms, data))`, and `routes/$.tsx` (which also matches `/`) loads it, builds the head with `seoHead` and renders
 `<AroniaPreview session={preview}><PageTemplate templates={templates} page={page} /></AroniaPreview>`. Templates use
-`RichText`, `Image` and `useEditable` from the adapter. `ARONIA_URL` configures the client (default
-`http://localhost:5180`); a production build is served with `srvx`.
+`RichText`, `Image` and `useEditable` from the adapter. A production build is served with `srvx`.
+
+#### Where the CMS is
+
+A JavaScript front end reads the CMS's address from `ARONIA_URL`, through `aroniaUrl()`. Under a dev server and in tests under Vitest (`VITEST`; `NODE_ENV=test` alone doesn't count, since a deployed server may have it) it has a default
+(`http://localhost:5180`, or the project's `--cms-port`). Anywhere else there is none: a deployment that forgot the variable says so at once rather than looking for a CMS
+on its own machine.
+
+| Front end | Building without `ARONIA_URL` | Starting the build without it |
+| --- | --- | --- |
+| TanStack Start | works: the build doesn't read the CMS | `aroniaHandler()` throws as the server loads, and `srvx` exits with 1 |
+| Astro, rendered on demand (the starter) | works | the built server's entry says so and exits with 1 (`aronia()` in `astro.config.mjs`) |
+| Astro, static | fails: the build reads the CMS | there is no server |
+| Astro, mixed: rendered on demand, with prerendered pages | fails: one prerendered page is enough, since the middleware and its client are loaded for it | as rendered on demand |
+
+An app may give its client the address another way (`createClient({ baseUrl })`). Everything that has the client then uses the client's address: Astro's middleware, and in
+TanStack Start `loadPage` and `withRequest`. Two things ask for the variable as the server starts, before the client is loaded, and are told: `aroniaHandler({ baseUrl: cms.baseUrl })`,
+which needs the address for the preview routes and the statistics, and Astro's integration, `aronia({ requireUrl: false })`. An Astro site without the integration starts without the
+variable; if its client has no address either, every page fails with the same message in the log, since Astro loads the middleware at the first request. The Razor front end
+reads in process and has no such variable.
+
+#### Protective headers
+
+The adapters send `nosniff`, a referrer policy and `frame-ancestors` with every page, and with the option `contentSecurity` a full
+`Content-Security-Policy`, which the starters set ([09](09-security.md#a-sites-pages)). In TanStack Start the option is `aroniaHandler`'s, and the app's router takes
+`ssr: routerNonce()`, which marks the router's own scripts; without that they are blocked and the page doesn't hydrate. A page is then read
+whole before it is sent, not streamed. In Astro it is the integration's, `aronia({ contentSecurity })` from `@aronia-cms/astro/integration`, which sets Astro's
+`security.csp`; the middleware adds the other headers. In Razor it is `RazorSiteOptions.ContentSecurity`.
+
+Who may show the site in a frame is an option of its own, with or without that policy: `frameAncestors: ["https://partner.example.com"]` on `aroniaHandler` and
+`aroniaMiddleware`, `RazorSiteOptions.FrameAncestors` in Razor. A policy the app sets on a response itself wins over both options,
+except that Astro, with `contentSecurity`, writes its own over one in `Astro.response.headers`; a page there says `Astro.csp?.insertDirective("frame-ancestors 'none'")`
+([09](09-security.md#a-sites-pages)).
 
 ## The Razor front end (M19)
 
@@ -940,7 +971,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   `Field`) and a shared component's in its own entry, from its root (`{id}:{locale}:text`, in the locale its document was read
   in), wherever it is placed. After a draft change the overlay loads the
   page again in the same slot, as with Astro. In the pane the response allows the admin's origin in `frame-ancestors` and drops
-  `X-Frame-Options`, unless the app sends a `Content-Security-Policy` of its own, which must then name `SiteRequest.Preview.AdminOrigin`.
+  `X-Frame-Options`. An app that sends a `frame-ancestors` of its own must name `SiteRequest.Preview.AdminOrigin` in it
+  ([09](09-security.md#a-sites-pages)).
 - **The overlay's script** is `@aronia-cms/preview`'s, built by `packages/razor` and embedded in `Aronia.Razor` when that is built or packed
   ([02](02-architecture.md#net-nuget)). A site that uses the package needs no Node.
 
@@ -1437,11 +1469,11 @@ admin's origin and the site must let the admin frame it.
   `aronia:patch` as a plain text field changes ([Editing on the page](#editing-on-the-page)), accepted as a highlight
   is. The admin posts only to the preview URL's origin and accepts only from its frame's window and that origin.
 - **Framing.** The admin's CSP has `frame-src <the preview URL's origin>` (and still `frame-ancestors 'none'`). The
-  site must allow the admin to frame its preview pages: no `X-Frame-Options: DENY`/`SAMEORIGIN` on them, and a
-  `Content-Security-Policy: frame-ancestors` that includes the admin's origin (for example `frame-ancestors 'self'
-  https://cms.example.com`) if it sends one. The cookies are `SameSite=None; Secure; Partitioned`, so the preview works
-  in the frame when the admin and the site are on different sites. The adapters and the starters send no framing
-  headers; a site that adds them adds the admin's origin.
+  site's pages say `frame-ancestors 'self'`, and in a preview whose admin origin the host confirmed that origin too, so the pane frames them and no other site
+  does ([09](09-security.md#a-sites-pages)). A site that sends framing headers of its own must let the admin's origin in: no `X-Frame-Options:
+  DENY`/`SAMEORIGIN` on preview pages, and the origin in its `frame-ancestors`. The cookies are `SameSite=None; Secure; Partitioned`, so the preview works
+  in the frame when the admin and the site are on different sites. Once a preview's token has
+  stopped working its page is a visitor's again, which an admin on another origin can't frame: the pane renews its token before that.
 - **React.** `PreviewBridge` keeps its stream and overlay across server refreshes (it mounts again only when the
   session changes in more than its cursor), so no `change` event is lost between renders.
 

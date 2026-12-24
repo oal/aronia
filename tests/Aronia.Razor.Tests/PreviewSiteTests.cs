@@ -225,7 +225,7 @@ public sealed class PreviewSiteTests
             var page = await host.GetAsync("/en/jam", headers: [Cookie(entered), ("Sec-Fetch-Dest", "document")]);
             Assert.Contains(">Drafted</h1>", page.Text, StringComparison.Ordinal);
             Assert.Contains("&quot;adminOrigin&quot;:null", page.Text, StringComparison.Ordinal);
-            Assert.Null(page.Header("Content-Security-Policy"));
+            Assert.Equal("frame-ancestors 'self'", page.Header("Content-Security-Policy"));
         }
         // A token that stopped working is the published site.
         host.Clock.Advance(TimeSpan.FromDays(400));
