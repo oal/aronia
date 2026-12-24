@@ -9,6 +9,7 @@ using Npgsql;
 using NpgsqlTypes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Hosting;
+using Aronia.Query;
 using Aronia.Sqlite;
 using Aronia.Storage;
 using Aronia.Testing;
@@ -54,7 +55,7 @@ public sealed partial class TestDb : IAsyncDisposable
                 return from?.ToJsonString();
             }, isDeterministic: true);
             sqlite.CreateFunction("to_tsvector", (string config, string text) =>
-                SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], config), isDeterministic: true);
+                SearchText.Vector(SearchTexts.Title(text), config), isDeterministic: true);
             sqlite.CreateFunction("sha256", (string text) => SHA256.HashData(Encoding.UTF8.GetBytes(text)), isDeterministic: true);
             sqlite.CreateFunction("to_jsonb", (string? text) => text is null ? null : JsonValue.Create(text).ToJsonString(), isDeterministic: true);
             sqlite.CreateFunction("jsonb_concat", (string? a, string? b) => a is null || b is null ? null

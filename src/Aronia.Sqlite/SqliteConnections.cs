@@ -23,6 +23,7 @@ internal sealed class SqliteDb : IDisposable
     private const int MaxStatements = 200;
     private readonly SqliteConnection _connection;
     private readonly Dictionary<string, SqliteCommand> _statements = new(StringComparer.Ordinal);
+    private readonly Action? _counted;
 
     /// <summary>The length of the SQL kept prepared.</summary>
     public int Kept { get; private set; }
@@ -38,9 +39,10 @@ internal sealed class SqliteDb : IDisposable
 
     private Limits? _limits;
 
-    public SqliteDb(string connectionString)
+    public SqliteDb(string connectionString, Action? counted = null)
     {
         _connection = new SqliteConnection(connectionString);
+        _counted = counted;
         try
         {
             _connection.Open();
@@ -174,6 +176,7 @@ internal sealed class SqliteDb : IDisposable
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "Statements are the provider's own; values are parameters.")]
     public void Run(string sql)
     {
+        _counted?.Invoke();
         using var command = _connection.CreateCommand();
         command.CommandText = sql;
         command.ExecuteNonQuery();
@@ -181,6 +184,7 @@ internal sealed class SqliteDb : IDisposable
 
     public int Execute(string sql, params SqliteParameter[] parameters)
     {
+        _counted?.Invoke();
         var command = Take(sql, parameters);
         try
         {
@@ -198,6 +202,7 @@ internal sealed class SqliteDb : IDisposable
 
     public List<T> List<T>(string sql, Func<SqliteDataReader, T> map, params SqliteParameter[] parameters)
     {
+        _counted?.Invoke();
         ThrowIfOver();
         var command = Take(sql, parameters);
         try
@@ -340,7 +345,7 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
     /// <summary>A connection outside the pool, which the caller closes.</summary>
     public SqliteDb Connect()
     {
-        var db = new SqliteDb(_connectionString);
+        var db = new SqliteDb(_connectionString, () => Interlocked.Increment(ref _statements));
         try
         {
             db.Run(_settings);
@@ -357,6 +362,10 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _claims = new(StringComparer.Ordinal);
 
     private readonly ConcurrentDictionary<string, long> _changes = new(StringComparer.Ordinal);
+    private long _statements;
+
+    /// <summary>How many SQL statements this process ran on the database's connections.</summary>
+    internal long StatementCount => Interlocked.Read(ref _statements);
 
     public SemaphoreSlim Writer { get; } = new(1, 1);
 

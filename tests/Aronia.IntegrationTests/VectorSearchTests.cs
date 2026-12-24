@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -1365,13 +1366,13 @@ public sealed class VectorSearchTests
             },
         };
         // The component's rich text is read only through its own searchable field, and in document order.
-        Assert.Equal(["Title", "Outer words.", "Inner words."], DocumentText.Paragraphs(document, "Title", rules, "article"));
+        Assert.Equal(["Title", "Outer words.", "Inner words."], DocumentParagraphs(document, "Title", rules, "article"));
         var withoutComponent = new Query.SearchRules(
             new Dictionary<string, Query.SearchRuleSet>(StringComparer.Ordinal)
             {
                 ["article"] = new("article", [new Query.SearchRule("body", new Query.SearchField("body", "C", true), null)]),
             });
-        Assert.Equal(["Title", "Outer words."], DocumentText.Paragraphs(document, "Title", withoutComponent, "article"));
+        Assert.Equal(["Title", "Outer words."], DocumentParagraphs(document, "Title", withoutComponent, "article"));
         Assert.Equal("2", DocumentText.Version);
     }
 
@@ -1531,7 +1532,7 @@ public sealed class VectorSearchTests
                 "note":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Her note"}]}]}}}},
               {"type":"paragraph","content":[{"type":"text","text":"After"}]}]}}}
             """)!.AsObject();
-        Assert.Equal(["Before", "After"], DocumentText.Paragraphs(document, null, [new Query.SearchField("body", "C", true)]));
+        Assert.Equal(["Before", "After"], DocumentParagraphs(document, null, [new Query.SearchField("body", "C", true)]));
     }
 
     [Fact]
@@ -1550,7 +1551,7 @@ public sealed class VectorSearchTests
                     """),
             },
         };
-        var paragraphs = DocumentText.Paragraphs(document, "Title", [new Query.SearchField("summary", "B", false), new Query.SearchField("body", "C", true)]);
+        var paragraphs = DocumentParagraphs(document, "Title", [new Query.SearchField("summary", "B", false), new Query.SearchField("body", "C", true)]);
         Assert.Equal(["Title", "A summary.", "Head", "One two", "Item"], paragraphs);
         Assert.Equal(["Title\n\nA summary.\n\nHead\n\nOne two\n\nItem"], DocumentText.Chunks(paragraphs, 1000, 100, 10));
         var words = string.Join(" ", Enumerable.Range(0, 100).Select(i => $"word{i}"));
@@ -1562,5 +1563,17 @@ public sealed class VectorSearchTests
         Assert.Contains(chunks[2].Split(' ')[0], chunks[1].Split(' '));
         Assert.Equal(Enumerable.Range(0, 100).Select(i => $"word{i}"), chunks.Skip(1).SelectMany(c => c.Split(' ')).Distinct());
         Assert.Equal(3, DocumentText.Chunks(["Short.", words], 120, 20, 3).Count);
+    }
+
+    private static IReadOnlyList<string> DocumentParagraphs(JsonObject document, string? title, SearchRules rules, string type)
+    {
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return DocumentText.Paragraphs(parsed.RootElement, title, rules, type);
+    }
+
+    private static IReadOnlyList<string> DocumentParagraphs(JsonObject document, string? title, IReadOnlyList<SearchField> fields)
+    {
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return DocumentText.Paragraphs(parsed.RootElement, title, fields);
     }
 }

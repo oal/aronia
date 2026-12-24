@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Hosting;
@@ -166,7 +167,9 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
         var pending = new List<(PublishedText Row, int Chunk, string Text, byte[] Hash)>();
         foreach (var row in rows)
         {
-            var paragraphs = DocumentText.Paragraphs(row.Document, EmbeddedFields.Title(schema.FindTypeOrAlias(row.Type), row.Document), fields, row.Type);
+            using var parsed = JsonDocument.Parse(row.Document, SearchSections.Stored);
+            var document = parsed.RootElement;
+            var paragraphs = DocumentText.Paragraphs(document, EmbeddedFields.Title(schema.FindTypeOrAlias(row.Type), document), fields, row.Type);
             var chunks = DocumentText.Chunks(paragraphs, options.ChunkCharacters, options.ChunkOverlap, options.MaxChunksPerDocument);
             for (var i = 0; i < chunks.Count; i++)
             {

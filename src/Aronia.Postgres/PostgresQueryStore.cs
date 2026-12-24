@@ -1440,9 +1440,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             var (a, b, c, d) = (title ?? "", "", "", "");
             try
             {
-                if (JsonNode.Parse(reader.GetString(5), documentOptions: SearchSections.Stored) is JsonObject parsedDocument)
+                using var parsedDocument = JsonDocument.Parse(reader.GetString(5), SearchSections.Stored);
+                if (parsedDocument.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    var text = SearchTexts.Collect(parsedDocument, query.Fields, type);
+                    var text = SearchTexts.CollectWeighted(parsedDocument.RootElement, query.Fields, type);
                     (a, b, c, d) = (text.WeightedText("A"), text.WeightedText("B"), text.WeightedText("C"), text.WeightedText("D"));
                 }
             }
@@ -1522,9 +1523,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             PublishedTextRow? row = null;
             try
             {
-                if (JsonNode.Parse(reader.GetString(6), documentOptions: SearchSections.Stored) is JsonObject parsed)
+                using var parsed = JsonDocument.Parse(reader.GetString(6), SearchSections.Stored);
+                if (parsed.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    var text = SearchTexts.Collect(parsed, fields, type);
+                    var text = SearchTexts.Collect(parsed.RootElement, fields, type);
                     row = new PublishedTextRow(entry, site, locale, etag, etag, text.Source,
                         text.WeightedText("A"), text.WeightedText("B"), text.WeightedText("C"), text.WeightedText("D"));
                 }
@@ -1657,9 +1659,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             var (a, b, c, d) = (title ?? "", "", "", "");
             try
             {
-                if (JsonNode.Parse(reader.GetString(7), documentOptions: SearchSections.Stored) is JsonObject parsed)
+                using var parsed = JsonDocument.Parse(reader.GetString(7), SearchSections.Stored);
+                if (parsed.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    var text = SearchTexts.Collect(parsed, fields, type);
+                    var text = SearchTexts.CollectWeighted(parsed.RootElement, fields, type);
                     (a, b, c, d) = (text.WeightedText("A"), text.WeightedText("B"), text.WeightedText("C"), text.WeightedText("D"));
                 }
             }

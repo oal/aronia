@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Query;
 using Aronia.Schema;
@@ -183,7 +184,7 @@ public sealed class SearchFieldsTests
             ["sys"] = new JsonObject { ["title"] = "Many boxes" },
             ["fields"] = new JsonObject { ["box"] = nested },
         };
-        var text = SearchTexts.Collect(document, rules, "article");
+        var text = Collect(document, rules, "article");
         Assert.Equal("Needle in the boxes", Assert.Single(text.Parts).Text);
         Assert.Equal("Needle in the boxes", text.WeightedText("D"));
         // A fifth component level is refused by the document rules: the leaf is not read.
@@ -192,7 +193,95 @@ public sealed class SearchFieldsTests
         var four = holder["box"]!;
         var five = new JsonObject { ["key"] = "extra", ["type"] = "box0", ["fields"] = new JsonObject { ["value"] = four.DeepClone() } };
         holder["box"] = five;
-        Assert.Empty(SearchTexts.Collect(deep, rules, "article").Parts);
+        Assert.Empty(Collect(deep, rules, "article").Parts);
+    }
+
+    [Fact]
+    public void Weighted_collection_matches_full_collection_with_every_kind_of_child()
+    {
+        var badge = new SearchRuleSet("badge", [new SearchRule("label", new SearchField("label", "D", false), null)]);
+        var callout = new SearchRuleSet("callout", [
+            new SearchRule("headline", new SearchField("headline", "C", false), null),
+            new SearchRule("body", new SearchField("body", "B", true), new SearchChild("body", SearchChildKind.RichText, ["badge"])),
+        ]);
+        var inner = new SearchRuleSet("inner", [new SearchRule("note", new SearchField("note", "D", false), null)]);
+        var thing = new SearchRuleSet("thing", [
+            new SearchRule("label", new SearchField("label", "B", false), null),
+            new SearchRule("inner", null, new SearchChild("inner", SearchChildKind.Object, Object: "inner")),
+        ]);
+        var article = new SearchRuleSet("article", [
+            new SearchRule("own", new SearchField("own", "A", false), null),
+            new SearchRule("section", null, new SearchChild("section", SearchChildKind.Component, ["callout"])),
+            new SearchRule("sections", null, new SearchChild("sections", SearchChildKind.Components, ["callout"])),
+            new SearchRule("rich", new SearchField("rich", "C", true), new SearchChild("rich", SearchChildKind.RichText, ["callout"])),
+            new SearchRule("thing", null, new SearchChild("thing", SearchChildKind.Object, Object: "thing")),
+            new SearchRule("things", null, new SearchChild("things", SearchChildKind.Objects, Object: "thing")),
+        ]);
+        var rules = new SearchRules(
+            new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal) { ["article"] = article },
+            new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal) { ["callout"] = callout, ["badge"] = badge },
+            new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal) { ["thing"] = thing, ["inner"] = inner });
+        var document = JsonNode.Parse("""
+            {
+              "sys": { "title": "Every child" },
+              "fields": {
+                "own": "Own words.",
+                "section": { "type": "callout", "fields": {
+                  "headline": "Section headline",
+                  "body": { "type": "doc", "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "Section body" }] },
+                    { "type": "component", "attrs": { "componentType": "badge", "fields": { "label": "Badge in section" } } }
+                  ] }
+                } },
+                "sections": [
+                  null,
+                  { "type": "callout", "fields": { "headline": null, "body": null } },
+                  { "type": "callout", "ref": { "id": "shared" }, "fields": { "headline": "Shared must not be read" } },
+                  { "type": "callout", "sys": { "ref": { "id": "shared-sys" } }, "fields": { "headline": "Shared sys must not be read" } },
+                  { "type": "callout", "fields": { "headline": "Listed headline" } }
+                ],
+                "rich": { "type": "doc", "content": [
+                  { "type": "paragraph", "content": [{ "type": "text", "text": "Outer rich" }] },
+                  { "type": "component", "attrs": { "componentType": "callout", "fields": {
+                    "headline": "Rich headline",
+                    "body": { "type": "doc", "content": [
+                      { "type": "paragraph", "content": [{ "type": "text", "text": "Nested rich" }] },
+                      { "type": "component", "attrs": { "componentType": "badge", "fields": { "label": "Nested badge" } } }
+                    ] }
+                  } } },
+                  { "type": "component", "attrs": { "componentType": "callout", "ref": { "id": "shared-rich" }, "fields": {
+                    "headline": "Shared rich must not be read"
+                  } } }
+                ] },
+                "thing": { "label": "Thing label", "inner": { "note": "Thing inner" } },
+                "things": [
+                  null,
+                  { "fields": { "label": "Listed thing", "inner": null } },
+                  { "fields": { "label": null, "inner": { "note": "Listed inner" } } },
+                  {},
+                  { "fields": { "label": "Listed thing two", "inner": { "note": "Listed inner two" } } }
+                ]
+              }
+            }
+            """)!.AsObject();
+
+        var text = Collect(document, rules, "article");
+        var weighted = CollectWeighted(document, rules, "article");
+        Assert.Equal(text.Weighted, weighted.Weighted);
+        Assert.Contains("Every child", text.WeightedText("A"), StringComparison.Ordinal);
+        Assert.Contains("Own words.", text.WeightedText("A"), StringComparison.Ordinal);
+        Assert.Contains("Section body", text.WeightedText("B"), StringComparison.Ordinal);
+        Assert.Contains("Nested rich", text.WeightedText("B"), StringComparison.Ordinal);
+        Assert.Contains("Listed thing", text.WeightedText("B"), StringComparison.Ordinal);
+        Assert.Contains("Section headline", text.WeightedText("C"), StringComparison.Ordinal);
+        Assert.Contains("Outer rich", text.WeightedText("C"), StringComparison.Ordinal);
+        Assert.Contains("Rich headline", text.WeightedText("C"), StringComparison.Ordinal);
+        Assert.Contains("Listed headline", text.WeightedText("C"), StringComparison.Ordinal);
+        Assert.Contains("Badge in section", text.WeightedText("D"), StringComparison.Ordinal);
+        Assert.Contains("Nested badge", text.WeightedText("D"), StringComparison.Ordinal);
+        Assert.Contains("Thing inner", text.WeightedText("D"), StringComparison.Ordinal);
+        Assert.Contains("Listed inner", text.WeightedText("D"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Shared", text.WeightedText("A") + text.WeightedText("B") + text.WeightedText("C") + text.WeightedText("D"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -221,7 +310,7 @@ public sealed class SearchFieldsTests
                 ["box"] = new JsonArray(Box("a", nested0), Box("b", "Zebracapaftersecond")),
             },
         };
-        var text = SearchTexts.Collect(document, rules, "article");
+        var text = Collect(document, rules, "article");
         // The entry's own field isn't capped.
         Assert.Equal(own, Assert.Single(text.Parts, p => p.FieldKey == "own").Text);
         // Nested text is cut at the cap in document order; the emoji at the boundary is whole, so the marker after it fits.
@@ -231,5 +320,18 @@ public sealed class SearchFieldsTests
         Assert.DoesNotContain("Zebracapaftersecond", text.Parts.Select(p => p.Text).Aggregate(string.Empty, (a, b) => a + b), StringComparison.Ordinal);
         Assert.DoesNotContain("\uFFFD", nested.Text, StringComparison.Ordinal);
         Assert.Equal(SearchTexts.NestedTextLimit, nested.Text.EnumerateRunes().Count());
+        Assert.Equal(text.Weighted, CollectWeighted(document, rules, "article").Weighted);
+    }
+
+    private static SearchDocumentText Collect(JsonObject document, SearchRules rules, string type)
+    {
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return SearchTexts.Collect(parsed.RootElement, rules, type);
+    }
+
+    private static SearchWeightedText CollectWeighted(JsonObject document, SearchRules rules, string type)
+    {
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return SearchTexts.CollectWeighted(parsed.RootElement, rules, type);
     }
 }
