@@ -1009,5 +1009,7 @@ allowed: the generated serializers test the most derived type first.
 
 The operation catalog generator has its own diagnostics: `ARN0101` (an operation has no handler), `ARN0102` (more
 than one handler), `ARN0103` (two operations share a name), `ARN0104` (`[Operation]` on a type that isn't an
-`IOperation<TResult>`) and `ARN0105` (`[Operation]` doesn't name its `Effect` and its `Scope`; one that needs no scope names
-`Scopes.None`, [10](10-platform.md#modules)).
+`IOperation<TResult>`), `ARN0105` (`[Operation]` doesn't name its `Effect` and its `Scope`; one that needs no scope names
+`Scopes.None`, [10](10-platform.md#modules)) and `ARN0106` (a warning: an `[Operation]` with another effect than `Read` names no `Permissions`, its
+input doesn't implement `IRequiresPermissions`, and its scope isn't one that asks for a permission, so everyone who can sign in may run
+it; an analyzer, so `#pragma warning disable ARN0106` silences it).
