@@ -146,10 +146,13 @@ internal sealed partial class PostgresContentStore
         WHERE e.lifecycle = 'active' AND e.created_in IS NULL AND p.published_version_id IS NOT NULL
         """;
 
-    public async ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? ValuesJson, string? SchemaHash)>> GetSingletonCandidatesAsync(string type, IReadOnlyCollection<string> keys, CancellationToken ct) =>
         await ListAsync(
             """
-            SELECT e.id, e.site_id, CASE WHEN $2::text IS NULL THEN '' ELSE btrim(coalesce(d.data, v.data, '{}') ->> $2) END
+            SELECT e.id, e.site_id,
+                (SELECT jsonb_object_agg(k, coalesce(d.data, v.data, '{}'::jsonb) -> k)::text
+                 FROM unnest($2::text[]) k WHERE coalesce(d.data, v.data, '{}'::jsonb) ? k),
+                CASE WHEN d.entry_id IS NULL THEN v.schema_hash END
             FROM entries e
             JOIN parts p ON p.entry_id = e.id AND p.locale = ''
             LEFT JOIN versions v ON v.id = p.published_version_id
@@ -157,7 +160,7 @@ internal sealed partial class PostgresContentStore
             WHERE e.type = $1 AND e.lifecycle = 'active' AND e.created_in IS NULL
             ORDER BY e.id
             """,
-            r => (r.GetGuid(0), r.GetText(1), r.GetText(2)), ct, Sql.Text(type), Sql.Text(keyField)).ConfigureAwait(false);
+            r => (r.GetGuid(0), r.GetText(1), r.GetText(2), r.GetText(3)), ct, Sql.Text(type), Sql.TextArray(keys)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<(Guid Entry, string Type, Guid? Parent, string? ParentType)>> GetPlacementsAroundAsync(string type, CancellationToken ct) =>
         await ListAsync(
