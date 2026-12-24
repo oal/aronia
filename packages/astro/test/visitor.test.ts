@@ -115,6 +115,17 @@ describe("the clients the adapter hands out", () => {
     }
   });
 
+  it("fail at the first read when the hook names what can't be a group, so a page that reads nothing still answers", async () => {
+    const visitor = () => ({ groups: ["news, staff"] });
+    reads.length = 0;
+    await expect(through(contextFor(false), { visitor }, fromLocals)).rejects.toThrow(/"news, staff" can't be/);
+    expect(reads).toEqual([]);
+    const middleware = adapter.aroniaMiddleware(bare, { baseUrl: "https://cms.example.com", fetch: cms, cache: null, visitor });
+    const response = (await middleware(contextFor(false), async () => new Response("Signed out"))) as Response;
+    expect(await response.text()).toBe("Signed out");
+    expect(response.headers.get("Cache-Control")).toBe("private, max-age=0");
+  });
+
   it("read as a visitor who isn't signed in on a prerendered page, with and without the site option", async () => {
     for (const options of [{ site: "main" }, { site: "main", visitor: () => ({ groups: ["members"] }) }]) await through(contextFor(true), options, fromLocals);
     // Without the option the client is the app's own, which names its site per read here.

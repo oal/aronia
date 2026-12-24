@@ -1210,11 +1210,14 @@ The front ends' part of visibility ([09](09-security.md#visibility-m20)):
   sitemap or a feed that is cached publicly was never read with the token's groups. Reading with them is something the
   caller asks for: `client.withVisitor(undefined)`. A preview's client reads its preview token's stack, every visibility
   included. The app's own `cms`, from `createClient`, is not an adapter's: what it reads for the public it reads through
-  `cms.withVisitor(null)`. Each adapter's `visitor.test.ts` holds this for everything the adapter exports.
-- A group is named as the model declares it: a name that can't be a visibility group's ([04](04-schema.md#visibility-groups-m20))
-  throws a `TypeError` that says which, since the header lists names with commas. An app whose sign-in provider has groups
-  of its own maps them to the model's.
-- `cms.withVisitor(visitor)` makes a client for one; the header goes only with a token. `RestrictedError` has
+  `cms.withVisitor(null)`. Each adapter's `visitor.test.ts` holds this for everything the adapter's modules export.
+- A group is named as the read token holds it. The header lists names with commas, so a name `tokens.create` wouldn't take (empty,
+  over 64 characters, with a space, `|`, `&`, `,` or a control character, or `public` or `signedIn`) fails each read with a `TypeError` that
+  says which; a page that reads nothing still answers. An app whose sign-in provider has groups of its own maps them to the
+  token's: the model's where it declares groups ([04](04-schema.md#visibility-groups-m20)), else the free-form names it uses
+  ([09](09-security.md#visibility-m20)).
+- `cms.withVisitor(visitor)` makes a client for one; the header goes only with a token, given as `token` or as an
+  `Authorization` header in `createClient`'s `headers` (one a custom `fetch` adds is unknown to the client). `RestrictedError` has
   `signedIn` and `visibility`; `isRestrictedError` tells it apart.
 - TanStack Start: `loadPage(cms, path, { visitor })` reads for the visitor (a signed-in one's page is
   `private, max-age=0`; left out, `null`); a restricted page sets the response's status to 401 or 403 and `private, no-store`, and

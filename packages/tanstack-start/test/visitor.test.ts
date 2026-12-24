@@ -1,5 +1,5 @@
 // Every client the adapter hands out reads as a visitor who isn't signed in unless the caller names the visitor
-// (docs/spec/07-frontend.md#members-only-content). A new export of server.ts joins `handsOut`, with a client or without.
+// (docs/spec/07-frontend.md#members-only-content). A new export of server.ts or index.tsx joins `handsOut`, with a client or without.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createClient, createTagCollector, type AroniaClient, type Entry, type Visitor } from "@aronia-cms/client";
 
@@ -13,6 +13,7 @@ vi.mock("@tanstack/react-start/server", () => ({
   setResponseStatus: () => undefined,
 }));
 const server = await import("../src/server.js");
+const index = await import("../src/index.js");
 
 interface Schema {
   types: { landingPage: Entry<"landingPage", { heading: string }> };
@@ -49,6 +50,11 @@ const handsOut: Record<string, ((named: Named, use: (client: AroniaClient<Schema
   loadPage: (named) => server.loadPage(bare, "/", { ...options, ...named }),
   pathInput: null,
   withRequest: (named, use) => server.withRequest(bare, use, { ...options, ...named }),
+  // What a page renders with.
+  ...Object.fromEntries(
+    ["AroniaPreview", "AroniaStatistics", "ComponentItem", "ComponentList", "Image", "PageProvider", "PageTemplate", "PreviewProvider", "RichText", "defineTemplates", "pageHead", "seoHead", "stegaClean", "stegaDecode", "stegaEncode", "stegaSplit", "useEditable", "usePage", "usePreview"]
+      .map((name) => [name, null]),
+  ),
 };
 const adapters = Object.entries(handsOut).flatMap(([name, read]) => (read === null ? [] : [[name, read] as const]));
 
@@ -72,7 +78,7 @@ describe("the clients the adapter hands out", () => {
   });
 
   it("are all here", () => {
-    expect(Object.keys(server).sort()).toEqual(Object.keys(handsOut).sort());
+    expect([...Object.keys(server), ...Object.keys(index)].sort()).toEqual(Object.keys(handsOut).sort());
   });
 
   it.each(adapters)("%s reads as a visitor who isn't signed in, or as the one it is given", async (_name, read) => {
