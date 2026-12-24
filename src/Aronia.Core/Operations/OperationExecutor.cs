@@ -706,11 +706,18 @@ public sealed partial class OperationExecutor(
     /// An external operation that may already have acted answers with a typed problem saying so; an error it threw keeps
     /// its code and reason with the warning added to its hint.
     /// </summary>
-    private static ProblemException ExternalFailure(Call call, Exception ex) => ex is ProblemException problem
-        ? new ProblemException(WithExternalWarning(problem.Problem)) { Entry = problem.Entry }
-        : Fail.Conflict(ConflictReason.ConcurrentChange,
+    private ProblemException ExternalFailure(Call call, Exception ex)
+    {
+        if (ex is ProblemException problem)
+        {
+            return new ProblemException(WithExternalWarning(problem.Problem)) { Entry = problem.Entry };
+        }
+        // The caller gets a typed problem instead of the error, so the log is the only place its cause is kept.
+        LogExternalFailed(logger, ex, call.Operation.Name);
+        return Fail.Conflict(ConflictReason.ConcurrentChange,
             $"The external operation '{call.Operation.Name}' failed before it finished, and it may already have acted outside Aronia (for a webhook, its message was sent or may have been).",
             "Check outside Aronia (for a webhook, at its receiver) before confirming again; the confirm token is spent and needs a new dry run.");
+    }
 
     private OperationOutcome Repeated(OperationDescriptor operation, ConfirmTokenRow row)
     {
@@ -990,6 +997,9 @@ public sealed partial class OperationExecutor(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} was rolled back: the database has no room for more locks (max_locks_per_transaction on the Postgres server)")]
     private static partial void LogOutOfLocks(ILogger logger, Exception exception, string operation);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} failed after it may have acted outside Aronia; it isn't run again")]
+    private static partial void LogExternalFailed(ILogger logger, Exception exception, string operation);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Executed {Operation} for {Actor} (dry run: {DryRun})")]
     private static partial void LogExecuted(ILogger logger, string operation, string actor, bool dryRun);
