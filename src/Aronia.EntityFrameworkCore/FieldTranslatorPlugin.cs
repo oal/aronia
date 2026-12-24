@@ -28,6 +28,14 @@ internal sealed class FieldTranslatorPlugin(ISqlExpressionFactory sql, IRelation
             }
             var jsonb = mappings.FindMapping(typeof(string), "jsonb")!;
             var text = mappings.FindMapping(typeof(string), "text")!;
+            if (method.Name == nameof(AroniaFunctions.SortKey))
+            {
+                // sort_keys ->> 'key', NULLIF(…, '!!') and COLLATE "C": the key index's exact expression.
+                SqlExpression keyText = sql.JsonTraversal(document, [sql.Constant(key, text)], returnsText: true, typeof(string), text);
+                SqlExpression present = sql.Function("NULLIF", [keyText, new SqlFragmentExpression("'!!'", typeof(string), text)], nullable: true,
+                    argumentsPropagateNullability: [false, false], typeof(string), text);
+                return new CollateExpression(present, "C");
+            }
             // doc -> 'fields' -> 'key', one operator at a time: the indexes are on exactly that expression.
             SqlExpression fields = sql.JsonTraversal(document, [sql.Constant("fields", text)], returnsText: false, typeof(string), jsonb);
             SqlExpression value = sql.JsonTraversal(fields, [sql.Constant(key, text)], returnsText: false, typeof(string), jsonb);

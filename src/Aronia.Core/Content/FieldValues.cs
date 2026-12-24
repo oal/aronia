@@ -20,7 +20,7 @@ public sealed record FieldIssue(string Path, string Code, string Message);
 public static class FieldValues
 {
     /// <summary>
-    /// The longest text a field with an index may hold (<see cref="FieldSchema.IndexesText"/>), in UTF-8: what every storage can index, as for
+    /// The longest text a field with a value index may hold (<see cref="FieldSchema.IndexesText"/>), in UTF-8: what every storage can index, as for
     /// a path (<see cref="RoutePaths.MaxBytes"/>). An entry of a btree index in Postgres has at most 2 704 bytes, with the site and the locale beside the value.
     /// </summary>
     public const int MaxIndexedBytes = 2048;
@@ -247,11 +247,11 @@ public static class FieldValues
 
     private static string? TextOf(JsonNode? node) => node is JsonValue text && text.GetValueKind() == JsonValueKind.String ? text.GetValue<string>() : null;
 
-    /// <summary>What is wrong with a text the field's index can't hold, retired or not; else null.</summary>
+    /// <summary>What is wrong with a text the field's value index can't hold, retired or not; else null.</summary>
     internal static FieldIssue? TooLongToIndex(FieldSchema field, JsonNode? value, string path) =>
         field.IndexesText && TextOf(value) is { } text && IsTooLongToIndex(text)
             ? new FieldIssue(path, "fieldInvalid",
-                $"'{field.Key}' is {Encoding.UTF8.GetByteCount(text)} bytes; a text that entries are filtered, sorted or named by holds at most {MaxIndexedBytes}")
+                $"'{field.Key}' is {Encoding.UTF8.GetByteCount(text)} bytes; a text with a value index holds at most {MaxIndexedBytes}")
             : null;
 
     private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, Action<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)

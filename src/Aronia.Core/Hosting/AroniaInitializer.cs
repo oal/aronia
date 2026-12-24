@@ -49,11 +49,15 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
                 LogConnections(logger, budget.Operations, budget.Reads, budget.Other, budget.ServerMax, budget.Reserved);
             }
         }
-        foreach (var task in tasks ?? [])
+        foreach (var task in tasks?.Where(t => t is not SortKeysStartup) ?? [])
         {
             await task.RunAsync(cancellationToken).ConfigureAwait(false);
         }
         await ApplySchemaAsync(cancellationToken).ConfigureAwait(false);
+        if (tasks?.OfType<SortKeysStartup>().FirstOrDefault() is { } sortKeys)
+        {
+            await sortKeys.RunAsync(cancellationToken).ConfigureAwait(false);
+        }
         _completed = true;
     }
 

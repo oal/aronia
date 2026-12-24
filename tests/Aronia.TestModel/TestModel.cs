@@ -233,6 +233,8 @@ public sealed partial record Note : IEntry
     [Title]
     public required string Heading { get; init; }
 
+    /// <summary>A localized sortable text field with no filter index, for sorting fields and their keys (#497).</summary>
+    [Sortable]
     public string? Summary { get; init; }
 
     [Invariant]

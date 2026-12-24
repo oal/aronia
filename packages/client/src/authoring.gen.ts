@@ -5671,7 +5671,7 @@ export interface SchemaApplyResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType" | "removeSite";
+        kind: "createIndex" | "dropIndex" | "refreshSortKeys" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType" | "removeSite";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5679,6 +5679,7 @@ export interface SchemaApplyResult {
         group?: string | null;
         index?: string | null;
         method?: string | null;
+        sortKeyIndex?: boolean;
         perEntry?: boolean;
       })[];
       affected?: string[];
@@ -5726,7 +5727,7 @@ export interface SchemaApproveResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType" | "removeSite";
+        kind: "createIndex" | "dropIndex" | "refreshSortKeys" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType" | "removeSite";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5734,6 +5735,7 @@ export interface SchemaApproveResult {
         group?: string | null;
         index?: string | null;
         method?: string | null;
+        sortKeyIndex?: boolean;
         perEntry?: boolean;
       })[];
       affected?: string[];
@@ -5791,7 +5793,7 @@ export interface SchemaPlanResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType" | "removeSite";
+        kind: "createIndex" | "dropIndex" | "refreshSortKeys" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType" | "removeSite";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5799,6 +5801,7 @@ export interface SchemaPlanResult {
         group?: string | null;
         index?: string | null;
         method?: string | null;
+        sortKeyIndex?: boolean;
         perEntry?: boolean;
       })[];
       affected?: string[];

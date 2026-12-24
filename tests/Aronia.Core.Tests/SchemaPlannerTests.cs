@@ -316,6 +316,29 @@ public sealed class SchemaPlannerTests
     }
 
     [Fact]
+    public void Sort_keys_are_refreshed_before_a_key_index_is_made()
+    {
+        var plan = new SchemaPlan
+        {
+            ToHash = "sha256:new",
+            Steps =
+            [
+                new SchemaStep
+                {
+                    Kind = SchemaStepKind.Index, Type = "sorted", Field = "lede", Description = "", ConsumerSafe = true, ExpandCompatible = true,
+                    Actions =
+                    [
+                        new SchemaAction { Kind = SchemaActionKind.CreateIndex, Type = "sorted", Field = "lede", Index = "aronia_s_sorted_lede", Method = "btree", SortKeyIndex = true },
+                        new SchemaAction { Kind = SchemaActionKind.RefreshSortKeys, Type = "sorted" },
+                    ],
+                },
+            ],
+        };
+        Assert.Equal([SchemaActionKind.RefreshSortKeys, SchemaActionKind.CreateIndex],
+            SchemaApplication.InOrder(plan).Select(a => a.Kind));
+    }
+
+    [Fact]
     public void Members_renamed_inside_components_and_objects_read_as_their_current_keys()
     {
         var article = WithEnums(renamed: true).FindType("article")!;

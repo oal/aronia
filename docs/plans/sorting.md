@@ -2,9 +2,9 @@
 
 For those who build sort keys and the surfaces over them (#497). Why this way is in
 [ADR 0040](../adr/0040-sort-keys-for-the-languages-alphabet.md); the glossary is [GLOSSARY.md](../../GLOSSARY.md).
-Part 1 (the key function, generated table, fixtures, tests and the ADR) and part 2 (title sorting through storage,
-both providers, cursors, `entries.find` and the startup rebuild) are built; parts 3 (`[Sortable]` fields) and 4 (the
-EF Core bridge and website docs) follow.
+Part 1 (the key function, generated table, fixtures, tests and the ADR), part 2 (title sorting through storage,
+both providers, cursors, `entries.find` and the startup rebuild), part 3 (`[Sortable]` fields) and part 4 (the
+EF Core bridge and website docs) are built.
 
 ## Answers
 
@@ -81,38 +81,51 @@ the table and packed as `Sorting/UNICODE-LICENSE.txt` in the Aronia.Core NuGet p
 - **Ignorables** are transparent in a digit run here; ICU also ignores them there, and the `a<ZWSP>a` contraction break above
   matches ICU for that pair.
 
-## Where it is stored (part 2 built)
+## Where it is stored (parts 2 and 3 built)
 
 A nullable `sort_keys jsonb` column (JSON text on SQLite, before `head` and `doc`) on `published_documents`,
-`draft_documents` and `overlay_documents`: one key per sortable text field. Titles are built now (`{ "sys.title": "…" }`,
-from each document's own title and locale); the column's shape takes a key per field later. It stays out of `doc`, so
-ETags and API answers don't change. Slugs, enums, numbers and dates sort as today.
+`draft_documents` and `overlay_documents`: `{ "sys.title": "…", "field": "…" }`, the title's key and one key per
+`[Sortable]` text field of the entry type (the one rule `FieldSchema.SortsByKey`: kind text and `[Sortable]`), from each
+document's own value and locale. A retired sortable text field still has a key until it is pruned. It stays out of `doc`,
+so ETags and API answers don't change. Numbers, dates, enums, slugs and references sort as today in their value indexes.
 
 - Publishing, schema actions, drafts and stored version overlays build documents in C# and add the keys to the row. Preview
   stacks carry the column; overlays built per request carry the keys with their documents. Tombstones leave it null.
-- `entry_find_keys` gets `title_key`/`default_title_key` holding the key (null without a title), `COLLATE "C"` on Postgres and
+- `entry_find_keys` gets `title_key`/`default_title_key` holding the title's key (null without a title), `COLLATE "C"` on Postgres and
   `BINARY` on SQLite; Postgres' `refresh_entry_find_keys` copies them from the document row, and SQLite's key refresh makes them
   in C# from the titles one statement reads. A changeset's entries with no draft document have their title worked out in SQL:
   those titles are read first in one statement and their keys made in C# before the page's statement.
 - `published_documents_title` indexes `(site_id, type, locale, (nullif(sort_keys ->> 'sys.title', '!!') COLLATE "C"), entry_id)`
-  on Postgres (SQLite's JSON path and `BINARY`), serving title-sorted listings in both directions.
-- The startup marker `system_keys.sort.keys` is `v{SortKeys.Version}:sys.title`. When it differs, one host at a time (Postgres
-  advisory lock; SQLite's single writer) recomputes every row in batches of 1 000 and refreshes `entry_find_keys` in one
-  transaction, then records the marker. An interrupted transaction leaves the old marker and keys; a site-only host waits for
-  the marker before it is ready.
-- Part 3 adds a sortable text field's index on `sort_keys ->> 'field'`, then the entry id, and fills its key; a field also
-  `[Filterable]` keeps its value index. Part 4 points EF Core's direct `OrderBy`/`ThenBy` at the key column; other shapes keep the
+  on Postgres (SQLite's JSON path and `BINARY`), serving title-sorted listings in both directions. Each `[Sortable]` text field
+  has `aronia_s_{type}_{field}` on `(site_id, locale, (nullif(sort_keys ->> 'field', '!!') COLLATE "C"), entry_id)` partial on
+  the type (SQLite: its JSON path, `BINARY`, and `entry_id, visibility` as its value indexes have); names longer than
+  Postgres' 63 bytes are cut and hashed. A field also `[Filterable]` keeps its value index `aronia_f_{type}_{field}`; a field
+  only `[Sortable]` has no value index, which also lets a value longer than a value index holds publish (#594).
+- The startup marker `system_keys.sort.keys` is `v{SortKeys.Version}:sys.title|type:field,…;…`, naming every type's sortable
+  text fields. `SortKeysStartup` runs after the schema plan and compares the marker with the applied model's. When it differs,
+  one host at a time (Postgres advisory lock; SQLite's single writer) recomputes every row of the three tables in batches of
+  1 000 (reading just the title and sortable fields, under the keys they may be stored under) and refreshes `entry_find_keys`
+  in batches of 1 000, all with no command timeout and in one transaction with the marker. An interrupted transaction leaves
+  the old marker and keys; a site-only host waits for the applied model's marker before it is ready. An ordinary deploy
+  whose marker is current rebuilds nothing.
+- Schema plans that add, remove or rename `[Sortable]` on a text field, add or prune one, or move it under `[RenamedFrom]`
+  add a `refreshSortKeys` action for the type (batched, bounded memory, under the publish lock and entry locks) and the index
+  actions; a plan applied when the keys were current records the marker for its model, and when they weren't (a database from
+  before fields had keys) leaves it for the startup rebuild. A refresh (and each type's part of the startup rebuild) extracts
+  only that type's sortable fields' keys, in calls small enough for each database's function argument limit; the apply order
+  fills the keys before creating a key index over them. A rename also projects documents again under the new key for
+  `where` and for reading. Part 4 points EF Core's direct `OrderBy`/`ThenBy` at the key column; other shapes keep the
   database's order.
 
 ## What a reader sees
 
-- **Fallback and shared entries**: each document sorts by its own locale's rules. Types without variants have a document per
-  locale, so they follow the locale read.
+- **Fallback and shared entries**: each document sorts by its own locale's rules, for its title and every `[Sortable]` text
+  field. Types without variants have a document per locale, so they follow the locale read.
 - **The admin's list**: with a locale chosen, that locale's order for types with variants; types without variants keep their
   entry's default-locale order, as their stored row does; without one, each entry sorts by the language its title is
-  shown in.
-- **Empty values**: missing, null and empty text come last ascending and first descending; in `entries.find`, untitled entries
-  stay last both ways.
+  shown in. `entries.find` sorts titles only, not content fields.
+- **Empty values**: missing, null and empty text come last ascending and first descending for titles and `[Sortable]` text
+  fields (the key `"!!"` becomes null in the sort expression); in `entries.find`, untitled entries stay last both ways.
 - **Filters don't change**: `=` stays exact and `where title >= "O"` still compares `jsonb` as the database does; a range filter
   and a sort can disagree about "Å".
 - **Other surfaces**: the admin's type lists and keyed menus use `entries.find`'s title order; the statistics page list's title
@@ -121,17 +134,22 @@ ETags and API answers don't change. Slugs, enums, numbers and dates sort as toda
 
 ## Cursors, upgrade and rebuild
 
-The cursor carries the key instead of the title. The Query API adds the key version to the cursor's fingerprint when a sort uses
-keys, so old cursors answer `badCursor`; its title sort values must be keys the key function makes. `entries.find` renames its
-sort tag in the cursor to `title{SortKeys.Version}`, so old ones answer `badInput`; redirects validate their title keys too.
+The cursor carries the key instead of the value, for `title` and every `[Sortable]` text field. The Query API adds the key
+version to the cursor's fingerprint when a sort uses keys, so old cursors answer `badCursor`; its key sort values must be keys
+the key function makes (`SortKeys.IsKey`). `entries.find` renames its sort tag in the cursor to `title{SortKeys.Version}`, so
+old ones answer `badInput`; redirects validate their title keys too.
 
 A migration on each provider adds the column (Postgres needs no table rewrite; SQLite remakes its tables as the heads upgrade
-did, keeping `doc` last). At startup one step compares the stored marker (key version and the fields keys are made for) with the
-code's; when they differ it recomputes keys in batches in one transaction and refreshes `entry_find_keys`. There is no fallback
+did, keeping `doc` last). At startup the step compares the stored marker (key version and every type's sortable text fields)
+with the applied model's; when they differ it recomputes keys in batches in one transaction and refreshes `entry_find_keys`. There is no fallback
 for old keys or old cursors: they are rebuilt at startup, and old cursors fail.
 
 An older build publishing or saving drafts on this database writes rows without keys or leaves the old key on rows it updates while the
 marker stays current: before the newer build starts, delete the `sort.keys` row from `system_keys` so startup rebuilds them.
+
+The same goes for a deploy that adds `[Sortable]` to a field while older hosts go on writing: a host keys by the applied model too, but
+learns of it up to ten seconds late. An entry it writes before that sorts as one without a value until it is written again or the keys are
+rebuilt.
 
 ## Tests
 
@@ -156,4 +174,23 @@ marker stays current: before the newer build starts, delete the `sort.keys` row 
   against its document's title and locale in all three tables, from the note, route, tree and query programs (the query
   programs make a version overlay for it), and `Invariants.FindKeysSql`/`SqliteChecks.FindKeys` check `entry_find_keys`
   against them after every property step.
-- Part 3 will extend these to `[Sortable]` fields.
+- Part 3 (`tests/Aronia.IntegrationTests/SortingFieldsTests.cs`, `tests/Aronia.Core.Tests/SortingFieldsCoreTests.cs`): the
+  word fixture lists through a `[Sortable]` text field in several locales (published, preview stack, paging in both directions);
+  missing, null, empty, very long and equal texts paged one and three at a time, every row once; every writer (publish, draft,
+  changeset, stack) keying fields in the document's locale for localized and invariant fields, and a hidden field sorted by key
+  for members only; a sortable-only field publishing a 20 000-character value (#594) with only its key index; index plans on
+  both storages, statistics on SQLite, and repair of a pre-part-3 value index into a key index; schema plans adding, removing,
+  renaming and pruning sortable fields (and a text kind change refused as unsupported without actions), with keys and indexes filled,
+  dropped and moved, index steps' descriptions and flags, and the marker recorded; startup rebuild of missing field keys, an ordinary
+  restart rebuilding nothing, and the rebuild refreshing 1 001 documents in two batches; refreshes and the startup rebuild with
+  more than 50 and more than 500 sortable fields and only the refreshed type's keys extracted; an older host writing the applied
+  model's keys for fields only it sorts by; cursor key version and bad keys; listing round trips not growing with entries; a
+  20 000-document preview stack sorted listing paging in both directions; and the property suite's key invariant over every
+  sortable text field in the note, route, tree and query programs (with sortable text reads in `QueryProperties` and
+  `GraphQLProperties`).
+- Part 4 (`tests/Aronia.IntegrationTests/EntityFramework/EntityFrameworkBridgeTests.cs`, `scripts/e2e-efcore/`): the
+  bridge's direct `OrderBy`/`ThenBy` (and descending forms) on a `[Sortable]` text field read `sort_keys` with
+  `COLLATE "C"` and use the key index; the word fixtures in nb, sv and en match the Query API's listing for the same
+  reader, nulls both ways, paging, a renamed field's earlier key, joins, two `Published<T>`, `DISTINCT ON`, a subquery
+  and a compiled query; other shapes stay on the value (database collation), and no sort key column is public; and the
+  e2e app has a sorted endpoint checked on the running and compiled models.

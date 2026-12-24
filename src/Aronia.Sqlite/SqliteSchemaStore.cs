@@ -102,13 +102,15 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
         }
     }
 
-    public async ValueTask CreateFieldIndexAsync(string name, string type, string field, string method, CancellationToken ct)
+    public async ValueTask CreateFieldIndexAsync(string name, string type, string field, string method, bool sortKey, CancellationToken ct)
     {
         // SQLite has no index over the values inside a JSON list (Postgres's GIN): a filter on a reference or a list reads the
         // type's documents of the site and locale, which is what the index narrows it to.
         // A scalar's index goes on with what a listing sorted by it needs: the order among equal values, and who may see each.
+        // A sortable text field's key index is on its bounded sort key (COLLATE BINARY, docs/plans/sorting.md), then the entry id.
         var scalar = method != "gin";
-        var columns = scalar ? $"site_id, locale, {DocumentSql.Scalar(field, "doc")}, entry_id, visibility" : "site_id, locale";
+        var expression = sortKey ? DocumentSql.SortKey(field, null) : DocumentSql.Scalar(field, "doc");
+        var columns = scalar ? $"site_id, locale, {expression}, entry_id, visibility" : "site_id, locale";
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
         Session.Write(db =>
         {
@@ -131,7 +133,7 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
     }
 
     public async ValueTask<IReadOnlyList<string>> GetFieldIndexesAsync(CancellationToken ct) =>
-        await ListAsync("SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'aronia\\_f\\_%' ESCAPE '\\' ORDER BY name", r => r.GetString(0), ct).ConfigureAwait(false);
+        await ListAsync("SELECT name FROM sqlite_schema WHERE type = 'index' AND (name LIKE 'aronia\\_f\\_%' ESCAPE '\\' OR name LIKE 'aronia\\_s\\_%' ESCAPE '\\') ORDER BY name", r => r.GetString(0), ct).ConfigureAwait(false);
 
     public async ValueTask RecordContentMigrationAsync(string id, Guid changesetId, DateTimeOffset at, ActorRef by, CancellationToken ct) =>
         await ExecuteAsync(

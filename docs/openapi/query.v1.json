@@ -3294,8 +3294,8 @@
           {
             "code": "usage",
             "reason": "badCursor",
-            "description": "The cursor is malformed, was tampered with, or belongs to another query.",
-            "hint": "Send back the next value of the previous page unchanged, with the same query."
+            "description": "The cursor is malformed, was tampered with, belongs to another query, or comes from before a language-sort key version.",
+            "hint": "Send back the next value of the previous page unchanged, with the same query; reload the first page after a key version change."
           },
           {
             "code": "usage",

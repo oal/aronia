@@ -48,6 +48,13 @@ public sealed class PublishedDocument<T> where T : class, IEntry
     public string Document { get; private set; } = "";
 
     /// <summary>
+    /// The stored sort keys of the document's title and <c>[Sortable]</c> text fields, read only by a direct
+    /// <c>OrderBy</c> on them (never exposed as a column to the app's queries).
+    /// </summary>
+    [Column("sort_keys", TypeName = "jsonb")]
+    internal string? SortKeys { get; private set; }
+
+    /// <summary>
     /// The entry as its C# type, read from <see cref="Document"/> with the model's generated reader after bringing the
     /// stored fields to the current manifest's shape (renamed fields, defaults), as the Query API does. Materialized in
     /// memory: selecting it reads the whole document, so select <see cref="Field{TValue}"/>s for lists that need a few.
@@ -57,14 +64,17 @@ public sealed class PublishedDocument<T> where T : class, IEntry
 
     /// <summary>
     /// A field of the entry in a query, translated to the read model's own expression
-    /// (<c>NULLIF(doc -&gt; 'fields' -&gt; 'key', 'null'::jsonb)</c>), so filters and sorts on <c>[Filterable]</c> and
-    /// <c>[Sortable]</c> fields use the indexes the schema plan made. Takes a property of <typeparamref name="T"/>:
+    /// (<c>NULLIF(doc -&gt; 'fields' -&gt; 'key', 'null'::jsonb)</c>) for filters, comparisons and every sort except a direct
+    /// <c>OrderBy</c> on a <c>[Sortable]</c> text field, which uses its stored language key
+    /// (<c>nullif(sort_keys -&gt;&gt; 'key', '!!') COLLATE "C"</c>); both are the expressions the schema plan's value and key
+    /// indexes use. Takes a property of <typeparamref name="T"/>:
     /// <c>d.Field(a =&gt; a.PublishedOn)</c>. Scalars (text, slug, number, boolean, date, time, instant) compare
-    /// and sort as the Query API's <c>where</c> and <c>sort</c> do, and a decimal compares for equality only (it is stored
-    /// as a JSON string; range comparisons and sorts on it are refused). The value is the stored JSON, not text: compare
-    /// it, test it for null or with <c>Contains</c> on a collection, but string functions (<c>StartsWith</c>, <c>Like</c>)
-    /// are refused. A <see cref="Ref{T}"/> field reads as the target's id (for joins; not indexed). Enums, lists,
-    /// components, assets and rich text aren't read: select <see cref="Entry"/>. Only inside a query.
+    /// as the Query API's <c>where</c> does, and sort as the Query API's <c>sort</c> where it uses keys; a decimal compares
+    /// for equality only (it is stored as a JSON string; range comparisons and sorts on it are refused). The value is the
+    /// stored JSON, not text: compare it, test it for null or with <c>Contains</c> on a collection, but string functions
+    /// (<c>StartsWith</c>, <c>Like</c>) are refused. A <see cref="Ref{T}"/> field reads as the target's id (for joins; not
+    /// indexed). Enums, lists, components, assets and rich text aren't read: select <see cref="Entry"/>. Only inside a
+    /// query.
     /// </summary>
     public TValue Field<TValue>(Expression<Func<T, TValue>> field) =>
         throw new InvalidOperationException("PublishedDocument.Field can only be used inside an EF Core query.");
