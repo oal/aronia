@@ -583,9 +583,9 @@ The older version's statements weren't written for that schema: they may fail, o
 release's migrations are known to leave what the older version uses alone (they add a table, say), and remove it once the newer version runs
 again. Until then `aronia doctor` warns (`systemSchema`).
 
-If an older build than stored sort keys publishes or saves drafts on this database, its rows have no keys while the `sort.keys` marker still
-says the keys are current. Before a build with stored sort keys starts again, delete the `sort.keys` row from `system_keys`; at startup it
-rebuilds every document's key and the find keys.
+If an older build than stored sort keys publishes or saves drafts on this database, its new rows have no keys and rows it updates keep
+their old ones while the `sort.keys` marker still says the keys are current. Before a build with stored sort keys starts again, delete the
+`sort.keys` row from `system_keys`; at startup it rebuilds every document's key and the find keys.
 
 **In a rolling deploy** only a start is refused. An older replica that runs when the first new one migrates the database keeps running
 until it is replaced. If it restarts in the middle of the deploy (a crash, a node drained), it is refused, unless it has the setting: the deploy then goes on

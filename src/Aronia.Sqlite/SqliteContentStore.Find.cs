@@ -124,10 +124,23 @@ internal sealed partial class SqliteContentStore
             // One parameter for all of them: a condition for each would make an expression deeper than SQLite takes.
             var list = Param(Sql.TextArray(patterns));
             string Like(string text) => $"EXISTS (SELECT 1 FROM json_each({list}) tp WHERE fold({text}) LIKE fold(tp.value) ESCAPE '\\')";
-            var layers = $"d.layer_id IN ({Param(Sql.Uuid(SharedLayer))}, {changeset ?? "''"})";
+            var sharedLayer = Param(Sql.Uuid(SharedLayer));
+            var directLayer = changeset ?? sharedLayer;
+            const string title = "coalesce(d.head -> 'sys' ->> 'title', '')";
             return $"""
-                (EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND {Like("d.head -> 'sys' ->> 'title'")})
-                 OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND {layers} AND {Like("d.head -> 'sys' ->> 'title'")})
+                (EXISTS (SELECT 1 FROM draft_documents d
+                         WHERE d.entry_id = {id} AND d.layer_id = {directLayer} AND NOT d.tombstone AND {Like(title)})
+                 OR EXISTS (SELECT 1 FROM published_documents d
+                            WHERE d.entry_id = {id} AND {Like(title)}
+                              AND NOT EXISTS (SELECT 1 FROM draft_documents x
+                                              WHERE x.entry_id = {id} AND x.layer_id = {directLayer} AND x.locale = d.locale AND NOT x.tombstone))
+                 {(changeset is null ? "" : $"""
+                 OR EXISTS (SELECT 1 FROM draft_documents d
+                            WHERE d.entry_id = {id} AND d.layer_id = {sharedLayer} AND NOT d.tombstone AND {Like(title)}
+                              AND NOT EXISTS (SELECT 1 FROM draft_documents x
+                                              WHERE x.entry_id = {id} AND x.layer_id = {changeset} AND x.locale = d.locale AND NOT x.tombstone)
+                              AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE x.entry_id = {id} AND x.locale = d.locale))
+                 """)}
                  {(unprojected is null ? "" : $"OR EXISTS (SELECT 1 FROM drafts ud WHERE ud.entry_id = {id} AND ud.changeset_id = {changeset} AND {Like(unprojected)})")})
                 """;
         }
@@ -248,9 +261,12 @@ internal sealed partial class SqliteContentStore
             var sites = new JsonObject(query.DefaultLocales.Select(s => KeyValuePair.Create(s.Key, (JsonNode?)s.Value)));
             var standard = $"coalesce({Param(Sql.Jsonb(sites))} ->> e.site_id, {Param(Sql.Text(query.SharedDefaultLocale))})";
             var titleFields = Param(Sql.Jsonb(new JsonArray([.. query.TitleFields.Select(f => new JsonArray(f.Type, f.Field))])));
-            // The locale the entry is summarised in: the one asked for, its default when it has a variant there in the view, else the first it has.
+            // The locale the entry is summarised in: the one asked for when the type has variants, its default when it has
+            // a variant there in the view, else the first it has. A type without variants uses its default locale.
+            var requested = query.TitleLocale is null ? "NULL"
+                : $"(CASE WHEN e.type IN (SELECT value FROM json_each({variantTypes})) THEN {Param(Sql.Text(query.TitleLocale))} END)";
             var locale = $"""
-                coalesce({Param(Sql.Text(query.TitleLocale))},
+                coalesce({requested},
                     (SELECT p.locale FROM parts p
                      WHERE p.entry_id = e.id AND p.locale <> '' AND e.type IN (SELECT value FROM json_each({variantTypes}))
                        AND (p.published_version_id IS NOT NULL
@@ -266,19 +282,17 @@ internal sealed partial class SqliteContentStore
                 EntrySorts.CreatedAt => "e.created_at",
                 EntrySorts.Title => $"""
                     CASE
-                        WHEN (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
-                              WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
-                              ORDER BY dd.site_id NULLS LAST LIMIT 1) IS NOT NULL
+                        WHEN EXISTS (SELECT 1 FROM draft_documents dd
+                              WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone)
                         THEN (SELECT nullif(dd.sort_keys ->> '$."sys.title"', '!!') FROM draft_documents dd
                               WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
                               ORDER BY dd.site_id NULLS LAST LIMIT 1)
-                        WHEN (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd
-                              WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1) IS NOT NULL
+                        WHEN EXISTS (SELECT 1 FROM published_documents pd
+                              WHERE pd.entry_id = e.id AND pd.locale = e.title_locale)
                         THEN (SELECT nullif(pd.sort_keys ->> '$."sys.title"', '!!') FROM published_documents pd
                               WHERE pd.entry_id = e.id AND pd.locale = e.title_locale ORDER BY pd.site_id NULLS LAST LIMIT 1)
-                        WHEN (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
-                              WHERE {ReadsShared("e.id")} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
-                              ORDER BY dd.site_id NULLS LAST LIMIT 1) IS NOT NULL
+                        WHEN EXISTS (SELECT 1 FROM draft_documents dd
+                              WHERE {ReadsShared("e.id")} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone)
                         THEN (SELECT nullif(dd.sort_keys ->> '$."sys.title"', '!!') FROM draft_documents dd
                               WHERE {ReadsShared("e.id")} AND dd.layer_id = {shared} AND dd.entry_id = e.id AND dd.locale = e.title_locale AND NOT dd.tombstone
                               ORDER BY dd.site_id NULLS LAST LIMIT 1)

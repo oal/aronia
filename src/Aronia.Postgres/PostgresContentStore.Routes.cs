@@ -177,35 +177,36 @@ internal sealed partial class PostgresContentStore
 
     /// <summary>
     /// The document title key and the summary locale for an entry in the view. A document source is chosen by whether
-    /// its title is null (absent, which falls through), not by whether its key is empty: an empty or invisible title
-    /// stays chosen and sorts last. <c>has_doc</c> is true when a document supplies the title, even if its key is null;
-    /// otherwise the key comes from <c>title_keys</c>. In a changeset's view an entry that reads from its shared draft
-    /// takes that draft document.
+    /// a non-tombstone document exists, never by whether its title is null: a draft document whose title is null keeps
+    /// the draft as the source and sorts untitled. <c>has_doc</c> is true when a document supplies the title, even if
+    /// its key is null; otherwise the key comes from <c>title_keys</c>. In a changeset's view an entry that reads from
+    /// its shared draft takes that draft document. A type without variants uses its own default locale, not the
+    /// requested locale.
     /// </summary>
     private static readonly string FindTitleKey = $"""
         SELECT CASE
-            WHEN dd.title IS NOT NULL THEN nullif(dd.key, '!!')
-            WHEN pd.title IS NOT NULL THEN nullif(pd.key, '!!')
-            WHEN sd.title IS NOT NULL THEN nullif(sd.key, '!!')
+            WHEN dd.found THEN nullif(dd.key, '!!')
+            WHEN pd.found THEN nullif(pd.key, '!!')
+            WHEN sd.found THEN nullif(sd.key, '!!')
         END COLLATE "C" AS key,
-        (dd.title IS NOT NULL OR pd.title IS NOT NULL OR sd.title IS NOT NULL) AS has_doc,
+        coalesce(dd.found, false) OR coalesce(pd.found, false) OR coalesce(sd.found, false) AS has_doc,
         l.locale
         FROM (SELECT coalesce((SELECT s.d FROM unnest($18::text[], $19::text[]) AS s(id, d) WHERE s.id = e.site_id), $20) AS locale) dl
-        CROSS JOIN LATERAL (SELECT coalesce($17, ({FindFirstLocale}), dl.locale) AS locale) l
+        CROSS JOIN LATERAL (SELECT coalesce(CASE WHEN e.type = ANY ($8) THEN $17 END, ({FindFirstLocale}), dl.locale) AS locale) l
         LEFT JOIN LATERAL (
-            SELECT d.head -> 'sys' ->> 'title' AS title, d.sort_keys ->> 'sys.title' AS key
+            SELECT true AS found, d.sort_keys ->> 'sys.title' AS key
             FROM draft_documents d
             WHERE d.layer_id = coalesce($5, $21) AND d.entry_id = e.id AND d.locale = l.locale AND NOT d.tombstone
             ORDER BY d.site_id LIMIT 1
         ) dd ON true
         LEFT JOIN LATERAL (
-            SELECT d.head -> 'sys' ->> 'title' AS title, d.sort_keys ->> 'sys.title' AS key
+            SELECT true AS found, d.sort_keys ->> 'sys.title' AS key
             FROM published_documents d
             WHERE d.entry_id = e.id AND d.locale = l.locale
             ORDER BY d.site_id LIMIT 1
         ) pd ON true
         LEFT JOIN LATERAL (
-            SELECT d.head -> 'sys' ->> 'title' AS title, d.sort_keys ->> 'sys.title' AS key
+            SELECT true AS found, d.sort_keys ->> 'sys.title' AS key
             FROM draft_documents d
             WHERE {FindReadsShared("e.id")} AND d.layer_id = $21 AND d.entry_id = e.id AND d.locale = l.locale AND NOT d.tombstone
             ORDER BY d.site_id LIMIT 1
@@ -222,8 +223,20 @@ internal sealed partial class PostgresContentStore
     /// <summary>The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.</summary>
     private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false") => $"""
         AND ($4::text[] IS NULL
-             OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.head -> 'sys' ->> 'title' ILIKE ANY ($4))
-             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.head -> 'sys' ->> 'title' ILIKE ANY ($4))
+             OR EXISTS (SELECT 1 FROM draft_documents d
+                        WHERE d.entry_id = {id} AND d.layer_id = coalesce($5, $21) AND NOT d.tombstone
+                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4))
+             OR EXISTS (SELECT 1 FROM published_documents d
+                        WHERE d.entry_id = {id}
+                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4)
+                          AND NOT EXISTS (SELECT 1 FROM draft_documents x
+                                          WHERE x.entry_id = {id} AND x.layer_id = coalesce($5, $21) AND x.locale = d.locale AND NOT x.tombstone))
+             OR EXISTS (SELECT 1 FROM draft_documents d
+                        WHERE $5::uuid IS NOT NULL AND d.entry_id = {id} AND d.layer_id = $21 AND NOT d.tombstone
+                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4)
+                          AND NOT EXISTS (SELECT 1 FROM draft_documents x
+                                          WHERE x.entry_id = {id} AND x.layer_id = $5 AND x.locale = d.locale AND NOT x.tombstone)
+                          AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE x.entry_id = {id} AND x.locale = d.locale))
              OR {unprojected})
         AND ({(editedBy ? "" : "true OR ")}$10::text IS NULL
              OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = {id} AND d.changeset_id IS NOT DISTINCT FROM $5 AND d.updated_by ->> 'id' = $10)

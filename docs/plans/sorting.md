@@ -108,8 +108,9 @@ ETags and API answers don't change. Slugs, enums, numbers and dates sort as toda
 
 - **Fallback and shared entries**: each document sorts by its own locale's rules. Types without variants have a document per
   locale, so they follow the locale read.
-- **The admin's list**: with a locale chosen, that locale's order; without one, each entry sorts by the language its title is
-  shown in; types without variants have one row there in the default locale.
+- **The admin's list**: with a locale chosen, that locale's order for types with variants; types without variants keep their
+  entry's default-locale order, as their stored row does; without one, each entry sorts by the language its title is
+  shown in.
 - **Empty values**: missing, null and empty text come last ascending and first descending; in `entries.find`, untitled entries
   stay last both ways.
 - **Filters don't change**: `=` stays exact and `where title >= "O"` still compares `jsonb` as the database does; a range filter
@@ -129,8 +130,8 @@ did, keeping `doc` last). At startup one step compares the stored marker (key ve
 code's; when they differ it recomputes keys in batches in one transaction and refreshes `entry_find_keys`. There is no fallback
 for old keys or old cursors: they are rebuilt at startup, and old cursors fail.
 
-An older build publishing or saving drafts on this database leaves its rows without keys while the marker stays current: before the
-newer build starts, delete the `sort.keys` row from `system_keys` so startup rebuilds them.
+An older build publishing or saving drafts on this database writes rows without keys or leaves the old key on rows it updates while the
+marker stays current: before the newer build starts, delete the `sort.keys` row from `system_keys` so startup rebuilds them.
 
 ## Tests
 
@@ -144,9 +145,11 @@ newer build starts, delete the `sort.keys` row from `system_keys` so startup reb
 - Part 2 (`tests/Aronia.IntegrationTests/SortingTitlesTests.cs`): the word fixtures through a published listing, a preview stack
   and `entries.find` (ascending and descending, with and without a locale, and a changeset's view, whose unprojected
   titles take one statement whether the changeset has 1 or 20 of them); paging in both directions
-  returns every row once with mixed languages, ties, long titles and untitled entries; emptied and invisible draft titles
-  sort last in shared drafts and changesets; every document writer keys å, aa and ä in en and nb with the document's own
-  locale; cursor tags and key validation; the startup rebuild from a database without keys, an interrupted rebuild, one
+  returns every row once with mixed languages, ties, long titles and untitled entries; emptied, invisible and null draft
+  titles (including a type without `[Title]`) stay the draft's title source, sort last and don't match the old published
+  title with `q`, in shared drafts and changesets; a chosen locale keeps types without variants on their default-locale
+  key; an unprojected nb variant uses the nb key; every document writer keys å, aa and ä in en and nb with the document's
+  own locale; cursor tags and key validation; the startup rebuild from a database without keys, an interrupted rebuild, one
   host rebuilding with a site-only host waiting, and the find keys refreshed in batches of 1 000 on both storages (also
   after a site's default locale changes on SQLite); and `EXPLAIN` plans using `published_documents_title` and
   `entry_find_keys_title` on Postgres and SQLite's planning test. `Invariants.CheckSortKeysAsync` checks every stored key

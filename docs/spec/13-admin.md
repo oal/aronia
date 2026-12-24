@@ -1431,8 +1431,9 @@ from the above or says more:
   - In changeset mode these are recorded in the changeset, as the API does.
 - **Lists per entry type:** title, status, locale coverage, last edited by and when, leases; sortable, and filterable by
   status, locale and who edited (`entries.find`). Deleted entries under a filter. The title sort follows the language's
-  alphabet, as `entries.find` does (docs/plans/sorting.md): with a locale chosen, that locale's rules; without one, each
-  entry's title in the language it is shown in; untitled entries last both ways.
+  alphabet, as `entries.find` does (docs/plans/sorting.md): with a locale chosen, that locale's rules for types with
+  variants and the entry's default locale's rules for types without variants; without one, each entry's title in the
+  language it is shown in; untitled entries last both ways.
 - **Singletons and menus** open their entry directly (`entries.singleton`). A keyed menu's list (`entries.find`,
   `sort=title`) uses the same title order.
 - The page tree keeps its recorded place order (never by title). The media library stays newest-edit first, the palette

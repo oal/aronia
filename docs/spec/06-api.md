@@ -1012,7 +1012,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   changes are a draft of the invariant part or of that variant with changed fields. Each row carries `status` (its
   summary locale's) and `statuses` (`[{ locale, status }]`: each variant the entry has, published or drafted, or one
   with a null locale for a type without variants).
-- **Filters.** `type`, `site`, `q` (title text in a published document or a draft document of the layer, as before);
+- **Filters.** `type`, `site`, `q` (title text in the source document the entry's title comes from: the layer's draft document when it exists, else the published one, and the shared draft for a shared-draft entry in a changeset; a document whose title is null or empty matches nothing, and does not fall back to an older published title);
   `locale` (entries with a variant in it, or of a type without variants whose site has it; it is also the summary's
   locale, and a locale no site has is `badInput`; it means that with every status, `scheduled` included);
   `status`: `draft` (some locale, or `locale`, is `unpublished`), `published`, `changed` (likewise), `scheduled` (a
@@ -1025,11 +1025,13 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   key of the title in the summary's locale (`locale`, else each entry's default locale: its site's, the first site's
   for a shared entry; an entry not written in that one is summarised in the first locale it has, by code, and one with
   none in the view in the first it was last published in; the summary's `locale` says which), from the layer's draft
-  document or the published one. With a locale chosen a title sorts by that language's rules; without one, by the
+  document or the published one; a draft document that exists is the source even when its title is null, empty or only
+  ignorable characters (it then has no title key). With a locale chosen a type with variants sorts by that language's
+  rules; a type without variants keeps its entry's default-locale rules (as its stored row does); without one, by the
   language its title is shown in. Keys compare as bytes on both storages (docs/plans/sorting.md), so nb, nn, da, sv,
   fi, de and en have their letters' order and numbers sort by value. Entries without a title there (missing, null or
   empty) come last in either direction, by id in the same direction (M11-A2): a draft without its title field (an
-  asset without one goes by its file's name, M14-B2). The entry id, in the same direction, breaks ties. The cursor
+  asset without one goes by its file's name, M14-B2; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor
   (`next`) belongs to its sort and carries the key as well as the id: one passed with another sort, with an older
   key version (the tag is `title{SortKeys.Version}`, so a cursor from before #497 or another version is `badInput`),
   or with a key that isn't one (`SortKeys.IsKey`) is `badInput`. Cursors from before M11-A still read as
@@ -1050,8 +1052,9 @@ changeset's with `changeset`), drafts included, a page at a time. *As built (M11
   without the shared fields) has no draft document there, so its title key and `q` read the title fields the row reads: the draft's where it
   changed them, else those last published;
   `mediaType` reads the shared draft's file, and
-  `q` always searched the shared draft documents' titles. A title sort reads those titles first in one statement and
-  makes their keys in C# before the page's statement, so such an entry sorts by the key of the title its row shows. Once the changeset holds a draft of the entry
+  `q` searches the shared draft document's title for such an entry when no changeset draft document exists. A title
+  sort reads those titles first in one statement and makes their keys in C# before the page's statement, so such an
+  entry sorts by the key of the title its row shows. Once the changeset holds a draft of the entry
   (`changesets.addEntry`, or a write there), the row is the changeset's own and `layer` is absent. `entries.search`,
   `sites.tree` and where used summarise such entries the same way (below). The admin marks them "Shared draft only"
   with **Add to changeset** ([13](13-admin.md#changesets)). Locale and status filters still read the changeset's view

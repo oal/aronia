@@ -60,36 +60,36 @@ CREATE OR REPLACE FUNCTION refresh_entry_find_keys(ids uuid[], types text[]) RET
             std.locale) AS locale
     ) dl
     LEFT JOIN LATERAL (
-        SELECT dd.head -> 'sys' ->> 'title' AS title, dd.sort_keys ->> 'sys.title' AS key
+        SELECT true AS found, dd.sort_keys ->> 'sys.title' AS key
         FROM draft_documents dd
         WHERE (v.shared OR inv.first_published_at IS NULL)
           AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = e.id AND dd.locale = dl.locale AND NOT dd.tombstone
         ORDER BY dd.site_id LIMIT 1
     ) dtd ON true
     LEFT JOIN LATERAL (
-        SELECT pd.head -> 'sys' ->> 'title' AS title, pd.sort_keys ->> 'sys.title' AS key
+        SELECT true AS found, pd.sort_keys ->> 'sys.title' AS key
         FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = dl.locale
         ORDER BY pd.site_id LIMIT 1
     ) ptd ON true
     CROSS JOIN LATERAL (
-        SELECT CASE WHEN dtd.title IS NOT NULL THEN nullif(dtd.key, '!!')
-                    WHEN ptd.title IS NOT NULL THEN nullif(ptd.key, '!!') END AS key
+        SELECT CASE WHEN dtd.found THEN nullif(dtd.key, '!!')
+                    WHEN ptd.found THEN nullif(ptd.key, '!!') END AS key
     ) dt
     LEFT JOIN LATERAL (
-        SELECT dd.head -> 'sys' ->> 'title' AS title, dd.sort_keys ->> 'sys.title' AS key
+        SELECT true AS found, dd.sort_keys ->> 'sys.title' AS key
         FROM draft_documents dd
         WHERE (v.shared OR inv.first_published_at IS NULL)
           AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = e.id AND dd.locale = p.locale AND NOT dd.tombstone
         ORDER BY dd.site_id LIMIT 1
     ) ddpt ON true
     LEFT JOIN LATERAL (
-        SELECT pd.head -> 'sys' ->> 'title' AS title, pd.sort_keys ->> 'sys.title' AS key
+        SELECT true AS found, pd.sort_keys ->> 'sys.title' AS key
         FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = p.locale
         ORDER BY pd.site_id LIMIT 1
     ) pdpt ON true
     LEFT JOIN LATERAL (
-        SELECT CASE WHEN ddpt.title IS NOT NULL THEN nullif(ddpt.key, '!!')
-                    WHEN pdpt.title IS NOT NULL THEN nullif(pdpt.key, '!!') END AS key
+        SELECT CASE WHEN ddpt.found THEN nullif(ddpt.key, '!!')
+                    WHEN pdpt.found THEN nullif(pdpt.key, '!!') END AS key
         WHERE p.locale <> '' AND p.locale IS DISTINCT FROM dl.locale
     ) pt ON true
     CROSS JOIN LATERAL (

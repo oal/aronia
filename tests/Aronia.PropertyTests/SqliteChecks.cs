@@ -54,13 +54,13 @@ internal static class SqliteChecks
         ), titles AS (
             SELECT v.shared, k.entry_id, k.locale,
                    CASE
-                       WHEN (SELECT min(dd.doc -> 'sys' ->> 'title') FROM draft_documents dd
-                             WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
-                               AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone) IS NOT NULL
+                       WHEN EXISTS (SELECT 1 FROM draft_documents dd
+                                    WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
+                                      AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone)
                        THEN (SELECT min(nullif(dd.sort_keys ->> '$."sys.title"', '!!')) FROM draft_documents dd
                              WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
                                AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone)
-                       WHEN (SELECT min(pd.doc -> 'sys' ->> 'title') FROM published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale) IS NOT NULL
+                       WHEN EXISTS (SELECT 1 FROM published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale)
                        THEN (SELECT min(nullif(pd.sort_keys ->> '$."sys.title"', '!!')) FROM published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale)
                    END AS title
             FROM (SELECT DISTINCT entry_id, locale FROM draft_documents UNION SELECT entry_id, locale FROM published_documents) k

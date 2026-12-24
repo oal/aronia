@@ -139,11 +139,18 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             UNION SELECT e.id, e.site_locale FROM e WHERE e.site_locale IS NOT NULL
         )
         SELECT e.id, e.shared, l.locale,
+               CASE WHEN (e.shared = 1 OR e.first_published_at IS NULL)
+                      AND EXISTS (SELECT 1 FROM draft_documents dd
+                                  WHERE dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone)
+                    THEN 1 ELSE 0 END AS draft_found,
                CASE WHEN (e.shared = 1 OR e.first_published_at IS NULL) THEN
                    (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
                     WHERE dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone
                     ORDER BY dd.site_id NULLS LAST LIMIT 1)
                END AS draft_title,
+               CASE WHEN EXISTS (SELECT 1 FROM published_documents pd
+                                 WHERE pd.entry_id = e.id AND pd.locale = l.locale)
+                    THEN 1 ELSE 0 END AS published_found,
                (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd
                 WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id NULLS LAST LIMIT 1) AS published_title
         FROM e JOIN entry_locales l ON l.entry_id = e.id
@@ -262,11 +269,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     private int RefreshFindKeysBatch(SqliteDb db, IReadOnlyList<Guid> ids)
     {
         SqliteParameter[] parameters = [Sql.UuidArray(ids), Sql.TextArray([]), Sql.TextArray([]), Sql.Bool(false)];
-        var rows = db.List(RefreshKeysSql, r => (Id: r.GetGuid(0), Shared: r.GetInt64(1), Locale: r.GetString(2), Draft: r.GetText(3), Published: r.GetText(4)), parameters);
+        var rows = db.List(RefreshKeysSql, r => (Id: r.GetGuid(0), Shared: r.GetInt64(1), Locale: r.GetString(2),
+            DraftFound: r.GetInt32(3) != 0, Draft: r.GetText(4), PublishedFound: r.GetInt32(5) != 0, Published: r.GetText(6)), parameters);
         var keys = new JsonArray();
         foreach (var row in rows)
         {
-            var title = row.Draft ?? row.Published;
+            var title = row.DraftFound ? row.Draft : row.PublishedFound ? row.Published : null;
             keys.Add((JsonNode)new JsonArray(JsonValue.Create(row.Id.ToString()), JsonValue.Create(row.Shared), JsonValue.Create(row.Locale),
                 JsonValue.Create(DocumentSortKeys.TitleKey(title, row.Locale))));
         }
