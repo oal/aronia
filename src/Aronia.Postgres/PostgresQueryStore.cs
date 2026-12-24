@@ -24,9 +24,6 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     /// <summary>Test seam: runs after a stack search's batch, before its next statement.</summary>
     internal Action? AfterStackBatch { get; set; }
 
-    /// <summary>Test seam: SQL run inside the exact ranking's timeout, before its statement, to force that timeout.</summary>
-    internal string? ExactSqlPrelude { get; set; }
-
     /// <summary>The problem a read that ran out of time answers.</summary>
     private static ProblemException QueryTimeoutProblem() =>
         Fail.Unavailable(UnavailableReason.QueryTimeout, "The query took longer than the Query API allows.",
@@ -1012,15 +1009,21 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             await StackMatchDraftsAsync(run, query, stack, ct).ConfigureAwait(false);
         }
-        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? ApproxShort)> ReadHitsAsync(NpgsqlBatch batch)
+        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? Short)> ReadHitsAsync(NpgsqlBatch batch, bool withShort)
         {
             var items = new List<DocumentHit>();
             var fallback = new List<bool>();
-            bool? approxShort = null;
+            bool? scanShort = null;
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await NextResultSetAsync(reader, ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
+                if (withShort && reader.IsDBNull(0))
+                {
+                    // The approximate statement's final metadata row: null entry id, the short-scan flag last.
+                    scanShort = reader.GetBoolean(reader.FieldCount - 1);
+                    continue;
+                }
                 var hit = MapHit(reader) with { SortValues = [reader.GetText(6)] };
                 if (query.Snippet)
                 {
@@ -1037,42 +1040,42 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 {
                     fallback.Add(false);
                 }
-                if (query.Mode != SearchMode.Fts)
-                {
-                    var at = query.Snippet ? 13 : 7;
-                    if (!reader.IsDBNull(at))
-                    {
-                        approxShort = (approxShort ?? false) || reader.GetBoolean(at);
-                    }
-                }
                 items.Add(hit);
             }
-            return (items, fallback, approxShort);
+            return (items, fallback, scanShort);
         }
 
         var vector = query.Mode != SearchMode.Fts;
-        var (sql, parameters) = SearchSql.Compile(query, vector ? SearchSql.VectorRanking.Approximate : SearchSql.VectorRanking.Combined);
+        var (sql, parameters) = SearchSql.Compile(query, vector ? SearchSql.VectorRanking.Approximate : null);
         List<DocumentHit> items;
         List<bool> fallback;
-        bool? approxShort;
+        bool scanShort;
         await using (var batch = run.Begin(sql, parameters))
         {
-            (items, fallback, approxShort) = await ReadHitsAsync(batch).ConfigureAwait(false);
+            bool? shortFlag;
+            (items, fallback, shortFlag) = await ReadHitsAsync(batch, withShort: vector).ConfigureAwait(false);
+            scanShort = vector
+                ? shortFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its scan came back short.")
+                : false;
         }
         // When the HNSW scan came back short, rank every matching chunk exactly in a second statement of its own, with a
         // deadline of its own: at most ExactSearchTimeout or what is left of the search's whole deadline. If it runs out,
         // keep what the index scan found, roll back to the savepoint (a timed-out statement aborts the transaction) and
-        // say the answer is approximate; hybrid still has its full-text list fused in.
+        // say the answer is approximate; hybrid still has its full-text list fused in. A successful statement is rolled
+        // back to the savepoint too, so its statement_timeout does not stay in force for the snippet statement.
         var approximate = false;
-        if (vector && (approxShort ?? true))
+        if (vector && scanShort)
         {
             if (run.TryExactTimeout(_exactSearchTimeout, out var exactTimeout))
             {
                 var (exactSql, exactParameters) = SearchSql.Compile(query, SearchSql.VectorRanking.Exact);
                 try
                 {
-                    await using var batch = run.BeginExact(exactSql, exactParameters, exactTimeout, ExactSqlPrelude);
-                    (items, fallback, _) = await ReadHitsAsync(batch).ConfigureAwait(false);
+                    await using (var batch = run.BeginExact(exactSql, exactParameters, exactTimeout))
+                    {
+                        (items, fallback, _) = await ReadHitsAsync(batch, withShort: false).ConfigureAwait(false);
+                    }
+                    await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (Timeout(ex, ct) is not null)
                 {
@@ -1226,15 +1229,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         /// The exact ranking's statement: a savepoint first, then its own statement_timeout, all in one round trip. A
         /// timeout leaves the transaction aborted at the savepoint, which <see cref="RollbackToSavepointAsync"/> restores.
         /// </summary>
-        public NpgsqlBatch BeginExact(string sql, IReadOnlyList<NpgsqlParameter> parameters, int timeoutMs, string? prelude = null)
+        public NpgsqlBatch BeginExact(string sql, IReadOnlyList<NpgsqlParameter> parameters, int timeoutMs)
         {
             var batch = new NpgsqlBatch(connection, transaction);
             batch.BatchCommands.Add(new NpgsqlBatchCommand("SAVEPOINT " + ExactSavepoint));
             batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL statement_timeout = " + timeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            if (!string.IsNullOrWhiteSpace(prelude))
-            {
-                batch.BatchCommands.Add(new NpgsqlBatchCommand(prelude));
-            }
             var command = new NpgsqlBatchCommand(sql);
             command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
             batch.BatchCommands.Add(command);

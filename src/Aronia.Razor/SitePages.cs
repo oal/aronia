@@ -590,7 +590,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     {
         var headers = context.Response.Headers;
         var before = keeping.Before.TryGetValue("Vary", out var early) ? early.ToString() : "";
-        if (context.Response.StatusCode != StatusCodes.Status200OK || request.Site.Personal || request.Site.Searched || request.Site.Failed || !PageCache.CoversVary(varies, before)
+        if (context.Response.StatusCode != StatusCodes.Status200OK || request.Site.Personal || request.Site.Searched || request.Site.Failed || !request.Site.Cacheable || !PageCache.CoversVary(varies, before)
             || Lifetime(headers) is null || request.Site.CacheTags is not { Count: > 0 } tags || PageCache.HasNonce(html.Span))
         {
             return null;
@@ -676,7 +676,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             own = "";
         }
-        if (request.Site.Failed && !KeptFromOthers(own))
+        if ((request.Site.Failed || !request.Site.Cacheable) && !KeptFromOthers(own))
         {
             return "no-store";
         }

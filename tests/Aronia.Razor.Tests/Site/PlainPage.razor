@@ -1,3 +1,4 @@
+@using Aronia.Query
 @inherits PageTemplate<IPlain>
 <PageTitle>Plain: @Entry.Heading</PageTitle>
 <h1>@Entry.Heading</h1>
@@ -22,7 +23,10 @@
     {
         if (Entry.Heading == "Search")
         {
-            _found = (await Site.Search<Story>("jam").ToPageAsync()).Items.Count;
+            _found = Request.HttpContext.Request.Query["mode"].FirstOrDefault() is { Length: > 0 } mode
+                ? (await Site.SearchAsync<Story>(new SearchRequest { Q = "jam", Mode = mode }, Site.Model.EntryTypes(typeof(Story), Site.Scope.Site), [],
+                    Request.HttpContext.RequestAborted)).Items.Count
+                : (await Site.Search<Story>("jam").ToPageAsync()).Items.Count;
         }
         if (Request.HttpContext.Request.Query["read"] is { Count: > 0 } reads)
         {

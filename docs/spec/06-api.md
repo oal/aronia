@@ -1773,7 +1773,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   at most `Candidates` (200) documents, so a filtered search keeps its matches rather than losing them past the cap.
   The reader's visibility, the sought types and locale, the site and the documents a preview stack's layers replace
   are filters in that scan too. When that approximate HNSW scan returns fewer rows than its chunk limit (the iterative
-  scan can stop at `hnsw.max_scan_tuples`), a second statement ranks the exact nearest chunks that match every filter
+  scan can stop at `hnsw.max_scan_tuples`, and any search with fewer than that many matching chunks is short too, so a
+  small site always runs both statements), a second statement ranks the exact nearest chunks that match every filter
   instead; a full approximate scan keeps its rows and that statement is never run. The exact ranking gets at most
   `Aronia:Query:ExactSearchTimeout` (default 1 second) or what is left of the search's statement timeout, whichever is
   less. When it runs out, the answer is what the approximate scan found (in hybrid mode, fused with its full-text

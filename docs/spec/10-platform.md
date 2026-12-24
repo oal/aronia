@@ -688,7 +688,8 @@ public sealed class NotifySlack : IEventHandler
     all filter the documents inside the nearest-chunk scan (and in full text before its candidate cap), so a filtered
     search chooses its candidates from those it admits. The chunk limit counts chunks: at most `Candidates * 4` (800
     by default) chunks are taken and grouped to at most `Candidates` (200) documents. If the approximate HNSW scan
-    returns fewer chunks than its limit (the iterative scan stops at `hnsw.max_scan_tuples`), a second statement ranks
+    returns fewer chunks than its limit (the iterative scan stops at `hnsw.max_scan_tuples`, and any search with fewer
+    than that many matching chunks is short too, so a small site always runs both statements), a second statement ranks
     every matching chunk exactly instead, with a deadline of its own of at most `Aronia:Query:ExactSearchTimeout`
     (default 1 second) or the Query API's remaining statement timeout, whichever is less; the exact statement is
     skipped when the approximate scan is full, and vector searches run without JIT. If that deadline runs out, the
