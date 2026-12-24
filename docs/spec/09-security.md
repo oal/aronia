@@ -260,8 +260,9 @@ below). The principles below hold in both.
     comes from an invitation or recovery link (they prove the mailbox, or an administrator holding every permission they
     get vouches for them by handing the link over; recovery is refused for provider-linked users unless allowed), or, for a provider-linked person, from a session the provider's multi-factor rule stepped up
     (`StepUpAmr`/`StepUpAcr`); a password-only person without a passkey gets one through recovery. Removing the last way to sign in (no other passkey,
-    password or identity provider) is refused (`refused`/`lastSignInMethod`, explaining that only a recovery link or a
-    new invitation gets the person back in) unless `allowLastSignInMethod` says so. `user.passkeyAdded` and
+    password or identity provider) is refused (`refused`/`lastSignInMethod`, explaining that only a recovery link: by
+    email where the host sends it, from an administrator, or with the host's `recovery-link` command, gets the person back
+    in) unless `allowLastSignInMethod` says so. `user.passkeyAdded` and
     `user.passkeyRemoved` are audited.
   - **Removing a passkey ends what it signed in.** A session records the passkey it was started with and the one it last
     stepped up with (`user_sessions.passkey`, `step_up_passkey`). `passkeys.delete` ends every session of the person that names it in

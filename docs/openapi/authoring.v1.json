@@ -7405,7 +7405,7 @@
     "/passkeys/{passkey}/delete": {
       "post": {
         "operationId": "passkeys.delete",
-        "summary": "Remove one of your own passkeys, and sign out the sessions that were started, or last stepped up, with it. The session you are in stays, unless it was started with that passkey (signedOut is then true). Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link or a new invitation.",
+        "summary": "Remove one of your own passkeys, and sign out the sessions that were started, or last stepped up, with it. The session you are in stays, unless it was started with that passkey (signedOut is then true). Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link: by email where this host sends it, from an administrator, or with the host's recovery-link command.",
         "tags": [
           "passkeys"
         ],
@@ -50764,7 +50764,7 @@
             "code": "refused",
             "reason": "lastSignInMethod",
             "description": "Removing the passkey would leave you no way to sign in here: no other passkey, no password and no identity provider.",
-            "hint": "Add another passkey first; or remove it anyway (allowLastSignInMethod) and sign in again through a recovery link or a new invitation."
+            "hint": "Add another passkey first; or remove it anyway (allowLastSignInMethod) and sign in again through a recovery link: by email where this host sends it, from an administrator, or with the host's recovery-link command."
           },
           {
             "code": "refused",

@@ -3487,7 +3487,7 @@
             "code": "refused",
             "reason": "lastSignInMethod",
             "description": "Removing the passkey would leave you no way to sign in here: no other passkey, no password and no identity provider.",
-            "hint": "Add another passkey first; or remove it anyway (allowLastSignInMethod) and sign in again through a recovery link or a new invitation."
+            "hint": "Add another passkey first; or remove it anyway (allowLastSignInMethod) and sign in again through a recovery link: by email where this host sends it, from an administrator, or with the host's recovery-link command."
           },
           {
             "code": "refused",
