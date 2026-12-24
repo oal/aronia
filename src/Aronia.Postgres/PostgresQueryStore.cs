@@ -1009,19 +1009,21 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             await StackMatchDraftsAsync(run, query, stack, ct).ConfigureAwait(false);
         }
-        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? Short)> ReadHitsAsync(NpgsqlBatch batch, bool withShort)
+        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? Short, bool? Crowded)> ReadHitsAsync(NpgsqlBatch batch, bool withMetadata)
         {
             var items = new List<DocumentHit>();
             var fallback = new List<bool>();
             bool? scanShort = null;
+            bool? crowded = null;
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await NextResultSetAsync(reader, ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                if (withShort && reader.IsDBNull(0))
+                if (withMetadata && reader.IsDBNull(0))
                 {
-                    // The approximate statement's final metadata row: null entry id, the short-scan flag last.
+                    // The approximate statement's final metadata row: null entry id, crowded then short last.
                     scanShort = reader.GetBoolean(reader.FieldCount - 1);
+                    crowded = reader.GetBoolean(reader.FieldCount - 2);
                     continue;
                 }
                 var hit = MapHit(reader) with { SortValues = [reader.GetText(6)] };
@@ -1042,7 +1044,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 }
                 items.Add(hit);
             }
-            return (items, fallback, scanShort);
+            return (items, fallback, scanShort, crowded);
         }
 
         var vector = query.Mode != SearchMode.Fts;
@@ -1050,30 +1052,84 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         List<DocumentHit> items;
         List<bool> fallback;
         bool scanShort;
+        bool crowded;
         await using (var batch = run.Begin(sql, parameters))
         {
             bool? shortFlag;
-            (items, fallback, shortFlag) = await ReadHitsAsync(batch, withShort: vector).ConfigureAwait(false);
+            bool? crowdedFlag;
+            (items, fallback, shortFlag, crowdedFlag) = await ReadHitsAsync(batch, withMetadata: vector).ConfigureAwait(false);
             scanShort = vector
                 ? shortFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its scan came back short.")
                 : false;
+            crowded = vector
+                ? crowdedFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its chunks grouped into too few documents.")
+                : false;
         }
-        // When the HNSW scan came back short, rank every matching chunk exactly in a second statement of its own, with a
-        // deadline of its own: at most ExactSearchTimeout or what is left of the search's whole deadline. If it runs out,
-        // keep what the index scan found, roll back to the savepoint (a timed-out statement aborts the transaction) and
-        // say the answer is approximate; hybrid still has its full-text list fused in. A successful statement is rolled
-        // back to the savepoint too, so its statement_timeout does not stay in force for the snippet statement.
-        var approximate = false;
-        if (vector && scanShort)
+        // The exact phase (more chunks or every matching document) has one deadline: at most ExactSearchTimeout or what is
+        // left of the search's whole deadline. If it runs out, keep what the index scan found, roll back to the savepoint
+        // (a timed-out statement aborts the transaction) and say the answer is approximate; hybrid still has its
+        // full-text list fused in. A successful statement is rolled back to the savepoint too, so its statement_timeout
+        // does not stay in force for the snippet statement.
+        long? exactStarted = null;
+        bool TryExactTimeout(out int milliseconds)
         {
-            if (run.TryExactTimeout(_exactSearchTimeout, out var exactTimeout))
+            milliseconds = 0;
+            if (_exactSearchTimeout <= TimeSpan.Zero)
+            {
+                return false;
+            }
+            exactStarted ??= System.Diagnostics.Stopwatch.GetTimestamp();
+            var left = _exactSearchTimeout - System.Diagnostics.Stopwatch.GetElapsedTime(exactStarted.Value);
+            if (left <= TimeSpan.Zero)
+            {
+                return false;
+            }
+            return run.TryExactTimeout(left, out milliseconds);
+        }
+
+        var approximate = false;
+        // A full HNSW scan whose chunks grouped into fewer documents than wanted while more matching chunks exist:
+        // read more chunks first (up to Candidates * MaxChunksPerDocument), enough to cover Candidates documents.
+        if (vector && !scanShort && crowded)
+        {
+            if (TryExactTimeout(out var moreTimeout))
+            {
+                var (moreSql, moreParameters) = SearchSql.Compile(query, SearchSql.VectorRanking.MoreChunks);
+                try
+                {
+                    bool? shortFlag;
+                    bool? crowdedFlag;
+                    await using (var batch = run.BeginExact(moreSql, moreParameters, moreTimeout))
+                    {
+                        (items, fallback, shortFlag, crowdedFlag) = await ReadHitsAsync(batch, withMetadata: true).ConfigureAwait(false);
+                    }
+                    await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
+                    scanShort = shortFlag ?? throw new InvalidOperationException("The wider vector search did not report whether its scan came back short.");
+                    crowded = crowdedFlag ?? throw new InvalidOperationException("The wider vector search did not report whether it still grouped into too few documents.");
+                }
+                catch (Exception ex) when (Timeout(ex, ct) is not null)
+                {
+                    await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
+                    approximate = true;
+                }
+            }
+            else
+            {
+                approximate = true;
+            }
+        }
+        // When the HNSW scan came back short, or the wider scan still did not cover the wanted documents, rank every
+        // matching document by its nearest matching chunk in a statement of its own.
+        if (vector && !approximate && (scanShort || crowded))
+        {
+            if (TryExactTimeout(out var exactTimeout))
             {
                 var (exactSql, exactParameters) = SearchSql.Compile(query, SearchSql.VectorRanking.Exact);
                 try
                 {
                     await using (var batch = run.BeginExact(exactSql, exactParameters, exactTimeout))
                     {
-                        (items, fallback, _) = await ReadHitsAsync(batch, withShort: false).ConfigureAwait(false);
+                        (items, fallback, _, _) = await ReadHitsAsync(batch, withMetadata: false).ConfigureAwait(false);
                     }
                     await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
                 }

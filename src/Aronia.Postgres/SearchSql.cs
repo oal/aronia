@@ -46,20 +46,26 @@ internal static class SearchSql
     /// <summary>Which side of a vector search's ranking a statement carries.</summary>
     public enum VectorRanking
     {
+        /// <summary>The HNSW scan of the chunk limit, with a row saying whether it was short or crowded.</summary>
         Approximate,
+
+        /// <summary>A wider HNSW scan, up to <c>Candidates * MaxChunksPerDocument</c> chunks, for a crowded result.</summary>
+        MoreChunks,
+
+        /// <summary>Every matching document ranked by its nearest matching chunk.</summary>
         Exact,
     }
 
-    private sealed record NearestSql(string Cte, string Relation, string? Short);
+    private sealed record NearestSql(string Cte, string Relation, string? Short, string? Crowded);
 
     /// <summary>
     /// The search page: documents of the source in the site and locale matching the query, best rank first, then id. A
     /// published document is matched through its search document (the GIN index); a stack's drafted ones by the weighted
     /// texts sent with the query (computed from them in C#).
     /// </summary>
-    /// <param name="ranking">For a vector search, which side of its ranking this statement carries: the approximate HNSW
-    /// scan (whose result always carries a final metadata row telling whether the scan came back short) or the exact
-    /// ranking; null for a full-text search.</param>
+    /// <param name="ranking">For a vector search, which side of its ranking this statement carries: the approximate or
+    /// wider HNSW scan (whose results always carry a final metadata row telling whether the scan came back short or
+    /// crowded) or the exact ranking; null for a full-text search.</param>
     public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) Compile(SearchQuery query, VectorRanking? ranking = null)
     {
         if (query.Mode == SearchMode.Fts ? ranking is not null : ranking is null)
@@ -109,6 +115,7 @@ internal static class SearchSql
         var limit = Param(Sql.Int(query.Limit + 1));
         var with = vector is { Cte.Length: > 0 } ? $"WITH {vector.Cte}\n" : "";
         var shortExpr = vector?.Short;
+        var crowdedExpr = vector?.Crowded;
         if (!query.Snippet)
         {
             var cutDocument = DocumentCutSql.Text("h", "h.type", query.Cut, p => Param(p));
@@ -116,17 +123,18 @@ internal static class SearchSql
             {
                 return (with + $"SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument}, h.rank::text FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}", parameters);
             }
-            // The approximate statement always returns its final metadata row (entry_id null), so the flag that the
-            // HNSW scan came back short is there for an empty page too and doesn't depend on any list's rows.
+            // The approximate statement always returns its final metadata row (entry_id null), so the flags that the
+            // HNSW scan came back short or grouped too few documents are there for an empty page too and don't depend on
+            // any list's rows.
             return ($"""
-                {with}SELECT u.entry_id, u.site_id, u.locale, u.type, u.visibility, u.doc, u.rank::text, u.approx_short
+                {with}SELECT u.entry_id, u.site_id, u.locale, u.type, u.visibility, u.doc, u.rank::text, u.approx_crowded, u.approx_short
                 FROM (
-                    (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument} AS doc, h.rank, {shortExpr} AS approx_short, false AS is_meta
+                    (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument} AS doc, h.rank, {shortExpr} AS approx_short, {crowdedExpr} AS approx_crowded, false AS is_meta
                      FROM {from} WHERE {keyset}
                      ORDER BY h.rank DESC, h.entry_id LIMIT {limit})
                     UNION ALL
-                    SELECT NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text AS doc, NULL::real, {shortExpr}, true
-                ) u(entry_id, site_id, locale, type, visibility, doc, rank, approx_short, is_meta)
+                    SELECT NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text AS doc, NULL::real, {shortExpr}, {crowdedExpr}, true
+                ) u(entry_id, site_id, locale, type, visibility, doc, rank, approx_short, approx_crowded, is_meta)
                 ORDER BY u.is_meta, u.rank DESC NULLS LAST, u.entry_id
                 """, parameters);
         }
@@ -159,7 +167,7 @@ internal static class SearchSql
             return (with + sql, parameters);
         }
         return ($"""
-            {with}SELECT u.entry_id, u.site_id, u.locale, u.type, u.visibility, u.doc, u.rank::text, u.headline, u.tags, u.snippet_document, u.outline, u.text, u.fallback, u.approx_short
+            {with}SELECT u.entry_id, u.site_id, u.locale, u.type, u.visibility, u.doc, u.rank::text, u.headline, u.tags, u.snippet_document, u.outline, u.text, u.fallback, u.approx_crowded, u.approx_short
             FROM (
                 (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} AS doc, d.rank,
                         CASE WHEN s.src IS NULL THEN NULL ELSE ts_headline({config}, s.src, {ts.Headline}, {options}) END AS headline,
@@ -169,6 +177,7 @@ internal static class SearchSql
                         CASE WHEN k.outline <> '{SnippetSource.NoOutline}' THEN k.text END AS text,
                         (d.n <= {shown} AND k.text IS NULL) AS fallback,
                         {shortExpr} AS approx_short,
+                        {crowdedExpr} AS approx_crowded,
                         false AS is_meta,
                         d.n AS ord
                  FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
@@ -176,8 +185,8 @@ internal static class SearchSql
                  LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND d.n <= {shown}
                  CROSS JOIN LATERAL (SELECT CASE WHEN d.n <= {shown} THEN k.text END AS src OFFSET 0) s)
                 UNION ALL
-                SELECT NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::real, NULL::text, NULL::text[], NULL::text, NULL::text, NULL::text, NULL::boolean, {shortExpr}, true, 0::bigint
-            ) u(entry_id, site_id, locale, type, visibility, doc, rank, headline, tags, snippet_document, outline, text, fallback, approx_short, is_meta, ord)
+                SELECT NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::real, NULL::text, NULL::text[], NULL::text, NULL::text, NULL::text, NULL::boolean, {shortExpr}, {crowdedExpr}, true, 0::bigint
+            ) u(entry_id, site_id, locale, type, visibility, doc, rank, headline, tags, snippet_document, outline, text, fallback, approx_short, approx_crowded, is_meta, ord)
             ORDER BY u.is_meta, u.ord
             """, parameters);
     }
@@ -472,7 +481,8 @@ internal static class SearchSql
                         : "")
                 : "";
         var documents = param(Sql.Int(target.Candidates));
-        var chunks = param(Sql.Int(target.Candidates * 4));
+        var narrowChunks = ranking == VectorRanking.Approximate ? param(Sql.Int(target.Candidates * 4)) : "";
+        var widerChunks = ranking == VectorRanking.MoreChunks ? param(Sql.Int(target.Candidates * Math.Max(4, target.MaxChunksPerDocument))) : "";
         var scan = $"""
             SELECT k.site_id, k.entry_id, k.locale, k.embedding {distance} {embedding} AS distance
             FROM vector_chunks k
@@ -487,40 +497,81 @@ internal static class SearchSql
             """;
         if (ranking == VectorRanking.Approximate)
         {
+            // The same first chunks as before are grouped. Only when a full scan grouped into fewer documents than
+            // wanted does the statement look for one more matching chunk (conditional probe, never run when the 800
+            // chunks already give 200 documents), so an ordinary search keeps its plan and work.
             var cte = $"""
                 approx_chunks AS MATERIALIZED (
                     {scan}
                     ORDER BY k.embedding {distance} {embedding}
-                    LIMIT {chunks}
+                    LIMIT {narrowChunks}
                 ),
-                approx_short AS MATERIALIZED (
-                    SELECT count(*) < {chunks} AS short FROM approx_chunks
+                approx_stats AS MATERIALIZED (
+                    SELECT count(*) AS chunks FROM approx_chunks
+                ),
+                approx_docs AS MATERIALIZED (
+                    SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
+                    FROM approx_chunks c
+                    GROUP BY c.site_id, c.entry_id, c.locale
+                    ORDER BY min(c.distance), c.entry_id
+                    LIMIT {documents}
+                ),
+                approx_meta AS MATERIALIZED (
+                    SELECT (SELECT chunks FROM approx_stats) < {narrowChunks} AS scan_short,
+                           CASE WHEN (SELECT chunks FROM approx_stats) = {narrowChunks} AND (SELECT count(*) FROM approx_docs) < {documents}
+                                THEN EXISTS (SELECT 1 FROM (
+                                    {scan}
+                                    ORDER BY k.embedding {distance} {embedding}
+                                    OFFSET {narrowChunks} LIMIT 1) extra)
+                                ELSE false END AS crowded
                 )
                 """;
-            var docs = $"""
-                (SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
-                 FROM approx_chunks c
-                 GROUP BY c.site_id, c.entry_id, c.locale
-                 ORDER BY min(c.distance), c.entry_id
-                 LIMIT {documents})
-                """;
-            return new(cte, Relation(docs), "(SELECT short FROM approx_short)");
+            // A short scan goes to the exact ranking. A full scan whose chunks grouped into fewer documents than wanted
+            // while more matching chunks exist goes to a wider scan first: long documents with many near chunks must not
+            // crowd out the rest.
+            return new(cte, Relation("approx_docs"), "(SELECT scan_short FROM approx_meta)", "(SELECT crowded FROM approx_meta)");
         }
+        if (ranking == VectorRanking.MoreChunks)
+        {
+            // A document has at most MaxChunksPerDocument chunks, so Candidates * MaxChunksPerDocument chunks cover
+            // at least Candidates documents when that many match. If this wider scan is still short or groups into
+            // fewer documents than wanted, the exact statement ranks every matching document.
+            var cte = $"""
+                more_chunks AS MATERIALIZED (
+                    {scan}
+                    ORDER BY k.embedding {distance} {embedding}
+                    LIMIT {widerChunks}
+                ),
+                more_docs AS MATERIALIZED (
+                    SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
+                    FROM more_chunks c
+                    GROUP BY c.site_id, c.entry_id, c.locale
+                    ORDER BY min(c.distance), c.entry_id
+                    LIMIT {documents}
+                ),
+                more_meta AS MATERIALIZED (
+                    SELECT (SELECT count(*) FROM more_chunks) < {widerChunks} AS scan_short,
+                           (SELECT count(*) FROM more_docs) < {documents} AS crowded
+                )
+                """;
+            return new(cte, Relation("more_docs"), "(SELECT scan_short FROM more_meta)", "(SELECT crowded FROM more_meta)");
+        }
+        // Rank every document by its nearest matching chunk (one row per document) and take the wanted documents, not
+        // a fixed number of chunks: a document with many near chunks must not crowd out the others. The exact statement
+        // is bounded by its own deadline and by the statement timeout.
         var nearest = $"""
             (WITH exact AS MATERIALIZED (
-                 SELECT m.* FROM (
+                 SELECT m.site_id, m.entry_id, m.locale, min(m.distance) AS distance
+                 FROM (
                      {scan}
                      OFFSET 0) m
-                 ORDER BY m.distance
-                 LIMIT {chunks}
+                 GROUP BY m.site_id, m.entry_id, m.locale
+                 ORDER BY min(m.distance), m.entry_id
+                 LIMIT {documents}
              )
-             SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
-             FROM exact c
-             GROUP BY c.site_id, c.entry_id, c.locale
-             ORDER BY min(c.distance), c.entry_id
-             LIMIT {documents})
+             SELECT site_id, entry_id, locale, distance FROM exact)
             """;
-        return new("", Relation(nearest), null);
+        return new("", Relation(nearest), null, null);
     }
 
     /// <summary>What a vector search runs first in its transaction: HNSW keeps scanning past chunks the filters drop (pgvector's iterative scans), with a wider candidate list.</summary>

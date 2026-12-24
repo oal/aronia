@@ -63,3 +63,35 @@ The small test in `tests/Aronia.IntegrationTests/VectorSearchTests.cs` forces a 
 a few hundred chunks. It checks semantic and hybrid, REST, batch and GraphQL, visibility, type, locale, site and a
 preview stack whose replaced document would otherwise fill the scan, and that a preview stack's plan still uses the HNSW
 index. Both the no-`where` filter test and the preview-stack test fail on main.
+
+## Crowding: documents with 64 near chunks (#624)
+
+A document has at most `MaxChunksPerDocument` (64) chunks, so 800 chunks can come from fewer than `Candidates` (200)
+documents and lose the rest. The first statement groups the nearest 800 chunks and, only when they give fewer than 200
+documents, probes for one more matching chunk in the same statement (`CASE ... EXISTS`; the plan shows the probe
+`(never executed)` when the 800 chunks give 200 documents, keeping the 2,242 buffers and one statement of the ordinary
+search). When more chunks exist, a second statement reads more chunks first, up to
+`Candidates * MaxChunksPerDocument` (12,800), enough for 200 documents since each document contributes at most 64. Only
+if that wider scan is short or still groups into fewer than 200 documents does a third statement rank every matching
+document by its nearest matching chunk and take 200 documents.
+
+91,280 chunks of `type=article` over `docs`/`en`: 20 documents with 64 near chunks each (1,280 chunks) and 90,000
+documents with one far chunk each, HNSW index (`hnsw.iterative_scan = relaxed_order`, `ef_search` 400), JIT off, warm
+SQL statement times; 800 chunks group into 15 documents:
+
+| Statement | 32 dimensions | 1,536 dimensions |
+|---|---|---|
+| First: 800 chunks, the probe finds more, groups 15 documents | 3.4–4.3 ms | 11.8–17.1 ms |
+| Wider: 12,800 chunks, groups 200 documents | 25–27 ms (first cold run 177 ms) | 203–267 ms |
+| Exact: every matching document by its nearest chunk, 200 documents | 35–40 ms | 388–464 ms |
+
+The wider scan is faster at both sizes (about 1.4× at 32 dimensions and 1.9× at 1,536), so a crowded full scan reads
+more chunks before ranking every document exactly. The exact ranking is still used for short scans and for any wider
+scan that does not cover the wanted documents. Both follow-ups share `Aronia:Query:ExactSearchTimeout`, are bounded by
+the Query API's `statement_timeout` and `hnsw.max_scan_tuples`, and return the approximate scan's rows uncached with
+`searchApproximate` when the deadline runs out.
+
+The crowding tests in `VectorSearchTests` use 11 documents with 64 near chunks each and 180 with one chunk each
+(semantic and hybrid, paging to the end, a `where` filter, a preview stack, and readers who can and cannot see some
+crowding documents), a candidates=5 case where the wider scan alone answers (no exact statement), and ordinary and
+no-more-chunks cases that still send one statement.

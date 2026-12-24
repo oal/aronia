@@ -386,9 +386,10 @@ public enum SearchMode
 
 /// <summary>
 /// A vector search's query: the text's embedding, the schema the <c>vector</c> extension lives in (its type and operators
-/// are named through it), and how many nearest documents are ranked at most.
+/// are named through it), how many nearest documents are ranked at most, and how many chunks one document can contribute
+/// (so a wider read can cover enough documents).
 /// </summary>
-public sealed record VectorQuery(float[] Embedding, string ExtensionSchema, int Candidates);
+public sealed record VectorQuery(float[] Embedding, string ExtensionSchema, int Candidates, int MaxChunksPerDocument = 64);
 
 /// <summary>
 /// Embeds search text for vector search (docs/spec/10-platform.md#search): implemented by <c>Aronia.Search.Vector</c>
@@ -404,6 +405,9 @@ public interface IQueryEmbedder
 
     /// <summary>The most documents a vector search ranks.</summary>
     int Candidates { get; }
+
+    /// <summary>The most chunks one document is embedded in (default 64): a wider vector scan reads up to <see cref="Candidates"/> times this many chunks.</summary>
+    int MaxChunksPerDocument => 64;
 
     /// <summary>The query text's embedding when this replica has it cached (no provider call, no budget spent).</summary>
     bool TryGetCached(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out float[]? embedding);
