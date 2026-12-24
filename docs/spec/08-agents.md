@@ -740,7 +740,12 @@ already have leaves no changeset, and its steps report `unchanged` (clearing a v
 change either: the changeset shows none); with `publish: true` it publishes them, once (a chunked run
 keeps its changeset either way). The entries a plan names are
 locked up front and read once for all of its steps, the changeset once for its writes; a step reads again only what
-the steps before it wrote. Each step reports `created`, `updated`, `unchanged`, `moved`, `deleted` or
+the steps before it wrote. A plan that publishes takes the publish lock, then its changeset's lock, then in its one
+entry-lock statement every entry publishing will lock: the changeset's own entries and its steps' entries, their
+stored subtrees, and the pages drafted below them or under a moved anchor
+([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)). Publishing then takes no entry lock after
+the plan's first write, and an entry another writer added before the plan's changeset lock is published with it.
+Each step reports `created`, `updated`, `unchanged`, `moved`, `deleted` or
 `unpublished`. A plan that publishes needs `content:publish`; where the environment's policy needs a person's
 approval for that publish, the plan is refused as a whole (`refused`/`approvalRequired`, nothing kept, with no approval
 page to point at): apply it with `publish: false`, request a review of its changeset, and have a person approve and
