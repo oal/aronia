@@ -313,6 +313,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         var cacheable = true;
         var preview = false;
         var searchFallback = false;
+        var searchApproximate = false;
         var scopes = new Dictionary<string, ReadScope>(StringComparer.Ordinal);
         var cache = new QueryCache();
         var budget = new ExpansionBudget(_engine.Options.MaxExpandedSize);
@@ -337,6 +338,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 restricted |= result.Restricted;
                 cacheable &= result.Cacheable && !scope.Preview;
                 searchFallback |= result.SearchFallback;
+                searchApproximate |= result.SearchApproximate;
                 if (result.Problem is { } problem)
                 {
                     data[call.Key] = null;
@@ -389,6 +391,12 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         {
             var warnings = extensions["warnings"] as JsonArray ?? [];
             warnings.Add((JsonNode)new JsonObject { ["code"] = SearchFallbackWarning.Code, ["message"] = SearchFallbackWarning.Message });
+            extensions["warnings"] = warnings;
+        }
+        if (searchApproximate)
+        {
+            var warnings = extensions["warnings"] as JsonArray ?? [];
+            warnings.Add((JsonNode)new JsonObject { ["code"] = SearchApproximateWarning.Code, ["message"] = SearchApproximateWarning.Message });
             extensions["warnings"] = warnings;
         }
         body["extensions"] = extensions;

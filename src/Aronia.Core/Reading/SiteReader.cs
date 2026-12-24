@@ -75,6 +75,7 @@ public sealed class SiteReader
     private readonly Lock _lock = new();
     private bool _restricted;
     private bool _failed;
+    private bool _cacheable = true;
 
     internal SiteReader(QueryEngine engine, ReadModel model, SchemaRegistry registry, TimeProvider clock, ReadScope scope, string? locale, ReadIncludes includes)
     {
@@ -130,6 +131,21 @@ public sealed class SiteReader
             lock (_lock)
             {
                 return _failed;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether every read so far may be shared by caches (<see cref="QueryResult.Cacheable"/>): a vector search that
+    /// ranked by full text instead, or returned its approximate scan, makes the answer uncacheable.
+    /// </summary>
+    public bool Cacheable
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _cacheable;
             }
         }
     }
@@ -425,6 +441,7 @@ public sealed class SiteReader
         {
             _tags.UnionWith(result.CacheTags);
             _restricted |= result.Restricted;
+            _cacheable &= result.Cacheable;
         }
         return result;
     }

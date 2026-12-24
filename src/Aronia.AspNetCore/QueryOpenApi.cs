@@ -124,7 +124,7 @@ public static class QueryOpenApi
     private static JsonObject Meta()
     {
         var meta = Object(("cacheTags", Array(Type("string"))));
-        // Only present when there is something to say (overlayLimited, searchFallback).
+        // Only present when there is something to say (overlayLimited, searchFallback, searchApproximate).
         meta["properties"]!["warnings"] = Array(Object(("code", Type("string")), ("message", Type("string"))));
         return meta;
     }

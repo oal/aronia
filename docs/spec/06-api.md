@@ -1789,10 +1789,18 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   (by entry id, which is time-ordered) and returns only those, so a common word costs what a selective one does. `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
   applied to the documents **before** the candidates are chosen: in full text (and prefix search) it is part of the
-  match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before the at most
-  200 documents are taken, so a filtered search keeps its matches rather than losing them past the cap. When that
-  approximate HNSW scan returns fewer rows than its limit (the iterative scan can stop at `hnsw.max_scan_tuples`),
-  the exact nearest filtered chunks are ranked instead; hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
+  match before the newest 1 000 are taken, and in vector search it filters the nearest-chunk scan before at most
+  `Candidates * 4` chunks (800 by default; the candidate limit counts chunks, not documents) are taken and grouped to
+  at most `Candidates` (200) documents, so a filtered search keeps its matches rather than losing them past the cap.
+  The reader's visibility, the sought types and locale, the site and the documents a preview stack's layers replace
+  are filters in that scan too. When that approximate HNSW scan returns fewer rows than its chunk limit (the iterative
+  scan can stop at `hnsw.max_scan_tuples`, and any search with fewer than that many matching chunks is short too, so a
+  small site always runs both statements), a second statement ranks the exact nearest chunks that match every filter
+  instead; a full approximate scan keeps its rows and that statement is never run. The exact ranking gets at most
+  `Aronia:Query:ExactSearchTimeout` (default 1 second) or what is left of the search's statement timeout, whichever is
+  less (0 never ranks exactly). When it runs out, the answer is what the approximate scan found (in hybrid mode, fused with its full-text
+  list), `no-store` with a `searchApproximate` warning in `meta.warnings` (a batch's sub-query's `meta`, GraphQL's
+  `extensions.warnings`); hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
   on a field with a visibility makes the answer private. A preview stack applies it to the stack's documents, as
   listings do (`ancestor` reads the stack's tree).
   `mode=fts` is the default. Since M10-A, with vector search (`Aronia.Search.Vector`, [10](10-platform.md#search)),
@@ -1807,7 +1815,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   instead of failing: `no-store`, `Aronia-Search-Fallback: fts` and a `searchFallback` warning in `meta.warnings` (a
   batch's sub-query's `meta`, GraphQL's `extensions.warnings`); its `next` cursor is full text's, so the next page goes
   on in full text whatever mode it is sent with. A semantic search's nearest-chunk scan applies the reader's visibility itself (each chunk
-  carries its document's), so a reader who sees few documents isn't left with the candidates others see. GraphQL's `search` takes `mode: FTS | SEMANTIC | HYBRID`. Search reads one
+  carries its document's), so a reader who sees few documents isn't left with the candidates others see; if any
+  filter leaves the HNSW scan short, the exact statement ranks every matching chunk, within its own deadline as above.
+  GraphQL's `search` takes `mode: FTS | SEMANTIC | HYBRID`. Search reads one
   locale (no entry fallback). Published documents are matched through `search_documents`, which the search indexer (an
   event consumer in the worker role, 10) keeps current, so a publish shows up after its next pass; a preview stack also
   matches its drafted documents by the vector computed from them. Cache tags are `e:` per item and
