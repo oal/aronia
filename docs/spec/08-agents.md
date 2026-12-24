@@ -1019,7 +1019,7 @@ contract.
 As built (M5-B): JSON-RPC 2.0 over stdio, one message per line (`initialize`, `ping`, `tools/list`, `tools/call`,
 `notifications/cancelled`, which stops the request's work and sends no response for it, and `elicitation/create` sent
 to hosts that declare elicitation; a malformed message gets a JSON-RPC error, `-32700`, `-32600`, `-32601` or `-32602`,
-and closing stdin ends the server even with a question open), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
+and closing stdin ends the server even with a question open; a question reached after it closed isn't asked), written in the CLI with source-generated JSON: the subset is small, and the CLI keeps no
 dependency beyond System.CommandLine, so it stays trim-safe and AOT-clean. It signs in with the environment's agent token (see Install and
 connect), so untargeted writes land in the agent's per-client changeset. The tools: `whoami`, `describe_schema`,
 `find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry` (`$markdown` and `$html` pass

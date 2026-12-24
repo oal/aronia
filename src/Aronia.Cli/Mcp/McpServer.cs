@@ -20,6 +20,20 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
 
     private readonly SemaphoreSlim _write = new(1, 1);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> _pending = new();
+    private readonly object _pendingGate = new();
+    private bool _inputEnded;
+
+    /// <summary>Whether standard input has ended, so no question can be asked any more.</summary>
+    internal bool InputEnded
+    {
+        get
+        {
+            lock (_pendingGate)
+            {
+                return _inputEnded;
+            }
+        }
+    }
     private readonly List<Task> _running = [];
     private long _nextId;
     private McpTools? _tools;
@@ -152,13 +166,17 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
                 await SendInvalidAsync(id, "Invalid Request: a message without 'method' must be a response ('result' or 'error').", cancellationToken).ConfigureAwait(false);
             }
         }
-        // Standard input closed: nobody will answer an elicitation any more, so those wait no longer.
-        foreach (var key in _pending.Keys)
+        // Standard input closed: nobody will answer an elicitation any more, so those wait no longer, and none is asked later.
+        TaskCompletionSource<JsonNode?>[] unanswered;
+        lock (_pendingGate)
         {
-            if (_pending.TryRemove(key, out var waiting))
-            {
-                waiting.TrySetCanceled(CancellationToken.None);
-            }
+            _inputEnded = true;
+            unanswered = [.. _pending.Values];
+            _pending.Clear();
+        }
+        foreach (var waiting in unanswered)
+        {
+            waiting.TrySetCanceled(CancellationToken.None);
         }
         Task[] running;
         lock (_running)
@@ -361,8 +379,16 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
     private async Task<JsonObject?> RequestElicitationAsync(JsonObject parameters, CancellationToken cancellationToken)
     {
         var id = Interlocked.Increment(ref _nextId);
+        var key = JsonValue.Create($"aronia-{id}").ToJsonString();
         var waiting = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pending[JsonValue.Create($"aronia-{id}").ToJsonString()] = waiting;
+        lock (_pendingGate)
+        {
+            if (_inputEnded)
+            {
+                return null;
+            }
+            _pending[key] = waiting;
+        }
         await SendAsync(new JsonObject
         {
             ["jsonrpc"] = "2.0",
@@ -377,7 +403,7 @@ internal sealed class McpServer(Connection connection, TextReader input, TextWri
         }
         finally
         {
-            _pending.TryRemove(JsonValue.Create($"aronia-{id}").ToJsonString(), out _);
+            _pending.TryRemove(key, out _);
         }
     }
 
