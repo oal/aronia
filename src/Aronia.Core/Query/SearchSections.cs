@@ -105,8 +105,8 @@ public static class SearchSections
         ArgumentNullException.ThrowIfNull(fields);
         try
         {
-            var document = JsonNode.Parse(documentJson, documentOptions: Stored) as JsonObject ?? new JsonObject();
-            return SearchTexts.Collect(document, fields, type).Source;
+            using var parsed = JsonDocument.Parse(documentJson, Stored);
+            return SearchTexts.Collect(parsed.RootElement, fields, type).Source;
         }
         catch (JsonException)
         {

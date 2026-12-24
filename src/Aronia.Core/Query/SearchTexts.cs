@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,45 +10,79 @@ namespace Aronia.Query;
 /// <summary>A piece of text one searchable field occurrence contributed, in the order a document is read.</summary>
 public sealed record SearchTextPart(string FieldKey, string Weight, bool RichText, bool Nested, string Text, SnippetSection? Section);
 
+/// <summary>A document's searchable text per weight (<c>A</c>–<c>D</c>), without the parts or the snippet text.</summary>
+public sealed class SearchWeightedText
+{
+    private readonly string[] _weights;
+
+    internal SearchWeightedText(string[] weights) => _weights = weights;
+
+    /// <summary>The text indexed at <paramref name="weight"/> (<c>A</c>–<c>D</c>), empty when there is none.</summary>
+    public string WeightedText(string weight) => weight switch { "A" => _weights[0], "B" => _weights[1], "C" => _weights[2], "D" => _weights[3], _ => "" };
+
+    /// <summary>The non-empty per-weight texts, in weight order.</summary>
+    public IReadOnlyList<(string Weight, string Text)> Weighted
+    {
+        get
+        {
+            var list = new List<(string Weight, string Text)>(4);
+            for (var i = 0; i < _weights.Length; i++)
+            {
+                if (_weights[i].Length > 0)
+                {
+                    list.Add((((char)('A' + i)).ToString(), _weights[i]));
+                }
+            }
+            return list;
+        }
+    }
+}
+
+internal sealed class WeightedTextBuilder
+{
+    private readonly StringBuilder?[] _weights = new StringBuilder?[4];
+
+    public void Add(string weight, string text)
+    {
+        if (text.Length == 0 || weight is not [var letter] || letter is < 'A' or > 'D')
+        {
+            return;
+        }
+        var at = letter - 'A';
+        var builder = _weights[at] ??= new StringBuilder();
+        if (builder.Length > 0)
+        {
+            builder.Append(' ');
+        }
+        builder.Append(text);
+    }
+
+    public SearchWeightedText Build() => new([.. _weights.Select(b => b?.ToString() ?? "")]);
+}
+
 /// <summary>
 /// Everything one pass over a document gives search: its searchable text per weight, the parts vector search makes
 /// paragraphs of, and the text its snippets are excerpted from with its outline. The title is kept beside the parts.
 /// </summary>
 public sealed class SearchDocumentText
 {
-    private readonly IReadOnlyDictionary<string, string> _weighted;
+    private readonly SearchWeightedText _weighted;
 
     public SearchDocumentText(string? title, IReadOnlyList<SearchTextPart> parts, SnippetSource source)
     {
         Title = title;
         Parts = parts;
         Source = source;
-        var weighted = new Dictionary<string, StringBuilder>(StringComparer.Ordinal);
-        void Add(string weight, string text)
-        {
-            if (text.Length == 0)
-            {
-                return;
-            }
-            if (!weighted.TryGetValue(weight, out var builder))
-            {
-                weighted[weight] = builder = new StringBuilder();
-            }
-            if (builder.Length > 0)
-            {
-                builder.Append(' ');
-            }
-            builder.Append(text);
-        }
+        var builder = new WeightedTextBuilder();
         if (title is not null)
         {
-            Add("A", title);
+            builder.Add("A", title);
         }
         foreach (var part in parts)
         {
-            Add(part.Weight, part.Text);
+            builder.Add(part.Weight, part.Text);
         }
-        _weighted = weighted.ToDictionary(p => p.Key, p => p.Value.ToString(), StringComparer.Ordinal);
+        _weighted = builder.Build();
     }
 
     /// <summary>The document's title (<c>sys.title</c>), as Postgres's <c>-&gt;&gt;</c> reads it.</summary>
@@ -60,11 +95,10 @@ public sealed class SearchDocumentText
     public SnippetSource Source { get; }
 
     /// <summary>The text indexed at <paramref name="weight"/> (<c>A</c>–<c>D</c>), empty when there is none.</summary>
-    public string WeightedText(string weight) => _weighted.GetValueOrDefault(weight) ?? "";
+    public string WeightedText(string weight) => _weighted.WeightedText(weight);
 
     /// <summary>The non-empty per-weight texts, in weight order.</summary>
-    public IReadOnlyList<(string Weight, string Text)> Weighted =>
-        [.. _weighted.Where(p => p.Value.Length > 0).OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => (p.Key, p.Value))];
+    public IReadOnlyList<(string Weight, string Text)> Weighted => _weighted.Weighted;
 }
 
 /// <summary>
@@ -82,31 +116,69 @@ public static class SearchTexts
     public static SearchDocumentText Collect(JsonObject document, SearchRules rules, string type)
     {
         ArgumentNullException.ThrowIfNull(document);
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return Collect(parsed.RootElement, rules, type);
+    }
+
+    /// <summary>Reads a stored document once with the entry type's search rules, from the parsed JSON.</summary>
+    public static SearchDocumentText Collect(JsonElement document, SearchRules rules, string type)
+    {
         ArgumentNullException.ThrowIfNull(rules);
-        var title = StringOf((document["sys"] as JsonObject)?["title"]);
+        var title = StringOf(Field(Field(document, "sys"), "title"));
         var root = rules.EntryType(type);
         var parts = new List<SearchTextPart>();
-        if (root is { HasSearchable: true } && document["fields"] is JsonObject fields)
+        if (root is { HasSearchable: true } && Field(document, "fields") is { ValueKind: JsonValueKind.Object } fields)
         {
-            var walk = new Walk(rules, parts);
+            var walk = new Walk(rules, sections: true, (field, text, richText, nested, section) =>
+                parts.Add(new SearchTextPart(field.Key, field.Weight, richText, nested, text, section)));
             walk.Set(fields, root, componentDepth: 0, nested: false, context: null);
         }
         return new SearchDocumentText(title, parts, SourceOf(parts, title));
     }
 
-    private sealed class Walk(SearchRules rules, List<SearchTextPart> parts)
+    /// <summary>
+    /// Reads a document's searchable text per weight only: what indexing a draft searches, without its parts or the
+    /// text snippets are excerpted from.
+    /// </summary>
+    public static SearchWeightedText CollectWeighted(JsonObject document, SearchRules rules, string type)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return CollectWeighted(parsed.RootElement, rules, type);
+    }
+
+    /// <summary><see cref="CollectWeighted(JsonObject, SearchRules, string)"/>, from the parsed JSON.</summary>
+    public static SearchWeightedText CollectWeighted(JsonElement document, SearchRules rules, string type)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        var title = StringOf(Field(Field(document, "sys"), "title"));
+        var root = rules.EntryType(type);
+        var weighted = new WeightedTextBuilder();
+        if (title is not null)
+        {
+            weighted.Add("A", title);
+        }
+        if (root is { HasSearchable: true } && Field(document, "fields") is { ValueKind: JsonValueKind.Object } fields)
+        {
+            var walk = new Walk(rules, sections: false, (field, text, _, _, _) => weighted.Add(field.Weight, text));
+            walk.Set(fields, root, componentDepth: 0, nested: false, context: null);
+        }
+        return weighted.Build();
+    }
+
+    private sealed class Walk(SearchRules rules, bool sections, Action<SearchField, string, bool, bool, SnippetSection?> add)
     {
         private int _nestedLeft = NestedTextLimit;
 
-        public void Set(JsonObject? fields, SearchRuleSet set, int componentDepth, bool nested, SnippetSection? context)
+        public void Set(JsonElement fields, SearchRuleSet set, int componentDepth, bool nested, SnippetSection? context)
         {
-            if (fields is null || !set.HasSearchable)
+            if (fields.ValueKind != JsonValueKind.Object || !set.HasSearchable)
             {
                 return;
             }
             foreach (var rule in set.Rules)
             {
-                if (!fields.TryGetPropertyValue(rule.Key, out var value))
+                if (!fields.TryGetProperty(rule.Key, out var value))
                 {
                     continue;
                 }
@@ -114,9 +186,9 @@ public static class SearchTexts
                 var child = rule.Child;
                 if (field is { RichText: true })
                 {
-                    if (value is JsonObject document)
+                    if (value.ValueKind == JsonValueKind.Object)
                     {
-                        Rich(document, field.Key, field.Weight, field, child, componentDepth, nested, context);
+                        Rich(value, field.Key, field.Weight, field, child, componentDepth, nested, context);
                     }
                     continue;
                 }
@@ -131,17 +203,17 @@ public static class SearchTexts
                 switch (descendants.Kind)
                 {
                     case SearchChildKind.Object:
-                        if (value is JsonObject obj && rules.Objects.GetValueOrDefault(descendants.Object ?? "") is { HasSearchable: true } target)
+                        if (value.ValueKind == JsonValueKind.Object && rules.Objects.GetValueOrDefault(descendants.Object ?? "") is { HasSearchable: true } target)
                         {
-                            Set(obj, target, componentDepth, nested: true, context);
+                            Set(value, target, componentDepth, nested: true, context);
                         }
                         break;
                     case SearchChildKind.Objects:
-                        if (value is JsonArray objects && rules.Objects.GetValueOrDefault(descendants.Object ?? "") is { HasSearchable: true } itemTarget)
+                        if (value.ValueKind == JsonValueKind.Array && rules.Objects.GetValueOrDefault(descendants.Object ?? "") is { HasSearchable: true } itemTarget)
                         {
-                            foreach (var item in objects)
+                            foreach (var item in value.EnumerateArray())
                             {
-                                if (item is JsonObject entry && entry["fields"] is JsonObject itemFields)
+                                if (item.ValueKind == JsonValueKind.Object && Field(item, "fields") is { ValueKind: JsonValueKind.Object } itemFields)
                                 {
                                     Set(itemFields, itemTarget, componentDepth, nested: true, context);
                                 }
@@ -149,40 +221,40 @@ public static class SearchTexts
                         }
                         break;
                     case SearchChildKind.Component:
-                        if (value is JsonObject component)
+                        if (value.ValueKind == JsonValueKind.Object)
                         {
-                            VisitComponent(component, descendants, componentDepth, nested: true, context);
+                            VisitComponent(value, descendants, componentDepth, nested: true, context);
                         }
                         break;
                     case SearchChildKind.Components:
-                        if (value is JsonArray components)
+                        if (value.ValueKind == JsonValueKind.Array)
                         {
-                            foreach (var item in components)
+                            foreach (var item in value.EnumerateArray())
                             {
-                                if (item is JsonObject one)
+                                if (item.ValueKind == JsonValueKind.Object)
                                 {
-                                    VisitComponent(one, descendants, componentDepth, nested: true, context);
+                                    VisitComponent(item, descendants, componentDepth, nested: true, context);
                                 }
                             }
                         }
                         break;
                     case SearchChildKind.RichText:
-                        if (value is JsonObject rich)
+                        if (value.ValueKind == JsonValueKind.Object)
                         {
-                            Rich(rich, rule.Key, weight: null, field: null, descendants, componentDepth, nested, context);
+                            Rich(value, rule.Key, weight: null, field: null, descendants, componentDepth, nested, context);
                         }
                         break;
                 }
             }
         }
 
-        private void VisitComponent(JsonObject component, SearchChild child, int componentDepth, bool nested, SnippetSection? context)
+        private void VisitComponent(JsonElement component, SearchChild child, int componentDepth, bool nested, SnippetSection? context)
         {
             if (componentDepth >= ValueNormalizer.MaxComponentDepth || IsShared(component))
             {
                 return;
             }
-            if (Text(component["type"]) is not { } typeKey || !child.ComponentSet.Contains(typeKey))
+            if (Text(Field(component, "type")) is not { } typeKey || !child.ComponentSet.Contains(typeKey))
             {
                 return;
             }
@@ -190,16 +262,16 @@ public static class SearchTexts
             {
                 return;
             }
-            if (component["fields"] is JsonObject fields)
+            if (Field(component, "fields") is { ValueKind: JsonValueKind.Object } fields)
             {
                 Set(fields, target, componentDepth + 1, nested, context);
             }
         }
 
-        private void Rich(JsonObject document, string fieldKey, string? weight, SearchField? field, SearchChild? child, int componentDepth, bool nested, SnippetSection? inherited)
+        private void Rich(JsonElement document, string fieldKey, string? weight, SearchField? field, SearchChild? child, int componentDepth, bool nested, SnippetSection? inherited)
         {
             var componentDepthForChildren = componentDepth;
-            if (document["content"] is not JsonArray root)
+            if (Field(document, "content") is not { ValueKind: JsonValueKind.Array } root)
             {
                 return;
             }
@@ -207,51 +279,55 @@ public static class SearchTexts
             var current = inherited;
             var headingIndex = -1;
 
-            void Visit(JsonObject node, SnippetSection? under)
+            void Visit(JsonElement node, SnippetSection? under)
             {
-                if (Text(node["type"]) == "component")
+                if (node.ValueKind != JsonValueKind.Object)
+                {
+                    return;
+                }
+                if (Text(Field(node, "type")) == "component")
                 {
                     if (componentTypes is null || componentDepthForChildren >= ValueNormalizer.MaxComponentDepth)
                     {
                         return;
                     }
-                    if (node["attrs"] is not JsonObject attrs || IsShared(attrs))
+                    if (Field(node, "attrs") is not { ValueKind: JsonValueKind.Object } attrs || IsShared(attrs))
                     {
                         return;
                     }
-                    if (Text(attrs["componentType"]) is not { } typeKey || !componentTypes.Contains(typeKey))
+                    if (Text(Field(attrs, "componentType")) is not { } typeKey || !componentTypes.Contains(typeKey))
                     {
                         return;
                     }
-                    if (rules.Components.GetValueOrDefault(typeKey) is { HasSearchable: true } target && attrs["fields"] is JsonObject fields)
+                    if (rules.Components.GetValueOrDefault(typeKey) is { HasSearchable: true } target && Field(attrs, "fields") is { ValueKind: JsonValueKind.Object } fields)
                     {
                         Set(fields, target, componentDepthForChildren + 1, nested: true, under);
                     }
                     return;
                 }
-                if (weight is not null && node["content"] is JsonArray content && HasText(content) && BlockOf(content) is { } block)
+                if (weight is not null && Field(node, "content") is { ValueKind: JsonValueKind.Array } content && HasText(content) && BlockOf(content) is { } block)
                 {
                     Add(field ?? new SearchField(fieldKey, weight, true), block, richText: true, nested, under);
                 }
-                if (node["content"] is JsonArray children)
+                if (Field(node, "content") is { ValueKind: JsonValueKind.Array } children)
                 {
-                    foreach (var childNode in children)
+                    foreach (var childNode in children.EnumerateArray())
                     {
-                        if (childNode is JsonObject next)
+                        if (childNode.ValueKind == JsonValueKind.Object)
                         {
-                            Visit(next, under);
+                            Visit(childNode, under);
                         }
                     }
                 }
             }
 
-            for (var top = 0; top < root.Count; top++)
+            foreach (var node in root.EnumerateArray())
             {
-                if (root[top] is not JsonObject node)
+                if (node.ValueKind != JsonValueKind.Object)
                 {
                     continue;
                 }
-                if (Text(node["type"]) == "heading")
+                if (sections && Text(Field(node, "type")) == "heading")
                 {
                     headingIndex++;
                     current = Heading(fieldKey, headingIndex, node);
@@ -260,7 +336,7 @@ public static class SearchTexts
             }
         }
 
-        private void Emit(SearchField field, JsonNode? value, bool richText, bool nested, SnippetSection? section)
+        private void Emit(SearchField field, JsonElement value, bool richText, bool nested, SnippetSection? section)
         {
             if (PlainText(value) is not { } text)
             {
@@ -280,7 +356,7 @@ public static class SearchTexts
                 text = Truncate(text, _nestedLeft);
                 _nestedLeft -= CodePoints(text);
             }
-            parts.Add(new SearchTextPart(field.Key, field.Weight, richText, nested, text, section));
+            add(field, text, richText, nested, section);
         }
     }
 
@@ -327,11 +403,11 @@ public static class SearchTexts
         return new SnippetSource(text.ToString(), outline);
     }
 
-    private static bool HasText(JsonArray children)
+    private static bool HasText(JsonElement children)
     {
-        foreach (var child in children)
+        foreach (var child in children.EnumerateArray())
         {
-            if (child is JsonObject c && Text(c["type"]) == "text")
+            if (child.ValueKind == JsonValueKind.Object && Text(Field(child, "type")) == "text")
             {
                 return true;
             }
@@ -339,19 +415,19 @@ public static class SearchTexts
         return false;
     }
 
-    private static string? BlockOf(JsonArray children)
+    private static string? BlockOf(JsonElement children)
     {
         StringBuilder? block = null;
-        foreach (var child in children)
+        foreach (var child in children.EnumerateArray())
         {
-            if (child is not JsonObject c)
+            if (child.ValueKind != JsonValueKind.Object)
             {
                 continue;
             }
-            var type = Text(c["type"]);
+            var type = Text(Field(child, "type"));
             if (type == "text")
             {
-                if (StringOf(c["text"]) is { } text)
+                if (StringOf(Field(child, "text")) is { } text)
                 {
                     (block ??= new StringBuilder()).Append(text);
                 }
@@ -364,18 +440,18 @@ public static class SearchTexts
         return block?.ToString();
     }
 
-    private static SnippetSection Heading(string field, int index, JsonObject node)
+    private static SnippetSection Heading(string field, int index, JsonElement node)
     {
         var text = new StringBuilder();
-        if (node["content"] is JsonArray inline)
+        if (Field(node, "content") is { ValueKind: JsonValueKind.Array } inline)
         {
-            foreach (var entry in inline)
+            foreach (var entry in inline.EnumerateArray())
             {
                 if (text.Length > SearchSections.HeadingLength)
                 {
                     break;
                 }
-                if (entry is JsonObject child && StringOf(child["text"]) is { } textPart)
+                if (entry.ValueKind == JsonValueKind.Object && StringOf(Field(entry, "text")) is { } textPart)
                 {
                     text.Append(textPart);
                 }
@@ -385,25 +461,29 @@ public static class SearchTexts
         {
             text.Length = char.IsHighSurrogate(text[SearchSections.HeadingLength - 1]) ? SearchSections.HeadingLength - 1 : SearchSections.HeadingLength;
         }
-        var attrs = node["attrs"] as JsonObject;
         var level = 1;
-        if (attrs?["level"] is JsonValue levelValue && levelValue.TryGetValue<int>(out var number))
+        if (Field(node, "attrs") is { ValueKind: JsonValueKind.Object } attrs)
         {
-            level = number;
+            if (attrs.TryGetProperty("level", out var levelValue) && levelValue.ValueKind == JsonValueKind.Number && levelValue.TryGetInt32(out var number))
+            {
+                level = number;
+            }
+            if (Text(Field(attrs, "id")) is { Length: > 0 and <= SearchSections.HeadingLength } anchor)
+            {
+                return new SnippetSection(field, index, text.ToString(), level, anchor);
+            }
         }
-        string? id = null;
-        if (attrs is not null && Text(attrs["id"]) is { Length: > 0 and <= SearchSections.HeadingLength } anchor)
-        {
-            id = anchor;
-        }
-        return new SnippetSection(field, index, text.ToString(), level, id);
+        return new SnippetSection(field, index, text.ToString(), level, null);
     }
 
-    private static bool IsShared(JsonObject item) =>
-        item.ContainsKey("ref") || (item["sys"] is JsonObject sys && sys["ref"] is JsonValue value && value.GetValueKind() != JsonValueKind.Null);
+    private static JsonElement Field(JsonElement obj, string key) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(key, out var value) ? value : default;
 
-    private static string? Text(JsonNode? node) =>
-        node is JsonValue value && value.GetValueKind() == JsonValueKind.String && value.TryGetValue<string>(out var text) ? text : null;
+    private static bool IsShared(JsonElement item) =>
+        Field(item, "ref").ValueKind != JsonValueKind.Undefined
+        || (Field(item, "sys") is { ValueKind: JsonValueKind.Object } sys && Field(sys, "ref").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null));
+
+    private static string? Text(JsonElement node) => node.ValueKind == JsonValueKind.String ? node.GetString() : null;
 
     /// <summary>A JSON value as Postgres' <c>-&gt;&gt;</c> reads it: a string as itself, null as null, anything else as its JSON text.</summary>
     public static string? StringOf(JsonNode? node) => node switch
@@ -414,6 +494,24 @@ public static class SearchTexts
         _ => node.ToJsonString(),
     };
 
+    /// <summary><see cref="StringOf(JsonNode?)"/>, on parsed JSON.</summary>
+    public static string? StringOf(JsonElement node) => node.ValueKind switch
+    {
+        JsonValueKind.Undefined or JsonValueKind.Null => null,
+        JsonValueKind.String => node.GetString(),
+        _ => Compact(node),
+    };
+
+    private static string Compact(JsonElement node)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            node.WriteTo(writer);
+        }
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
     /// <summary>The plain-text value a searchable field contributes, or null when it has none (the same rule as a top-level field).</summary>
     public static string? PlainText(JsonNode? value) => value switch
     {
@@ -422,6 +520,15 @@ public static class SearchTexts
         JsonValue v when v.GetValueKind() == JsonValueKind.Null => null,
         JsonValue => value.ToJsonString(),
         _ => null,
+    };
+
+    /// <summary><see cref="PlainText(JsonNode?)"/>, on parsed JSON.</summary>
+    public static string? PlainText(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Undefined or JsonValueKind.Null => null,
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Object or JsonValueKind.Array => null,
+        _ => Compact(value),
     };
 
     /// <summary>The first <paramref name="length"/> characters of a text, counted by code point (as Postgres counts them).</summary>

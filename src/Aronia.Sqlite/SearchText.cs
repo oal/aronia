@@ -110,7 +110,12 @@ internal static class SearchText
     /// <c>words</c>): each weight's text on a line of its own, title first, which begins with its weight as a character
     /// the index passes over (<see cref="Weights"/>).
     /// </summary>
-    public static string Vector(SearchDocumentText text, string config)
+    public static string Vector(SearchDocumentText text, string config) => Vector(text.Weighted, config);
+
+    /// <summary>A document's words per weight, without the parts or snippet text (<see cref="SearchTexts.CollectWeighted"/>).</summary>
+    public static string Vector(SearchWeightedText text, string config) => Vector(text.Weighted, config);
+
+    private static string Vector(IReadOnlyList<(string Weight, string Text)> weighted, string config)
     {
         var vector = new StringBuilder();
         var terms = new Dictionary<string, string>(StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
@@ -132,7 +137,7 @@ internal static class SearchText
             }
             vector.Append('\n');
         }
-        foreach (var (weight, body) in text.Weighted)
+        foreach (var (weight, body) in weighted)
         {
             Add(body, weight);
         }
