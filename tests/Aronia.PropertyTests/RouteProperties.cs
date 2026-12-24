@@ -1030,7 +1030,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     /// <summary>
     /// A move into the open changeset, checked against the tree as the changeset has it: under the page itself or a page
     /// below it there, the dry run and the call are refused with <c>treeCycle</c> (when the parent could hold it otherwise:
-    /// an active landing page not created in a changeset); elsewhere, never with <c>treeCycle</c> (#211).
+    /// an active landing page not created in a changeset), or with <c>entry</c> when the page itself is deleted; elsewhere, never with <c>treeCycle</c> (#211).
     /// </summary>
     private async Task PendingMoveAsync(Guid page, Guid parent, bool loop)
     {
@@ -1049,7 +1049,12 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         {
             var (status, json, _) = await SendWithTokenAsync($"entries/{page}/move" + (dryRun ? "?dryRun=true" : ""), (JsonObject)body.DeepClone(), null);
             var reason = (string?)json?["reason"];
-            if (cycle && holds)
+            if (!tree.Active(page))
+            {
+                Expect(status == HttpStatusCode.NotFound && reason == "entry",
+                    $"moving {page}, which is deleted, answered {(int)status} {reason}{(dryRun ? " (dry run)" : "")}: {json}");
+            }
+            else if (cycle && holds)
             {
                 Expect(status == HttpStatusCode.UnprocessableEntity && reason == "treeCycle",
                     $"moving {page} under {parent}, which the changeset has below it, answered {(int)status} {reason}{(dryRun ? " (dry run)" : "")}: {json}");
@@ -1079,6 +1084,9 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             }
             return above;
         }
+
+        /// <summary>Whether a page isn't deleted: pages that weren't live can still be below one that is.</summary>
+        public bool Active(Guid page) => entries.TryGetValue(page, out var e) && e.Active;
 
         /// <summary>Whether a page could take a landing page or article as a child, apart from where it is.</summary>
         public bool Holds(Guid parent) => entries.TryGetValue(parent, out var e) && e.Type == "landingPage" && e.Active && !e.Created;
