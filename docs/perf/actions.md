@@ -54,12 +54,15 @@ with those only roughly.
 | `api: search with snippets, whole words` | With `snippet=true` and without `prefix=true`: a search sent when the words are typed |
 | `site: 1 000 pages, 16 at once` | The time for all of them, so 10 000 ms is 100 pages a second |
 | `image: upload`, `first rendering` | A PNG of 12 megapixels, then a preset nobody asked for before |
+| `site: a page, cached`, `the front page, cached`, `1 000 pages, 16 at once, cached` | The same pages from the host's [page cache](../spec/07-frontend.md#the-page-cache) (`Aronia:PageCache:Megabytes=32`), on a host started again with it on. Every answer must say `X-Aronia-Cache: hit`. Every other action is with the cache off, as it is until a site turns it on |
 | `start` | From the process' start to `/health/ready`, on a database that has the content |
 
 - **Host CPU, allocated, statements, Postgres ms:** per action. Work that follows in the background (search documents) is mostly left out.
 - **Allocated** is what .NET handed out, not what it holds. It costs CPU and drives how far the memory grows.
 - **Host at most:** memory the kernel can't take back (heaps, compiled code), looked at every 50 ms. Files in the page cache aren't in it, so
   it is lower than the process' resident set.
+- **Cached pages at once** say at least how fast the host is: the harness that asks shares its processor, and takes much of it when an answer costs
+  the host this little.
 - **Doing nothing** is after background work has settled. "Live objects" is the .NET heap after a full collection: the rest is code, native
   memory and heap .NET keeps for later.
 
