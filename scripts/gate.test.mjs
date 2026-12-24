@@ -27,6 +27,26 @@ function tempDir(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+// The template script's functions and setup, without its checks or main passes, for stub proofs.
+function templatePrefix(aux) {
+  const source = fs.readFileSync(path.join(repoRoot, "scripts/e2e-template.sh"), "utf8");
+  const cut = source.indexOf('\nfor port in "$CMS_PORT"');
+  assert.ok(cut > 0, "e2e-template.sh start checks not found");
+  const root = path.join(aux, "root");
+  fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+  fs.mkdirSync(path.join(aux, "home"), { recursive: true });
+  fs.copyFileSync(path.join(repoRoot, "scripts/build-retry.sh"), path.join(root, "scripts/build-retry.sh"));
+  const file = path.join(root, "scripts/prefix.sh");
+  fs.writeFileSync(file, source.slice(0, cut));
+  return { file, root, home: path.join(aux, "home") };
+}
+function fakePodman(aux, body) {
+  const bin = path.join(aux, "bin"), fake = path.join(bin, "podman"), log = path.join(aux, "podman.log");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(fake, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "$PODMAN_LOG"\n${body}\n`);
+  fs.chmodSync(fake, 0o755);
+  return { bin, fake, log };
+}
 function makeRepo(t, name = "repo") {
   const base = tempDir(t);
   const dir = path.join(base, name);
@@ -1031,20 +1051,12 @@ test("plan and reuse work in another checkout with the same tree, and a lock err
   assert.ok(!res.aborted, "a lock error must not be treated as skipped/aborted");
 });
 
-test("e2e-template refuses an existing volume before setting its cleanup trap and touches nothing before that", async (t) => {
-  const aux = tempDir(t), bin = path.join(aux, "bin"), log = path.join(aux, "podman.log");
-  fs.mkdirSync(bin);
-  const fake = path.join(bin, "podman");
-  fs.writeFileSync(fake, `#!/usr/bin/env bash
-printf '%s\\n' "$*" >> "$PODMAN_LOG"
-if [[ "$1" == ps ]]; then exit 0; fi
-if [[ "$1" == volume && "$2" == exists ]]; then
-  [[ "$3" == "$EXISTING_VOLUME" ]] && exit 0
-  exit 1
-fi
-exit 1
-`);
-  fs.chmodSync(fake, 0o755);
+test("e2e-template refuses every existing container and -pgdata volume before setting its cleanup trap and checks again before each flag", async (t) => {
+  const aux = tempDir(t);
+  const { bin, log } = fakePodman(aux, `if [[ "$1" == ps ]]; then exit 0; fi
+if [[ "$1" == volume && "$2" == exists && "$EXISTING_KIND" == volume && "$3" == "$EXISTING_NAME" ]]; then exit 0; fi
+if [[ "$1" == container && "$2" == exists && "$EXISTING_KIND" == container && "$3" == "$EXISTING_NAME" ]]; then exit 0; fi
+exit 1`);
   const stop = { stopped: false, onStop: () => () => {} };
   const ports = await reservePorts(path.join(aux, "shared"), [
     { env: "ARONIA_E2E_TPL_CMS_PORT" }, { env: "ARONIA_E2E_TPL_WEB_PORT" },
@@ -1059,18 +1071,199 @@ exit 1
     ARONIA_E2E_TPL_RAZOR_CONTAINER: "gate-test-razor-container",
     ARONIA_E2E_TPL_BLOG_CONTAINER: "gate-test-blog-container",
   };
+  const script = path.join(repoRoot, "scripts/e2e-template.sh");
+  const run = (kind, name) => {
+    fs.writeFileSync(log, "");
+    const r = spawnSync("bash", [script], {
+      cwd: repoRoot, encoding: "utf8", timeout: 30000,
+      env: {
+        ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, EXISTING_KIND: kind, EXISTING_NAME: name,
+        ARONIA_E2E_TPL_ONLY: "razor", ...names, ...ports.env,
+      },
+    });
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+    return { ...r, calls };
+  };
+  const volumes = [...new Set([names.ARONIA_E2E_TPL_VOLUME, names.ARONIA_E2E_TPL_ASTRO_VOLUME, names.ARONIA_E2E_TPL_RAZOR_VOLUME,
+    `${names.ARONIA_E2E_TPL_DEV_CONTAINER}-pgdata`, `${names.ARONIA_E2E_TPL_ASTRO_CONTAINER}-pgdata`,
+    `${names.ARONIA_E2E_TPL_RAZOR_CONTAINER}-pgdata`, `${names.ARONIA_E2E_TPL_BLOG_CONTAINER}-pgdata`])];
+  for (const volume of volumes) {
+    const r = run("volume", volume);
+    assert.notEqual(r.status, 0, r.stdout);
+    assert.ok(r.stderr.includes(`the volume ${volume} exists already`), `${volume}: ${r.stderr}`);
+    assert.ok(!/volume rm|rm -f/.test(r.calls), `cleanup touched ${volume} before the checks: ${r.calls}`);
+  }
+  for (const container of [names.ARONIA_E2E_TPL_DEV_CONTAINER, names.ARONIA_E2E_TPL_ASTRO_CONTAINER,
+    names.ARONIA_E2E_TPL_RAZOR_CONTAINER, names.ARONIA_E2E_TPL_BLOG_CONTAINER]) {
+    const r = run("container", container);
+    assert.notEqual(r.status, 0, r.stdout);
+    assert.ok(r.stderr.includes(`the container ${container} exists already`), `${container}: ${r.stderr}`);
+    assert.ok(!/volume rm|rm -f/.test(r.calls), `cleanup touched ${container} before the checks: ${r.calls}`);
+  }
+  ports.release();
+  const text = fs.readFileSync(script, "utf8");
+  const occurrences = (needle) => text.split(needle).length - 1;
+  assert.equal(occurrences('require_free_container "$RAZOR_CONTAINER"\n  RAZOR_CONTAINER_MADE=1'), 2);
+  assert.equal(occurrences('require_free_container "$BLOG_CONTAINER"\n  BLOG_CONTAINER_MADE=1'), 1);
+  assert.match(text, /require_free_container "\$DEV_CONTAINER"\n\s*DEV_CONTAINER_MADE=1/);
+  assert.match(text, /require_free_container "\$ASTRO_CONTAINER"\n\s*ASTRO_CONTAINER_MADE=1/);
+  assert.match(text, /require_free_volume "\$VOLUME"\n\s*APPHOST_VOLUME="\$VOLUME"\n\s*VOLUME_MADE=1/);
+  assert.match(text, /require_free_volume "\$ASTRO_VOLUME"\n\s*APPHOST_VOLUME="\$ASTRO_VOLUME"\n\s*ASTRO_VOLUME_MADE=1/);
+  assert.match(text, /require_free_volume "\$RAZOR_VOLUME"\n\s*APPHOST_VOLUME="\$RAZOR_VOLUME"\n\s*RAZOR_VOLUME_MADE=1/);
+  assert.ok(!/\ncontainers\(\) \{/.test(text), "AppHost containers are still selected by name");
+  // The free checks return success when nothing exists (they are called as commands under set -e).
+  const prefix = templatePrefix(aux), freeBin = fakePodman(path.join(aux, "free"), "exit 1");
+  const free = spawnSync("bash", ["-c", `set -euo pipefail\nsource "$PREFIX"\nCONTAINER_CLI="$FAKE"\nrequire_free_container "$DEV_CONTAINER"\nrequire_free_volume "$VOLUME"\necho free-ok\n`],
+    { env: { ...process.env, PATH: `${freeBin.bin}:${process.env.PATH}`, PODMAN_LOG: freeBin.log, PREFIX: prefix.file, FAKE: freeBin.fake,
+      HOME: prefix.home }, encoding: "utf8", timeout: 10000 });
+  assert.equal(free.status, 0, free.stderr);
+  assert.match(free.stdout, /free-ok/);
+});
+
+test("e2e-template refuses an existing production port on ::1 before touching anything", async (t) => {
+  const aux = tempDir(t), { bin, log } = fakePodman(aux, `if [[ "$1" == ps ]]; then exit 0; fi
+if [[ "$1" == volume && "$2" == exists ]]; then exit 0; fi
+exit 1`);
+  const server = net.createServer();
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen({ port: 0, host: "::1", exclusive: true }, resolve); });
+  const prodPort = server.address().port;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const stop = { stopped: false, onStop: () => () => {} };
+  const ports = await reservePorts(path.join(aux, "shared"), [
+    { env: "ARONIA_E2E_TPL_CMS_PORT" }, { env: "ARONIA_E2E_TPL_WEB_PORT" },
+    { env: "ARONIA_E2E_TPL_DASHBOARD_PORT", offsets: [0, 4000, 5000] },
+  ], stop, { range: [10000, 30000] });
   const r = spawnSync("bash", [path.join(repoRoot, "scripts/e2e-template.sh")], {
     cwd: repoRoot, encoding: "utf8", timeout: 30000,
     env: {
-      ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, EXISTING_VOLUME: names.ARONIA_E2E_TPL_VOLUME,
-      ARONIA_E2E_TPL_ONLY: "razor", ...names, ...ports.env,
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log,
+      ARONIA_E2E_TPL_ONLY: "razor", ARONIA_E2E_TPL_ASTRO_PORT: String(prodPort), ...ports.env,
     },
   });
   ports.release();
   assert.notEqual(r.status, 0, r.stdout);
-  assert.match(r.stderr, /the volume gate-test-apphost-volume exists already/);
+  assert.match(r.stderr, new RegExp(`port ${prodPort} is in use`));
   const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
-  assert.ok(!/volume rm|rm -f/.test(calls), `cleanup touched resources before the checks: ${calls}`);
+  assert.ok(!/volume rm|rm -f/.test(calls), `touched resources before the port check: ${calls}`);
+});
+
+test("e2e-template cleanup removes only AppHost containers on its volume and marks a failed aspire start as owned", (t) => {
+  const aux = tempDir(t), { bin, fake, log } = fakePodman(aux, `if [[ "$1" == ps ]]; then
+  if [[ "$*" == *"--filter volume=$OWNED_VOLUME"* ]]; then
+    n="$(cat "$COUNT_FILE" 2>/dev/null || echo 0)"
+    echo $((n + 1)) > "$COUNT_FILE"
+    if (( n >= 1 )); then echo "$OWNED_CONTAINER"; fi
+  else
+    echo cms-postgres-developer
+  fi
+  exit 0
+fi
+exit 0`);
+  const prefix = templatePrefix(aux);
+  const count = path.join(aux, "count.txt"), podmanLog = path.join(aux, "podman.log");
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, COUNT_FILE: count,
+    OWNED_VOLUME: "our-volume", OWNED_CONTAINER: "cms-postgres-own", HOME: prefix.home };
+  const cleanupScript = `set -euo pipefail
+source "$PREFIX"
+CONTAINER_CLI="$FAKE"
+APPHOST_STARTED=1
+APPHOST_VOLUME=our-volume
+true
+cleanup
+`;
+  const r1 = spawnSync("bash", ["-c", cleanupScript], { env: { ...env, PREFIX: prefix.file, FAKE: fake }, encoding: "utf8", timeout: 10000 });
+  assert.equal(r1.status, 0, r1.stderr);
+  const calls1 = fs.readFileSync(podmanLog, "utf8");
+  assert.match(calls1, /ps -a --filter volume=our-volume --format \{\{\.Names\}\}/);
+  assert.match(calls1, /rm -f cms-postgres-own\n/);
+  assert.ok(!calls1.includes("cms-postgres-developer"), `cleanup touched a developer's container: ${calls1}`);
+  // A failed `aspire run --detach` still owns the container it may have started.
+  const aspire = path.join(aux, "aspire");
+  fs.writeFileSync(aspire, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "$ASPIRE_LOG"\nexit 1\n`);
+  fs.chmodSync(aspire, 0o755);
+  fs.writeFileSync(count, "0");
+  fs.writeFileSync(podmanLog, "");
+  env.PODMAN_LOG = podmanLog; env.OWNED_VOLUME = "test-volume"; env.OWNED_CONTAINER = "cms-postgres-failed";
+  const failedStart = `set -euo pipefail
+source "$PREFIX"
+CONTAINER_CLI="$FAKE"
+ASPIRE="$FAKE_ASPIRE"
+APPHOST_PROJECT="$ROOT/project"
+APPHOST_NAME=Example.AppHost
+APPHOST_VOLUME=test-volume
+mkdir -p "$WORK" "$APPHOST_PROJECT"
+trap cleanup EXIT INT TERM
+start_apphost
+`;
+  const r2 = spawnSync("bash", ["-c", failedStart], { env: { ...env, PREFIX: prefix.file, FAKE: fake, FAKE_ASPIRE: aspire,
+    ASPIRE_LOG: path.join(aux, "aspire.log") }, encoding: "utf8", timeout: 10000 });
+  assert.notEqual(r2.status, 0, r2.stdout);
+  assert.match(r2.stderr, /aspire run failed \(Example\.AppHost\)/);
+  const calls2 = fs.readFileSync(podmanLog, "utf8");
+  assert.match(calls2, /ps -a --filter volume=test-volume/);
+  assert.match(calls2, /rm -f cms-postgres-failed/);
+});
+
+test("e2e-template's stop helpers fail after killing a server that ignores SIGTERM, and cleanup still runs; free_after polls", (t) => {
+  const aux = tempDir(t), { bin, fake, log } = fakePodman(aux, "exit 0");
+  const prefix = templatePrefix(aux), podmanLog = path.join(aux, "podman.log");
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, HOME: prefix.home };
+  const spawnStubborn = (script) => {
+    const pidFile = path.join(aux, `pid-${Math.random().toString(16).slice(2)}`), mark = path.join(aux, `mark-${Math.random().toString(16).slice(2)}`);
+    const full = `set -euo pipefail
+source "$PREFIX"
+CONTAINER_CLI="$FAKE"
+${script}`;
+    const r = spawnSync("bash", ["-c", full], { env: { ...env, PREFIX: prefix.file, FAKE: fake, PID_FILE: pidFile, MARK: mark },
+      encoding: "utf8", timeout: 10000 });
+    const pid = readPid(pidFile);
+    t.after(() => killIfPositive(pid, "SIGKILL"));
+    return { ...r, pid, marked: fs.existsSync(mark) };
+  };
+  const startStubborn = `bash -c 'trap "" TERM; echo $$ > "$PID_FILE"; while :; do sleep 0.1; done' &
+PID=$!
+while [[ ! -s "$PID_FILE" ]]; do :; done
+seq() { echo 1; }
+sleep() { :; }
+trap 'touch "$MARK"' EXIT
+`;
+  const stop = spawnStubborn(`${startStubborn}stop_pid "the test server" "$PID"
+`);
+  assert.notEqual(stop.status, 0, stop.stdout);
+  assert.match(stop.stderr, /the test server didn't stop \(pid [1-9][0-9]*\)/);
+  assert.equal(stop.marked, true, "the exit trap did not run after stop_pid failed");
+  assert.equal(stop.pid === null ? true : killIfPositive(stop.pid, 0), false, "stop_pid left its stubborn server");
+  const apphost = spawnStubborn(`${startStubborn}ASPIRE=""
+APPHOST_PID="$PID"
+stop_apphost_and_wait "the test AppHost"
+`);
+  assert.notEqual(apphost.status, 0, apphost.stdout);
+  assert.match(apphost.stderr, /the test AppHost didn't stop/);
+  assert.equal(apphost.marked, true, "the exit trap did not run after stop_apphost_and_wait failed");
+  assert.equal(apphost.pid === null ? true : killIfPositive(apphost.pid, 0), false, "stop_apphost_and_wait left its stubborn AppHost");
+
+  const pollScript = `set -euo pipefail
+source "$PREFIX"
+calls=0
+listens() { calls=$((calls + 1)); [[ $calls -lt 3 ]]; }
+sleep() { :; }
+free_after "the polled server" 12345
+echo "$calls" > "$COUNT_FILE"
+`;
+  const poll = spawnSync("bash", ["-c", pollScript], { env: { ...env, PREFIX: prefix.file, COUNT_FILE: path.join(aux, "calls.txt") },
+    encoding: "utf8", timeout: 10000 });
+  assert.equal(poll.status, 0, poll.stderr);
+  assert.ok(Number(fs.readFileSync(path.join(aux, "calls.txt"), "utf8")) >= 3, "free_after checked the port only once");
+  const busy = spawnSync("bash", ["-c", `set -euo pipefail
+source "$PREFIX"
+listens() { return 0; }
+seq() { echo 1; }
+sleep() { :; }
+free_after "the busy server" 12345
+`],
+    { env: { ...env, PREFIX: prefix.file }, encoding: "utf8", timeout: 10000 });
+  assert.notEqual(busy.status, 0);
+  assert.match(busy.stderr, /the busy server still listens on port 12345 after it stopped/);
 });
 
 test("the shared shell build helper retries only the runtime's own crash, and every script that builds uses it", async (t) => {

@@ -79,7 +79,7 @@ RAZOR_CONTAINER="${ARONIA_E2E_TPL_RAZOR_CONTAINER:-aronia-dev-acme-web}"
 BLOG_CONTAINER="${ARONIA_E2E_TPL_BLOG_CONTAINER:-aronia-dev-acme-blog}" # one for each front end, after the other
 VOLUME_MADE=0 ASTRO_VOLUME_MADE=0 RAZOR_VOLUME_MADE=0
 DEV_CONTAINER_MADE=0 ASTRO_CONTAINER_MADE=0 RAZOR_CONTAINER_MADE=0 BLOG_CONTAINER_MADE=0
-APPHOST_STARTED=0
+APPHOST_STARTED=0 APPHOST_VOLUME=""
 PUBLISHED_PID=""
 ASTRO_PROD_PID=""
 ONLY="${ARONIA_E2E_TPL_ONLY:-}"
@@ -118,7 +118,7 @@ build_in() {
 in_browser() { PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers" node "$ROOT/scripts/site-browser.mjs" "$PLAYWRIGHT" "$1" || fail "a site's pages in a browser"; }
 # listens PORT: whether anything has the port on this machine, by either address (Astro's dev server may have only the IPv6 one).
 listens() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null || (exec 3<>"/dev/tcp/::1/$1") 2>/dev/null; }
-# stop_pid NAME PID: stops a server this run started, waits, kills if it won't, and fails naming it if it stays.
+# stop_pid NAME PID: stops a server this run started; one that ignores SIGTERM is killed, then failure names it.
 stop_pid() {
   local name="$1" pid="$2"
   if [[ -z "$pid" ]]; then return 0; fi
@@ -127,17 +127,23 @@ stop_pid() {
   if kill -0 "$pid" 2>/dev/null; then
     kill -KILL "$pid" 2>/dev/null || true
     for _ in $(seq 1 10); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+    wait "$pid" 2>/dev/null || true
+    fail "$name didn't stop (pid $pid)"
   fi
   wait "$pid" 2>/dev/null || true
-  kill -0 "$pid" 2>/dev/null && fail "$name didn't stop (pid $pid)"
   return 0
 }
-# free_after NAME PORT…: the server that just stopped left its ports free again.
+# free_after NAME PORT…: the server that just stopped left its ports free again (Vite can trail its AppHost by a moment).
 free_after() {
-  local name="$1" port
+  local name="$1" port freed
   shift
   for port in "$@"; do
-    if listens "$port"; then fail "$name still listens on port $port after it stopped"; fi
+    freed=0
+    for _ in $(seq 1 60); do
+      if ! listens "$port"; then freed=1; break; fi
+      sleep 0.5
+    done
+    [[ $freed == 1 ]] || fail "$name still listens on port $port after it stopped"
   done
   return 0
 }
@@ -158,11 +164,12 @@ RAZOR_VOLUME="${ARONIA_E2E_TPL_RAZOR_VOLUME:-acme-web-apphost-cms-pgdata}"
 
 # start_apphost: what `aspire run` starts (aspire run --detach with ARONIA_E2E_ASPIRE, else the built AppHost directly).
 start_apphost() {
+  # Mark ownership before starting: a failed start may already have made its container/volume.
+  APPHOST_STARTED=1
   if [[ -n "$ASPIRE" ]]; then
     (cd "$APPHOST_PROJECT" && "$ASPIRE" run --apphost "$APPHOST_NAME" --non-interactive --detach --format Json --nologo) >"$WORK/aspire-$APPHOST_NAME.log" 2>&1 \
       || { cat "$WORK/aspire-$APPHOST_NAME.log" >&2; fail "aspire run failed ($APPHOST_NAME)"; }
     APPHOST_PID="$(sed -n '/^{/,$p' "$WORK/aspire-$APPHOST_NAME.log" | json '$.appHostPid')"
-    APPHOST_STARTED=1
     ok "aspire run --detach started the AppHost $APPHOST_NAME (pid $APPHOST_PID)"
   else
     (
@@ -173,7 +180,6 @@ start_apphost() {
       exec dotnet "bin/Debug/net10.0/$APPHOST_NAME.dll"
     ) >"$WORK/apphost-$APPHOST_NAME.log" 2>&1 &
     APPHOST_PID=$!
-    APPHOST_STARTED=1
   fi
 }
 
@@ -184,7 +190,7 @@ stop_apphost() {
     kill -TERM "$APPHOST_PID"
   fi
 }
-# stop_apphost_and_wait NAME: stops this run's AppHost and fails, naming it, when it doesn't stop.
+# stop_apphost_and_wait NAME: stops this run's AppHost; one that ignores SIGTERM is killed, then failure names it.
 stop_apphost_and_wait() {
   local name="$1"
   stop_apphost
@@ -192,14 +198,36 @@ stop_apphost_and_wait() {
   if kill -0 "$APPHOST_PID" 2>/dev/null; then
     kill -KILL "$APPHOST_PID" 2>/dev/null || true
     for _ in $(seq 1 10); do kill -0 "$APPHOST_PID" 2>/dev/null || break; sleep 0.5; done
+    wait "$APPHOST_PID" 2>/dev/null || true
+    fail "$name didn't stop"
   fi
   wait "$APPHOST_PID" 2>/dev/null || true
-  kill -0 "$APPHOST_PID" 2>/dev/null && fail "$name didn't stop"
   APPHOST_PID=""
   return 0
 }
 
-containers() { "$CONTAINER_CLI" ps -a --format '{{.Names}}' | grep -E '^cms-postgres-' || true; }
+# apphost_containers VOLUME: only the container(s) of this run's AppHost, selected by its volume (never by name).
+apphost_containers() {
+  local volume="$1"
+  [[ -n "$volume" ]] || return 0
+  "$CONTAINER_CLI" ps -a --filter "volume=$volume" --format '{{.Names}}'
+}
+# require_free_container NAME: refuse before starting a dev server whose container or volume exists.
+require_free_container() {
+  local name="$1"
+  "$CONTAINER_CLI" container exists "$name" 2>/dev/null && fail "the container $name exists already"
+  "$CONTAINER_CLI" volume exists "$name-pgdata" 2>/dev/null && fail "the volume $name-pgdata exists already"
+  return 0
+}
+# require_free_volume VOLUME: refuse before starting an AppHost whose volume or containers on it exist.
+require_free_volume() {
+  local volume="$1" c
+  "$CONTAINER_CLI" volume exists "$volume" 2>/dev/null && fail "the volume $volume exists already"
+  for c in $(apphost_containers "$volume"); do
+    fail "the container $c uses the volume $volume already"
+  done
+  return 0
+}
 
 cleanup() {
   local status=$?
@@ -235,34 +263,33 @@ cleanup() {
     wait "$APPHOST_PID" 2>/dev/null
   fi
   if [[ $APPHOST_STARTED == 1 ]]; then
-    for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
+    for _ in $(seq 1 30); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 1; done
     # DCP and the processes it ran finish on their own once the AppHost is gone; anything still running is stopped.
     for _ in $(seq 1 30); do pgrep -f "$WORK/nuget-packages/aspire" >/dev/null || break; sleep 1; done
     for pid in $(pgrep -f "$WORK/nuget-packages/aspire"); do kill "$pid" 2>/dev/null; done
-    for c in $(containers); do "$CONTAINER_CLI" rm -f "$c" >/dev/null 2>&1; done
+    for c in $(apphost_containers "$APPHOST_VOLUME"); do "$CONTAINER_CLI" rm -f "$c" >/dev/null 2>&1; done
   fi
   [[ $VOLUME_MADE == 1 ]] && "$CONTAINER_CLI" volume rm -f "$VOLUME" >/dev/null 2>&1
   [[ $ASTRO_VOLUME_MADE == 1 ]] && "$CONTAINER_CLI" volume rm -f "$ASTRO_VOLUME" >/dev/null 2>&1
   [[ $RAZOR_VOLUME_MADE == 1 ]] && "$CONTAINER_CLI" volume rm -f "$RAZOR_VOLUME" >/dev/null 2>&1
   rm -rf "$HOME/.microsoft/usersecrets/$SECRETS_ID" "$HOME/.microsoft/usersecrets/$SECRETS_ID-astro" "$HOME/.microsoft/usersecrets/$SECRETS_ID-razor"
-  [[ $APPHOST_STARTED == 1 && -n "$(containers)" ]] && echo "warning: containers left: $(containers)" >&2
+  [[ $APPHOST_STARTED == 1 && -n "$(apphost_containers "$APPHOST_VOLUME")" ]] && echo "warning: containers left: $(apphost_containers "$APPHOST_VOLUME")" >&2
   [[ $VOLUME_MADE == 1 ]] && "$CONTAINER_CLI" volume exists "$VOLUME" 2>/dev/null && echo "warning: volume $VOLUME left" >&2
   if [[ $status -ne 0 ]]; then echo "Logs are in $WORK (apphost-*.log, aspire-*.log, build.log, …)." >&2; fi
   exit $status
 }
 
-for port in "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" $((DASHBOARD_PORT + 4000)) $((DASHBOARD_PORT + 5000)); do
-  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_TPL_*_PORT)"; fi
+for port in "$CMS_PORT" "$WEB_PORT" "$ASTRO_PROD_PORT" "$((ASTRO_PROD_PORT + 1))" "$DASHBOARD_PORT" $((DASHBOARD_PORT + 4000)) $((DASHBOARD_PORT + 5000)); do
+  if listens "$port"; then fail "port $port is in use (see ARONIA_E2E_TPL_*_PORT)"; fi
 done
-[[ -z "$(containers)" ]] || fail "containers named cms-postgres-* exist already: $(containers)"
-"$CONTAINER_CLI" volume exists "$VOLUME" 2>/dev/null && fail "the volume $VOLUME exists already"
-"$CONTAINER_CLI" volume exists "$ASTRO_VOLUME" 2>/dev/null && fail "the volume $ASTRO_VOLUME exists already"
-"$CONTAINER_CLI" container exists "$DEV_CONTAINER" 2>/dev/null && fail "the container $DEV_CONTAINER exists already"
-"$CONTAINER_CLI" container exists "$ASTRO_CONTAINER" 2>/dev/null && fail "the container $ASTRO_CONTAINER exists already"
-"$CONTAINER_CLI" volume exists "$RAZOR_VOLUME" 2>/dev/null && fail "the volume $RAZOR_VOLUME exists already"
-"$CONTAINER_CLI" container exists "$RAZOR_CONTAINER" 2>/dev/null && fail "the container $RAZOR_CONTAINER exists already"
-"$CONTAINER_CLI" volume exists "$BLOG_CONTAINER-pgdata" 2>/dev/null && fail "the volume $BLOG_CONTAINER-pgdata exists already"
-"$CONTAINER_CLI" container exists "$BLOG_CONTAINER" 2>/dev/null && fail "the container $BLOG_CONTAINER exists already"
+existing_containers="$("$CONTAINER_CLI" ps -a --format '{{.Names}}' | grep -E '^cms-postgres-' || true)"
+[[ -z "$existing_containers" ]] || fail "containers named cms-postgres-* exist already: $existing_containers"
+for volume in "$VOLUME" "$ASTRO_VOLUME" "$RAZOR_VOLUME" "$DEV_CONTAINER-pgdata" "$ASTRO_CONTAINER-pgdata" "$RAZOR_CONTAINER-pgdata" "$BLOG_CONTAINER-pgdata"; do
+  "$CONTAINER_CLI" volume exists "$volume" 2>/dev/null && fail "the volume $volume exists already"
+done
+for container in "$DEV_CONTAINER" "$ASTRO_CONTAINER" "$RAZOR_CONTAINER" "$BLOG_CONTAINER"; do
+  "$CONTAINER_CLI" container exists "$container" 2>/dev/null && fail "the container $container exists already"
+done
 trap cleanup EXIT INT TERM
 
 rm -rf "$WORK"
@@ -395,11 +422,12 @@ razor_pass() {
   fi
 
   step "The Razor starter under aronia dev, without Node: the seeded page, 404, preview and a publish"
+  require_free_container "$RAZOR_CONTAINER"
   RAZOR_CONTAINER_MADE=1
   (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --text) >"$WORK/dev-razor.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
-    curl -fsS -o "$WORK/razor.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor.html" && break
+    curl -fsS --max-time 3 -o "$WORK/razor.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor.html" && break
     kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-razor.log" >&2; fail "aronia dev exited (Razor project)"; }
     sleep 1
   done
@@ -449,7 +477,7 @@ razor_pass() {
   curl -fsS -o "$WORK/razor-after.html" "$CMS/"
   expect_contains "$WORK/razor-after.html" "<h1>Draft welcome</h1>" "the next request after the publish has the new content"
   sed -i 's|<article>|<article class="page">|' "$project/Acme.Web.Cms/Templates/StandardPage.razor"
-  for _ in $(seq 1 60); do curl -fsS -o "$WORK/razor-edited.html" "$CMS/" 2>/dev/null && grep -q '<article class="page">' "$WORK/razor-edited.html" && break; sleep 0.5; done
+  for _ in $(seq 1 60); do curl -fsS --max-time 3 -o "$WORK/razor-edited.html" "$CMS/" 2>/dev/null && grep -q '<article class="page">' "$WORK/razor-edited.html" && break; sleep 0.5; done
   expect_contains "$WORK/razor-edited.html" '<article class="page">' "a change to a template shows while aronia dev runs"
   stop_pid "the Razor dev server" "$DEV_PID"
   DEV_PID=""
@@ -473,7 +501,7 @@ razor_pass() {
       dotnet Acme.Web.Cms.dll
   ) >"$WORK/production-razor.log" 2>&1 &
   PUBLISHED_PID=$!
-  for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$PUBLISHED_PID" 2>/dev/null || { tail -30 "$WORK/production-razor.log" >&2; fail "the published host exited"; }; sleep 1; done
+  for _ in $(seq 1 120); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$PUBLISHED_PID" 2>/dev/null || { tail -30 "$WORK/production-razor.log" >&2; fail "the published host exited"; }; sleep 1; done
   curl -fsS -D "$WORK/production-razor.headers" -o "$WORK/production-razor.html" "$CMS/" || { tail -30 "$WORK/production-razor.log" >&2; fail "the published host doesn't serve the site"; }
   expect_contains "$WORK/production-razor.html" "<h1>Draft welcome</h1>" "the published output serves the site"
   grep -qi "^cache-tag:" "$WORK/production-razor.headers" && ! grep -q 'content="noindex"' "$WORK/production-razor.html" || { cat "$WORK/production-razor.headers" >&2; fail "the production page isn't cacheable by tag, or isn't indexable"; }
@@ -492,17 +520,19 @@ razor_pass() {
   step "The Razor starter under its AppHost: the host and the seed"
   APPHOST_PROJECT="$project"
   APPHOST_NAME="Acme.Web.AppHost"
+  require_free_volume "$RAZOR_VOLUME"
+  APPHOST_VOLUME="$RAZOR_VOLUME"
   RAZOR_VOLUME_MADE=1
   start_apphost
   for _ in $(seq 1 240); do
-    curl -fsS -o "$WORK/razor-apphost.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-apphost.html" && break
+    curl -fsS --max-time 3 -o "$WORK/razor-apphost.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-apphost.html" && break
     kill -0 "$APPHOST_PID" 2>/dev/null || fail "the Razor AppHost exited"
     sleep 1
   done
   expect_contains "$WORK/razor-apphost.html" "<h1>Welcome</h1>" "the AppHost's host renders the seeded front page"
   stop_apphost_and_wait "the Razor AppHost"
-  for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
-  [[ -z "$(containers)" ]] || fail "the Razor AppHost left containers: $(containers)"
+  for _ in $(seq 1 30); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 1; done
+  [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the Razor AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"
   free_after "the Razor AppHost" "$CMS_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
   "$CONTAINER_CLI" volume rm -f "$RAZOR_VOLUME" >/dev/null 2>&1
   RAZOR_VOLUME_MADE=0
@@ -515,11 +545,12 @@ razor_pass() {
   sed -i 's|sites/main/resolve|sites/shop/resolve|g' "$project/Acme.Web.Tests/SiteTests.cs"
   reset_token="$( (cd "$project" && export PATH="$nodeless" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --dry-run --json) | json '$.meta.confirmToken')"
   [[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token (Razor project)"
+  require_free_container "$RAZOR_CONTAINER"
   RAZOR_CONTAINER_MADE=1
   (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --confirm "$reset_token" --text) >"$WORK/dev-razor-reset.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
-    curl -fsS -o "$WORK/razor-reset.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-reset.html" && break
+    curl -fsS --max-time 3 -o "$WORK/razor-reset.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-reset.html" && break
     kill -0 "$DEV_PID" 2>/dev/null || { tail -40 "$WORK/dev-razor-reset.log" >&2; fail "aronia dev --reset exited (renamed Razor site)"; }
     sleep 1
   done
@@ -666,7 +697,7 @@ check_blog_skills() {
 # expect_status STATUS URL FILE: the page at URL, saved to FILE.
 expect_status() {
   local status
-  status="$(curl -sS -o "$3" -w '%{http_code}' "$2")"
+  status="$(curl -sS --max-time 5 -o "$3" -w '%{http_code}' "$2")"
   [[ "$status" == "$1" ]] || { head -c 2000 "$3" >&2; fail "$2 answered $status, not $1"; }
   # Astro's dev server names each element's source, which a build doesn't.
   sed -i -E 's/ data-astro-source-(file|loc)="[^"]*"//g' "$3"
@@ -718,11 +749,12 @@ blog_pass() {
   [[ "$frontend" != none ]] || return 0
 
   step "The blog ($frontend) under aronia dev: lists, a post, search, the feed"
+  require_free_container "$BLOG_CONTAINER"
   BLOG_CONTAINER_MADE=1
   (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
-    curl -fsS -o "$WORK/blog.html" "$site/" 2>/dev/null && grep -q "The loaf that survives" "$WORK/blog.html" && break
+    curl -fsS --max-time 3 -o "$WORK/blog.html" "$site/" 2>/dev/null && grep -q "The loaf that survives" "$WORK/blog.html" && break
     kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog.log" >&2; fail "aronia dev exited (blog)"; }
     sleep 1
   done
@@ -796,7 +828,7 @@ blog_pass() {
     refuses_without_url "the built $frontend blog" "$project/web" "${server[@]}"
     (cd "$project/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" ARONIA_REVALIDATE_SECRET="$secret" "${server[@]}") >"$WORK/blog-production.log" 2>&1 &
     ASTRO_PROD_PID=$!
-    for _ in $(seq 1 60); do curl -fsS -o /dev/null "$prod/workshop" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server exited"; }; sleep 0.5; done
+    for _ in $(seq 1 60); do curl -fsS --max-time 3 -o /dev/null "$prod/workshop" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server exited"; }; sleep 0.5; done
     curl -fsS -D "$WORK/blog-prod.headers" -o "$WORK/blog-prod.html" "$prod/workshop" || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server doesn't answer"; }
     grep -qi "^x-aronia-cache: hit" "$WORK/blog-prod.headers" || { cat "$WORK/blog-prod.headers" >&2; fail "the blog's production server doesn't cache a category"; }
     curl -fsS -D "$WORK/blog-prod-feed.headers" -o "$WORK/blog-prod-feed.xml" -H "Host: other.example" "$prod/feed.xml?z=1"
@@ -805,7 +837,7 @@ blog_pass() {
     in_browser '{"label":"the built '"$frontend"' blog","site":"'"$prod"'","react":'"$react"',"pages":'"$blog_pages"',"preview":'"$blog_preview"',"click":{"href":"/about","h1":"About","soft":'"$react"'}}'
     file="$(cd "$project" && dotnet aronia cs publish "$changeset" 2>/dev/null | json '$.error.details.confirmToken')" || true
     (cd "$project" && dotnet aronia cs publish "$changeset" --confirm "$file") >/dev/null
-    for _ in $(seq 1 60); do curl -fsS -o "$WORK/blog-prod.html" "$prod/workshop" && grep -q ">A drafted summary.<" "$WORK/blog-prod.html" && break; sleep 0.5; done
+    for _ in $(seq 1 60); do curl -fsS --max-time 3 -o "$WORK/blog-prod.html" "$prod/workshop" && grep -q ">A drafted summary.<" "$WORK/blog-prod.html" && break; sleep 0.5; done
     expect_contains "$WORK/blog-prod.html" ">A drafted summary.<" "the production server caches a category, and publishing a post purges it"
     stop_pid "the blog's production server" "$ASTRO_PROD_PID"
     # Before anything is published there is no tree, which every page's menu is read from: a CMS that has nothing yet.
@@ -815,7 +847,7 @@ blog_pass() {
     stub=$!
     (cd "$project/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="http://localhost:$((ASTRO_PROD_PORT + 1))" "${server[@]}") >"$WORK/blog-production.log" 2>&1 &
     ASTRO_PROD_PID=$!
-    for _ in $(seq 1 60); do curl -sS -o /dev/null "$prod/" 2>/dev/null && break; sleep 0.5; done
+    for _ in $(seq 1 60); do curl -sS --max-time 3 -o /dev/null "$prod/" 2>/dev/null && break; sleep 0.5; done
     expect_status 404 "$prod/" "$WORK/blog-empty.html"
     expect_contains "$WORK/blog-empty.html" "<h1>Page not found</h1>" "before anything is published the front page is the 404 page"
     stop_pid "the blog's production server" "$ASTRO_PROD_PID"
@@ -904,9 +936,11 @@ grep -q " 0 Warning(s)" "$WORK/build-dotted.log" || { grep -i "warning" "$WORK/b
 ok "Acme.Site builds with zero warnings, with no front end and no dangling codegen, preview or dev.web settings"
 
 step "Starting the AppHost ($STORAGE): the host, the seed, codegen and the front end"
+require_free_volume "$VOLUME"
+APPHOST_VOLUME="$VOLUME"
 VOLUME_MADE=1
 start_apphost
-for _ in $(seq 1 180); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the AppHost exited"; sleep 1; done
+for _ in $(seq 1 180); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the AppHost exited"; sleep 1; done
 curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready"
 ok "the host is ready (/health/ready)"
 MCP_URL="$(json '$.mcpServers.aronia.url' <"$PROJECT/.mcp.json")"
@@ -921,14 +955,14 @@ grep -q '<div id="root">' "$WORK/admin.html" && grep -qi "^content-security-poli
   || { cat "$WORK/admin.headers" >&2; fail "/admin isn't the review UI with its CSP"; }
 ok "the host serves the review and approval UI at /admin (AddAdmin())"
 for _ in $(seq 1 120); do
-  curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=/" -o "$WORK/home.json" 2>/dev/null && break
+  curl -fsS --max-time 3 "$CMS/api/query/v1/sites/main/resolve?path=/" -o "$WORK/home.json" 2>/dev/null && break
   sleep 1
 done
 [[ "$(json '$.entry.fields.heading' <"$WORK/home.json")" == "Welcome" ]] || fail "the seed wasn't applied"
 HOME_ID="$(json '$.entry.id' <"$WORK/home.json")"
 ok "the seed plan was applied on first run (the front page is published)"
 for _ in $(seq 1 180); do
-  curl -fsS -o "$WORK/page.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/page.html" && break
+  curl -fsS --max-time 3 -o "$WORK/page.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/page.html" && break
   sleep 1
 done
 expect_contains "$WORK/page.html" "<h1>Welcome</h1>" "the front end renders the seeded front page"
@@ -980,7 +1014,7 @@ ok "it builds without ARONIA_URL"
 refuses_without_url "the built TanStack starter" "$PROJECT/web" "${TANSTACK_SERVER[@]}"
 (cd "$PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" "${TANSTACK_SERVER[@]}") >"$WORK/web-production.log" 2>&1 &
 ASTRO_PROD_PID=$!
-for _ in $(seq 1 60); do curl -fsS -o /dev/null "http://localhost:$ASTRO_PROD_PORT/" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/web-production.log" >&2; fail "the built TanStack starter exited"; }; sleep 0.5; done
+for _ in $(seq 1 60); do curl -fsS --max-time 3 -o /dev/null "http://localhost:$ASTRO_PROD_PORT/" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/web-production.log" >&2; fail "the built TanStack starter exited"; }; sleep 0.5; done
 in_browser '{"label":"the built TanStack starter","site":"http://localhost:'"$ASTRO_PROD_PORT"'","pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"react":true}'
 stop_pid "the built TanStack starter" "$ASTRO_PROD_PID"
 ASTRO_PROD_PID=""
@@ -995,7 +1029,7 @@ confirm="$(aronia cs publish "$CHANGESET" 2>/dev/null | json '$.error.details.co
 aronia cs publish "$CHANGESET" --confirm "$confirm" >"$WORK/publish.json"
 [[ "$(json '$.data.changeset.state' <"$WORK/publish.json")" == "published" ]] || fail "the changeset wasn't published"
 for _ in $(seq 1 60); do
-  curl -fsS -o "$WORK/after.html" "$WEB/" && grep -q "<h1>Draft welcome</h1>" "$WORK/after.html" && break
+  curl -fsS --max-time 3 -o "$WORK/after.html" "$WEB/" && grep -q "<h1>Draft welcome</h1>" "$WORK/after.html" && break
   sleep 0.5
 done
 expect_contains "$WORK/after.html" "<h1>Draft welcome</h1>" "after the publish the front end serves the new content"
@@ -1008,8 +1042,8 @@ ok "the host's revalidate webhook (from configuration, wired by the AppHost) del
 
 step "Stopping the AppHost and removing what it made"
 stop_apphost_and_wait "the AppHost"
-for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
-[[ -z "$(containers)" ]] || fail "the AppHost left containers: $(containers)"
+for _ in $(seq 1 30); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 1; done
+[[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"
 free_after "the AppHost" "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
 APPHOST_STARTED=0
 ok "the AppHost stopped its containers and processes"
@@ -1023,11 +1057,12 @@ fi
 step "aronia dev: the same loop without Aspire"
 # The AppHost's Vite can outlive it by a moment, and Vite refuses to start beside another one of the same project.
 for _ in $(seq 1 30); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 1; done
+require_free_container "$DEV_CONTAINER"
 DEV_CONTAINER_MADE=1
 (cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --text) >"$WORK/dev.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
-  curl -fsS -o "$WORK/dev.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev.html" && break
+  curl -fsS --max-time 3 -o "$WORK/dev.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev.html" && break
   kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev.log" >&2; fail "aronia dev exited"; }
   sleep 1
 done
@@ -1052,7 +1087,7 @@ reset_token="$( (cd "$PROJECT" && dotnet aronia dev --pg-port $((DASHBOARD_PORT 
 (cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --confirm "$reset_token" --text) >"$WORK/dev-reset.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
-  curl -fsS -o "$WORK/dev-reset.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev-reset.html" && break
+  curl -fsS --max-time 3 -o "$WORK/dev-reset.html" "$WEB/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/dev-reset.html" && break
   kill -0 "$DEV_PID" 2>/dev/null || { tail -40 "$WORK/dev-reset.log" >&2; fail "aronia dev --reset exited"; }
   sleep 1
 done
@@ -1096,11 +1131,12 @@ ok "astro check passes and astro build builds the server (the Node adapter)"
 step "The Astro starter under aronia dev: the seeded page, preview and revalidation"
 # A host name the host knows as an alias of main, to check a production build's redirect by the request's Host header.
 ASTRO_ALIAS="alias.example.test"
+require_free_container "$ASTRO_CONTAINER"
 ASTRO_CONTAINER_MADE=1
 (cd "$ASTRO_PROJECT" && exec env "Aronia__Sites__main__Aliases__0=$ASTRO_ALIAS" dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10253)) --text) >"$WORK/dev-astro.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
-  curl -fsS -o "$WORK/astro.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" && break
+  curl -fsS --max-time 3 -o "$WORK/astro.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" && break
   kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-astro.log" >&2; fail "aronia dev exited (Astro project)"; }
   sleep 1
 done
@@ -1153,7 +1189,7 @@ ASTRO_SECRET="$(json '$.data.secret' <"$WORK/astro-webhook.json")"
 (cd "$ASTRO_PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" ARONIA_REVALIDATE_SECRET="$ASTRO_SECRET" node ./dist/server/entry.mjs) >"$WORK/astro-production.log" 2>&1 &
 ASTRO_PROD_PID=$!
 for _ in $(seq 1 60); do
-  curl -fsS -o /dev/null "$ASTRO_PROD/" 2>/dev/null && break
+  curl -fsS --max-time 3 -o /dev/null "$ASTRO_PROD/" 2>/dev/null && break
   kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server exited"; }
   sleep 0.5
 done
@@ -1171,13 +1207,13 @@ grep -qi "^x-aronia-cache:" "$WORK/astro-cached.headers" && { cat "$WORK/astro-c
 confirm="$(aronia_astro cs publish "$CHANGESET" 2>/dev/null | json '$.error.details.confirmToken')" || true
 aronia_astro cs publish "$CHANGESET" --confirm "$confirm" >/dev/null
 for _ in $(seq 1 60); do
-  curl -fsS -o "$WORK/astro-after.html" "$WEB/" && grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-after.html" && break
+  curl -fsS --max-time 3 -o "$WORK/astro-after.html" "$WEB/" && grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-after.html" && break
   sleep 0.5
 done
 grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-after.html" || fail "after the publish the Astro front end still serves the old page"
 ok "the dev server keeps no page cache, and the published page shows on the next request"
 for _ in $(seq 1 60); do
-  curl -fsS -o "$WORK/astro-prod-after.html" "$ASTRO_PROD/" && grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" && break
+  curl -fsS --max-time 3 -o "$WORK/astro-prod-after.html" "$ASTRO_PROD/" && grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" && break
   sleep 0.5
 done
 grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" || { tail -30 "$WORK/astro-production.log" >&2; fail "after the publish the Astro production server still serves its cached page (the revalidate webhook didn't purge it)"; }
@@ -1196,20 +1232,22 @@ ASTRO_CONTAINER_MADE=0
 step "The Astro starter under its AppHost (what aspire run starts): the host, the seed and the Astro front end"
 APPHOST_PROJECT="$ASTRO_PROJECT"
 APPHOST_NAME="AstroSite.AppHost"
+require_free_volume "$ASTRO_VOLUME"
+APPHOST_VOLUME="$ASTRO_VOLUME"
 ASTRO_VOLUME_MADE=1
 start_apphost
-for _ in $(seq 1 180); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the Astro AppHost exited"; sleep 1; done
+for _ in $(seq 1 180); do curl -fsS --max-time 3 -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the Astro AppHost exited"; sleep 1; done
 curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready (Astro AppHost)"
 for _ in $(seq 1 240); do
-  curl -fsS --max-time 10 -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" && break
+  curl -fsS --max-time 3 -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" && break
   kill -0 "$APPHOST_PID" 2>/dev/null || fail "the Astro AppHost exited"
   sleep 1
 done
 grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" || { head -c 2000 "$WORK/astro-apphost.html" >&2; fail "the Astro AppHost's front end doesn't render the seeded front page"; }
 ok "the AppHost runs the Astro front end (AddJavaScriptApp) beside the host, which applied the seed"
 stop_apphost_and_wait "the Astro AppHost"
-for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
-[[ -z "$(containers)" ]] || fail "the Astro AppHost left containers: $(containers)"
+for _ in $(seq 1 30); do [[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] && break; sleep 1; done
+[[ -z "$(apphost_containers "$APPHOST_VOLUME")" ]] || fail "the Astro AppHost left containers: $(apphost_containers "$APPHOST_VOLUME")"
 free_after "the Astro AppHost" "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
 "$CONTAINER_CLI" volume rm -f "$ASTRO_VOLUME" >/dev/null 2>&1
 ASTRO_VOLUME_MADE=0
