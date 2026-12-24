@@ -8,9 +8,9 @@ namespace Aronia.Postgres;
 
 /// <summary>
 /// Full-text search over Postgres (docs/spec/10-platform.md#search). A document's search vector is its title (weight A)
-/// and its <c>[Searchable]</c> fields at their weights, in its locale's text-search configuration
-/// (<c>locales.fts_config</c>); rich text contributes its text nodes. The same expression builds <c>search_documents</c>
-/// (the indexer) and the vectors of a preview stack's drafted documents, computed when read.
+/// and its <c>[Searchable]</c> fields at their weights, read once in C# by <see cref="SearchTexts"/> and sent per weight;
+/// the same expression builds <c>search_documents</c> (the indexer) and the vectors of a preview stack's drafted
+/// documents, computed when read.
 /// </summary>
 internal static class SearchSql
 {
@@ -24,45 +24,29 @@ internal static class SearchSql
     /// <summary>The most matches a search ranks (docs/spec/06-api.md#search).</summary>
     public const int MaxCandidates = 1000;
 
-    /// <summary>The search vector of the document <c>d</c>: per type, the title and the type's searchable fields.</summary>
-    public static string Vector(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields) => Vector(fields, QuerySql.LocaleConfig);
-
-    /// <summary>
-    /// The words of the document <c>d</c> as written: its search vector in the <c>simple</c> configuration (no stemming, no
-    /// stop words), which a prefix search's last word is matched against (<c>search_documents.words</c>).
-    /// </summary>
-    public static string Words(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields) => Vector(fields, Simple);
-
     private const string Simple = "'simple'::regconfig";
 
-    private static string Vector(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, string config)
-    {
-        string Weighted(string text, string weight) => $"setweight(to_tsvector({config}, coalesce({text}, '')), '{weight}')";
-        var title = Weighted("d.head -> 'sys' ->> 'title'", "A");
-        var cases = new StringBuilder();
-        foreach (var (type, list) in fields.OrderBy(f => f.Key, StringComparer.Ordinal))
-        {
-            if (list.Count == 0)
-            {
-                continue;
-            }
-            cases.Append(" WHEN '").Append(type.Replace("'", "''", StringComparison.Ordinal)).Append("' THEN ").Append(title);
-            foreach (var field in list)
-            {
-                var key = field.Key.Replace("'", "''", StringComparison.Ordinal);
-                var text = field.RichText
-                    ? $"(SELECT string_agg(t #>> '{{}}', ' ') FROM jsonb_path_query(d.doc -> 'fields' -> '{key}', 'strict $.** ? (@.type == \"text\").text') AS t)"
-                    : $"(d.doc -> 'fields' ->> '{key}')";
-                cases.Append(" || ").Append(Weighted(text, field.Weight));
-            }
-        }
-        return cases.Length == 0 ? title : $"(CASE d.type{cases} ELSE {title} END)";
-    }
+    /// <summary>
+    /// The weighted search vector of text pieces sent from C#: <paramref name="alias"/> has columns <c>a</c>–<c>d</c>
+    /// holding the text of each weight (empty or null when none). The title is passed at weight A with the other A text.
+    /// </summary>
+    public static string WeightedVector(string alias, string config) => $"""
+        (setweight(to_tsvector({config}, coalesce({alias}.a, '')), 'A')
+         || setweight(to_tsvector({config}, coalesce({alias}.b, '')), 'B')
+         || setweight(to_tsvector({config}, coalesce({alias}.c, '')), 'C')
+         || setweight(to_tsvector({config}, coalesce({alias}.d, '')), 'D'))
+        """;
+
+    /// <summary>The options a Query API search snippet is made with (<c>ts_headline</c>).</summary>
+    public static readonly string SnippetOptions = "StartSel=" + SearchSnippets.Start + ", StopSel=" + SearchSnippets.Stop + ", MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \"";
+
+    /// <summary>The options an <c>entries.search</c> snippet is made with.</summary>
+    public static readonly string EntrySnippetOptions = "StartSel=" + SearchSnippets.Start + ", StopSel=" + SearchSnippets.Stop + ", MaxWords=24, MinWords=10, MaxFragments=2, FragmentDelimiter=\" … \"";
 
     /// <summary>
     /// The search page: documents of the source in the site and locale matching the query, best rank first, then id. A
-    /// published document is matched through its search document (the GIN index); a stack's drafted ones by the vector
-    /// computed from them.
+    /// published document is matched through its search document (the GIN index); a stack's drafted ones by the weighted
+    /// texts sent with the query (computed from them in C#).
     /// </summary>
     public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) Compile(SearchQuery query)
     {
@@ -74,7 +58,7 @@ internal static class SearchSql
         }
         var site = Param(Sql.Text(query.SiteId));
         var locale = Param(Sql.Text(query.Locale));
-        var ts = TsQuery(query, locale, Param);
+        var ts = TsQuery(query, locale, Param, source: "s.src", keptText: "k.text", keptWords: "k.words");
         var types = query.Types is { Count: > 0 } list ? " AND d.type IN (" + string.Join(", ", list.Select(t => "'" + t.Replace("'", "''", StringComparison.Ordinal) + "'")) + ")" : "";
         var visibility = query.Visibility is { } seen ? VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
         var candidates = Param(Sql.Int(MaxCandidates));
@@ -111,47 +95,47 @@ internal static class SearchSql
         }
         // Snippets are excerpted for the page's hits only, after the limit, and not for the one that says there is another page.
         var shown = Param(Sql.Int(query.Limit));
-        var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \""));
+        var options = Param(Sql.Text(SnippetOptions));
         var config = Config(locale);
-        // For the section of the snippet (SearchSections). Reading a text's words takes longer than excerpting from it, so the tags
-        // are kept with it, and its words, for an unfinished word (Ts.Headline).
-        var tags = $"CASE WHEN k.text IS NOT NULL THEN k.tags ELSE {Tags("s.src", config)} END";
         // The text a snippet is excerpted from is kept with the search document (Kept). A document without one there (a stack's
-        // draft, or before the indexer has built it) has its text built from the whole stored document, and is sent cut to
-        // its searchable fields to place the snippet's section, unless the returned document has them.
+        // draft, or before the indexer has built it) is read in process and headlined in one later statement; the document sent
+        // for that is cut to its searchable fields unless the returned document has them.
         var document = DocumentCutSql.Text("d", "d.type", query.Cut, p => Param(p));
         var snippetCut = query.Cut is null ? null : SnippetCut(query.Fields, query.Cut);
         var snippetDocument = snippetCut is null ? "NULL" : $"CASE WHEN k.text IS NULL AND d.n <= {shown} THEN {DocumentCutSql.Text("d", "d.type", snippetCut, p => Param(p), nullForUnlisted: true)} END";
         // OFFSET 0 keeps the text a row of its own, made once per hit: without it the planner copies its expression into
         // each of its uses (the headline, the prefix's words, the tags), and unpacking or building it is much of the work.
         var sql = $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, d.rank::text, ts_headline({config}, s.src, {ts.Headline}, {options}), {tags}, {snippetDocument},
-                   k.outline, CASE WHEN k.outline <> '{SnippetSource.NoOutline}' THEN k.text END
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, d.rank::text,
+                   CASE WHEN s.src IS NULL THEN NULL ELSE ts_headline({config}, s.src, {ts.Headline}, {options}) END,
+                   CASE WHEN k.text IS NOT NULL THEN k.tags ELSE NULL END,
+                   {snippetDocument}, k.outline, CASE WHEN k.outline <> '{SnippetSource.NoOutline}' THEN k.text END,
+                   (d.n <= {shown} AND k.text IS NULL)
             FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
                   FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
             LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND d.n <= {shown}
-            CROSS JOIN LATERAL (SELECT CASE WHEN d.n <= {shown} THEN coalesce(k.text, {SnippetText(query.Fields)}) END AS src OFFSET 0) s
+            CROSS JOIN LATERAL (SELECT CASE WHEN d.n <= {shown} THEN k.text END AS src OFFSET 0) s
             ORDER BY d.rank DESC, d.entry_id
             """;
         return (sql, parameters);
     }
 
     /// <summary>
-    /// The snippet-section cut for the types that need one: those with a rich-text searchable field when the selection
-    /// cut omits any searchable field (null when every such type already carries all of them).
+    /// The document cut for the types whose selection omits a top-level field holding searchable text (null when every
+    /// such type already carries all of them): a fallback snippet is read in process from this document.
     /// </summary>
-    private static DocumentFieldCut? SnippetCut(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DocumentFieldCut cut)
+    private static DocumentFieldCut? SnippetCut(SearchRules fields, DocumentFieldCut cut)
     {
         Dictionary<string, IReadOnlyList<string>?>? map = null;
         foreach (var (type, kept) in cut.Types)
         {
-            if (kept is null || !fields.TryGetValue(type, out var searchable) || !searchable.Any(f => f.RichText)
-                || searchable.All(f => kept.Contains(f.Key, StringComparer.Ordinal)))
+            var roots = fields.RootKeys(type);
+            if (kept is null || roots.Count == 0 || roots.All(k => kept.Contains(k, StringComparer.Ordinal)))
             {
                 continue;
             }
             map ??= new Dictionary<string, IReadOnlyList<string>?>(StringComparer.Ordinal);
-            map[type] = [.. searchable.Select(f => f.Key)];
+            map[type] = roots;
         }
         return map is null ? null : new DocumentFieldCut(map);
     }
@@ -185,37 +169,50 @@ internal static class SearchSql
     public const int SnippetSourceLength = SearchSections.SourceLength;
 
     /// <summary>
-    /// The text a snippet of the document <c>d</c> is excerpted from: its type's searchable fields in order (rich text as
-    /// its text blocks, a block's text nodes joined as written, blocks by a space), or its title when they are empty, without the
-    /// characters a snippet marks matches with, and its first <see cref="SnippetSourceLength"/> characters. The same
-    /// text as <see cref="SearchSections.SourceOf(string, IReadOnlyList{SearchField})"/>, which the indexer keeps, for documents without one.
+    /// The statement that excerpts fallback snippets for documents without a kept text: one row per supplied body, in
+    /// order, with the same tsquery and (for sections) the tags the parser reads in the text.
     /// </summary>
-    public static string SnippetText(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) Headline(SearchQuery query, IReadOnlyList<string> bodies)
     {
-        static string Clean(string text) => $"translate({text}, '{SearchSnippets.Start}{SearchSnippets.Stop}', '')";
-        var title = Clean("coalesce(d.head -> 'sys' ->> 'title', '')");
-        var cases = new StringBuilder();
-        foreach (var (type, list) in fields.OrderBy(f => f.Key, StringComparer.Ordinal))
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
         {
-            if (list.Count == 0)
-            {
-                continue;
-            }
-            var parts = list.Select(field =>
-            {
-                var key = field.Key.Replace("'", "''", StringComparison.Ordinal);
-                return field.RichText
-                    ? $"""
-                      (SELECT string_agg((SELECT string_agg(CASE x.node ->> 'type' WHEN 'text' THEN x.node ->> 'text' WHEN 'hardBreak' THEN ' ' END, '' ORDER BY x.n)
-                                          FROM jsonb_array_elements(b.node -> 'content') WITH ORDINALITY AS x(node, n)), ' ' ORDER BY b.n)
-                       FROM jsonb_path_query(d.doc -> 'fields' -> '{key}', 'strict $.** ? (exists(@.content[*] ? (@.type == "text")))') WITH ORDINALITY AS b(node, n))
-                      """
-                    : $"(d.doc -> 'fields' ->> '{key}')";
-            });
-            cases.Append(" WHEN '").Append(type.Replace("'", "''", StringComparison.Ordinal)).Append("' THEN coalesce(nullif(")
-                .Append(Clean($"concat_ws(' ', {string.Join(", ", parts)})")).Append(", ''), ").Append(title).Append(')');
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
         }
-        return $"left({(cases.Length == 0 ? title : $"CASE d.type{cases} ELSE {title} END")}, {SnippetSourceLength})";
+        var locale = Param(Sql.Text(query.Locale));
+        var config = Config(locale);
+        var ts = TsQuery(query, locale, Param, source: "t.body", keptText: "NULL", keptWords: "NULL");
+        var options = Param(Sql.Text(SnippetOptions));
+        var texts = Param(Sql.TextArray(bodies));
+        var sql = $"""
+            SELECT t.n, ts_headline({config}, t.body, {ts.Headline}, {options}), {Tags("t.body", config)}
+            FROM unnest({texts}) WITH ORDINALITY AS t(body, n)
+            ORDER BY t.n
+            """;
+        return (sql, parameters);
+    }
+
+    /// <summary>The statement that excerpts fallback snippets for <c>entries.search</c> rows without a kept text, one row per supplied (locale, body).</summary>
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) EntriesHeadline(string text, IReadOnlyList<(string Locale, string Body)> rows)
+    {
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        var query = Param(Sql.Text(text));
+        var locales = Param(Sql.TextArray(rows.Select(r => r.Locale)));
+        var bodies = Param(Sql.TextArray(rows.Select(r => r.Body)));
+        var options = Param(Sql.Text(EntrySnippetOptions));
+        var config = "coalesce((SELECT l.fts_config FROM locales l WHERE l.code = t.locale), 'simple'::regconfig)";
+        var sql = $"""
+            SELECT t.n, ts_headline({config}, t.body, websearch_to_tsquery({config}, {query}), {options})
+            FROM unnest({locales}::text[], {bodies}::text[]) WITH ORDINALITY AS t(locale, body, n)
+            ORDER BY t.n
+            """;
+        return (sql, parameters);
     }
 
     /// <summary>
@@ -229,9 +226,11 @@ internal static class SearchSql
     /// the last match the stems as before (unless they are only stop words), and the last word matches the words as
     /// written as a prefix; the rank adds the two. A snippet highlights the words before and the words of the text the
     /// last word begins, as the locale's configuration has them (so "usin" highlights "using"). The locale names the
-    /// configuration once (a constant for the planner, so the GIN indexes apply).
+    /// configuration once (a constant for the planner, so the GIN indexes apply). <paramref name="source"/> is the
+    /// fallback text expression and <paramref name="keptText"/>/<paramref name="keptWords"/> the kept ones, or NULLs for
+    /// a document whose text is built in process.
     /// </summary>
-    private static Ts TsQuery(SearchQuery query, string locale, Func<NpgsqlParameter, string> param)
+    private static Ts TsQuery(SearchQuery query, string locale, Func<NpgsqlParameter, string> param, string source, string keptText, string keptWords)
     {
         var config = Config(locale);
         if (query.Prefix is not { } prefix)
@@ -245,7 +244,7 @@ internal static class SearchSql
         var word = param(Sql.Text(prefix.Word));
         var begun = $"""
             coalesce((SELECT to_tsquery({config}, string_agg('''' || replace(replace(u.lexeme, '\', '\\'), '''', '''''') || '''', ' | '))
-                      FROM (SELECT x.lexeme FROM unnest(CASE WHEN k.text IS NOT NULL THEN k.words ELSE to_tsvector({Simple}, s.src) END) x WHERE starts_with(x.lexeme, lower({word})) LIMIT 32) u), {starts})
+                      FROM (SELECT x.lexeme FROM unnest(CASE WHEN {keptText} IS NOT NULL THEN {keptWords} ELSE to_tsvector({Simple}, {source}) END) x WHERE starts_with(x.lexeme, lower({word})) LIMIT 32) u), {starts})
             """;
         if (prefix.Head.Length == 0)
         {
@@ -262,20 +261,26 @@ internal static class SearchSql
     public static string Config(string locale) => $"coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), {Simple})";
 
     /// <summary>
-    /// Full-text matches of the source in the site and locale, with their rank. A published document is matched through
-    /// its search document (the GIN index); a stack's drafted ones by the vector computed from them.
+    /// Full-text matches of the source in the site and locale, with their rank. Published documents are matched through
+    /// their search document; a preview stack's drafted documents through the vectors in <c>pg_temp.search_stack_matches</c>
+    /// (built once per draft by <see cref="StackMatchBatch"/> and only for matches); similarly the published and draft
+    /// matches are capped together, newest by entry id, at <see cref="MaxCandidates"/>. A drafted document that has no
+    /// vector in the temp table is excluded explicitly, never matched as empty text.
     /// </summary>
     private static string FullText(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string? where, string candidates)
     {
+        var draftJoin = query.Source is StackSource
+            ? """
+              LEFT JOIN pg_temp.search_stack_matches m ON d.priority > 0 AND m.entry_id = d.entry_id AND m.locale = d.locale AND m.site_id IS NOT DISTINCT FROM d.site_id
+              """
+            : "";
+        var draftGuard = query.Source is StackSource ? " AND (d.priority = 0 OR m.entry_id IS NOT NULL)" : "";
         var vector = query.Source is PublishedSource
             ? "s.tsv"
-            : $"(CASE WHEN d.priority = 0 THEN s.tsv ELSE {Vector(query.Fields)} END)";
-        // The words as written only for a prefix search (a stack's drafted documents' computed, as their stems are).
-        var words = query.Prefix is null ? "NULL::tsvector" : query.Source is PublishedSource
-            ? "s.words"
-            : $"(CASE WHEN d.priority = 0 THEN s.words ELSE {Words(query.Fields)} END)";
-        // Both at once, so neither is looked for in what the other put in.
-        static string Over(string sql, string v, string w) => System.Text.RegularExpressions.Regex.Replace(sql, "\\{[vw]\\}", m => m.Value == "{v}" ? v : w);
+            : "(CASE WHEN d.priority = 0 THEN s.tsv ELSE m.v END)";
+        var words = query.Prefix is null
+            ? "NULL::tsvector"
+            : query.Source is PublishedSource ? "s.words" : "(CASE WHEN d.priority = 0 THEN s.words ELSE m.w END)";
         var join = query.Source is PublishedSource ? "JOIN" : "LEFT JOIN";
         // Ranking reads every match's vector, so a word most documents contain would rank the whole site: the newest
         // MaxCandidates matches (ids are UUIDv7, so the order is creation time) are ranked, the rest aren't returned.
@@ -284,11 +289,92 @@ internal static class SearchSql
                 SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, {vector} AS v, {words} AS w
                 FROM {QuerySql.Relation(query.Source)} d
                 {join} search_documents s ON d.priority = 0 AND s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
-                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)} AND {Over(ts.Where, vector, words)}
+                {draftJoin}
+                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)}{draftGuard} AND {Over(ts.Where, vector, words)}
                 ORDER BY d.entry_id DESC
                 LIMIT {candidates}) c)
             """;
     }
+
+    /// <summary>
+    /// One batch of preview-stack drafts' matching texts (built by <see cref="StackMatchBatch"/>): the search vector and,
+    /// for a prefix search, the words as written, are built once per draft in the materialised batch and only matches are
+    /// inserted into the temp table the final search joins with an explicit check.
+    /// </summary>
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) StackMatchBatch(SearchQuery query, string textsJson)
+    {
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        var locale = Param(Sql.Text(query.Locale));
+        var ts = TsQuery(query, locale, Param, source: "NULL", keptText: "NULL", keptWords: "NULL");
+        var texts = Param(Sql.Jsonb(textsJson));
+        var config = Config(locale);
+        var words = query.Prefix is null ? "NULL::tsvector" : WeightedVector("st", "'simple'::regconfig");
+        var sql = $"""
+            WITH batch AS MATERIALIZED (
+                SELECT st.site_id, st.entry_id, st.locale,
+                       {WeightedVector("st", config)} AS v,
+                       {words} AS w
+                FROM jsonb_to_recordset({texts}) AS st(site_id text, entry_id uuid, locale text, a text, b text, c text, d text)
+            )
+            INSERT INTO pg_temp.search_stack_matches (site_id, entry_id, locale, v, w)
+            SELECT b.site_id, b.entry_id, b.locale, b.v, b.w
+            FROM batch b
+            WHERE {Over(ts.Where, "b.v", "b.w")}
+            RETURNING entry_id
+            """;
+        return (sql, parameters);
+    }
+
+    /// <summary>
+    /// How many published documents in the stack's source match the search (up to <paramref name="limit"/>), with entry id
+    /// at or above <paramref name="minimumEntryId"/> and the same reader/type/where filters the drafts use: the batching
+    /// stops once this plus the draft matches has reached the candidate cap.
+    /// </summary>
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) StackPublishedMatchCount(SearchQuery query, StackSource stack, Guid minimumEntryId, int limit)
+    {
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        var site = Param(Sql.Text(query.SiteId));
+        var locale = Param(Sql.Text(query.Locale));
+        var ts = TsQuery(query, locale, Param, source: "s.tsv", keptText: "NULL", keptWords: "NULL");
+        var types = query.Types is { Count: > 0 } list ? " AND d.type IN (" + string.Join(", ", list.Select(t => "'" + t.Replace("'", "''", StringComparison.Ordinal) + "'")) + ")" : "";
+        var visibility = query.Visibility is { } seen ? VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
+        var minimum = Param(Sql.Uuid(minimumEntryId));
+        var cap = Param(Sql.Int(limit));
+        var where = query.Where is null ? null : QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
+        // Only the published rows no stack layer or stored version overlay replaces: reading them directly, instead of
+        // through the stack's whole relation (whose draft branch would be walked for every batch), keeps this look-up small.
+        var stored = stack.Overlay?.Stored is { } layer
+            ? $"""
+                 AND NOT EXISTS (SELECT 1 FROM overlay_documents v WHERE v.layer_id = {QuerySql.Layer(layer)} AND v.entry_id = d.entry_id AND v.locale = d.locale
+                                 AND v.site_id IS NOT DISTINCT FROM d.site_id)
+              """
+            : "";
+        var sql = $"""
+            SELECT count(*) FROM (
+                SELECT 1 FROM published_documents d
+                JOIN search_documents s ON s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
+                WHERE NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({QuerySql.Layers(stack)}) AND x.entry_id = d.entry_id AND x.locale = d.locale
+                                  AND x.site_id IS NOT DISTINCT FROM d.site_id){stored}
+                  AND (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)}
+                  AND d.entry_id >= {minimum} AND {Over(ts.Where, "s.tsv", "s.words")}
+                LIMIT {cap}
+            ) x
+            """;
+        return (sql, parameters);
+    }
+
+    private static string Over(string sql, string v, string w) =>
+        System.Text.RegularExpressions.Regex.Replace(sql, "\\{[vw]\\}", m => m.Value == "{v}" ? v : w);
 
     /// <summary>
     /// The documents nearest the query's embedding (<c>Aronia.Search.Vector</c>'s <c>vector_chunks</c>): the nearest chunks
@@ -369,7 +455,6 @@ internal static class SearchSql
     /// <summary>What a vector search runs first in its transaction: HNSW keeps scanning past chunks the filters drop (pgvector's iterative scans), with a wider candidate list.</summary>
     public const string VectorPrelude = "SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.ef_search = 400";
 
-
     private static string Ident(string name) =>
         System.Text.RegularExpressions.Regex.IsMatch(name, @"^[a-z_][a-z0-9_]*\z") ? name : "\"" + name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 }
@@ -384,4 +469,3 @@ public static class SearchVectors
         return "[" + string.Join(",", embedding.Select(v => float.IsFinite(v) ? v.ToString("R", CultureInfo.InvariantCulture) : throw new ArgumentException("An embedding holds a value that isn't finite."))) + "]";
     }
 }
-

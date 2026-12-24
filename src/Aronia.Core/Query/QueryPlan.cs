@@ -318,9 +318,6 @@ public sealed record FeedState(Guid EntryId, string Type, string? EntrySiteId, I
 
 public sealed record DocumentPage(IReadOnlyList<DocumentHit> Items, long? Total);
 
-/// <summary>A field of an entry's search document: its key, its weight (<c>A</c>–<c>D</c>), and whether it is rich text (its text nodes are indexed).</summary>
-public sealed record SearchField(string Key, string Weight, bool RichText);
-
 /// <summary>
 /// A full-text search as storage runs it: the documents of a site (site-scoped and shared) in one locale whose search
 /// document matches <see cref="Text"/> (web-search syntax: words, "phrases", or, -word), ranked, paged by keyset on
@@ -335,7 +332,7 @@ public sealed record SearchQuery(
     string Text,
     IReadOnlyCollection<string>? Visibility,
     int Limit,
-    IReadOnlyDictionary<string, IReadOnlyList<SearchField>> Fields)
+    SearchRules Fields)
 {
     /// <summary>The rank (as text) and id of the last hit of the previous page.</summary>
     public KeysetPosition? After { get; init; }

@@ -1479,7 +1479,7 @@ public interface IQueryStore : IStackReads
     /// are excerpted from is kept with it (<see cref="Query.SearchSections"/>), and search documents without a published document any more are removed. The same for their draft documents in every layer
     /// (<c>draft_search_documents</c>, entries.search; a tombstone has none). Idempotent.
     /// </summary>
-    ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<Query.SearchField>> fields, DateTimeOffset now,
+    ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, Query.SearchRules fields, DateTimeOffset now,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -1496,7 +1496,7 @@ public interface IQueryStore : IStackReads
     /// <summary>Removes the draft search documents of these layers (changesets) whose draft documents are gone (a changeset published or abandoned).</summary>
     ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken cancellationToken);
 
-    ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<Query.SearchField>> fields, DateTimeOffset now,
+    ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(Query.SearchRules fields, DateTimeOffset now,
         CancellationToken cancellationToken);
 
     /// <summary>A secret the system keeps for itself (32 random bytes made on first use), the same for every replica.</summary>

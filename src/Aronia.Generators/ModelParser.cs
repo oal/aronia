@@ -1181,7 +1181,7 @@ internal static class ModelParser
                     if (!indexable || context.ObjectPath.Any() || context.InComponent)
                     {
                         diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, sorting ? "Sortable" : "Filterable",
-                            context.InComponent || context.ObjectPath.Any() ? $"{kind} field inside a component or object" : kind));
+                            context.InComponent || context.ObjectPath.Any() ? $"a {kind} field inside a component or object has no index" : $"a {kind} field has no index"));
                     }
                     filterable |= !sorting;
                     sortable |= sorting;
@@ -1195,10 +1195,9 @@ internal static class ModelParser
                     placeholder = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Placeholder").Value.Value as string;
                     break;
                 case "Aronia.SearchableAttribute":
-                    if (kind is not ("text" or "slug" or "richText") || context.ObjectPath.Any() || context.InComponent)
+                    if (kind is not ("text" or "slug" or "richText"))
                     {
-                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, "Searchable",
-                            context.InComponent || context.ObjectPath.Any() ? $"{kind} field inside a component or object" : kind));
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, "Searchable", $"a {kind} field can't hold text to index"));
                     }
                     searchable = attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is int weight ? ((char)('A' + weight)).ToString() : "B";
                     break;

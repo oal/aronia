@@ -1576,12 +1576,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>A hit's snippet as the Query API returns it, with the section its first match is in when it has one (<see cref="SearchSections"/>).</summary>
-    private static JsonObject SnippetOf(DocumentHit hit, string marked, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
+    private static JsonObject SnippetOf(DocumentHit hit, string marked, SearchRules fields)
     {
         var snippet = SearchSnippets.ToJson(marked);
-        if (fields.TryGetValue(hit.Type, out var searchable) && searchable.Any(f => f.RichText))
+        if (fields.HasRichText(hit.Type))
         {
-            var source = hit.SnippetSource ?? SearchSections.SourceOf(hit.SnippetDocumentJson ?? hit.DocumentJson, searchable);
+            var source = hit.SnippetSource ?? SearchSections.SourceOf(hit.SnippetDocumentJson ?? hit.DocumentJson, fields, hit.Type);
             if (SearchSections.Find(source, snippet, hit.SnippetTags ?? []) is { } section)
             {
                 snippet["section"] = section;
@@ -1590,13 +1590,19 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         return snippet;
     }
 
-    /// <summary>Each entry type's search document fields: its <c>[Searchable]</c> fields with their weights.</summary>
-    /// <remarks>Fields with a visibility are never indexed (M20-B): a search can't find a public entry by a hidden value.</remarks>
+    /// <summary>
+    /// The search rules of each entry type: its own <c>[Searchable]</c> fields with their weights, and those of its
+    /// embedded components and plain objects at any depth (a shared component is not followed). The rules are keyed by
+    /// type and field, not by path, so a document is read once whatever combinations of components its type allows.
+    /// </summary>
+    /// <remarks>
+    /// A field with a visibility is never indexed (M20-B), and nor is anything below one: a search can't find a public
+    /// entry by a hidden value. An entry's own searchable field that asks for a permission is still indexed; below a field
+    /// that asks for one in a component or plain object nothing is. Personal data is left out for an actor that withholds it,
+    /// at any depth.
+    /// </remarks>
     /// <param name="personal">Whether <c>[PersonalData]</c> fields are among them: not for the snippets of an actor that withholds their values.</param>
-    public static IReadOnlyDictionary<string, IReadOnlyList<SearchField>> SearchFields(ContentSchema schema, bool personal = true) =>
-        schema.Types.Where(t => t.CanBeEntry).ToDictionary(t => t.Key,
-            t => (IReadOnlyList<SearchField>)[.. t.Fields.Where(f => f.Manifest.Searchable is not null && f.Visibility is null && (personal || !t.IsPersonal(f.Key))).Select(f => new SearchField(f.Key, f.Manifest.Searchable!, f.Kind == FieldKind.RichText))],
-            StringComparer.Ordinal);
+    public static SearchRules SearchFields(ContentSchema schema, bool personal = true) => SearchRules.Build(schema, personal);
 
     // ---------------------------------------------------------------------------------------------------------------
     // Batch

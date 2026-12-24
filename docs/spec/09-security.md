@@ -1129,12 +1129,17 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   is the one with the same key, or the one it was renamed to. Fields and types the host's model doesn't have are left out.
   `where`, `sort` and `by` naming a field only the applied model restricts are `fieldHidden` on the Query API, and
   `unavailable`/`schemaAhead` for the site's own typed queries ([02](02-architecture.md#hosts-on-an-older-model)).
-- **Search.** A field with a visibility is never in the full-text index, the drafts' index (so `entries.search` doesn't
-  find by it either) or the vector index, whatever `[Searchable]` says. Adding, removing or changing a field's
-  visibility is an `alterField` step: not consumer-safe when it narrows (front ends must handle the field missing),
-  `destructive` when it widens (more readers get its values: `allowDestructive`), with a `dropSearchDocuments` action
-  when the field is `[Searchable]` (the type's search documents, drafts' and vector chunks are dropped; the indexers
-  build them again after `schema.applied`). The step's description names who reads it before and after.
+- **Search.** A field with a visibility, and everything below it in the entry (fields of the components and plain objects
+  it holds), is never in the full-text index, the drafts' index (so `entries.search` doesn't find by it either) or the
+  vector index, whatever `[Searchable]` says; a nested field inherits the rule from every field above it. Adding,
+  removing or changing a field's visibility is an `alterField` step: not consumer-safe when it narrows (front ends must
+  handle the field missing),
+  `destructive` when it widens (more readers get its values: `allowDestructive`). When any searchable field at or below
+  it — in the old or the new schema, whether it is the field itself, a component or plain object it holds, or a
+  component's or plain object's own field — is affected, the step has a `dropSearchDocuments` action for every entry type
+  that can hold it: their published and draft search documents and vector chunks are dropped before the indexers build
+  them again after `schema.applied`, so a search before the indexer runs finds nothing through the hidden field. The
+  step's description names who reads it before and after and the affected types.
 - **Codegen.** The field is optional in the generated TypeScript (`signedInNote?: string | null`, with "Only for
   signed-in readers: left out for others." in its comment); the GraphQL outputs make it nullable.
 - **Typed writes back.** A model's generated `ToFields` leaves a field with a visibility out when it is empty, so

@@ -33,21 +33,44 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<IReadOnlyList<EntrySearchRow>> SearchEntriesAsync(EntrySearchQuery query, CancellationToken ct)
     {
         var (sql, parameters) = SearchStatement(query);
-        // Without JIT: the planner estimates the per-locale branches far above what they cost, and compiling the statement
-        // added about 20 ms to a search (docs/perf/v2.md). One batch, one round trip.
-        await using var batch = await BatchAsync(ct).ConfigureAwait(false);
-        batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
-        var search = new NpgsqlBatchCommand(sql);
-        search.Parameters.AddRange(parameters);
-        batch.BatchCommands.Add(search);
-        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (reader.FieldCount == 0 && await reader.NextResultAsync(ct).ConfigureAwait(false))
-        {
-        }
         var rows = new List<EntrySearchRow>();
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        var fallback = new List<(string Locale, string Body)>();
+        var fallbackAt = new List<int>();
+        // Without JIT: the planner estimates the per-locale branches far above what they cost, and compiling the statement
+        // added about 20 ms to a search (docs/perf/v2.md). One batch, one round trip; fallback snippets then one more.
+        await using (var batch = await BatchAsync(ct).ConfigureAwait(false))
         {
-            rows.Add(new EntrySearchRow(reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetBoolean(3), reader.GetString(4), reader.GetString(5)));
+            batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
+            var search = new NpgsqlBatchCommand(sql);
+            search.Parameters.AddRange(parameters);
+            batch.BatchCommands.Add(search);
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (reader.FieldCount == 0 && await reader.NextResultAsync(ct).ConfigureAwait(false))
+            {
+            }
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var (entry, site, locale, drafted, rank) = (reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetBoolean(3), reader.GetString(4));
+                var snippet = reader.GetText(5) ?? "";
+                if (reader.GetBoolean(6))
+                {
+                    var source = SearchSections.SourceOf(reader.GetText(8) ?? "", query.Fields, reader.GetString(7));
+                    fallback.Add((locale, source.Text));
+                    fallbackAt.Add(rows.Count);
+                }
+                rows.Add(new EntrySearchRow(entry, site, locale, drafted, rank, snippet));
+            }
+        }
+        if (fallback.Count > 0)
+        {
+            var (headline, headlineParameters) = SearchSql.EntriesHeadline(query.Text, fallback);
+            await using var command = await CommandAsync(ct, headline, [.. headlineParameters]).ConfigureAwait(false);
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var at = fallbackAt[checked((int)reader.GetInt64(0) - 1)];
+                rows[at] = rows[at] with { Snippet = reader.GetText(1) ?? "" };
+            }
         }
         return rows;
     }
@@ -118,9 +141,11 @@ internal sealed partial class PostgresContentStore
         // The row past the page only says there is another: it needs no snippet.
         var shown = Param(Sql.Int(query.Limit));
         var stamp = Param(Sql.Text(SearchSections.Stamp(query.Fields)));
-        var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=24, MinWords=10, MaxFragments=2, FragmentDelimiter=\" … \""));
+        var options = Param(Sql.Text(SearchSql.EntrySnippetOptions));
+        var sourceCut = new DocumentFieldCut(query.Fields.EntryTypes.ToDictionary(p => p.Key, p => (IReadOnlyList<string>?)query.Fields.RootKeys(p.Key), StringComparer.Ordinal));
+        var sourceDocument = DocumentCutSql.Text("d", "d.type", sourceCut, p => Param(p), nullForUnlisted: true);
         // The best document of each live entry, ranked; snippets only for the page's rows, from the document matched (a published
-        // one's text is kept with its search document, a drafted one's isn't: it is built from it).
+        // one's text is kept with its search document, a drafted one's is built from it in C# and headlined after).
         var sql = $"""
             WITH hits AS ({string.Join("\nUNION ALL\n", branches)}),
             best AS (
@@ -130,9 +155,10 @@ internal sealed partial class PostgresContentStore
             ),
             page AS (SELECT *, row_number() OVER (ORDER BY b.rank DESC, b.entry_id) AS n FROM best b WHERE {keyset} ORDER BY b.rank DESC, b.entry_id LIMIT {limit})
             SELECT p.entry_id, p.site_id, p.locale, p.drafted, p.rank::text,
-                   CASE WHEN p.n > {shown} THEN '' ELSE ts_headline(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig),
-                       coalesce(k.text, {SearchSql.SnippetText(query.Fields)}),
-                       websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig), {text}), {options}) END
+                   CASE WHEN p.n > {shown} THEN '' WHEN k.text IS NULL THEN NULL ELSE ts_headline(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig),
+                       k.text, websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = p.locale), 'simple'::regconfig), {text}), {options}) END,
+                   (p.n <= {shown} AND k.text IS NULL), d.type,
+                   CASE WHEN p.n <= {shown} AND k.text IS NULL THEN {sourceDocument} ELSE NULL END
             FROM page p
             CROSS JOIN LATERAL (
                 SELECT dd.doc, dd.head, dd.type FROM draft_documents dd

@@ -12,79 +12,50 @@ namespace Aronia.Search.Vector;
 /// </summary>
 public static class DocumentText
 {
-    private static readonly HashSet<string> Blocks = new(StringComparer.Ordinal)
-    {
-        "paragraph", "heading", "codeBlock", "blockquote", "listItem", "tableCell", "tableHeader", "callout",
-    };
+    /// <summary>
+    /// The version of what chunks are made of. Chunks and their embeddings are dropped and built again when it changes
+    /// (<see cref="VectorStore"/>), and it is part of a chunk's text hash.
+    /// </summary>
+    public const string Version = "2";
 
-    /// <summary>The document's paragraphs: the title first, then each searchable field's text in the model's order.</summary>
-    public static IReadOnlyList<string> Paragraphs(JsonObject document, IReadOnlyList<SearchField> fields)
+    /// <summary>The document's paragraphs: the title first, then its searchable text in document order.</summary>
+    public static IReadOnlyList<string> Paragraphs(JsonObject document, SearchRules rules, string type)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(rules);
+        var text = SearchTexts.Collect(document, rules, type);
         var paragraphs = new List<string>();
-        if ((string?)document["sys"]?["title"] is { Length: > 0 } title)
+        if (text.Title is { } title && title.Trim() is { Length: > 0 } trimmedTitle)
         {
-            paragraphs.Add(title.Trim());
+            paragraphs.Add(trimmedTitle);
         }
-        var values = document["fields"] as JsonObject;
-        foreach (var field in fields)
+        foreach (var part in text.Parts)
         {
-            var value = values?[field.Key];
-            if (field.RichText)
+            if (part.Text.Length == 0)
             {
-                var buffer = new StringBuilder();
-                RichText(value, buffer, paragraphs);
-                Flush(buffer, paragraphs);
+                continue;
             }
-            else if (value is JsonValue v && v.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+            if (part.RichText)
             {
-                paragraphs.AddRange(text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                if (part.Text.Trim() is { Length: > 0 } block)
+                {
+                    paragraphs.Add(block);
+                }
+            }
+            else
+            {
+                foreach (var paragraph in part.Text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    paragraphs.Add(paragraph);
+                }
             }
         }
         return paragraphs;
     }
 
-    private static void RichText(JsonNode? node, StringBuilder buffer, List<string> paragraphs)
-    {
-        if (node is JsonArray array)
-        {
-            foreach (var item in array)
-            {
-                RichText(item, buffer, paragraphs);
-            }
-            return;
-        }
-        if (node is not JsonObject obj)
-        {
-            return;
-        }
-        var type = (string?)obj["type"];
-        if (type == "text")
-        {
-            buffer.Append((string?)obj["text"]);
-            return;
-        }
-        if (type == "hardBreak")
-        {
-            buffer.Append(' ');
-            return;
-        }
-        RichText(obj["content"], buffer, paragraphs);
-        if (type is not null && Blocks.Contains(type))
-        {
-            Flush(buffer, paragraphs);
-        }
-    }
-
-    private static void Flush(StringBuilder buffer, List<string> paragraphs)
-    {
-        var text = buffer.ToString().Trim();
-        if (text.Length > 0)
-        {
-            paragraphs.Add(text);
-        }
-        buffer.Clear();
-    }
+    /// <summary>Compatibility for top-level searchable fields.</summary>
+    public static IReadOnlyList<string> Paragraphs(JsonObject document, IReadOnlyList<SearchField> fields) =>
+        Paragraphs(document, SearchRules.Of("document", [.. fields]), "document");
 
     /// <summary>The paragraphs as chunks of at most <paramref name="size"/> characters (about), at most <paramref name="max"/> of them.</summary>
     public static IReadOnlyList<string> Chunks(IReadOnlyList<string> paragraphs, int size, int overlap, int max)

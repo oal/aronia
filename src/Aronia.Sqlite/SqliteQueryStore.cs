@@ -467,7 +467,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     /// <summary>How many entries are indexed before another writer gets its turn: indexing a whole site stops nobody for long.</summary>
     private const int IndexBatch = 50;
 
-    public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct)
+    public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, SearchRules fields, DateTimeOffset now, CancellationToken ct)
     {
         ids ??= await ReadUnlimitedAsync(db => db.List(
             """
@@ -492,10 +492,10 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     public ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken ct) =>
         layers.Count == 0 ? ValueTask.CompletedTask : WriteAsync(db => db.Execute(SearchSql.StaleDrafts("layer_id"), Sql.UuidArray(layers)), ct);
 
-    public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now, CancellationToken ct)
+    public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(SearchRules fields, DateTimeOffset now, CancellationToken ct)
     {
         var (configurations, built, wordless) = await ReadUnlimitedAsync(db => (
-            SearchText.Version + ":" + string.Join(',', db.List("SELECT code || '=' || fts_config FROM locales ORDER BY code", r => r.GetString(0))),
+            SearchText.Version + ":" + SearchSections.Stamp(fields) + ":" + string.Join(',', db.List("SELECT code || '=' || fts_config FROM locales ORDER BY code", r => r.GetString(0))),
             db.List("SELECT value FROM system_keys WHERE name = 'search.fts'", r => r.GetBytes(0)).FirstOrDefault(),
             // A language with stems has its words as written beside them; a search document without those can't be searched as someone types.
             db.List("SELECT DISTINCT l.fts_config FROM locales l WHERE EXISTS (SELECT 1 FROM search_documents s WHERE s.words IS NULL AND s.locale = l.code)",

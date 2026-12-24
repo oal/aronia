@@ -1652,11 +1652,16 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   outside them. A batch sent with an `Authorization` header is never publicly cacheable, whatever its sub-queries
   returned (an invalid token included), and neither is one with an `unauthenticated` or `refused` sub-query.
 - **Statement timeout:** Query API statements run with a `statement_timeout` (`Aronia:Query:StatementTimeout`, default
-  5 s, zero turns it off; a separate connection pool from operations). A read that runs longer is
-  `unavailable`/`queryTimeout` (in a batch, that sub-query's problem).
+  5 s, zero turns it off; a separate connection pool from operations). A search's statements share one deadline, each
+  getting the time left; a read that runs longer is `unavailable`/`queryTimeout` (in a batch, that sub-query's problem).
 - **Search:** `GET /search?site=&locale=&q=&type=&where=&mode=&select=&limit=&cursor=&snippet=&prefix=` returns `{ items, next }`, entries
   shaped like a listing's, best match first: `ts_rank_cd` over the search document (the title at weight A and the
-  `[Searchable(Weight)]` fields at theirs, rich text by its text nodes) in the locale's text-search configuration,
+  `[Searchable(Weight)]` fields at theirs, rich text by its text nodes, including those of a page's embedded components and
+  plain objects at any depth and inside rich text, where the outer rich text stops at embedded components and a
+  component's rich text is searched only through the component's own searchable fields; a shared component is not
+  followed; a field with a visibility, a nested field that asks for a permission, and everything below such a field stay
+  out — an entry's own searchable field that asks for an edit permission is indexed, and personal data is indexed too;
+  only a snippet read as an actor that withholds personal data leaves it out) in the locale's text-search configuration,
   ties by id, keyset-paged. Ranking is capped: a query matching more than 1 000 documents ranks the newest 1 000
   (by entry id, which is time-ordered) and returns only those, so a common word costs what a selective one does. `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
@@ -1685,8 +1690,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   matches its drafted documents by the vector computed from them. Cache tags are `e:` per item and
   `l:{site}:{type}:{locale}` per searched type. No highlights in v0. **Snippets (since v1):** `snippet=true` (a batch's
   `"snippet": true`) gives each item `meta.snippet`: `{ "text", "matches": [{ "start", "end" }] }`, an excerpt of the
-  entry's searchable text (its `[Searchable]` fields in order, rich text as its text blocks; the title when they are
-  empty; the first 20 000 characters) around the matches (Postgres `ts_headline` in the locale's configuration, up to
+  entry's searchable text (its `[Searchable]` fields in document order, nested components' and plain objects' too, rich
+  text as its text blocks and stopping at embedded components; nested text cut at 100 000 characters per entry; the
+  title when they are empty; the first 20 000 characters) around the matches (Postgres `ts_headline` in the locale's configuration, up to
   two fragments of about 30 words joined by ` … `), the matches as UTF-16 offsets into `text`, never markup, so a front
   end renders it as text (`snippetParts` in `@aronia-cms/client` splits it into runs). Only the page's hits are excerpted,
   after the limit; a search without it costs nothing more. With `select=sys` a hit is what a result list shows (title, URL and
@@ -1700,7 +1706,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   level, and its `attrs.id` when it names one (omitted otherwise, and when it is longer than that). A front end links the hit to that heading's anchor.
   It is found from the snippet: the engine takes the searchable text the excerpt came from (with each tag Postgres's parser read in that text, which the query returns with the snippet, as one space,
   as `ts_headline` gives it back), finds the fragment holding the first match in it, and takes the heading that
-  part of the text is under (a block inside a list or an embedded component counts as the top-level node holding it). When
+  part of the text is under (a block inside a list or an embedded component counts as the top-level node holding it).
+  A match in a nested rich-text field names that field's nearest heading, and a nested field of a component embedded in
+  rich text inherits the heading above that component node in the parent rich text when it has none of its own. When
   the fragment isn't found, the match with the text just before it, or the match alone, is used only where it is in the
   text once; otherwise there is no section rather than a wrong one. A match above the first heading, in a field that
   isn't rich text, or in the title has none. GraphQL's

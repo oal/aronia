@@ -177,7 +177,7 @@ public sealed partial record LandingPage : IPage<LandingPage>
 /// <summary>A labelled link, in a list of plain objects.</summary>
 public sealed record LinkItem
 {
-    [MaxLength(40)]
+    [MaxLength(40), Searchable(SearchWeight.B)]
     public required string Label { get; init; }
 
     public Link? Target { get; init; }
@@ -200,6 +200,7 @@ public enum PageStatus
 [Component("promo")]
 public partial record Promo : IComponent
 {
+    [Searchable(SearchWeight.C)]
     public string? Text { get; init; }
 }
 
@@ -359,7 +360,7 @@ public sealed partial record Tag : ITerm<Tag>
 public sealed partial record Hero : ISection
 {
     /// <summary>Localized as a shared entry (one value per variant); embedded, it belongs to the field that holds it.</summary>
-    [Title, Localized]
+    [Title, Localized, Searchable(SearchWeight.B)]
     public required string Headline { get; init; }
 
     public Link? CallToAction { get; init; }
@@ -382,8 +383,10 @@ public sealed partial record Faq : ISection
 [Component("faqItem")]
 public sealed partial record FaqItem : IComponent
 {
+    [Searchable(SearchWeight.B)]
     public required string Question { get; init; }
 
+    [Searchable(SearchWeight.C)]
     public required RichText Answer { get; init; }
 }
 
@@ -391,7 +394,7 @@ public sealed partial record FaqItem : IComponent
 public sealed record SeoMeta
 {
     /// <summary>Renamed from <c>metaTitle</c>: served under it too, as a deprecated alias of a nested field.</summary>
-    [MaxLength(60), RenamedFrom("metaTitle")]
+    [MaxLength(60), RenamedFrom("metaTitle"), Searchable(SearchWeight.B)]
     public string? Title { get; init; }
 
     /// <summary>A field permission inside a plain object (on <c>social</c>, whose own field needs none).</summary>

@@ -387,8 +387,9 @@ public enum SearchWeight
 
 /// <summary>
 /// The field is part of the entry's full-text search document, with a weight (docs/spec/10-platform.md#search). Text,
-/// slug and rich-text fields of an entry type (not inside components or plain objects) can be searchable; the entry's
-/// title is always indexed with weight A.
+/// slug and rich-text fields can be searchable, on an entry type's own fields or inside its embedded components and plain
+/// objects (at any depth, in rich text too; a shared component's fields are its own entry's). The entry's title is
+/// always indexed with weight A.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class SearchableAttribute(SearchWeight weight = SearchWeight.B) : Attribute
