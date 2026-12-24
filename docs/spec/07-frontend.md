@@ -904,15 +904,18 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   none, the visitor gets a line of text. `sitemap.xml`, `robots.txt` and the preview routes fail with the same statuses and headers, in plain text.
 - **A page of the app's own** (search, a form's answer) is an endpoint that returns `SitePageResult<TComponent>`: the component
   in the site's document, able to read the site as a template does (or alone, with `SiteFragmentResult<TComponent>`). It is `no-store` unless the endpoint sets `Cache-Control`, and so is
-  the 404 or redirect it may turn into. Like the site's other pages it is a 404 on the CMS's host name where the site has
+  the 404 or redirect it may turn into. Read with a visitor's groups it is `private, max-age=0` where the endpoint's `Cache-Control` lets others keep it, so an
+  endpoint can set `public` for the visitors who aren't signed in. Like the site's other pages it is a 404 on the CMS's host name where the site has
   [another](02-architecture.md#one-process-two-host-names-m19).
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
   failure halfway is an error page.
 - **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is
   `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects,
-  404s and 410s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
+  404s and 410s; `private, max-age=0` for anything read with a visitor's groups (a page, a page of the app's own, a fragment, a page endpoint), whatever `Cache-Control` the app or a
+  template set, unless that is `private` or `no-store` itself; `private, no-store` in a preview; `no-store` for errors
   and host names that aren't the site's, and for a page where a template caught a read that threw anything but a `badCursor`
-  refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
+  refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. This is `Cache-Control` as
+  it is when the answer is made: what the app sets for a CDN alone (`CDN-Cache-Control`, `Surrogate-Control`) or in its own `OnStarting` is the app's to keep right. Only an answer
   with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
   picked the site (a host serving several sites without `options.Site`, as the adapters do) or the locale (a host per locale), and
   `Cookie` when the visitor hook is set; a host serving one site with paths that name the locale sends no `Vary: Host`.
@@ -991,7 +994,7 @@ from the sign-in and never from the request.
 site answers it with ASP.NET Core's `Challenge` (sign in) when the visitor isn't signed in and `Forbid` otherwise, through
 `site.VisitorScheme`; without one it answers a plain `401` or `403` (never the app's default scheme, which may be the CMS's
 own sign-in). `site.OnRestricted(context, restricted)` answers it instead (the status is set before it runs, and
-`restricted` has `SignedIn` and `Visibility`). Either way the answer is `private, no-store`. The groups the hook returns
+`restricted` has `SignedIn` and `Visibility`). Either way the answer is `private, no-store`, or a `private` that `OnRestricted` sets. The groups the hook returns
 are checked against the model's declared groups when it declares any.
 
 ### Forms

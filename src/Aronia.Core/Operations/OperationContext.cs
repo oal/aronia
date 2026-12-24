@@ -463,9 +463,12 @@ public sealed class OperationContext
             return;
         }
         throw Problems.Fail.NeedsConfirmation(reason, title, detail,
-            hint ?? $"Run '{Operation.Name}' with dryRun=true, review the result, then repeat the call with its confirmToken (Aronia-Confirm-Token).",
-            errors);
+            hint ?? ConfirmHint(Operation), errors);
     }
+
+    /// <summary>How a call that needs confirming is made.</summary>
+    internal static string ConfirmHint(OperationDescriptor operation) =>
+        $"Run '{operation.Name}' with dryRun=true, review the result, then repeat the call with its confirmToken (Aronia-Confirm-Token).";
 }
 
 /// <summary>How an operation is run: by whom, and whether for real.</summary>

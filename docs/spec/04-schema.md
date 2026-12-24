@@ -1007,5 +1007,6 @@ A component type deriving from another allowed one (`[Component] BigPromo : Prom
 allowed: the generated serializers test the most derived type first.
 
 The operation catalog generator has its own diagnostics: `ARN0101` (an operation has no handler), `ARN0102` (more
-than one handler), `ARN0103` (two operations share a name) and `ARN0104` (`[Operation]` on a type that isn't an
-`IOperation<TResult>`).
+than one handler), `ARN0103` (two operations share a name), `ARN0104` (`[Operation]` on a type that isn't an
+`IOperation<TResult>`) and `ARN0105` (`[Operation]` doesn't name its `Effect` and its `Scope`; one that needs no scope names
+`Scopes.None`, [10](10-platform.md#modules)).

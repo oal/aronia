@@ -48,25 +48,54 @@ public sealed class OperationCatalogGeneratorTests
 
     [Theory]
     [InlineData("ARN0101", """
-        [Operation("a.b")] public sealed record A : IOperation<Greeting>;
+        [Operation("a.b", Effect = Effect.Read, Scope = "a:read")] public sealed record A : IOperation<Greeting>;
         """)]
     [InlineData("ARN0102", """
-        [Operation("a.b")] public sealed record A : IOperation<Greeting>;
+        [Operation("a.b", Effect = Effect.Read, Scope = "a:read")] public sealed record A : IOperation<Greeting>;
         internal sealed class H1 : IOperationHandler<A, Greeting> { public ValueTask<Greeting> Handle(A op, OperationContext ctx, CancellationToken ct) => default; }
         internal sealed class H2 : IOperationHandler<A, Greeting> { public ValueTask<Greeting> Handle(A op, OperationContext ctx, CancellationToken ct) => default; }
         """)]
     [InlineData("ARN0103", """
-        [Operation("a.b")] public sealed record A : IOperation<Greeting>;
-        [Operation("a.b")] public sealed record B : IOperation<Greeting>;
+        [Operation("a.b", Effect = Effect.Read, Scope = "a:read")] public sealed record A : IOperation<Greeting>;
+        [Operation("a.b", Effect = Effect.Read, Scope = "a:read")] public sealed record B : IOperation<Greeting>;
         internal sealed class HA : IOperationHandler<A, Greeting> { public ValueTask<Greeting> Handle(A op, OperationContext ctx, CancellationToken ct) => default; }
         internal sealed class HB : IOperationHandler<B, Greeting> { public ValueTask<Greeting> Handle(B op, OperationContext ctx, CancellationToken ct) => default; }
         """)]
     [InlineData("ARN0104", """
-        [Operation("a.b")] public sealed record A;
+        [Operation("a.b", Effect = Effect.Read, Scope = "a:read")] public sealed record A;
         """)]
     public void Reports_catalog_errors(string id, string declarations)
     {
         var run = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(), Header + "\n" + declarations);
         Assert.Contains(run.GeneratorDiagnostics, d => d.Id == id);
+    }
+
+    private const string Handler = """
+        internal sealed class H : IOperationHandler<A, Greeting> { public ValueTask<Greeting> Handle(A op, OperationContext ctx, CancellationToken ct) => default; }
+        """;
+
+    [Theory]
+    [InlineData("", "effect and its scope: set Effect and Scope on [Operation]")]
+    [InlineData(", Effect = Effect.Write", "scope: set Scope on [Operation]")]
+    [InlineData(", Effect = Effect.Write, Scope = \"\"", "scope: set Scope on [Operation]")]
+    [InlineData(", Effect = Effect.Write, Scope = null!", "scope: set Scope on [Operation]")]
+    [InlineData(", Scope = Scopes.ContentRead", "effect: set Effect on [Operation]")]
+    [InlineData(", Scope = Scopes.None, Permissions = [\"a.b\"]", "effect: set Effect on [Operation]")]
+    public void An_operation_names_its_effect_and_its_scope(string named, string missing)
+    {
+        var run = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(), $"{Header}\n[Operation(\"a.b\"{named})] public sealed record A : IOperation<Greeting>;\n{Handler}");
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal(("ARN0105", Microsoft.CodeAnalysis.DiagnosticSeverity.Error), (diagnostic.Id, diagnostic.Severity));
+        Assert.StartsWith($"The operation 'a.b' doesn't name its {missing}", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_operation_that_needs_no_scope_says_so_and_has_none_in_the_catalog()
+    {
+        var run = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(),
+            $"{Header}\n[Operation(\"a.b\", Effect = Effect.Read, Scope = Scopes.None)] public sealed record A : IOperation<Greeting>;\n{Handler}");
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Contains("""OperationMetadata("a.b", (global::Aronia.Operations.Effect)0, "", """, run.Source("SampleOperations.Catalog.g.cs"), StringComparison.Ordinal);
     }
 }

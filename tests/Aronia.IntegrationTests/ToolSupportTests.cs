@@ -3,6 +3,8 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
 using Aronia.Identity;
+using Aronia.Operations;
+using Aronia.Operations.Access;
 using Aronia.Search;
 using Aronia.TestStorage;
 using Aronia.Testing;
@@ -81,6 +83,58 @@ public sealed class ToolSupportTests
         Assert.True((bool?)getEntry["annotations"]!["readOnlyHint"]);
         Assert.True((bool?)(await host.Authoring.GetJson("operations/changesets.publish")).Json["mcpTool"]!["annotations"]!["destructiveHint"]);
         Assert.Null((await host.Authoring.GetJson("operations/entries.publish")).Expect(HttpStatusCode.OK).Json["mcpTool"]);
+    }
+
+    [Fact]
+    public async Task An_agent_confirms_what_acts_outside_before_it_runs_and_nobody_else_is_asked()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>()
+            .AddOperations(TestModuleOperations.Descriptors, TestModuleOperations.AddHandlers, TestModuleJsonContext.Default),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Access:Grants:announcer:User"] = "system:test.announcer", ["Aronia:Access:Grants:announcer:Roles:0"] = "editor",
+            });
+        var agent = host.CreateAuthoringClient((await host.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken
+        {
+            Name = "Claude", Client = "Claude", Agent = true, Scopes = ["content:write"],
+        })).Secret);
+        var word = $"word-{Guid.NewGuid():n}";
+        JsonObject Body() => new() { ["word"] = word };
+        int Announced() => AnnounceHandler.Announced.Count(w => w == word);
+
+        var refused = await agent.PostJson("test-module/announce", Body());
+        refused.Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        Assert.Contains("dryRun=true", (string?)refused.Json["hint"], StringComparison.Ordinal);
+        Assert.Equal(0, Announced());
+
+        // The dry run gives the token, which runs the call once.
+        var asked = (await agent.PostJson("test-module/announce", Body(), r => r.Headers.Add("Aronia-Dry-Run", "true"))).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, Announced());
+        for (var i = 0; i < 2; i++)
+        {
+            (await agent.PostJson("test-module/announce", Body(), r => r.Headers.Add("Aronia-Confirm-Token", asked.Header("Aronia-Confirm-Token")!))).Expect(HttpStatusCode.OK);
+            Assert.Equal(1, Announced());
+        }
+
+        // A person's client and the site's own code aren't asked.
+        (await host.Authoring.PostJson("test-module/announce", Body())).Expect(HttpStatusCode.OK);
+        Assert.Equal(2, Announced());
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        await host.Services.GetRequiredService<OperationExecutor>().ExecuteAsync(new Announce { Word = word },
+            new ExecutionOptions(Actor.ForCode("test.announcer", access)), ct);
+        Assert.Equal(3, Announced());
+    }
+
+    [Fact]
+    public async Task What_an_agent_is_asked_about_is_what_its_tools_say()
+    {
+        await using var host = await Hosts.StartAsync();
+        var operations = host.Services.GetRequiredService<OperationCatalog>().Operations;
+        Assert.All(operations, o => Assert.Equal(ConfirmationRules.AsksFirst(o.Metadata), McpToolRules.Annotations(o.Metadata).DestructiveHint));
+        Assert.All(operations, o => Assert.False(o.Metadata.Effect == Effect.Read && ConfirmationRules.AsksFirst(o.Metadata)));
+        // What is refused before it runs. A new one is right to be here when what it does outside can't be rolled back.
+        Assert.Equal(["webhooks.redeliver", "webhooks.test"], operations.Where(o => o.Metadata.Effect == Effect.External).Select(o => o.Name).Order(StringComparer.Ordinal));
     }
 
     [Fact]

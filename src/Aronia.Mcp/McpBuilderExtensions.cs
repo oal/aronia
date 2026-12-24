@@ -87,7 +87,7 @@ public static class McpBuilderExtensions
             })
             // The SDK reads a call's arguments before any call filter and answers half a surrogate pair with an internal error, so
             // they are checked on the message. The call goes on without them, and the call filter answers for every tool,
-            // the SDK's own (WithTools) included.
+            // the SDK's own (WithTools) included. The rest of the params were checked before the SDK had the message (McpMessages).
             .WithMessageFilters(filters => filters.AddIncomingFilter(next => (context, cancellationToken) =>
             {
                 if (context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.Initialize, Params: JsonObject hello } && HasLongName(hello))
@@ -128,7 +128,7 @@ public static class McpBuilderExtensions
     /// <summary>The longest name and version a client may give itself: every line the SDK logs about its session has them.</summary>
     private const int MaxClientName = 200;
 
-    /// <summary>Whether the client's name or version is too long, read as the SDK reads them (letter case and a property given twice included).</summary>
+    /// <summary>Whether the client's name or version is too long, read as the SDK reads them (letter case included).</summary>
     private static bool HasLongName(JsonObject parameters)
     {
         try
@@ -146,16 +146,7 @@ public static class McpBuilderExtensions
     /// <summary>What is wrong with a call's arguments, which are then emptied; null when they can be read.</summary>
     private static string? TakeMalformed(JsonObject parameters)
     {
-        JsonNode? arguments;
-        try
-        {
-            arguments = parameters["arguments"];
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        {
-            // The message around the arguments is malformed: the SDK's to answer.
-            return null;
-        }
+        var arguments = parameters["arguments"];
         try
         {
             if (arguments is not (null or JsonObject))
@@ -275,6 +266,11 @@ internal sealed class McpEndpoints : IAroniaEndpoints
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 context.Response.ContentType = "application/json";
                 await context.Response.WriteAsync("""{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"Session not found"}}""", context.RequestAborted).ConfigureAwait(false);
+                return;
+            }
+            if (HttpMethods.IsPost(context.Request.Method) && McpMessages.Malformed(context.Request.Body) is { } malformed)
+            {
+                await malformed.WriteAsync(context).ConfigureAwait(false);
                 return;
             }
             if (HttpMethods.IsPost(context.Request.Method))

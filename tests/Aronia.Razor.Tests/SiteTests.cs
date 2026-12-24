@@ -701,6 +701,48 @@ public sealed class SiteTests
         Assert.DoesNotContain("/en/jam<", (await host.GetAsync("/sitemap.xml", headers: ("X-Test-Groups", "members"))).Text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("public, max-age=60", "private, max-age=0")]
+    [InlineData("max-age=60", "private, max-age=0")]
+    [InlineData("public, private=\"Set-Cookie\", max-age=60", "private, max-age=0")]
+    [InlineData("private, max-age=60", "private, max-age=60")]
+    [InlineData("no-store", "no-store")]
+    public async Task What_is_read_with_a_visitors_groups_is_the_visitors_whatever_the_app_says(string set, string personal)
+    {
+        await using var host = await SiteHost.StartAsync(o => o.VisitorGroups = context =>
+            ValueTask.FromResult<IReadOnlyCollection<string>?>(context.Request.Headers["X-Test-Groups"] is { Count: > 0 } groups ? groups.ToString().Split(',') : null)).SeededAsync();
+        var cache = "cache=" + Uri.EscapeDataString(set);
+        // An app's own page, a fragment, a page endpoint, a template and a template that finds nothing.
+        foreach (var path in new[] { "/en/search/cached?" + cache, "/en/search/fragment?" + cache, "/en/cached?" + cache, "/en?" + cache, "/en?nothing&" + cache })
+        {
+            var member = await host.GetAsync(path, headers: ("X-Test-Groups", "members"));
+            Assert.Equal((path, personal), (path, member.Header("Cache-Control")));
+            Assert.Contains("Cookie", member.Header("Vary"), StringComparison.Ordinal);
+        }
+        // What nobody signed in to read is cached as the app's endpoint says, as before.
+        foreach (var path in new[] { "/en/search/cached?" + cache, "/en/search/fragment?" + cache })
+        {
+            Assert.Equal((path, set), (path, (await host.GetAsync(path)).Header("Cache-Control")));
+        }
+        // What an app's own page finds nothing for, and an error, are nobody's to share either.
+        Assert.DoesNotContain("public", (await host.GetAsync("/en/search/cached?after=made-up&cache=public", headers: ("X-Test-Groups", "members"))).Header("Cache-Control"), StringComparison.Ordinal);
+        var failed = await host.GetAsync("/en/search/cached?status=500&" + cache, headers: ("X-Test-Groups", "members"));
+        Assert.Equal((HttpStatusCode.InternalServerError, "no-store"), (failed.Status, failed.Header("Cache-Control")));
+    }
+
+    [Fact]
+    public async Task What_OnRestricted_answers_is_never_shared()
+    {
+        await using var host = await SiteHost.StartAsync(o => o.OnRestricted = (context, restricted) =>
+        {
+            context.Response.Headers.CacheControl = context.Request.Query["cache"].ToString();
+            return context.Response.WriteAsync("sign in", context.RequestAborted);
+        }).SeededAsync();
+        await host.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{Id("jam")}'");
+        Assert.Equal("private, no-store", (await host.GetAsync("/en/jam?cache=public")).Header("Cache-Control"));
+        Assert.Equal("private, max-age=5", (await host.GetAsync("/en/jam?cache=private,%20max-age=5")).Header("Cache-Control"));
+    }
+
     [Fact]
     public async Task OnRestricted_answers_a_members_only_page_in_place_of_the_challenge()
     {
