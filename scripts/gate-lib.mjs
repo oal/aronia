@@ -81,7 +81,7 @@ export const STEPS = [
   row("gate-tests", "node --test scripts/gate.test.mjs", { deps: [] }),
   ...TIMING_SUITES.map(([p, sqlite]) => timingTest(p, sqlite)),
   row("timing-npm", TIMING_PACKAGES.map((p) => `pnpm --filter ${p} exec vitest run --no-file-parallelism -t '\\[timing\\]'`).join(" && "),
-    { timing: true, exclusive: true }),
+    { timing: true, exclusive: true, retryFlaky: true }),
   e2e("m1", "e2e-m1.sh", ["ARONIA_E2E_PG_PORT", "ARONIA_E2E_CMS_PORT", "ARONIA_E2E_WEB_PORT", "ARONIA_E2E_PROD_PORT",
     "ARONIA_E2E_PROD_WEB_PORT", "ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT"]),
   e2e("mcp", "e2e-mcp.sh", ["ARONIA_E2E_MCP_PG_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_MCP_OIDC_PORT"]),

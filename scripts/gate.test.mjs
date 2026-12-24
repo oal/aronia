@@ -13,7 +13,7 @@ import {
   testArguments, mayRunFullGate, TIMING_PACKAGES,
 } from "./gate-lib.mjs";
 import {
-  runGate, runCli, reservePorts, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
+  runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
 } from "./gate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -403,6 +403,58 @@ test("flaky: <=3 clean individual failures retried alone 3 times, named loudly, 
   const again = await runFake(repo, [flaky], { t, aux, shared });
   assert.equal(again.result.rows[0].reused, false, "a flaky result is never reused");
   assert.equal(Number(fs.readFileSync(count, "utf8")), 8);
+});
+
+test("timing-npm retries a missed bound once and passes as flaky; a real failure is not retried forever", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), count = path.join(aux, "count.txt");
+  const script = path.join(aux, "npm-timing.mjs");
+  fs.writeFileSync(script, `import fs from "node:fs";
+const [file, mode] = process.argv.slice(2);
+const n = fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) : 0;
+fs.writeFileSync(file, String(n + 1));
+if (mode === "once" && n % 2 === 0) { console.error("AssertionError: a timing bound was missed"); process.exit(1); }
+if (mode === "always") { console.error("AssertionError: a timing bound was missed"); process.exit(1); }
+console.log("timing passed"); process.exit(0);
+`);
+  assert.equal(STEPS.find((s) => s.name === "timing-npm").retryFlaky, true);
+  const s = (name, mode) => step(name, `node '${script}' '${count}' ${mode}`, { timing: true, exclusive: true, retryFlaky: true });
+  fs.writeFileSync(count, "0");
+  const once = await runFake(repo, [s("timing-npm", "once")], { t, aux, shared });
+  assert.equal(once.result.exitCode, 0, once.out);
+  assert.equal(once.result.rows[0].result, "flaky");
+  assert.deepEqual(once.result.rows[0].flakyTests, ["timing-npm"]);
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 2);
+  assert.match(once.out, /FLAKY .*timing-npm.*passed=2\/2-attempts/);
+  assert.match(once.out, /PASSED with 1 flaky test\s*$/);
+  const again = await runFake(repo, [s("timing-npm", "once")], { t, aux, shared });
+  assert.equal(again.result.rows[0].reused, false, "a flaky timing step is never reused");
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 4);
+  fs.writeFileSync(count, "0");
+  const always = await runFake(repo, [s("timing-npm", "always")], { t, aux, shared });
+  assert.equal(always.result.exitCode, 1);
+  assert.equal(always.result.rows[0].result, "failed");
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 2, "only one retry");
+  fs.writeFileSync(count, "0");
+  const plain = await runFake(repo, [step("plain-fail", `node '${script}' '${count}' always`)], { t, aux, shared });
+  assert.equal(plain.result.exitCode, 1);
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 1, "an ordinary step is never retried");
+});
+
+test("acquireSlot cancels its waiter and closes its lock file when another slot can't be opened", async (t) => {
+  const aux = tempDir(t), shared = path.join(aux, "shared"), slots = path.join(shared, "slots");
+  fs.mkdirSync(slots, { recursive: true });
+  const stop = { stopped: false, onStop: () => () => {} };
+  const held = await acquireSlot(shared, 1, stop);
+  fs.mkdirSync(path.join(slots, "slot-1.lock"));
+  await assert.rejects(() => acquireSlot(shared, 2, stop), /EISDIR|directory|illegal/i);
+  held.release();
+  const leaked = fs.readdirSync("/proc/self/fd").filter((fd) => {
+    try { return fs.readlinkSync(`/proc/self/fd/${fd}`).includes(path.join(slots, "slot-0.lock")); } catch { return false; }
+  });
+  assert.deepEqual(leaked, [], "the first slot's waiter and fd were leaked");
+  const next = await acquireSlot(shared, 1, stop);
+  assert.ok(next, "the slot is still available after the failed acquisition");
+  next.release();
 });
 
 test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, missing reruns and seed failures are failures, never flaky", async (t) => {

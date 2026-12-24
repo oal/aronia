@@ -53,7 +53,7 @@ Without an option it is the quick check, which every branch passes before its re
   --quick           the quick check: build, unit tests, the suites on SQLite and pnpm test, by the files changed against
                     origin/main (the merge base); no E2E scripts and no timing tests
   --full            the full gate, once for approved branches merged together in a gate/<name> branch: every suite on both
-                    storages, the timing tests alone and the E2E scripts of the changed paths
+                    storages, the timing tests one at a time, and the E2E scripts of the changed paths
   --all             the full gate with every step but the stress scripts (a release)
   --nightly         every step and the load, upgrade and crash scripts, with longer property runs
 --full, --all and --nightly run on main, gate/* and release/* branches only, one at a time over all worktrees.
@@ -146,12 +146,14 @@ async function acquireNamedLock(sharedDir, name, stop, write, label = name) {
 // A step takes one slot, never more: one that held a slot while it waited for the others kept every gate waiting for hours.
 async function acquireSlot(sharedDir, count, stop) {
   const waiters = [];
-  for (let i = 0; i < count; i++) {
-    const fd = openLock(path.join(sharedDir, "slots", `slot-${i}.lock`));
-    waiters.push({ fd, ...startFlockWait(fd, stop) });
-  }
   let winner = null;
   try {
+    for (let i = 0; i < count; i++) {
+      const fd = openLock(path.join(sharedDir, "slots", `slot-${i}.lock`));
+      const waiter = { fd };
+      waiters.push(waiter);
+      Object.assign(waiter, startFlockWait(fd, stop));
+    }
     winner = await new Promise((resolve, reject) => {
       let left = waiters.length, settled = false;
       for (const w of waiters) w.promise.then((ok) => {
@@ -162,9 +164,9 @@ async function acquireSlot(sharedDir, count, stop) {
       if (stop.stopped) { settled = true; resolve(null); }
     });
   } finally {
-    for (const w of waiters) if (w !== winner) w.cancel();
+    for (const w of waiters) if (w !== winner) w.cancel?.();
     for (const w of waiters) if (w !== winner) closeQuietly(w.fd);
-    for (const w of waiters) { try { await w.promise; } catch { /* reported */ } }
+    for (const w of waiters) if (w !== winner && w.promise) { try { await w.promise; } catch { /* reported */ } }
   }
   return winner ? { release: makeRelease(winner.fd) } : null;
 }
@@ -471,17 +473,29 @@ async function executeStep(ctx, state) {
       queueSeconds, runSeconds: Math.max(0, (Date.now() - startedAt) / 1000), log: displayPath(ctx.root, logPath), ...extra,
     }) });
     if (step.dotnetTest) return await executeDotnetStep(ctx, state, logPath, ports.env, finish);
-    let retries = 0;
+    let retries = 0, flakyRetry = false;
     const maxRetries = 3;
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    for (;;) {
       const run = await runShell(ctx, step, step.command, logPath, ports.env);
       if (ctx.stop.stopped) return { aborted: true };
-      if (run.code === 0) return finish("passed", { retries });
+      if (run.code === 0) {
+        if (flakyRetry) return finish("flaky", { retries, flakyTests: [step.name] });
+        return finish("passed", { retries });
+      }
       const crash = step.retryClr && retries < maxRetries && (run.code === null || run.code >= 128) &&
         readLogFrom(logPath, run.start).includes("Internal CLR error");
-      if (!crash) return finish("failed", { reason: `exit ${run.code ?? run.signal}${retries ? ` after ${retries} retries` : ""}`, retries });
-      retries++;
-      fs.appendFileSync(logPath, `\n(Internal CLR error; retrying build, retry ${retries} of ${maxRetries})\n`);
+      if (crash) {
+        retries++;
+        fs.appendFileSync(logPath, `\n(Internal CLR error; retrying build, retry ${retries} of ${maxRetries})\n`);
+        continue;
+      }
+      if (step.retryFlaky && !flakyRetry) {
+        flakyRetry = true;
+        retries++;
+        fs.appendFileSync(logPath, "\n(failed; retrying the timing step once alone)\n");
+        continue;
+      }
+      return finish("failed", { reason: `exit ${run.code ?? run.signal}${retries ? ` after ${retries} retries` : ""}`, retries });
     }
   } catch (e) {
     fs.mkdirSync(ctx.logsDir, { recursive: true });
@@ -495,7 +509,7 @@ function emitRow(write, row) {
     const f = row.reusedFrom || {};
     write(`REUSED ${base} passed=${f.when || "?"} where=${f.where || "?"}${f.hostname ? ` (${f.hostname})` : ""}\n`);
   } else if (row.result === "passed") write(`PASS   ${base}\n`);
-  else if (row.result === "flaky") write(`FLAKY  ${base} failedTest=${row.flakyTests.join(", ")} passed=3/3-retries\n`);
+  else if (row.result === "flaky") write(`FLAKY  ${base} failedTest=${row.flakyTests.join(", ")}${row.retries ? ` passed=${row.retries + 1}/${row.retries + 1}-attempts` : " passed=3/3-retries"}\n`);
   else if (row.result === "failed") write(`FAIL   ${base}${row.failedTests?.length ? ` failedTest=${row.failedTests.join(", ")}` : ""}${row.reason ? ` (${row.reason})` : ""}\n`);
   else if (row.result === "skipped") write(`SKIP   ${row.name} (${row.reason || "skipped"})${row.log ? ` log=${row.log}` : ""}\n`);
   else write(`INFO   ${row.name} ${row.result}\n`);

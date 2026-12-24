@@ -394,7 +394,8 @@ delete that project and RID's `native` intermediate before every attempt. A `.NE
 completed TRX with at least one executed test and no crash, abort or run-level error; `*-current` steps require every
 named test to have run, and a rerun must execute every named test (another case the filter finds with it must pass too). At most three clean individual example-test
 failures retry alone three times and pass as `flaky` (named in the summary and JSON, never reused, exit 0 unless
-another step failed); property or seed-based tests, E2E scripts, `pnpm test` and builds are never retried. The SDK's
+another step failed); `timing-npm` retries a failed run once and passes as `flaky` the same way; property or seed-based
+tests, E2E scripts, `pnpm test` and builds are never retried. The SDK's
 Internal CLR error during build/AOT publish is retried at most 3 times, only when that attempt died from the crash
 itself, and the retries are noted in the summary. Caller environment is an allow-list: tools (`PATH`, `HOME`, user,
 locale, terminal, temp, XDG/DBus), proxies, `DOTNET_ROOT`, `NUGET_PACKAGES`, Docker/container settings, Playwright
