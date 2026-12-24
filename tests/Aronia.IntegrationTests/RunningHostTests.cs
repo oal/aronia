@@ -334,7 +334,7 @@ public sealed class RunningHostTests
             Assert.NotNull(reply.Header("Retry-After"));
         }
         // The EF Core bridge's reads are refused where the query is made.
-        await using var db = new EntityFramework.ReadOnlyDb(new DbContextOptionsBuilder<EntityFramework.ReadOnlyDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+        await using var db = new EntityFramework.ReadOnlyDb(EntityFrameworkTestOptions.For<EntityFramework.ReadOnlyDb>(host));
         Assert.Equal("schemaAhead", Assert.Throws<ProblemException>(() => db.Published<TestModel.LandingPage>("main", "en")).Problem.Reason);
         Assert.All(await WorkAsync(host), n => Assert.Equal(0, n));
         Assert.Equal((HttpStatusCode.ServiceUnavailable, HttpStatusCode.OK), (await HealthAsync(host, "ready"), await HealthAsync(host, "live")));

@@ -104,6 +104,19 @@ internal sealed class ContentTypes(SchemaRegistry registry)
     public ContentTypeSchema Stored(ContentTypeSchema code, SchemaView view)
     {
         var stored = view.StoredSchema;
+        if (view.IsOlder)
+        {
+            // A type whose old key has gone to another type: the applied model's type under that key isn't this one.
+            var history = stored.History;
+            var revision = history.RevisionOf(view.Schema.Hash);
+            var reading = history.Data.TypesTaken?.GetValueOrDefault(code.Key)?.FirstOrDefault(r => revision < r.Until);
+            if (reading is not null && !(reading.Fields.Count == 1 && reading.Fields[0] == code.Key))
+            {
+                var owner = reading.Fields.Count > 0 ? $"now belongs to {string.Join(", ", reading.Fields.Select(k => $"'{k}'"))}" : "was removed";
+                throw new InvalidOperationException(
+                    $"The content type '{code.Key}' isn't in the applied content model: its key {owner}, and this host runs an older model than the database's. Deploy the newer model to this host.");
+            }
+        }
         if (stored.FindType(code.Key) is { } same)
         {
             return same;
@@ -111,13 +124,6 @@ internal sealed class ContentTypes(SchemaRegistry registry)
         if (stored.FindTypeOrAlias(code.Key) is { } alias)
         {
             return alias;
-        }
-        foreach (var earlier in code.RenamedFrom)
-        {
-            if (stored.FindType(earlier) is { } old)
-            {
-                return old;
-            }
         }
         throw new InvalidOperationException(view.IsOlder
             ? $"The content type '{code.Key}' isn't in the applied content model: this host runs an older model than the database's. Deploy the newer model to this host."

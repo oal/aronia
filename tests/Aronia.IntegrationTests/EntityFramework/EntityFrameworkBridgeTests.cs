@@ -51,7 +51,7 @@ public sealed class EntityFrameworkBridgeTests
 
     private static async Task<ShopDb> ShopAsync(AroniaTestHost host)
     {
-        var db = new ShopDb(new DbContextOptionsBuilder<ShopDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+        var db = new ShopDb(EntityFrameworkTestOptions.For<ShopDb>(host));
         var script = db.Database.GenerateCreateScript();
         // The app's migrations hold its own tables only: published documents map to no table.
         Assert.DoesNotContain("published", script, StringComparison.OrdinalIgnoreCase);
@@ -269,7 +269,7 @@ public sealed class EntityFrameworkBridgeTests
     }
 
     private static ReadOnlyDb TestModelDb(AroniaTestHost host) =>
-        new(new DbContextOptionsBuilder<ReadOnlyDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+        new(EntityFrameworkTestOptions.For<ReadOnlyDb>(host));
 
     private static JsonObject LandingPage(string slug, string heading, string price) => new()
     {
@@ -419,6 +419,89 @@ public sealed class EntityFrameworkBridgeTests
         Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_older_host_reads_a_field_removed_and_added_back()
+    {
+        await using var host = await OlderHostAsync();
+        var page = Guid.Parse(await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("one", "One", "main", extra: new JsonObject { ["tagline"] = "Tag" })));
+        await using (var removed = await RunningHostTests.Versioned.StartAsync(host, "sha256:removed", m => Remove(m, "landingPage", "tagline")))
+        {
+            (await removed.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        }
+        await using (var back = await RunningHostTests.Versioned.StartAsync(host, "sha256:back", _ => { }))
+        {
+        }
+        await RunningHostTests.FollowAsync(host);
+        var registry = host.Services.GetRequiredService<SchemaRegistry>();
+        Assert.True(registry.IsOlder);
+        Assert.False(registry.IsOutdated);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var query = pages.Select(d => new { d.Id, Tagline = d.Field(p => p.Tagline) });
+        Assert.Contains("-> 'fields' -> 'tagline'", query.ToQueryString(), StringComparison.Ordinal);
+        var found = await query.SingleAsync(Ct);
+        Assert.Equal(page, found.Id.Id);
+    }
+
+    [Fact]
+    public async Task An_older_host_reads_a_fields_own_key_when_an_earlier_key_is_a_new_field()
+    {
+        await using var host = await OlderHostAsync();
+        var page = Guid.Parse(await Entries.CreateAndPublishAsync(host, Entries.LandingPage("one", "Home", "main")));
+        await using var newer = await RunningHostTests.Versioned.StartAsync(host, "sha256:newer", m =>
+        {
+            var title = (JsonObject)RunningHostTests.Field(m, "landingPage", "tagline").DeepClone();
+            title["key"] = "title";
+            title.Remove("renamedFrom");
+            RunningHostTests.Fields(m, "landingPage").Add(title);
+        });
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var query = pages.Where(d => d.Field(p => p.Heading) == "Home").Select(d => new { d.Id, Heading = d.Field(p => p.Heading) });
+        var sql = query.ToQueryString();
+        Assert.Contains("-> 'fields' -> 'heading'", sql, StringComparison.Ordinal);
+        var found = await query.SingleAsync(Ct);
+        Assert.Equal((page, "Home"), (found.Id.Id, found.Heading));
+    }
+
+    [Fact]
+    public void A_type_key_given_to_a_new_type_is_refused()
+    {
+        var oldJson = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        oldJson["hash"] = "sha256:old";
+        var old = ContentSchema.Parse(oldJson.ToJsonString());
+        var writerJson = (JsonObject)oldJson.DeepClone();
+        writerJson["hash"] = "sha256:writer";
+        EditedModel.RenameType(writerJson, "author", "writer");
+        var writer = ContentSchema.Parse(writerJson.ToJsonString());
+        var reusedJson = (JsonObject)writerJson.DeepClone();
+        reusedJson["hash"] = "sha256:new-author";
+        var added = (JsonObject)SchemaPlanTests.Type(reusedJson, "writer").DeepClone();
+        added["key"] = "author";
+        added.Remove("renamedFrom");
+        reusedJson["types"]!.AsArray().Add(added);
+        var reused = ContentSchema.Parse(reusedJson.ToJsonString());
+        var data = SchemaHistory.Fold(new SchemaHistoryData(), null, old, 1);
+        data = SchemaHistory.Fold(data, old, writer, 2);
+        data = SchemaHistory.Fold(data, writer, reused, 3);
+        var history = new SchemaHistory(data, new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            [old.Hash] = 1, [writer.Hash] = 2, [reused.Hash] = 3,
+        });
+        reused.AttachHistory(history);
+        var view = new SchemaView(old) { Stored = reused, IsApplied = true, AppliedHash = reused.Hash };
+        var types = new ContentTypes(new SchemaRegistry(Model.TestModel.Model, Model.TestModel.Model.Sites));
+
+        var refused = Assert.Throws<InvalidOperationException>(() => types.Stored(old.FindType("author")!, view));
+        Assert.Contains("author", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
+    }
+
     private static string RepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
@@ -446,7 +529,7 @@ public sealed class EntityFrameworkBridgeTests
         AroniaTestHost.StartAsync<ReadingModel>(cms => cms.AddSite<SortingSite>());
 
     private static SortingDb SortingDbContext(AroniaTestHost host) =>
-        new(new DbContextOptionsBuilder<SortingDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+        new(EntityFrameworkTestOptions.For<SortingDb>(host));
 
     private static ContentTypeSchema TypeOf(string key) => ContentSchema.From(ReadingModel.Model).FindType(key)!;
 

@@ -160,72 +160,39 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
             // newer key a model applied on another host renamed it to. Tell which field it is by key history; if it is
             // gone, or more than one field could be it, don't guess (an empty answer would look like no content).
             FieldSchema? stored = null;
+            var own = schema.FindField(codeField.Key);
             if (_view.IsOlder)
             {
                 var history = _view.StoredSchema.History;
                 var revision = history.RevisionOf(_view.Schema.Hash);
-                var taken = history.Data.Taken?.GetValueOrDefault(schema.Key)?.GetValueOrDefault(codeField.Key);
-                var reading = taken?.FirstOrDefault(r => revision < r.Until);
-                IReadOnlyList<string>? mappedKeys = null;
-                if (reading is not null)
+                var reading = history.Data.Taken?.GetValueOrDefault(schema.Key)?.GetValueOrDefault(codeField.Key)
+                    ?.FirstOrDefault(r => revision < r.Until);
+                if (own is not null && (reading is null || reading.Fields.Count == 0 || reading.Fields.Contains(codeField.Key)))
                 {
-                    mappedKeys = reading.Fields;
+                    // The field's own key in the applied model wins while the key hasn't gone to another field; a key
+                    // removed and added back (the empty reading) is the older model's field again.
+                    stored = own;
                 }
-                else if (history.Data.Fields?.GetValueOrDefault(schema.Key) is { } renames && renames.TryGetValue(codeField.Key, out var renamed) && renamed != codeField.Key)
+                else if (reading is { Fields.Count: > 0 } && !reading.Fields.Contains(codeField.Key))
                 {
-                    mappedKeys = [renamed];
-                }
-                if (mappedKeys is not null)
-                {
-                    if (mappedKeys.Count != 1 || schema.FindField(mappedKeys[0]) is not { } mapped)
+                    // The key's older values belong to another field now: read that one when the history says which.
+                    if (reading.Fields.Count == 1)
                     {
-                        throw Unresolved(entryType, property, key, schema);
+                        stored = schema.FindField(reading.Fields[0]);
                     }
-                    stored = mapped;
+                }
+                else if (own is null && reading is not { Fields.Count: 0 })
+                {
+                    stored = ByNewerKey(codeField, schema) ?? ByHistory(codeField, schema, history) ?? ByEarlierKey(codeField, schema);
                 }
             }
-            var candidates = new List<FieldSchema>();
-            void Add(FieldSchema? candidate)
+            else
             {
-                if (candidate is not null && candidates.All(c => c.Key != candidate.Key))
-                {
-                    candidates.Add(candidate);
-                }
+                stored = own ?? ByEarlierKey(codeField, schema);
             }
             if (stored is null)
             {
-                if (codeField.NewerKeys.Count > 0)
-                {
-                    foreach (var newer in codeField.NewerKeys)
-                    {
-                        Add(schema.FindField(newer));
-                    }
-                    if (candidates.Count == 0)
-                    {
-                        throw Unresolved(entryType, property, key, schema);
-                    }
-                    if (schema.FindField(codeField.Key) is { } same && candidates.All(c => c.Key != same.Key))
-                    {
-                        throw Unresolved(entryType, property, key, schema);
-                    }
-                }
-                else
-                {
-                    Add(schema.FindField(codeField.Key));
-                    foreach (var earlier in codeField.EarlierKeys)
-                    {
-                        Add(schema.FindField(earlier));
-                    }
-                    foreach (var other in schema.Fields.Where(f => f.EarlierKeys.Contains(codeField.Key)))
-                    {
-                        Add(other);
-                    }
-                    if (candidates.Count != 1)
-                    {
-                        throw Unresolved(entryType, property, key, schema);
-                    }
-                }
-                stored = candidates[0];
+                throw Unresolved(entryType, property, key, schema);
             }
             if (codeField.Kind != stored.Kind || codeField.Format != stored.Format || codeField.Item?.Kind != stored.Item?.Kind || codeField.Item?.Format != stored.Item?.Format)
             {
@@ -240,6 +207,37 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
             new(_view.IsOlder
                 ? $"{entryType.Name}.{property.Name} ('{key}') isn't a field of the applied content model, or can't be told which field it is there: this host runs an older model than the database's. Deploy the newer model to this host."
                 : $"{entryType.Name}.{property.Name} isn't a content field of '{schema.Key}'.");
+
+        private static FieldSchema? ByNewerKey(FieldSchema codeField, ContentTypeSchema schema)
+        {
+            var candidates = codeField.NewerKeys.Select(schema.FindField).OfType<FieldSchema>().DistinctBy(f => f.Key).ToList();
+            return candidates.Count == 1 ? candidates[0] : null;
+        }
+
+        private static FieldSchema? ByHistory(FieldSchema codeField, ContentTypeSchema schema, SchemaHistory history) =>
+            history.Data.Fields?.GetValueOrDefault(schema.Key) is { } renames && renames.TryGetValue(codeField.Key, out var renamed) && renamed != codeField.Key
+                ? schema.FindField(renamed)
+                : null;
+
+        /// <summary>
+        /// An earlier key of the code's field, under which the applied model still holds it. Keys the applied model's
+        /// fields have taken (<see cref="FieldSchema.ReadKeys"/> leaves them out) are another field's now.
+        /// </summary>
+        private static FieldSchema? ByEarlierKey(FieldSchema codeField, ContentTypeSchema schema)
+        {
+            var earlier = codeField.ReadKeys.Where(k => k != codeField.Key && !codeField.NewerKeys.Contains(k))
+                .Select(schema.FindField).OfType<FieldSchema>().DistinctBy(f => f.Key).ToList();
+            if (earlier.Count == 1)
+            {
+                return earlier[0];
+            }
+            if (earlier.Count > 0)
+            {
+                return null;
+            }
+            var owners = schema.Fields.Where(f => f.EarlierKeys.Contains(codeField.Key)).ToList();
+            return owners.Count == 1 ? owners[0] : null;
+        }
 
         private static LambdaExpression? Lambda(Expression argument)
         {

@@ -557,7 +557,8 @@ one process and nobody else to apply a model, so nothing looks.
   on the Query API, the site's pages, images and files, the Authoring API's content reads and the [EF Core bridge](10-platform.md#ef-core-beside-aronia)'s queries. The host logs why once, tries again every time it looks, and
   goes on by itself when it can read what is applied. The bridge's `d.Field(...)` reads by the applied model's keys and
   sort rules as the Query API does; a field the applied model removed, or one it can't be told apart, is refused naming
-  the field and saying this host runs an older model.
+  the field and saying this host runs an older model once this host has followed the plan. Until it notices the plan
+  (`SchemaFollower` checks every ten seconds), a renamed field reads as null.
 - **A field's rules are both models'.** A reader gets a field when both admit them ([09](09-security.md#visibility-m20)). Changing it takes the
   permission of each (`[RequiresPermission]`), at any depth. It is personal data when either says so (`[PersonalData]`): withheld from the
   assistant and scrubbed by sync, with the newer model's placeholder where it has one. A webhook's stored deliveries are shown by the fields of both models, and

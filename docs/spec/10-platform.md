@@ -1065,9 +1065,12 @@ var rows = await (
   On a host running an older model than the database's applied one (`SchemaFollower`), it follows the applied model as
   the Query API and typed reads do: the field is found by key history, under the key the applied model gives it now,
   and the applied model's kind and whether a text field sorts by its stored key are used. A field removed from the
-  applied model, or case that can't be told apart, is refused at query compilation with an error naming the field and
-  saying that the host runs an older model, never answered as empty; filter, sort and field visibility rules are the
-  applied model's where the bridge applies them (`ContentSchema.Follow`).
+  applied model, or a case that can't be told apart, is refused at query compilation with an error naming the field and
+  saying that the host runs an older model, never answered as empty once this host has followed the applied plan.
+  Between another host applying a plan and this host noticing it (`SchemaFollower` checks every ten seconds), the host
+  still reads by its previous view: a field the plan just renamed reads as null, and filters on it match nothing, for
+  that window. Filter, sort and field visibility rules are the applied model's where the bridge applies them
+  (`ContentSchema.Follow`).
   A direct `OrderBy`, `OrderByDescending`, `ThenBy` or `ThenByDescending` whose key selector is exactly
   `d.Field(x => x.SomeText)` on a `[Sortable]` text field sorts by that field's stored language key
   (`nullif(sort_keys ->> 'field', '!!') COLLATE "C"`, `DocumentSql.SortKey` and the `aronia_s_{type}_{field}` index),
@@ -1083,7 +1086,9 @@ var rows = await (
 - **`d.Entry`** is the entry as its C# type: the stored fields brought to the code's manifest's shape (renamed keys,
   defaults: `ContentTypeSchema.Upgrade`), then the generated reader (`FromFields`). The code's shape even while a plan
   is pending, when queries read with the applied manifest: the generated reader reads the code's. It is read in
-  memory, so a list that needs a few fields selects them with `Field`. A document keeps no reference to its DbContext
+  memory, so a list that needs a few fields selects them with `Field`. `d.Entry` and `d.Field` can differ once a stored
+  key has gone to another field: `Entry` brings stored values to the code's manifest shape through the key history,
+  while `Field` reads the applied model's field for that key. A document keeps no reference to its DbContext
   and reads `Entry` after the context is disposed.
 - **Not with native AOT** ([02](02-architecture.md#native-aot)): the bridge builds types and queries at runtime.
 - **Not in the bridge:** previews, routes and URLs, reference expansion, field fallback and cache tags are the Query
