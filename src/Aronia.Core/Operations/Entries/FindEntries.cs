@@ -57,8 +57,8 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
     public string? MediaType { get; init; }
 
     /// <summary>
-    /// The order: <c>createdAt</c>, <c>updatedAt</c> (the last edit) or <c>title</c> (in the summary's locale),
-    /// ascending, or descending with a leading <c>-</c>. Default <c>-createdAt</c>, newest first.
+    /// The order: <c>createdAt</c>, <c>updatedAt</c> (the last edit) or <c>title</c> (in the summary's locale, in the
+    /// language's alphabet), ascending, or descending with a leading <c>-</c>. Default <c>-createdAt</c>, newest first.
     /// </summary>
     public string? Sort { get; init; }
 

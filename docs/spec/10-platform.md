@@ -1059,7 +1059,7 @@ var rows = await (
   across joins, over several `Published<T>` in one query, through the fallback chain's `DISTINCT ON`, with
   `Skip`/`Take`, inside a subquery and in a compiled query; `Published<T>` selects `sort_keys` for it (the column is
   internal, never part of the query surface). Everything else sorts by the stored value and the database's collation,
-  as before: comparisons, `==`, `Where`, `Contains`, `Max`, `GroupBy`, sorting after a projection, other field kinds,
+  as before: comparisons, `==`, `Where`, `Contains`, `GroupBy`, sorting after a projection, other field kinds,
   text fields that aren't `[Sortable]`, and the title (the bridge exposes no `sys.title` ordering; a `[Title]` text
   field sorts by its value unless it is `[Sortable]` too). Sorting a field with a `[Visibility]` or
   `[RequiresPermission]` is no more reachable than reading it with `Field`: `Field` reads the stored JSON, and the

@@ -79,7 +79,8 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
         }
 
         private static bool IsOrdering(MethodCallExpression node) =>
-            node.Method.DeclaringType == typeof(Queryable)
+            node.Method.DeclaringType is { } declaring
+            && (declaring == typeof(Queryable) || declaring == typeof(Enumerable))
             && node.Method.Name is nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending)
                 or nameof(Queryable.ThenBy) or nameof(Queryable.ThenByDescending);
 
