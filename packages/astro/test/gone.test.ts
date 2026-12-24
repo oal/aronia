@@ -95,6 +95,10 @@ describe("a static Astro build with a prerendered 404 page", () => {
       expect(after).not.toContain("Unexpectedly unable");
       expect(after).not.toContain("Call rewriting");
       expect(after).not.toContain("the 404 page failed");
+
+      const missing = await fetch(`http://127.0.0.1:${port}/missing`);
+      expect(missing.status).toBe(404);
+      expect(await missing.text()).toContain("Site not found");
     } finally {
       await stop(child);
     }

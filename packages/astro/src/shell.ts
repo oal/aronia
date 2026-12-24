@@ -43,16 +43,25 @@ interface Started {
   answer: Promise<unknown>;
 }
 
-/** Started shells by request (the 404 page is a second pass with new locals, the same request), then by shell. */
+/** Started shells by the request or its Aronia locals (an Astro rewrite keeps the latter), then by shell. */
 const startedShells = new WeakMap<object, WeakMap<object, Started>>();
 
-function statesFor(request: object): WeakMap<object, Started> {
-  let states = startedShells.get(request);
+function statesFor(key: object): WeakMap<object, Started> {
+  let states = startedShells.get(key);
   if (states === undefined) {
     states = new WeakMap();
-    startedShells.set(request, states);
+    startedShells.set(key, states);
   }
   return states;
+}
+
+function findShell(request: object | undefined, aronia: object, shell: object): Started | undefined {
+  return (request === undefined ? undefined : startedShells.get(request)?.get(shell)) ?? startedShells.get(aronia)?.get(shell);
+}
+
+function rememberShell(request: object | undefined, aronia: object, shell: object, started: Started): void {
+  statesFor(request ?? aronia).set(shell, started);
+  statesFor(aronia).set(shell, started);
 }
 
 function startState<S extends SchemaShape, Q extends ShellQueries>(aronia: AroniaLocals<S>, shell: Shell<S, Q>, locale: string): Started {
@@ -87,7 +96,9 @@ export function startShell<S extends SchemaShape, Q extends ShellQueries>(
   shell: Shell<S, Q>,
   locale: string,
 ): void {
-  statesFor(astro.request ?? astro.locals).set(shell, startState(aronia, shell, locale));
+  const request = astro.request ?? astro.locals;
+  if (findShell(request, aronia, shell)?.locale === locale) return;
+  rememberShell(request, aronia, shell, startState(aronia, shell, locale));
 }
 
 /**
@@ -99,8 +110,8 @@ export function startShell<S extends SchemaShape, Q extends ShellQueries>(
 export async function readShell<S extends SchemaShape, Q extends ShellQueries>(astro: PageContext<S>, shell: Shell<S, Q>): Promise<BatchResult<Q>> {
   const aronia = aroniaOf(astro.locals);
   if (aronia.unknownHost) throw aronia.unknownHost;
-  const states = statesFor(astro.request ?? astro.locals);
-  let started = states.get(shell);
+  const request = astro.request ?? astro.locals;
+  let started = findShell(request, aronia, shell);
   let locale = (aronia.page?.route.locale as string | undefined) ?? started?.locale;
   if (locale === undefined) {
     const site = await aronia.client.site();
@@ -110,7 +121,7 @@ export async function readShell<S extends SchemaShape, Q extends ShellQueries>(a
   }
   if (started === undefined || started.locale !== locale) {
     started = startState(aronia, shell, locale);
-    states.set(shell, started);
+    rememberShell(request, aronia, shell, started);
   }
   const state = started;
   try {

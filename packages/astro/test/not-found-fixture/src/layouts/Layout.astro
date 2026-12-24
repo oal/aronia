@@ -1,0 +1,14 @@
+---
+import { defineShell, readShell } from "../../../../dist/index.js";
+import { isProblem, unwrap } from "@aronia-cms/client";
+
+const perPath = defineShell<any>()(({ q }) => ({ menu: q.singleton("menu", { key: Astro.url.pathname }) }));
+const { menu } = await readShell(Astro, perPath);
+const name = isProblem(menu) ? unwrap<never>(menu) : menu.fields.name;
+---
+<html>
+  <body>
+    <header data-path={Astro.url.pathname}>{name}</header>
+    <main><slot /></main>
+  </body>
+</html>
