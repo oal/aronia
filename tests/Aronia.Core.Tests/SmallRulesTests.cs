@@ -186,6 +186,28 @@ public sealed class RoutePathsTests
     [InlineData("/enc%2FODED/å%FF", "/enc%2Foded/å%FF")]
     public void Lower_casing_is_invariant_and_leaves_decoded_percent_escapes_as_they_are(string input, string expected) =>
         Assert.Equal(expected, RoutePaths.LowerInvariant(input));
+
+    [Theory]
+    [InlineData("/nb-NO/Guide", "/nb-NO/guide")]
+    [InlineData("/nb-no/guide", "/nb-NO/guide")]
+    [InlineData("/NB-NO/Veileder", "/nb-NO/veileder")]
+    [InlineData("/NB-NO", "/nb-NO")]
+    [InlineData("/en/Guide", "/en/guide")]
+    [InlineData("/EN/Guide", "/en/guide")]
+    [InlineData("/other/Guide", "/other/guide")]
+    public void Folded_paths_keep_the_locale_prefix_the_site_writes(string input, string expected) =>
+        Assert.Equal(expected, RoutePaths.FoldedPath(new SiteDefinition("docs", ["en", "nb-NO"], UrlStrategy.LocalePrefix), input));
+
+    [Theory]
+    [InlineData("/Guide", "/guide")]
+    [InlineData("/nb-no/Guide", "/nb-NO/guide")]
+    [InlineData("/en-gb/Guide", "/en-gb/guide")]
+    public void Folded_paths_use_the_prefix_a_strategy_gives(string input, string expected) =>
+        Assert.Equal(expected, RoutePaths.FoldedPath(new SiteDefinition("docs", ["en-GB", "nb-NO"], UrlStrategy.LocalePrefixExceptDefault), input));
+
+    [Fact]
+    public void A_folded_path_equal_to_the_asked_one_is_null() =>
+        Assert.All(new[] { "/nb-NO/guide", "/en/guide", "/Guide".ToLowerInvariant() }, path => Assert.Null(RoutePaths.FoldedPath(new SiteDefinition("docs", ["en", "nb-NO"], UrlStrategy.LocalePrefix), path)));
 }
 
 public sealed class EntryRefTests

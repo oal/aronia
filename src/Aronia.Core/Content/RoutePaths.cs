@@ -55,7 +55,7 @@ public static class RoutePaths
 
     /// <summary>
     /// A path lower-cased with the invariant culture, the same in both storage providers: what a path is looked up as
-    /// when a request for it differs only in letter case (docs/spec/06-api.md#resolve). A percent escape that decoding
+    /// when a request for it differs only in letter case (docs/spec/06-api.md#endpoints). A percent escape that decoding
     /// left in the path (an encoded slash, or a byte that isn't UTF-8) is a byte, not letters, and keeps its spelling.
     /// Never fold in SQL.
     /// </summary>
@@ -83,6 +83,34 @@ public static class RoutePaths
             folded.Append(path[start..].ToLower(CultureInfo.InvariantCulture));
         }
         return folded.ToString();
+    }
+
+    /// <summary>
+    /// The path the letter-case retry looks up: lower-cased with the invariant culture, and when the site's paths name
+    /// the locale and the first segment matches one of its locale prefixes ignoring case, that prefix is written the way
+    /// the site does (so <c>nb-NO</c> keeps its case). Null when it is the same path that was asked, so no retry is needed.
+    /// </summary>
+    public static string? FoldedPath(SiteDefinition site, string path)
+    {
+        var lower = LowerInvariant(path);
+        if (site.PathsNameLocale)
+        {
+            foreach (var locale in site.Locales)
+            {
+                var prefix = site.PathPrefix(locale);
+                if (prefix.Length == 0)
+                {
+                    continue;
+                }
+                var lowerPrefix = LowerInvariant(prefix);
+                if (lower.Equals(lowerPrefix, StringComparison.Ordinal) || lower.StartsWith(lowerPrefix + "/", StringComparison.Ordinal))
+                {
+                    lower = prefix + lower[lowerPrefix.Length..];
+                    break;
+                }
+            }
+        }
+        return string.Equals(lower, path, StringComparison.Ordinal) ? null : lower;
     }
 
     /// <summary>

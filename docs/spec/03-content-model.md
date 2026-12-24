@@ -920,7 +920,7 @@ not named there at all gets the warning.
 
 **A host per locale, as built.** The locale prefix is empty, so the root page is at `/` in every locale and two locales
 may share a path. A path alone doesn't say which locale it is in, so everything that takes a path takes the locale with
-it: resolving by path needs `locale` (`missingLocale` without one, [06](06-api.md#resolve)), a URL's host names it, a
+it: resolving by path needs `locale` (`missingLocale` without one, [06](06-api.md#endpoints)), a URL's host names it, a
 redirect's result carries the locale its path is in, and a canonical link names its locale (`route.canonicalLocale`)
 so a front end puts it on that locale's origin. Route history is per locale as everywhere. A manual redirect (the
 built-in `redirect` type) names the locale its `from` path is in with `fromLocale`, required on such a site (on a site
@@ -1017,9 +1017,10 @@ their anchor ([Routes](#routes)).
   - A published change of path keeps the old route as a **redirect** (301) for a retention period.
   - Each layer keeps its own draft routes, written with its draft documents. Preview resolves paths through the
     stack's layers first.
-- **Exact matching, then one lower-case retry.** Paths are matched as they are; a miss with an upper-case letter is
-  looked up once lower-cased, and a page's address there answers a 301 to its canonical address ([06](06-api.md#endpoints)).
-  Exact routes, manual redirects (410 included) and earlier addresses win before it.
+- **Exact matching, then one lower-case retry.** Paths are matched as they are; a miss with an upper-case letter (or a
+  locale prefix in another case) is looked up once folded, with a locale prefix written as the site does, and a page's
+  address there answers a 301 to its canonical address ([06](06-api.md#endpoints)). Exact routes, manual redirects (410
+  included) and earlier addresses win before it; a retry that would lead back to the path asked is a miss, so it never loops.
 - **Some addresses belong to the CMS.** A site that shares a host name with it can't publish a page there
   ([Reserved addresses](#reserved-addresses-m19)).
 - **Both directions are first-class.** URL → entry is `resolve`. Entry → URL is `sys.url` plus `sys.alternates`,
@@ -1157,7 +1158,9 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   whose route is only worked out again, as by a schema plan, keeps its route). Published redirects stored with one keep their routes and are listed by `system.status` (`redirects`, up to 50: entry, site and `from`, for sites the actor may read) and by `aronia doctor` (`redirectFrom`; when there are more than 50, it says only the first 50 are shown). Publishing one writes its route;
   one from the path of a page that is live once the publish is done is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
   back to its own path, directly or through other manual redirects, is `redirectLoop`; a 410 is where a chain ends, not a step in it. A
-  path matched only after lower-casing is followed too, so a redirect from `/old` to `/OLD` is a loop. A `from` is from **the path a request
+  redirect whose target differs only in letter case from its own path is allowed (a static file or another app may answer
+  it, and resolve treats a retry that returns to the path asked as a miss); a chain through another redirect back to its
+  own path is a loop. A `from` is from **the path a request
   for it is matched on** ([06](06-api.md#endpoints)): decoded once, with `%2F` and bytes that aren't UTF-8 left encoded and no change of
   Unicode form. So `/bl%C3%A5b%C3%A6r` and `/blåbær` are one path, which every front end finds, and `%3F`, `%23` and `%25` write a `?`, a `#`
   and a `%` of the path. One with a dot segment or `%00` in it is no path (`fieldInvalid`). The entry keeps what the editor wrote. All the

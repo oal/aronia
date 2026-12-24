@@ -3,13 +3,14 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Reading;
 using Aronia.Testing;
+using Aronia.TestModel;
 using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// A path that matches nothing exactly, but matches an address when letter case is ignored, answers a permanent redirect
-/// to that address (docs/spec/06-api.md#resolve). Exact routes, manual redirects and gone answers win first.
+/// to that address (docs/spec/06-api.md#endpoints). Exact routes, manual redirects and gone answers win first.
 /// </summary>
 public sealed class LetterCaseRedirectTests
 {
@@ -102,8 +103,13 @@ public sealed class LetterCaseRedirectTests
         // A page's earlier address leads straight to where it is now, in one redirect.
         Assert.Equal(("/brand-new", 301), await Routes.RedirectAsync(host, "/Legacy"));
 
-        // A prefix redirect found in another letter case keeps the rest in the lower-cased spelling (encoding as written).
+        // A prefix redirect found in another letter case lower-cases the rest on this site (encoded characters too), and
+        // keeps the rest as asked when the target is another host.
         Assert.Equal(("/new/a%3Fb", 301), await Routes.RedirectAsync(host, "/OLDEST/A%3Fb"));
+        await Entries.CreateAndPublishAsync(host, Redirect("/x/*", Href("https://files.example.com")));
+        Assert.Equal(("https://files.example.com/Case/File.PDF", 301), await Routes.RedirectAsync(host, "/X/Case/File.PDF"));
+        await Entries.CreateAndPublishAsync(host, Redirect("/y/*", Href("/new")));
+        Assert.Equal(("/new/%C3%A5a", 301), await Routes.RedirectAsync(host, "/Y/%C3%85%41"));
 
         // A stored address with upper case is only found as written: it is not folded for the lookup.
         Assert.Equal(("https://example.org/upper", 301), await Routes.RedirectAsync(host, "/Upper"));
@@ -122,12 +128,58 @@ public sealed class LetterCaseRedirectTests
     }
 
     [Fact]
-    public async Task A_manual_redirect_cant_loop_by_changing_only_letter_case()
+    public async Task A_prefix_redirect_at_the_root_does_not_keep_adding_its_target_below_itself()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "section", root);
+        var settings = await Routes.SettingsAsync(host, root);
+        await Entries.CreateAndPublishAsync(host, Routes.Story("tale"));
+        (await host.Authoring.PatchJson($"entries/{settings}", new JsonObject { ["set"] = new JsonObject { ["newsPage"] = section } })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, settings);
+
+        Assert.Equal(("/section/Other", 301), await Routes.RedirectAsync(host, "/Other"));
+        Assert.Equal(("/section/SECTION/Other", 301), await Routes.RedirectAsync(host, "/SECTION/Other"));
+        (await Routes.ResolveAsync(host, "/section/Other")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        (await Routes.ResolveAsync(host, "/section/SECTION/Other")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+    }
+
+    [Fact]
+    public async Task A_retry_to_the_same_path_on_the_site_origin_or_an_alias_is_a_miss()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com", ["Aronia:Sites:main:Aliases:0"] = "example.com",
+        });
+        await Routes.PageAsync(host, "home");
+        await Entries.CreateAndPublishAsync(host, Redirect("/report.pdf", Href("https://www.example.com/Report.pdf")));
+        (await Routes.ResolveAsync(host, "/Report.pdf")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        await Entries.CreateAndPublishAsync(host, Redirect("/alias.pdf", Href("https://example.com/Alias.pdf")));
+        (await Routes.ResolveAsync(host, "/Alias.pdf")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Empty((await LeadsSomewhere.CompareAsync(host, "main", "/Report.pdf", "/report.pdf", "/Alias.pdf", "/alias.pdf")).Differences);
+    }
+
+    [Fact]
+    public async Task A_retry_that_leads_back_is_a_miss_and_only_chains_through_another_redirect_are_refused()
     {
         await using var host = await Routes.StartAsync();
         await Routes.PageAsync(host, "home");
-        var self = await Entries.CreateAsync(host, Redirect("/loop-self", Href("/LOOP-SELF")));
-        (await host.Authoring.PostJson($"entries/{self}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+
+        // Direct case: allowed so a static file or another app can answer the target; the engine treats the retry as a
+        // miss when nothing does.
+        await Entries.CreateAndPublishAsync(host, Redirect("/report.pdf", Href("/Report.pdf")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/files/*", Href("/Files")));
+        (await Routes.ResolveAsync(host, "/Report.pdf")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        (await Routes.ResolveAsync(host, "/Files/nothing")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Equal(("/Files/nothing", 301), await Routes.RedirectAsync(host, "/files/nothing"));
+        // Once the target redirect is unpublished, the remaining redirect no longer loops.
+        var down = await Entries.CreateAndPublishAsync(host, Redirect("/Down", Href("https://example.org/x")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/down", Href("/Down")));
+        (await host.Authoring.PostJson($"entries/{down}/unpublish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(("/Down", 301), await Routes.RedirectAsync(host, "/down"));
+        (await Routes.ResolveAsync(host, "/Down")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+
+        // A chain through another redirect back to the asked path is still refused.
         await Entries.CreateAndPublishAsync(host, Redirect("/loop-first", Href("/LOOP-SECOND")));
         var second = await Entries.CreateAsync(host, Redirect("/loop-second", Href("/LOOP-FIRST")));
         (await host.Authoring.PostJson($"entries/{second}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
@@ -175,19 +227,21 @@ public sealed class LetterCaseRedirectTests
         Assert.Equal(("/en/guide", 301), await Routes.RedirectAsync(host, "/EN/Guide", "docs"));
         Assert.Equal("en", (string?)(await Routes.ResolveAsync(host, "/EN/Guide", "docs")).Expect(HttpStatusCode.OK).Json["locale"]);
 
-        // Fallback in redirect mode and in canonical mode: the wrong case answers a permanent redirect to the fallback's URL,
-        // where the exact address still redirects with 302 or serves the fallback's content.
+        // A fallback route is temporary: in redirect mode the retry keeps its status and target; in canonical mode it goes
+        // to the fallback route's own address, not permanently to the fallback locale's.
         Assert.Equal(("/en/guide", 302), await Routes.RedirectAsync(host, "/nb/guide", "redirecting"));
-        Assert.Equal(("/en/guide", 301), await Routes.RedirectAsync(host, "/NB/Guide", "redirecting"));
-        Assert.Equal(301, (int?)(await Routes.ResolveAsync(host, "/NB/Guide", "redirecting")).Expect(HttpStatusCode.OK).Json["status"]);
+        Assert.Equal(("/en/guide", 302), await Routes.RedirectAsync(host, "/NB/Guide", "redirecting"));
+        Assert.Equal(302, (int?)(await Routes.ResolveAsync(host, "/NB/Guide", "redirecting")).Expect(HttpStatusCode.OK).Json["status"]);
         var exactCanonical = (await Routes.ResolveAsync(host, "/nb/guide", "canonical")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(("entry", canonicalGuide), ((string?)exactCanonical["kind"], (string?)exactCanonical["entry"]!["id"]));
         Assert.Equal("/guide", (string?)exactCanonical["route"]!["canonical"]);
-        Assert.Equal(("/guide", 301), await Routes.RedirectAsync(host, "/NB/Guide", "canonical"));
+        Assert.Equal(("/nb/guide", 301), await Routes.RedirectAsync(host, "/NB/Guide", "canonical"));
         _ = redirectingGuide;
 
         // A path whose page is gone from route history still answers 404 gone, with its route tag.
         (await Routes.ResolveAsync(host, "/EN/Missing", "docs")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Empty((await LeadsSomewhere.CompareAsync(host, "redirecting", "/NB/Guide", "/nb/guide")).Differences);
+        Assert.Empty((await LeadsSomewhere.CompareAsync(host, "canonical", "/NB/Guide", "/NB")).Differences);
     }
 
     [Fact]
@@ -219,6 +273,97 @@ public sealed class LetterCaseRedirectTests
         Assert.Equal(("/veiledning", 301, "nb"), ((string?)nbByUrl["location"], (int?)nbByUrl["status"], (string?)nbByUrl["locale"]));
         (await host.Query.GetJson("sites/hosts/resolve?path=/Guide")).Problem(HttpStatusCode.BadRequest, "usage", "missingLocale");
         _ = nb;
+    }
+
+    [Fact]
+    public async Task A_locale_code_in_mixed_case_keeps_its_prefix_when_the_path_is_folded()
+    {
+        EditedModel.Use(m =>
+        {
+            var site = m["sites"]!.AsArray().Single(x => (string?)x!["id"] == "docs")!;
+            site["locales"] = new JsonArray("en", "nb-NO");
+            site["fallbacks"] = new JsonObject { ["nb-NO"] = new JsonArray("en") };
+        });
+        try
+        {
+            await using var host = await EditedModel.StartAsync();
+            var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+            var root = await Entries.CreateAsync(host, Entries.Article("home", "Home", author).With("site", "docs"));
+            (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject
+            {
+                ["locale"] = "nb-NO", ["fields"] = new JsonObject { ["slug"] = "hjem", ["heading"] = "Hjem" },
+            })).Expect(HttpStatusCode.Created);
+            await Routes.PublishAsync(host, root);
+            var guide = await Entries.CreateAsync(host, Entries.Article("guide", "Guide", author, root).With("site", "docs"));
+            (await host.Authoring.PostJson($"entries/{guide}/locales", new JsonObject
+            {
+                ["locale"] = "nb-NO", ["fields"] = new JsonObject { ["slug"] = "veileder", ["heading"] = "Veileder" },
+            })).Expect(HttpStatusCode.Created);
+            await Routes.PublishAsync(host, guide);
+
+            Assert.Equal(("/en/guide", 301), await Routes.RedirectAsync(host, "/EN/Guide", "docs"));
+            foreach (var (path, askedLocale) in new[] { ("/nb-NO/Veileder", "nb-NO"), ("/nb-no/veileder", "en"), ("/NB-NO/VEILEDER", "en") })
+            {
+                var reply = (await Routes.ResolveAsync(host, path, "docs")).Expect(HttpStatusCode.OK);
+                Assert.Equal(("redirect", "/nb-NO/veileder", 301, "nb-NO"), ((string?)reply.Json["kind"], (string?)reply.Json["location"],
+                    (int?)reply.Json["status"], (string?)reply.Json["locale"]));
+                var tags = reply.Header("Cache-Tag")!.Split(',');
+                Assert.Contains("r:docs:nb-NO", tags);
+                Assert.True(askedLocale == "nb-NO" ? !tags.Contains("r:docs:en") : tags.Contains("r:docs:en"), $"{path}: {string.Join(",", tags)}");
+            }
+            Assert.Equal(("/nb-NO", 301), await Routes.RedirectAsync(host, "/nb-no", "docs"));
+            Assert.Equal("entry", (string?)(await Routes.ResolveAsync(host, "/nb-NO", "docs")).Expect(HttpStatusCode.OK).Json["kind"]);
+            Assert.Empty((await LeadsSomewhere.CompareAsync(host, "docs", "/NB-NO/Veileder", "/nb-no", "/NB-NO/nothing")).Differences);
+        }
+        finally
+        {
+            EditedModel.Use(_ => { });
+        }
+    }
+
+    [Fact]
+    public async Task A_default_locale_without_a_path_prefix_does_not_fold_into_one()
+    {
+        EditedModel.Use(m =>
+        {
+            var site = m["sites"]!.AsArray().Single(x => (string?)x!["id"] == "docs")!;
+            site["locales"] = new JsonArray("en-GB", "pt-BR");
+            site["urlStrategy"] = "localePrefixExceptDefault";
+            site["fallbackRouting"] = "canonical";
+            site["fallbacks"] = new JsonObject { ["pt-BR"] = new JsonArray("en-GB") };
+        });
+        try
+        {
+            await using var host = await EditedModel.StartAsync();
+            var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari").With("locale", "en-GB"));
+            var root = await Entries.CreateAsync(host, Entries.Article("home", "Home", author).With("site", "docs").With("locale", "en-GB"));
+            (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject
+            {
+                ["locale"] = "pt-BR", ["fields"] = new JsonObject { ["slug"] = "inicio", ["heading"] = "Início" },
+            })).Expect(HttpStatusCode.Created);
+            await Routes.PublishAsync(host, root);
+            var guide = await Entries.CreateAsync(host, Entries.Article("guide", "Guide", author, root).With("site", "docs").With("locale", "en-GB"));
+            (await host.Authoring.PostJson($"entries/{guide}/locales", new JsonObject
+            {
+                ["locale"] = "pt-BR", ["fields"] = new JsonObject { ["slug"] = "guia", ["heading"] = "Guia" },
+            })).Expect(HttpStatusCode.Created);
+            await Routes.PublishAsync(host, guide);
+
+            Assert.Equal(("/guide", 301), await Routes.RedirectAsync(host, "/GUIDE", "docs"));
+            Assert.Equal(("/pt-BR/guia", 301), await Routes.RedirectAsync(host, "/PT-BR/Guia", "docs"));
+            Assert.Equal(("/pt-BR", 301), await Routes.RedirectAsync(host, "/pt-br", "docs"));
+            (await Routes.ResolveAsync(host, "/EN-GB/Guide", "docs")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+            // A fallback route in an upper-case locale keeps the fallback route's own address.
+            var only = await Entries.CreateAsync(host, Entries.Article("only-en", "Only", author, root).With("site", "docs").With("locale", "en-GB"));
+            await Routes.PublishAsync(host, only);
+            Assert.Equal(("/pt-BR/only-en", 301), await Routes.RedirectAsync(host, "/PT-BR/Only-En", "docs"));
+            var fallback = (await Routes.ResolveAsync(host, "/pt-BR/only-en", "docs")).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(("entry", "/only-en"), ((string?)fallback["kind"], (string?)fallback["route"]!["canonical"]));
+        }
+        finally
+        {
+            EditedModel.Use(_ => { });
+        }
     }
 
     [Fact]
@@ -291,12 +436,12 @@ public sealed class LetterCaseRedirectTests
         var upperHit = await DerivedDraftRouteTests.RoundTripsAsync(host, () => Routes.ResolveAsync(host, "/About"));
         // Npgsql round trips (a batch counts once) and the queries they carry, excluding the per-batch set_config:
         // a page: 3 trips and 5 queries, unchanged;
-        // a lower-case 404: 3 trips and 4 indexed route queries;
-        // an upper-case 404: the same lookup twice, 6 trips and 8 queries;
-        // an upper-case page: the miss (3 trips, 4 queries) and the canonical route (1), 4 trips and 5 queries.
+        // a lower-case 404: 2 trips and 3 indexed route queries (the canonical lookup, then fallback and redirect together);
+        // an upper-case 404: the miss (3 queries) and the retry's 3 queries sent together, 3 trips and 6 queries;
+        // an upper-case page: the same retry batch finds the canonical route, 3 trips and 6 queries.
         Assert.Equal(3, exact);
-        Assert.Equal(3, lowerMiss);
-        Assert.Equal(6, upperMiss);
-        Assert.Equal(4, upperHit);
+        Assert.Equal(2, lowerMiss);
+        Assert.Equal(3, upperMiss);
+        Assert.Equal(3, upperHit);
     }
 }

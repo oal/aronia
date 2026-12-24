@@ -299,9 +299,11 @@ A path a manual `Redirect` entry declares gone for good with status 410 and no t
 _Avoid_: Deleted, missing, not found
 
 **Letter-case redirect**:
-The permanent redirect (301) a path that matches nothing exactly answers when the same path lower-cased with the
-invariant culture matches a page's or fallback route's address: it leads to that page's canonical address. A manual
-redirect, a 410 or an earlier address at the lower-cased path answers as it does at its own path.
+The redirect a path that matches nothing exactly answers when the same path folded with the invariant culture (a locale
+prefix written as the site does) matches a page's or fallback route's address: a page answers a 301 to its canonical
+address, and a fallback route keeps its mode (redirect mode the same status and target, canonical mode a 301 to the
+fallback route's own address). A manual redirect, a 410 or an earlier address at the folded path answers as it does at
+its own path, and a retry that would lead back to the asked path is a miss.
 _Avoid_: Case-insensitive path, spelling redirect
 
 **Slug**:

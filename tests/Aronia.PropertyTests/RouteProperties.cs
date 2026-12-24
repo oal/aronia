@@ -141,6 +141,13 @@ public sealed record PendingClose(bool Abandon) : RouteCommand;
 /// </summary>
 public sealed record LimitedMove(int Page, int Parent, bool InChangeset) : RouteCommand;
 
+/// <summary>
+/// Publishes a manual redirect (301, 302 or 410) from a path or prefix, with upper case in its from or its target (or
+/// neither): a page, or another such redirect path. A target page that is later unpublished exercises a chain that
+/// must end gone or missing rather than loop.
+/// </summary>
+public sealed record ManualRedirect(int From, int To, bool UpperFrom, bool UpperTarget, bool Prefix, bool ToPage, int Status) : RouteCommand;
+
 public static class RoutePrograms
 {
     /// <summary>A small slug pool, so collisions, swaps and returns to an old path all happen; underscores, repeated hyphens and a pair only an SQL wildcard could confuse are in it.</summary>
@@ -179,6 +186,8 @@ public static class RoutePrograms
         (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new DiscardEdit(p, d))),
         (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new ChangesetEdit(p, d))),
         (3, Gen.Select(Page, Gen.Int[0, Visibilities.Length - 1], Gen.Bool, (p, v, c) => (RouteCommand)new SetVisibility(p, v, c))),
+        (3, Gen.Select(Slug, Slug, Gen.Bool, Gen.Bool, Gen.Bool, Gen.Bool, Gen.Int[0, 2],
+            (f, t, uf, ut, p, page, k) => (RouteCommand)new ManualRedirect(f, t, uf, ut, p, page, k switch { 0 => 301, 1 => 302, _ => 410 }))),
     ];
 
     /// <summary>Commands on a changeset that stays open across steps, so its derived routes meet everything else (#195).</summary>
@@ -632,6 +641,45 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     await AllowedAsync($"entries/{Page(page)}/publish");
                 }
                 break;
+            case ManualRedirect(var from, var to, var upperFrom, var upperTarget, var prefix, var toPage, var status):
+            {
+                static string Cased(string text, bool upper) => upper ? text.ToUpperInvariant() : text;
+                var fromPath = "/r-" + Cased(RoutePrograms.Slugs[from], upperFrom) + (prefix ? "/*" : "");
+                var fields = new JsonObject { ["from"] = fromPath };
+                if (status == 410)
+                {
+                    fields["status"] = 410;
+                }
+                else
+                {
+                    string target;
+                    if (toPage)
+                    {
+                        if (await CanonicalPathAsync(Page(to)) is not { } path)
+                        {
+                            break;
+                        }
+                        target = Cased(path, upperTarget);
+                    }
+                    else
+                    {
+                        target = "/r-" + Cased(RoutePrograms.Slugs[to], upperTarget);
+                    }
+                    fields["to"] = new JsonObject { ["kind"] = "external", ["href"] = target };
+                    if (status != 301)
+                    {
+                        fields["status"] = status;
+                    }
+                }
+                var (made, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject { ["type"] = "redirect", ["site"] = site, ["fields"] = fields });
+                if (made != HttpStatusCode.Created)
+                {
+                    Expect((int)made is >= 400 and < 500 && json?["code"] is not null, $"creating the redirect '{fromPath}' answered {(int)made}: {json}");
+                    break;
+                }
+                await AllowedAsync($"entries/{json!["entry"]!["id"]}/publish");
+                break;
+            }
             case Mount(var page):
                 if (_settings is null)
                 {
@@ -929,6 +977,16 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             _pages.Add(created);
         }
         return created;
+    }
+
+    private async Task<string?> CanonicalPathAsync(Guid entry)
+    {
+        await using var connection = await TestDb.OpenAsync(host.ConnectionString);
+        await using var command = connection.Command(
+            "SELECT path FROM aronia.routes WHERE entry_id = $1 AND kind = 'canonical' ORDER BY CASE WHEN locale = $2 THEN 0 ELSE 1 END LIMIT 1");
+        command.Bind(entry);
+        command.Bind(_locales[0]);
+        return await command.ExecuteScalarAsync() as string;
     }
 
     private async Task<Guid?> CreatePageAsync(string slug, Guid? parent)
@@ -1638,32 +1696,42 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     redirects.Add(reader.GetString(0));
                 }
             }
-            foreach (var path in redirects)
+            // Every page and redirect address is asked as it is and in the other letter case, following every redirect
+            // until it ends at a page, a gone or missing answer, or another host, within a few hops and never in a loop.
+            var addresses = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var path in paths.Values.Concat(redirects))
             {
-                var resolved = await ResolveAsync(path, locale);
-                if (resolved.Status == HttpStatusCode.NotFound)
-                {
-                    continue;
-                }
-                Expect(resolved.Status == HttpStatusCode.OK, $"Resolving the redirect '{path}' answered {(int)resolved.Status}.");
-                if ((string?)resolved.Json?["kind"] is "entry" or "gone")
-                {
-                    continue;
-                }
-                // Follow the redirect: it leads to a live page (possibly through the redirects of later moves) or to a miss,
-                // never in a loop.
-                var seen = new HashSet<string>(StringComparer.Ordinal) { path };
-                var location = (string)resolved.Json!["location"]!;
+                addresses.Add(path);
+                addresses.Add(path.ToUpperInvariant());
+                addresses.Add(path.ToLowerInvariant());
+            }
+            foreach (var address in addresses)
+            {
+                var at = address;
+                var seen = new HashSet<string>(StringComparer.Ordinal) { RoutePaths.Normalize(at) ?? at };
                 for (var hop = 0; ; hop++)
                 {
-                    Expect(seen.Add(location) && hop < 6, $"The redirect '{path}' loops through '{location}'.");
-                    var target = await ResolveAsync(location, locale);
-                    Expect(target.Status is HttpStatusCode.OK or HttpStatusCode.NotFound, $"The redirect '{path}' leads to '{location}', which answered {(int)target.Status}.");
-                    if (target.Status == HttpStatusCode.NotFound || (string?)target.Json?["kind"] == "entry")
+                    var resolved = await ResolveAsync(at, locale);
+                    if (resolved.Status == HttpStatusCode.NotFound)
                     {
                         break;
                     }
-                    location = (string)target.Json!["location"]!;
+                    Expect(resolved.Status == HttpStatusCode.OK, $"Resolving '{at}' in {locale} (from '{address}') answered {(int)resolved.Status}.");
+                    var kind = (string?)resolved.Json?["kind"];
+                    if (kind is "entry" or "gone")
+                    {
+                        break;
+                    }
+                    var location = (string?)resolved.Json?["location"];
+                    Expect(kind == "redirect" && location is not null, $"Resolving '{at}' in {locale} gave {resolved.Json}.");
+                    location ??= "";
+                    if (location.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || location.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        break;
+                    }
+                    var next = RoutePaths.Normalize(location) ?? location;
+                    Expect(seen.Add(next) && hop < 6, $"The redirect '{address}' in {locale} loops at '{location}'.");
+                    at = location;
                 }
             }
 
@@ -1686,6 +1754,35 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             foreach (var (entry, path) in fallbacks)
             {
                 Expect(!live.ContainsKey(entry), $"The page {entry}, live in {locale}, also has a fallback route there ('{path}').");
+                foreach (var address in new[] { path, path.ToUpperInvariant(), path.ToLowerInvariant() }.Distinct(StringComparer.Ordinal))
+                {
+                    var at = address;
+                    var seen = new HashSet<string>(StringComparer.Ordinal) { RoutePaths.Normalize(at) ?? at };
+                    for (var hop = 0; ; hop++)
+                    {
+                        var followed = await ResolveAsync(at, locale);
+                        if (followed.Status == HttpStatusCode.NotFound)
+                        {
+                            break;
+                        }
+                        Expect(followed.Status == HttpStatusCode.OK, $"Resolving the fallback '{at}' in {locale} answered {(int)followed.Status}.");
+                        var kind = (string?)followed.Json?["kind"];
+                        if (kind is "entry" or "gone")
+                        {
+                            break;
+                        }
+                        var location = (string?)followed.Json?["location"];
+                        Expect(kind == "redirect" && location is not null, $"Resolving the fallback '{at}' in {locale} gave {followed.Json}.");
+                        location ??= "";
+                        if (location.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || location.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        {
+                            break;
+                        }
+                        var next = RoutePaths.Normalize(location) ?? location;
+                        Expect(seen.Add(next) && hop < 6, $"The fallback '{address}' in {locale} loops at '{location}'.");
+                        at = location;
+                    }
+                }
                 var resolved = await ResolveAsync(path, locale);
                 var shown = (string?)resolved.Json?["entry"]?["id"];
                 // Two pages below different parents can get one fallback path (a parent hidden by a page at its own): the older is served.

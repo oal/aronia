@@ -1356,7 +1356,7 @@ public interface IQueryStore : IStackReads
     /// route history, then the longest prefix redirect. Expired redirects don't match. A preview stack's own routes come
     /// from <see cref="FindDraftRouteHoldersAsync"/> first; the query engine combines the two.
     /// </summary>
-    ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken cancellationToken);
+    ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken cancellationToken, bool together = false);
 
     /// <summary>
     /// The redirects other locales of a site have at a full path, by <see cref="FindRouteAsync"/>'s rules for redirects within

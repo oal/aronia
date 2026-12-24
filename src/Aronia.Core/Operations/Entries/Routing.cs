@@ -1052,15 +1052,13 @@ internal static class Routing
                     break;
                 }
             }
-            // A path that matched nothing exactly is looked up again lower-cased, as resolve does; follow that too, so a
-            // manual redirect whose target differs only in letter case can't form a loop.
+            // A path that matched nothing exactly is looked up again lower-cased, as resolve does. A target that differs
+            // only in letter case from this redirect is allowed (a static file or another app may answer it, and resolve
+            // treats a retry that leads back to the asked path as a miss); a chain through another redirect back to this
+            // path is still a loop.
             var reached = next;
-            if (hop is null && Folded(next) is { } folded)
+            if (hop is null && RoutePaths.FoldedPath(site, next) is { } folded)
             {
-                if (Reaches(folded, path, prefix))
-                {
-                    throw Loop();
-                }
                 hopLocale = site.PathsNameLocale ? site.LocaleOfPath(folded) : locale;
                 if (await state.RouteHolderAsync(site.Id, hopLocale, folded, Guid.Empty, ct).ConfigureAwait(false) is null)
                 {
@@ -1073,6 +1071,10 @@ internal static class Routing
                         }
                     }
                     reached = folded;
+                    if (hops > 0 && Reaches(folded, path, prefix))
+                    {
+                        throw Loop();
+                    }
                 }
             }
             if (hop is null)
@@ -1096,12 +1098,6 @@ internal static class Routing
 
         static bool Reaches(string at, string path, bool prefix) =>
             at == path || (prefix && at.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal));
-
-        static string? Folded(string path)
-        {
-            var lower = RoutePaths.LowerInvariant(path);
-            return string.Equals(lower, path, StringComparison.Ordinal) ? null : lower;
-        }
 
         static string? Written(string? page) => page is null ? null : RequestedPath.OfServer(page, null).Written;
 
