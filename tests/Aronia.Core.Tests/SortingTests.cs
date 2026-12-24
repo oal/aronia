@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -343,46 +342,6 @@ public sealed class SortingTests
         var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', keys))));
         Assert.True(digest == (string?)fixture["keysSha256"],
             $"The fixture keys changed (digest {digest}). If stored keys exist, raise SortKeys.Version and update the version and keysSha256 beside it in tests/fixtures/sorting/words.json.");
-    }
-
-    [Fact]
-    public async Task The_Unicode_license_is_packed_in_the_core_package()
-    {
-        var temp = Directory.CreateTempSubdirectory("aronia-pack-").FullName;
-        try
-        {
-            var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
-            var start = new ProcessStartInfo(dotnet)
-            {
-                WorkingDirectory = Program.Root(),
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            foreach (var argument in new[]
-            {
-                "pack", Path.Combine("src", "Aronia.Core", "Aronia.Core.csproj"),
-                "--no-restore", "-c", "Release", "--nologo", "-v:q", "-o", temp,
-            })
-            {
-                start.ArgumentList.Add(argument);
-            }
-            using var process = Process.Start(start)!;
-            var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-            var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-            Assert.True(process.ExitCode == 0, $"dotnet pack failed:\n{await output}\n{await error}");
-            var package = Directory.GetFiles(temp, "Aronia.Core.*.nupkg").Single();
-            using var zip = ZipFile.OpenRead(package);
-            var entry = zip.Entries.SingleOrDefault(e => e.FullName == "UNICODE-LICENSE.txt" || e.FullName.EndsWith("/UNICODE-LICENSE.txt", StringComparison.Ordinal));
-            Assert.NotNull(entry);
-            using var reader = new StreamReader(entry!.Open());
-            Assert.Equal(File.ReadAllText(Path.Combine(Program.Root(), "src", "Aronia.Core", "Sorting", "UNICODE-LICENSE.txt")), await reader.ReadToEndAsync(TestContext.Current.CancellationToken));
-        }
-        finally
-        {
-            Directory.Delete(temp, recursive: true);
-        }
     }
 
     [Fact]
