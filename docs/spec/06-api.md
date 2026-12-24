@@ -840,7 +840,7 @@ How large an operation's input may be is part of its definition (`MaxInputBytes`
 
 | Operations | Bytes of JSON |
 |---|---|
-| `plans.apply`, `sync.push` | 30 000 000, or `Aronia:Plans:MaxRequestBytes` and `Aronia:Sync:MaxRequestBytes` |
+| `plans.apply`, `plans.check`, `sync.push` | 30 000 000, or `Aronia:Plans:MaxRequestBytes` (both plan operations) and `Aronia:Sync:MaxRequestBytes` |
 | `entries.create`, `entries.update`, `entries.replacePart`, `entries.addLocale`, `drafts.resolveConflicts`, `graphql.registerDocuments` | 16 MiB |
 | Every other | 1 MiB |
 
