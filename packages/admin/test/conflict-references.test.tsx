@@ -1,5 +1,5 @@
 // A conflict on a reference tells apart two entries with one title by address, or by id when addresses don't tell
-// them apart, using the stubs and what the form has already read. Conflict markers' stored sides carry only ids.
+// them apart, using the stubs markers carry (the host expands their references as it does an entry's fields).
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Json } from "../testing/fakeHost.js";
@@ -21,9 +21,9 @@ function ref(author: (typeof authors)[number], url = author.url): Json {
   return { id: author.id, type: author.type, sys: { title: author.title, url } };
 }
 
-/** A reference as stored in a conflict marker: only its id and type. */
-function stored(author: (typeof authors)[number]): Json {
-  return { id: author.id, type: author.type };
+/** A reference as a conflict marker carries it: the same stub as an entry's fields. */
+function markerRef(author: (typeof authors)[number]): Json {
+  return ref(author);
 }
 
 function scratchOf(fields: Json[], values: Json): Scratch {
@@ -44,8 +44,8 @@ function markerScratch(mine: number, theirs: number, urlMine?: string): Scratch 
   );
   scratch.sys = {
     conflicts: [
-      { field: "speaker", base: null, published: null, theirs: stored(authors[theirs]!), mine: stored(authors[mine]!), at: "2026-11-29T08:00:00Z", locale: null },
-      { field: "hosts", base: null, published: null, theirs: [stored(authors[theirs]!)], mine: [stored(authors[mine]!)], at: "2026-11-29T08:00:00Z", locale: null },
+      { field: "speaker", base: null, published: null, theirs: markerRef(authors[theirs]!), mine: markerRef(authors[mine]!), at: "2026-11-29T08:00:00Z", locale: null },
+      { field: "hosts", base: null, published: null, theirs: [markerRef(authors[theirs]!)], mine: [markerRef(authors[mine]!)], at: "2026-11-29T08:00:00Z", locale: null },
     ],
   };
   return scratch;
@@ -128,16 +128,74 @@ async function marker(field: string): Promise<HTMLElement> {
 }
 
 describe("a conflict on a reference", () => {
-  it("shows the ids a conflict marker's stored sides hold, and the title the form knows for its own side", async () => {
+  it("shows both sides of a conflict marker by title, with their addresses where two titles share one", async () => {
     show(markerScratch(0, 1));
     const speaker = await marker("speaker");
-    expect(speaker.textContent).toContain("Kari");
-    expect(speaker.textContent).toContain(authors[1]!.id);
-    expect(speaker.textContent).not.toContain("/authors/");
+    expect(speaker.textContent).toContain("Kari (/authors/kari-nordmann)");
+    expect(speaker.textContent).toContain("Kari (/authors/kari-hansen)");
+    expect(speaker.textContent).not.toContain(authors[1]!.id);
     const hosts = await marker("hosts");
-    expect(hosts.textContent).toContain("Kari");
-    expect(hosts.textContent).toContain(authors[1]!.id);
-    expect(hosts.textContent).not.toContain("/authors/");
+    expect(hosts.textContent).toContain("Kari (/authors/kari-nordmann)");
+    expect(hosts.textContent).toContain("Kari (/authors/kari-hansen)");
+    expect(hosts.textContent).not.toContain(authors[1]!.id);
+  });
+
+  it("shows a marker's reference by title alone when no other entry has that title", async () => {
+    show(markerScratch(0, 2));
+    const speaker = await marker("speaker");
+    expect(speaker.textContent).toContain("Kari");
+    expect(speaker.textContent).toContain("Per");
+    expect(speaker.textContent).not.toContain("/authors/");
+    expect(speaker.textContent).not.toContain(authors[2]!.id);
+  });
+
+  it("keeps a marker's reference titles after saving another field", async () => {
+    const scratch = markerScratch(0, 1);
+    const conflicts = scratch.sys!["conflicts"] as Json[];
+    let fields = { ...scratch.values } as { [key: string]: Json };
+    let revision = 1;
+    let patches = 0;
+    const handler = formHost(scratch, (call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      const body = call.body as { set?: { [key: string]: Json } } | null;
+      if (path === `${BASE}/entries/${SAMPLE_ID}` && call.method === "PATCH") {
+        patches++;
+        fields = { ...fields, ...(body?.set ?? {}) };
+        revision++;
+        const entry = entryBody(fields) as { [key: string]: Json };
+        return {
+          status: 200,
+          body: {
+            entry: { ...entry, sys: { ...(entry["sys"] as { [key: string]: Json }), revision, conflicts } },
+            draft: { revision, changedFields: Object.keys(body?.set ?? {}), conflicts },
+            warnings: [],
+          },
+        };
+      }
+      if (path === `${BASE}/entries/${SAMPLE_ID}` && call.method === "GET") {
+        const entry = entryBody(fields) as { [key: string]: Json };
+        return { status: 200, body: { ...entry, sys: { ...(entry["sys"] as { [key: string]: Json }), revision, conflicts } } };
+      }
+      return undefined;
+    });
+    render(
+      <FakeAdmin services={servicesFor(fakeHost(handler))} queries={testQueryClient()}>
+        <StoryRouter path="/entries/sample">
+          <ScratchForm scratch={scratch} />
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    const title = await screen.findByRole("textbox", { name: /^Title/ });
+    fireEvent.change(title, { target: { value: "A new title" } });
+    fireEvent.blur(title);
+    await waitFor(() => expect(patches).toBe(1), { timeout: 3000 });
+    const speaker = await marker("speaker");
+    expect(speaker.textContent).toContain("Kari (/authors/kari-nordmann)");
+    expect(speaker.textContent).toContain("Kari (/authors/kari-hansen)");
+    expect(speaker.textContent).not.toContain(authors[1]!.id);
+    const hosts = await marker("hosts");
+    expect(hosts.textContent).toContain("Kari (/authors/kari-nordmann)");
+    expect(hosts.textContent).toContain("Kari (/authors/kari-hansen)");
   });
 
   it("tells apart two entries with one title in an autosave conflict on a reference, where the saved side has its title", async () => {

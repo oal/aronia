@@ -42,11 +42,12 @@ internal sealed partial class PostgresContentStore
         if (old is not null && old.TreePath != placement.TreePath)
         {
             // The subtree moves with the page.
-            await WriteAsync(
-                "UPDATE placements SET tree_path = $2 || substr(tree_path, length($1) + 1) WHERE tree_path LIKE $1 || '/%'",
-                ct, Sql.Text(old.TreePath), Sql.Text(placement.TreePath)).ConfigureAwait(false);
+            await WriteAsync(MoveSubtreePlacementsSql, ct, Sql.Text(old.TreePath), Sql.Text(placement.TreePath)).ConfigureAwait(false);
         }
     }
+
+    internal const string MoveSubtreePlacementsSql =
+        "UPDATE placements SET tree_path = $2 || substr(tree_path, length($1) + 1) WHERE tree_path ~>=~ ($1 || '/') AND tree_path ~<~ ($1 || '0')";
 
     public async ValueTask DeletePlacementAsync(Guid entryId, CancellationToken ct)
     {
@@ -718,9 +719,19 @@ internal sealed partial class PostgresContentStore
             .ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<Guid>> GetSubtreeAsync(Guid entryId, CancellationToken ct) =>
-        await ListAsync(
-            "SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $1 AND p.tree_path LIKE t.tree_path || '/%' ORDER BY p.entry_id",
-            r => r.GetGuid(0), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+        await ListAsync(SubtreeSql, r => r.GetGuid(0), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    internal const string SubtreeSql =
+        """
+        SELECT p.entry_id FROM placements t
+        CROSS JOIN LATERAL (
+            SELECT p.entry_id FROM placements p
+            WHERE p.tree_path ~>=~ (t.tree_path || '/') AND p.tree_path ~<~ (t.tree_path || '0')
+            OFFSET 0
+        ) p
+        WHERE t.entry_id = $1
+        ORDER BY p.entry_id
+        """;
 
     public async ValueTask<IReadOnlyList<VisibilityTreeRow>> GetVisibilityTreeAsync(IReadOnlyCollection<Guid> roots, CancellationToken ct)
     {
@@ -730,15 +741,26 @@ internal sealed partial class PostgresContentStore
         }
         // A page's materialised path is longer than its parent's, so path length orders parents first.
         var rows = await ListAsync(
-            """
-            SELECT DISTINCT p.entry_id, p.parent_id, e.type, e.visibility, e.effective_visibility, length(p.tree_path)
-            FROM placements t JOIN placements p ON p.tree_path LIKE t.tree_path || '/%' JOIN entries e ON e.id = p.entry_id
-            WHERE t.entry_id = ANY ($1)
-            """,
+            VisibilityTreeSql,
             r => (Row: new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4)), Depth: r.GetInt32(5)), ct, Sql.UuidArray(roots))
             .ConfigureAwait(false);
         return [.. rows.OrderBy(x => x.Depth).ThenBy(x => x.Row.EntryId).Select(x => x.Row)];
     }
+
+    internal const string VisibilityTreeSql =
+        """
+        SELECT DISTINCT p.entry_id, p.parent_id, e.type, e.visibility, e.effective_visibility, length(p.tree_path)
+        FROM placements t
+        CROSS JOIN LATERAL (
+            SELECT p.entry_id, p.parent_id, p.tree_path FROM placements p
+            WHERE p.tree_path ~>=~ (t.tree_path || '/') AND p.tree_path ~<~ (t.tree_path || '0')
+            OFFSET 0
+        ) p
+        CROSS JOIN LATERAL (
+            SELECT e.type, e.visibility, e.effective_visibility FROM entries e WHERE e.id = p.entry_id OFFSET 0
+        ) e
+        WHERE t.entry_id = ANY ($1)
+        """;
 
     public async ValueTask<int> GetTreeDepthAsync(Guid entryId, Guid? changesetId, CancellationToken ct) =>
         (await ListAsync(
@@ -1116,51 +1138,73 @@ internal sealed partial class PostgresContentStore
         var oldPrefix = oldPath == "/" ? "" : oldPath;
         var newPrefix = newPath == "/" ? "" : newPath;
         return await ListAsync(
-            $$"""
-            WITH below AS (
-                SELECT p.entry_id, p.tree_path FROM placements p, placements t WHERE t.entry_id = $3 AND p.tree_path LIKE t.tree_path || '/%'
-            ), excluded AS (
-                -- A tree path names every page down to the entry itself, so this costs what the subtree is, not that
-                -- times how many are excluded.
-                SELECT b.entry_id FROM below b CROSS JOIN LATERAL unnest(string_to_array(b.tree_path, '/')) AS above(id)
-                JOIN unnest($6::uuid[]) AS ex(id) ON ex.id::text = above.id
-            ), descendants AS (
-                SELECT b.entry_id FROM below b WHERE NOT EXISTS (SELECT 1 FROM excluded e WHERE e.entry_id = b.entry_id)
-            ), old AS (
-                SELECT r.id, r.path, r.kind FROM routes r
-                WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
-                  AND r.entry_id IN (SELECT entry_id FROM descendants)
-                  AND left(r.path, length($4) + 1) = $4 || '/'
-            ), moved AS (
-                UPDATE routes r SET path = $5 || substr(r.path, length($4) + 1)
-                FROM old WHERE r.id = old.id
-                RETURNING r.entry_id, r.path, r.kind, old.path AS old_path
-            ), rewritten AS (
-                SELECT d.site_id, d.entry_id, d.locale, jsonb_set(d.doc, '{sys,url}', to_jsonb(m.path)) AS doc, d.etag
-                FROM published_documents d JOIN moved m ON d.entry_id = m.entry_id AND m.kind = 'canonical'
-                WHERE d.site_id = $1 AND d.locale = $2
-            ), docs AS (
-                UPDATE published_documents d SET doc = w.doc, etag = {{EtagOf("w.doc")}}
-                FROM rewritten w
-                WHERE d.site_id = w.site_id AND d.entry_id = w.entry_id AND d.locale = w.locale
-                RETURNING d.site_id, d.entry_id, d.locale, d.etag, w.etag AS before
-            ), texts AS (
-                -- The texts snippets are excerpted from are still these documents': only a URL changed. One the indexer is
-                -- writing now is left (its snippets are built from the document until it is indexed again), so this waits for nothing.
-                SELECT s.site_id, s.entry_id, s.locale, docs.etag FROM search_documents s
-                JOIN docs ON docs.site_id = s.site_id AND docs.entry_id = s.entry_id AND docs.locale = s.locale AND docs.before = s.snippet_etag
-                FOR UPDATE OF s SKIP LOCKED
-            ), kept AS (
-                UPDATE search_documents s SET snippet_etag = t.etag FROM texts t
-                WHERE s.site_id = t.site_id AND s.entry_id = t.entry_id AND s.locale = t.locale
-                RETURNING 1
-            )
-            SELECT entry_id, old_path, kind FROM moved
-            """,
+            MoveDescendantRoutesSql,
             r => new MovedRoute(r.GetGuid(0), r.GetString(1), r.GetString(2)),
             ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix), Sql.Text(newPrefix),
             Sql.UuidArray([.. excludingSubtrees])).ConfigureAwait(false);
     }
+
+    internal static readonly string MoveDescendantRoutesSql =
+        $$"""
+        WITH below AS MATERIALIZED (
+            SELECT p.entry_id, p.tree_path FROM placements t
+            CROSS JOIN LATERAL (
+                SELECT p.entry_id, p.tree_path FROM placements p
+                WHERE p.tree_path ~>=~ (t.tree_path || '/') AND p.tree_path ~<~ (t.tree_path || '0')
+                OFFSET 0
+            ) p
+            WHERE t.entry_id = $3
+        ), excluded AS MATERIALIZED (
+            -- A tree path names every page down to the entry itself, so this costs what the subtree is, not that
+            -- times how many are excluded.
+            SELECT DISTINCT b.entry_id FROM below b CROSS JOIN LATERAL unnest(string_to_array(b.tree_path, '/')) AS above(id)
+            JOIN unnest($6::uuid[]) AS ex(id) ON ex.id::text = above.id
+        ), descendants AS MATERIALIZED (
+            SELECT b.entry_id FROM below b WHERE NOT EXISTS (SELECT 1 FROM excluded e WHERE e.entry_id = b.entry_id)
+        ), old AS MATERIALIZED (
+            SELECT r.id, r.path, r.kind FROM descendants d
+            CROSS JOIN LATERAL (
+                SELECT r.id, r.path, r.kind, r.site_id, r.locale, r.anchor_route_id FROM routes r
+                WHERE r.entry_id = d.entry_id
+                OFFSET 0
+            ) r
+            WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
+              AND left(r.path, length($4) + 1) = $4 || '/'
+        ), moved AS (
+            UPDATE routes r SET path = $5 || substr(r.path, length($4) + 1)
+            FROM old WHERE r.id = old.id
+            RETURNING r.entry_id, r.path, r.kind, old.path AS old_path
+        ), rewritten AS MATERIALIZED (
+            SELECT d.site_id, d.entry_id, d.locale, jsonb_set(d.doc, '{sys,url}', to_jsonb(m.path)) AS doc, d.etag
+            FROM (SELECT entry_id, path FROM moved WHERE kind = 'canonical') m
+            CROSS JOIN LATERAL (
+                SELECT d.site_id, d.entry_id, d.locale, d.doc, d.etag FROM published_documents d
+                WHERE d.site_id = $1 AND d.locale = $2 AND d.entry_id = m.entry_id
+                OFFSET 0
+            ) d
+        ), docs AS (
+            UPDATE published_documents d SET doc = w.doc, etag = {{EtagOf("w.doc")}}
+            FROM rewritten w
+            WHERE d.site_id = w.site_id AND d.entry_id = w.entry_id AND d.locale = w.locale
+            RETURNING d.site_id, d.entry_id, d.locale, d.etag, w.etag AS before
+        ), texts AS (
+            -- The texts snippets are excerpted from are still these documents': only a URL changed. One the indexer is
+            -- writing now is left (its snippets are built from the document until it is indexed again), so this waits for nothing.
+            SELECT s.site_id, s.entry_id, s.locale, docs.etag FROM docs
+            CROSS JOIN LATERAL (
+                SELECT s.site_id, s.entry_id, s.locale FROM search_documents s
+                WHERE s.site_id = docs.site_id AND s.entry_id = docs.entry_id AND s.locale = docs.locale
+                  AND s.snippet_etag = docs.before
+                OFFSET 0
+                FOR UPDATE OF s SKIP LOCKED
+            ) s
+        ), kept AS (
+            UPDATE search_documents s SET snippet_etag = t.etag FROM texts t
+            WHERE s.site_id = t.site_id AND s.entry_id = t.entry_id AND s.locale = t.locale
+            RETURNING 1
+        )
+        SELECT entry_id, old_path, kind FROM moved
+        """;
 
     /// <summary>
     /// Deletes the route-history redirects at the paths of these entries' routes. The path of each moved route is looked
@@ -1203,14 +1247,31 @@ internal sealed partial class PostgresContentStore
     }
 
     public async ValueTask<IReadOnlyList<RouteRow>> GetDescendantRoutesAsync(Guid entryId, string siteId, string locale, CancellationToken ct) =>
-        await ListAsync(
-            $"""
+        await ListAsync(DescendantRoutesSql, MapRoute, ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
+
+    internal static readonly string DescendantRoutesSql =
+        $"""
+        SELECT route.site_id, route.locale, route.path, route.entry_id, route.kind, route.created_at,
+               route.anchor_key, route.anchor_entry_id, route.anchor_path, route.status, route.location,
+               route.source_entry_id, route.expires_at, route.id, route.anchor_route_id
+        FROM (
+            SELECT p.entry_id FROM placements t
+            CROSS JOIN LATERAL (
+                SELECT p.entry_id FROM placements p
+                WHERE p.tree_path ~>=~ (t.tree_path || '/') AND p.tree_path ~<~ (t.tree_path || '0')
+                OFFSET 0
+            ) p
+            WHERE t.entry_id = $1
+        ) d
+        CROSS JOIN LATERAL (
             {RouteSelect}
-            WHERE r.site_id = $2 AND r.locale = $3 AND r.kind = 'canonical' AND r.anchor_route_id IS NULL
-              AND r.entry_id IN (SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $1 AND p.tree_path LIKE t.tree_path || '/%')
-            ORDER BY r.path
-            """,
-            MapRoute, ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
+            WHERE r.entry_id = d.entry_id
+            OFFSET 0
+        ) route(site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, anchor_path,
+                status, location, source_entry_id, expires_at, id, anchor_route_id)
+        WHERE route.site_id = $2 AND route.locale = $3 AND route.kind = 'canonical' AND route.anchor_route_id IS NULL
+        ORDER BY route.path
+        """;
 
     // Anchors
 
@@ -1491,27 +1552,42 @@ internal sealed partial class PostgresContentStore
         var oldPrefix = oldPath == "/" ? "" : oldPath;
         var newPrefix = newPath == "/" ? "" : newPath;
         return await ListAsync(
-            """
-            WITH descendants AS (
-                SELECT p.entry_id, p.tree_path FROM placements p, placements t WHERE t.entry_id = $1 AND p.tree_path LIKE t.tree_path || '/%'
-            ), moved AS (
-                SELECT r.entry_id, d.tree_path, $5 || substr(r.path, length($4) + 1) AS new_path
-                FROM routes r JOIN descendants d ON d.entry_id = r.entry_id
-                WHERE r.site_id = $2 AND r.locale = $3 AND r.kind = 'canonical' AND r.anchor_route_id IS NULL AND left(r.path, length($4) + 1) = $4 || '/'
-            )
-            SELECT m.entry_id, m.tree_path, m.new_path, h.entry_id
-            FROM moved m
-            LEFT JOIN LATERAL (
-                SELECT t.entry_id FROM routes t
-                WHERE t.site_id = $2 AND t.locale = $3 AND t.kind = 'canonical' AND t.anchor_route_id IS NULL AND t.path = m.new_path
-                  AND NOT EXISTS (SELECT 1 FROM descendants x WHERE x.entry_id = t.entry_id)
-                LIMIT 1
-            ) h ON true
-            ORDER BY m.new_path
-            """,
+            MovedDescendantsSql,
             r => new MovedDescendant(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetUuid(3)),
             ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(oldPrefix), Sql.Text(newPrefix)).ConfigureAwait(false);
     }
+
+    internal const string MovedDescendantsSql =
+        """
+        WITH descendants AS MATERIALIZED (
+            SELECT p.entry_id, p.tree_path FROM placements t
+            CROSS JOIN LATERAL (
+                SELECT p.entry_id, p.tree_path FROM placements p
+                WHERE p.tree_path ~>=~ (t.tree_path || '/') AND p.tree_path ~<~ (t.tree_path || '0')
+                OFFSET 0
+            ) p
+            WHERE t.entry_id = $1
+        ), moved AS MATERIALIZED (
+            SELECT r.entry_id, d.tree_path, $5 || substr(r.path, length($4) + 1) AS new_path
+            FROM descendants d
+            CROSS JOIN LATERAL (
+                SELECT r.entry_id, r.path, r.site_id, r.locale, r.kind, r.anchor_route_id FROM routes r
+                WHERE r.entry_id = d.entry_id
+                OFFSET 0
+            ) r
+            WHERE r.site_id = $2 AND r.locale = $3 AND r.kind = 'canonical' AND r.anchor_route_id IS NULL
+              AND left(r.path, length($4) + 1) = $4 || '/'
+        )
+        SELECT m.entry_id, m.tree_path, m.new_path, h.entry_id
+        FROM moved m
+        LEFT JOIN LATERAL (
+            SELECT t.entry_id FROM routes t
+            WHERE t.site_id = $2 AND t.locale = $3 AND t.kind = 'canonical' AND t.anchor_route_id IS NULL AND t.path = m.new_path
+              AND NOT EXISTS (SELECT 1 FROM descendants x WHERE x.entry_id = t.entry_id)
+            LIMIT 1
+        ) h ON true
+        ORDER BY m.new_path
+        """;
 
     // Manual redirects
 

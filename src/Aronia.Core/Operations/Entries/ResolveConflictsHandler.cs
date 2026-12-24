@@ -90,11 +90,12 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
         var entryChanges = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         await DraftProjection.ProjectLayerAsync(ctx, after, entryChanges, ct).ConfigureAwait(false);
         var remaining = after.PartsFor(locale).Where(p => p.Draft is not null).ToList();
+        var resultDraft = remaining.Count == 0 ? null : UpdateEntryHandler.DraftInfo(remaining, revision);
         return new EntryWriteResult
         {
-            Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false),
+            Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct, resultDraft?.Conflicts).ConfigureAwait(false),
             Target = target.ToResult(),
-            Draft = remaining.Count == 0 ? null : UpdateEntryHandler.DraftInfo(remaining, revision),
+            Draft = resultDraft,
             Changes = outcome.Changes,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, outcome.Snapshot, ct).ConfigureAwait(false), .. outcome.Notes],
             Links = new WriteLinks(null, null, null),

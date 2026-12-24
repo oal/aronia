@@ -34,7 +34,7 @@ public sealed class M20AFixTests
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "The EF Core bridge reads Postgres.");
         await using var host = await SampleContent.StartAsync();
-        await using var db = new ReadOnlyDb(new DbContextOptionsBuilder<ReadOnlyDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+        await using var db = new ReadOnlyDb(EntityFrameworkTestOptions.For<ReadOnlyDb>(host));
         var either = SampleContent.Id("older");
         var both = SampleContent.Id("ridge-run");
         await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET visibility = 'members|staff' WHERE entry_id = '{either}'");

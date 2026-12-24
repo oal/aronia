@@ -96,4 +96,44 @@ internal sealed class ContentTypes(SchemaRegistry registry)
         var (info, _) = Find(clr, view);
         return (info, view.Schema.FindType(info.Key)!);
     }
+
+    /// <summary>
+    /// The applied model's type for a code type, through the key history: a newer applied model may have renamed the
+    /// type, and a pending plan may still store its earlier key.
+    /// </summary>
+    public ContentTypeSchema Stored(ContentTypeSchema code, SchemaView view)
+    {
+        var stored = view.StoredSchema;
+        if (view.IsOlder)
+        {
+            // A type whose old key has gone to another type: the applied model's type under that key isn't this one.
+            var history = stored.History;
+            var revision = history.RevisionOf(view.Schema.Hash);
+            // Removing a type leaves no reading of its key, so ask where the older model's other types went. A key it
+            // doesn't have is no sign: the history keeps every rename, also those the code no longer declares.
+            if (view.Schema.Types.Any(t => t.Key != code.Key && KeyHistory.LeadsTo(history.Data.Types, t.Key, code.Key)))
+            {
+                throw new InvalidOperationException(
+                    $"The content type '{code.Key}' isn't in the applied content model: its key was removed and then given to another type, and this host runs an older model than the database's. Deploy the newer model to this host.");
+            }
+            var reading = history.Data.TypesTaken?.GetValueOrDefault(code.Key)?.FirstOrDefault(r => revision < r.Until);
+            if (reading is not null && !(reading.Fields.Count == 1 && reading.Fields[0] == code.Key))
+            {
+                var owner = reading.Fields.Count > 0 ? $"now belongs to {string.Join(", ", reading.Fields.Select(k => $"'{k}'"))}" : "was removed";
+                throw new InvalidOperationException(
+                    $"The content type '{code.Key}' isn't in the applied content model: its key {owner}, and this host runs an older model than the database's. Deploy the newer model to this host.");
+            }
+        }
+        if (stored.FindType(code.Key) is { } same)
+        {
+            return same;
+        }
+        if (stored.FindTypeOrAlias(code.Key) is { } alias)
+        {
+            return alias;
+        }
+        throw new InvalidOperationException(view.IsOlder
+            ? $"The content type '{code.Key}' isn't in the applied content model: this host runs an older model than the database's. Deploy the newer model to this host."
+            : $"The content type '{code.Key}' isn't in the applied schema.");
+    }
 }
