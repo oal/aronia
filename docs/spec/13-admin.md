@@ -1894,10 +1894,12 @@ changeset's cards and changes, the compare route's Text and Text-and-page views 
 an external link's whole address follows its text in parentheses, and an internal link's entry by title and address, with its query
 and anchor. Two entries can share a title, so the address is there even when the text is the title; an entry without an address,
 or with one that another entry the changes link to has too (a path in two sites), has its id instead. An entry without a title is
-"Untitled", and one the reviewer can't read says so, each with the same address or id. The link's title is shown too, and that it opens in a new tab (`newTab`). The assistant's answers show an external link's host, as the browser reads it (`xn--` for other scripts). A
+"Untitled", one the reviewer can't read (not found, or refused) says so, and one whose read failed says that it couldn't be loaded, each with
+the same address or id. The title and address are those the changeset under review gives the entry, so a page it creates is named like
+any other; an entry that can't be read there is read outside it. The link's title is shown too, and that it opens in a new tab (`newTab`). The assistant's answers show an external link's host, as the browser reads it (`xn--` for other scripts). A
 link that bold or other marks split says it once, and one whose text is its address (or, in an answer, its host) says nothing
 more; in a diff that is asked of its text before and its text after, each on its own. Characters nobody sees are written percent-encoded, a host that isn't plain from its address (behind a user name, in
-letters of another script) is named after it, and the note keeps its own direction whatever the link's text holds. A link
+letters of another script) is named after it, and the note, its address and each title in it keep their own direction whatever the others hold. A link
 field shows the same: an external one its address, an internal one its entry's title and type with the address or id after it, also
 inside components and plain objects. (A link field has no title or new-tab choice of its own.)
 

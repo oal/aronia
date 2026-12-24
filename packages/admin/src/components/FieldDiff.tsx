@@ -35,7 +35,7 @@ import {
   type OrderChange,
   type OrderItem,
 } from "../model/diff.js";
-import { addressWithHost, entryAddress, linkRuns } from "../model/links.js";
+import { addressWithHost, entryAddress, linkRuns, unnamed } from "../model/links.js";
 import { enumLabel, fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel } from "../model/form.js";
 import { parsePath } from "../model/patch.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
@@ -43,8 +43,16 @@ import { richTextChangeKey } from "../model/changes.js";
 import { builtInLabel } from "./fieldLabels.js";
 import { sizeText } from "../model/assets.js";
 
-/** Entries referenced in a diff, by id: their title, type and address, or null when they couldn't be read. */
-export type Titles = ReadonlyMap<string, { title: string | null; type: string; url?: string | null } | null>;
+/** What a referenced entry is called; `failed` when reading it failed, so nothing is known of it. */
+export interface EntryTitle {
+  title: string | null;
+  type: string | null;
+  url?: string | null;
+  failed?: boolean;
+}
+
+/** Entries referenced in a diff, by id: their title, type and address, or null for one the reviewer can't read. */
+export type Titles = ReadonlyMap<string, EntryTitle | null>;
 
 // ---- The model: where a path's fields are defined, and what they are called.
 
@@ -224,7 +232,7 @@ export function ReferenceValue({ value, titles, model }: { value: JsonValue; tit
   const type = known?.type ?? (typeof value["type"] === "string" ? value["type"] : null);
   return (
     <span className="reference" title={value.id}>
-      {known?.title ?? stubTitle ?? (known === null ? t("diff.unreadable") : known ? t("entry.untitled") : "…")}
+      <bdi>{known?.title ?? stubTitle ?? (known === undefined ? "…" : known && !known.failed ? t("entry.untitled") : `(${t(unnamed(known))})`)}</bdi>
       {type ? <span className="muted"> {model ? typeLabel(model, type) : type}</span> : null}
     </span>
   );

@@ -39,8 +39,17 @@ export function addressWithHost(href: string): string {
   return showsHost(href) ? visibleAddress(href) : `${visibleAddress(href)} → ${linkHost(href)}`;
 }
 
-/** What is known of the entries links go to, by id: null for one the reviewer can't read. `url` is null without an address of its own. */
-export type LinkTargets = ReadonlyMap<string, { title: string | null; url?: string | null } | null>;
+/**
+ * What is known of the entries links go to, by id: null for one the reviewer can't read, `failed` for one that couldn't be
+ * loaded. `url` is null without an address of its own.
+ */
+export type LinkTargets = ReadonlyMap<string, { title: string | null; url?: string | null; failed?: boolean } | null>;
+
+/** What an entry without a title to show is called (a message's key): untitled, not the reviewer's to read, or not loaded. */
+export function unnamed(known: { failed?: boolean } | null): "entry.untitled" | "diff.unreadableEntry" | "diff.unloadedEntry" {
+  if (known === null) return "diff.unreadableEntry";
+  return known.failed ? "diff.unloadedEntry" : "entry.untitled";
+}
 
 /** Where a link to an entry goes: the entry's address (its id, when it has none), with the link's query and anchor. */
 export function entryAddress(ref: { id: string; sys?: unknown }, query: JsonValue | undefined, anchor: JsonValue | undefined, targets?: LinkTargets): string {

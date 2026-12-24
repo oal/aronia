@@ -5,7 +5,7 @@ import { manifest, pictures } from "../../testing/fixtures.js";
 import { useI18n } from "../i18n/i18n.js";
 import { groupChanges, type Change } from "../model/diff.js";
 import { readForm } from "../model/form.js";
-import { FieldChanges, FieldValue, type Titles } from "./FieldDiff.js";
+import { FieldChanges, FieldValue, type EntryTitle, type Titles } from "./FieldDiff.js";
 
 const doc = (...paragraphs: (string | JsonValue)[]): JsonValue => ({
   type: "doc",
@@ -33,13 +33,15 @@ const table = (...rows: string[][]): JsonValue => ({ type: "table", content: row
 const BLOSSOM = "0195f3b0-0000-7000-8000-00000000d001";
 const OAK = "0195f3b0-0000-7000-8000-00000000d002";
 
-/** Two pages with one title, one nobody titled, one the reviewer can't read. */
+/** Two pages with one title, one nobody titled, one the reviewer can't read, one that couldn't be loaded, one whose title sets a direction. */
 const HOURS = "0195f3b0-0000-7000-8000-000000000201";
 const BRANCH_HOURS = "0195f3b0-0000-7000-8000-000000000202";
 const UNTITLED = "0195f3b0-0000-7000-8000-000000000203";
 const UNREADABLE = "0195f3b0-0000-7000-8000-000000000204";
+const UNLOADED = "0195f3b0-0000-7000-8000-000000000205";
+const DIRECTED = "0195f3b0-0000-7000-8000-000000000206";
 
-const titles: Titles = new Map<string, { title: string | null; type: string; url?: string | null } | null>([
+const titles: Titles = new Map<string, EntryTitle | null>([
   [BLOSSOM, { title: "Apple trees in bloom", type: "image" }],
   [OAK, { title: "The old oak in the courtyard", type: "image" }],
   ["0195f3b0-0000-7000-8000-0000000000a2", { title: "Ingrid Berg", type: "author" }],
@@ -48,6 +50,8 @@ const titles: Titles = new Map<string, { title: string | null; type: string; url
   [BRANCH_HOURS, { title: "Opening hours", type: "landingPage", url: "/branches/harbour/opening-hours" }],
   [UNTITLED, { title: null, type: "landingPage", url: null }],
   [UNREADABLE, null],
+  [UNLOADED, { title: null, type: null, url: null, failed: true }],
+  [DIRECTED, { title: "Garden \u202eklat", type: "landingPage", url: "/garden-talk" }],
 ]);
 
 /** The examples: one field's change each, as changesets.diff gives it. */
@@ -136,6 +140,14 @@ const examples: { [name: string]: Change[] } = {
   link: [{ path: "signUp", before: null, after: { kind: "external", href: "https://events.example.org/garden-talk" } }],
   linkSameTitle: [{ path: "signUp", before: { kind: "internal", ref: { id: HOURS, type: "landingPage" }, anchor: null, query: null }, after: { kind: "internal", ref: { id: BRANCH_HOURS, type: "landingPage" }, anchor: "easter", query: null } }],
   linkUntitled: [{ path: "signUp", before: { kind: "internal", ref: { id: UNTITLED, type: "landingPage" }, anchor: null, query: null }, after: { kind: "internal", ref: { id: UNREADABLE, type: "landingPage" }, anchor: null, query: null } }],
+  richTextUnloaded: [
+    {
+      path: "body",
+      before: doc(toEntry("See ", "the programme", UNLOADED, " before you come to the talk.")),
+      after: doc(toEntry("See ", "the programme", DIRECTED, " before you come to the talk.")),
+    },
+  ],
+  linkUnloaded: [{ path: "signUp", before: { kind: "internal", ref: { id: UNLOADED, type: "landingPage" }, anchor: null, query: null }, after: { kind: "internal", ref: { id: DIRECTED, type: "landingPage" }, anchor: null, query: null } }],
   linkLong: [
     {
       path: "signUp",
@@ -208,6 +220,9 @@ export const Link: Story = { args: { example: "link" } };
 /** A link field changed to another page with the same title: its address says which. */
 export const LinkSameTitle: Story = { args: { example: "linkSameTitle" } };
 export const LinkUntitled: Story = { args: { example: "linkUntitled" } };
+/** An entry that couldn't be loaded, and one whose title sets a direction: the address after it reads as it is. */
+export const LinkUnloaded: Story = { args: { example: "linkUnloaded" } };
+export const RichTextUnloaded: Story = { args: { example: "richTextUnloaded" } };
 export const LinkLong: Story = { args: { example: "linkLong" } };
 
 /** One value shown on its own (the history's and the conflict's views use it): a component inside rich text. */

@@ -639,7 +639,7 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
   }, [outlined, selected, selectedDiff, entryChanges, outlineInfo, t, model, beforeTitles]);
 
   const changedValues = useMemo(() => (selectedDiff?.parts ?? []).flatMap((part) => part.changes.flatMap((change) => [change.before, change.after])), [selectedDiff]);
-  const titles = useReferenceTitles(changedValues);
+  const titles = useReferenceTitles(changedValues, id);
 
   const actions = reviewActions(changeset.state, changeset.review);
   const mayApprove = access.data === undefined || (access.data.approve && mayRun(access.data, "changesets.approve"));

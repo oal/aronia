@@ -54,6 +54,7 @@ describe("a link's address", () => {
     expect(to({ title: null, url: "/guide" })).toBe("the guide (Untitled, /guide)");
     expect(to({ title: null, url: null })).toBe(`the guide (Untitled, ${entry})`);
     expect(to(null)).toBe(`the guide (an entry you can't read, ${entry})`);
+    expect(shown([["the guide", bare]], "address", new Map([[entry, { title: null, url: null, failed: true }]]))).toBe(`the guide (an entry that couldn't be loaded, ${entry})`);
     expect(shown([["the guide", bare]])).toBe(`the guide (${entry})`);
     expect(shown([["when we open", internal("a\u200bb")]])).toBe("when we open (Opening hours, /hours#a%E2%80%8Bb)");
     // An answer names external hosts only, as before.
@@ -66,6 +67,21 @@ describe("a link's address", () => {
     expect(visibleAddress("https://example.org/blåbær?q=1#a")).toBe("https://example.org/blåbær?q=1#a");
     expect(visibleAddress("https://example.org/\ud800")).toBe("https://example.org/\ud800");
   });
+});
+
+it("keeps the direction set in a title from the address after it", () => {
+  const title = "Guide \u202eediug";
+  const mark: Mark = { type: "link", attrs: { kind: "internal", ref: { id: entry, type: "article" } as never, title } };
+  const doc: RichText = { type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text: "Read", marks: [mark] }] }] };
+  const { container } = render(
+    <I18nProvider lang="en">
+      <ReviewText value={doc} titles={new Map([[entry, { title, url: "/guide" }]])} />
+    </I18nProvider>,
+  );
+  const note = container.querySelector(".link-note")!;
+  expect([...note.querySelectorAll("bdi")].map((e) => e.textContent)).toEqual([title, `title: ${title}`]);
+  for (const isolated of note.querySelectorAll("bdi, .visually-hidden")) isolated.remove();
+  expect(note.textContent).toBe("(, /guide, )");
 });
 
 describe("an address whose host isn't plain", () => {

@@ -282,6 +282,12 @@ describe("the diff's labels", () => {
     const { container } = show("en", [{ path: "more", before: to(guide), after: to(other) }], new Map([[guide, { title: null, type: "landing", url: null }], [other, null]]));
     expect(container.querySelector(".side-before")?.textContent).toContain(`Untitled Landing page (${guide})`);
     expect(container.querySelector(".side-after")?.textContent).toContain(`(an entry you can't read) Landing page (${other})`);
+    cleanup();
+    // One that couldn't be loaded, and a title with a direction of its own, isolated from what follows it.
+    const failed = show("nb", [{ path: "more", before: to(guide), after: to(other) }], new Map([[guide, { title: null, type: null, url: null, failed: true }], [other, { title: "Guide \u202eediug", type: "landing", url: "/guide" }]])).container;
+    expect(failed.querySelector(".side-before")?.textContent).toContain("(en oppføring som ikke kunne lastes)");
+    expect(failed.querySelector(".side-before")?.textContent).toContain(`(${guide})`);
+    expect(failed.querySelector(".side-after .reference bdi")?.textContent).toBe("Guide \u202eediug");
   });
 
   it("uses the model's translations in Norwegian", () => {
