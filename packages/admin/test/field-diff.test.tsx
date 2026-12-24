@@ -234,7 +234,7 @@ describe("the diff's labels", () => {
     };
     const [one, two] = ["https://example.org/talk", "https://example.net/talk"];
     expect(read(body("the page", one), body("the page", two))).toEqual({
-      all: `Sign up on the pageLink changed from ${one} to ${two} before Friday.`,
+      all: `Sign up on the page Link changed from ${one} to ${two} before Friday.`,
       del: [],
       ins: [],
       change: `Link changed from ${one} to ${two}`,
@@ -280,7 +280,7 @@ describe("the diff's labels", () => {
     const note = notes[0] as HTMLElement;
     expect(note.textContent).toBe(`Link changed from ${oldUrl} to ${newUrl}`);
     const paragraph = container.querySelector("p.block-edited") as HTMLElement;
-    expect(paragraph.textContent).toContain(`or read the programmeLink changed from ${oldUrl} to ${newUrl} first.`);
+    expect(paragraph.textContent).toContain(`or read the programme Link changed from ${oldUrl} to ${newUrl} first.`);
     expect(paragraph.querySelector(".diff-mark-change[data-change=link]")).not.toBeNull();
     // The unchanged first link still names its own address beside its words, before the changed one.
     expect(paragraph.textContent?.indexOf("the events page")).toBeLessThan(paragraph.textContent?.indexOf("Link changed") ?? -1);
@@ -298,10 +298,35 @@ describe("the diff's labels", () => {
     expect(notes).toHaveLength(1);
     expect(notes[0]?.textContent).toBe(`Link changed from ${oldUrl} to ${newUrl}`);
     const paragraph = container.querySelector("p.block-edited") as HTMLElement;
-    expect(paragraph.textContent).toContain(`Read the new pageLink changed from ${oldUrl} to ${newUrl} before you come.`);
+    expect(paragraph.textContent).toContain(`Read the new page Link changed from ${oldUrl} to ${newUrl} before you come.`);
     cleanup();
     const removedWord = show("en", [{ path: "body", before: body("the old page", oldUrl), after: body("the page", newUrl) }]).container;
     expect(removedWord.querySelectorAll(".diff-change-note[data-change=link]")).toHaveLength(1);
+  });
+
+  it("says where a changed link went when the link ends in an inserted or deleted word or a line break", () => {
+    const [one, two] = ["https://example.org/old", "https://example.org/new"];
+    const body = (text: string, href: string | null, lineBreak = false): JsonValue => {
+      const marks = href === null ? {} : { marks: [{ type: "link", attrs: { kind: "external", href } }] };
+      return {
+        type: "doc",
+        attrs: { schemaVersion: 1 },
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Read " }, { type: "text", text, ...marks }, ...(lineBreak ? [{ type: "hardBreak", ...marks }] : []), { type: "text", text: " before you come." }] }],
+      };
+    };
+    const notes = (before: JsonValue, after: JsonValue) => {
+      const { container } = show("en", [{ path: "body", before, after }]);
+      const out = [...container.querySelectorAll(".diff-change-note[data-change=link]")].map((e) => e.textContent);
+      cleanup();
+      return out;
+    };
+    const changed = [`Link changed from ${one} to ${two}`];
+    expect(notes(body("the page", one), body("the page now", two))).toEqual(changed);
+    expect(notes(body("the page now", one), body("the page", two))).toEqual(changed);
+    expect(notes(body("the old programme", one), body("the old schedule", two))).toEqual(changed);
+    expect(notes(body("the page", one, true), body("the page", two, true))).toEqual(changed);
+    expect(notes(body("the old programme", null), body("the old schedule", two))).toEqual([`Link added: ${two}`]);
+    expect(notes(body("the old programme", one), body("the old schedule", null))).toEqual([`Link removed: ${one}`]);
   });
 
   it("names a mark whose settings changed as changed, not added and removed", () => {
@@ -411,6 +436,28 @@ describe("the diff's labels", () => {
     expect(read([ref(kari), ref(ola)], [ref(ola), ref(nora)])).toEqual({ before: [` (${kari})`, null], after: [null, ` (${nora})`] });
     // Removing one of two Karis names both so the one left is identifiable.
     expect(read([ref(kari), ref(nora)], [ref(kari)])).toEqual({ before: [` (${kari})`, ` (${nora})`], after: [` (${kari})`] });
+  });
+
+  it("tells equal-title references in different items of one field apart, and says nothing of titles still loading", () => {
+    const [kari, nora, ola] = ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e11", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e12", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e13"];
+    const titles: Titles = new Map([
+      [kari, { title: "Kari Nordmann", type: "author", url: null }],
+      [nora, { title: "Kari Nordmann", type: "author", url: null }],
+      [ola, { title: "Ola Hansen", type: "author", url: null }],
+    ]);
+    const ref = (id: string): JsonValue => ({ id, type: "author" });
+    const card = (key: string, id: string): JsonValue => ({ key, type: "hero", fields: { headline: key, author: ref(id) } });
+    const addresses = (changes: Change[], known: Titles = titles) => {
+      const { container } = show("en", changes, known);
+      const out = [...container.querySelectorAll(".reference-address")].map((e) => e.textContent);
+      cleanup();
+      return out;
+    };
+    const author = (key: string, before: string, after: string): Change => ({ path: `sections[k:${key}].author`, before: ref(before), after: ref(after), component: "hero" });
+    expect(addresses([author("a", ola, kari), author("b", ola, nora)])).toEqual([` (${kari})`, ` (${nora})`]);
+    expect(addresses([author("a", kari, ola), author("b", ola, nora)])).toEqual([` (${kari})`, ` (${nora})`]);
+    expect(addresses([author("a", ola, kari), { path: "sections[k:c]", before: null, after: card("c", nora), component: "hero" } as Change])).toEqual([` (${kari})`, ` (${nora})`]);
+    expect(addresses([author("a", kari, nora)], new Map())).toEqual([]);
   });
 
   it("tells equal-title references apart inside a component in rich text and a component replaced by a new key", () => {

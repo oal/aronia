@@ -250,6 +250,8 @@ function ambiguousReferences(values: readonly (JsonValue | undefined | null)[], 
   if (ids.size < 2) return new Map();
   const byTitle = new Map<string, string[]>();
   for (const id of ids) {
+    // Not loaded yet: nothing says that two of these share a title.
+    if (!titles.has(id)) continue;
     const title = referenceTitleOf({ id } as JsonValue, titles, t);
     if (title === null) continue;
     const group = byTitle.get(title);
@@ -269,11 +271,13 @@ function ambiguousReferences(values: readonly (JsonValue | undefined | null)[], 
   return out;
 }
 
-/** The addresses to show for this change's references, by entry id, down the tree. */
-const AmbiguousReferences = createContext<ReadonlyMap<string, string>>(new Map());
+/** The addresses to show for this change's references, by entry id, down the tree; null outside a change. */
+const AmbiguousReferences = createContext<ReadonlyMap<string, string> | null>(null);
 
+/** The outermost one decides: a value inside a field's change is told apart from everything else that changes in the field. */
 function ReferenceChanges({ values, titles, children }: { values: readonly (JsonValue | undefined | null)[]; titles: Titles; children: ReactNode }) {
   const { t } = useI18n();
+  if (useContext(AmbiguousReferences) !== null) return <>{children}</>;
   return <AmbiguousReferences.Provider value={ambiguousReferences(values, titles, t)}>{children}</AmbiguousReferences.Provider>;
 }
 
@@ -283,7 +287,7 @@ export function ReferenceValue({ value, titles, model }: { value: JsonValue; tit
   if (!isReference(value)) return <ValueView value={value} def={null} scope={null} model={model ?? EMPTY_MODEL} titles={titles} />;
   const known = titles.get(value.id);
   const type = known?.type ?? (typeof value["type"] === "string" ? value["type"] : null);
-  const address = addresses.get(value.id);
+  const address = addresses?.get(value.id);
   return (
     <span className="reference" title={value.id}>
       <bdi>{referenceTitleOf(value, titles, t)}</bdi>
@@ -348,7 +352,7 @@ export function ComponentBox({ item, model, titles, label, bare = false }: { ite
   const shared = sharedRef(item);
   const summary = summaryOf(model, scope, fields);
   const sharedTitle = shared ? (titles.get(shared)?.title ?? null) : null;
-  const sharedAddress = shared ? addresses.get(shared) : undefined;
+  const sharedAddress = shared ? addresses?.get(shared) : undefined;
   return (
     <div className="component-box">
       {bare ? null : (
@@ -682,9 +686,12 @@ function FormattingNote({ span }: { span: InlineSpan }) {
   ];
   const text = described.length > 0 ? t("diff.formattingMarks", { marks: i18n.list(described) }) : t("diff.formattingChanged");
   return (
-    <span className="diff-change-note" data-change="formatting">
-      {text}
-    </span>
+    <>
+      {" "}
+      <span className="diff-change-note" data-change="formatting">
+        {text}
+      </span>
+    </>
   );
 }
 
@@ -705,9 +712,12 @@ function LinkChangeNote({ span, titles }: { span: InlineSpan; titles: Titles }) 
     link = i18n.rich("diff.linkRemoved", { where: <LinkNote run={{ mark: before, texts: [] }} titles={titles} bare /> });
   }
   return link ? (
-    <span className="diff-change-note diff-link-change" data-change="link">
-      {link}
-    </span>
+    <>
+      {" "}
+      <span className="diff-change-note diff-link-change" data-change="link">
+        {link}
+      </span>
+    </>
   ) : null;
 }
 
@@ -719,14 +729,26 @@ function InlineSpans({ spans, titles, code = false }: { spans: readonly InlineSp
     a !== undefined && b !== undefined && a.op === "same" && b.op === "same" && a.changes?.includes("formatting") && b.changes?.includes("formatting") && formattingChangeKey(a) === formattingChangeKey(b);
   const linkEnds = linkChangeEnds(spans);
   const rendered = spans.map((span, i) => {
+    // A changed link's run can end in any span: words kept, inserted or deleted, or a line break.
+    const linkSpan = linkEnds.get(i);
+    const linkNote = linkSpan ? <LinkChangeNote span={linkSpan} titles={titles} /> : null;
     if (span.hardBreak) {
-      if (span.op === "same") return <br key={i} />;
+      if (span.op === "same")
+        return (
+          <Fragment key={i}>
+            {linkNote}
+            <br />
+          </Fragment>
+        );
       const Tag = span.op === "ins" ? "ins" : "del";
       return (
-        <Tag key={i} data-mark={t(span.op === "ins" ? "diff.inserted" : "diff.deleted")} className="diff-break">
-          <span aria-hidden="true">↵</span>
-          <span className="visually-hidden">{t("diff.lineBreak")}</span>
-        </Tag>
+        <Fragment key={i}>
+          {linkNote}
+          <Tag data-mark={t(span.op === "ins" ? "diff.inserted" : "diff.deleted")} className="diff-break">
+            <span aria-hidden="true">↵</span>
+            <span className="visually-hidden">{t("diff.lineBreak")}</span>
+          </Tag>
+        </Fragment>
       );
     }
     const link = links[i];
@@ -757,29 +779,24 @@ function InlineSpans({ spans, titles, code = false }: { spans: readonly InlineSp
         <Fragment key={i}>
           <ins data-mark={t("diff.inserted")}>{content}</ins>
           {after}
+          {linkNote}
         </Fragment>
       );
     const showFormatting = span.op === "same" && span.changes?.includes("formatting") && !sameFormatting(span, spans[i + 1]);
-    const linkSpan = linkEnds.get(i);
-    const notes =
-      showFormatting || linkSpan ? (
-        <>
-          {showFormatting ? <FormattingNote span={span} /> : null}
-          {linkSpan ? <LinkChangeNote span={linkSpan} titles={titles} /> : null}
-        </>
-      ) : null;
     if (span.op === "del")
       return (
         <Fragment key={i}>
           <del data-mark={t("diff.deleted")}>{content}</del>
           {after}
+          {linkNote}
         </Fragment>
       );
     return (
       <Fragment key={i}>
         {content}
         {after}
-        {notes}
+        {showFormatting ? <FormattingNote span={span} /> : null}
+        {linkNote}
       </Fragment>
     );
   });
