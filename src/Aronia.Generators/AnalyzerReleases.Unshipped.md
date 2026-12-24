@@ -47,3 +47,4 @@ ARN0102 | Aronia.Catalog | Error | Operation has more than one handler
 ARN0103 | Aronia.Catalog | Error | Two operations share a name
 ARN0104 | Aronia.Catalog | Error | Operation doesn't implement IOperation<TResult>
 ARN0105 | Aronia.Catalog | Error | Operation doesn't name its effect and scope
+ARN0106 | Aronia.Catalog | Warning | An operation that writes asks for no permission

@@ -93,7 +93,8 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult> { /* … */ }
 ```
 
 `Effect` and `Scope` are always named (`ARN0105`): what is asked of a caller follows from them. An operation that needs no
-scope says so with `Scopes.None`.
+scope says so with `Scopes.None`. The build warns (`ARN0106`) of one that does more than read and asks for no permission
+([10](10-platform.md#modules)).
 
 Docs tests require a summary, at least one example (valid against the input schema) and documented reasons for every
 operation; every member of the reason enums has a description and a hint (`ReasonCatalog`), and the reasons every

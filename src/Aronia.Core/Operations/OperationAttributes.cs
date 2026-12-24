@@ -39,7 +39,8 @@ public sealed class OperationAttribute(string name) : Attribute
     /// <summary>
     /// Permissions the operation needs beyond the one its scope implies (<see cref="Access.Permissions"/>), such as
     /// <c>content.publish</c> for an operation that always publishes. Input-dependent ones come from
-    /// <see cref="IRequiresPermissions"/>.
+    /// <see cref="IRequiresPermissions"/>. The build warns (<c>ARN0106</c>) of an operation that writes and has none from
+    /// any of them: everyone who can sign in may run it.
     /// </summary>
     public string[]? Permissions { get; set; }
 

@@ -976,7 +976,9 @@ Every operation names its `Effect` and its `Scope` (`ARN0105`). **What it asks o
 that scope and its `Permissions`. `content:read`, `content:write`, `content:publish`, `content:delete` and `schema:apply` ask for the
 permission of the same name too, so a person needs a role that gives it. `admin`, a scope of the module's own and `Scopes.None` ask for no
 permission: someone signed in to the admin has every scope, so without `Permissions` such an operation is open to everyone who
-can sign in, whatever their role. Name the `Permissions` there unless that is what you mean.
+can sign in, whatever their role. Name the `Permissions` there, or implement `IRequiresPermissions` on the input. The build warns (`ARN0106`) of
+one that does more than read and does neither; where it is meant for everyone who signs in, say so with `#pragma warning disable ARN0106`
+around its `[Operation]`.
 
 Not built yet ([12](12-roadmap.md#after-v1)): `IAroniaModule`, `AddModule` and the module builder (`AddContentTypes`,
 `AddMigrations`, `ConfigureModel`); content types and field types from a module (a host has one content model,
