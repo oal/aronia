@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using System.Text.Json.Nodes;
 
 namespace Aronia.Razor;
 
@@ -23,7 +24,7 @@ internal sealed class FragmentView : ComponentBase
     {
         var (component, parameters) = Request.Body;
         builder.OpenComponent<CascadingValue<EditScope?>>(0);
-        builder.AddComponentParameter(1, nameof(CascadingValue<>.Value), Request.Page is { } page ? new EditScope(page.Page.Id, page.Page.Locale, "") : null);
+        builder.AddComponentParameter(1, nameof(CascadingValue<>.Value), Request.Page is { } page ? new EditScope(page.Page.Id, page.Page.Locale, "", page.Page.Document["sys"]?["hints"] as JsonObject) : null);
         builder.AddComponentParameter(2, nameof(CascadingValue<>.IsFixed), true);
         builder.AddComponentParameter(3, nameof(CascadingValue<>.ChildContent), (RenderFragment)(content =>
         {

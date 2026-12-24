@@ -70,7 +70,7 @@ internal static class ViewOf
     {
         if (shared is { } entry)
         {
-            return (sharedLocale ?? scope?.Locale) is { } locale ? new EditScope(entry, locale, "") : null;
+            return (sharedLocale ?? scope?.Locale) is { } locale ? new EditScope(entry, locale, "", scope?.Hints) : null;
         }
         return field is null ? null : scope?.Inside(field, key);
     }

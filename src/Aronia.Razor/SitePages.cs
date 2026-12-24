@@ -271,6 +271,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             PreviewToken = preview?.Token,
             // Marks are for the admin's pane, which reads them; a preview in a tab of its own has plain text.
             Stega = preview?.AdminOrigin is not null,
+            // Hints are for any preview (a tab of its own shows them too); nothing outside one.
+            Hints = preview is not null,
             AssetUrls = _urls,
         }, context.RequestAborted).ConfigureAwait(false);
         var reader = readers.Open(scope with { RateKeys = RateLimiting.CountedKeys(context) }, locale, map.Current.Includes);
