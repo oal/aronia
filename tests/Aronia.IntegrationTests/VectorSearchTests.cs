@@ -746,6 +746,45 @@ public sealed class VectorSearchTests
         Assert.DoesNotContain(provider.Sent, t => t.Contains("Cycling every day", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("feature")]
+    [InlineData("sections")]
+    public async Task Text_in_a_component_leaves_the_index_when_one_of_the_fields_that_hold_it_stops_giving_it(string holder)
+    {
+        var provider = new ConceptEmbeddings();
+        await using var host = await StartVersionedAsync(provider);
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var hero = JsonNode.Parse("""{ "key": "h", "type": "hero", "fields": { "headline": "Cycling every day" } }""")!;
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("held-vector", "Held vector", author, parent: root, extra: new JsonObject
+        {
+            [holder] = holder == "feature" ? hero : new JsonArray(hero),
+        }));
+        const string OfIt = "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid";
+        await IndexUntilAsync(host, async () => await Database.ScalarAsync(host, OfIt, article) > 0);
+        Assert.Contains(provider.Sent, t => t.Contains("Cycling every day", StringComparison.Ordinal));
+
+        // The other field still holds heroes, so the hero's own field stays among those taken.
+        await using var newer = await Versioned.StartAsync(host, "sha256:held", m =>
+        {
+            if (holder == "feature")
+            {
+                Field(m, "article", "feature")["requiresPermission"] = "article.feature";
+            }
+            else
+            {
+                Field(m, "article", "sections")["components"] = new JsonArray("faq");
+            }
+        });
+        provider.Failing = true;
+        provider.Sent.Clear();
+        await Assert.ThrowsAsync<HttpRequestException>(() => newer.Services.GetRequiredService<VectorIndexer>().RunAsync(Ct));
+        Assert.Equal(0, await Database.ScalarAsync(newer, OfIt, article));
+
+        provider.Failing = false;
+        await IndexUntilAsync(newer, async () => await Database.ScalarAsync(newer, OfIt, article) > 0);
+        Assert.DoesNotContain(provider.Sent, t => t.Contains("Cycling every day", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task An_index_with_no_personal_data_in_it_isnt_built_again_when_it_starts_to_remember_its_fields()
     {

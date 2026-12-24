@@ -666,7 +666,7 @@ public sealed class NotifySlack : IEventHandler
     host's own network (Ollama) keeps it there.
   - **When a field becomes personal data** (or gets a visibility), the index holds text it shouldn't. The indexer compares `vector_meta.fields`
     with the applied model on every pass; when they differ it first removes the chunks of the types that had such a
-    field (or a field inside a component or plain object that isn't taken any more), whether or not the provider answers, then builds the index again. An index from before it kept `fields`
+    field (or one inside a component or plain object that isn't taken any more, there or through one of the fields that hold it), whether or not the provider answers, then builds the index again. An index from before it kept `fields`
     is treated as one that held personal data, so upgrading rebuilds it only where the model has some. What a provider already received is
     beyond the host's reach.
   - **After a rolling deploy with such a change**, have the index built once more. A worker still on the previous version of Aronia (the one

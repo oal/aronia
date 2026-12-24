@@ -12,7 +12,7 @@ namespace Aronia.Search.Vector;
 /// </summary>
 internal static class EmbeddedFields
 {
-    /// <summary>The model's fields as the index remembers them: a JSON object of each entry type's keys, and <c>holder.field</c> of what is inside them, in order.</summary>
+    /// <summary>The model's fields as the index remembers them: a JSON object of each entry type's keys, what is inside them as <c>holder.field</c>, and the ways there as <c>holder.field&gt;component</c>, in order.</summary>
     public static string Of(ContentSchema schema) => new JsonObject(Keys(schema, personal: false).Select(t =>
         KeyValuePair.Create(t.Key, (JsonNode?)new JsonArray([.. t.Value.Select(k => (JsonNode)k)])))).ToJsonString();
 
@@ -74,19 +74,28 @@ internal static class EmbeddedFields
         }
     }
 
-    /// <summary>The searchable fields of the components and plain objects a type can hold, at any depth.</summary>
+    /// <summary>The searchable fields of the components and plain objects a type can hold, at any depth, and the fields that lead to them.</summary>
     private static IEnumerable<string> Inside(SearchRules rules, SearchRuleSet root)
     {
         var seen = new HashSet<SearchRuleSet> { root };
         var pending = new Stack<SearchRuleSet>([root]);
         while (pending.TryPop(out var set))
         {
-            foreach (var target in set.Rules.Select(r => r.Child).OfType<SearchChild>().SelectMany(rules.Targets).Where(seen.Add))
+            foreach (var child in set.Rules.Select(r => r.Child).OfType<SearchChild>())
             {
-                pending.Push(target);
-                foreach (var field in target.Fields)
+                foreach (var target in rules.Targets(child).Where(t => t.HasSearchable))
                 {
-                    yield return target.Key + "." + field.Key;
+                    // The way there too: a field that starts to hide what it holds may not be the only one that holds it.
+                    yield return $"{set.Key}.{child.Key}>{target.Key}";
+                    if (!seen.Add(target))
+                    {
+                        continue;
+                    }
+                    pending.Push(target);
+                    foreach (var field in target.Fields)
+                    {
+                        yield return target.Key + "." + field.Key;
+                    }
                 }
             }
         }
