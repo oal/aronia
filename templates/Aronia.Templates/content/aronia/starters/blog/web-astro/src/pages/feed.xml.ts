@@ -31,5 +31,11 @@ export const GET: APIRoute = async (context) => {
     <link>${link(page.entry.sys.url)}</link>
     <description>${text(intro)}</description>${posts.join("")}
   </channel>
-</rss>`, { headers: { "Content-Type": "application/rss+xml; charset=utf-8" } });
+</rss>`, {
+    headers: {
+      "Content-Type": "application/rss+xml; charset=utf-8",
+      // Without an origin (Sites in the host's configuration) links follow the address asked for, which no other visitor may be given.
+      ...(site?.origin ? {} : { "Cache-Control": "no-store" }),
+    },
+  });
 };

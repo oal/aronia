@@ -28,6 +28,18 @@ export const SITE_HEADER = "Aronia-Site";
  */
 export const ENTRY_HEADER = "Aronia-Entry";
 
+/**
+ * A response no shared cache may keep where its status says something went wrong, whatever `Cache-Control` was set before the
+ * status was known; a page, a redirect, a not-found (404) or gone (410) is as it was. The adapters send every response through it.
+ */
+export function uncachedError(response: Response): Response {
+  const cacheControl = response.headers.get("Cache-Control");
+  if (response.status < 400 || response.status === 404 || response.status === 410 || cacheControl === null || /\b(private|no-store)\b/i.test(cacheControl)) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 /** The most hosts a cache remembers as rendering an origin's pages rather than redirecting. */
 const MAX_SHARED_HOSTS = 64;
 

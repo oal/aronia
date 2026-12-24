@@ -50959,6 +50959,12 @@
           },
           {
             "code": "rate_limited",
+            "reason": "tooManySessions",
+            "description": "The person has as many MCP sessions as one may (Aronia:Mcp:MaxSessionsPerPerson), each with a request running or its event stream open.",
+            "hint": "Close an assistant that isn't used, then connect again."
+          },
+          {
+            "code": "rate_limited",
             "reason": "tooManyRequests",
             "description": "Too many requests from the actor, the client or the network in the rate limit's window.",
             "hint": "Wait for Retry-After (RateLimit says what is left), then send fewer requests."

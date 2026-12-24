@@ -71,5 +71,5 @@ export type { ImageFormat, ImageSource, ImageUrlOptions, NamedPreset, PictureImg
 export { verifyWebhook, signWebhook, parseRevalidation, handleRevalidate, createRevalidateHandler, createReplayGuard, WebhookVerificationError } from "./revalidate.js";
 export type { ReplayGuard } from "./revalidate.js";
 export type { RevalidatePayload, RevalidateHandlerOptions, VerifyOptions } from "./revalidate.js";
-export { budgetTags, createTagCache, defaultCacheKey, isProbeHost, ENTRY_HEADER, ORIGIN_HEADER, SITE_HEADER } from "./cache.js";
+export { budgetTags, createTagCache, defaultCacheKey, isProbeHost, uncachedError, ENTRY_HEADER, ORIGIN_HEADER, SITE_HEADER } from "./cache.js";
 export type { TagCache, TagCacheOptions } from "./cache.js";

@@ -12,6 +12,14 @@ function baseOf(site: { origin: string | null }, request: Request): { baseUrl?: 
   return site.origin === null ? { baseUrl: new URL(request.url).origin } : {};
 }
 
+/**
+ * How a shared cache keeps an answer made for the request's host: its site is picked by the host name, so one per host, and
+ * without a configured origin not at all, since its URLs then name whatever host was asked for.
+ */
+function cachingOf(site: { origin: string | null }, shared: string): Record<string, string> {
+  return { "Cache-Control": site.origin === null ? "no-store" : shared, Vary: "Host" };
+}
+
 function unavailable(what: string): Response {
   return new Response(`${what} can't be made right now: the CMS didn't answer.\n`, {
     status: 503,
@@ -45,7 +53,7 @@ export async function sitemapResponse(request: Request): Promise<Response> {
     return new Response(xml, {
       headers: {
         "Content-Type": "application/xml; charset=utf-8",
-        "Cache-Control": "public, max-age=0, s-maxage=3600, stale-while-revalidate=60",
+        ...cachingOf(site, "public, max-age=0, s-maxage=3600, stale-while-revalidate=60"),
         "Cache-Tag": tags.tags.join(","),
         ...(site.indexable ? {} : { "X-Robots-Tag": "noindex" }),
       },
@@ -63,7 +71,7 @@ export async function robotsResponse(request: Request): Promise<Response> {
   try {
     const site = await (await clientForRequest(cms, request)).site();
     return new Response(robots(site, { sitemap: "/sitemap.xml", ...baseOf(site, request) }), {
-      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=0, s-maxage=3600" },
+      headers: { "Content-Type": "text/plain; charset=utf-8", ...cachingOf(site, "public, max-age=0, s-maxage=3600") },
     });
   } catch {
     return unavailable("robots.txt");

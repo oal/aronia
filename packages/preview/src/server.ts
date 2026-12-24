@@ -172,12 +172,20 @@ export function isPreviewToken(value: unknown): value is string {
   return typeof value === "string" && /^arp_[A-Za-z0-9_-]{8,200}$/.test(value);
 }
 
-/** A same-origin relative path to redirect to: starts with one `/`, no scheme, host, backslash or control character. */
+/**
+ * A same-origin relative path to redirect to: starts with one `/`, no scheme, host, backslash, control character or dot
+ * segment (`isLocalPath`), else `/`.
+ */
 export function safeRedirectPath(value: unknown): string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 2048) return "/";
-  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "/";
-  if (/[\\\u0000-\u001f\u007f]/.test(value)) return "/";
-  return value;
+  return typeof value === "string" && value.length <= 2048 && isLocalPath(value) ? value : "/";
+}
+
+/**
+ * Whether a text is a path on whatever origin it is read against, and stays one when a URL parser normalizes it: a dot
+ * segment (`.`, `..`, their `%2e` forms) is taken out there, which leaves `//host` of `/.//host`. No page has one.
+ */
+function isLocalPath(value: string): boolean {
+  return value.startsWith("/") && !value.startsWith("//") && !/[\\\u0000-\u001f\u007f]/.test(value) && !/^[^?#]*\/(?:\.|%2e){1,2}(?:[/?#]|$)/i.test(value);
 }
 
 /** Asks the CMS what a preview token shows. Throws `AroniaError` (`unauthenticated`) for an unknown, expired or revoked token. */
@@ -434,9 +442,9 @@ export async function enterPreview(request: Request, options: PreviewOptions): P
  */
 export const MAX_PREVIEW_SLOTS = 16;
 
-/** A same-origin path with a query parameter set (`aronia_slot`, `aronia_locale`). */
+/** A same-origin path (else `/`) with a query parameter set (`aronia_slot`, `aronia_locale`). */
 function pathWithParam(path: string, name: string, value: string): string {
-  const url = new URL(path, "http://aronia.invalid");
+  const url = new URL(isLocalPath(path) ? path : "/", "http://aronia.invalid");
   url.searchParams.set(name, value);
   return url.pathname + url.search + url.hash;
 }
