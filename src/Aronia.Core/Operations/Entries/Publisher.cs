@@ -840,7 +840,7 @@ internal static class Publisher
             refresh.UnionWith(cascaded);
             refresh.UnionWith(drafted);
             await DraftProjection.RefreshAsync(ctx, [.. first.Concat(outcomes.Where(o => o.After.Type.IsPage && !o.After.Type.IsTreePage)).Select(o => o.After.Entry.Id),
-                .. refresh.Where(id => !written.ContainsKey(id))], ct, lockDraftRoutes: false).ConfigureAwait(false);
+                .. refresh.Where(id => !written.ContainsKey(id))], ct, lockDraftRoutes: false, publishing: changesetId).ConfigureAwait(false);
             await ctx.Content.FlushWritesAsync(ct).ConfigureAwait(false);
             return [.. outcomes.Select(o => written[o.After.Entry.Id])];
         }

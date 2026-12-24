@@ -1066,6 +1066,14 @@ public interface IContentStore
     /// <summary>The canonical draft routes of entries, their own and derived ones, in a layer (in every layer when null).</summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetEntryDraftRoutesAsync(Guid? layerId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// What tree pages' projections into layers need to choose their draft-routes locks before reading, in one query:
+    /// those entries' own canonical routes there, the routes derived from them there, and the layers' own mount rows for
+    /// the sites.
+    /// </summary>
+    ValueTask<IReadOnlyList<DraftRouteRow>> GetDraftRouteLockRowsAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> entryIds,
+        IReadOnlyCollection<string> siteIds, CancellationToken cancellationToken);
+
     /// <summary>The routes some drafted entries derived for others (<see cref="DraftRouteRow.DerivedFrom"/>) in some layers.</summary>
     ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> derivedFrom, CancellationToken cancellationToken);
 
@@ -1094,15 +1102,17 @@ public interface IContentStore
     ValueTask LockDraftRoutesSharedAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Takes the shared side of the draft-routes lock and of some layers' own (<c>draftRoutes:{layer}</c>) locks, in
-    /// that order (transaction-scoped, advisory, held to the end of the transaction): a write projecting drafts into
-    /// layers takes them before it reads the layers' routes, so a write that moves pages in one of those layers (which
-    /// takes that layer's lock exclusively) either committed first or waits for this write. It doesn't exclude another
-    /// such read in those layers, another layer's writes, or a publish that changes published state (which takes the
-    /// global lock exclusively). Returns whether any lock was taken now (it wasn't already held), so what was read
-    /// before it may have changed.
+    /// Takes the global draft-routes lock and some layers' own (<c>draftRoutes:{layer}</c>) locks, in that order
+    /// (transaction-scoped, advisory, held to the end of the transaction), some layers shared and some exclusively. A
+    /// write projecting drafts into layers takes them before it reads the layers' routes, so a write that moves pages in
+    /// one of those layers (which takes that layer's lock exclusively) either committed first or waits for this write.
+    /// Above a quarter of the server's lock table in all, it takes the global lock exclusively instead of any layer lock
+    /// (so a page drafted in very many changesets doesn't run out of locks). It doesn't exclude another shared reader in
+    /// those layers, another layer's writes, or a publish that changes published state (which takes the global lock
+    /// exclusively). Returns whether any lock was taken now (it wasn't already held), so what was read before it may
+    /// have changed.
     /// </summary>
-    ValueTask<bool> LockDraftRoutesLayersSharedAsync(IReadOnlyCollection<Guid> layerIds, CancellationToken cancellationToken);
+    ValueTask<bool> LockDraftRoutesLayersAsync(IReadOnlyCollection<Guid> exclusiveLayers, IReadOnlyCollection<Guid> sharedLayers, CancellationToken cancellationToken);
 
     /// <summary>A layer's own mount for a mount key, with the page it is at, when the layer moves it (an empty path: the layer has no mount where the published one is).</summary>
     ValueTask<DraftRouteRow?> GetLayerMountAsync(Guid layerId, string siteId, string locale, string key, CancellationToken cancellationToken);

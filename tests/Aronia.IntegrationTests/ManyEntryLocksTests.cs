@@ -153,6 +153,57 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await session.Content.LockEntriesAsync(Ids(SmallLockTable.OneByOne + 1), Ct));
     }
 
+    [Fact]
+    public async Task Draft_route_locks_over_very_many_layers_take_the_global_lock_instead()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        await using var session = await BeginAsync(host);
+
+        await session.Content.LockDraftRoutesLayersAsync([], Ids(SmallLockTable.OneByOne + 50), Ct);
+
+        // One exclusive global lock, no layer lock per layer.
+        const string Here = "FROM pg_locks WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+        var key = Migrator.LockKey("aronia:aronia:draftRoutes");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) " + Here));
+        Assert.Equal(1, await Database.ScalarAsync(host, $"SELECT count(*) {Here} AND mode = 'ExclusiveLock' AND ((classid::bigint << 32) | objid::bigint) = {key}"));
+        await using var other = await BeginAsync(host);
+        var waiting = other.Content.LockDraftRoutesLayersAsync([], [Guid.CreateVersion7()], Ct).AsTask();
+        await WaitingAsync(host);
+        await session.RollbackAsync(Ct);
+        await waiting.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
+    [Fact]
+    public async Task Publishing_a_page_drafted_in_very_many_changesets_takes_the_global_lock()
+    {
+        SkipOnSqlite();
+        await using var host = await server.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var page = await Routes.PageAsync(host, "p", root);
+        var other = await Routes.PageAsync(host, "q", root);
+        using var gate = new SemaphoreSlim(8);
+        await Task.WhenAll(Enumerable.Range(0, 1500).Select(async i =>
+        {
+            await gate.WaitAsync(Ct);
+            try
+            {
+                var cs = await Cs.CreateAsync(host, "C" + i);
+                (await Cs.PatchAsync(host, page, cs, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }));
+        var publish = await Cs.CreateAsync(host, "Publish");
+        (await Cs.PatchAsync(host, page, publish, new JsonObject { ["heading"] = "New" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, other, publish, new JsonObject { ["heading"] = "New" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{publish}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
     /// <summary>
     /// A page's move locks the page, then its subtree. A writer who waits for the page meanwhile doesn't hold a share of the
     /// covering lock, or the two would wait for each other.

@@ -110,18 +110,23 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    side and, before reading, the shared side of the layer it projects into: a publish that changes only fields others don't
    derive from (a heading, say) reprojects a drafted page into its layers without the global exclusive lock, and a path
    change in any of those layers (a rename or move, first or not) must take turns with that projection rather than fall on
-   either side of it. The layers' shared locks are taken in one statement with the global one, in layer id order, since a
-   publish or a plan projects many entries into the same few layers; no lock is per entry. A write that moves pages in a layer
-   (a slug or route field, a place, a tree page's path, a mount, or a reference prefix), drafts or stops drafting mount
+   either side of it. The layers' locks are taken in one statement with the global one, in layer id order, since a
+   publish or a plan projects many entries into the same few layers; no lock is per entry. Above a quarter of the server's
+   lock table in all, a transaction takes the global lock exclusively instead of any layer lock, so a page drafted in very
+   many changesets doesn't run out of locks; this is decided before any layer lock is taken. A write that moves pages in a
+   layer (a slug or route field, a place, a tree page's path, a mount, or a reference prefix), drafts or stops drafting mount
    settings, adds a locale to a tree page, or removes a layer's own routes (undoing a draft, an abandon, the end of its
-   publish) takes that layer's exclusive lock too: before reading when what it writes already shows this (a route field
-   changed, a move, a mount or prefix source draft, a new locale), and otherwise when the routes it built differ from the
-   layer's own so far. A move recorded in a changeset under another parent takes its layer's before its cycle check, which reads
+   publish) takes that layer's exclusive lock too: before reading, from the entry's own rows in the layer (its draft's last
+   segment differs from its current slug, or it has routes derived from it) and from what its drafts show (a route field, a
+   move, a mount or prefix source draft, a new locale, a first path where the layer has a mount, or no drafts left). The
+   read is one query; a tree page's slug is changed only by its own writers, which hold its entry lock, so reading that
+   before the lock is safe. Ordinary draft writes, creates, publications and renames therefore never hold a layer's shared
+   lock and then ask for it exclusively. A move recorded in a changeset under another parent takes its layer's before its cycle check, which reads
    the changeset's own moves (#211): two moves into one changeset that would put two pages under each other take turns, and the
    second sees the first (the move's projection takes the same lock anyway). A draft write that derives nothing takes neither.
    They are taken after the transaction's first write, so the waiter's transaction id may be older than the holder's. That
    orders nothing a consumer relies on: the two write no entry in common, and the locks guard derived rows only, which no event
-   describes. Everything derived is read after taking them, and they are held to the commit, so whoever comes second reads what
+   describes. What a projection derives from routes is read after taking them, and they are held to the commit, so whoever comes second reads what
    the first committed. A publish takes the global lock exclusive when what it publishes can change other entries' drafted
    documents or routes (a tree page's path, place or effective visibility, going live or coming down, a moved anchor, or a
    changed reference prefix or mount), done after its published writes and before it reads the drafted pages it projects again:
@@ -131,17 +136,20 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    own draft in a layer (its drafts were published or spent), and the pages that layer derives routes for then follow the
    nearest page above them it drafts again; so publishing takes the exclusive lock of each layer whose draft it drops
    (`draftRoutes:{layer}`, in layer order) before writing any draft document. A publish that changes only fields others don't
-   derive from (a heading, say) takes no exclusive lock over other layers and waits for no plan, but takes the shared side of
-   the lock of each layer whose drafted page it projects again, before it reads those routes; a heading publish that spends a
-   shared draft takes the shared layer's exclusive lock, as a rename there does. The shared sides can't
+   derive from (a heading, say) takes no global exclusive lock, but takes the shared side of the lock of each layer whose
+   drafted page it projects again, before it reads those routes, so it waits for a plan or other operation that holds one of
+   those layers exclusively, just as it waits for a rename there; a heading publish that spends a shared draft takes the
+   shared layer's exclusive lock, as a rename there does. The shared sides can't
    close a cycle with the locks above, which are all taken before the first write, nor with draft documents and routes, which
    are written only after them; a layer's exclusive lock can close one with the placement lock, when a plan's step holds it
    and its next step waits for a placement lock that a create in the same layer holds while waiting for the layer's lock
    (the executor retries, up to four attempts). The covering lock (#179) is one of those: shares are
    only tried for (or, in a turn, waited for before the first write), and it is asked for exclusively only with entry locks, before
-   the first write, so a holder of the draft-routes locks never waits for it. A transaction that writes drafts and then
-   needs one of them, or needs a layer's exclusive after holding its shared side (a plan's steps, a rename that didn't know
-   until it built the routes, `changesets.addEntry` with a discard), can deadlock with another one, and is retried.
+   the first write, so a holder of the draft-routes locks never waits for it. Ordinary writes decide their layer lock before
+   taking it and never upgrade; a transaction that writes drafts and then needs a lock it didn't take (a plan whose steps
+   first take a layer shared and then change a path in it, or need the global lock after a step held it shared, or
+   `changesets.addEntry` with a discard) can deadlock with another such transaction, and is retried; four deadlocks in one
+   call answer 500.
 3. Row locks of identity rows, in the order users → (the role managers' lock) → the token lock (advisory, per schema)
    → connections (`authorizations`) and their grants (`oauth_grants`) → sessions and tokens. Between the user's row and the connections sits the role managers' lock (advisory, exclusive,
    `roleManagers`, M15-B2): `users.setRoles`, `users.disable` and `users.delete` take it after the target user's row

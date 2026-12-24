@@ -31,6 +31,9 @@ internal sealed class DraftProjectionCache
 
     public DraftProjectionCache(OperationContext ctx) => _ctx = ctx;
 
+    /// <summary>The layers whose draft-routes lock the batch already holds (its projections take none of their own).</summary>
+    public HashSet<Guid> LockedLayers { get; } = [];
+
     /// <summary>Reads the routes, derived routes, drafted children and mounts for <paramref name="ids"/> and their parents in one statement each.</summary>
     public async ValueTask InitializeAsync(IReadOnlyCollection<Guid> ids, IReadOnlyDictionary<Guid, EntryInputs> inputs,
         IReadOnlyCollection<Guid> parentIds, IReadOnlyCollection<Guid> layers, CancellationToken ct)
