@@ -278,10 +278,10 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             -- published document: a changeset's view reads such an entry from its shared draft), the shared draft
             -- document's title when there is one (not a tombstone); else the published one's.
             SELECT v.shared, k.entry_id, k.locale, nullif(coalesce(
-                       (SELECT min(dd.sort_keys ->> 'sys.title') FROM aronia.draft_documents dd
+                       (SELECT min(nullif(dd.sort_keys ->> 'sys.title', '!!')) FROM aronia.draft_documents dd
                         WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM aronia.parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
                           AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone),
-                       (SELECT min(pd.sort_keys ->> 'sys.title') FROM aronia.published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale)), '!!') AS title
+                       (SELECT min(nullif(pd.sort_keys ->> 'sys.title', '!!')) FROM aronia.published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale)), '!!') AS title
             FROM (SELECT DISTINCT entry_id, locale FROM aronia.draft_documents UNION SELECT entry_id, locale FROM aronia.published_documents) k
             CROSS JOIN views v
             WHERE k.entry_id = ANY($1)
