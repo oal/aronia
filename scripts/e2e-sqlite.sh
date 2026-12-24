@@ -54,12 +54,11 @@ cleanup() {
   [[ $status -ne 0 ]] && echo "Logs are in $WORK (cms.log, other.log, web.log)." >&2
   exit $status
 }
-trap cleanup EXIT INT TERM
-
 # Another process's host on a port would answer the checks below.
 for port in "$CMS_PORT" "$OTHER_PORT" "$WEB_PORT" "$HOOK_PORT" "$PG_PORT"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_SQLITE_*_PORT)"; fi
 done
+trap cleanup EXIT INT TERM
 
 # site URL DATABASE FOLDER [VAR=VALUE…]: the environment of a production host, one variable a line.
 site() {

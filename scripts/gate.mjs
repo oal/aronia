@@ -136,9 +136,9 @@ async function fullGateLock(sharedDir, root, branch, stop, write) {
 async function acquireNamedLock(sharedDir, name, stop, write, label = name) {
   const fd = openLock(path.join(sharedDir, "names", `${name}.lock`));
   try {
-    if (tryFlock(fd)) return { release: makeRelease(fd) };
+    if (tryFlock(fd)) return { fd, release: makeRelease(fd) };
     if (write) write(`Waiting for another gate holding ${label}...\n`);
-    if (await waitFlock(fd, stop)) return { release: makeRelease(fd) };
+    if (await waitFlock(fd, stop)) return { fd, release: makeRelease(fd) };
     closeQuietly(fd);
     return null;
   } catch (e) { closeQuietly(fd); throw e; }
@@ -172,7 +172,7 @@ async function acquireSlot(sharedDir, count, stop) {
     }
     await Promise.allSettled(pending);
   }
-  return winner ? { release: makeRelease(winner.fd) } : null;
+  return winner ? { fd: winner.fd, release: makeRelease(winner.fd) } : null;
 }
 function probePortOn(port, host) {
   return new Promise((resolve) => {
@@ -183,7 +183,7 @@ function probePortOn(port, host) {
 }
 const probePort = async (port) => (await probePortOn(port, "127.0.0.1")) && (await probePortOn(port, "::1"));
 async function reservePorts(sharedDir, families, stop, options = {}) {
-  if (!families?.length) return { env: {}, release: () => {} };
+  if (!families?.length) return { env: {}, lockFds: [], release: () => {} };
   const rng = options.rng ?? Math.random, probe = options.probePort ?? probePort;
   const lo = options.range?.[0] ?? 10000, max = options.range?.[1] ?? 30000;
   const used = new Set(), fds = [], env = {};
@@ -214,7 +214,7 @@ async function reservePorts(sharedDir, families, stop, options = {}) {
       env[family.env] = String(chosen.base);
     }
     let released = false;
-    return { env, release() { if (!released) { released = true; releaseAll(); } } };
+    return { env, lockFds: [...fds], release() { if (!released) { released = true; releaseAll(); } } };
   } catch (e) { releaseAll(); throw e; }
 }
 function readMemory(options) {
@@ -334,15 +334,17 @@ async function waitForActiveSteps(sharedDir, root, stop, write) {
     return true;
   } finally { closeQuietly(fd); }
 }
-async function runShell(ctx, step, command, logPath, dynamic) {
+async function runShell(ctx, step, command, logPath, dynamic, locks = []) {
   const start = fs.existsSync(logPath) ? fs.statSync(logPath).size : 0;
   fs.appendFileSync(logPath, `\n$ ${command}\n`);
   const config = {
     command, env: environmentForStep(step, ctx.callerEnv, dynamic), cwd: ctx.root, logPath, graceMs: ctx.stopGraceMs,
     activeLock: activeLockFile(ctx.sharedDir, ctx.root),
   };
+  // The supervisor inherits the locks the step and gate hold, so a killed gate frees none before the step has stopped.
+  const inherited = [...new Set([...(ctx.gateFds || []), ...locks])].filter((fd) => Number.isInteger(fd) && fd >= 0);
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "__supervise", JSON.stringify(config)], {
-    cwd: ctx.root, env: process.env, detached: true, stdio: ["pipe", "pipe", "pipe"],
+    cwd: ctx.root, env: process.env, detached: true, stdio: ["pipe", "pipe", "pipe", ...inherited],
   });
   const entry = { child };
   ctx.active.add(entry);
@@ -389,7 +391,7 @@ function seededFailure(ctx, step, failed) {
   return failed.some((test) => looksSeededMessage(test.message || "") ||
     ctx.sourceCache.get(dir).some((text) => looksSeededSource(text) && test.fqn.split(".").some((n) => new RegExp(`\\bclass\\s+${n}\\b`).test(text))));
 }
-async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
+async function executeDotnetStep(ctx, state, logPath, dynamic, finish, locks = []) {
   const step = state.step, trxDir = path.join(ctx.logsDir, "trx");
   fs.mkdirSync(trxDir, { recursive: true });
   let attempt = 0;
@@ -397,7 +399,7 @@ async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
     const { filter, runSettings } = testArguments(step, retryFilter);
     const tag = attempt++ === 0 ? "initial" : `retry-${attempt - 1}`, trxFile = `${step.name}-${tag}.trx`, trxPath = path.join(trxDir, trxFile);
     const args = ` --logger ${shellQuote(`trx;LogFileName=${trxFile}`)} --results-directory ${shellQuote(trxDir)}${filter ? ` --filter ${shellQuote(filter)}` : ""}${runSettings ? ` -- ${runSettings}` : ""}`;
-    const run = await runShell(ctx, step, `${step.command}${args}`, logPath, dynamic);
+    const run = await runShell(ctx, step, `${step.command}${args}`, logPath, dynamic, locks);
     let xml = null;
     try { xml = fs.readFileSync(trxPath, "utf8"); } catch { /* missing */ }
     return { run, xml };
@@ -409,7 +411,7 @@ async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
     const missing = missingRequiredTests(verdict.trx, step.requiredTests);
     if (missing.length) return finish("failed", { reason: `named test(s) did not run: ${missing.join(", ")}` });
     if (step.after) {
-      const after = await runShell(ctx, step, step.after, logPath, dynamic);
+      const after = await runShell(ctx, step, step.after, logPath, dynamic, locks);
       if (ctx.stop.stopped) return { aborted: true };
       if (after.code !== 0) return finish("failed", { reason: `after command exited ${after.code}` });
     }
@@ -452,22 +454,24 @@ const emptyRow = (name, result, extra = {}) => ({
   name, result, queueSeconds: 0, runSeconds: 0, failedTests: [], flakyTests: [], log: null, reused: false, reason: null, retries: 0, ...extra,
 });
 async function executeStep(ctx, state) {
-  const step = state.step, logPath = path.join(ctx.logsDir, `${step.name}.log`), releases = [];
+  const step = state.step, logPath = path.join(ctx.logsDir, `${step.name}.log`), releases = [], stepFds = [];
   try {
     if (!(await waitForMemory(ctx, step.name))) return { aborted: true };
     for (const name of [...(step.nameLocks || [])].sort()) {
       const lock = await acquireNamedLock(ctx.sharedDir, name, ctx.stop, ctx.write, name);
       if (!lock) return { aborted: true };
       releases.push(lock.release);
+      stepFds.push(lock.fd);
     }
     const ports = await reservePorts(ctx.sharedDir, step.ports, ctx.stop, ctx.portOptions);
     if (!ports) return { aborted: true };
     releases.push(ports.release);
+    stepFds.push(...(ports.lockFds || []));
     for (;;) {
       if (!(await waitForMemory(ctx, step.name))) return { aborted: true };
       const slot = await acquireSlot(ctx.sharedDir, ctx.slots, ctx.stop);
       if (!slot) return { aborted: true };
-      if (memoryOk(ctx)) { releases.push(slot.release); break; }
+      if (memoryOk(ctx)) { releases.push(slot.release); stepFds.push(slot.fd); break; }
       slot.release();
     }
     if (ctx.stop.stopped) return { aborted: true };
@@ -477,11 +481,11 @@ async function executeStep(ctx, state) {
     const finish = (result, extra = {}) => ({ row: emptyRow(step.name, result, {
       queueSeconds, runSeconds: Math.max(0, (Date.now() - startedAt) / 1000), log: displayPath(ctx.root, logPath), ...extra,
     }) });
-    if (step.dotnetTest) return await executeDotnetStep(ctx, state, logPath, ports.env, finish);
+    if (step.dotnetTest) return await executeDotnetStep(ctx, state, logPath, ports.env, finish, stepFds);
     let retries = 0, flakyRetry = false;
     const maxRetries = 3;
     for (;;) {
-      const run = await runShell(ctx, step, step.command, logPath, ports.env);
+      const run = await runShell(ctx, step, step.command, logPath, ports.env, stepFds);
       if (ctx.stop.stopped) return { aborted: true };
       if (run.code === 0) {
         if (flakyRetry) return finish("flaky", { retries, flakyTests: [step.name] });
@@ -593,7 +597,7 @@ async function runGate(options) {
     fs.mkdirSync(logsDir, { recursive: true });
     const ctx = {
       root, sharedDir, logsDir, options: { ...options, minMemoryBytes }, callerEnv, slots, stop, active: new Set(),
-      portOptions: options.portOptions || {}, write, sourceCache: new Map(), stopGraceMs,
+      portOptions: options.portOptions || {}, write, sourceCache: new Map(), stopGraceMs, gateFds: options.gateFds || [],
     };
     let signalName = null, wakeResolve = null;
     const wake = () => { if (wakeResolve) { const r = wakeResolve; wakeResolve = null; r(); } };
@@ -861,6 +865,7 @@ async function runCli(argv, options = {}) {
       return await runGate({
         root, selected: selection.selected, excluded: selection.excluded, mode: selection.mode, base: args.base,
         fresh: args.fresh, nightly: args.nightly, callerEnv: env, stdout: out, stderr: err, worktreeLock: lock,
+        gateFds: fullLock ? [fullLock.fd] : [],
         skipCleanCheck: true, slots: options.slots, minMemoryBytes: options.minMemoryBytes,
         availableMemoryBytes: options.availableMemoryBytes, memoryPollMs: options.memoryPollMs, stopGraceMs: options.stopGraceMs,
         logsDir: options.logsDir, sharedDir: options.sharedDir, versions: options.versions, portOptions: options.portOptions,

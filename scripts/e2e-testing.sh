@@ -49,11 +49,10 @@ cleanup() {
   [[ $status -ne 0 ]] && echo "Logs are in $WORK (cms.log, web.log, playwright.log)." >&2
   exit $status
 }
-trap cleanup EXIT INT TERM
-
 for port in "$PG_PORT" "$CMS_PORT" "$WEB_PORT"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_TESTING_*_PORT)"; fi
 done
+trap cleanup EXIT INT TERM
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cd "$ROOT"

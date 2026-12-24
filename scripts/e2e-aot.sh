@@ -50,13 +50,12 @@ cleanup() {
   [[ $status -ne 0 ]] && echo "Logs are in $WORK (publish.log, cms.log)." >&2
   exit $status
 }
-trap cleanup EXIT INT TERM
-
 # Another process's host on the port would answer every check below.
 for port in "$PG_PORT" "$CMS_PORT" "${ARONIA_E2E_MCP_PG_PORT:-55433}" "${ARONIA_E2E_MCP_CMS_PORT:-5183}" "${ARONIA_E2E_MCP_OIDC_PORT:-3290}" \
   "${ARONIA_E2E_ADMIN_PG_PORT:-55434}" "${ARONIA_E2E_ADMIN_CMS_PORT:-5184}" "${ARONIA_E2E_ADMIN_OIDC_PORT:-3291}" "${ARONIA_E2E_ADMIN_WEB_PORT:-3292}" "${ARONIA_E2E_ADMIN_MODEL_PORT:-3293}"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_{AOT,MCP,ADMIN}_*_PORT)"; fi
 done
+trap cleanup EXIT INT TERM
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cd "$ROOT"

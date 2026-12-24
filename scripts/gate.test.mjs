@@ -131,14 +131,15 @@ function dotnetStep(name, fake, mode, extra = {}) {
   return step(name, `node '${fake}' ${mode}`, { kind: "dotnet-test", dotnetTest: true, project: extra.project || "Aronia.Core.Tests", ...extra });
 }
 
-function spawnGateChild(options, aux, timeoutMs = 15000) {
+function spawnGateChild(options, aux, timeoutMs = 15000, inherited = []) {
   const runner = path.join(aux, "runner.mjs");
   if (!fs.existsSync(runner)) {
     fs.writeFileSync(runner, `import fs from "node:fs";\nimport { runGate } from ${JSON.stringify(gateUrl)};\nconst o = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));\nconst r = await runGate(o);\nprocess.exitCode = r.exitCode;\n`);
   }
   const file = path.join(aux, `opts-${Math.random().toString(16).slice(2)}.json`);
-  fs.writeFileSync(file, JSON.stringify(options));
-  const child = spawn(process.execPath, [runner, file], { stdio: ["ignore", "pipe", "pipe"] });
+  const childOptions = inherited.length ? { ...options, gateFds: inherited.map((_, i) => 3 + i) } : options;
+  fs.writeFileSync(file, JSON.stringify(childOptions));
+  const child = spawn(process.execPath, [runner, file], { stdio: ["ignore", "pipe", "pipe", ...inherited] });
   let out = "", err = "";
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (err += d));
@@ -151,6 +152,7 @@ function spawnGateChild(options, aux, timeoutMs = 15000) {
     }),
   };
 }
+
 async function waitFile(file, ms = 5000) {
   const end = Date.now() + ms;
   while (!fs.existsSync(file)) {
@@ -1147,6 +1149,33 @@ exit 1`);
   assert.ok(!/volume rm|rm -f/.test(calls), `touched resources before the port check: ${calls}`);
 });
 
+test("other E2E scripts refuse a busy port before setting their cleanup trap", async (t) => {
+  const cases = [
+    { script: "scripts/e2e-aot.sh", variable: "ARONIA_E2E_AOT_CMS_PORT" },
+    { script: "scripts/e2e-razor.sh", variable: "ARONIA_E2E_RAZOR_PORT" },
+    { script: "scripts/e2e-sqlite.sh", variable: "ARONIA_E2E_SQLITE_CMS_PORT" },
+    { script: "scripts/e2e-testing.sh", variable: "ARONIA_E2E_TESTING_CMS_PORT" },
+  ];
+  for (const { script, variable } of cases) {
+    const aux = tempDir(t), { bin, log } = fakePodman(aux, "exit 0");
+    const server = net.createServer();
+    await new Promise((resolve, reject) => { server.once("error", reject); server.listen({ port: 0, host: "127.0.0.1", exclusive: true }, resolve); });
+    const port = server.address().port;
+    const r = spawnSync("bash", [path.join(repoRoot, script)], {
+      cwd: repoRoot, encoding: "utf8", timeout: 15000,
+      env: {
+        ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, [variable]: String(port),
+        ARONIA_E2E_SQLITE_MOVE: "1", HOME: path.join(aux, "home"),
+      },
+    });
+    await new Promise((resolve) => server.close(resolve));
+    assert.notEqual(r.status, 0, `${script}: ${r.stdout}`);
+    assert.ok(r.stderr.includes(`port ${port} is in use`), `${script}: ${r.stderr}`);
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+    assert.equal(calls, "", `${script} ran cleanup or another container command before its port check: ${calls}`);
+  }
+});
+
 test("e2e-template cleanup removes only AppHost containers on its volume and marks a failed aspire start as owned", (t) => {
   const aux = tempDir(t), { bin, fake, log } = fakePodman(aux, `if [[ "$1" == ps ]]; then
   if [[ "$*" == *"--filter volume=$OWNED_VOLUME"* ]]; then
@@ -1404,6 +1433,64 @@ test("--no-renames: a renamed source file still selects its old path's steps", a
   assert.equal(plan.exitCode, 0, err.text);
   assert.match(out.text, /e2e-admin: selected/);
   assert.match(out.text, /e2e-sqlite: left out/);
+});
+
+test("a killed gate's slot stays held until its step has stopped", async (t) => {
+  const repoA = makeRepo(t, "slot-a"), repoB = makeRepo(t, "slot-b"), aux = tempDir(t), shared = path.join(aux, "shared");
+  const started = path.join(aux, "started"), cleaned = path.join(aux, "cleaned"), saw = path.join(aux, "saw");
+  const trap = path.join(aux, "trap.mjs"), probe = path.join(aux, "probe.mjs");
+  fs.writeFileSync(trap, `import fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(started)}, "1");
+process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(cleaned)}, "1"); process.exit(0); }, 900));
+setInterval(() => {}, 1000);
+`);
+  fs.writeFileSync(probe, `import fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(saw)}, fs.existsSync(${JSON.stringify(cleaned)}) ? "1" : "0");
+`);
+  const gate1 = spawnGateChild({
+    root: repoA, sharedDir: shared, logsDir: path.join(aux, "logs-1"), minMemoryBytes: 0, slots: 1, versions,
+    stopGraceMs: 5000, fresh: true, handleSignals: false, selected: selectedOf([step("long-step", `node '${trap}'`)]),
+  }, aux);
+  await waitFile(started);
+  gate1.child.kill("SIGKILL");
+  const killed = await gate1.done;
+  assert.equal(killed.signal, "SIGKILL");
+  const gate2 = spawnGateChild({
+    root: repoB, sharedDir: shared, logsDir: path.join(aux, "logs-2"), minMemoryBytes: 0, slots: 1, versions,
+    stopGraceMs: 5000, fresh: true, handleSignals: false, selected: selectedOf([step("quick-step", `node '${probe}'`)]),
+  }, aux);
+  const done2 = await gate2.done;
+  assert.equal(done2.code, 0, done2.err);
+  assert.equal(fs.readFileSync(saw, "utf8"), "1", "the next gate took the slot before the killed gate's step had stopped");
+  assert.ok(fs.existsSync(cleaned), "the stopped step's cleanup didn't finish");
+});
+
+test("a killed gate keeps its inherited full-gate lock until the step has stopped", async (t) => {
+  const aux = tempDir(t), shared = path.join(aux, "shared");
+  const repoA = makeRepo(t, "full-a"), repoB = makeRepo(t, "full-b");
+  const started = path.join(aux, "started"), cleaned = path.join(aux, "cleaned");
+  const trap = path.join(aux, "trap.mjs");
+  fs.writeFileSync(trap, `import fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(started)}, "1");
+process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(cleaned)}, "1"); process.exit(0); }, 900));
+setInterval(() => {}, 1000);
+`);
+  const makeStop = () => { const fns = new Set(); return { stopped: false, onStop(f) { fns.add(f); return () => fns.delete(f); }, stop() { this.stopped = true; for (const f of [...fns]) f(); } }; };
+  const full = await fullGateLock(shared, repoA, "gate/a", makeStop(), () => {});
+  assert.ok(Number.isInteger(full.fd), "the full-gate lock names its descriptor");
+  const gate = spawnGateChild({
+    root: repoA, sharedDir: shared, logsDir: path.join(aux, "logs"), minMemoryBytes: 0, slots: 1, versions,
+    stopGraceMs: 5000, fresh: true, handleSignals: false, selected: selectedOf([step("long-step", `node '${trap}'`)]),
+  }, aux, 15000, [full.fd]);
+  await waitFile(started);
+  full.release();
+  gate.child.kill("SIGKILL");
+  const killed = await gate.done;
+  assert.equal(killed.signal, "SIGKILL");
+  const second = await fullGateLock(shared, repoB, "gate/b", makeStop(), () => {});
+  assert.ok(second, "the next full gate acquires the lock once the step has stopped");
+  assert.ok(fs.existsSync(cleaned), "the next full gate took the lock before the killed gate's step had stopped");
+  second.release();
 });
 
 test("SIGKILL or SIGHUP of the gate stops its step group and blocks the next gate in that worktree until gone", async (t) => {
