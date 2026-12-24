@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
 using Aronia.Plans;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -310,5 +311,70 @@ public sealed class AuthoringApiTests
         Assert.False((bool)done["result"]!["published"]!);
         Assert.Equal(4, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE type = 'author'"));
         (await host.Authoring.PostJson($"runs/{run["id"]}/cancel")).Problem(HttpStatusCode.Conflict, "conflict", "runFinished");
+    }
+
+    [Theory]
+    [InlineData("disable", false), InlineData("disable", true)]
+    [InlineData("delete", false), InlineData("delete", true)]
+    public async Task A_users_runs_end_with_them_and_a_later_user_with_their_address_has_none_of_them(string how, bool claimed)
+    {
+        const string Ola = "ola@example.com";
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Plans:DryRunStepLimit"] = "2",
+            [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
+        });
+        var plan = new JsonObject { ["plan"] = System.Text.Json.JsonSerializer.SerializeToNode(AuthorsPlan(4, publish: false), Aronia.Json.AroniaJson.Context.PlanDocument) };
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.users (id, email, name, created_at) VALUES ($1, $1, 'Ola', $2)", Ola, host.Clock.GetUtcNow());
+        using var ola = Client(host, await host.Services.IssueUserTokenAsync(Ola, Ola, ["admin"], ct));
+        var run = (string)(await ola.PostJson("plans/apply", plan)).Expect(HttpStatusCode.Accepted).Json["run"]!["id"]!;
+
+        if (claimed)
+        {
+            // A worker has it, and stops before it wrote anything.
+            await using var session = await host.Services.GetRequiredService<Aronia.Storage.IStorage>().BeginAsync(ct);
+            Assert.NotNull(await session.Operations.ClaimRunAsync(host.Clock, RunProcessor.Lease, ct));
+            await session.CommitAsync(ct);
+        }
+        (await host.Authoring.PostJson($"users/{Ola}/{how}")).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(RunProcessor.Lease + TimeSpan.FromMinutes(1));
+        Assert.Equal(claimed ? 1 : 0, await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(ct));
+        var ended = (await host.Authoring.GetJson($"runs/{run}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(claimed ? "failed" : "cancelled", (string?)ended["state"]);
+        Assert.DoesNotContain(Ola, ended.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE type = 'author'"));
+
+        if (how == "delete")
+        {
+            Assert.StartsWith("deleted-user:", await Database.ScalarTextAsync(host, "SELECT actor ->> 'id' FROM aronia.runs"), StringComparison.Ordinal);
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.runs WHERE CAST(actor AS text) LIKE '%ola@example.com%'"));
+            await Database.ExecuteAsync(host, "INSERT INTO aronia.users (id, email, name, created_at) VALUES ($1, $1, 'Ola', $2)", Ola, host.Clock.GetUtcNow());
+            using var later = Client(host, await host.Services.IssueUserTokenAsync(Ola, Ola, ["admin"], ct));
+            Assert.Empty((await later.GetJson("runs")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+            (await later.GetJson($"runs/{run}")).Problem(HttpStatusCode.NotFound, "not_found", "run");
+        }
+    }
+
+    [Fact]
+    public async Task Reading_everyones_runs_doesnt_cancel_them()
+    {
+        const string Auditor = "auditor@example.com";
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Plans:DryRunStepLimit"] = "2",
+            ["Aronia:Access:Roles:auditor:0"] = "content.read",
+            ["Aronia:Access:Roles:auditor:1"] = "audit.read",
+            [$"Aronia:Access:Grants:{Auditor}:Roles:0"] = "auditor",
+        });
+        var plan = new JsonObject { ["plan"] = System.Text.Json.JsonSerializer.SerializeToNode(AuthorsPlan(4, publish: false), Aronia.Json.AroniaJson.Context.PlanDocument) };
+        var run = (await host.Authoring.PostJson("plans/apply", plan)).Expect(HttpStatusCode.Accepted).Json["run"]!;
+        using var auditor = Client(host, await host.Services.IssueUserTokenAsync(Auditor, Auditor, ["admin"], TestContext.Current.CancellationToken));
+
+        Assert.Equal("queued", (string?)(await auditor.GetJson($"runs/{run["id"]}")).Expect(HttpStatusCode.OK).Json["state"]);
+        (await auditor.PostJson($"runs/{run["id"]}/cancel")).Problem(HttpStatusCode.NotFound, "not_found", "run");
+        Assert.Equal("queued", (string?)(await host.Authoring.GetJson($"runs/{run["id"]}")).Expect(HttpStatusCode.OK).Json["state"]);
+
+        Assert.Equal("cancelled", (string?)(await host.Authoring.PostJson($"runs/{run["id"]}/cancel")).Expect(HttpStatusCode.OK).Json["state"]);
     }
 }

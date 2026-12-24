@@ -36,3 +36,6 @@ storybook-static/
 # Playwright output (samples/web/e2e)
 test-results/
 playwright-report/
+
+# A file that is there for a moment at the start of a pnpm command.
+/_tmp_*

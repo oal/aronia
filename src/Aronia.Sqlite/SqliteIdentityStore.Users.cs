@@ -129,6 +129,8 @@ internal sealed partial class SqliteIdentityStore
         {
             await WriteAsync($"UPDATE {table} SET {column} = {Pseudonymized(column, "$.")} WHERE {column} ->> 'id' = $1", ct, names).ConfigureAwait(false);
         }
+        // Their runs, until they are pruned (a run holds its whole actor, with the name): whoever gets the address later finds none of them.
+        await WriteAsync($"UPDATE runs SET actor = json_set({Pseudonymized("actor", "$.")}, '$.name', $2) WHERE actor ->> 'id' = $1", ct, names).ConfigureAwait(false);
         await WriteAsync("UPDATE recovery_requests SET actor_name = $2 WHERE actor_name = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         // Throttles and queued recovery requests keyed by their address go.
         await WriteAsync("DELETE FROM throttle_hits WHERE key IN ('invite:' || $1, 'recover:' || $1)", ct, Sql.Text(id)).ConfigureAwait(false);

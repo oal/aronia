@@ -1639,7 +1639,9 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   deletion reads only the events that name the user. The operation's own events (`user.deleted`, and
   `authorization.revoked` for each connection revoked with the user) name only the pseudonym. Identity rows that name
   the user as who did something (`users.invited_by`, `user_links.created_by`, `api_tokens.created_by`) name the
-  pseudonym too, and the throttles and queued recovery requests keyed by their address are removed. Content records
+  pseudonym too, as do their runs (whose run it is goes by the id, so a later user with the address has none of them), and the throttles and queued recovery requests keyed by their address are removed. What a
+  run stores of how it went calls them "whoever started the run". It can still name the owner of a changeset without a title, or who had an
+  entry open, until the run is pruned. Content records
   (versions, drafts, changesets) and platform rows (`job_runs.actor`, `webhooks.created_by`, `blobs.created_by`) keep
   the actor reference they were written with, and an idempotency key's stored result (24 hours) keeps the response
   as sent, without a secret it showed once.

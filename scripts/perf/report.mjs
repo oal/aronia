@@ -106,7 +106,8 @@ function release(folder, version) {
 function releasesTable() {
   const all = measured().flatMap(v => resultsIn(join(releases, v)));
   const groups = Map.groupBy(all, r => `${r.profile}, ${r.machine}`);
-  const extra = [['A page allocates', 'site: a page', 'allocatedMB', 'MB'], ['1 000 pages', 'site: 1 000 pages, 16 at once', 'p50', 's']], shown = [...columns, ...extra];
+  const extra = [['A page allocates', 'site: a page', 'allocatedMB', 'MB'], ['1 000 pages', 'site: 1 000 pages, 16 at once', 'p50', 's'],
+    ['A cached page', 'site: a page, cached', 'p50'], ['1 000 cached pages', 'site: 1 000 pages, 16 at once, cached', 'p50']], shown = [...columns, ...extra];
   const body = [...groups].map(([name, runs]) => `\n## ${name}\n\n${lines(['Release', ...shown.map(c => c[0]), 'Empty', 'At most', 'After the work'], runs.map(r => [`[${r.release}](releases/${r.release}) \`${r.commit}\`${r.failures.length ? ` (${r.failures.length} failed)` : ''}`, ...shown.map(c => cell(r, c)), ...memory(r)]))}`);
   writeFileSync(releasesFile, `# Everyday work, release by release\n\nWritten by \`scripts/perf/release.sh\` from the results in [releases](releases): don't edit it. Every release is measured on the same\nsmall machine by the same harness; what the columns mean is in [actions.md](actions.md#releases). "Allocated" and "Statements" are of the seed that\nchanges nothing. Times are p50. "Empty", "At most" and "After the work" are the host's memory. A dash is something the release didn't have.\n${body.join('')}`);
 }
