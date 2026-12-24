@@ -725,7 +725,8 @@ under the worker's claim; `attempts` is the fencing token) that never touches `c
 lost and a worker whose lease ran out rolls its chunk back instead of writing beside the worker that took the run over. A dry run of a plan over the limit is
 `usage`/`notSupported`: its unpublished changeset is the reviewable result. `plans.check` is bounded separately by
 `Aronia:Plans:CheckStepLimit` (default 50,000 steps) and a work budget of 1,000,000 JSON nodes plus 20 times the plan's
-own nodes for values it walks and copies (over either `usage`/`tooComplex`). SSE run events come later. Schema plans'
+own nodes for values it walks and copies (over either `usage`/`tooComplex`), and what it allocates goes by the plan's size whatever
+its shape ([08](08-agents.md)). SSE run events come later. Schema plans'
 per-entry actions (`createVariants`, `rewriteDrafts`, rerouting) still apply in the schema apply's transaction; they
 are idempotent per batch, so moving them into runs needs no change to them.
 

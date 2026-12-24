@@ -445,6 +445,25 @@ public sealed class PlanCheckTests
 
 
     [Fact]
+    public async Task Long_names_are_shortened_in_what_a_check_lists()
+    {
+        await using var host = await StartAsync();
+        var name = new string('n', 300);
+        var result = await CheckAsync(host, PlanJson(false,
+            $$"""{ "create": "note", "key": "a", "fields": { "heading": "H", "{{name}}": { "$key": "inside" } } }""",
+            $$"""{ "create": "landingPage", "key": "p", "site": "main", "fields": { "heading": "H", "slug": "p", "publishedOn": "2027-03-01", "extra": { "{{name}}1": { "$key": "one" }, "{{name}}2": { "$key": "two" } } } }"""));
+        var shown = new string('n', 200) + "…";
+        // An unknown field is refused as itself, and nothing is said about what it holds.
+        var problem = Assert.Single(result["problems"]!.AsArray())!;
+        Assert.Equal($"/steps/0/fields/{shown}", (string?)problem["path"]);
+        Assert.Equal("unknownField", (string?)problem["reason"]);
+        // Two names that look the same once they are shortened are still two places.
+        Assert.Equal(2, (int)result["unresolvedKeyCount"]!);
+        Assert.Equal([("one", $"/steps/1/fields/extra/{shown}"), ("two", $"/steps/1/fields/extra/{shown}")],
+            result["unresolvedKeys"]!.AsArray().Select(k => ((string)k!["key"]!, (string)k["path"]!)).Order());
+    }
+
+    [Fact]
     public async Task Check_takes_no_locks_writes_nothing_and_emits_no_events()
     {
         await using var host = await StartAsync();
