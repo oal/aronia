@@ -68,10 +68,11 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     internal static IReadOnlyList<Access.LapsedRights> LapsedOf(Access.UserAccess? userAccess, Access.AccessOptions access, IReadOnlyList<string> scopes) =>
         userAccess is not { Lapsed: { Count: > 0 } lapsed } ? []
             : [.. lapsed.GroupBy(l => l.Provider, StringComparer.Ordinal).Select(g => new Access.LapsedRights(access.ProviderLabel(g.Key),
-                Access.AccessRules.EffectiveSomewhere([.. g.Select(l => l.Grant)], access.AllRoles, scopes)))];
+                Access.AccessRules.EffectiveSomewhere([.. g.Select(l => l.Grant)], access.AllRoles, scopes)) { Removed = !access.HasProvider(g.Key) })
+                .Where(l => l.Permissions.Count > 0)];
 
     /// <summary>
-    /// What roles mapped from identity providers would give this connection, token or stored work, had its user signed in through
+    /// What roles mapped from identity providers would give this session, connection, token or stored work, had its user signed in through
     /// them lately (docs/spec/09-security.md#mapped-roles-and-connections): for saying so when something is refused, never a right.
     /// </summary>
     [JsonIgnore]
@@ -79,8 +80,8 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
 
     /// <summary>A refusal for a permission the actor lacks, saying what to do when roles that don't count now may be why.</summary>
     internal Problems.Problem Explain(Problems.Problem refusal) =>
-        Lapsed.Count == 0 || refusal.Reason != Problems.ReasonRef.From(Problems.RefusedReason.MissingPermission).Reason ? refusal
-            : refusal with { Hint = $"{Lapsed[0].Hint} {refusal.Hint}" };
+        Lapsed.Count == 0 || refusal.Reason != Problems.ReasonRef.From(Problems.RefusedReason.MissingPermission).Reason || refusal.Extensions?.ContainsKey("provider") == true ? refusal
+            : refusal with { Hint = $"{Lapsed[0].Hint} {refusal.Hint}", Extensions = Lapsed[0].Facts(refusal.Extensions) };
 
     /// <summary>
     /// The site's own code acting through operations (docs/spec/10-platform.md#event-handlers): an event handler or a job,

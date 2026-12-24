@@ -291,7 +291,20 @@ export function explainCycle(reason: string | null | undefined, facts: { readonl
 
 /** A refusal the page explains from the facts it carries, or null: the host's own words stand. */
 export function explainProblem(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t">): { title: string; message: string; hint: string } | null {
-  return explainReserved(reason, facts, i18n) ?? explainCycle(reason, facts, i18n);
+  return explainReserved(reason, facts, i18n) ?? explainCycle(reason, facts, i18n) ?? explainProvider(reason, facts, i18n);
+}
+
+/** The identity provider a refusal says a permission comes from (the problem's `provider`), or none. */
+export function refusedProvider(error: unknown): { provider: string; removed?: boolean }[] {
+  const provider = isAroniaError(error) && error.code === "refused" ? error.extensions["provider"] : undefined;
+  return typeof provider === "string" && isAroniaError(error) ? [{ provider, removed: error.extensions["providerRemoved"] === true }] : [];
+}
+
+/** A right that came from an identity provider's role that doesn't count now, in the page's words. */
+function explainProvider(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t">): { title: string; message: string; hint: string } | null {
+  const provider = facts?.["provider"];
+  if (reason !== "providerSignInRequired" || typeof provider !== "string") return null;
+  return { title: i18n.t("roles.signInAgain.title", { provider }), message: i18n.t("reason.providerSignInRequired.text", { provider }), hint: i18n.t("reason.providerSignInRequired.hint", { provider }) };
 }
 
 /** One error of a problem: the host's message, or the page's words where it has some. */

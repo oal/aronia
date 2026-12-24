@@ -35,8 +35,8 @@ public sealed class AccessOptions
     }
 
     /// <summary>
-    /// How long after a person's last sign-in through an identity provider the roles mapped from it count for their
-    /// connections, personal tokens and stored work (docs/spec/09-security.md#mapped-roles-and-connections); null for as long as they are
+    /// How long after a person's last sign-in through an identity provider the roles mapped from it count, except in a
+    /// session started by that sign-in (docs/spec/09-security.md#mapped-roles-and-connections); null for as long as they are
     /// stored. Set by <c>AddIdentity()</c> from <c>Aronia:Identity:MappedRolesMaxAge</c>, never from <c>Aronia:Access</c>.
     /// </summary>
     public TimeSpan? MappedRolesMaxAge { get; private set; } = TimeSpan.FromDays(7);
@@ -44,11 +44,16 @@ public sealed class AccessOptions
     /// <summary>What people see a provider called, by its name (<see cref="Users.UserOptions.ProviderLabel"/>).</summary>
     public Func<string, string> ProviderLabel { get; private set; } = static name => name;
 
-    /// <summary>Records the identity providers' rule for mapped roles: a zero <paramref name="maxAge"/> turns it off.</summary>
-    public AccessOptions ForProviders(TimeSpan maxAge, Func<string, string> label)
+    /// <summary>Whether an identity provider, by its name, is configured here: its mapped roles can be confirmed by signing in.</summary>
+    public Func<string, bool> HasProvider { get; private set; } = static _ => true;
+
+    /// <summary>Records the identity providers' rule for mapped roles: a zero <see cref="MappedRoleRule.MaxAge"/> turns it off.</summary>
+    public AccessOptions ForProviders(MappedRoleRule rule)
     {
-        MappedRolesMaxAge = maxAge > TimeSpan.Zero ? maxAge : null;
-        ProviderLabel = label;
+        ArgumentNullException.ThrowIfNull(rule);
+        MappedRolesMaxAge = rule.MaxAge > TimeSpan.Zero ? rule.MaxAge : null;
+        ProviderLabel = rule.Label;
+        HasProvider = rule.Configured;
         return this;
     }
 
@@ -190,6 +195,7 @@ public sealed class AccessGrant
 
 /// <summary>
 /// The identity providers' rule for the roles their groups map to, which <c>AddIdentity()</c> registers and the access rules take
-/// (<see cref="AccessOptions.ForProviders"/>): how long after a sign-in they count, and what people see a provider called.
+/// (<see cref="AccessOptions.ForProviders"/>): how long after a sign-in they count, what people see a provider called,
+/// and whether one is configured.
 /// </summary>
-public sealed record MappedRoleRule(TimeSpan MaxAge, Func<string, string> Label);
+public sealed record MappedRoleRule(TimeSpan MaxAge, Func<string, string> Label, Func<string, bool> Configured);

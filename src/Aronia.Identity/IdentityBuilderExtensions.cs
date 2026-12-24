@@ -71,9 +71,10 @@ public static class IdentityBuilderExtensions
                 RecoveryAllowsLinkedUsers = identity.Recovery.AllowLinkedUsers,
             };
         }));
-        // How long the roles its providers' groups map to count for connections, for the core's access rules.
+        // How long the roles its providers' groups map to count, for the core's access rules.
         services.TryAddSingleton(sp => new Aronia.Operations.Access.MappedRoleRule(sp.GetRequiredService<IOptions<AroniaIdentityOptions>>().Value.MappedRolesMaxAge,
-            sp.GetRequiredService<Aronia.Operations.Users.UserOptions>().ProviderLabel));
+            sp.GetRequiredService<Aronia.Operations.Users.UserOptions>().ProviderLabel,
+            name => sp.GetRequiredService<Aronia.Operations.Users.UserOptions>().ProviderLabels.Any(p => p.Name == name)));
         services.TryAddSingleton<IUserLinks, IdentityLinks>();
         // Recovery links go out from the worker's scheduler, never inside the request that asked for them.
         // (AddMcp() adds identity too, so a host calling both gets the job once.)

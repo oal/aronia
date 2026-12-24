@@ -1079,6 +1079,9 @@ public sealed class SyncTests : IDisposable
         var other = await PushAsync("staging", "preview");
         Assert.Equal("syncPushNotAccepted", other!.Reason);
         Assert.Contains("'development'", other.Detail, StringComparison.Ordinal);
+        // The hint adds to the list: what is there stays.
+        Assert.Contains("Aronia:Sync:PushFrom:0=development", none.Hint, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Sync:PushFrom:1=development", other.Hint, StringComparison.Ordinal);
         Assert.Null(await PushAsync("staging", "preview", "development"));
         // Its database's id names it more narrowly.
         Assert.Null(await PushAsync("staging", changes.Environment.Id!.Value.ToString()));

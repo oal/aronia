@@ -1077,7 +1077,7 @@ public sealed partial class UserAccounts(
         await store.ConfirmGrantsAsync(user.Id, ProviderSource(signIn.Provider), now, ct).ConfigureAwait(false);
         user = await store.RecordSignInAsync(user.Id, email, name, now, ct).ConfigureAwait(false);
         var stepUpAt = signIn.StepUpAt is { } at && at <= now + ProviderClockSkew && now - at <= ProviderStepUpMaxAge ? (at > now ? now : at) : (DateTimeOffset?)null;
-        var signedIn = await StartSessionAsync(store, user, "oidc:" + signIn.Provider, now, ct, stepUpAt).ConfigureAwait(false);
+        var signedIn = await StartSessionAsync(store, user, AccessGrants.ProviderMethod + signIn.Provider, now, ct, stepUpAt).ConfigureAwait(false);
         await session.CommitAsync(ct).ConfigureAwait(false);
         authenticator.ForgetUser(user.Id);
         return signedIn;
@@ -1204,7 +1204,7 @@ public sealed partial class UserAccounts(
     public async Task<UserAccess> AccessOfAsync(string userId, CancellationToken ct)
     {
         await using var session = await storage.BeginReadAsync(ct).ConfigureAwait(false);
-        return await AccessGrants.LoadAsync(session.Identity, access, userId, connectionAt: null, ct).ConfigureAwait(false);
+        return await AccessGrants.LoadAsync(session.Identity, access, userId, at: null, ct).ConfigureAwait(false);
     }
 
     private static async ValueTask AppendAsync<T>(IStorageSession session, EventType type, string userId, T payload, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> info,

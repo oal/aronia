@@ -554,16 +554,20 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
         {
             return null;
         }
-        var then = await AccessGrants.LoadAsync(ctx.Session.Identity, ctx.Access, ctx.Actor.Id, publishAt, ct).ConfigureAwait(false);
+        var then = await AccessGrants.LoadInSessionAsync(ctx.Session.Identity, ctx.Access, ctx.Actor.Id, publishAt, ctx.Actor.SessionId, ct).ConfigureAwait(false);
         bool Publishes(GrantedRole grant) => AccessRules.Allows(AccessRules.EffectiveSomewhere([grant], ctx.Access.AllRoles, ctx.Actor.Scopes), Permissions.ContentPublish);
         // A role that still counts then covers a lapsed one's when it has no limits, or the same.
         var lapsed = then.Lapsed.Where(l => Publishes(l.Grant)).ToList();
-        if (lapsed.FirstOrDefault(l => !then.Grants.Any(g => (g.Limits.IsEmpty || g.Limits == l.Grant.Limits) && Publishes(g))) is not { } gone ||
-            (ctx.Actor.SessionId is { } id && await ctx.Session.Identity.GetSessionAsync(id, ct).ConfigureAwait(false) is { RevokedAt: null } session && session.ExpiresAt > publishAt))
+        if (lapsed.FirstOrDefault(l => !then.Grants.Any(g => (g.Limits.IsEmpty || g.Limits == l.Grant.Limits) && Publishes(g))) is not { } gone)
         {
             return null;
         }
         var provider = ctx.Access.ProviderLabel(gone.Provider);
+        if (!ctx.Access.HasProvider(gone.Provider))
+        {
+            return new WriteWarning("providerRemoved", null, $"Your right to publish comes from the identity provider '{provider}', which isn't set up here any more, and won't count when this is due. " +
+                "Have someone whose role was given in Aronia schedule it: otherwise it fails when due, and its drafts are kept.");
+        }
         return new WriteWarning("providerRolesLapse", null, $"Your right to publish comes from {provider}, and counts for scheduled work only for a time after you sign in there. " +
             $"Sign in through {provider} again shortly before it is due, or have someone whose role was given in Aronia schedule it: otherwise it fails when due, and its drafts are kept.");
     }

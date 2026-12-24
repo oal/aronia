@@ -57,17 +57,20 @@ public sealed class DefaultOperationPolicy : IOperationPolicy
         var needed = operation.Metadata.RequiredPermissions.Concat(input is IRequiresPermissions r ? r.RequiredPermissions : []);
         if (needed.FirstOrDefault(p => !actor.HasPermission(p)) is { } missing)
         {
-            if (actor.Lapsed.FirstOrDefault(l => Access.AccessRules.Allows(l.Permissions, missing)) is { } lapsed)
+            if (actor.Lapsed.FirstOrDefault(l => !l.Removed && Access.AccessRules.Allows(l.Permissions, missing)) is { } lapsed)
             {
                 return ValueTask.FromResult<Problem?>(Fail.Refused(
                     RefusedReason.ProviderSignInRequired,
                     $"'{operation.Name}' needs the permission '{missing}', which {actor.Name ?? actor.Id} has through {lapsed.Provider}, but their last sign-in there is too long ago for it to count here.",
-                    lapsed.Hint).Problem);
+                    lapsed.Hint, fix: null, lapsed.Facts()).Problem);
             }
+            // One from a provider that is gone is lost, not waiting for a sign-in: what the hint says of it, too.
+            var gone = actor.Lapsed.FirstOrDefault(l => l.Removed && Access.AccessRules.Allows(l.Permissions, missing));
             return ValueTask.FromResult<Problem?>(Fail.Refused(
                 RefusedReason.MissingPermission,
                 $"'{operation.Name}' needs the permission '{missing}', which {actor.Name ?? actor.Id} doesn't have{(actor.TokenId is null ? "" : " with this token")}.",
-                "Ask for a role (or a token) that has it. Don't try to reach the same result through another operation.").Problem);
+                (gone is null ? "" : gone.Hint + " ") + "Ask for a role (or a token) that has it. Don't try to reach the same result through another operation.",
+                fix: null, gone?.Facts()).Problem);
         }
         return ValueTask.FromResult<Problem?>(null);
     }

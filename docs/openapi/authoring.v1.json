@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:2d0080f13e2d6d2c58086f96dbac23efaca631862b24cba8a971bec91bb85a21"
+    "x-aronia-catalog-hash": "sha256:cf641b0446529d0e1805a6bec791a0e9998015bdbe76db3ce5abc7b7fec6b6b3"
   },
   "servers": [
     {
@@ -13184,6 +13184,9 @@
                 },
                 "lapsed": {
                   "type": "boolean"
+                },
+                "removed": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -13192,6 +13195,27 @@
                 "confirmedAt",
                 "countsUntil",
                 "lapsed"
+              ]
+            }
+          },
+          "signInAgain": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "removed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "provider",
+                "removed"
               ]
             }
           }
@@ -50266,7 +50290,7 @@
           {
             "code": "refused",
             "reason": "providerSignInRequired",
-            "description": "The permission comes from a role an identity provider's groups map to, and the person's last sign-in through it is longer ago than Aronia:Identity:MappedRolesMaxAge: it doesn't count for connections, personal tokens and work that runs later.",
+            "description": "The permission comes from a role an identity provider's groups map to, and the person's last sign-in through it is longer ago than Aronia:Identity:MappedRolesMaxAge: it counts only in a browser session that sign-in started. Problems name it in provider.",
             "hint": "The person signs in through the provider again on the host's sign-in page; the same connection or token works again at once."
           },
           {
@@ -50279,7 +50303,7 @@
             "code": "refused",
             "reason": "syncPushNotAccepted",
             "description": "The environment pushed to doesn't list the sender in Aronia:Sync:PushFrom (with none listed, only a development environment takes pushes).",
-            "hint": "Whoever runs the receiving environment adds the sender's name to Aronia:Sync:PushFrom and restarts it."
+            "hint": "Whoever runs the receiving environment adds the sender's name to the list Aronia:Sync:PushFrom, beside what is there, and restarts it."
           },
           {
             "code": "refused",

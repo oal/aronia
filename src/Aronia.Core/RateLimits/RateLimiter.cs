@@ -106,7 +106,7 @@ public sealed class RateLimitOptions
 
     /// <summary>
     /// The bytes of request bodies one actor may have in flight at once over the Authoring API, the admin assistant and MCP
-    /// together, as they arrive (default 64 MiB). Uploaded files don't count: they go to disk.
+    /// together, as they arrive (default 64 MiB; 0 for no limit). Uploaded files don't count: they go to disk.
     /// </summary>
     public long BodyBytesPerActor { get; set; } = 64L * 1024 * 1024;
 
@@ -128,9 +128,9 @@ public sealed class RateLimitOptions
         {
             failures.Add("Aronia:RateLimits needs a positive Window, MaxKeys, OverflowBuckets and PrefixFactor.");
         }
-        if (BodyBytesPerActor < 1)
+        if (BodyBytesPerActor < 0)
         {
-            failures.Add("Aronia:RateLimits:BodyBytesPerActor must be positive.");
+            failures.Add("Aronia:RateLimits:BodyBytesPerActor must not be negative: write a number of bytes, or 0 for no limit.");
         }
         return failures;
     }
@@ -254,6 +254,10 @@ public sealed class RateLimiter
     /// </summary>
     public bool TryHoldBody(string actor, long bytes)
     {
+        if (_options.BodyBytesPerActor == 0)
+        {
+            return true;
+        }
         lock (_bodies)
         {
             var held = _bodies.GetValueOrDefault(actor) + bytes;
@@ -269,6 +273,10 @@ public sealed class RateLimiter
     /// <summary>The request ended: its body's bytes are no longer in flight.</summary>
     public void ReleaseBody(string actor, long bytes)
     {
+        if (_options.BodyBytesPerActor == 0)
+        {
+            return;
+        }
         lock (_bodies)
         {
             var left = _bodies.GetValueOrDefault(actor) - bytes;

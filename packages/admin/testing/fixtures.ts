@@ -1479,7 +1479,9 @@ export function connectionList(): Json {
 
 export interface SettingsOptions {
   /** Roles from an identity provider: they count for connections now, or not until the next sign-in through it. */
-  providerRoles?: "count" | "lapsed";
+  providerRoles?: "count" | "lapsed" | "removed";
+  /** They don't count in this session either: it was started another way. */
+  signInAgain?: boolean;
   /** Ola has chosen Norwegian. */
   language?: "en" | "nb" | null;
   /** An actor without a stored user (the local developer): the language can't be saved. */
@@ -1494,8 +1496,8 @@ export interface SettingsOptions {
 }
 
 /** access.mine's roles from an identity provider, confirmed at the last sign-in through it. */
-function providerRoles(lapsed: boolean): Json {
-  return { provider: "Example SSO", roles: ["editor"], confirmedAt: lapsed ? "2026-08-20T08:00:00Z" : "2026-09-01T08:00:00Z", countsUntil: lapsed ? "2026-08-27T08:00:00Z" : "2026-09-08T08:00:00Z", lapsed };
+function providerRoles(lapsed: boolean, removed: boolean): Json {
+  return { ...(removed ? { removed } : {}), provider: "Example SSO", roles: ["editor"], confirmedAt: lapsed ? "2026-08-20T08:00:00Z" : "2026-09-01T08:00:00Z", countsUntil: lapsed ? "2026-08-27T08:00:00Z" : "2026-09-08T08:00:00Z", lapsed };
 }
 
 export function settingsHost(options: SettingsOptions = {}): Handler {
@@ -1513,7 +1515,7 @@ export function settingsHost(options: SettingsOptions = {}): Handler {
       return ok({ items });
     }
     if (path === `${BASE}/access`)
-      return ok(accessOf({ operations: [...operations, "users.setPreferences", "passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke"], preferences: options.noUser ? null : { language: options.language ?? null }, ...(options.providerRoles ? { providerRoles: [providerRoles(options.providerRoles === "lapsed")] } : {}) }));
+      return ok(accessOf({ operations: [...operations, "users.setPreferences", "passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke"], preferences: options.noUser ? null : { language: options.language ?? null }, ...(options.providerRoles ? { providerRoles: [providerRoles(options.providerRoles !== "count", options.providerRoles === "removed")] } : {}), ...(options.signInAgain ? { signInAgain: [{ provider: "Example SSO", ...(options.providerRoles === "removed" ? { removed: true } : {}) }] } : {}) }));
     if (path === `${BASE}/passkeys`) return ok(passkeyList(options.passkeys ?? 2));
     if (path === `${BASE}/connections`) return ok(options.noConnections ? { items: [], next: null } : connectionList());
     return library(call);

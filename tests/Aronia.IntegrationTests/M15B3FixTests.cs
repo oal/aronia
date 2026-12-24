@@ -98,6 +98,35 @@ public sealed class M15B3FixTests
     }
 
     [Fact]
+    public async Task A_mapped_role_counts_for_who_can_give_roles_back_only_while_it_counts_for_its_holder()
+    {
+        await using var host = await Hosts.StartAsync(Staging());
+        await SignedInAsync(host, "anne@example.com", "admin");
+        await SignedInAsync(host, "mia@example.com", null);
+        async Task MappedAsync(string user, DateTimeOffset at)
+        {
+            await using var write = await host.Services.GetRequiredService<Aronia.Storage.IStorage>().BeginAsync(Ct);
+            await write.Identity.SetGrantsAsync(user, "provider:corp", ["admin"], at, Ct);
+            await write.Identity.ConfirmGrantsAsync(user, "provider:corp", at, Ct);
+            await write.CommitAsync(Ct);
+        }
+        await MappedAsync("mia@example.com", host.Clock.GetUtcNow());
+        Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }, dryRun: true));
+
+        // Mia's role doesn't count any more, and nothing says it will again: Anne is the last, however she would lose hers.
+        host.Clock.Advance(TimeSpan.FromDays(7));
+        Assert.Equal("lastRoleManager", await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }));
+        Assert.Equal("lastRoleManager", await RefusalAsync(host, new DisableUser { User = "anne@example.com" }, dryRun: true));
+        // Nor does an old mapped role of her own keep it for her.
+        await MappedAsync("anne@example.com", host.Clock.GetUtcNow() - TimeSpan.FromDays(8));
+        Assert.Equal("lastRoleManager", await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }));
+        // New roles for Mia take nothing that counts.
+        Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "mia@example.com", Roles = ["viewer"] }, dryRun: true));
+        await MappedAsync("mia@example.com", host.Clock.GetUtcNow());
+        Assert.Null(await RefusalAsync(host, new SetUserRoles { User = "anne@example.com", Roles = ["editor"] }));
+    }
+
+    [Fact]
     public async Task A_configuration_grant_counts_only_for_someone_who_isnt_disabled()
     {
         await using var host = await Hosts.StartAsync(Staging(("Aronia:Access:Grants:ops:User", "ops@example.com"), ("Aronia:Access:Grants:ops:Roles:0", "admin")));

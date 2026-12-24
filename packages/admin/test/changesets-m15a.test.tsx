@@ -270,9 +270,10 @@ describe("a changeset's page", () => {
 
   it("warns when the scheduler's right to publish won't count by then, and says so when it failed for that", async () => {
     let lapses = true;
+    let removed = false;
     const fake = host("open", (call) => {
       if (pathOf(call) !== `${BASE}/changesets/${CS}/schedule`) return undefined;
-      const warnings: Json = lapses ? [{ code: "providerRolesLapse", path: null, message: "Your right to publish comes from Example SSO." }] : [];
+      const warnings: Json = lapses ? [{ code: removed ? "providerRemoved" : "providerRolesLapse", path: null, message: "Your right to publish comes from Example SSO." }] : [];
       return { status: 200, body: { ...(view("scheduled", { publishAt: "2026-12-08T14:00:00Z" }) as { [key: string]: Json }), warnings }, headers: { "aronia-confirm-token": "tok-schedule" } };
     });
     const { unmount } = renderAt(`/admin/changesets/${CS}`, fake);
@@ -285,6 +286,9 @@ describe("a changeset's page", () => {
     lapses = false;
     fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-07" } });
     await waitFor(() => expect(within(dialog).queryByTestId("schedule-roles-lapse")).toBeNull());
+    lapses = removed = true;
+    fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-09" } });
+    expect((await within(dialog).findByTestId("schedule-roles-lapse")).textContent).toContain("isn't set up here any more");
     unmount();
 
     const failure = { code: "refused", reason: "providerSignInRequired", title: "The operation was refused", status: 403 };

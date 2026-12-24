@@ -176,4 +176,41 @@ describe("the connections page", () => {
     expect(notice.textContent).toContain("Sign in through Example SSO again");
     expect(notice.textContent).toContain("they work again at once");
   });
+
+  it("says that a provider is gone instead of naming its sign-in", async () => {
+    open([{ ...from, lapsed: true, removed: true }]);
+    const notice = await screen.findByTestId("provider-roles-removed");
+    expect(notice.textContent).toContain("isn't set up here any more");
+    expect(notice.textContent).not.toContain("Sign out");
+  });
+});
+
+describe("roles that don't count in this session", () => {
+  const openWith = (answer: { status: number; body: Json }) => {
+    const fake = fakeHost((call) => (call.path === "/api/authoring/v1/access" ? answer : undefined));
+    renderAt("/admin/settings/connections", fake);
+    return fake;
+  };
+
+  it("are named above every page, with the way to have them again, and once only", async () => {
+    const providerRoles: Json = [{ provider: "Example SSO", roles: ["editor"], confirmedAt: "2026-09-01T08:00:00Z", countsUntil: "2026-09-08T08:00:00Z", lapsed: true }];
+    const fake = openWith({ status: 200, body: accessOf({ providerRoles, signInAgain: [{ provider: "Example SSO" }] }) });
+    const notice = await screen.findByTestId("roles-not-counting");
+    expect(notice.textContent).toContain("Sign in through Example SSO again");
+    expect(screen.queryByTestId("provider-roles-lapsed")).toBeNull();
+    fireEvent.click(within(notice).getByRole("button", { name: "Sign out to sign in again" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.path === "/auth/signout")).toBe(true));
+  });
+
+  it("are named also when nothing else lets the person in", async () => {
+    openWith({ status: 403, body: { code: "refused", reason: "providerSignInRequired", title: "The operation was refused", status: 403, provider: "Example SSO" } });
+    expect((await screen.findByTestId("roles-not-counting", {}, { timeout: 4000 })).textContent).toContain("Sign in through Example SSO again");
+  });
+
+  it("offer no sign-in at a provider that is gone", async () => {
+    openWith({ status: 200, body: accessOf({ signInAgain: [{ provider: "old", removed: true }] }) });
+    const notice = await screen.findByTestId("roles-not-counting");
+    expect(notice.textContent).toContain("old isn't set up here any more");
+    expect(within(notice).queryByRole("button")).toBeNull();
+  });
 });

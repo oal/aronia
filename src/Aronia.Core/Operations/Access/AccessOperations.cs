@@ -41,18 +41,37 @@ public sealed record AccessView(
     public IReadOnlyList<TypeAccess> Unsited { get; init; } = [];
 
     /// <summary>
-    /// The roles the person has through identity providers, and until when they count for connections, personal tokens and work
-    /// that runs later (docs/spec/09-security.md#mapped-roles-and-connections); left out when there are none, or no limit.
+    /// The roles the person has through identity providers, and until when they count for connections, personal tokens, work
+    /// that runs later and sessions started another way (docs/spec/09-security.md#mapped-roles-and-connections); left out when there are none, or no
+    /// limit. Roles that give nothing the person's other roles don't are left out too.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ProviderRoles>? ProviderRoles { get; init; }
+
+    /// <summary>
+    /// The identity providers whose roles don't count for the actor asking, here and now, until the person signs in through them
+    /// again; left out when there are none.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ProviderSignIn>? SignInAgain { get; init; }
 }
 
 /// <summary>
-/// Roles mapped from an identity provider's groups (<paramref name="Provider"/>, as people see it called), confirmed at the
-/// person's last sign-in through it; after <paramref name="CountsUntil"/> they count for connections only once they sign in there again.
+/// An identity provider, as people see it called, whose roles don't count until the person signs in through it again;
+/// <paramref name="Removed"/> when it isn't configured any more, so they can't.
 /// </summary>
-public sealed record ProviderRoles(string Provider, IReadOnlyList<string> Roles, DateTimeOffset ConfirmedAt, DateTimeOffset CountsUntil, bool Lapsed);
+public sealed record ProviderSignIn(string Provider, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Removed);
+
+/// <summary>
+/// Roles mapped from an identity provider's groups (<paramref name="Provider"/>, as people see it called), confirmed at the
+/// person's last sign-in through it; after <paramref name="CountsUntil"/> they count only once they sign in there again, except in a session such a
+/// sign-in started. <see cref="Removed"/>: the provider isn't configured any more, so nobody can.
+/// </summary>
+public sealed record ProviderRoles(string Provider, IReadOnlyList<string> Roles, DateTimeOffset ConfirmedAt, DateTimeOffset CountsUntil, bool Lapsed)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Removed { get; init; }
+}
 
 /// <summary>Who is asking: the actor's kind, id, name and client, and whether the client is an agent.</summary>
 public sealed record AccessActor(ActorKind Kind, string Id, string? Name, string? Client, bool Agent);
@@ -161,19 +180,24 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
         if (actor.Kind == ActorKind.User && await ctx.Session.Identity.GetUserAsync(actor.Id, ct).ConfigureAwait(false) is { } user)
         {
             preferences = new UserPreferences(user.Language);
-            providerRoles = [.. (await ctx.Session.Identity.GetGrantsAsync(actor.Id, ct).ConfigureAwait(false))
+            var stored = await ctx.Session.Identity.GetGrantsAsync(actor.Id, ct).ConfigureAwait(false);
+            // What the person has without a provider, or what counts now, may give the same: then there is nothing to say of a role.
+            var lasting = AccessGrants.Of(ctx.Access, actor.Id, user, [.. stored.Where(g => AccessGrants.Provider(g) is null)], ctx.Now).Grants;
+            var counting = AccessGrants.Of(ctx.Access, actor.Id, user, stored, ctx.Now).Grants;
+            providerRoles = [.. stored
                 .Select(g => (Grant: g, Until: AccessGrants.CountsUntil(ctx.Access, g)))
-                .Where(g => g.Until is not null)
+                .Where(g => g.Until is { } until && !AccessGrants.Covers(ctx.Access, until <= ctx.Now ? counting : lasting, g.Grant))
                 .GroupBy(g => AccessGrants.Provider(g.Grant)!, StringComparer.Ordinal)
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => new ProviderRoles(ctx.Access.ProviderLabel(g.Key), [.. g.Select(r => r.Grant.Role).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
-                    g.Min(r => r.Grant.ConfirmedAt ?? r.Grant.CreatedAt), g.Min(r => r.Until!.Value), g.Min(r => r.Until!.Value) <= ctx.Now))];
+                    g.Min(r => r.Grant.ConfirmedAt ?? r.Grant.CreatedAt), g.Min(r => r.Until!.Value), g.Min(r => r.Until!.Value) <= ctx.Now) { Removed = !ctx.Access.HasProvider(g.Key) })];
         }
         return new AccessView(new AccessActor(actor.Kind, actor.Id, actor.Name, actor.Client, actor.Agent), [.. actor.Scopes], permissions,
             mayPublish && approval is null, approval, await ChangesetReviews.MayApproveAsync(actor, policy, catalog, ct).ConfigureAwait(false), sites, allowed, preferences)
         {
             Unsited = unsited,
             ProviderRoles = providerRoles.Count > 0 ? providerRoles : null,
+            SignInAgain = actor.Lapsed.Count > 0 ? [.. actor.Lapsed.Select(l => new ProviderSignIn(l.Provider, l.Removed))] : null,
         };
     }
 }

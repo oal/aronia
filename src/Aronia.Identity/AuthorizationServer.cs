@@ -46,6 +46,9 @@ public sealed record PendingConsent(Guid Id, UserRow User, AuthorizeRequest Requ
 {
     /// <summary>The providers (as people see them called) whose mapped roles won't count for the connection until the person signs in through them again.</summary>
     public IReadOnlyList<string> SignInAgain { get; init; } = [];
+
+    /// <summary>Likewise, of providers that aren't configured here any more: signing in can't bring those back.</summary>
+    public IReadOnlyList<string> RemovedProviders { get; init; } = [];
 }
 
 /// <summary>A request on the sign-in page (before anyone signed in): its id, CSRF value, client, and a passkey ceremony's state.</summary>
@@ -442,12 +445,13 @@ public sealed partial class AuthorizationServer(
         var request = RequestOf(row, client, issuer, firstParty);
         // Only what the user's own grants allow is offered (content:read always, so a user without access sees why).
         // Roles a provider hasn't confirmed lately are offered too: the connection works with them once the person signs in there again.
-        var userAccess = await AccessGrants.LoadAsync(session.Identity, access, user.Id, connectionAt: null, cancellationToken).ConfigureAwait(false);
+        var userAccess = await AccessGrants.LoadAsync(session.Identity, access, user.Id, at: null, cancellationToken).ConfigureAwait(false);
         var asConnection = await AccessGrants.LoadAsync(session.Identity, access, user.Id, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         var offered = request.Scopes.Where(s => Offers(s, userAccess.Permissions)).ToList();
         return new PendingConsent(id, user, request, row.Csrf, offered, userAccess.Any)
         {
-            SignInAgain = [.. asConnection.Lapsed.Select(l => access.ProviderLabel(l.Provider)).Distinct(StringComparer.Ordinal)],
+            SignInAgain = [.. asConnection.Lapsed.Where(l => access.HasProvider(l.Provider)).Select(l => access.ProviderLabel(l.Provider)).Distinct(StringComparer.Ordinal)],
+            RemovedProviders = [.. asConnection.Lapsed.Where(l => !access.HasProvider(l.Provider)).Select(l => access.ProviderLabel(l.Provider)).Distinct(StringComparer.Ordinal)],
         };
     }
 
@@ -761,7 +765,7 @@ public sealed partial class AuthorizationServer(
             throw new OAuthException("invalid_target", "A refresh token is for its connection's resource only.");
         }
         // Roles that don't count until the person signs in through their provider again don't end the connection: its calls say so.
-        if (!(await AccessGrants.LoadAsync(session.Identity, access, authorization.UserId, connectionAt: null, cancellationToken).ConfigureAwait(false)).Any)
+        if (!(await AccessGrants.LoadAsync(session.Identity, access, authorization.UserId, at: null, cancellationToken).ConfigureAwait(false)).Any)
         {
             throw new OAuthException("invalid_grant", "The user has no access here any more.");
         }

@@ -3342,7 +3342,7 @@
           {
             "code": "refused",
             "reason": "providerSignInRequired",
-            "description": "The permission comes from a role an identity provider's groups map to, and the person's last sign-in through it is longer ago than Aronia:Identity:MappedRolesMaxAge: it doesn't count for connections, personal tokens and work that runs later.",
+            "description": "The permission comes from a role an identity provider's groups map to, and the person's last sign-in through it is longer ago than Aronia:Identity:MappedRolesMaxAge: it counts only in a browser session that sign-in started. Problems name it in provider.",
             "hint": "The person signs in through the provider again on the host's sign-in page; the same connection or token works again at once."
           },
           {
@@ -3355,7 +3355,7 @@
             "code": "refused",
             "reason": "syncPushNotAccepted",
             "description": "The environment pushed to doesn't list the sender in Aronia:Sync:PushFrom (with none listed, only a development environment takes pushes).",
-            "hint": "Whoever runs the receiving environment adds the sender's name to Aronia:Sync:PushFrom and restarts it."
+            "hint": "Whoever runs the receiving environment adds the sender's name to the list Aronia:Sync:PushFrom, beside what is there, and restarts it."
           },
           {
             "code": "refused",

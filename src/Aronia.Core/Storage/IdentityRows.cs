@@ -343,9 +343,10 @@ public interface IIdentityStore
     /// <summary>
     /// The users who have signed in (not invited, not disabled: <see cref="Operations.Users.UserStates.Active"/>) and hold
     /// one of <paramref name="roles"/> through stored grants (a grant the local developer stored only when
-    /// <paramref name="localDeveloperGrants"/>), by id.
+    /// <paramref name="localDeveloperGrants"/>; one mapped from an identity provider only when it was confirmed after
+    /// <paramref name="mappedSince"/>, null for whenever), by id.
     /// </summary>
-    ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct);
+    ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, DateTimeOffset? mappedSince, CancellationToken ct);
 
     /// <summary>
     /// Locks the rows of the users <paramref name="inviterId"/> invited (whose <c>invited_by</c> names them), in id order:

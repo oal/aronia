@@ -22,6 +22,21 @@ public sealed partial class RemoteMcpTests
     }
 
     [Fact]
+    public async Task No_limit_on_bodies_in_flight_is_zero_and_a_negative_one_is_refused()
+    {
+        Assert.NotEmpty(new RateLimitOptions { BodyBytesPerActor = -1 }.Problems());
+        await using var setup = await StartAsync(extra: new()
+        {
+            ["Aronia:RateLimits:Enabled"] = "true", ["Aronia:RateLimits:ExemptLoopback"] = "false", ["Aronia:RateLimits:BodyBytesPerActor"] = "0",
+        });
+        var limiter = setup.Host.Services.GetRequiredService<RateLimiter>();
+        Assert.True(limiter.Enabled);
+        Assert.True(limiter.TryHoldBody("kari@example.com", long.MaxValue));
+        Assert.True(limiter.TryHoldBody("kari@example.com", long.MaxValue));
+        (await setup.Host.Authoring.PostJson("entries", Entries.Author("Per" + new string('r', 100)))).Expect(HttpStatusCode.Created);
+    }
+
+    [Fact]
     public async Task One_persons_request_bodies_are_counted_as_they_arrive_over_both_apis_until_their_requests_end()
     {
         const string Kari = "kari@example.com";

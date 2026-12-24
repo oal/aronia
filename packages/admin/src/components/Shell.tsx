@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ShellContext, type Crumb } from "./frame.js";
 import { Button as AriaButton } from "react-aria-components";
 import { useAccess, useWorkingIn } from "../app.js";
+import { refusedProvider } from "../api.js";
 import { useI18n } from "../i18n/i18n.js";
 import { Icon, Mark } from "./icons.js";
 import { SECTIONS, type SectionPath } from "./sections.js";
@@ -130,6 +131,7 @@ export function Frame({ children }: { children: ReactNode }) {
               <GlobalSearch />
               <AssistantButton />
             </div>
+            <RolesNotCounting />
             <WorkingInClosed />
             <WorkingInLeft />
           </header>
@@ -141,6 +143,37 @@ export function Frame({ children }: { children: ReactNode }) {
         {moreOpen ? <MoreSheet ref={sheetRef} extra={sections.filter((s) => !s.phone)} /> : null}
       </div>
     </ShellContext.Provider>
+  );
+}
+
+/**
+ * Roles from an identity provider that don't count in this session, because the person's last sign-in through it is too long ago
+ * (docs/spec/09-security.md#mapped-roles-and-connections): what is missing here, and the way to have it again. When nothing else lets them
+ * in, access.mine itself is refused and names the provider.
+ */
+function RolesNotCounting() {
+  const { t } = useI18n();
+  const access = useAccess();
+  const { signOut, problem } = useSignOut();
+  const from = access.data ? (access.data.signInAgain ?? []) : refusedProvider(access.error);
+  if (from.length === 0) return null;
+  return (
+    <>
+      {from.map(({ provider, removed }) => (
+        <div key={provider} className="working-closed" role="status" data-testid="roles-not-counting">
+          <Icon name="alert" />
+          <p className="working-closed-text">
+            <strong>{t(removed ? "roles.removed.title" : "roles.signInAgain.title", { provider })}</strong> {t(removed ? "roles.removed" : "roles.signInAgain", { provider })}
+          </p>
+          {removed ? null : (
+            <Button size="sm" variant="primary" onPress={() => void signOut()}>
+              {t("roles.signInAgain.action")}
+            </Button>
+          )}
+        </div>
+      ))}
+      <SignOutProblem problem={problem} />
+    </>
   );
 }
 

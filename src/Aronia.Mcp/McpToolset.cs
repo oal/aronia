@@ -396,6 +396,7 @@ public sealed partial class McpToolset
             who["signInAgain"] = new JsonArray([.. actor.Lapsed.Select(l => (JsonNode)new JsonObject
             {
                 ["provider"] = l.Provider,
+                ["removed"] = l.Removed,
                 ["permissions"] = new JsonArray([.. l.Permissions.Select(p => (JsonNode)p)]),
                 ["hint"] = l.Hint,
             })]);

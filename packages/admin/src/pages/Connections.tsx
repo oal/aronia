@@ -46,7 +46,12 @@ export function Connections() {
         </CheckboxField>
       ) : null}
       {(access.data?.providerRoles ?? []).map((from) =>
-        from.lapsed ? (
+        // The frame says it already when this session is without them too.
+        from.lapsed && access.data?.signInAgain?.some((p) => p.provider === from.provider) ? null : from.removed ? (
+          <Notice key={from.provider} tone="warning" testId="provider-roles-removed">
+            <p>{t(from.lapsed ? "roles.removed" : "connections.provider.removed", { provider: from.provider, time: i18n.dateTime(from.countsUntil) })}</p>
+          </Notice>
+        ) : from.lapsed ? (
           <Notice key={from.provider} tone="warning" title={t("connections.provider.lapsed.title", { provider: from.provider })} testId="provider-roles-lapsed">
             <p>{t("connections.provider.lapsed", { provider: from.provider })}</p>
           </Notice>

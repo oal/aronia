@@ -1617,7 +1617,7 @@ page; the working-in switch's **New changeset…** works in it where the person 
   (`GuardScheduledAsync`'s among them) show in the dialog, and Schedule sends that exact instant with the dry run's
   token. `zones.ts` turns a wall-clock time in a zone into an instant with `Intl` only: a time a clock change skips moves
   forward by the gap; one that happens twice is the first. A time past what the person's roles from an identity provider last (the
-  `providerRolesLapse` warning) gets a notice to sign in through it again shortly before; it stops nothing.
+  `providerRolesLapse` warning) gets a notice to sign in through it again shortly before (or, `providerRemoved`, to have someone else schedule it); it stops nothing.
 - **Its entries** (`ChangesetEntries.tsx`, from `changesets.get`): each with its type, New or its structural changes,
   the fields each part changes by their labels, and its conflicts linked to the editor in that locale and changeset; a
   notice above the page counts the open conflicts. **Add an entry…** searches the shared view (`entries.search`, else the
@@ -1996,7 +1996,8 @@ offers "Everyone's connections" only with `tokens.manage`.
 *Removing a passkey* ends the browser sessions that were started, or last stepped up, with it, and its question says so ([09](09-security.md#identity)): that
 other browsers are signed out and this one isn't, or, where this session was started with it (`current`), that it is signed out here too; the page
 then goes to the sign-in. *Roles from an identity provider* (`access.mine`'s `providerRoles`): the connections page says until when they count for connections and personal
-tokens, or, once they don't, to sign out and sign in through the provider again ([09](09-security.md#mapped-roles-and-connections)).
+tokens. When they don't count in this session either (it was started with a passkey, say), a notice under the top line of every page says so, with *Sign out to sign in
+again* (`signInAgain`; the refusal of `access.mine` itself when the person has nothing else); for a provider that isn't set up any more it says to ask for a role given here ([09](09-security.md#mapped-roles-and-connections)).
 
 *As built (M16-D)*: Settings is at most 960 px wide; passkeys and connections are one hairline panel each (a passkey's
 icon neutral, not tinted). Stories: General (the browser's language, no user, a phone), Passkeys (none, one, several)

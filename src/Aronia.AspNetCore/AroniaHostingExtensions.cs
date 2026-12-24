@@ -79,7 +79,7 @@ public static class AroniaHostingExtensions
         {
             var options = sp.GetRequiredService<IOptions<AroniaHostOptions>>().Value;
             var access = options.Access.ForEnvironment(options.EnvironmentKind.ToString().ToLowerInvariant());
-            return sp.GetService<Aronia.Operations.Access.MappedRoleRule>() is { } mapped ? access.ForProviders(mapped.MaxAge, mapped.Label) : access;
+            return sp.GetService<Aronia.Operations.Access.MappedRoleRule>() is { } mapped ? access.ForProviders(mapped) : access;
         });
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<AroniaHostOptions>>().Value.Plans);
         services.TryAddSingleton(sp =>

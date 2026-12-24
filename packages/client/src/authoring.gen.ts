@@ -57,6 +57,11 @@ export interface AccessMineResult {
     confirmedAt: string;
     countsUntil: string;
     lapsed: boolean;
+    removed?: boolean;
+  })[] | null;
+  signInAgain?: ({
+    provider: string;
+    removed: boolean;
   })[] | null;
 }
 

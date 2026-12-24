@@ -11,8 +11,8 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Roles mapped from an identity provider's groups count for connections, personal tokens and later work for a time after the
-/// person's last sign-in through it (docs/spec/09-security.md#mapped-roles-and-connections).
+/// Roles mapped from an identity provider's groups count for a time after the person's last sign-in through it, and in the session that
+/// sign-in started (docs/spec/09-security.md#mapped-roles-and-connections).
 /// </summary>
 public sealed partial class RemoteMcpTests
 {
@@ -123,39 +123,198 @@ public sealed partial class RemoteMcpTests
     }
 
     [Fact]
-    public async Task A_session_on_the_hosts_pages_and_roles_given_here_are_not_affected()
+    public async Task A_session_started_another_way_goes_by_the_last_sign_in_through_the_provider()
     {
         await using var corp = await FakeOidcProvider.StartAsync();
         await using var setup = await StartAsync(extra: MappedRoles(corp, ("Aronia:Identity:Providers:corp:RoleMappings:cms-editors:1", "admin")));
         var host = setup.Host;
+        using var key = new SoftwarePasskey();
         using (var first = await NinaSignsInAsync(setup, corp))
         {
             using var page = await SessionClientAsync(setup, first);
-            using var key = new SoftwarePasskey();
             await AddPasskeyAsync(setup, page, key, "Phone");
-            host.Clock.Advance(TimeSpan.FromDays(8));
-            // Signed in with a passkey, so the provider hasn't been asked: the session has her roles, a token made in it hasn't.
-            using var later = await SignedInWithAsync(setup, key);
-            using var session = await SessionClientAsync(setup, later);
-            (await session.GetJson("entries")).Expect(HttpStatusCode.OK);
-            Assert.True((bool)(await session.GetJson("access")).Expect(HttpStatusCode.OK).Json["providerRoles"]![0]!["lapsed"]!);
-            var made = (string)(await session.PostJson("tokens", new JsonObject { ["name"] = "Script", ["scopes"] = new JsonArray("content:read") })).Expect(HttpStatusCode.Created).Json["secret"]!;
-            using var script = host.CreateAuthoringClient(made);
-            (await script.GetJson("sites")).Problem(HttpStatusCode.Forbidden, "refused", "providerSignInRequired");
-            // A connection approved now is made, and the page says why it can't use the roles yet.
-            var (url, _, _) = AuthorizeUrl(setup);
-            await later.FollowAsync(url, cancellationToken: Ct);
-            await later.SignInAsync(null, cancellationToken: Ct);
-            Assert.Contains("data-sign-in-again", later.Html, StringComparison.Ordinal);
-            Assert.Contains("value=\"content:write\"", later.Html, StringComparison.Ordinal);
         }
+        // Signing in with the passkey every day confirms nothing at the provider.
+        using var later = new SignInBrowser(key);
+        async Task DayAsync()
+        {
+            host.Clock.Advance(TimeSpan.FromDays(1));
+            await later.FollowAsync(new Uri(host.Address!, "/auth/signin?return=%2Fadmin%2F"), cancellationToken: Ct);
+            await later.SignInAsync(null, new Uri(host.Address!, "/admin/"), Ct);
+        }
+        var script = await NinasTokenAsync(setup);
+        for (var day = 1; day <= 6; day++)
+        {
+            await DayAsync();
+            using var page = await SessionClientAsync(setup, later);
+            (await page.GetJson("entries")).Expect(HttpStatusCode.OK);
+        }
+        await DayAsync();
+        using (var page = await SessionClientAsync(setup, later))
+        {
+            var refused = (await page.GetJson("access")).Problem(HttpStatusCode.Forbidden, "refused", "providerSignInRequired");
+            Assert.Contains("Corp SSO", (string?)refused["hint"], StringComparison.Ordinal);
+            Assert.Equal("Corp SSO", (string?)refused["provider"]);
+            // Nor does a write with a body that arrives later, or what gives roles.
+            page.DefaultRequestHeaders.Add("Origin", host.Address!.GetLeftPart(UriPartial.Authority));
+            (await page.PostJson("entries", Entries.Author("Ada"))).Problem(HttpStatusCode.Forbidden, "refused", "providerSignInRequired");
+            (await page.PutJson($"users/{Nina}/roles", new JsonObject { ["roles"] = new JsonArray("admin") })).Problem(HttpStatusCode.Forbidden, "refused", "providerSignInRequired");
+        }
+        using (var laptop = host.CreateAuthoringClient(script))
+        {
+            (await laptop.GetJson("sites")).Problem(HttpStatusCode.Forbidden, "refused", "providerSignInRequired");
+        }
+        // A connection approved now is made, and the page says why it can't use the roles yet.
+        var (url, _, _) = AuthorizeUrl(setup);
+        await later.FollowAsync(url, cancellationToken: Ct);
+        await later.SignInAsync(null, cancellationToken: Ct);
+        Assert.Contains("data-sign-in-again", later.Html, StringComparison.Ordinal);
+        Assert.Contains("value=\"content:write\"", later.Html, StringComparison.Ordinal);
 
         // A viewer here, whatever the provider last said: reading works, and what only the mapped role gives says why not.
         (await host.Authoring.PutJson($"users/{Nina}/roles", new JsonObject { ["roles"] = new JsonArray("viewer") })).Expect(HttpStatusCode.OK);
-        using var laptop = host.CreateAuthoringClient(await NinasTokenAsync(setup));
-        (await laptop.GetJson("sites")).Expect(HttpStatusCode.OK);
-        (await laptop.PostJson("entries", new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Ada" } }))
-            .Problem(HttpStatusCode.Forbidden, "refused", "providerSignInRequired");
+        using (var page = await SessionClientAsync(setup, later))
+        {
+            var access = (await page.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal("Corp SSO", (string?)Assert.Single(access["signInAgain"]!.AsArray())!["provider"]);
+            Assert.True((bool)access["providerRoles"]![0]!["lapsed"]!);
+            Assert.DoesNotContain("content.write", access["permissions"]!.ToJsonString(), StringComparison.Ordinal);
+        }
+        // She signs in through the provider, and the passkey session has them again as well.
+        using var again = await NinaSignsInAsync(setup, corp);
+        using (var page = await SessionClientAsync(setup, later))
+        {
+            var access = (await page.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+            Assert.Null(access["signInAgain"]);
+            Assert.Contains("content.write", access["permissions"]!.ToJsonString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_session_started_through_the_provider_keeps_its_roles_while_it_lives_and_so_does_what_was_approved_in_it()
+    {
+        await using var corp = await FakeOidcProvider.StartAsync();
+        await using var setup = await StartAsync(extra: MappedRoles(corp, ("Aronia:Identity:MappedRolesMaxAge", "01:00:00"), ("Aronia:Approvals:Required", "true")));
+        var host = setup.Host;
+        using var key = new SoftwarePasskey();
+        using var through = await NinaSignsInAsync(setup, corp);
+        using (var page = await SessionClientAsync(setup, through))
+        {
+            await AddPasskeyAsync(setup, page, key, "Phone");
+        }
+        using var passkey = await SignedInWithAsync(setup, key);
+        var (kept, _) = await ApprovedChangesetAsync(setup, through);
+        var (other, _) = await ApprovedChangesetAsync(setup, passkey);
+        var (late, _) = await ApprovedChangesetAsync(setup, through);
+
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        using (var page = await SessionClientAsync(setup, through))
+        {
+            (await page.GetJson("entries")).Expect(HttpStatusCode.OK);
+            Assert.Null((await page.GetJson("access")).Expect(HttpStatusCode.OK).Json["signInAgain"]);
+        }
+        using (var page = await SessionClientAsync(setup, passkey))
+        {
+            (await page.GetJson("entries")).Problem(HttpStatusCode.Forbidden, "refused", "providerSignInRequired");
+        }
+        (await host.Authoring.PostConfirmed($"changesets/{kept}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{other}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+        // Stepping up at the provider reads no groups, so it is no sign-in through it.
+        await Database.ExecuteAsync(host, "UPDATE aronia.user_sessions SET step_up_method = 'oidc:corp' WHERE method = 'passkey'");
+        using (var page = await SessionClientAsync(setup, passkey))
+        {
+            (await page.GetJson("entries")).Problem(HttpStatusCode.Forbidden, "refused", "providerSignInRequired");
+        }
+        // Once the session is over, its approval goes by the last sign-in as everything else.
+        host.Clock.Advance(TimeSpan.FromHours(11));
+        (await host.Authoring.PostJson($"changesets/{late}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+    }
+
+    [Fact]
+    public async Task Nothing_asks_to_sign_in_again_for_a_role_that_is_given_here_too()
+    {
+        await using var corp = await FakeOidcProvider.StartAsync();
+        await using var setup = await StartAsync(extra: MappedRoles(corp));
+        var host = setup.Host;
+        using var key = new SoftwarePasskey();
+        using (var first = await NinaSignsInAsync(setup, corp))
+        {
+            using var page = await SessionClientAsync(setup, first);
+            await AddPasskeyAsync(setup, page, key, "Phone");
+        }
+        var tokens = await NinaConnectsAsync(setup, "content:read content:write");
+        // An administrator here has all an editor has.
+        (await host.Authoring.PutJson($"users/{Nina}/roles", new JsonObject { ["roles"] = new JsonArray("admin") })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromDays(8));
+        tokens = await RefreshedAsync(setup, tokens);
+        await using (var claude = await ConnectAsync(setup, (string)tokens["access_token"]!))
+        {
+            Assert.DoesNotContain("Corp SSO", claude.ServerInstructions, StringComparison.Ordinal);
+            Assert.Null(Structured(await claude.CallToolAsync("whoami", cancellationToken: Ct))["signInAgain"]);
+        }
+        using var later = await SignedInWithAsync(setup, key);
+        using var session = await SessionClientAsync(setup, later);
+        var access = (await session.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(access["signInAgain"]);
+        Assert.Null(access["providerRoles"]);
+        var (url, _, _) = AuthorizeUrl(setup);
+        await later.FollowAsync(url, cancellationToken: Ct);
+        await later.SignInAsync(null, cancellationToken: Ct);
+        Assert.DoesNotContain("data-sign-in-again", later.Html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Roles_of_a_provider_that_is_gone_say_so_instead_of_naming_its_sign_in()
+    {
+        await using var corp = await FakeOidcProvider.StartAsync();
+        await using var setup = await StartAsync(extra: MappedRoles(corp));
+        var host = setup.Host;
+        using var first = await NinaSignsInAsync(setup, corp);
+        using var key = new SoftwarePasskey();
+        using (var page = await SessionClientAsync(setup, first))
+        {
+            await AddPasskeyAsync(setup, page, key, "Phone");
+        }
+        await using (var write = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await write.Identity.SetGrantsAsync(Nina, "provider:corp", Array.Empty<string>(), host.Clock.GetUtcNow(), Ct);
+            await write.Identity.SetGrantsAsync(Nina, "provider:old", ["editor"], host.Clock.GetUtcNow(), Ct);
+            await write.CommitAsync(Ct);
+        }
+        var secret = await NinasTokenAsync(setup);
+        host.Clock.Advance(TimeSpan.FromDays(8));
+        using var laptop = host.CreateAuthoringClient(secret);
+        var refused = (await laptop.GetJson("sites")).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        Assert.Contains("'old' isn't set up here any more", (string?)refused["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("/auth/signin", (string?)refused["hint"], StringComparison.Ordinal);
+        Assert.True((bool)refused["providerRemoved"]!);
+        (await host.Authoring.PutJson($"users/{Nina}/roles", new JsonObject { ["roles"] = new JsonArray("viewer") })).Expect(HttpStatusCode.OK);
+        using var later = await SignedInWithAsync(setup, key);
+        using var session = await SessionClientAsync(setup, later);
+        var access = (await session.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)access["signInAgain"]![0]!["removed"]!);
+        Assert.True((bool)access["providerRoles"]![0]!["removed"]!);
+        var (url, _, _) = AuthorizeUrl(setup);
+        await later.FollowAsync(url, cancellationToken: Ct);
+        await later.SignInAsync(null, cancellationToken: Ct);
+        Assert.Contains("data-provider-removed", later.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-sign-in-again", later.Html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("-1.00:00:00")]
+    [InlineData("366")]
+    [InlineData("3650000")]
+    public async Task A_limit_out_of_range_is_refused_at_startup(string age)
+    {
+        await using var corp = await FakeOidcProvider.StartAsync();
+        var refused = await Assert.ThrowsAnyAsync<Exception>(async () => await StartedAsync(StartAsync(extra: MappedRoles(corp, ("Aronia:Identity:MappedRolesMaxAge", age)))));
+        Assert.Contains("MappedRolesMaxAge must be between 0 and 365 days", refused.ToString(), StringComparison.Ordinal);
+
+        static async Task StartedAsync(Task<Setup> starting)
+        {
+            await using var setup = await starting;
+        }
     }
 
     [Fact]
@@ -168,6 +327,12 @@ public sealed partial class RemoteMcpTests
             using var laptop = setup.Host.CreateAuthoringClient(await NinasTokenAsync(setup));
             setup.Host.Clock.Advance(TimeSpan.FromDays(60));
             Assert.Null((await laptop.GetJson("access")).Expect(HttpStatusCode.OK).Json["providerRoles"]);
+        }
+        await using (var setup = await StartAsync(extra: MappedRoles(corp, ("Aronia:Identity:MappedRolesMaxAge", "365"))))
+        {
+            using var browser = await NinaSignsInAsync(setup, corp);
+            using var laptop = setup.Host.CreateAuthoringClient(await NinasTokenAsync(setup));
+            Assert.NotNull((await laptop.GetJson("access")).Expect(HttpStatusCode.OK).Json["providerRoles"]);
         }
         await using (var setup = await StartAsync(extra: MappedRoles(corp, ("Aronia:Identity:MappedRolesMaxAge", "1.00:00:00"))))
         {

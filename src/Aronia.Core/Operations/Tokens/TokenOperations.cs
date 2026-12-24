@@ -894,7 +894,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
                 await session.Operations.TouchTokenAsync(row!.Id, now, cancellationToken).ConfigureAwait(false);
             }
             userAccess = row is { UserId: { } userId } && row.Kind != TokenKinds.Service
-                ? await AccessGrants.LoadAsync(session.Identity, access, userId, ConnectionAt(row, now), cancellationToken).ConfigureAwait(false)
+                ? await AccessGrants.LoadInSessionAsync(session.Identity, access, userId, now, SessionOf(row), cancellationToken).ConfigureAwait(false)
                 : null;
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             if (row is not null)
@@ -927,16 +927,13 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             {
                 Agent = row.Agent, Permissions = permissions, TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since, Look = look,
                 Grants = grants, Lapsed = Actor.LapsedOf(userAccess, access, row.Scopes),
-                SessionId = (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var sessionId) ? sessionId : null,
+                SessionId = SessionOf(row),
                 RegisteredClient = row.Kind == TokenKinds.OAuth,
             };
     }
 
-    /// <summary>
-    /// The moment mapped roles are asked about for a token (docs/spec/09-security.md#mapped-roles-and-connections): null for one a session on the
-    /// host's pages gave its page, which lives no longer than the session; now for a connection's and a personal one, however it was made.
-    /// </summary>
-    private static DateTimeOffset? ConnectionAt(TokenRow row, DateTimeOffset now) => row.Details["session"] is not null ? null : now;
+    /// <summary>The session on the host's pages a token was given to its page by; null for a connection's and a personal one, however it was made.</summary>
+    private static Guid? SessionOf(TokenRow row) => (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var id) ? id : null;
 
     /// <summary>A service token, or a service client's access token (client credentials: OAuth, no user), acts as a service with its roles.</summary>
     private static bool IsService(TokenRow row) => row.Kind == TokenKinds.Service || (row.Kind == TokenKinds.OAuth && row.UserId is null);
@@ -1006,7 +1003,12 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         {
             Check(row);
         }
-        var userAccess = IsService(row) ? null : AccessGrants.Of(access, row.UserId!, rows.User, rows.Grants, ConnectionAt(row, now));
+        var userAccess = IsService(row) ? null : AccessGrants.Of(access, row.UserId!, rows.User, rows.Grants, now);
+        if (userAccess is not null &&
+            await AccessGrants.ThroughAsync(session.Identity, userAccess, row.UserId!, now, SessionOf(row), cancellationToken).ConfigureAwait(false) is { } through)
+        {
+            userAccess = AccessGrants.Of(access, row.UserId!, rows.User, rows.Grants, now, through);
+        }
         CheckUser(row, userAccess);
         if (actor.UserSince is { } since && userAccess?.Since != since)
         {
