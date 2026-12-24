@@ -263,6 +263,7 @@ internal static class DraftProjection
         var documents = new List<DraftDocumentRow>();
         var routes = new List<DraftRouteRow>();
         string? visibility = null;
+        var schemaHash = ctx.View.IsOlder ? ctx.View.AppliedHash : ctx.Schema.Hash;
         foreach (var key in Publishing.DocumentKeys(ctx.Schema, entry))
         {
             var locale = key.Locale;
@@ -270,7 +271,7 @@ internal static class DraftProjection
             if (tombstone)
             {
                 var marker = new JsonObject { ["id"] = entry.Id.ToString(), ["type"] = entry.Type, ["locale"] = locale, ["tombstone"] = true };
-                documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, true, entry.Type, marker.ToJsonString(), [], [$"e:{entry.Id}"], ctx.Schema.Hash, null));
+                documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, true, entry.Type, marker.ToJsonString(), [], [$"e:{entry.Id}"], schemaHash, null));
                 continue;
             }
             var exists = loaded.Invariant.Exists && (!type.HasVariants || loaded.VisibleVariant(locale) is not null);
@@ -294,6 +295,8 @@ internal static class DraftProjection
             var changed = loaded.PartsFor(locale).Any(p => p.Draft is { ChangedFields.Count: > 0 });
             var documentFields = raw.Any(p => type.IsUnknownKey(p.Key)) ? type.Invariant.Carry(fields, raw) : (JsonObject)fields.DeepClone();
             ComputedValues.AddDraft(ctx.Registry, type, documentFields);
+            var (schema, model, projectedFields) = Publishing.StoredShape(ctx, type, documentFields);
+            documentFields = projectedFields;
             var document = new PublishedEntry
             {
                 Id = entry.Id,
@@ -304,7 +307,7 @@ internal static class DraftProjection
                     Site = entry.SiteId,
                     Version = main.Published?.Id ?? Guid.Empty,
                     Status = !live ? EntryStatus.Unpublished : changed ? EntryStatus.Changed : EntryStatus.Published,
-                    Title = EntryLoader.Title(type, fields),
+                    Title = EntryLoader.Title(model, documentFields),
                     Url = url,
                     CreatedAt = entry.CreatedAt,
                     // When the parts it reads last changed (a draft written, a part saved), not when it was built: a stack's
@@ -325,12 +328,12 @@ internal static class DraftProjection
                 doc["sys"]!["publishedAt"] = null;
                 doc["sys"]!["firstPublishedAt"] = null;
             }
-            var refIds = ValueWalker.References(ctx.Schema, type, fields).Select(r => r.Target).Distinct().ToList();
+            var refIds = ValueWalker.References(schema, model, documentFields).Select(r => r.Target).Distinct().ToList();
             documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, false, entry.Type, doc.ToJsonString(), refIds, [$"e:{entry.Id}"],
-                ctx.Schema.Hash, main.Part.PublishedAt)
+                schemaHash, main.Part.PublishedAt)
             {
                 Visibility = visibility ??= await EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false),
-                SortKeysJson = DocumentSortKeys.ToJson(ctx.Schema, ctx.View.StoredSchema, type.Key, documentFields, document.Sys.Title, locale),
+                SortKeysJson = DocumentSortKeys.ToJson(ctx.View.IsOlder ? ctx.View.StoredSchema : ctx.Schema, ctx.View.StoredSchema, model.Key, documentFields, document.Sys.Title, locale),
             });
         }
         return (documents, routes);

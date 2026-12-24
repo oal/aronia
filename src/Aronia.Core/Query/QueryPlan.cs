@@ -204,6 +204,12 @@ public enum SystemField
 /// <summary>A field a query filters or sorts on: a system field, or a content field (with its schema).</summary>
 public sealed record QueryField(string Name, SystemField? System, FieldSchema? Content)
 {
+    /// <summary>
+    /// Per queried type, the key its stored documents hold this field under, when those differ (an older host's
+    /// renamed field on one type); null when every type uses <see cref="FieldSchema.AppliedKey"/> of <see cref="Content"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? AppliedKeysByType { get; init; }
+
     public override string ToString() => Name;
 }
 
@@ -269,6 +275,9 @@ public sealed record DocumentQuery(
 /// </summary>
 public sealed record ValueCountQuery(DocumentQuery Documents, FieldSchema Field)
 {
+    /// <summary>The per-type applied keys of <see cref="Field"/> when they differ between the queried types (see <see cref="QueryField.AppliedKeysByType"/>).</summary>
+    public IReadOnlyDictionary<string, string>? AppliedKeysByType { get; init; }
+
     /// <summary>Whether the field holds several values, each counted.</summary>
     public bool IsList => Field.Kind is FieldKind.Refs or FieldKind.List;
 
@@ -614,7 +623,7 @@ public static class QueryParser
             {
                 throw NotFilterable(pointer, $"'{key}' isn't [Filterable]", types);
             }
-            return new QueryField(key, null, content.Value.Field);
+            return new QueryField(key, null, content.Value.Field) { AppliedKeysByType = AppliedKeysByType(key, types) };
         }
         if (SystemFilterable.Contains(key))
         {
@@ -646,7 +655,7 @@ public static class QueryParser
             : CountableFields.IsListOfPoints(found.Field.Manifest.Kind, found.Field.Manifest.Item?.Kind) ? $"'{by}' is a list of points"
             : !Groups(found.Field) ? $"'{by}' isn't a reference, list, enum or boolean field"
             : null;
-        return why is null ? new QueryField(by, null, content!.Value.Field)
+        return why is null ? new QueryField(by, null, content!.Value.Field) { AppliedKeysByType = AppliedKeysByType(by, types) }
             : throw Fail.Usage(UsageReason.NotFilterable, $"Entries can't be counted by that field: {why}.", hint, [new ProblemError("/by", "notFilterable", by)]);
     }
 
@@ -659,6 +668,30 @@ public static class QueryParser
         var found = types.Select(t => t.FindField(key)).ToList();
         var first = found.FirstOrDefault(f => f is not null);
         return first is null ? null : (first, found.All(f => f is not null && f.Kind == first.Kind && f.Manifest.Filterable == first.Manifest.Filterable && f.Manifest.Sortable == first.Manifest.Sortable));
+    }
+
+    /// <summary>The per-type applied keys of a field when they differ between the queried types; null when all agree.</summary>
+    private static IReadOnlyDictionary<string, string>? AppliedKeysByType(string key, IReadOnlyList<ContentTypeSchema> types)
+    {
+        Dictionary<string, string>? keys = null;
+        var first = types[0].FindField(key)!.AppliedKey;
+        for (var i = 0; i < types.Count; i++)
+        {
+            var applied = types[i].FindField(key)!.AppliedKey;
+            if (keys is null && applied != first)
+            {
+                keys = new Dictionary<string, string>(StringComparer.Ordinal);
+                for (var before = 0; before < i; before++)
+                {
+                    keys[types[before].Key] = first;
+                }
+            }
+            if (keys is not null)
+            {
+                keys[types[i].Key] = applied;
+            }
+        }
+        return keys;
     }
 
     private static readonly string[] ScalarOperators = ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "exists"];
@@ -849,7 +882,7 @@ public static class QueryParser
             QueryField field;
             if (content is { } c && c.Field.Manifest.Sortable && SortableInEvery(c.Field, types) && c.Field.Kind is not (FieldKind.Decimal or FieldKind.Ref or FieldKind.Refs or FieldKind.List))
             {
-                field = new QueryField(name, null, c.Field);
+                field = new QueryField(name, null, c.Field) { AppliedKeysByType = AppliedKeysByType(name, types) };
             }
             else if (SystemSortable.Contains(name))
             {

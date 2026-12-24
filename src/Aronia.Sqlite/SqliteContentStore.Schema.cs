@@ -102,10 +102,13 @@ internal sealed partial class SqliteContentStore
             """,
             r => (r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3)), ct, Sql.UuidArray(ids)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? ValuesJson, string? SchemaHash)>> GetSingletonCandidatesAsync(string type, IReadOnlyCollection<string> keys, CancellationToken ct) =>
         await ListAsync(
             """
-            SELECT e.id, e.site_id, CASE WHEN $2 IS NULL THEN '' ELSE trim(coalesce(d.data, v.data, '{}') ->> $2) END
+            SELECT e.id, e.site_id,
+                (SELECT json_group_object(k.value, json(coalesce(d.data, v.data, '{}') -> k.value))
+                 FROM json_each($2) k WHERE coalesce(d.data, v.data, '{}') -> k.value IS NOT NULL),
+                CASE WHEN d.entry_id IS NULL THEN v.schema_hash END
             FROM entries e
             JOIN parts p ON p.entry_id = e.id AND p.locale = ''
             LEFT JOIN versions v ON v.id = p.published_version_id
@@ -113,7 +116,7 @@ internal sealed partial class SqliteContentStore
             WHERE e.type = $1 AND e.lifecycle = 'active' AND e.created_in IS NULL
             ORDER BY e.id
             """,
-            r => (r.GetGuid(0), r.GetText(1), r.GetText(2)), ct, Sql.Text(type), Sql.Text(keyField)).ConfigureAwait(false);
+            r => (r.GetGuid(0), r.GetText(1), r.GetText(2), r.GetText(3)), ct, Sql.Text(type), Sql.TextArray(keys)).ConfigureAwait(false);
 
     public async ValueTask SetSingletonKeyAsync(Guid id, string? key, CancellationToken ct) =>
         await WriteAsync("UPDATE entries SET singleton_key = $2 WHERE id = $1", ct, Sql.Uuid(id), Sql.Text(key)).ConfigureAwait(false);

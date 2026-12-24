@@ -1,8 +1,10 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Hosting;
 using Aronia.Testing;
 using Aronia.Reading;
+using Aronia.Schema;
 using Aronia.TestModel;
 
 namespace Aronia.IntegrationTests;
@@ -212,4 +214,175 @@ public sealed class OlderHostTests
         expected.Remove("meta");
         Assert.Equal(expected.ToJsonString(), item.Document.ToJsonString());
     }
+
+    private static JsonObject Manifest() => JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
+
+    private static void RemoveField(JsonObject manifest, string type, string key) =>
+        RunningHostTests.Fields(manifest, type).Remove(RunningHostTests.Field(manifest, type, key));
+
+    private static async Task<AroniaTestHost> NewerAsync(AroniaTestHost host, string hash, JsonObject manifest)
+    {
+        var newer = await RunningHostTests.Versioned.StartManifestAsync(host, hash, manifest);
+        (await newer.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        Assert.True(newer.Services.GetRequiredService<SchemaRegistry>().IsApplied);
+        return newer;
+    }
+
+    [Fact]
+    public async Task An_added_type_under_an_older_types_earlier_key_is_not_served_as_the_older_type()
+    {
+        await using var host = await AroniaTestHost.StartAsync<RunningHostTests.Versioned>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var manifest = Manifest();
+        var added = (JsonObject)SchemaPlanTests.Type(manifest, "tag").DeepClone();
+        added["key"] = "label";
+        added["name"] = "Label";
+        added.Remove("renamedFrom");
+        foreach (var field in added["fields"]!.AsArray().OfType<JsonObject>().Where(f => (string?)f["key"] == "label"))
+        {
+            field["visibility"] = new JsonArray("members");
+        }
+        manifest["types"]!.AsArray().Add((JsonNode)added);
+        string entry;
+        await using (var newer = await NewerAsync(host, "sha256:label", manifest))
+        {
+            entry = await Entries.CreateAndPublishAsync(newer, new JsonObject
+            {
+                ["type"] = "label", ["locale"] = "en", ["fields"] = new JsonObject { ["label"] = "HiddenSecret" },
+            });
+        }
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+        var byId = await host.Query.GetJson($"entries/{entry}?site=main&locale=en");
+        byId.Expect(HttpStatusCode.NotFound);
+        Assert.False(byId.Body!.ToJsonString().Contains("HiddenSecret", StringComparison.Ordinal));
+        var list = await host.Query.GetJson("entries?site=main&type=label&locale=en");
+        Assert.NotEqual(HttpStatusCode.OK, list.Status);
+        Assert.False(list.Body!.ToJsonString().Contains("HiddenSecret", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("visibility")]
+    [InlineData("personalData")]
+    public async Task A_field_renamed_away_before_its_key_was_added_back_does_not_give_the_renamed_fields_value_to_an_anonymous_read(string rule)
+    {
+        await using var host = await AroniaTestHost.StartAsync<RunningHostTests.Versioned>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var renamed = Manifest();
+        Rename(renamed, "landingPage", "summary", "lead");
+        var lead = Field(renamed, "landingPage", "lead");
+        if (rule == "visibility")
+        {
+            lead["visibility"] = new JsonArray("members");
+        }
+        else
+        {
+            lead["personalData"] = true;
+        }
+        await using (await NewerAsync(host, "sha256:renamed", renamed))
+        {
+        }
+        var addedBack = (JsonObject)renamed.DeepClone();
+        var summary = (JsonObject)Field(Manifest(), "landingPage", "summary").DeepClone();
+        summary["key"] = "summary";
+        summary.Remove("renamedFrom");
+        RunningHostTests.Fields(addedBack, "landingPage").Add((JsonNode)summary);
+        string entry;
+        await using (var newer = await NewerAsync(host, "sha256:added-back", addedBack))
+        {
+            entry = await Entries.CreateAndPublishAsync(newer, new JsonObject
+            {
+                ["type"] = "landingPage", ["site"] = "main", ["locale"] = "en",
+                ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-03-01", ["lead"] = "Secret" },
+            });
+        }
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+        var reply = await host.Query.GetJson($"entries/{entry}?site=main&locale=en");
+        reply.Expect(HttpStatusCode.OK);
+        Assert.False(reply.Body!.ToJsonString().Contains("Secret", StringComparison.Ordinal));
+        Assert.Null((string?)reply.Json["fields"]!["summary"]);
+        var where = await host.Query.GetJson("entries?site=main&type=landingPage&locale=en&where[summary]=Secret");
+        if (where.Status == HttpStatusCode.OK)
+        {
+            Assert.Empty(where.Json["items"]!.AsArray());
+        }
+        else
+        {
+            where.Problem(HttpStatusCode.BadRequest, "usage", "fieldHidden");
+        }
+    }
+
+    [Theory]
+    [InlineData("visibility")]
+    [InlineData("personalData")]
+    public async Task A_plain_objects_field_renamed_away_before_its_key_was_added_back_does_not_read_the_renamed_fields_value(string rule)
+    {
+        await using var host = await AroniaTestHost.StartAsync<RunningHostTests.Versioned>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var renamed = Manifest();
+        var itemFields = renamed["objects"]!.AsArray().Single(o => (string?)o!["name"] == "LinkItem")!["fields"]!.AsArray();
+        var label = itemFields.OfType<JsonObject>().Single(f => (string?)f["key"] == "label")!;
+        label["key"] = "caption";
+        label["renamedFrom"] = new JsonArray("label");
+        if (rule == "visibility")
+        {
+            label["visibility"] = new JsonArray("members");
+        }
+        else
+        {
+            label["personalData"] = true;
+        }
+        await using (await NewerAsync(host, "sha256:renamed", renamed))
+        {
+        }
+        var addedBack = (JsonObject)renamed.DeepClone();
+        var newLabel = (JsonObject)label.DeepClone();
+        newLabel["key"] = "label";
+        newLabel.Remove("renamedFrom");
+        newLabel.Remove("visibility");
+        newLabel.Remove("personalData");
+        newLabel["required"] = false;
+        newLabel["nullable"] = true;
+        addedBack["objects"]!.AsArray().Single(o => (string?)o!["name"] == "LinkItem")!["fields"]!.AsArray().Add((JsonNode)newLabel);
+        string entry;
+        await using (var newer = await NewerAsync(host, "sha256:added-back", addedBack))
+        {
+            entry = await Entries.CreateAndPublishAsync(newer, new JsonObject
+            {
+                ["type"] = "landingPage", ["site"] = "main", ["locale"] = "en",
+                ["fields"] = new JsonObject
+                {
+                    ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-03-01",
+                    ["links"] = new JsonArray(new JsonObject { ["key"] = "l1", ["fields"] = new JsonObject { ["caption"] = "HiddenSecret" } }),
+                },
+            });
+        }
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+        var reply = await host.Query.GetJson($"entries/{entry}?site=main&locale=en");
+        reply.Expect(HttpStatusCode.OK);
+        Assert.False(reply.Body!.ToJsonString().Contains("HiddenSecret", StringComparison.Ordinal));
+        var nested = reply.Json["fields"]!["links"]![0]!["fields"]!;
+        Assert.Null((string?)nested["label"]);
+    }
+
+    [Fact]
+    public async Task A_host_on_the_model_that_removed_a_field_reads_and_refuses_its_renamed_field_after_the_key_is_reused()
+    {
+        EditedModel.Use(m => RemoveField(m, "landingPage", "tagline"));
+        await using var host = await EditedModel.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main",
+            extra: new JsonObject { ["summary"] = "Before" }));
+        var renamed = Manifest();
+        RemoveField(renamed, "landingPage", "tagline");
+        Rename(renamed, "landingPage", "summary", "tagline");
+        renamed["hash"] = "sha256:newer";
+        await Database.ExecuteAsync(host,
+            "INSERT INTO aronia.schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by) SELECT gen_random_uuid(), 2, 'sha256:newer', $1::jsonb, '{}', now(), applied_by FROM aronia.schema_revisions WHERE number = 1",
+            renamed.ToJsonString());
+        await host.Services.GetRequiredService<SchemaFollower>().FollowAsync(TestContext.Current.CancellationToken);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+        await RekeyAsync(host, page, "summary", "tagline");
+        Assert.Equal("Before", (string?)(await DraftedAsync(host, page))["summary"]);
+        (await SetAsync(host, page, "summary", "Changed")).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "schemaAhead");
+    }
+
 }

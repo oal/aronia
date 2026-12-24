@@ -288,7 +288,7 @@ internal static class SchemaAnalysis
             }
             case SchemaCheck.Singleton when type is not null:
             {
-                var candidates = await ctx.Content.GetSingletonCandidatesAsync(stored, type.SingletonKey, ct).ConfigureAwait(false);
+                var candidates = await SingletonCandidatesAsync(ctx, code, applied, stored, type, ct).ConfigureAwait(false);
                 var conflicting = candidates
                     .GroupBy(c => (c.Site, c.Key ?? ""))
                     .Where(g => g.Key.Site is null || g.Count() > 1 || (type.SingletonKey is not null && g.Key.Item2.Length == 0))
@@ -884,6 +884,28 @@ internal static class SchemaAnalysis
         }
     }
 
+    /// <summary>
+    /// Active entries of a singleton type with their site and the key their key field reads as, from the shared draft or,
+    /// without one, the published version: under every key its stored values can have, and rekeyed through the history.
+    /// </summary>
+    internal static async ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> SingletonCandidatesAsync(OperationContext ctx, ContentSchema code, ContentSchema? applied,
+        string storedType, ContentTypeSchema type, CancellationToken ct)
+    {
+        var field = type.SingletonKey is { } key ? type.FindField(key) : null;
+        var rows = await ctx.Content.GetSingletonCandidatesAsync(storedType, field is null ? [] : [.. field.VersionKeys], ct).ConfigureAwait(false);
+        if (field is null)
+        {
+            return [.. rows.Select(r => (r.Entry, r.Site, (string?)""))];
+        }
+        var revision = code.History.RevisionOf(applied?.Hash ?? "");
+        return [.. rows.Select(r =>
+        {
+            var values = r.ValuesJson is null ? new JsonObject() : JsonNode.Parse(r.ValuesJson)!.AsObject();
+            values = r.SchemaHash is { } hash ? code.History.Rekey(type, values, hash) : code.History.Rekey(type, values, revision);
+            return (r.Entry, r.Site, field.TryRead(values, out var value) && value is not null ? value.ToString().Trim() : null);
+        })];
+    }
+
     private static SchemaStep Affected(SchemaStep step, IEnumerable<Guid> entries)
     {
         var distinct = entries.Distinct().Order().ToList();
@@ -1197,7 +1219,7 @@ internal static class SchemaApplication
             case SchemaActionKind.SetSingletonKeys:
             {
                 var type = ctx.Schema.FindType(action.Type!)!;
-                var candidates = await ctx.Content.GetSingletonCandidatesAsync(type.Key, type.SingletonKey, ct).ConfigureAwait(false);
+                var candidates = await SchemaAnalysis.SingletonCandidatesAsync(ctx, ctx.Schema, applied, type.Key, type, ct).ConfigureAwait(false);
                 await ctx.Content.SetSingletonKeysAsync([.. candidates.Select(c => c.Entry)], [.. candidates.Select(c => c.Key ?? "")], ct).ConfigureAwait(false);
                 break;
             }

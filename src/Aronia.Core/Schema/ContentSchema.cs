@@ -395,6 +395,12 @@ public sealed class FieldSchema
     /// </summary>
     public IReadOnlyList<string> NewerKeys { get; internal set; } = [];
 
+    /// <summary>
+    /// The key stored documents hold this field's value under: <see cref="Key"/>, or the key the applied model renamed
+    /// it to on a host running an older manifest.
+    /// </summary>
+    public string AppliedKey => NewerKeys.Count > 0 ? NewerKeys[0] : Key;
+
     /// <summary>A retired field: still read and served, but read-only.</summary>
     public bool Retired => Manifest.Retired;
 

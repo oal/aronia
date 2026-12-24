@@ -7,9 +7,10 @@ import PageTemplate from "@aronia-cms/astro/PageTemplate.astro";
 import type { Schema } from "../aronia.gen";
 import { pageSelect } from "../blog";
 import Layout from "../layouts/Layout.astro";
+import { shell } from "../shell";
 import { templates } from "../templates";
 
-const result = await resolvePage(Astro, { select: pageSelect });
+const result = await resolvePage(Astro, { select: pageSelect, shell });
 if (result.kind !== "page") return result.response;
 const { page, preview, site } = result;
 // An older page of a list (components/PostPages.astro) is no copy of the first: its canonical URL has its cursor.
