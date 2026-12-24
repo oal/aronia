@@ -134,6 +134,38 @@ public sealed class DraftVisibilityTests
         await AssertAsync(host, at, "public");
     }
 
+    /// <summary>
+    /// Setting a page's visibility projects the drafts below it again; each page is read and written in the batch, not with
+    /// round trips of its own, whatever their number or layer.
+    /// </summary>
+    [Fact]
+    public async Task Setting_a_visibility_projects_many_drafts_below_in_the_same_round_trips()
+    {
+        Assert.SkipWhen(Aronia.TestStorage.SqliteTestStorage.Selected, "Counts Postgres round trips; what is read and written is decided in the core, for both storages.");
+        await using var host = await Hosts.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var changeset = await Cs.CreateAsync(host);
+        var live = new Dictionary<int, long>();
+        var unplaced = new Dictionary<int, long>();
+        foreach (var size in new[] { 10, 200 })
+        {
+            var published = await Entries.CreateAndPublishAsync(host, Entries.LandingPage($"live-{size}", "Live", "main", home));
+            var draft = await DraftedAsync(host, $"unplaced-{size}", home);
+            for (var i = 0; i < size; i++)
+            {
+                var layer = i % 2 == 0 ? null : changeset;
+                await DraftedAsync(host, $"d-{size}-{i}", published, layer);
+                await DraftedAsync(host, $"u-{size}-{i}", draft, layer);
+            }
+            live[size] = await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+                await host.ExecuteAsync(new Aronia.Operations.Entries.SetEntryVisibility { Entry = new Aronia.Content.EntryRef(Guid.Parse(published)), Visibility = ["members"] }));
+            unplaced[size] = await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+                await host.ExecuteAsync(new Aronia.Operations.Entries.SetEntryVisibility { Entry = new Aronia.Content.EntryRef(Guid.Parse(draft)), Visibility = ["members"] }));
+        }
+        Assert.Equal(live[10], live[200]);
+        Assert.Equal(unplaced[10], unplaced[200]);
+    }
+
     /// <summary>Below a page that isn't live too: taken down whole or by its locale, or never published, set now or in a changeset.</summary>
     [Theory]
     [InlineData("unpublished", false)]

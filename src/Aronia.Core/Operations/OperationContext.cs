@@ -349,6 +349,9 @@ public sealed class OperationContext
     /// <summary>Entries whose drafts wait to be projected again in a layer, while a projection goes on (<see cref="Entries.DraftProjection"/>).</summary>
     internal Queue<(Guid Layer, IReadOnlyCollection<Guid> Entries)>? Reprojecting { get; set; }
 
+    /// <summary>The reads a batch of projections shares (<see cref="Entries.DraftProjectionCache"/>), while they go on; null outside one.</summary>
+    internal Entries.DraftProjectionCache? DraftProjection { get; set; }
+
     /// <summary>The content schema the code declares. A schema apply works with a copy of its own, which it sets here.</summary>
     public ContentSchema Schema { get; internal set; }
 
