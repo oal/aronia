@@ -112,6 +112,7 @@ measure() { # <name> <commit> <version or nothing> <1 for an earlier release>
   prepare
   there "mkdir -p '$DIR/run/scripts' '$DIR/run/artifacts/perf'"
   rsync -a --delete --exclude bin --exclude obj "$ROOT/scripts/perf" "$BENCHY:$DIR/run/scripts/"
+  rsync -a "$ROOT/scripts/build-retry.sh" "$BENCHY:$DIR/run/scripts/build-retry.sh"
   rsync -a --delete "$OUT"/built/{host,bootstrap,cli,probe} "$BENCHY:$DIR/run/artifacts/perf/"
   set="PERF_SKIP_BUILD=1 PERF_COMMIT=${commit:0:8} DOTNET_ROOT=\$HOME/$DIR/tools/dotnet PATH=\$HOME/$DIR/tools/$NODE_VERSION/bin:\$HOME/$DIR/tools/dotnet:\$PATH"
   [[ -z "$version" ]] || set+=" PERF_RELEASE=$version"

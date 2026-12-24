@@ -1116,6 +1116,37 @@ console.log("build ok"); process.exit(0);
   }
 });
 
+test("perf.sh starts in the benchy layout release.sh copies, with build-retry.sh beside scripts/perf", (t) => {
+  const aux = tempDir(t), run = path.join(aux, "run"), bin = path.join(aux, "bin"), log = path.join(aux, "podman.log");
+  fs.mkdirSync(path.join(run, "scripts"), { recursive: true });
+  fs.mkdirSync(bin);
+  // What release.sh rsyncs to benchy.
+  fs.cpSync(path.join(repoRoot, "scripts/perf"), path.join(run, "scripts/perf"), { recursive: true });
+  fs.copyFileSync(path.join(repoRoot, "scripts/build-retry.sh"), path.join(run, "scripts/build-retry.sh"));
+  const marker = path.join(aux, "args.txt");
+  fs.writeFileSync(path.join(run, "scripts/perf/perf.mjs"),
+    `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(" "));\n`);
+  for (const d of ["probe", "cli", "host", "bootstrap"]) fs.mkdirSync(path.join(run, "artifacts/perf", d), { recursive: true });
+  fs.writeFileSync(path.join(bin, "podman"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "$PODMAN_LOG"\n`);
+  fs.chmodSync(path.join(bin, "podman"), 0o755);
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, PERF_SKIP_BUILD: "1", PERF_KEEP: "1" };
+  const perf = path.join(run, "scripts/perf/perf.sh");
+  const ok = spawnSync("bash", [perf, "run", "small", "--rounds", "1"], { cwd: run, env, encoding: "utf8", timeout: 10000 });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(fs.readFileSync(marker, "utf8"), "small --rounds 1");
+  // PERF_SKIP_BUILD=1 still starts where benchy has no helper; a build without it says what is missing.
+  fs.rmSync(path.join(run, "scripts/build-retry.sh"));
+  fs.rmSync(marker);
+  const skip = spawnSync("bash", [perf, "run", "small"], { cwd: run, env, encoding: "utf8", timeout: 10000 });
+  assert.equal(skip.status, 0, skip.stderr);
+  assert.equal(fs.readFileSync(marker, "utf8"), "small");
+  const build = spawnSync("bash", [perf, "run", "small"], { cwd: run, env: { ...env, PERF_SKIP_BUILD: "0" }, encoding: "utf8", timeout: 10000 });
+  assert.equal(build.status, 2);
+  assert.match(build.stderr, /needs .*build-retry\.sh/);
+  const release = fs.readFileSync(path.join(repoRoot, "scripts/perf/release.sh"), "utf8");
+  assert.match(release, /rsync -a "\$ROOT\/scripts\/build-retry\.sh"/);
+});
+
 test("CLR retries look only at that attempt, require the crash itself, stop after 3 retries and note them", async (t) => {
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), count = path.join(aux, "count.txt");
   const script = path.join(aux, "clr.mjs");

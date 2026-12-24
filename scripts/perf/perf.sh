@@ -33,7 +33,19 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-source "$ROOT/scripts/build-retry.sh"
+# release.sh copies the helper beside perf.sh; an older benchy layout without it still runs with PERF_SKIP_BUILD=1.
+if [[ -f "$ROOT/scripts/build-retry.sh" ]]; then
+  source "$ROOT/scripts/build-retry.sh"
+elif [[ "${PERF_SKIP_BUILD:-0}" == 1 ]]; then
+  build_retry() {
+    local dir="$1" log="$2"
+    shift 2
+    (cd "$dir" && "$@") >"$log" 2>&1
+  }
+else
+  echo "perf.sh needs $ROOT/scripts/build-retry.sh to build; copy it beside scripts/perf." >&2
+  exit 2
+fi
 export PERF_ROOT="$ROOT" PERF_CALLER="$PWD"
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0
 case "${1:-run}" in
