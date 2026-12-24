@@ -382,6 +382,7 @@ public sealed partial class AssistantTurnTests
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task A_dead_hosts_turn_blocks_the_person_only_until_its_lease_runs_out_and_a_lost_lease_ends_a_turn()
     {
         var model = new ScriptedChatClient();
@@ -390,18 +391,36 @@ public sealed partial class AssistantTurnTests
         var (kari, _) = await SignInAsync(host, Kari);
         Options(host).TurnWait = TimeSpan.FromMilliseconds(200);
 
-        await Database.ExecuteAsync(host, "INSERT INTO aronia.assistant_turns VALUES ($1, gen_random_uuid(), clock_timestamp() + interval '30 seconds')", Kari);
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.assistant_turns VALUES ($1, gen_random_uuid(), clock_timestamp() + interval '2 hours')", Kari);
         (await TurnAsync(kari, "Hi")).ExpectProblem(HttpStatusCode.Conflict, "turnRunning");
         await Database.ExecuteAsync(host, "UPDATE aronia.assistant_turns SET expires_at = clock_timestamp()");
         model.Enqueue(ScriptedReply.Say("Hi."));
         Assert.Equal("answered", (await TurnAsync(kari, "Hi")).Stop);
 
-        // A running turn renews its lease.
-        Options(host).TurnLease = TimeSpan.FromMilliseconds(600);
-        model.Enqueue(new ScriptedReply { Text = "Slow.", Before = ct => Task.Delay(1500, ct) });
+        // A running turn renews its lease while its provider thinks.
+        Options(host).TurnLease = TimeSpan.FromSeconds(5);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        model.Enqueue(new ScriptedReply
+        {
+            Text = "Slow.",
+            Before = async ct =>
+            {
+                started.SetResult();
+                await release.Task.WaitAsync(ct);
+            },
+        });
         var slow = TurnAsync(kari, "Slowly");
-        await Task.Delay(1000, Ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var expiry = await Database.ScalarTextAsync(host, "SELECT expires_at::text FROM aronia.assistant_turns WHERE user_id = $1", Kari);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await Database.ScalarTextAsync(host, "SELECT expires_at::text FROM aronia.assistant_turns WHERE user_id = $1", Kari) == expiry)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The running turn didn't renew its lease.");
+            await Task.Delay(50, Ct);
+        }
         (await TurnAsync(kari, "Hi")).ExpectProblem(HttpStatusCode.Conflict, "turnRunning");
+        release.SetResult();
         Assert.Equal("answered", (await slow).Stop);
 
         // Another turn took it (this host couldn't reach the database for longer than the lease): no further step runs.
