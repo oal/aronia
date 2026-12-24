@@ -20,6 +20,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 BENCHY="${BENCHY:-192.168.50.21}" DIR="${BENCHY_DIR:-aronia-perf}" NODE_VERSION=v26.7.0
 OUT="$ROOT/artifacts/perf/releases" ASPNET=mcr.microsoft.com/dotnet/aspnet:10.0 POSTGRES=docker.io/library/postgres:18
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0
@@ -79,7 +80,8 @@ EOF
 
 publish() { # <source> <project> <folder>
   # Without the audit: an old release's packages may have known vulnerabilities by now, and it is only measured.
-  dotnet publish "$1/$2" -c Release -o "$3" -p:NuGetLockFilePath=obj/perf.packages.lock.json -p:NuGetAudit=false -nologo -v q -clp:ErrorsOnly || stop "$2 didn't build."
+  build_retry "$1" "$(dirname "$3")/build-$(basename "$2").log" dotnet publish "$2" -c Release -o "$3" -p:NuGetLockFilePath=obj/perf.packages.lock.json -p:NuGetAudit=false -nologo -v q -clp:ErrorsOnly \
+    || { tail -30 "$(dirname "$3")/build-$(basename "$2").log" >&2; stop "$2 didn't build."; }
 }
 
 build() { # <commit>
@@ -110,6 +112,7 @@ measure() { # <name> <commit> <version or nothing> <1 for an earlier release>
   prepare
   there "mkdir -p '$DIR/run/scripts' '$DIR/run/artifacts/perf'"
   rsync -a --delete --exclude bin --exclude obj "$ROOT/scripts/perf" "$BENCHY:$DIR/run/scripts/"
+  rsync -a "$ROOT/scripts/build-retry.sh" "$BENCHY:$DIR/run/scripts/build-retry.sh"
   rsync -a --delete "$OUT"/built/{host,bootstrap,cli,probe} "$BENCHY:$DIR/run/artifacts/perf/"
   set="PERF_SKIP_BUILD=1 PERF_COMMIT=${commit:0:8} DOTNET_ROOT=\$HOME/$DIR/tools/dotnet PATH=\$HOME/$DIR/tools/$NODE_VERSION/bin:\$HOME/$DIR/tools/dotnet:\$PATH"
   [[ -z "$version" ]] || set+=" PERF_RELEASE=$version"

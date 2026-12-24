@@ -41,46 +41,69 @@ describe("diffRichText", () => {
     expect(diffRichText(null, null)).toEqual([]);
   });
 
-  it("marks kept words whose formatting changed, keeping the after side's marks", () => {
+  it("marks kept words whose formatting changed, keeping the after side's marks and what they had before", () => {
     const bold: JsonValue = { type: "paragraph", content: [{ type: "text", text: "a b " }, { type: "text", text: "c", marks: [{ type: "bold" }] }] };
     const rows = diffRichText(doc(p("a b c")), doc(bold));
     expect(kinds(rows)).toEqual(["edited"]);
     const spans = rows[0]?.kind === "edited" ? rows[0].spans : [];
     expect(spans.every((s) => s.op === "same")).toBe(true);
-    expect(spans.at(-1)).toMatchObject({ text: "c", marks: [{ type: "bold" }], changes: ["formatting"] });
+    expect(spans.at(-1)).toMatchObject({ text: "c", marks: [{ type: "bold" }], changes: ["formatting"], beforeMarks: [] });
     expect(spans.slice(0, -1).every((s) => s.changes === undefined)).toBe(true);
   });
 
-  it("shows a word whose link now opens in a new tab as deleted and inserted", () => {
+  it("keeps a word whose link now opens in a new tab, saying its link changed and keeping the old and new marks", () => {
     const link = (newTab: boolean): JsonValue => ({
       type: "paragraph",
       content: [{ type: "text", text: "Read our " }, { type: "text", text: "guide", marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com", ...(newTab ? { newTab: true } : {}) } }] }, { type: "text", text: " before you come" }],
     });
-    expect(inline(diffRichText(doc(link(false)), doc(link(true)))[0])).toBe("Read our [-guide][+guide] before you come");
+    const changed = diffRichText(doc(link(false)), doc(link(true)))[0];
+    if (changed?.kind !== "edited") throw new Error("expected an edited paragraph");
+    expect(changed.spans.filter((s) => s.op !== "same")).toEqual([]);
+    expect(changed.spans.find((s) => s.text.trim() === "guide")).toMatchObject({
+      op: "same",
+      changes: ["link"],
+      beforeMarks: [{ type: "link", attrs: { kind: "external", href: "https://example.com" } }],
+      marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com", newTab: true } }],
+    });
     expect(inline(diffRichText(doc(link(true)), doc(link(true)))[0])).toBe(inline(diffRichText(doc(link(false)), doc(link(false)))[0]));
   });
 
-  it("shows a word whose link was added, changed or removed as deleted and inserted", () => {
+  it("keeps a word whose link was added, changed or removed, saying its link changed with its old and new marks", () => {
     const linked = (href: string | null, text = "guide", title?: string): JsonValue => ({
       type: "paragraph",
       content: [{ type: "text", text: "Read our " }, { type: "text", text, ...(href ? { marks: [{ type: "link", attrs: { kind: "external", href, ...(title ? { title } : {}) } }] } : {}) }, { type: "text", text: " before you come" }],
     });
     const [one, two] = ["https://example.org/guide", "https://example.net/guide"];
-    const change = (before: JsonValue, after: JsonValue) => inline(diffRichText(doc(before), doc(after))[0]);
-    const swapped = "Read our [-guide][+guide] before you come";
-    expect(change(linked(one), linked(two))).toBe(swapped);
-    expect(change(linked(null), linked(two))).toBe(swapped);
-    expect(change(linked(one), linked(null))).toBe(swapped);
-    expect(change(linked(one), linked(one, "guide", "All of it"))).toBe(swapped);
+    const change = (before: JsonValue, after: JsonValue) => {
+      const row = diffRichText(doc(before), doc(after))[0];
+      if (row?.kind !== "edited") throw new Error("expected an edited paragraph");
+      return row.spans;
+    };
+    const onlyLink = (spans: ReturnType<typeof change>, text = "guide") => spans.filter((s) => s.text.trim() === text);
+    for (const [before, after] of [
+      [linked(one), linked(two)],
+      [linked(null), linked(two)],
+      [linked(one), linked(null)],
+      [linked(one), linked(one, "guide", "All of it")],
+    ] as const) {
+      const spans = change(before, after);
+      const word = onlyLink(spans);
+      expect(word).toHaveLength(1);
+      expect(word[0]).toMatchObject({ op: "same", text: "guide", changes: ["link"] });
+      const marksOf = (value: JsonValue) => ((value as { content: { marks?: JsonValue[] }[] }).content[1]?.marks ?? []);
+      expect(word[0]!.beforeMarks).toEqual(marksOf(before));
+      expect(word[0]!.marks).toEqual(marksOf(after));
+      expect(spans.every((s) => s.op === "same")).toBe(true);
+    }
     // The link is the same: only the word added to its text is new.
-    expect(change(linked(one), linked(one, "guide again"))).toBe("Read our guide[+ again] before you come");
+    expect(inline(diffRichText(doc(linked(one)), doc(linked(one, "guide again")))[0])).toBe("Read our guide[+ again] before you come");
     const to = (id: string, title: string): JsonValue => ({ type: "paragraph", content: [{ type: "text", text: "Read our " }, { type: "text", text: "guide", marks: [{ type: "link", attrs: { kind: "internal", ref: { id, type: "article", sys: { title, url: null } } } }] }, { type: "text", text: " first now" }] });
-    expect(change(to("a", "A"), to("b", "B"))).toBe("Read our [-guide][+guide] first now");
+    expect(onlyLink(change(to("a", "A"), to("b", "B")))[0]).toMatchObject({ op: "same", changes: ["link"] });
     // The same entry, renamed meanwhile, is the same link.
-    expect(change(to("a", "A"), to("a", "B"))).toBe("Read our guide first now");
+    expect(change(to("a", "A"), to("a", "B")).every((s) => s.changes === undefined)).toBe(true);
   });
 
-  it("never folds a changed link target into a kept run between neighbouring edits", () => {
+  it("keeps a changed link target with its old and new marks beside neighbouring word edits", () => {
     const linked = (href: string, first: string, last: string): JsonValue => ({
       type: "paragraph",
       content: [
@@ -92,10 +115,10 @@ describe("diffRichText", () => {
     const [oldHref, newHref] = ["https://example.org/old", "https://example.org/new"];
     const row = diffRichText(doc(linked(oldHref, "Start ", " for new readers")), doc(linked(newHref, "Begin ", " for old readers")))[0];
     if (row?.kind !== "edited") throw new Error("expected an edited paragraph");
-    // The changed link word is deleted and inserted, not kept with a note, even beside the word edits around it.
-    expect(row.spans.some((span) => span.op === "del" && span.marks.some((m) => m.type === "link" && m.attrs.kind === "external" && m.attrs.href === oldHref))).toBe(true);
-    expect(row.spans.some((span) => span.op === "ins" && span.marks.some((m) => m.type === "link" && m.attrs.kind === "external" && m.attrs.href === newHref))).toBe(true);
-    expect(row.spans.some((span) => span.op === "same" && span.text.includes("guide"))).toBe(false);
+    expect(row.spans.some((span) => span.op === "same" && span.text.includes("guide") && span.changes?.includes("link"))).toBe(true);
+    const changed = row.spans.find((span) => span.text.includes("guide"))!;
+    expect(changed.beforeMarks?.some((m) => m.type === "link" && m.attrs.kind === "external" && m.attrs.href === oldHref)).toBe(true);
+    expect(changed.marks.some((m) => m.type === "link" && m.attrs.kind === "external" && m.attrs.href === newHref)).toBe(true);
   });
 
   it("[timing] stays fast with long addresses on every word", () => {
@@ -126,6 +149,36 @@ describe("diffRichText", () => {
     expect(rows.filter((r) => r.kind === "removed").length).toBeGreaterThan(0);
   });
 
+  it("[timing] stays bounded when words differ under many marks and long addresses", () => {
+    const longHref = (salt: string) => `https://example.org/${salt}/${"a".repeat(80)}/${salt}`;
+    const linked = (side: string): JsonValue =>
+      doc(...Array.from({ length: 8 }, (_, q) => {
+        const link = { type: "link", attrs: { kind: "external", href: `https://example.org/${side}` } };
+        return { type: "paragraph", content: Array.from({ length: 240 }, (_, i) => ({ type: "text", text: `${side}${q}-${i} `, marks: [link] })) };
+      }));
+    const marked = (side: string): JsonValue =>
+      doc(...Array.from({ length: 8 }, (_, q) => ({
+        type: "paragraph",
+        content: Array.from({ length: 240 }, (_, i) => ({
+          type: "text",
+          text: `${side}${q}-${i} `,
+          marks: [
+            { type: "link", attrs: { kind: "external", href: longHref(`${side}${q}-${i}`) } },
+            { type: "bold" },
+            { type: "italic" },
+            { type: "underline" },
+            { type: "strike" },
+            { type: "code" },
+          ],
+        })),
+      })));
+    const started = performance.now();
+    // Words differ throughout, so the equal-key shortcut does not apply and the mark comparison runs per cell.
+    expect(diffRichText(linked("a"), linked("b")).length).toBeGreaterThan(0);
+    expect(diffRichText(marked("a"), marked("b")).length).toBeGreaterThan(0);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
   it("[timing] stays fast on adversarial sizes", () => {
     const n = 5_000;
     const before = doc(...Array.from({ length: n }, (_, i) => p(`block ${i} ${"word ".repeat(40)}`)));
@@ -141,7 +194,16 @@ describe("diffRichText", () => {
     const changed = [...text];
     changed[10_000] = "CHANGED";
     expect(kinds(diffRichText(doc(p(text.join(" "))), doc(p(changed.join(" ")))))).toEqual(["edited"]);
-    expect(performance.now() - started).toBeLessThan(3_000);
+    // A paragraph of thousands of runs whose marks all changed stays linear: each keeps its words and says what changed.
+    const marked = (from: "bold" | "italic"): JsonValue =>
+      doc({
+        type: "paragraph",
+        content: Array.from({ length: 10_000 }, (_, i) => ({ type: "text", text: `r${i} `, marks: [{ type: i % 2 === 0 ? from : from === "bold" ? "italic" : "bold" }] })),
+      });
+    const markedRows = diffRichText(marked("bold"), marked("italic"));
+    expect(markedRows.map((r) => r.kind)).toEqual(["edited"]);
+    expect(markedRows[0]?.kind === "edited" && markedRows[0].spans.length).toBeGreaterThan(1);
+    expect(performance.now() - started).toBeLessThan(4_000);
   });
 });
 

@@ -35,6 +35,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 PG_PORT="${ARONIA_E2E_RAZOR_PG_PORT:-55447}"
 PORT="${ARONIA_E2E_RAZOR_PORT:-5197}"
 WEB_PORT="${ARONIA_E2E_RAZOR_WEB_PORT:-3197}"
@@ -156,8 +157,10 @@ SQL
 check() { E2E_PLAYWRIGHT="$PLAYWRIGHT" E2E_SITE="${E2E_SITE:-$SITE}" E2E_ADMIN="$SITE" E2E_WEB="$WEB" E2E_DOCS="$DOCS" E2E_SHOTS="$WORK/shots" node scripts/razor-e2e.mjs "$1" || fail "$1"; }
 
 step "Building the Razor site, the CLI and the TanStack site"
-dotnet publish samples/Example.Razor -c Release -o "$WORK/site" -m:2 -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the Razor site didn't build"; }
-dotnet build src/Aronia.Cli -m:2 -v q -clp:ErrorsOnly >>"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the CLI didn't build"; }
+build_retry "$ROOT" "$WORK/build.log" dotnet publish samples/Example.Razor -c Release -o "$WORK/site" -m:2 -v q -clp:ErrorsOnly \
+  || { cat "$WORK/build.log" >&2; fail "the Razor site didn't build"; }
+build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -m:2 -v q -clp:ErrorsOnly \
+  || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
 pnpm install --frozen-lockfile --silent
 pnpm --filter "./packages/*" build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the npm packages didn't build"; }
 pnpm --filter example-web build >>"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the TanStack site didn't build"; }

@@ -388,6 +388,9 @@ public enum UnavailableReason
     /// <summary>A Query API read ran longer than its statement timeout.</summary>
     QueryTimeout,
 
+    /// <summary>A person didn't answer an MCP confirmation question within the confirm token's lifetime.</summary>
+    ConfirmationTimeout,
+
     /// <summary>Email can't go out: no sender, no sign-in pages to link to, or the send failed.</summary>
     EmailUnavailable,
 

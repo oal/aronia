@@ -66,6 +66,7 @@ public sealed class QueryFixTests
 
     private static async Task<(List<string> Ids, string Next)> FeedUntilAsync(AroniaTestHost host, string? since, Func<List<string>, bool> done)
     {
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
         var ids = new List<string>();
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true)
@@ -76,6 +77,10 @@ public sealed class QueryFixTests
             if (done(ids))
             {
                 return (ids, since);
+            }
+            if (!(bool)feed["more"]!)
+            {
+                throw new InvalidOperationException("The feed didn't catch up: " + string.Join(", ", ids));
             }
             Assert.True(DateTime.UtcNow < deadline, "The feed didn't catch up: " + string.Join(", ", ids));
             await Task.Delay(50);

@@ -93,7 +93,7 @@ public sealed record RegisterPasskey : IOperation<PasskeyView>, IValidatableOper
 }
 
 [Operation("passkeys.delete", Effect = Effect.Write, Scope = Scopes.ContentRead,
-    Summary = "Remove one of your own passkeys, and sign out the sessions that were started, or last stepped up, with it. The session you are in stays, unless it was started with that passkey (signedOut is then true). Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link or a new invitation.")]
+    Summary = "Remove one of your own passkeys, and sign out the sessions that were started, or last stepped up, with it. The session you are in stays, unless it was started with that passkey (signedOut is then true). Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link: by email where this host sends it, from an administrator, or with the host's recovery-link command.")]
 [HttpEndpoint("POST", "passkeys/{passkey}/delete")]
 [OperationExample("Remove a passkey", """{ "passkey": "q83vEjRWeJA" }""")]
 [OperationReasons(NotFoundReason.Passkey, RefusedReason.PersonRequired, RefusedReason.StepUpRequired, RefusedReason.LastSignInMethod)]
@@ -103,7 +103,7 @@ public sealed record DeletePasskey : IOperation<PasskeyList>
     /// <summary>The passkey's id (its credential id, base64url, as passkeys.list shows it).</summary>
     public required string Passkey { get; init; }
 
-    /// <summary>Remove it even when it is your last way to sign in (you then need a recovery link or an invitation).</summary>
+    /// <summary>Remove it even when it is your last way to sign in (you then need a recovery link: by email where this host sends it, from an administrator, or with the host's recovery-link command).</summary>
     public bool? AllowLastSignInMethod { get; init; }
 }
 
@@ -141,7 +141,7 @@ internal static class PasskeyRules
         var session = await StepUps.RequireAsync(ctx, sessionId, AccountPath,
             window => $"Changing your passkeys needs a step-up within the last {window.TotalMinutes:0} minutes: confirm it's you with a passkey you have (or your identity provider's multi-factor sign-in). A password sign-in never steps up.",
             stepUp => passkeys == 0
-                ? $"You have no passkey yet: get your first one through an invitation or recovery link by email, or, if you sign in through an identity provider, confirm it's you with its multi-factor sign-in ({stepUp})."
+                ? $"You have no passkey yet: get your first one through a recovery link: by email where this host sends it, from an administrator, or with the host's recovery-link command; or, if you sign in through an identity provider, confirm it's you with its multi-factor sign-in ({stepUp})."
                 : $"Confirm it's you ({stepUp}), then try again.", ct).ConfigureAwait(false);
         return (session, user);
     }
@@ -240,8 +240,8 @@ internal sealed class DeletePasskeyHandler(UserOptions users, Tokens.TokenAuthen
         if (methods.Passkeys <= 1 && !methods.Password && methods.Providers.Count == 0 && op.AllowLastSignInMethod != true)
         {
             throw Fail.Refused(RefusedReason.LastSignInMethod,
-                "This is your last way to sign in here: without it you can sign in again only through a recovery link by email (where this host sends email and recovery is allowed for you) or a new invitation from an administrator.",
-                "Add another passkey first, or remove it anyway with allowLastSignInMethod: true.");
+                "This is your last way to sign in here: without it you can sign in again only through a recovery link: by email where this host sends it, from an administrator, or with the host's recovery-link command.",
+                "Add another passkey first, or remove it anyway with allowLastSignInMethod: true and get a recovery link: by email where this host sends it, from an administrator, or with the host's recovery-link command.");
         }
         await store.DeletePasskeyAsync(user.Id, id, ct).ConfigureAwait(false);
         // What was signed in with it goes with it: whoever else has the passkey is out. This session too, if that is how it began.

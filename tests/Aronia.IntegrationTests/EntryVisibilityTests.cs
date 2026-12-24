@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
@@ -152,6 +153,27 @@ public sealed class EntryVisibilityTests
         var publicOne = await Entries.CreateAsync(host, Entries.Article("public-two", "Public two", hidden, parent: root));
         (await host.Authoring.PostJson($"entries/{publicOne}/publish", new JsonObject { ["locales"] = new JsonArray("en"), ["invariant"] = true }))
             .Problem(HttpStatusCode.UnprocessableEntity, "validation", "referenceRestricted");
+    }
+
+    [Theory]
+    [InlineData("medlemmør")]
+    [InlineData("会員")]
+    public async Task Visibility_group_names_are_ascii_only_and_a_refusal_names_the_group(string name)
+    {
+        await using var host = await Hosts.StartAsync();
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("p", "P", site: "main"));
+        var visibility = (await host.Authoring.PostJson($"entries/{page}/visibility", new JsonObject { ["visibility"] = new JsonArray(name) }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains(name, (string?)visibility["detail"], StringComparison.Ordinal);
+        var token = (await host.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "read", ["name"] = "Front end", ["site"] = "main", ["groups"] = new JsonArray(name),
+        })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains(name, (string?)token["detail"], StringComparison.Ordinal);
+        var scopes = host.Services.GetRequiredService<Aronia.Reading.ReadScopes>();
+        var visitor = await Assert.ThrowsAsync<Aronia.Problems.ProblemException>(async () =>
+            await scopes.CreateAsync(new Aronia.Reading.ReadRequest { Site = "main", VisitorGroups = [name] }, CancellationToken.None));
+        Assert.Contains(name, visitor.Problem.Detail, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -81,6 +81,7 @@ public sealed class M20AFixTests
         var body = Entries.Article("cars", "A family choice", author, parent: root, extra: new JsonObject { ["summary"] = "Picking a car for five." });
         body["visibility"] = new JsonArray("members");
         var cars = await Entries.CreateAndPublishAsync(host, body);
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", cars) == 0)
         {

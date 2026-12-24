@@ -260,8 +260,9 @@ below). The principles below hold in both.
     comes from an invitation or recovery link (they prove the mailbox, or an administrator holding every permission they
     get vouches for them by handing the link over; recovery is refused for provider-linked users unless allowed), or, for a provider-linked person, from a session the provider's multi-factor rule stepped up
     (`StepUpAmr`/`StepUpAcr`); a password-only person without a passkey gets one through recovery. Removing the last way to sign in (no other passkey,
-    password or identity provider) is refused (`refused`/`lastSignInMethod`, explaining that only a recovery link or a
-    new invitation gets the person back in) unless `allowLastSignInMethod` says so. `user.passkeyAdded` and
+    password or identity provider) is refused (`refused`/`lastSignInMethod`, explaining that only a recovery link: by
+    email where the host sends it, from an administrator, or with the host's `recovery-link` command, gets the person back
+    in) unless `allowLastSignInMethod` says so. `user.passkeyAdded` and
     `user.passkeyRemoved` are audited.
   - **Removing a passkey ends what it signed in.** A session records the passkey it was started with and the one it last
     stepped up with (`user_sessions.passkey`, `step_up_passkey`). `passkeys.delete` ends every session of the person that names it in
@@ -1175,8 +1176,12 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   them, so the token's groups never reach an anonymous visitor (and a private site's token still works). Without the
   header the token reads with all its groups, as before. A preview token ignores the header. The response varies on
   `Authorization, Aronia-Visitor-Groups`.
+- **Group names are ASCII.** Every name an operation, `tokens.create`, a read token's visitor header, Razor's
+  `VisitorGroups`, `ReadRequest.VisitorGroups` or content visibility takes is 1 to 64 ASCII characters without spaces,
+  `|`, `&` or `,` (`public` and `signedIn` are implied); a name outside is `usage`/`badInput` naming the group, also
+  where the model declares no groups.
 - **Declared groups** are checked (`tokens.create`'s groups, Razor's `VisitorGroups` and `ReadRequest.VisitorGroups`)
-  only when the model declares groups, so a model from before M20 keeps its free-form groups until it declares them.
+  only when the model declares groups, so a model from before M20 keeps its free-form (ASCII) groups until it declares them.
 - **`restricted`** is 401 `unauthenticated` for a reader who isn't signed in and 403 `refused` for one who is, with
   `visibility` and `Cache-Control: no-store`. A fallback route or a route-history redirect leads to the page, which
   then says `restricted`. A singleton the reader isn't admitted to is still `not_found`. Typed reads: `ResolveAsync`
@@ -1367,7 +1372,7 @@ before their fix (`M20BFixTests`, `M20CFixTests`):
   groups when the app named no visitor, and cached the page publicly. Without a visitor they read as a visitor who isn't
   signed in ([07](07-frontend.md#members-only-content)); Razor already did (no `VisitorGroups` is an anonymous visitor).
 - **Read tokens' group names** can't hold `|`, `&`, `,` or spaces (a model without declared groups takes free-form
-  names), which the stored visibility and the visitor header use as separators.
+  ASCII names), which the stored visibility and the visitor header use as separators.
 
 Checked and kept as they are: a restricted asset in a field with a visibility (the field is left out before references
 load, so only a reader admitted to the field and the asset gets its signed URL; a member admitted to the field but not
