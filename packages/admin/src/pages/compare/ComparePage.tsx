@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { mayRun, useAccess, useAnyPreview, useApp, usePreviewTemplates, useSessionInfo, useSite } from "../../app.js";
 import { EmptyState, Notice, StateBadge, useKindLabel, type Tone } from "../../components/ui.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
-import { useReferenceTitles } from "../../components/useTitles.js";
+import { entryTitleQuery, useReferenceTitles } from "../../components/useTitles.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { readForm, typeLabel } from "../../model/form.js";
 import { siteLabelOf } from "../../model/site.js";
@@ -395,18 +395,7 @@ function Compare({ id, search, changeset, published }: { id: string; search: Com
     [published, changeset.entries],
   );
   const outside = useQueries({
-    queries: outsideRefs.map(({ ref }) => ({
-      queryKey: ["entry", ref],
-      queryFn: async () => {
-        try {
-          const read = await api.call("entries.get", { entry: ref });
-          return { title: read.sys.title, type: read.type };
-        } catch {
-          return null;
-        }
-      },
-      staleTime: 60_000,
-    })),
+    queries: outsideRefs.map(({ ref }) => entryTitleQuery(api, ref)),
   });
   const beforeTitles = useMemo(() => new Map(outsideRefs.map(({ entry }, i) => [entry, outside[i]?.data?.title ?? null])), [outsideRefs, outside]);
 

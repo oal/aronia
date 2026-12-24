@@ -578,7 +578,7 @@ close button. It never leaves by itself and there is one at a time; use it only 
   removed/added item rows in `--removed`/`--added` padded inline by the same inset. Kept words whose formatting changed get
   `.diff-mark-change` (dotted underline and 1 px amber box, in shape as well as colour) and a `.diff-change-note` label in
   `--text-2` ("Formatting changed").
-- **Where a link goes** (`.link-note`, `ReviewText`): in parentheses after the link's text, `--text-sm` in `--text-2`, upright and
+- **Where a link goes** (`.link-note`, `ReviewText`; after an internal link field's entry too): in parentheses after the link's text, `--text-sm` in `--text-2`, upright and
   regular whatever the text's marks; inside `<ins>` or `<del>` when the link went or came whole (a changed link target is
   deleted and inserted with both addresses), and shown in paired cells and list items and on whole blocks, rows and items too.
 - **Thumbnails** (`.diff-thumb`): 96 px beside a file's facts (`.diff-file`) or an asset's title, file name and size

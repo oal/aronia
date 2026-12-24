@@ -35,7 +35,7 @@ import {
   type OrderChange,
   type OrderItem,
 } from "../model/diff.js";
-import { addressWithHost, linkRuns, linkSuffix } from "../model/links.js";
+import { addressWithHost, entryAddress, linkRuns } from "../model/links.js";
 import { enumLabel, fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel } from "../model/form.js";
 import { parsePath } from "../model/patch.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
@@ -43,8 +43,8 @@ import { richTextChangeKey } from "../model/changes.js";
 import { builtInLabel } from "./fieldLabels.js";
 import { sizeText } from "../model/assets.js";
 
-/** Entries referenced in a diff, by id: their title and type, or null when they couldn't be read. */
-export type Titles = ReadonlyMap<string, { title: string | null; type: string } | null>;
+/** Entries referenced in a diff, by id: their title, type and address, or null when they couldn't be read. */
+export type Titles = ReadonlyMap<string, { title: string | null; type: string; url?: string | null } | null>;
 
 // ---- The model: where a path's fields are defined, and what they are called.
 
@@ -224,7 +224,7 @@ export function ReferenceValue({ value, titles, model }: { value: JsonValue; tit
   const type = known?.type ?? (typeof value["type"] === "string" ? value["type"] : null);
   return (
     <span className="reference" title={value.id}>
-      {known?.title ?? stubTitle ?? (known === null ? t("diff.unreadable") : "…")}
+      {known?.title ?? stubTitle ?? (known === null ? t("diff.unreadable") : known ? t("entry.untitled") : "…")}
       {type ? <span className="muted"> {model ? typeLabel(model, type) : type}</span> : null}
     </span>
   );
@@ -387,11 +387,10 @@ export function ValueView({ value, def, scope, model, titles }: { value: JsonVal
   if (kind === "link" && isObject(value)) {
     if (value["kind"] === "external" && typeof value["href"] === "string") return <span className="text-value">{addressWithHost(value["href"])}</span>;
     if (value["kind"] === "internal" && isReference(value["ref"])) {
-      const suffix = linkSuffix(value["query"], value["anchor"]);
       return (
         <span>
-          <ReferenceValue value={value["ref"]} titles={titles} model={model} />
-          {suffix ? <span className="muted"> {suffix}</span> : null}
+          <ReferenceValue value={value["ref"]} titles={titles} model={model} />{" "}
+          <span className="link-note">({entryAddress(value["ref"], value["query"], value["anchor"], titles)})</span>
         </span>
       );
     }

@@ -236,6 +236,7 @@ export const en = {
   "diff.empty": "(empty)",
   "diff.unchangedField": "(unchanged)",
   "diff.unreadable": "(an entry you can't read)",
+  "diff.unreadableEntry": "an entry you can't read",
   "diff.linksTo": "Links to the entry {id}",
   "diff.newTab": "opens in a new tab",
   "diff.goesTo": "goes to",

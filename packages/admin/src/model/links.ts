@@ -39,23 +39,44 @@ export function addressWithHost(href: string): string {
   return showsHost(href) ? visibleAddress(href) : `${visibleAddress(href)} → ${linkHost(href)}`;
 }
 
-/** One link of a text block: the mark, and the whole text it covers (through bold and other marks inside it). */
+/** What is known of the entries links go to, by id: null for one the reviewer can't read. `url` is null without an address of its own. */
+export type LinkTargets = ReadonlyMap<string, { title: string | null; url?: string | null } | null>;
+
+/** Where a link to an entry goes: the entry's address (its id, when it has none), with the link's query and anchor. */
+export function entryAddress(ref: { id: string; sys?: unknown }, query: JsonValue | undefined, anchor: JsonValue | undefined, targets?: LinkTargets): string {
+  const known = targets?.get(ref.id);
+  const stub = (ref.sys as { url?: string | null } | null | undefined)?.url;
+  return visibleAddress(((known ? known.url : stub) || ref.id) + linkSuffix(query, anchor));
+}
+
+/**
+ * One link of a text block: the mark, and the whole text it covers (through bold and other marks inside it). In a diff its
+ * text before and after, where both have some: neither is the two run together.
+ */
 export interface LinkRun {
   mark: LinkMark;
-  text: string;
+  texts: readonly string[];
+}
+
+/** Whether a link's text (in a diff, on each side) is these words. */
+export function saysOnly(run: LinkRun, words: string): boolean {
+  return run.texts.length > 0 && run.texts.every((text) => text === words);
 }
 
 /** For each piece of text that ends a link (the next one isn't the same link's), the link with its whole text; else null. */
-export function linkRuns(pieces: readonly { text: string; marks: readonly Mark[] }[]): (LinkRun | null)[] {
-  let text = "";
+export function linkRuns(pieces: readonly { text: string; marks: readonly Mark[]; op?: "same" | "ins" | "del" }[]): (LinkRun | null)[] {
+  let before = "";
+  let after = "";
   return pieces.map((piece, i) => {
     const mark = linkOf(piece.marks);
     if (mark === null) return null;
-    text += piece.text;
+    if (piece.op !== "ins") before += piece.text;
+    if (piece.op !== "del") after += piece.text;
     const next = pieces[i + 1];
     if (next && linkKey(linkOf(next.marks)) === linkKey(mark)) return null;
-    const run = { mark, text };
-    text = "";
+    const run = { mark, texts: [before.trim(), after.trim()].filter((text) => text.length > 0) };
+    before = "";
+    after = "";
     return run;
   });
 }

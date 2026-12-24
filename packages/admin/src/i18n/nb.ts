@@ -228,6 +228,7 @@ export const nb: Catalog = {
   "diff.empty": "(tom)",
   "diff.unchangedField": "(uendret)",
   "diff.unreadable": "(en oppføring du ikke har tilgang til)",
+  "diff.unreadableEntry": "en oppføring du ikke har tilgang til",
   "diff.linksTo": "Lenker til oppføringen {id}",
   "diff.newTab": "åpnes i en ny fane",
   "diff.goesTo": "går til",

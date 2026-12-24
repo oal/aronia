@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Mark, RichText } from "@aronia-cms/richtext";
 import { ReviewText } from "../src/components/ReviewText.js";
 import { I18nProvider } from "../src/i18n/i18n.js";
-import { addressWithHost, linkHost, showsHost, visibleAddress } from "../src/model/links.js";
+import { addressWithHost, linkHost, showsHost, visibleAddress, type LinkTargets } from "../src/model/links.js";
 
 afterEach(cleanup);
 
@@ -12,11 +12,11 @@ const link = (href: string, title?: string): Mark => ({ type: "link", attrs: { k
 const entry = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01";
 const internal = (anchor?: string): Mark => ({ type: "link", attrs: { kind: "internal", ref: { id: entry, type: "article", sys: { title: "Opening hours", url: "/hours" } }, ...(anchor ? { anchor } : {}) } });
 
-function shown(content: [string, ...Mark[]][], show?: "address" | "host"): string {
+function shown(content: [string, ...Mark[]][], show?: "address" | "host", titles?: LinkTargets): string {
   const doc: RichText = { type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: content.map(([text, ...marks]) => ({ type: "text", text, ...(marks.length > 0 ? { marks } : {}) })) }] };
   const { container } = render(
     <I18nProvider lang="en">
-      <ReviewText value={doc} {...(show ? { show } : {})} />
+      <ReviewText value={doc} titles={titles} {...(show ? { show } : {})} />
     </I18nProvider>,
   );
   for (const hidden of container.querySelectorAll(".visually-hidden")) hidden.remove();
@@ -42,8 +42,23 @@ describe("a link's address", () => {
   });
 
   it("is the entry's title for an internal link", () => {
-    expect(shown([["when we open", internal("easter")]])).toBe("when we open (Opening hours #easter)");
-    expect(shown([["Opening hours", internal()]])).toBe("Opening hours");
+    expect(shown([["when we open", internal("easter")]])).toBe("when we open (Opening hours, /hours#easter)");
+    expect(shown([["Opening hours", internal()]])).toBe("Opening hours (/hours)");
+  });
+
+  it("is the entry's id where it has no address, whether it is untitled, unreadable or not read yet", () => {
+    const bare: Mark = { type: "link", attrs: { kind: "internal", ref: { id: entry, type: "article" } as never } };
+    const to = (target: { title: string | null; url?: string | null } | null) => shown([["the guide", bare]], "address", new Map([[entry, target]]));
+    expect(to({ title: "Guide", url: "/guide" })).toBe("the guide (Guide, /guide)");
+    expect(to({ title: "Guide", url: null })).toBe(`the guide (Guide, ${entry})`);
+    expect(to({ title: null, url: "/guide" })).toBe("the guide (Untitled, /guide)");
+    expect(to({ title: null, url: null })).toBe(`the guide (Untitled, ${entry})`);
+    expect(to(null)).toBe(`the guide (an entry you can't read, ${entry})`);
+    expect(shown([["the guide", bare]])).toBe(`the guide (${entry})`);
+    expect(shown([["when we open", internal("a\u200bb")]])).toBe("when we open (Opening hours, /hours#a%E2%80%8Bb)");
+    // An answer names external hosts only, as before.
+    expect(shown([["the guide", bare]], "host")).toBe("the guide");
+    expect(shown([["when we open", internal("easter")]], "host")).toBe("when we open (Opening hours #easter)");
   });
 
   it("shows characters nobody sees", () => {
