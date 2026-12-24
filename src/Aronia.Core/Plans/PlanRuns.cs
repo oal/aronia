@@ -232,6 +232,8 @@ internal static class PlanRuns
         // What every transaction authorizes again with the actor's rights as they are then (a plan that publishes needs
         // content.publish): the run's input, as the call that started it.
         var input = new ApplyPlan { Plan = plan };
+        // Problems and warnings name who acts, and the run keeps them longer than it keeps a deleted user: they name nobody.
+        var actor = run.Actor.Kind == ActorKind.User ? run.Actor with { Name = "whoever started the run" } : run.Actor;
         var current = run;
         var warnings = new List<Content.WriteWarning>();
         try
@@ -240,7 +242,7 @@ internal static class PlanRuns
             {
                 var stop = false;
                 List<Content.WriteWarning> chunkWarnings = [];
-                await executor.RunInTransactionAsync(operation, run.Actor, input, async (ctx, token) =>
+                await executor.RunInTransactionAsync(operation, actor, input, async (ctx, token) =>
                 {
                     if (await OwnedAsync(ctx, run, token).ConfigureAwait(false) is not { } row)
                     {
@@ -288,7 +290,7 @@ internal static class PlanRuns
                 warnings.AddRange(chunkWarnings);
             }
 
-            await executor.RunInTransactionAsync(operation, run.Actor, input, async (ctx, token) =>
+            await executor.RunInTransactionAsync(operation, actor, input, async (ctx, token) =>
             {
                 if (await OwnedAsync(ctx, run, token).ConfigureAwait(false) is not { } row)
                 {
