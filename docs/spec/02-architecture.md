@@ -541,7 +541,7 @@ one process and nobody else to apply a model, so nothing looks.
 | The applied model is | Reads | Writes and background work | `/health/ready` |
 |---|---|---|---|
 | the host's own | as always | as always | healthy |
-| newer, every step since expand-compatible | go on, by both models | go on; a renamed field isn't written here | healthy |
+| newer, every step since expand-compatible | go on, by both models, finding a renamed field by its applied key | go on; a renamed field isn't written here, and documents, sort keys and search are written in the applied model's shape | healthy |
 | newer, with a step that isn't | go on, by both models | none | unhealthy (a site-only host: degraded, and its pages aren't cached) |
 | one this version of Aronia can't read | 503 | none | unhealthy |
 | older: the host's own plan waits | by the applied model | writes are refused (`schemaPending`); scheduled publishing and the search indexers wait | unhealthy (a site-only host: degraded) |
@@ -564,6 +564,11 @@ one process and nobody else to apply a model, so nothing looks.
   assistant and scrubbed by sync, with the newer model's placeholder where it has one. A webhook's stored deliveries are shown by the fields of both models, and
   a page of a type only the newer model has keeps that type's minimum visibility when a publish here recomputes it. Adding `[PersonalData]` has no step in the schema
   plan: the manifest is applied and recorded all the same, which is what the other hosts look at, and they go on as beside any compatible change.
+- **Documents are stored in the applied model's shape.** A host on the applied model projects a type's published and draft documents again when a plan renames
+  a field, and an older host that still writes stores what it projects (published and draft documents, sort keys, and the search indexed from them) under the
+  applied keys too, stamped with the applied manifest's hash, so a host on that model finds it in filters, sorts, counts and search ([04](04-schema.md#applying-plans)).
+  Query reads on the older host compile its fields by the applied key as well, while answers keep its own field names and the deprecated aliases; the EF Core
+  bridge does the same. Versions and drafts keep their stored values, read through the key history.
 - **A read goes by one model from start to end**, a batch, a GraphQL request and a page with all of its reads included, also when another model is applied meanwhile.
 - **The site's own queries** (typed reads, so Razor pages too) that sort, filter or count by a field the host's model gives the reader and only
   the applied one restricts are `unavailable`/`schemaAhead`, a page 503: the code was right for its model, and is again once it is deployed.

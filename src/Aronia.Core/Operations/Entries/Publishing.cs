@@ -507,6 +507,24 @@ internal static class Publishing
     }
 
     /// <summary>
+    /// Values for a derived document in the shape they are stored in: the host's model's, or on a host on an older model,
+    /// the applied model's keys (<see cref="ContentSchema.Upgrade"/>, with computed values taken from the older shape).
+    /// </summary>
+    internal static (ContentSchema Schema, ContentTypeSchema Type, JsonObject Fields) StoredShape(OperationContext ctx, ContentTypeSchema type, JsonObject fields)
+    {
+        if (!ctx.View.IsOlder || ctx.View.StoredSchema.FindType(type.Key) is not { } stored)
+        {
+            return (ctx.Schema, type, fields);
+        }
+        var result = stored.Upgrade(fields);
+        foreach (var computed in stored.Computed)
+        {
+            result[computed.Key] = computed.TryRead(fields, out var value) ? value?.DeepClone() : null;
+        }
+        return (ctx.View.StoredSchema, stored, result);
+    }
+
+    /// <summary>
     /// An entry's published documents as <paramref name="after"/> has them, in <paramref name="live"/>'s keys, without writing them:
     /// what <see cref="ProjectAsync"/> writes, and what a version overlay (ADR 0037) stores of a stored version. A document's
     /// <c>sys.updatedAt</c> is the time of the projection, or with <paramref name="updatedAtPublish"/> its parts' publish time
@@ -532,6 +550,8 @@ internal static class Publishing
                     ? values
                     : ComputedValues.Projected(ctx.Registry, type, fields, entry.Id, key.Locale));
             }
+            var (schema, model, storedFields) = StoredShape(ctx, type, fields);
+            fields = storedFields;
             var main = type.HasVariants ? after.Variant(key.Locale)! : after.Invariant;
             var url = routes.FirstOrDefault(r => r.SiteId == key.SiteId && r.Locale == key.Locale)?.Path;
             var alternates = routes.Where(r => r.SiteId == key.SiteId && r.Locale != key.Locale).ToDictionary(r => r.Locale, r => r.Path, StringComparer.Ordinal);
@@ -546,7 +566,7 @@ internal static class Publishing
                 {
                     Site = entry.SiteId,
                     Version = main.Published!.Id,
-                    Title = EntryLoader.Title(type, merged),
+                    Title = EntryLoader.Title(model, fields),
                     Url = url,
                     Alternates = alternates,
                     CreatedAt = entry.CreatedAt,
@@ -558,17 +578,17 @@ internal static class Publishing
                 },
                 Fields = fields,
             };
-            var refIds = ValueWalker.References(ctx.Schema, type, merged).Select(r => r.Target).Distinct().ToList();
+            var refIds = ValueWalker.References(schema, model, fields).Select(r => r.Target).Distinct().ToList();
             // The row's publish time (what listings sort and filter on as publishedAt) is the document's sys.publishedAt,
             // not the projection's time: a document projected again without its parts publishing (another locale's
             // publish, a schema action) keeps its place.
             result.Add((new PublishedDocumentRow(
                 key.SiteId, entry.Id, key.Locale, entry.Type,
                 JsonSerializer.Serialize(document, AroniaJson.Context.PublishedEntry),
-                [$"e:{entry.Id}"], carriesUnknown ? ctx.View.AppliedHash : ctx.Schema.Hash, publishedAt)
+                [$"e:{entry.Id}"], ctx.View.IsOlder ? ctx.View.AppliedHash : carriesUnknown ? ctx.View.AppliedHash : ctx.Schema.Hash, publishedAt)
             {
                 RefIds = refIds,
-                SortKeysJson = DocumentSortKeys.ToJson(ctx.Schema, ctx.View.StoredSchema, type.Key, fields, document.Sys.Title, key.Locale),
+                SortKeysJson = DocumentSortKeys.ToJson(ctx.Schema, ctx.View.StoredSchema, model.Key, fields, document.Sys.Title, key.Locale),
             },
                 new DocumentStub(key.SiteId, key.Locale, document.Sys.Title, url)));
         }

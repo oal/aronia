@@ -214,7 +214,8 @@ internal sealed class QuerySql
         var where = query.Where is null ? "true" : sql.Predicate(query.Where);
         var seen = query.Visibility is { } visibility ? sql.Param(Sql.TextArray(visibility)) : null;
         string Seen(string column) => seen is null ? "" : SearchSql.VisibilityFilter(column, seen);
-        var field = counts.IsList || counts.IsReference ? FieldExpression(counts.Field.Key) : DocumentSql.Scalar(counts.Field.Key);
+        var key = Key(counts.Field);
+        var field = counts.IsList || counts.IsReference ? FieldExpression(key) : DocumentSql.Scalar(key);
         var value = counts.IsList ? "i.value" : field;
         var items = counts.IsList ? $" CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof({field}) WHEN 'array' THEN {field} END) AS i(value)" : "";
         if (counts.IsReference)
@@ -275,6 +276,9 @@ internal sealed class QuerySql
 
     private static string FieldExpression(string key) => DocumentSql.Field(key);
 
+    /// <summary>A content field's key in the applied model: an older host's field is stored under the key a newer model renamed it to.</summary>
+    private static string Key(FieldSchema field) => field.NewerKeys.Count > 0 ? field.NewerKeys[0] : field.Key;
+
     private sealed record SortExpression(string Expression, string Cast, bool Descending);
 
     private static SortExpression Sort(SortKey key) => key.Field.System switch
@@ -285,8 +289,8 @@ internal sealed class QuerySql
         SystemField.FirstPublishedAt => new("((d.head -> 'sys' ->> 'firstPublishedAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.Title => new(DocumentSql.SortKey("sys.title", "d"), "text", key.Descending),
         null => key.Field.Content is { SortsByKey: true } field
-            ? new(DocumentSql.SortKey(field.Key, "d"), "text", key.Descending)
-            : new(DocumentSql.Scalar(key.Field.Content!.Key), "jsonb", key.Descending),
+            ? new(DocumentSql.SortKey(Key(field), "d"), "text", key.Descending)
+            : new(DocumentSql.Scalar(Key(key.Field.Content!)), "jsonb", key.Descending),
         _ => throw new InvalidOperationException($"'{key.Field.Name}' isn't sortable."),
     };
 
@@ -358,7 +362,8 @@ internal sealed class QuerySql
     private string ContentComparison(Comparison c)
     {
         var field = c.Field.Content!;
-        var e = FieldExpression(field.Key);
+        var key = Key(field);
+        var e = FieldExpression(key);
         var values = c.Values;
         switch (field.Kind)
         {
@@ -387,7 +392,7 @@ internal sealed class QuerySql
             }
             default:
             {
-                e = DocumentSql.Scalar(field.Key);
+                e = DocumentSql.Scalar(key);
                 string Value(JsonNode? v) => Param(Sql.Jsonb(v?.ToJsonString() ?? "null"));
                 return c.Operator switch
                 {

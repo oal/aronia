@@ -106,9 +106,10 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         var documents = PreviewStack.Documents(query.Source);
         var (sites, rest) = Conditions();
         var field = counts.Field;
-        var json = DocumentSql.Field(field.Key);
-        var items = counts.IsList ? $" JOIN json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.Key)))}) i ON json_type({json}) = 'array'" : "";
-        var value = counts.IsReference ? counts.IsList ? "(i.value ->> 'id')" : $"({json} ->> 'id')" : counts.IsList ? "i.value" : DocumentSql.Scalar(field.Key);
+        var key = Key(field);
+        var json = DocumentSql.Field(key);
+        var items = counts.IsList ? $" JOIN json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(key)))}) i ON json_type({json}) = 'array'" : "";
+        var value = counts.IsReference ? counts.IsList ? "(i.value ->> 'id')" : $"({json} ->> 'id')" : counts.IsList ? "i.value" : DocumentSql.Scalar(key);
         // The value as JSON: grouped ones are equal, so any of them says it. An item is an SQL value, where a boolean is a number.
         var text = counts.IsReference ? $"json_quote({value})"
             : counts.IsList ? "CASE i.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE json_quote(i.value) END" : json;
@@ -202,6 +203,9 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         _ => throw new InvalidOperationException($"'{field}' isn't sortable."),
     };
 
+    /// <summary>A content field's key in the applied model: an older host's field is stored under the key a newer model renamed it to.</summary>
+    private static string Key(FieldSchema field) => field.NewerKeys.Count > 0 ? field.NewerKeys[0] : field.Key;
+
     private static SortExpression Sort(SortKey key)
     {
         if (key.Field.System is { } system)
@@ -211,11 +215,12 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         }
         if (key.Field.Content is { SortsByKey: true } field)
         {
-            var keyExpression = DocumentSql.SortKey(field.Key, "d");
+            var keyExpression = DocumentSql.SortKey(Key(field), "d");
             return new(keyExpression, keyExpression, false, key.Descending);
         }
-        var scalar = DocumentSql.Scalar(key.Field.Content!.Key);
-        return new(scalar, $"CASE WHEN {scalar} IS NOT NULL THEN {DocumentSql.Field(key.Field.Content.Key)} END", true, key.Descending);
+        var content = Key(key.Field.Content!);
+        var scalar = DocumentSql.Scalar(content);
+        return new(scalar, $"CASE WHEN {scalar} IS NOT NULL THEN {DocumentSql.Field(content)} END", true, key.Descending);
     }
 
     private string Keyset(List<SortExpression> keys, KeysetPosition after)
@@ -270,7 +275,8 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
     private string ContentComparison(Comparison c)
     {
         var field = c.Field.Content!;
-        var json = DocumentSql.Field(field.Key);
+        var key = Key(field);
+        var json = DocumentSql.Field(key);
         if (field.Kind is FieldKind.Refs or FieldKind.List)
         {
             if (c.Operator == "exists")
@@ -280,9 +286,9 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             }
             // Contains every value. Nothing indexes the items of a JSON array in SQLite: this reads the type's documents.
             var item = field.Kind == FieldKind.Refs ? "i.value ->> 'id'" : "i.value";
-            return Joined(" AND ", [.. c.Values.Select(v => $"EXISTS (SELECT 1 FROM json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.Key)))}) i WHERE {item} = {Json(v)})")]);
+            return Joined(" AND ", [.. c.Values.Select(v => $"EXISTS (SELECT 1 FROM json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(key)))}) i WHERE {item} = {Json(v)})")]);
         }
-        var e = field.Kind is FieldKind.Ref or FieldKind.Asset ? $"({json} ->> 'id')" : DocumentSql.Scalar(field.Key);
+        var e = field.Kind is FieldKind.Ref or FieldKind.Asset ? $"({json} ->> 'id')" : DocumentSql.Scalar(key);
         return c.Operator switch
         {
             "in" => In(e, Sql.Jsonb(Array(c.Values))),
