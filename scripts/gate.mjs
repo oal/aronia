@@ -273,6 +273,8 @@ async function supervise(cfg) {
     closeQuietly(lockFd);
     process.exit(0);
   };
+  // A step that was stopped has not passed, whatever its cleanup exits with.
+  const finishStopped = () => finish(childResult?.code || null, childResult?.signal ?? "SIGTERM");
   const killGroup = async () => {
     if (!pgid) return;
     signalGroup(pgid, "SIGTERM");
@@ -293,7 +295,7 @@ async function supervise(cfg) {
   }
   stop.onStop(() => {
     if (!child) return;
-    killGroup().then(() => finish(childResult ? childResult.code : null, childResult ? childResult.signal : "TERM"));
+    killGroup().then(finishStopped);
   });
   if (gateGone) { closeQuietly(lockFd); process.exit(0); }
   const logFd = fs.openSync(cfg.logPath, "a");
@@ -309,7 +311,7 @@ async function supervise(cfg) {
     if (signal) halt(); // The shell is gone, but what it ran may still be cleaning up.
     if (!gateGone) finish(code, signal);
   });
-  if (gateGone) { await killGroup(); if (childResult) finish(childResult.code, childResult.signal); }
+  if (gateGone) { await killGroup(); if (childResult) finishStopped(); }
 }
 function activeLockFile(sharedDir, root) {
   const hash = crypto.createHash("sha256").update(fs.realpathSync(root)).digest("hex").slice(0, 16);

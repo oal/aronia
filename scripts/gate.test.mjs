@@ -868,6 +868,22 @@ setInterval(() => {}, 1000);
   assert.ok(fs.existsSync(cleaned), "the gate let go of its locks while the step was still cleaning up");
 });
 
+test("a step stopped through its supervisor alone fails, even when it answers with exit code 0", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), started = path.join(aux, "started");
+  const gate = spawnGateChild({
+    root: repo, sharedDir: path.join(aux, "shared"), logsDir: path.join(aux, "logs"), minMemoryBytes: 0, slots: 1, versions, fresh: true,
+    selected: selectedOf([step("trap-step", `trap 'exit 0' TERM; echo 1 > '${started}'; while :; do sleep 0.05 || true; done`)]),
+  }, aux);
+  await waitFile(started);
+  const children = execFileSync("ps", ["-o", "pid=", "--ppid", String(gate.child.pid)], { encoding: "utf8" }).trim().split("\n").map(Number);
+  assert.equal(children.length, 1, "the gate's only child is the supervisor");
+  process.kill(children[0], "SIGTERM");
+  const done = await gate.done;
+  assert.notEqual(done.code, 0);
+  assert.match(done.out, /FAIL +step=trap-step/);
+  assert.doesNotMatch(done.out, /PASS +step=trap-step/);
+});
+
 test("summary helpers and trx parser classify failures, flaky, skipped and malformed runs", () => {
   const xml = `<TestRun><Results><UnitTestResult testId="a" testName="Ns.A" outcome="Failed"><Output><ErrorInfo><Message>seed 5</Message></ErrorInfo></Output></UnitTestResult><UnitTestResult testId="b" testName="Ns.B" outcome="Passed"/></Results><TestDefinitions><UnitTest id="a" name="A"><TestMethod className="Ns" name="A" /></UnitTest><UnitTest id="b" name="B"><TestMethod className="Ns" name="B" /></UnitTest></TestDefinitions><ResultSummary outcome="Failed"><Counters total="2" executed="2" passed="1" failed="1" /></ResultSummary></TestRun>`;
   const t = parseTrx(xml);
