@@ -40,7 +40,7 @@ const quantile = (values, q) => { const s = [...values].sort((a, b) => a - b); r
 const median = values => quantile(values.filter(v => v !== null && v !== undefined), 0.5);
 const agent = new http.Agent({ keepAlive: true, maxSockets: 64 });
 let token = '';
-function call(method, path, { body, headers = {}, raw } = {}) {
+function call(method, path, { body, headers = {}, raw, look } = {}) {
   return new Promise((done, failed) => {
     const data = body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body);
     const r = http.request(base + path, { method, agent, headers: { ...(path.startsWith('/api/authoring') ? { authorization: `Bearer ${token}` } : {}),
@@ -49,6 +49,7 @@ function call(method, path, { body, headers = {}, raw } = {}) {
       answer.on('data', c => chunks.push(c)).on('error', failed).on('end', () => {
         const buffer = Buffer.concat(chunks);
         if (answer.statusCode >= 300) return failed(new Error(`${method} ${path}: ${answer.statusCode} ${buffer.toString().slice(0, 400)}`));
+        try { look?.(answer.headers); } catch (e) { return failed(e); }
         done(raw ? buffer : buffer.length ? JSON.parse(buffer) : null);
       });
     });
@@ -59,6 +60,8 @@ function call(method, path, { body, headers = {}, raw } = {}) {
 }
 const author = (method, path, body) => call(method, `/api/authoring/v1${path}`, { body });
 const page = path => call('GET', path, { raw: true });
+/** A page the host must answer from its page cache: a rendered one would pass for a slow hit. */
+const kept = path => call('GET', path, { raw: true, look: h => { if (h['x-aronia-cache'] !== 'hit') throw new Error(`${path} was not answered from the page cache`); } });
 function upload(buffer, name) {
   const boundary = '----aroniaperf';
   return call('POST', '/api/authoring/v1/uploads', { headers: { 'content-type': `multipart/form-data; boundary=${boundary}` }, body: Buffer.concat([
@@ -131,12 +134,12 @@ async function machine(name, index, counting) {
   const tuning = Object.fromEntries((env.PERF_DOTNET ?? '').split(' ').filter(Boolean).map(s => s.split('=')));
   if (counting) tuning.DOTNET_GCDynamicAdaptationMode = '0';
   /** Starts the host anew on the same data; how long until it was ready, from when its process started. */
-  m.start = async () => {
+  m.start = async (more = {}) => {
     // container() removes the host before it; keep what that one logged.
     if (m.host) m.earlier = (m.earlier ?? '') + m.logs() + '\n--- the host started again ---\n';
     m.host = container(hostName, { cores: p.cores, share, memory: counting ? null : p.host, image, options: ['--user', '0', '-w', '/app'],
       mounts: [`${env.PERF_APP}:/app:ro,z`, `${env.PERF_PROBE}:/probe:ro,z`, `${data}:/data:z`],
-      set: { ...settings('/data'), ASPNETCORE_URLS: base, DOTNET_STARTUP_HOOKS: '/probe/Aronia.Perf.Probe.dll', ARONIA_PERF_PROBE_PORT: probePort, ...tuning }, command: ['dotnet', env.PERF_DLL] });
+      set: { ...settings('/data'), ASPNETCORE_URLS: base, DOTNET_STARTUP_HOOKS: '/probe/Aronia.Perf.Probe.dll', ARONIA_PERF_PROBE_PORT: probePort, ...tuning, ...more }, command: ['dotnet', env.PERF_DLL] });
     for (;;) {
       try { await call('GET', '/health/ready', { raw: true }); break; } catch { }
       if (!inspect(hostName).State.Running) throw Object.assign(new Error(`the host ended at its start: ${m.logs().slice(-600)}`), { action: true });
@@ -208,6 +211,19 @@ async function idle(m, into, name) {
   const to = await snapshot(m), seconds = (performance.now() - began) / 1000;
   (into[name] ??= []).push({ hostMB: needed(m.host), postgresMB: m.postgres ? needed(m.postgres) : null, cpuMsPerSecond: (to.cpu - from.cpu) / seconds, allocatedKBPerSecond: (to.probe.allocated - from.probe.allocated) / seconds / 1024,
     statementsPerSecond: m.postgres ? (to.db.n - from.db.n) / seconds : null, heapMB: (await probe('collect')).heap / 1048576 });
+}
+
+/** Asks for the pages until each comes from the page cache, then as often as the host has compiled that path; false if they aren't kept. */
+async function fillPageCache(paths) {
+  for (const path of paths) {
+    for (let i = 0, hit = false; !hit; i++) {
+      if (i === 20) return false;
+      if (i > 1) await sleep(50);
+      await call('GET', path, { raw: true, look: h => { hit = h['x-aronia-cache'] === 'hit'; } });
+    }
+  }
+  for (let i = 0; i < 500; i++) await page(paths[i % paths.length]);
+  return true;
 }
 
 // --- the actions ---------------------------------------------------------------------------------------------------
@@ -330,6 +346,23 @@ async function roundOf(m, into, memory, index, skipped) {
   const after = await snapshot(m);
   started.cpuMs.push(after.cpu); started.allocatedMB.push(after.probe.allocated / 1048576); started.statements.push(db && after.db.n - db.n); started.dbMs.push(db && after.db.ms - db.ms); started.peakMB.push(needed(m.host)); started.postgresPeakMB.push(m.postgres ? needed(m.postgres) : null);
   await time('site: first page after a start', 1, () => page('/'));
+  m.stop();
+
+  // The same pages with the page cache on, which everything above is without. A host of its own, so nothing else is measured with it.
+  const cached = ['site: a page, cached', 'site: the front page, cached', 'site: 1 000 pages, 16 at once, cached'];
+  if (env.PERF_HEADLESS || (options.only && !cached.some(n => n.includes(options.only)))) return;
+  m.doing = 'filling the page cache';
+  await m.start({ Aronia__PageCache__Megabytes: 32 });
+  if (await fillPageCache(['/', ...new Set(found.map(e => e.path))])) {
+    await time(cached[0], 60, i => kept(at(i).path));
+    await time(cached[1], 20, () => kept('/'));
+    await time(cached[2], 5, async () => { let n = 0; await Promise.all(Array.from({ length: 16 }, async () => { while (n < 1000) await kept(at(n++).path); })); });
+  } else {
+    // A release from before the cache, or a project whose pages are each visitor's own.
+    if (!env.PERF_EARLIER && !project) throw Object.assign(new Error('the page cache keeps no pages'), { action: true });
+    for (const n of cached) skipped.add(n);
+    console.log('  no page cache here: without the cached pages');
+  }
   m.stop();
 }
 
