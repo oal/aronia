@@ -173,9 +173,6 @@ internal static class DevCommand
                 if (process is not null)
                 {
                     WakeChildren();
-                }
-                if (process is not null)
-                {
                     await StopProcessesAsync([process], StopGrace).ConfigureAwait(false);
                     lock (hostGate)
                     {
@@ -411,6 +408,7 @@ internal static class DevCommand
             log.Note("Running. Press Ctrl+C to stop.");
 
             // Until Ctrl+C, or until a child exits on its own (a crash), which stops the rest.
+            Task? childWake = null;
             while (!stop.Token.IsCancellationRequested)
             {
                 List<Process> snapshot;
@@ -428,7 +426,11 @@ internal static class DevCommand
                 {
                     exits.Add(watcherTask);
                 }
-                exits.Add(childSignal.WaitAsync(stop.Token));
+                if (childWake is null || childWake.IsCompleted)
+                {
+                    childWake = childSignal.WaitAsync(stop.Token);
+                }
+                exits.Add(childWake);
                 exits.Add(Task.Delay(Timeout.Infinite, stop.Token));
                 await Task.WhenAny([.. exits]).ConfigureAwait(false);
                 if (stop.Token.IsCancellationRequested)

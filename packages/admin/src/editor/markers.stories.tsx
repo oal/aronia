@@ -26,7 +26,9 @@ const scratch: Scratch = {
 };
 
 const kariOne = { id: "0195f3b0-0000-7000-8000-0000000000b1", type: "author", sys: { title: "Kari", url: "/authors/kari-nordmann" } };
-const kariTwo = { id: "0195f3b0-0000-7000-8000-0000000000b2", type: "author", sys: { title: "Kari", url: "/authors/kari-hansen" } };
+// A marker's sides as the host sends them: the stored reference, without a title or an address.
+const kariOneStored = { id: kariOne.id, type: "author" };
+const kariTwoStored = { id: "0195f3b0-0000-7000-8000-0000000000b2", type: "author" };
 
 const referenceConflict: Scratch = {
   fields: [
@@ -35,11 +37,12 @@ const referenceConflict: Scratch = {
     { key: "hosts", kind: "refs", targets: ["author"], label: "Hosts", default: [] },
   ],
   types: [{ key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] }],
+  // The entry's own fields come back with expanded stubs: this side's title is known to the form.
   values: { title: "Garden talk in April", speaker: kariOne, hosts: [kariOne] },
   sys: {
     conflicts: [
-      { field: "speaker", base: null, published: null, theirs: kariTwo, mine: kariOne, at: ago(25), locale: null },
-      { field: "hosts", base: null, published: null, theirs: [kariTwo], mine: [kariOne], at: ago(20), locale: null },
+      { field: "speaker", base: null, published: null, theirs: kariTwoStored, mine: kariOneStored, at: ago(25), locale: null },
+      { field: "hosts", base: null, published: null, theirs: [kariTwoStored], mine: [kariOneStored], at: ago(20), locale: null },
     ],
   },
 };
@@ -75,5 +78,8 @@ export const SideBySide: Story = {};
 /** Stacked, in the Canvas inspector's column. */
 export const Stacked: Story = { args: { width: "inspector" } };
 
-/** Two entries with one title in a conflict on a reference and a reference list: each shows its address beside its title. */
+/**
+ * A marker on a reference and a reference list, with the stored sides the host sends: the form's own side shows the
+ * title it knows, the other side shows its id until the form has read it.
+ */
 export const ReferenceConflict: Story = { args: { scratch: referenceConflict }, parameters: { fakeHost: formHost(referenceConflict) } };

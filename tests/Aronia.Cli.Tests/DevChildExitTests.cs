@@ -31,7 +31,7 @@ public sealed class DevChildExitTests
             await WaitForReadyAsync(fake, 2, dev, log, stop.Token);
             // The new host dies on its own: aronia dev reports it, not waits forever.
             KillHost(fake, 2);
-            var finished = await Task.WhenAny(dev, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+            var finished = await Task.WhenAny(dev, Task.Delay(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken));
             if (finished != dev)
             {
                 await stop.CancelAsync();

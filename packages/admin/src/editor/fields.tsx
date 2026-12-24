@@ -784,6 +784,7 @@ export function ValuePreview({ field, value }: { field: FieldDef; value: JsonVal
     case "link": {
       if (!isObject(value)) return <JsonView value={value} />;
       if (value["kind"] === "external") return <span>{textOf(value["href"])}</span>;
+      if (value["kind"] === "internal" && isReference(value["ref"])) return <PreviewReference ctx={ctx} value={value["ref"]} />;
       return <span>{referenceTitle(value["ref"]) ?? textOf(value["url"])}</span>;
     }
     case "components":

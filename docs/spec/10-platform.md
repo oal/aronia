@@ -1086,10 +1086,12 @@ var rows = await (
 - **Schema plans applied while the app runs.** EF Core caches a query by its expression, which doesn't carry what
   the bridge read from the schema (a field's key, whether a text field sorts by its stored key). `Published<T>` puts
   the read schema's hash, hashed to hex, in a comment in its SQL, so a plan applied on a running host changes the
-  cache key: the same query compiles again with the applied keys and sorts, in the same context and in a new one. A
-  query with captured parameters changes with it; a direct sort on a field that became `[Sortable]`, and a field
-  renamed by the plan (read under its applied key while the plan waits, then its new key), agree with the Query API
-  afterwards. A compiled query (`EF.CompileAsyncQuery`) keeps the SQL it was built with until the process restarts.
+  cache key. A query built again with `Published<T>` (with the same shape, in the same context or a new one) then
+  compiles with the applied keys and sorts: a direct sort on a field that became `[Sortable]`, and a field renamed by
+  the plan (read under its applied key while the plan waits, then its new key), agree with the Query API afterwards,
+  and a query with captured parameters changes with it. An `IQueryable` built before the plan and kept, then run
+  again after it, still carries the old SQL: after a rename it returns 0 rows, so build the query again. A compiled
+  query (`EF.CompileAsyncQuery`) also keeps the SQL it was built with until the process restarts.
 - The tests (`EntityFrameworkBridgeTests`) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
   documents, that a field's filter uses its value index, a direct sort on a `[Sortable]` text field uses its key
   index, and a join from the app's rows uses `published_documents_key`; the sorting word fixtures in nb, sv and en
