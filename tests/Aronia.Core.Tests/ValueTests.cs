@@ -181,6 +181,66 @@ public sealed class ValueTests
     }
 
     [Fact]
+    public void Paths_inside_others_are_found_as_comparing_each_with_every_other_finds_them()
+    {
+        var random = new Random(507);
+        string[] pieces = ["a", "ab", ".a", ".ab", "[k:a]", "[k:ab]", "[", "."];
+        for (var round = 0; round < 2_000; round++)
+        {
+            var paths = Enumerable.Range(0, random.Next(1, 9))
+                .Select(_ => string.Concat(Enumerable.Range(0, random.Next(1, 5)).Select(_ => pieces[random.Next(pieces.Length)]))).ToList();
+            var (inner, outer) = Drafts.Nesting(paths);
+            Assert.True(inner.SetEquals(paths.Where(p => paths.Any(o => Drafts.IsInside(p, o)))), string.Join(" ", paths));
+            Assert.True(outer.SetEquals(paths.Where(p => paths.Any(o => Drafts.IsInside(o, p)))), string.Join(" ", paths));
+        }
+    }
+
+    [Fact]
+    public void Component_keys_are_collected_and_checked_as_the_walker_finds_the_components()
+    {
+        var random = new Random(507);
+        for (var round = 0; round < 500; round++)
+        {
+            var values = Page.CreateDefaults();
+            values["sections"] = Sections(random, 0);
+            var walked = ValueWalker.Components(Schema, Page, values).ToList();
+            var keys = walked.Select(c => c.Key).OfType<string>().ToList();
+            Assert.True(ComponentKeys.Collect(Schema, Page, values).SetEquals(keys), values.ToJsonString());
+            Assert.Equal(walked.Select(c => c.Pointer), ComponentKeys.ByPointer(Schema, Page, values).Keys);
+
+            var seen = new HashSet<string>();
+            if (walked.FirstOrDefault(c => c.Key is { } key && !seen.Add(key)) is { } second)
+            {
+                var e = Assert.Throws<ProblemException>(() => ComponentKeys.CheckUnique(Schema, Page, values));
+                Assert.Equal(second.Pointer + "/key", e.Problem.Errors[0].Pointer);
+            }
+            else
+            {
+                ComponentKeys.CheckUnique(Schema, Page, values);
+            }
+        }
+
+        static JsonArray Sections(Random random, int depth)
+        {
+            var list = new JsonArray();
+            for (var i = random.Next(0, 4); i > 0; i--)
+            {
+                var item = new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "x" } };
+                if (depth < 3 && random.Next(2) == 0)
+                {
+                    item = new JsonObject { ["type"] = "faq", ["fields"] = new JsonObject { ["items"] = Sections(random, depth + 1) } };
+                }
+                if (random.Next(4) > 0)
+                {
+                    item["key"] = "k" + random.Next(30);
+                }
+                list.Add((JsonNode)item);
+            }
+            return list;
+        }
+    }
+
+    [Fact]
     public void References_are_found_with_their_paths_and_whether_they_are_required()
     {
         var values = Page.CreateDefaults();

@@ -965,22 +965,6 @@ internal sealed class PlanChecker
     private static bool WritesNothing(PlanStep step) =>
         step.Fields is not { Count: > 0 } && step.Visibility is null && step.After is null && step.Before is null && step.PublishedAt is null;
 
-    /// <summary>Whether one path in the group lies inside another (Prepare then clones the snapshot into a view).</summary>
-    private static bool HasNestedPaths(List<(string Key, JsonNode? Value)> entries)
-    {
-        foreach (var (key, _) in entries)
-        {
-            foreach (var (other, _) in entries)
-            {
-                if (Drafts.IsInside(key, other))
-                {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
     /// <summary>A field whose values carry no component keys and nest nothing: checking one doesn't need the entry's other fields.</summary>
     private static bool IsSimpleField(FieldKind kind) => kind is FieldKind.Text or FieldKind.Number or FieldKind.Boolean or FieldKind.Date
         or FieldKind.Time or FieldKind.Instant or FieldKind.Slug or FieldKind.Link or FieldKind.Ref or FieldKind.Refs or FieldKind.Asset
@@ -1588,7 +1572,7 @@ internal sealed class PlanChecker
             {
                 snapshotNodes ??= NodeCount(snapshot);
                 ChargeNodes(snapshotNodes.Value * 3);
-                if (entries.Count > 1 && HasNestedPaths(entries))
+                if (Drafts.Nesting(entries.Select(e => e.Key)).Inner.Count > 0)
                 {
                     ChargeNodes(snapshotNodes.Value);
                 }

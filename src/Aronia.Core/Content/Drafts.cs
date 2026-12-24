@@ -86,7 +86,8 @@ public static partial class Drafts
             }
             given.Add((path, null, true));
         }
-        var nested = given.Any(g => given.Any(o => IsInside(g.Path, o.Path)));
+        var (inner, outer) = Nesting(given.Select(g => g.Path));
+        var nested = inner.Count > 0;
         if (nested)
         {
             // Outer paths first (a stable sort, so the rest keep their order).
@@ -99,13 +100,13 @@ public static partial class Drafts
         {
             var (field, segments, pointer, current) = ResolveIn(path);
             targets.Add((path, value, isUnset, field, segments, pointer));
-            if (normalizer is not null && !isUnset && !(nested && given.Any(o => IsInside(path, o.Path))))
+            if (normalizer is not null && !isUnset && !inner.Contains(path))
             {
                 // What the write replaces doesn't count against its part's rich-text budget (a value inside another the
                 // patch writes is part of what that one replaces).
                 Budget(segments).Remaining += RichTextBudget.CountValue(normalizer.Schema, field, current, item: segments[^1].Key is not null);
             }
-            if (nested && given.Any(o => IsInside(o.Path, path)))
+            if (outer.Contains(path))
             {
                 Lay(view, segments, isUnset ? field.CreateDefault() : value?.DeepClone());
             }
@@ -211,10 +212,10 @@ public static partial class Drafts
             {
                 return Resolve(type, view, path, normalizer?.Schema);
             }
-            catch (ProblemException) when (given.Any(o => IsInside(path, o.Path)) && Resolves(path))
+            catch (ProblemException) when (inner.Contains(path) && Resolves(path))
             {
-                var outer = given.First(o => IsInside(path, o.Path)).Path;
-                throw BadPath(path, $"this patch also writes '{outer}' (whole, or with list ops), and what it writes there no longer has what the path addresses " +
+                var around = given.First(o => IsInside(path, o.Path)).Path;
+                throw BadPath(path, $"this patch also writes '{around}' (whole, or with list ops), and what it writes there no longer has what the path addresses " +
                     "(an op removes the item, or the value set whole leaves it out)");
             }
         }
@@ -236,6 +237,36 @@ public static partial class Drafts
     /// <summary>Whether <paramref name="path"/> addresses something inside the value at <paramref name="outer"/> (<c>sections[k:a].headline</c> inside <c>sections</c>).</summary>
     internal static bool IsInside(string path, string outer) =>
         path.Length > outer.Length && path.StartsWith(outer, StringComparison.Ordinal) && path[outer.Length] is '.' or '[';
+
+    /// <summary>
+    /// Which of a patch's paths are inside another of them, and which have another inside (<see cref="IsInside"/>), without comparing
+    /// each with every other: a patch can hold thousands.
+    /// </summary>
+    internal static (HashSet<string> Inner, HashSet<string> Outer) Nesting(IEnumerable<string> paths)
+    {
+        var all = paths.ToHashSet(StringComparer.Ordinal);
+        var inner = new HashSet<string>(StringComparer.Ordinal);
+        var outer = new HashSet<string>(StringComparer.Ordinal);
+        if (all.Count < 2)
+        {
+            return (inner, outer);
+        }
+        var byText = all.GetAlternateLookup<ReadOnlySpan<char>>();
+        // Only a start as long as some path can be one, so a long path isn't hashed again at each of its separators.
+        var lengths = all.Select(p => p.Length).ToHashSet();
+        foreach (var path in all)
+        {
+            for (var i = 1; i < path.Length; i++)
+            {
+                if (path[i] is '.' or '[' && lengths.Contains(i) && byText.TryGetValue(path.AsSpan(0, i), out var around))
+                {
+                    inner.Add(path);
+                    outer.Add(around);
+                }
+            }
+        }
+        return (inner, outer);
+    }
 
     private static int Depth(string path) => path.Count(c => c is '.' or '[');
 
@@ -323,13 +354,14 @@ public static partial class Drafts
 
         var changes = new List<FieldChange>();
         var top = new List<string>();
+        var (inner, _) = Nesting(applied.Select(a => a.Change.Path));
         foreach (var (change, before, component) in applied)
         {
             if (!top.Contains(change.Field, StringComparer.Ordinal))
             {
                 top.Add(change.Field);
             }
-            if (applied.Any(o => IsInside(change.Path, o.Change.Path)))
+            if (inner.Contains(change.Path))
             {
                 continue;
             }

@@ -628,7 +628,6 @@ public static class ComponentKeys
     }
 
 
-
     /// <summary>Refuses a part whose components or list items share a key (keys are unique across every list and component in the part).</summary>
     /// <exception cref="ProblemException"><c>validation</c>/<c>fieldInvalid</c> pointing at the second holder of the key.</exception>
     public static void CheckUnique(ContentSchema schema, IFieldSet set, JsonObject values)
