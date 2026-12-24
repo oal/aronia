@@ -1,3 +1,4 @@
+using Aronia.Problems;
 using Npgsql;
 using Aronia.Storage;
 
@@ -130,7 +131,18 @@ internal sealed class PostgresSchemaStore(NpgsqlConnection connection, NpgsqlTra
         var sql = method == "gin"
             ? $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents USING gin ({DocumentSql.Field(field, "doc")} jsonb_path_ops) WHERE type = {DocumentSql.Literal(type)}"
             : $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents (site_id, locale, ({DocumentSql.Scalar(field, "doc")})) WHERE type = {DocumentSql.Literal(type)}";
-        await ExecuteAsync(sql, ct).ConfigureAwait(false);
+        try
+        {
+            await ExecuteAsync(sql, ct).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ProgramLimitExceeded)
+        {
+            // The plan found no published text that is too long, but Postgres also indexes the rows from before one was shortened, for as long as
+            // a transaction that began before that is open.
+            throw new ProblemException(Fail.Conflict(ConflictReason.ConcurrentChange,
+                $"The index of '{type}.{field}' can't be made yet: a text that was too long for it was shortened, and a transaction that began before that is still open.",
+                "Nothing was changed. Wait for what has run since then in the database to end (a long query, a backup), then try again.").Problem) { RunAgain = true };
+        }
     }
 
     public async ValueTask DropFieldIndexAsync(string name, CancellationToken ct) =>

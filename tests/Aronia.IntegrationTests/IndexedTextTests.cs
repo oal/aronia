@@ -124,8 +124,8 @@ public sealed class IndexedTextTests
         await using var host = await EditedModel.StartAsync();
         var word = Text(4000);
         var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main", extra: new JsonObject { ["keywords"] = new JsonArray(word, "b") }));
-        var found = (await host.Query.GetJson($"sites/main/entries?type=landingPage&where[keywords][contains]={word}")).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal([home], found["items"]!.AsArray().Select(i => (string?)i!["sys"]!["id"]));
+        var found = (await host.Query.GetJson($"entries?site=main&type=landingPage&where[keywords][contains]={word}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([home], found["items"]!.AsArray().Select(i => (string?)i!["id"]));
     }
 
     [Fact]
@@ -213,6 +213,29 @@ public sealed class IndexedTextTests
         (await PublishAsync(host, author)).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson("schema/apply", new JsonObject())).Expect(HttpStatusCode.OK);
         Assert.Equal(1, await CountIndexAsync(host));
+    }
+
+    [Fact]
+    public async Task An_index_waits_for_the_transactions_that_can_read_a_text_from_before_it_was_shortened()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Only Postgres indexes rows that were replaced; SQLite has no such limit.");
+        EditedModel.Use(_ => { });
+        await using var host = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Author(Text(4000)));
+        await using var reader = await TestDb.OpenAsync(host);
+        await using (var open = await reader.BeginAsync())
+        {
+            // A transaction with an id keeps what was there when it began.
+            await reader.ExecuteAsync("SELECT pg_current_xact_id()");
+            (await Cs.PatchAsync(host, author, null, new JsonObject { ["handle"] = "kari" })).Expect(HttpStatusCode.OK);
+            (await PublishAsync(host, author)).Expect(HttpStatusCode.OK);
+            EditedModel.Use(Indexed);
+            var stopped = await Assert.ThrowsAsync<AroniaStartupException>(() => host.StartReplicaAsync());
+            Assert.Contains("'author.handle' can't be made yet", stopped.Message, StringComparison.Ordinal);
+            await open.RollbackAsync(TestContext.Current.CancellationToken);
+        }
+        await using var next = await host.StartReplicaAsync();
+        Assert.Equal(1, await CountIndexAsync(next));
     }
 
     [Fact]
