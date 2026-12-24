@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
 using Aronia.Plans;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -310,5 +311,27 @@ public sealed class AuthoringApiTests
         Assert.False((bool)done["result"]!["published"]!);
         Assert.Equal(4, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE type = 'author'"));
         (await host.Authoring.PostJson($"runs/{run["id"]}/cancel")).Problem(HttpStatusCode.Conflict, "conflict", "runFinished");
+    }
+
+    [Fact]
+    public async Task Reading_everyones_runs_doesnt_cancel_them()
+    {
+        const string Auditor = "auditor@example.com";
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Plans:DryRunStepLimit"] = "2",
+            ["Aronia:Access:Roles:auditor:0"] = "content.read",
+            ["Aronia:Access:Roles:auditor:1"] = "audit.read",
+            [$"Aronia:Access:Grants:{Auditor}:Roles:0"] = "auditor",
+        });
+        var plan = new JsonObject { ["plan"] = System.Text.Json.JsonSerializer.SerializeToNode(AuthorsPlan(4, publish: false), Aronia.Json.AroniaJson.Context.PlanDocument) };
+        var run = (await host.Authoring.PostJson("plans/apply", plan)).Expect(HttpStatusCode.Accepted).Json["run"]!;
+        using var auditor = Client(host, await host.Services.IssueUserTokenAsync(Auditor, Auditor, ["admin"], TestContext.Current.CancellationToken));
+
+        Assert.Equal("queued", (string?)(await auditor.GetJson($"runs/{run["id"]}")).Expect(HttpStatusCode.OK).Json["state"]);
+        (await auditor.PostJson($"runs/{run["id"]}/cancel")).Problem(HttpStatusCode.NotFound, "not_found", "run");
+        Assert.Equal("queued", (string?)(await host.Authoring.GetJson($"runs/{run["id"]}")).Expect(HttpStatusCode.OK).Json["state"]);
+
+        Assert.Equal("cancelled", (string?)(await host.Authoring.PostJson($"runs/{run["id"]}/cancel")).Expect(HttpStatusCode.OK).Json["state"]);
     }
 }
