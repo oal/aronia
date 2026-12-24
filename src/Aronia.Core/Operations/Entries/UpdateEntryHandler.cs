@@ -189,11 +189,12 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         if (outcome.Changes.Count == 0)
         {
             var drafts = loaded.PartsFor(locale).Where(p => p.Draft is not null).ToList();
+            var unchangedDraft = drafts.Count == 0 ? null : DraftInfo(drafts, drafts.Max(d => d.Draft!.Revision));
             return new EntryWriteResult
             {
-                Entry = await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct).ConfigureAwait(false),
+                Entry = await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct, unchangedDraft?.Conflicts).ConfigureAwait(false),
                 Target = target.ToResult(),
-                Draft = drafts.Count == 0 ? null : DraftInfo(drafts, drafts.Max(d => d.Draft!.Revision)),
+                Draft = unchangedDraft,
                 Changes = [],
                 Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, current, ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
                 Links = new WriteLinks(null, null, null),
@@ -256,11 +257,12 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         await DraftProjection.ProjectLayerAsync(ctx, after, entryChanges, ct).ConfigureAwait(false);
 
         var remaining = after.PartsFor(locale).Where(p => p.Draft is not null).ToList();
+        var savedDraft = remaining.Count == 0 ? null : DraftInfo(remaining, revision);
         return new EntryWriteResult
         {
-            Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false),
+            Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct, savedDraft?.Conflicts).ConfigureAwait(false),
             Target = target.ToResult(),
-            Draft = remaining.Count == 0 ? null : DraftInfo(remaining, revision),
+            Draft = savedDraft,
             Changes = outcome.Changes,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
             Links = new WriteLinks(null, null, null),

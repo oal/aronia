@@ -44,14 +44,15 @@ public static class AroniaQueryableExtensions
         // As every read of content: not by a model this version of Aronia can't read (docs/spec/02-architecture.md#hosts-on-an-older-model).
         var view = bridge.Registry.View;
         view.EnsureReadable();
-        var (_, type) = bridge.Types.Find(typeof(T));
+        var (_, code) = bridge.Types.Current(typeof(T), view);
+        var type = bridge.Types.Stored(code, view);
         var definition = bridge.Registry.FindServedSite(site)
             ?? throw new ArgumentException($"'{site}' isn't a site this host serves.", nameof(site));
         if (!definition.Locales.Contains(locale))
         {
             throw new ArgumentException($"'{locale}' isn't a locale of the site '{site}'.", nameof(locale));
         }
-        if (type.AllowedSites is { } sites && !sites.Contains(site))
+        if ((type.AllowedSites ?? code.AllowedSites) is { } sites && !sites.Contains(site))
         {
             throw new ArgumentException($"'{type.Key}' isn't allowed in the site '{site}'.", nameof(site));
         }
@@ -89,11 +90,11 @@ public static class AroniaQueryableExtensions
                 : $"SELECT {columns} FROM ({sql}) pd WHERE pd.visibility = ANY({seen}) OR {admits}(pd.visibility, {seen})";
         }
         // EF Core caches a compiled query by its expression, which doesn't include what the bridge read from the schema
-        // (the field keys and whether a text field sorts by its stored key). The schema's hash, hashed again to a fixed
-        // hex text, makes the cache key change when the applied schema changes, as a schema plan applied while the app
-        // runs does. A compiled query (EF.CompileAsyncQuery) keeps the SQL it was built with until the process restarts;
-        // a compiled model (dotnet ef dbcontext optimize) caches only the EF model, not query SQL.
-        var schemaHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(view.ReadSchema.Hash)));
+        // (the field keys and whether a text field sorts by its stored key). The applied schema's hash, hashed again to
+        // a fixed hex text, makes the cache key change when the applied or followed schema changes, as a schema plan
+        // applied while the app runs does. A compiled query (EF.CompileAsyncQuery) keeps the SQL it was built with until
+        // the process restarts; a compiled model (dotnet ef dbcontext optimize) caches only the EF model, not query SQL.
+        var schemaHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{view.Schema.Hash}\n{view.StoredSchema.Hash}")));
         sql = $"{sql}\n/* aronia:schema:{schemaHash} */";
 #pragma warning disable EF1002
         var documents = db.Set<PublishedDocument<T>>().FromSqlRaw(sql, [.. parameters]);

@@ -25,7 +25,7 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
             ? new Visitor(bridge).Visit(queryExpression)
             : queryExpression;
 
-    private sealed record ResolvedField(Type EntryType, PropertyInfo Property, FieldSchema Field, string Key);
+    private sealed record ResolvedField(Type EntryType, PropertyInfo Property, FieldSchema Field, string Key, bool SortsByKey);
 
     private sealed class Visitor(AroniaOptionsExtension bridge) : ExpressionVisitor
     {
@@ -55,7 +55,7 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
                 CheckUse(node);
                 return base.VisitMethodCall(node);
             }
-            var (entryType, property, field, key) = resolved;
+            var (entryType, property, field, key, _) = resolved;
             var method = field.Kind switch
             {
                 FieldKind.Ref => ReferenceMethod,
@@ -95,7 +95,7 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
                 || StripConvert(body) != body
                 || body is not MethodCallExpression call
                 || Resolve(call) is not { } field
-                || !field.Field.SortsByKey)
+                || !field.SortsByKey)
             {
                 return false;
             }
@@ -155,23 +155,89 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
             var (_, current) = bridge.Types.Current(entryType, _view);
             var codeField = current.FindField(key)
                 ?? throw new InvalidOperationException($"{entryType.Name}.{property.Name} isn't a content field of '{current.Key}'.");
-            var (_, schema) = bridge.Types.Find(entryType, _view);
-            // While a schema plan is pending the applied schema can still hold the field under its earlier key (a rename).
-            FieldSchema field;
-            if (schema.FindField(key) is { } readField)
+            var schema = bridge.Types.Stored(current, _view);
+            // The applied model can hold the field under another key: an earlier key while a plan is pending, or a
+            // newer key a model applied on another host renamed it to. Tell which field it is by key history; if it is
+            // gone, or more than one field could be it, don't guess (an empty answer would look like no content).
+            FieldSchema? stored = null;
+            var own = schema.FindField(codeField.Key);
+            if (_view.IsOlder)
             {
-                field = readField;
-            }
-            else if (schema.Fields.FirstOrDefault(f => codeField.ReadKeys.Contains(f.Key)) is { } earlier)
-            {
-                field = earlier;
-                key = earlier.Key;
+                var history = _view.StoredSchema.History;
+                var revision = history.RevisionOf(_view.Schema.Hash);
+                var reading = history.Data.Taken?.GetValueOrDefault(schema.Key)?.GetValueOrDefault(codeField.Key)
+                    ?.FirstOrDefault(r => revision < r.Until);
+                if (own is not null && (reading is null || (reading.Fields.Count == 0 && !KeyHistory.AnotherRenamedInto(history.Data.Fields?.GetValueOrDefault(schema.Key), codeField.Key, codeField.RenamedFrom)) || reading.Fields.Contains(codeField.Key)))
+                {
+                    // The field's own key in the applied model wins while the key hasn't gone to another field; a key
+                    // removed and added back (the empty reading) is the older model's field again, unless the history
+                    // says another field was renamed into it.
+                    stored = own;
+                }
+                else if (reading is { Fields.Count: > 0 } && !reading.Fields.Contains(codeField.Key))
+                {
+                    // The key's older values belong to another field now: read that one when the history says which.
+                    if (reading.Fields.Count == 1)
+                    {
+                        stored = schema.FindField(reading.Fields[0]);
+                    }
+                }
+                else if (own is null && reading is not { Fields.Count: 0 })
+                {
+                    stored = ByNewerKey(codeField, schema) ?? ByHistory(codeField, schema, history) ?? ByEarlierKey(codeField, schema);
+                }
             }
             else
             {
-                throw new InvalidOperationException($"{entryType.Name}.{property.Name} isn't a content field of '{schema.Key}'.");
+                stored = own ?? ByEarlierKey(codeField, schema);
             }
-            return new ResolvedField(entryType, property, field, key);
+            if (stored is null)
+            {
+                throw Unresolved(entryType, property, key, schema);
+            }
+            if (codeField.Kind != stored.Kind || codeField.Format != stored.Format || codeField.Item?.Kind != stored.Item?.Kind || codeField.Item?.Format != stored.Item?.Format)
+            {
+                throw new InvalidOperationException(_view.IsOlder
+                    ? $"{entryType.Name}.{property.Name} ('{codeField.Key}') is a {stored.Kind} field in the applied content model, not the {codeField.Kind} this host's model has: this host runs an older model than the database's. Deploy the newer model to this host."
+                    : $"{entryType.Name}.{property.Name} is a {stored.Kind} field in '{schema.Key}', not a {codeField.Kind} field.");
+            }
+            return new ResolvedField(entryType, property, codeField, stored.Key, stored.SortsByKey);
+        }
+
+        private InvalidOperationException Unresolved(Type entryType, PropertyInfo property, string key, ContentTypeSchema schema) =>
+            new(_view.IsOlder
+                ? $"{entryType.Name}.{property.Name} ('{key}') isn't a field of the applied content model, or can't be told which field it is there: this host runs an older model than the database's. Deploy the newer model to this host."
+                : $"{entryType.Name}.{property.Name} isn't a content field of '{schema.Key}'.");
+
+        private static FieldSchema? ByNewerKey(FieldSchema codeField, ContentTypeSchema schema)
+        {
+            var candidates = codeField.NewerKeys.Select(schema.FindField).OfType<FieldSchema>().DistinctBy(f => f.Key).ToList();
+            return candidates.Count == 1 ? candidates[0] : null;
+        }
+
+        private static FieldSchema? ByHistory(FieldSchema codeField, ContentTypeSchema schema, SchemaHistory history) =>
+            history.Data.Fields?.GetValueOrDefault(schema.Key) is { } renames && renames.TryGetValue(codeField.Key, out var renamed) && renamed != codeField.Key
+                ? schema.FindField(renamed)
+                : null;
+
+        /// <summary>
+        /// An earlier key of the code's field, under which the applied model still holds it. Keys the applied model's
+        /// fields have taken (<see cref="FieldSchema.ReadKeys"/> leaves them out) are another field's now.
+        /// </summary>
+        private static FieldSchema? ByEarlierKey(FieldSchema codeField, ContentTypeSchema schema)
+        {
+            var earlier = codeField.ReadKeys.Where(k => k != codeField.Key && !codeField.NewerKeys.Contains(k))
+                .Select(schema.FindField).OfType<FieldSchema>().DistinctBy(f => f.Key).ToList();
+            if (earlier.Count == 1)
+            {
+                return earlier[0];
+            }
+            if (earlier.Count > 0)
+            {
+                return null;
+            }
+            var owners = schema.Fields.Where(f => f.EarlierKeys.Contains(codeField.Key)).ToList();
+            return owners.Count == 1 ? owners[0] : null;
         }
 
         private static LambdaExpression? Lambda(Expression argument)

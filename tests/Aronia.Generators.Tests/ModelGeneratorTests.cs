@@ -496,6 +496,7 @@ public sealed class ModelGeneratorTests
     [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { [Searchable(SearchWeight.A)] public int Count { get; init; } }""")]
     [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { public Components<C> Sections { get; init; } = []; } [Component("c")] public sealed partial record C : IComponent { [Searchable(SearchWeight.A)] public int Count { get; init; } }""")]
     [InlineData("ARN0007", """[Entry("e")] public sealed partial record E : IEntry { public O? Meta { get; init; } } public sealed record O { [Searchable] public bool Flag { get; init; } }""")]
+    [InlineData("ARN0029", """[Entry("e")] public sealed partial record E : IEntry { [Computed, PersonalData(Placeholder = "x")] public string? N => null; }""")]
     [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { [Title] public int N { get; init; } }""")]
     [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { public required string Name { get; init; } [Title, Computed] public string Label => Name.ToUpperInvariant(); }""")]
     [InlineData("ARN0014", """[Entry("e")] public sealed partial record E : IEntry { public required string Name { get; init; } [Title] public string Label => Name; }""")]
@@ -821,10 +822,13 @@ public sealed class CompleteModelGeneratorTests
     [InlineData("RenamedFrom", "[Computed, RenamedFrom(\"old\")] public string? Name => null;", "never searched, filtered, sorted, retired or renamed")]
     [InlineData("MaxLength", "[Computed, MaxLength(10)] public string? Name => null;", "put the rule on the fields it is computed from")]
     [InlineData("MinLength", "[Computed, MinLength(2)] public string? Name => null;", "put the rule on the fields it is computed from")]
+    [InlineData("MaxItems", "[Computed, MaxItems(2)] public IReadOnlyList<string> Names => [];", "put the rule on the fields it is computed from")]
+    [InlineData("Range", "[Computed, Range(0, 10)] public int Count => 1;", "put the rule on the fields it is computed from")]
     [InlineData("Pattern", "[Computed, Pattern(\"[a-z]+\")] public string? Name => null;", "put the rule on the fields it is computed from")]
     [InlineData("Unique", "[Computed, Unique] public string? Name => null;", "put the rule on the fields it is computed from")]
     [InlineData("Localized", "[Computed, Localized] public string? Name => null;", "put the rule on the fields it is computed from")]
     [InlineData("Invariant", "[Computed, Invariant] public string? Name => null;", "put the rule on the fields it is computed from")]
+    [InlineData("RichText", "[Computed, RichText] public string? Name => null;", "put the rule on the fields it is computed from")]
     public void Attributes_that_dont_apply_to_a_computed_value_name_their_attribute(string attribute, string member, string hint)
     {
         var run = Run($$"""
@@ -839,6 +843,92 @@ public sealed class CompleteModelGeneratorTests
         Assert.Equal("ARN0025", diagnostic.Id);
         Assert.Contains($"[{attribute}]", diagnostic.GetMessage(), StringComparison.Ordinal);
         Assert.Contains(hint, diagnostic.GetMessage(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Each attribute a model's property can carry, and what it does on a computed value: work, or which diagnostic refuses it.</summary>
+    private static readonly Dictionary<string, (string? Diagnostic, string Member)> ComputedAttributes = new(StringComparer.Ordinal)
+    {
+        ["Computed"] = (null, "[Computed] public int N => 1;"),
+        ["PersonalData"] = (null, "[Computed, PersonalData] public string? N => null;"),
+        ["RequiresPermission"] = (null, "[Computed, RequiresPermission<P>] public string? N => null;"),
+        ["Visibility"] = (null, "[Computed, Visibility(Visibility.Nobody)] public partial string? N { get; } private string? ComputeN() => null;"),
+        ["Title"] = ("ARN0014", "[Computed, Title] public string? N => null;"),
+        ["MaxLength"] = ("ARN0025", "[Computed, MaxLength(10)] public string? N => null;"),
+        ["MinLength"] = ("ARN0025", "[Computed, MinLength(2)] public string? N => null;"),
+        ["Range"] = ("ARN0025", "[Computed, Range(0, 10)] public int N => 1;"),
+        ["MaxItems"] = ("ARN0025", "[Computed, MaxItems(2)] public IReadOnlyList<string> Ns => [];"),
+        ["Pattern"] = ("ARN0025", "[Computed, Pattern(\"[a-z]+\")] public string? N => null;"),
+        ["Unique"] = ("ARN0025", "[Computed, Unique] public string? N => null;"),
+        ["Localized"] = ("ARN0025", "[Computed, Localized] public string? N => null;"),
+        ["Invariant"] = ("ARN0025", "[Computed, Invariant] public string? N => null;"),
+        ["Searchable"] = ("ARN0025", "[Computed, Searchable] public string? N => null;"),
+        ["Filterable"] = ("ARN0025", "[Computed, Filterable] public string? N => null;"),
+        ["Sortable"] = ("ARN0025", "[Computed, Sortable] public string? N => null;"),
+        ["Retired"] = ("ARN0025", "[Computed, Retired] public string? N => null;"),
+        ["RenamedFrom"] = ("ARN0025", "[Computed, RenamedFrom(\"old\")] public string? N => null;"),
+        ["RichText"] = ("ARN0025", "[Computed, RichText] public string? N => null;"),
+        ["AllowComponents"] = ("ARN0025", "[Computed, AllowComponents<C>] public string? N => null;"),
+        ["Display"] = ("ARN0030", "[Computed, Display(\"N\")] public string? N => null;"),
+        ["Hidden"] = ("ARN0030", "[Computed, Hidden] public string? N => null;"),
+        ["ReadOnly"] = ("ARN0030", "[Computed, ReadOnly] public string? N => null;"),
+        ["MultiLine"] = ("ARN0030", "[Computed, MultiLine] public string? N => null;"),
+        ["Format"] = ("ARN0030", "[Computed, Format(\"email\")] public string? N => null;"),
+        ["Stega"] = ("ARN0033", "[Computed, Stega(false)] public string? N => null;"),
+    };
+
+    public static IEnumerable<object?[]> ComputedAttributeCases() =>
+        ComputedAttributes.Select(p => new object?[] { p.Key, p.Value.Diagnostic, p.Value.Member });
+
+    /// <summary>
+    /// A new attribute an Aronia model property can carry must be decided: it works on a computed value or is refused
+    /// with a diagnostic that names it. Adding one to the model attributes fails here until it is in the table above.
+    /// </summary>
+    [Fact]
+    public void Every_attribute_a_field_can_have_is_decided_for_computed_properties()
+    {
+        var declared = typeof(Aronia.ComputedAttribute).Assembly.GetTypes()
+            .Where(t => t.IsPublic && typeof(Attribute).IsAssignableFrom(t) && t.GetCustomAttributes(typeof(AttributeUsageAttribute), false).OfType<AttributeUsageAttribute>().Any(u => (u.ValidOn & AttributeTargets.Property) != 0))
+            .Select(t =>
+            {
+                var name = t.Name;
+                var tick = name.IndexOf('`');
+                if (tick >= 0)
+                {
+                    name = name[..tick];
+                }
+                return name.EndsWith("Attribute", StringComparison.Ordinal) ? name[..^"Attribute".Length] : name;
+            })
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        Assert.Equal(declared, ComputedAttributes.Keys.Order(StringComparer.Ordinal).ToList());
+    }
+
+    [Theory]
+    [MemberData(nameof(ComputedAttributeCases))]
+    public void Each_computed_property_attribute_either_works_or_is_refused_by_name(string attribute, string? diagnostic, string member)
+    {
+        var run = Run($$"""
+            [Entry("note")]
+            public sealed partial record Note : IEntry
+            {
+                [Title] public required string Title { get; init; }
+                {{member}}
+            }
+            public sealed class P : IPermission;
+            [Component("c")] public sealed partial record C : IComponent;
+            """);
+        if (diagnostic is null)
+        {
+            Assert.DoesNotContain(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+            return;
+        }
+        var found = Assert.Single(run.GeneratorDiagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(diagnostic, found.Id);
+        if (diagnostic != "ARN0029")
+        {
+            Assert.Contains($"[{attribute}]", found.GetMessage(), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

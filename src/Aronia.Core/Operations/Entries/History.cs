@@ -371,6 +371,11 @@ internal sealed class GetVersionHandler : IOperationHandler<GetVersion, VersionV
         var current = loaded.AllParts.Select(p => p.Part.PublishedVersionId).OfType<Guid>().ToHashSet();
         var names = await ActorNames.LoadAsync(ctx, [version.Actor.Id], ct).ConfigureAwait(false);
         var fields = Checkpoints.ReadFields(ctx, loaded.Type, version, defaults: true);
+        // References come back as stubs here too (a conflict marker's base side is read as a version).
+        var locale = version.Locale == PartRow.Invariant ? EntryLoader.DefaultLocale(ctx.Schema, loaded.Entry.SiteId) : version.Locale;
+        var restricted = ctx.AssetUrls is not null && ctx.AssetServer is { } server ? await server.RestrictedSignerAsync(ct).ConfigureAwait(false) : null;
+        await ReferenceExpander.ExpandAsync(ctx.Schema, loaded.Type, fields, EntryLoader.StubLoader(ctx, loaded.Entry.SiteId, locale),
+            new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct).ConfigureAwait(false);
         return new VersionView(loaded.Entry.Id, loaded.Type.Key, Checkpoints.Summary(version, current, names), version.ParentId, fields)
         {
             Withheld = EntryLoader.Withhold(ctx.Actor, loaded.Type, fields),

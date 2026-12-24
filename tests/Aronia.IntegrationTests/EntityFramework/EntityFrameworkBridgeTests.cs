@@ -51,7 +51,7 @@ public sealed class EntityFrameworkBridgeTests
 
     private static async Task<ShopDb> ShopAsync(AroniaTestHost host)
     {
-        var db = new ShopDb(new DbContextOptionsBuilder<ShopDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+        var db = new ShopDb(EntityFrameworkTestOptions.For<ShopDb>(host));
         var script = db.Database.GenerateCreateScript();
         // The app's migrations hold its own tables only: published documents map to no table.
         Assert.DoesNotContain("published", script, StringComparison.OrdinalIgnoreCase);
@@ -269,7 +269,7 @@ public sealed class EntityFrameworkBridgeTests
     }
 
     private static ReadOnlyDb TestModelDb(AroniaTestHost host) =>
-        new(new DbContextOptionsBuilder<ReadOnlyDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+        new(EntityFrameworkTestOptions.For<ReadOnlyDb>(host));
 
     private static JsonObject LandingPage(string slug, string heading, string price) => new()
     {
@@ -351,6 +351,312 @@ public sealed class EntityFrameworkBridgeTests
         }
     }
 
+    private static async Task<AroniaTestHost> OlderHostAsync() =>
+        await AroniaTestHost.StartAsync<RunningHostTests.Versioned>(cms => cms.AddSite<Model.MainSite>().AddSite<Model.DocsSite>());
+
+    private static void Remove(JsonObject manifest, string type, string key) =>
+        SchemaPlanTests.Type(manifest, type)["fields"]!.AsArray().Remove(RunningHostTests.Field(manifest, type, key));
+
+    [Fact]
+    public async Task An_older_host_reads_a_renamed_field_by_its_applied_key_and_uses_its_applied_sort_rule()
+    {
+        await using var host = await OlderHostAsync();
+        var root = await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("home", "Home", "main", extra: new JsonObject { ["summary"] = "Short", ["tagline"] = "Ålesund" }));
+        var first = Guid.Parse(root);
+        var second = Guid.Parse(await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("two", "Two", "main", parent: root, extra: new JsonObject { ["summary"] = "Long", ["tagline"] = "Alta" })));
+        var beforeSql = TestModelDb(host).Published<Model.LandingPage>(Model.MainSite.Definition, "en")
+            .Where(d => d.Field(p => p.Summary) == "Short").ToQueryString();
+
+        await using var newer = await RunningHostTests.Versioned.StartAsync(host, "sha256:newer", m =>
+        {
+            RunningHostTests.Rename(m, "landingPage", "summary", "lead");
+            RunningHostTests.Field(m, "landingPage", "tagline")["sortable"] = true;
+        });
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var query = pages.Where(d => d.Field(p => p.Summary) == "Short").Select(d => new { d.Id, Summary = d.Field(p => p.Summary), d.Entry });
+        var afterSql = query.ToQueryString();
+        Assert.Contains("-> 'fields' -> 'lead'", afterSql, StringComparison.Ordinal);
+        Assert.DoesNotContain("-> 'fields' -> 'summary'", afterSql, StringComparison.Ordinal);
+        Assert.NotEqual(beforeSql, afterSql);
+        var found = await query.SingleAsync(Ct);
+        Assert.Equal((first, "Short", "Short"), (found.Id.Id, found.Summary, found.Entry.Summary));
+        Assert.Equal(1, await pages.CountAsync(d => d.Field(p => p.Summary) == "Long", Ct));
+
+        // The applied model made tagline sortable, and its plan filled the stored sort keys: order by them.
+        var sorted = pages.OrderBy(d => d.Field(p => p.Tagline)).Select(d => d.Id);
+        Assert.Contains("sort_keys ->> 'tagline'", sorted.ToQueryString(), StringComparison.Ordinal);
+        var expected = (await newer.Query.GetJson("entries?site=main&type=landingPage&locale=en&sort=tagline")).Expect(HttpStatusCode.OK).Json["items"]!
+            .AsArray().Select(i => Guid.Parse((string)i!["id"]!)).ToList();
+        Assert.Equal(expected, (await sorted.ToListAsync(Ct)).Select(r => r.Id).ToList());
+        Assert.Contains(second, expected);
+    }
+
+    [Fact]
+    public async Task An_older_host_refuses_a_field_the_applied_model_removed()
+    {
+        await using var host = await OlderHostAsync();
+        var page = await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("one", "One", "main", extra: new JsonObject { ["tagline"] = "Tag" }));
+        await using (var newer = await RunningHostTests.Versioned.StartAsync(host, "sha256:newer", m => Remove(m, "landingPage", "tagline")))
+        {
+            (await newer.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        }
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        // Other fields still read, by the newer model.
+        Assert.Equal(Guid.Parse(page), (await pages.Select(d => d.Id).SingleAsync(Ct)).Id);
+        var refused = Assert.Throws<InvalidOperationException>(() => pages.Where(d => d.Field(p => p.Tagline) == "Tag").ToQueryString());
+        Assert.Contains("Tagline", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_older_host_reads_a_field_removed_and_added_back()
+    {
+        await using var host = await OlderHostAsync();
+        var page = Guid.Parse(await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("one", "One", "main", extra: new JsonObject { ["tagline"] = "Tag" })));
+        await using (var removed = await RunningHostTests.Versioned.StartAsync(host, "sha256:removed", m => Remove(m, "landingPage", "tagline")))
+        {
+            (await removed.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        }
+        await using (var back = await RunningHostTests.Versioned.StartAsync(host, "sha256:back", _ => { }))
+        {
+        }
+        await RunningHostTests.FollowAsync(host);
+        var registry = host.Services.GetRequiredService<SchemaRegistry>();
+        Assert.True(registry.IsOlder);
+        Assert.False(registry.IsOutdated);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var query = pages.Select(d => new { d.Id, Tagline = d.Field(p => p.Tagline) });
+        Assert.Contains("-> 'fields' -> 'tagline'", query.ToQueryString(), StringComparison.Ordinal);
+        var found = await query.SingleAsync(Ct);
+        Assert.Equal(page, found.Id.Id);
+    }
+
+    [Fact]
+    public async Task An_older_host_reads_a_fields_own_key_when_an_earlier_key_is_a_new_field()
+    {
+        await using var host = await OlderHostAsync();
+        var page = Guid.Parse(await Entries.CreateAndPublishAsync(host, Entries.LandingPage("one", "Home", "main")));
+        await using var newer = await RunningHostTests.Versioned.StartAsync(host, "sha256:newer", m =>
+        {
+            var title = (JsonObject)RunningHostTests.Field(m, "landingPage", "tagline").DeepClone();
+            title["key"] = "title";
+            title.Remove("renamedFrom");
+            RunningHostTests.Fields(m, "landingPage").Add(title);
+        });
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var query = pages.Where(d => d.Field(p => p.Heading) == "Home").Select(d => new { d.Id, Heading = d.Field(p => p.Heading) });
+        var sql = query.ToQueryString();
+        Assert.Contains("-> 'fields' -> 'heading'", sql, StringComparison.Ordinal);
+        var found = await query.SingleAsync(Ct);
+        Assert.Equal((page, "Home"), (found.Id.Id, found.Heading));
+    }
+
+    [Fact]
+    public async Task An_older_host_refuses_a_field_key_another_field_was_renamed_into()
+    {
+        await using var host = await OlderHostAsync();
+        await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("one", "One", "main", extra: new JsonObject { ["summary"] = "Short", ["tagline"] = "Tag" }));
+        var removed = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        Remove(removed, "landingPage", "tagline");
+        await using (var newer = await RunningHostTests.Versioned.StartManifestAsync(host, "sha256:removed", removed))
+        {
+            (await newer.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        }
+        var renamed = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        Remove(renamed, "landingPage", "tagline");
+        RunningHostTests.Rename(renamed, "landingPage", "summary", "tagline");
+        await using (var newer = await RunningHostTests.Versioned.StartManifestAsync(host, "sha256:renamed", renamed))
+        {
+            Assert.True(newer.Services.GetRequiredService<SchemaRegistry>().IsApplied);
+        }
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var refused = Assert.Throws<InvalidOperationException>(() => pages.Where(d => d.Field(p => p.Tagline) == "Short").ToQueryString());
+        Assert.Contains("Tagline", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_older_host_refuses_a_field_key_another_field_was_renamed_into_through_a_chain()
+    {
+        await using var host = await OlderHostAsync();
+        await Entries.CreateAndPublishAsync(host,
+            Entries.LandingPage("one", "One", "main", extra: new JsonObject { ["summary"] = "Short", ["tagline"] = "Tag" }));
+        var removed = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        Remove(removed, "landingPage", "tagline");
+        await using (var newer = await RunningHostTests.Versioned.StartManifestAsync(host, "sha256:removed", removed))
+        {
+            (await newer.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        }
+        var first = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        Remove(first, "landingPage", "tagline");
+        RunningHostTests.Rename(first, "landingPage", "summary", "intro");
+        await using (var newer = await RunningHostTests.Versioned.StartManifestAsync(host, "sha256:renamed-intro", first))
+        {
+            Assert.True(newer.Services.GetRequiredService<SchemaRegistry>().IsApplied);
+        }
+        var second = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        Remove(second, "landingPage", "tagline");
+        RunningHostTests.Rename(second, "landingPage", "summary", "intro");
+        RunningHostTests.Rename(second, "landingPage", "intro", "tagline");
+        await using (var newer = await RunningHostTests.Versioned.StartManifestAsync(host, "sha256:renamed-tagline", second))
+        {
+            Assert.True(newer.Services.GetRequiredService<SchemaRegistry>().IsApplied);
+        }
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var refused = Assert.Throws<InvalidOperationException>(() => pages.Where(d => d.Field(p => p.Tagline) == "Short").ToQueryString());
+        Assert.Contains("Tagline", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_older_host_refuses_its_type_key_when_another_type_was_renamed_into_it(bool chain)
+    {
+        await using var host = await OlderHostAsync();
+        var author = Guid.Parse(await Entries.CreateAndPublishAsync(host, Entries.Author("Kari")));
+        var removed = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        RemoveType(removed, "tag");
+        await using (var newer = await RunningHostTests.Versioned.StartManifestAsync(host, "sha256:tag-removed", removed))
+        {
+            (await newer.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        }
+        if (chain)
+        {
+            var renamedTwice = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+            RemoveType(renamedTwice, "tag");
+            EditedModel.RenameType(renamedTwice, "author", "writer");
+            await using (var newer = await RunningHostTests.Versioned.StartManifestAsync(host, "sha256:author-writer", renamedTwice))
+            {
+                Assert.True(newer.Services.GetRequiredService<SchemaRegistry>().IsApplied);
+            }
+        }
+        var renamed = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        RemoveType(renamed, "tag");
+        if (chain)
+        {
+            EditedModel.RenameType(renamed, "author", "writer");
+            EditedModel.RenameType(renamed, "writer", "tag");
+        }
+        else
+        {
+            EditedModel.RenameType(renamed, "author", "tag");
+        }
+        await using (var newer = await RunningHostTests.Versioned.StartManifestAsync(host, "sha256:author-tag", renamed))
+        {
+            Assert.True(newer.Services.GetRequiredService<SchemaRegistry>().IsApplied);
+        }
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+
+        await using var db = TestModelDb(host);
+        var refused = Assert.Throws<InvalidOperationException>(() => db.Published<Model.Tag>(Model.MainSite.Definition, "en").ToQueryString());
+        Assert.Contains("tag", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
+        var authors = db.Published<Model.Author>(Model.MainSite.Definition, "en");
+        var found = await authors.SingleAsync(Ct);
+        Assert.Equal(author, found.Id.Id);
+        Assert.Equal("Kari", found.Entry.Name);
+    }
+
+    private static void RemoveType(JsonObject manifest, string key)
+    {
+        var types = manifest["types"]!.AsArray();
+        foreach (var type in types.OfType<JsonObject>())
+        {
+            if (type["fields"] is JsonArray fields)
+            {
+                foreach (var field in fields.OfType<JsonObject>()
+                    .Where(f => f["targets"] is JsonArray targets && targets.Any(t => (string?)t == key)).ToList())
+                {
+                    fields.Remove(field);
+                }
+            }
+        }
+        types.Remove(types.OfType<JsonObject>().Single(t => (string?)t["key"] == key));
+    }
+
+    [Fact]
+    public void A_type_key_given_to_a_new_type_is_refused()
+    {
+        var oldJson = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        oldJson["hash"] = "sha256:old";
+        var old = ContentSchema.Parse(oldJson.ToJsonString());
+        var writerJson = (JsonObject)oldJson.DeepClone();
+        writerJson["hash"] = "sha256:writer";
+        EditedModel.RenameType(writerJson, "author", "writer");
+        var writer = ContentSchema.Parse(writerJson.ToJsonString());
+        var reusedJson = (JsonObject)writerJson.DeepClone();
+        reusedJson["hash"] = "sha256:new-author";
+        var added = (JsonObject)SchemaPlanTests.Type(reusedJson, "writer").DeepClone();
+        added["key"] = "author";
+        added.Remove("renamedFrom");
+        reusedJson["types"]!.AsArray().Add(added);
+        var reused = ContentSchema.Parse(reusedJson.ToJsonString());
+        var data = SchemaHistory.Fold(new SchemaHistoryData(), null, old, 1);
+        data = SchemaHistory.Fold(data, old, writer, 2);
+        data = SchemaHistory.Fold(data, writer, reused, 3);
+        var history = new SchemaHistory(data, new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            [old.Hash] = 1, [writer.Hash] = 2, [reused.Hash] = 3,
+        });
+        reused.AttachHistory(history);
+        var view = new SchemaView(old) { Stored = reused, IsApplied = true, AppliedHash = reused.Hash };
+        var types = new ContentTypes(new SchemaRegistry(Model.TestModel.Model, Model.TestModel.Model.Sites));
+
+        var refused = Assert.Throws<InvalidOperationException>(() => types.Stored(old.FindType("author")!, view));
+        Assert.Contains("author", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_type_renamed_long_ago_is_still_read_by_an_older_host()
+    {
+        // The code dropped the attribute of an old rename, whose pair the history keeps for good.
+        var currentJson = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+        currentJson["hash"] = "sha256:current";
+        var current = ContentSchema.Parse(currentJson.ToJsonString());
+        var newerJson = (JsonObject)currentJson.DeepClone();
+        newerJson["hash"] = "sha256:newer";
+        var newer = ContentSchema.Parse(newerJson.ToJsonString());
+        var data = SchemaHistory.Fold(new SchemaHistoryData { Types = new() { ["person"] = "author" } }, null, current, 2);
+        data = SchemaHistory.Fold(data, current, newer, 3);
+        Assert.Equal("author", data.Types?["person"]);
+        newer.AttachHistory(new SchemaHistory(data, new Dictionary<string, int>(StringComparer.Ordinal) { [current.Hash] = 2, [newer.Hash] = 3 }));
+        var view = new SchemaView(current) { Stored = newer, IsApplied = true, AppliedHash = newer.Hash };
+        Assert.True(view.IsOlder);
+        var types = new ContentTypes(new SchemaRegistry(Model.TestModel.Model, Model.TestModel.Model.Sites));
+
+        Assert.Equal("author", types.Stored(current.FindType("author")!, view).Key);
+    }
+
     private static string RepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
@@ -378,7 +684,7 @@ public sealed class EntityFrameworkBridgeTests
         AroniaTestHost.StartAsync<ReadingModel>(cms => cms.AddSite<SortingSite>());
 
     private static SortingDb SortingDbContext(AroniaTestHost host) =>
-        new(new DbContextOptionsBuilder<SortingDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+        new(EntityFrameworkTestOptions.For<SortingDb>(host));
 
     private static ContentTypeSchema TypeOf(string key) => ContentSchema.From(ReadingModel.Model).FindType(key)!;
 
