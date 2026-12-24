@@ -118,6 +118,13 @@ describe("a built Astro site's error pages", () => {
       expect(response.headers.get("Cache-Tag")).toBeNull();
       expect(await response.text()).toBe("");
     }
+    const visitor = await get(`${site}/endpoint-404`, { headers: { "x-visitor": "1" } });
+    expect(visitor.headers.get("Cache-Control")).toBe("private, max-age=0");
+    expect(visitor.headers.get("X-Own")).toBe("endpoint-404");
+    expect(await visitor.text()).toBe("");
+    const preview = await get(`${site}/endpoint-404`, { headers: { Cookie: `aronia_preview=${token}` } });
+    expect(preview.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await preview.text()).toBe("");
   });
 
   it("answers a page's empty 404 after its POST body was read", async () => {

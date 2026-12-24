@@ -489,7 +489,7 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   `private` or `no-store` `Cache-Control` into that pass, so the sent page carries the tags of everything read to
   make it, in both passes; a `404.astro` that fails is logged and answered with a short plain `404` and
   `Cache-Control: no-store`, without cache tags, and that answer is never cached; when `404.astro` is prerendered Astro
-  serves it as before, without the middleware's tags or `Cache-Control`; an empty 410 for a gone path, marked in
+  serves it itself, without cache tags, and with a `Cache-Control` only in preview, for a signed-in visitor or for a host that is no site's; an empty 410 for a gone path, marked in
   `Astro.locals.aronia` so the middleware renders it with status 410 and the cache tags and headers kept:
   `src/pages/404.astro` when that page is on-demand, or a short plain HTML body when it is prerendered, since Astro has
   no supported way to rewrite an on-demand route to a prerendered one). On a page it also sets `Astro.locals.aronia.page`; a redirect

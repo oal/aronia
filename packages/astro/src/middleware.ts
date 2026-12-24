@@ -441,12 +441,18 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       }
       if (missingRead === undefined && response.status === 404 && response.body === null) {
         const own = response.headers.get("Cache-Control");
+        const ownPrivate = own !== null && /\b(private|no-store)\b/i.test(own);
         missing.set(request, {
           tags: [...tags.tags],
           headers: [...added],
-          cacheControl: own !== null && /\b(private|no-store)\b/i.test(own) ? own : null,
+          cacheControl: ownPrivate ? own : null,
         });
-        return response;
+        // Astro may send this answer as it is (an endpoint's) or around a prerendered page, so what may not be shared says so here.
+        const unshared = added.get("Cache-Control") ?? (session ? "private, no-store" : signedIn ? "private, max-age=0" : null);
+        if (ownPrivate || unshared === null) return response;
+        const headers = new Headers(response.headers);
+        headers.set("Cache-Control", unshared);
+        return new Response(null, { status: response.status, statusText: response.statusText, headers });
       }
       // A path gone for good (410), marked by resolvePage: the site's not-found page (404.astro), with status 410,
       // and not counted as missing. Astro refuses to rewrite an on-demand page to a prerendered 404 page, so then
