@@ -102,6 +102,18 @@ public sealed class PageCacheTests
     }
 
     [Fact]
+    public async Task The_startup_warmup_keeps_no_page_in_the_cache()
+    {
+        await using var seeded = await SiteHost.StartAsync(configuration: On()).SeededAsync();
+        await using var restarted = await seeded.RestartAsync();
+        var cache = restarted.Services.GetRequiredService<PageCache>();
+        Assert.Equal(0, cache.Count);
+        var first = await restarted.GetAsync("/en");
+        Assert.Equal("miss", first.Header("X-Aronia-Cache"));
+        Assert.Equal(1, cache.Count);
+    }
+
+    [Fact]
     public async Task It_is_off_until_a_size_is_set()
     {
         await using var host = await SiteHost.StartAsync().SeededAsync();
