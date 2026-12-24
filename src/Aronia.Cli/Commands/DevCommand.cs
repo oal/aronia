@@ -1064,8 +1064,8 @@ internal static class DevCommand
             return 127;
         }
         using var child = started;
-        // A child in a background process group reading the terminal would get SIGTTIN; its stdin is a closed pipe instead.
-        child.StandardInput.Close();
+        // A child in a background process group reading the terminal would get SIGTTIN, so its stdin is a pipe nothing is
+        // written to. It stays open while the wrapper lives: some watchers (esbuild's, Tailwind's) end when their stdin does.
         var exited = child.WaitForExitAsync();
         if (!Console.IsInputRedirected)
         {

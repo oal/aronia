@@ -62,7 +62,7 @@ public sealed class DevStopTests
     }
 
     [Fact]
-    public async Task A_child_reading_stdin_under_a_terminal_is_not_suspended()
+    public async Task A_child_reading_stdin_under_a_terminal_is_neither_suspended_nor_told_that_its_stdin_ended()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "A pseudo-terminal and SIGTTIN are Unix's.");
         var python = FindOnPath("python3");
@@ -72,15 +72,19 @@ public sealed class DevStopTests
         var dir = Directory.CreateTempSubdirectory("aronia-devstop-pty-").FullName;
         try
         {
-            var marker = Path.Combine(dir, "read-done");
+            var state = Path.Combine(dir, "state");
+            var ended = Path.Combine(dir, "ended");
+            // It reads its stdin as a watcher does; what it started says how it is a second later, and then ends it.
+            const string reader = "(sleep 1; ps -o state= -p $$ > \"$1\"; kill -KILL $$) & read value; echo ended > \"$2\"";
             var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
             var aronia = Path.Combine(AppContext.BaseDirectory, "aronia.dll");
-            var command = new List<string> { "/bin/sh", "-c", "\"$@\"", "sh", dotnet, aronia, "__dev-group", "--", "/bin/sh", "-c", "read value; echo done > \"$1\"", "sh", marker };
+            var command = new List<string> { "/bin/sh", "-c", "\"$@\"", "sh", dotnet, aronia, "__dev-group", "--", "/bin/sh", "-c", reader, "sh", state, ended };
             var (exit, output) = python is not null
                 ? await RunProcessAsync(python, ["-c", PythonPtyScript, .. command], ct)
                 : await RunProcessAsync(script!, ["-qefc", string.Join(" ", command.Select(QuoteShell)), "/dev/null"], ct);
-            Assert.True(File.Exists(marker), $"The child never read its stdin and finished (exit {exit}): {output}");
-            Assert.Equal(0, exit);
+            Assert.False(File.Exists(ended), $"The child's stdin ended at once (exit {exit}): {output}");
+            Assert.True(File.Exists(state), $"The child didn't run (exit {exit}): {output}");
+            Assert.StartsWith("S", (await File.ReadAllTextAsync(state, ct)).Trim(), StringComparison.Ordinal);
         }
         finally
         {
