@@ -70,6 +70,16 @@ public sealed class QueryOptions
     /// </summary>
     public TimeSpan StatementTimeout { get; set; } = DefaultStatementTimeout;
 
+    /// <summary>The default <see cref="ExactSearchTimeout"/>.</summary>
+    public static readonly TimeSpan DefaultExactSearchTimeout = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// How long a vector search's exact ranking may take (<c>Aronia:Query:ExactSearchTimeout</c>, default 1 second): at
+    /// most this, or what is left of <see cref="StatementTimeout"/> if that is less. When it runs out, the search returns
+    /// what the approximate HNSW scan found (for hybrid, fused with full text), uncached, with a warning (docs/spec/06-api.md#search).
+    /// </summary>
+    public TimeSpan ExactSearchTimeout { get; set; } = DefaultExactSearchTimeout;
+
     /// <summary>The default <see cref="MaxExpandedSize"/>.</summary>
     public const int DefaultMaxExpandedSize = 16_000_000;
 

@@ -43,13 +43,32 @@ internal static class SearchSql
     /// <summary>The options an <c>entries.search</c> snippet is made with.</summary>
     public static readonly string EntrySnippetOptions = "StartSel=" + SearchSnippets.Start + ", StopSel=" + SearchSnippets.Stop + ", MaxWords=24, MinWords=10, MaxFragments=2, FragmentDelimiter=\" … \"";
 
+    /// <summary>Which ranking a compiled vector search carries: the whole approximate-then-exact statement, or one side of it.</summary>
+    public enum VectorRanking
+    {
+        Combined,
+        Approximate,
+        Exact,
+    }
+
     /// <summary>
     /// The search page: documents of the source in the site and locale matching the query, best rank first, then id. A
     /// published document is matched through its search document (the GIN index); a stack's drafted ones by the weighted
     /// texts sent with the query (computed from them in C#).
     /// </summary>
-    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) Compile(SearchQuery query)
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) Compile(SearchQuery query) => Compile(query, VectorRanking.Combined);
+
+    /// <summary>
+    /// The search page with only one side of a vector search's ranking (<see cref="VectorRanking"/>): the approximate
+    /// branches say on every row whether the HNSW scan came back short, and the exact branch carries <c>true</c> there.
+    /// </summary>
+    public static (string Sql, IReadOnlyList<NpgsqlParameter> Parameters) Compile(SearchQuery query, VectorRanking ranking)
     {
+        if (ranking != VectorRanking.Combined && query.Mode == SearchMode.Fts)
+        {
+            throw new InvalidOperationException("A vector ranking needs a vector search.");
+        }
+        var shortColumn = ranking != VectorRanking.Combined;
         var parameters = new List<NpgsqlParameter>();
         string Param(NpgsqlParameter p)
         {
@@ -64,17 +83,17 @@ internal static class SearchSql
         var candidates = Param(Sql.Int(MaxCandidates));
         var where = query.Where is null ? null : QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
         var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, ts, types, visibility, where, candidates);
-        var vector = query.Mode == SearchMode.Fts ? null : Nearest(query, site, locale, types, visibility, where, Param);
+        var vector = query.Mode == SearchMode.Fts ? null : Nearest(query, site, locale, types, visibility, where, Param, ranking);
         // h: the ranked hits (entry_id, site_id, locale, type, visibility, doc, head, priority, rank).
         var from = query.Mode switch
         {
             SearchMode.Fts => $"{fts} h",
-            SearchMode.Semantic => $"(SELECT v.entry_id, v.site_id, v.locale, v.type, v.visibility, v.doc, v.head, v.priority, (1 - v.distance)::real AS rank FROM {vector} v) h",
+            SearchMode.Semantic => $"(SELECT v.entry_id, v.site_id, v.locale, v.type, v.visibility, v.doc, v.head, v.priority, (1 - v.distance)::real AS rank{(shortColumn ? ", v.approx_short" : "")} FROM {vector} v) h",
             // Reciprocal rank fusion: each list's rank r (1 first) contributes 1 / (60 + r); a hit in one list only gets one term.
             _ => $"""
                 (SELECT coalesce(f.entry_id, v.entry_id) AS entry_id, CASE WHEN f.entry_id IS NULL THEN v.site_id ELSE f.site_id END AS site_id,
                         coalesce(f.locale, v.locale) AS locale, coalesce(f.type, v.type) AS type, coalesce(f.visibility, v.visibility) AS visibility, coalesce(f.doc, v.doc) AS doc, coalesce(f.head, v.head) AS head, coalesce(f.priority, v.priority) AS priority,
-                        (coalesce(1.0 / (60 + f.r), 0) + coalesce(1.0 / (60 + v.r), 0))::real AS rank
+                        (coalesce(1.0 / (60 + f.r), 0) + coalesce(1.0 / (60 + v.r), 0))::real AS rank{(shortColumn ? ", v.approx_short" : "")}
                  FROM (SELECT x.*, row_number() OVER (ORDER BY x.rank DESC, x.entry_id) AS r FROM {fts} x) f
                  FULL JOIN (SELECT y.*, row_number() OVER (ORDER BY y.distance, y.entry_id) AS r FROM {vector} y) v
                    ON f.entry_id = v.entry_id AND f.locale = v.locale AND coalesce(f.site_id, '') = coalesce(v.site_id, '')) h
@@ -91,7 +110,7 @@ internal static class SearchSql
         if (!query.Snippet)
         {
             var cutDocument = DocumentCutSql.Text("h", "h.type", query.Cut, p => Param(p));
-            return ($"SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument}, h.rank::text FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}", parameters);
+            return ($"SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument}, h.rank::text{(shortColumn ? ", h.approx_short" : "")} FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}", parameters);
         }
         // Snippets are excerpted for the page's hits only, after the limit, and not for the one that says there is another page.
         var shown = Param(Sql.Int(query.Limit));
@@ -110,8 +129,8 @@ internal static class SearchSql
                    CASE WHEN s.src IS NULL THEN NULL ELSE ts_headline({config}, s.src, {ts.Headline}, {options}) END,
                    CASE WHEN k.text IS NOT NULL THEN k.tags ELSE NULL END,
                    {snippetDocument}, k.outline, CASE WHEN k.outline <> '{SnippetSource.NoOutline}' THEN k.text END,
-                   (d.n <= {shown} AND k.text IS NULL)
-            FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
+                   (d.n <= {shown} AND k.text IS NULL){(shortColumn ? ", d.approx_short" : "")}
+            FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank{(shortColumn ? ", h.approx_short" : "")}, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
                   FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
             LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND d.n <= {shown}
             CROSS JOIN LATERAL (SELECT CASE WHEN d.n <= {shown} THEN k.text END AS src OFFSET 0) s
@@ -382,7 +401,8 @@ internal static class SearchSql
     /// chunk's cosine distance, and only documents the source still has as published (a stack's drafted documents and
     /// takedowns replace them; visibility is the document's own), at most the query's candidates.
     /// </summary>
-    private static string Nearest(SearchQuery query, string site, string locale, string types, string visibility, string? where, Func<NpgsqlParameter, string> param)
+    private static string Nearest(SearchQuery query, string site, string locale, string types, string visibility, string? where, Func<NpgsqlParameter, string> param,
+        VectorRanking ranking)
     {
         var target = query.Vector ?? throw new InvalidOperationException("A vector search needs the query's embedding.");
         var ns = Ident(target.ExtensionSchema);
@@ -394,14 +414,20 @@ internal static class SearchSql
         var chunkVisibility = visibility.Replace("d.visibility", "k.visibility", StringComparison.Ordinal);
         // A filter is part of choosing the candidates too: a chunk whose document is outside it takes no place in the
         // nearest scan or in the documents that reach the HNSW result. A stack's published documents a layer replaces
-        // or takes down are left out there too, not after the HNSW scan has chosen its candidates.
-        var chunkWhere = where is not null || query.Source is StackSource
+        // or takes down are left out there too, not after the HNSW scan has chosen its candidates. Without a where that
+        // is only an anti-join on the layers' keys and a stored version overlay, so the planner keeps the HNSW index.
+        var chunkWhere = where is not null
             ? $"""
                 AND EXISTS (SELECT 1 FROM {QuerySql.Relation(query.Source)} d
                             WHERE d.entry_id = k.entry_id AND d.locale = k.locale AND d.site_id IS NOT DISTINCT FROM k.site_id
-                              AND d.priority = 0{(where is null ? "" : " AND " + where)})
+                              AND d.priority = 0 AND {where})
                 """
-            : "";
+            : query.Source is StackSource stack
+                ? "\n" + $"AND NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({QuerySql.Layers(stack)}) AND x.entry_id = k.entry_id AND x.locale = k.locale AND x.site_id IS NOT DISTINCT FROM k.site_id)"
+                    + (stack.Overlay?.Stored is { } layer
+                        ? $"\nAND NOT EXISTS (SELECT 1 FROM overlay_documents v WHERE v.layer_id = {QuerySql.Layer(layer)} AND v.entry_id = k.entry_id AND v.locale = k.locale AND v.site_id IS NOT DISTINCT FROM k.site_id)"
+                        : "")
+                : "";
         var documents = param(Sql.Int(target.Candidates));
         var chunks = param(Sql.Int(target.Candidates * 4));
         // HNSW stops after hnsw.max_scan_tuples tuples, so any filter (visibility, type, locale, a stack's documents or
@@ -414,30 +440,60 @@ internal static class SearchSql
             FROM vector_chunks k
             WHERE k.locale = {locale} AND (k.site_id = {site} OR k.site_id IS NULL){chunkTypes}{chunkVisibility}{chunkWhere}
             """;
-        var nearest = $"""
-            (WITH approx AS MATERIALIZED (
-                 {scan}
-                 ORDER BY k.embedding {distance} {embedding}
-                 LIMIT {chunks}
-             ),
-             exact AS (
-                 SELECT m.* FROM (
+        var nearest = ranking switch
+        {
+            VectorRanking.Approximate => $"""
+                (WITH approx AS MATERIALIZED (
                      {scan}
-                       AND (SELECT count(*) FROM approx) < {chunks}
-                     OFFSET 0) m
-                 ORDER BY m.distance
-                 LIMIT {chunks}
-             )
-             SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
-             FROM (SELECT * FROM approx WHERE (SELECT count(*) FROM approx) >= {chunks}
-                   UNION ALL
-                   SELECT * FROM exact) c
-             GROUP BY c.site_id, c.entry_id, c.locale
-             ORDER BY min(c.distance), c.entry_id
-             LIMIT {documents})
-            """;
+                     ORDER BY k.embedding {distance} {embedding}
+                     LIMIT {chunks}
+                 )
+                 SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance,
+                        (SELECT count(*) FROM approx) < {chunks} AS approx_short
+                 FROM approx c
+                 GROUP BY c.site_id, c.entry_id, c.locale
+                 ORDER BY min(c.distance), c.entry_id
+                 LIMIT {documents})
+                """,
+            VectorRanking.Exact => $"""
+                (WITH exact AS MATERIALIZED (
+                     SELECT m.* FROM (
+                         {scan}
+                         OFFSET 0) m
+                     ORDER BY m.distance
+                     LIMIT {chunks}
+                 )
+                 SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance, true AS approx_short
+                 FROM exact c
+                 GROUP BY c.site_id, c.entry_id, c.locale
+                 ORDER BY min(c.distance), c.entry_id
+                 LIMIT {documents})
+                """,
+            _ => $"""
+                (WITH approx AS MATERIALIZED (
+                     {scan}
+                     ORDER BY k.embedding {distance} {embedding}
+                     LIMIT {chunks}
+                 ),
+                 exact AS (
+                     SELECT m.* FROM (
+                         {scan}
+                           AND (SELECT count(*) FROM approx) < {chunks}
+                         OFFSET 0) m
+                     ORDER BY m.distance
+                     LIMIT {chunks}
+                 )
+                 SELECT c.site_id, c.entry_id, c.locale, min(c.distance) AS distance
+                 FROM (SELECT * FROM approx WHERE (SELECT count(*) FROM approx) >= {chunks}
+                       UNION ALL
+                       SELECT * FROM exact) c
+                 GROUP BY c.site_id, c.entry_id, c.locale
+                 ORDER BY min(c.distance), c.entry_id
+                 LIMIT {documents})
+                """,
+        };
         return $"""
-            (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, n.distance
+            (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, n.distance{(ranking != VectorRanking.Combined ? ", n.approx_short" : "")}
              FROM {nearest} n
              JOIN LATERAL (SELECT * FROM {QuerySql.Relation(query.Source)} d
                            WHERE d.entry_id = n.entry_id AND d.locale = n.locale AND d.site_id IS NOT DISTINCT FROM n.site_id) d ON d.priority = 0

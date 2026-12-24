@@ -321,7 +321,11 @@ public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, st
 /// </summary>
 public sealed record FeedState(Guid EntryId, string Type, string? EntrySiteId, IReadOnlyDictionary<string, string> Visibility, IReadOnlySet<string>? PublishedLocales, string LastVisibility);
 
-public sealed record DocumentPage(IReadOnlyList<DocumentHit> Items, long? Total);
+public sealed record DocumentPage(IReadOnlyList<DocumentHit> Items, long? Total)
+{
+    /// <summary>The search returned what its approximate vector scan found because the exact ranking ran out of time.</summary>
+    public bool Approximate { get; init; }
+}
 
 /// <summary>
 /// A full-text search as storage runs it: the documents of a site (site-scoped and shared) in one locale whose search

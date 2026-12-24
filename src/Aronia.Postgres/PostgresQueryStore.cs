@@ -12,15 +12,20 @@ namespace Aronia.Postgres;
 /// redirects and prefix redirects), published documents and the breadcrumb trail. Reads run outside the executor, in
 /// autocommit.
 /// </summary>
-internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes, KeptPlans plans, TimeSpan? statementTimeout = null) : IQueryStore
+internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes, KeptPlans plans, TimeSpan? statementTimeout = null,
+    TimeSpan? exactSearchTimeout = null) : IQueryStore
 {
     private readonly TimeSpan _statementTimeout = statementTimeout ?? QueryOptions.DefaultStatementTimeout;
+    private readonly TimeSpan _exactSearchTimeout = exactSearchTimeout ?? QueryOptions.DefaultExactSearchTimeout;
 
     /// <summary>Test seam: the time since a search began, instead of the real clock.</summary>
     internal Func<TimeSpan>? SearchElapsed { get; set; }
 
     /// <summary>Test seam: runs after a stack search's batch, before its next statement.</summary>
     internal Action? AfterStackBatch { get; set; }
+
+    /// <summary>Test seam: SQL run inside the exact ranking's timeout, before its statement, to force that timeout.</summary>
+    internal string? ExactSqlPrelude { get; set; }
 
     /// <summary>The problem a read that ran out of time answers.</summary>
     private static ProblemException QueryTimeoutProblem() =>
@@ -66,7 +71,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         // One connection for both steps, unless the first goes with other reads' statements.
         await using var connection = _together is { Sent: false } ? null : await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        var here = connection is null ? this : new PostgresQueryStore(dataSource, writes, plans, _statementTimeout) { _connection = connection };
+        var here = connection is null ? this : new PostgresQueryStore(dataSource, writes, plans, _statementTimeout, _exactSearchTimeout) { _connection = connection };
         if (await HolderAsync(here, RouteRow.Canonical).ConfigureAwait(false) is { } canonical)
         {
             return canonical;
@@ -1007,17 +1012,17 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             await StackMatchDraftsAsync(run, query, stack, ct).ConfigureAwait(false);
         }
-        var (sql, parameters) = SearchSql.Compile(query);
-        var items = new List<DocumentHit>();
-        var fallback = new List<bool>();
-        await using (var batch = run.Begin(sql, parameters))
+        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? ApproxShort)> ReadHitsAsync(NpgsqlBatch batch)
         {
+            var items = new List<DocumentHit>();
+            var fallback = new List<bool>();
+            bool? approxShort = null;
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await NextResultSetAsync(reader, ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
                 var hit = MapHit(reader) with { SortValues = [reader.GetText(6)] };
-                if (reader.FieldCount > 7)
+                if (query.Snippet)
                 {
                     hit = hit with
                     {
@@ -1032,7 +1037,52 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 {
                     fallback.Add(false);
                 }
+                if (query.Mode != SearchMode.Fts)
+                {
+                    var at = query.Snippet ? 13 : 7;
+                    if (!reader.IsDBNull(at))
+                    {
+                        approxShort = (approxShort ?? false) || reader.GetBoolean(at);
+                    }
+                }
                 items.Add(hit);
+            }
+            return (items, fallback, approxShort);
+        }
+
+        var vector = query.Mode != SearchMode.Fts;
+        var (sql, parameters) = SearchSql.Compile(query, vector ? SearchSql.VectorRanking.Approximate : SearchSql.VectorRanking.Combined);
+        List<DocumentHit> items;
+        List<bool> fallback;
+        bool? approxShort;
+        await using (var batch = run.Begin(sql, parameters))
+        {
+            (items, fallback, approxShort) = await ReadHitsAsync(batch).ConfigureAwait(false);
+        }
+        // When the HNSW scan came back short, rank every matching chunk exactly in a second statement of its own, with a
+        // deadline of its own: at most ExactSearchTimeout or what is left of the search's whole deadline. If it runs out,
+        // keep what the index scan found, roll back to the savepoint (a timed-out statement aborts the transaction) and
+        // say the answer is approximate; hybrid still has its full-text list fused in.
+        var approximate = false;
+        if (vector && (approxShort ?? true))
+        {
+            if (run.TryExactTimeout(_exactSearchTimeout, out var exactTimeout))
+            {
+                var (exactSql, exactParameters) = SearchSql.Compile(query, SearchSql.VectorRanking.Exact);
+                try
+                {
+                    await using var batch = run.BeginExact(exactSql, exactParameters, exactTimeout, ExactSqlPrelude);
+                    (items, fallback, _) = await ReadHitsAsync(batch).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (Timeout(ex, ct) is not null)
+                {
+                    await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
+                    approximate = true;
+                }
+            }
+            else
+            {
+                approximate = true;
             }
         }
         // Snippets of hits without a kept text are made from the document in process, then headlined in one statement with the
@@ -1073,7 +1123,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             await transaction.CommitAsync(ct).ConfigureAwait(false);
         }
-        return new DocumentPage(items, null);
+        return new DocumentPage(items, null) { Approximate = approximate };
     }
 
     /// <summary>The whole search's one deadline, checked before every statement; null when the timeout is off.</summary>
@@ -1095,6 +1145,32 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             }
             var ms = left.TotalMilliseconds;
             return ms >= int.MaxValue ? int.MaxValue : Math.Max(1, (int)Math.Ceiling(ms));
+        }
+
+        public bool TryExactMilliseconds(TimeSpan limit, out int milliseconds)
+        {
+            milliseconds = 0;
+            if (limit <= TimeSpan.Zero)
+            {
+                return false;
+            }
+            var available = limit;
+            if (Enabled)
+            {
+                var used = Elapsed?.Invoke() ?? System.Diagnostics.Stopwatch.GetElapsedTime(Started);
+                var left = Timeout - used;
+                if (left <= TimeSpan.Zero)
+                {
+                    return false;
+                }
+                if (left < available)
+                {
+                    available = left;
+                }
+            }
+            var ms = Math.Ceiling(available.TotalMilliseconds);
+            milliseconds = ms >= int.MaxValue ? int.MaxValue : Math.Max(1, (int)ms);
+            return true;
         }
     }
 
@@ -1139,6 +1215,36 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         public async ValueTask ExecuteAsync(string sql, IReadOnlyList<NpgsqlParameter>? parameters, CancellationToken ct)
         {
             await using var batch = Begin(sql, parameters);
+            await batch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        private const string ExactSavepoint = "aronia_search_exact";
+
+        public bool TryExactTimeout(TimeSpan limit, out int milliseconds) => budget.TryExactMilliseconds(limit, out milliseconds);
+
+        /// <summary>
+        /// The exact ranking's statement: a savepoint first, then its own statement_timeout, all in one round trip. A
+        /// timeout leaves the transaction aborted at the savepoint, which <see cref="RollbackToSavepointAsync"/> restores.
+        /// </summary>
+        public NpgsqlBatch BeginExact(string sql, IReadOnlyList<NpgsqlParameter> parameters, int timeoutMs, string? prelude = null)
+        {
+            var batch = new NpgsqlBatch(connection, transaction);
+            batch.BatchCommands.Add(new NpgsqlBatchCommand("SAVEPOINT " + ExactSavepoint));
+            batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL statement_timeout = " + timeoutMs.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            if (!string.IsNullOrWhiteSpace(prelude))
+            {
+                batch.BatchCommands.Add(new NpgsqlBatchCommand(prelude));
+            }
+            var command = new NpgsqlBatchCommand(sql);
+            command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
+            batch.BatchCommands.Add(command);
+            return batch;
+        }
+
+        public async ValueTask RollbackToSavepointAsync(CancellationToken ct)
+        {
+            await using var batch = new NpgsqlBatch(connection, transaction);
+            batch.BatchCommands.Add(new NpgsqlBatchCommand("ROLLBACK TO SAVEPOINT " + ExactSavepoint));
             await batch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
@@ -1830,7 +1936,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     /// A stack's reads on a session's connection, in its transaction. Nothing is prepared there: the settings a kept plan is made with
     /// would last as long as the transaction.
     /// </summary>
-    public IStackReads On(NpgsqlConnection session) => new PostgresQueryStore(dataSource, writes, KeptPlans.None, _statementTimeout) { _connection = session };
+    public IStackReads On(NpgsqlConnection session) => new PostgresQueryStore(dataSource, writes, KeptPlans.None, _statementTimeout, _exactSearchTimeout) { _connection = session };
 
     public async ValueTask TogetherAsync(IReadOnlyList<Func<IQueryStore, Task>> reads, CancellationToken ct)
     {
@@ -1840,7 +1946,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             return;
         }
         var together = new ReadsTogether();
-        var store = new PostgresQueryStore(dataSource, writes, plans, _statementTimeout) { _together = together };
+        var store = new PostgresQueryStore(dataSource, writes, plans, _statementTimeout, _exactSearchTimeout) { _together = together };
         // Each runs until its first statement, which the batch then answers or fails; what a read asks after that, it asks by itself.
         var running = reads.Select(StartAsync).ToList();
         // (Where this store has a connection, the reads must end with the batch: another statement would wait for a second one.)

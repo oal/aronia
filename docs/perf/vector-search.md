@@ -1,48 +1,64 @@
 # Vector search: the exact fallback (#538)
 
 Vector search reads the nearest chunks through an HNSW index (`hnsw.iterative_scan = relaxed_order`, `ef_search` 400,
-set for the transaction; [10](../spec/10-platform.md#search)). Visibility, type, locale, site and a preview stack's
-replaced documents filter tuples inside that scan; when the scan stops at `hnsw.max_scan_tuples` (20 000 by default)
-before filling the chunk limit (`Candidates * 4`, 800 by default), the statement ranks every matching chunk exactly in
-a second branch instead ([06](../spec/06-api.md#search)). The exact branch has no smaller bound of its own: it reads
-every matching chunk and its cosine distance, keeps the nearest 800 with a top-N heapsort and ranks at most 200
-documents. The whole search runs under the Query API's `statement_timeout` (default 5 s, shared across the search's
-statements) and without JIT (`SET LOCAL jit = off`, for every vector search since the exact branch's planner cost
-would otherwise compile it).
+set for the transaction; [10](../spec/10-platform.md#search)). Visibility, type, locale, site, a preview stack's
+replaced documents and `where` filter tuples inside that scan. When the scan stops at `hnsw.max_scan_tuples` (20 000
+by default) before filling the chunk limit (`Candidates * 4`, 800 by default), a second statement ranks every matching
+chunk exactly instead ([06](../spec/06-api.md#search)); a full approximate scan never runs it. The exact statement has
+its own deadline of `Aronia:Query:ExactSearchTimeout` (default 1 second), or what is left of the Query API's
+`statement_timeout` (default 5 seconds, shared across the search's statements), whichever is less. Vector searches run
+without JIT (`SET LOCAL jit = off`), since the exact statement's planner estimate otherwise compiles every vector
+search. If the exact deadline runs out, the search returns what the approximate scan found (hybrid keeps its full-text
+list), `no-store`, with a `searchApproximate` warning.
+
+Measurements below are on Postgres 18 with pgvector 0.8.7 in rootless Podman on a 32-thread, 123 GB machine, warm, with
+a quiet machine, SQL statements alone (an HTTP read adds shaping and response metadata). The chunk limit is 800 and the
+document limit (`Candidates`) 200 unless stated.
 
 ## Exact ranking at 100 000 chunks
 
-Postgres 18 with pgvector 0.8.7 in rootless Podman on a 32-thread, 123 GB machine, 100 100 chunks of 1536 dimensions
-(800 MB), warm, JIT off, `chunks` limit 800. Times are the statement alone (ms); a few runs each. The matching set is
-what the filters leave before distances are computed.
+100 100 chunks of 1 536 dimensions (800 MB), the query embedding far from the matching chunks, JIT off, exact statement
+alone:
 
-| Filter | Matching chunks | Exact branch (warm) |
-|---|---|---|
-| none (all public articles) | 89 100 | 390 (first run 500) |
-| none | 100 100 | 421–441 |
-| `where`, many matching | 89 100 | 408 (first run 564) |
-| `where`, few matching | 120 | 34–36 |
-| no `where`, few matching | 101 | 6 |
-| no `where`, nothing matching | 0 | 5 |
-| `where`, nothing matching | 0 | 23 |
+| Filter | Matching chunks | Exact ranking (warm) | Short scan possible with 20 000 tuples? |
+|---|---|---|---|
+| none (public articles) | 89 100 | 426 ms (first run 471 ms) | No: only 11 000 chunks are filtered, so the scan fills 800 first; **this row shows cost only** |
+| none | 100 100 | 458–467 ms | No: nothing is filtered; **cost only** |
+| `where`, many matching | 89 100 | 425–426 ms | No: 11 000 filtered; cost only |
+| `where`, few matching | 120 | 20–22 ms | Yes |
+| no `where`, few matching | 101 | 5.8–7.9 ms | Yes (when the matching chunks are beyond the scan's tuples) |
+| no `where`, nothing matching | 0 | 4.6–6.5 ms | Yes (the scan returns no rows, and the exact statement finds none) |
+| `where`, nothing matching | 0 | 15–16 ms | Yes |
 
 The empty and few-match cases stay cheap because matching filters are applied before the distance expression (no
-`where`: no distance is computed; `where`: one unique-key lookup per chunk that passes the chunk filters, 23 ms for
-100 000). The worst case is many matching chunks far from the query, about 0.4 s for 89 000 chunks at 1536
-dimensions; it is linear in matching chunks and bounded by the statement timeout. An unfiltered reader whose
-approximate scan fills its 800 chunks never executes the exact branch (the plan shows the sequential scan as
-never executed).
+`where`: no distance is computed; `where`: one unique-key lookup per chunk that passes the chunk filters, 15 ms for
+100 000). The worst case is many matching chunks far from the query, about 0.4 s for 89 000 chunks at 1 536
+dimensions; it is linear in matching chunks. On a smaller machine the same ranking took 2.3 s for 60 000 chunks, which
+is what the 1-second default caps: with a 100 ms test timeout the exact statement above was cancelled at 100 ms, and
+the integration test sets a 1 ms limit and forces the timeout for semantic, hybrid, `where` and a preview stack.
 
-## Before and after, 100 000 chunks of 32 dimensions
+## A preview stack's scan
 
-The issue's case: 100 102 chunks of 32 dimensions with an HNSW index, 87 501 near chunks of `landingPage` pages and
-12 601 far chunks of public `article` pages (`type=article` sought, default `hnsw.max_scan_tuples = 20 000`).
+On the same 100 000 chunks of 1 536 dimensions with an HNSW index, all chunks public, a stack of 20 drafts, no type or
+`where` filter, the approximate scan alone:
 
-| | Hits | Time |
+| | Plan | Time |
 |---|---|---|
-| Before: HNSW scan only (0 rows survive the type filter in the scan budget) | 0 | 3–7 ms |
-| After: exact fallback ranks the 12 601 matching chunks | 200 documents (800 chunks ranked) | 8–11 ms |
+| Before: `EXISTS` over the stack relation for every chunk | Seq Scan + Sort | 560–600 ms (the reviewer measured 535–631 ms through the read statement) |
+| After: anti-join on the layers' `draft_documents` keys (and `overlay_documents` for a stored version overlay) | Index Scan using `vector_chunks_embedding` | 5.5–9.4 ms (with the candidate join and a 101-row page: 11 ms; the reviewer measured 34–41 ms through the read endpoint) |
 
-The small test in `tests/Aronia.IntegrationTests/VectorSearchTests.cs` forces the same short scan with
-`hnsw.max_scan_tuples = 100` on a few hundred chunks, and checks semantic and hybrid modes, REST, batch and GraphQL,
-visibility, type, locale, site and a preview stack whose replaced document would otherwise fill the scan.
+## Before and after at 100 000 chunks of 32 dimensions
+
+100 102 chunks of 32 dimensions with random near `landingPage` chunks (87 501) and far public `article` chunks (12 601),
+HNSW index, the `type=article` query at `limit=100` (a full page fetches 101 rows), with the candidate join:
+
+| | Result | SQL time |
+|---|---|---|
+| Before: approximate HNSW scan (main) | 5 documents | 26–34 ms |
+| After: approximate scan, then exact statement | 101 rows (one full page) | 33–42 ms total (exact statement 6–9 ms; the read endpoint with shaping was 53–67 ms for the reviewer, from 28–38 ms before) |
+
+The small test in `tests/Aronia.IntegrationTests/VectorSearchTests.cs` forces a short scan with
+`hnsw.max_scan_tuples = 100` (and `enable_sort`, `enable_seqscan` off so the planner cannot sort a sequential scan) on
+a few hundred chunks. It checks semantic and hybrid, REST, batch and GraphQL, visibility, type, locale, site and a
+preview stack whose replaced document would otherwise fill the scan, and that a preview stack's plan still uses the HNSW
+index. Both the no-`where` filter test and the preview-stack test fail on main.
