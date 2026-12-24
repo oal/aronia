@@ -45,6 +45,7 @@ const titles: Titles = new Map<string, EntryTitle | null>([
   [BLOSSOM, { title: "Apple trees in bloom", type: "image" }],
   [OAK, { title: "The old oak in the courtyard", type: "image" }],
   ["0195f3b0-0000-7000-8000-0000000000a2", { title: "Ingrid Berg", type: "author" }],
+  ["0195f3b0-0000-7000-8000-0000000000a4", { title: "Ingrid Berg", type: "author" }],
   ["0195f3b0-0000-7000-8000-000000000101", { title: "Per Hansen", type: "author" }],
   [HOURS, { title: "Opening hours", type: "landingPage", url: "/opening-hours" }],
   [BRANCH_HOURS, { title: "Opening hours", type: "landingPage", url: "/branches/harbour/opening-hours" }],
@@ -84,7 +85,31 @@ const examples: { [name: string]: Change[] } = {
       ),
     },
   ],
-  // Links changed, added and removed, with the words around them as they were: each says where it goes.
+  // Marks changed on kept words: formatting names which mark, and a link says where it went before and after.
+  richTextMarks: [
+    {
+      path: "body",
+      before: doc(
+        paragraph("Bring the programme to read at home."),
+        paragraph("Bring ", "the ", ["old programme", "https://events.example.org/old"], " to read."),
+        { type: "paragraph", content: [{ type: "text", text: "A " }, { type: "text", text: "bold", marks: [{ type: "bold" }] }, { type: "text", text: " reminder, and " }, { type: "text", text: "an italic note", marks: [{ type: "italic" }] }, { type: "text", text: "." }] },
+      ),
+      after: doc(
+        paragraph("Bring ", ["the programme", "https://events.example.org/programme"], " to read at home."),
+        paragraph("Bring ", "the ", "old programme", " to read."),
+        { type: "paragraph", content: [{ type: "text", text: "A " }, { type: "text", text: "bold", marks: [{ type: "italic" }] }, { type: "text", text: " reminder, and " }, { type: "text", text: "an italic note", marks: [{ type: "italic" }] }, { type: "text", text: "." }] },
+      ),
+    },
+  ],
+  // Two links in one paragraph, the second changed: its note follows its words, telling which one moved.
+  richTextTwoLinks: [
+    {
+      path: "body",
+      before: doc(paragraph("Read ", ["the guide", "https://example.org/guide"], " and ", ["the programme", "https://events.example.org/old"], " before you come.")),
+      after: doc(paragraph("Read ", ["the guide", "https://example.org/guide"], " and ", ["the programme", "https://events.example.org/new"], " before you come.")),
+    },
+  ],
+  // Links changed, added and removed, with the words around them as they were: each says where it goes before and after.
   richTextLinks: [
     {
       path: "body",
@@ -136,6 +161,21 @@ const examples: { [name: string]: Change[] } = {
   image: [{ path: "image", before: { id: BLOSSOM, type: "image" }, after: { id: OAK, type: "image" } }],
   instant: [{ path: "starts", before: "2027-04-14T16:00:00Z", after: "2027-04-21T16:00:00Z" }],
   reference: [{ path: "speaker", before: { id: "0195f3b0-0000-7000-8000-000000000101", type: "author" }, after: { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author" } }],
+  referenceSameTitle: [{ path: "speaker", before: { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author" }, after: { id: "0195f3b0-0000-7000-8000-0000000000a4", type: "author" } }],
+  referenceListSameTitle: [
+    {
+      path: "speakers",
+      before: [{ id: "0195f3b0-0000-7000-8000-000000000101", type: "author" }, { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author" }],
+      after: [{ id: "0195f3b0-0000-7000-8000-000000000101", type: "author" }, { id: "0195f3b0-0000-7000-8000-0000000000a4", type: "author" }],
+    },
+  ],
+  sharedSameTitle: [
+    {
+      path: "sections",
+      before: [{ key: "s1", type: "hero", sys: { ref: HOURS }, fields: { headline: "Opening hours" } }],
+      after: [{ key: "s1", type: "hero", sys: { ref: BRANCH_HOURS }, fields: { headline: "Opening hours" } }],
+    },
+  ],
   number: [{ path: "seats", before: 40, after: 60 }],
   link: [{ path: "signUp", before: null, after: { kind: "external", href: "https://events.example.org/garden-talk" } }],
   linkSameTitle: [{ path: "signUp", before: { kind: "internal", ref: { id: HOURS, type: "landingPage" }, anchor: null, query: null }, after: { kind: "internal", ref: { id: BRANCH_HOURS, type: "landingPage" }, anchor: "easter", query: null } }],
@@ -202,7 +242,11 @@ export const Text: Story = {};
 export const Added: Story = { args: { example: "added" } };
 export const RichText: Story = { args: { example: "richText" } };
 export const RichTextEdits: Story = { args: { example: "richTextEdits" } };
-/** Links in rich text: a changed address is deleted and inserted, a link's address follows its text. */
+/** Marks changed on kept words: which formatting changed, and a link's old and new address or new-tab state. */
+export const RichTextMarks: Story = { args: { example: "richTextMarks" } };
+/** Two links in one paragraph: the changed link's note follows its words, so it is clear which one moved. */
+export const RichTextTwoLinks: Story = { args: { example: "richTextTwoLinks" } };
+/** Links in rich text: a changed, added or removed link keeps its words and says where it goes before and after. */
 export const RichTextLinks: Story = { args: { example: "richTextLinks" } };
 
 /** Links to entries: each by its entry's title and address, or its id where it has none, so two with one title are told apart. */
@@ -215,6 +259,11 @@ export const Table: Story = { args: { example: "table" } };
 export const Image: Story = { args: { example: "image" }, parameters: { fakeHost: imageHost } };
 export const Instant: Story = { args: { example: "instant" } };
 export const Reference: Story = { args: { example: "reference" } };
+/** Two references with one title are told apart by their address or id; different titles add nothing. */
+export const ReferenceSameTitle: Story = { args: { example: "referenceSameTitle" } };
+export const ReferenceListSameTitle: Story = { args: { example: "referenceListSameTitle" } };
+/** Shared components named by the same title say which entry each comes from. */
+export const SharedSameTitle: Story = { args: { example: "sharedSameTitle" } };
 export const NumberValue: Story = { args: { example: "number" } };
 export const Link: Story = { args: { example: "link" } };
 /** A link field changed to another page with the same title: its address says which. */

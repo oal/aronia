@@ -31,7 +31,7 @@ export function ReviewLink({ mark, children }: { mark: LinkMark; children: React
  * title and address (two entries can share a title), and the link's title; then that it opens in a new tab. What the text
  * says already is left out.
  */
-export function LinkNote({ run, titles, show = "address" }: { run: LinkRun; titles?: LinkTargets | undefined; show?: "address" | "host" }) {
+export function LinkNote({ run, titles, show = "address", bare = false }: { run: LinkRun; titles?: LinkTargets | undefined; show?: "address" | "host"; bare?: boolean }) {
   const { t } = useI18n();
   const { attrs } = run.mark;
   const said: ReactNode[] = [];
@@ -52,18 +52,18 @@ export function LinkNote({ run, titles, show = "address" }: { run: LinkRun; titl
   const goes = said.length > 0;
   if (show === "address" && attrs.newTab === true) said.push(t("diff.newTab"));
   if (said.length === 0) return null;
+  const content = said.map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 ? (show === "host" ? " " : ", ") : null}
+      {part}
+    </Fragment>
+  ));
+  if (bare) return <>{content}</>;
   return (
     <>
       {" "}
       <span className="link-note" data-testid="link-note">
-        {goes ? <span className="visually-hidden">{t("diff.goesTo")} </span> : null}(
-        {said.map((part, i) => (
-          <Fragment key={i}>
-            {i > 0 ? (show === "host" ? " " : ", ") : null}
-            {part}
-          </Fragment>
-        ))}
-        )
+        {goes ? <span className="visually-hidden">{t("diff.goesTo")} </span> : null}({content})
       </span>
     </>
   );
