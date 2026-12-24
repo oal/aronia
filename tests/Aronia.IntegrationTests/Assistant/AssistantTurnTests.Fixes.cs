@@ -382,7 +382,6 @@ public sealed partial class AssistantTurnTests
     }
 
     [Fact]
-    [Trait("Timing", "true")]
     public async Task A_dead_hosts_turn_blocks_the_person_only_until_its_lease_runs_out_and_a_lost_lease_ends_a_turn()
     {
         var model = new ScriptedChatClient();

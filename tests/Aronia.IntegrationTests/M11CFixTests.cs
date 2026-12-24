@@ -28,14 +28,16 @@ public sealed class M11CFixTests
     /// </summary>
     private static async Task IndexUntilAsync(AroniaTestHost host, Func<Task<bool>> done)
     {
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (true)
         {
             await IndexAsync(host);
-            if (await done() || DateTime.UtcNow > deadline)
+            if (await done())
             {
                 return;
             }
+            Assert.True(DateTime.UtcNow < deadline, "The index didn't come to hold what the test waits for.");
             await Task.Delay(100, Ct);
         }
     }

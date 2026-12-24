@@ -279,6 +279,7 @@ public sealed class LastVisibilityTests
         await PostAsync(host, inside[1], "delete");
         await PostAsync(host, open, "unpublish");
 
+        await host.WaitForEventsAsync(Ct);
         var deliveries = new List<JsonObject>();
         for (var attempt = 0; attempt < 300 && !deliveries.Any(d => (string?)d["entryId"] == open); attempt++)
         {

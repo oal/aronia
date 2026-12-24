@@ -423,6 +423,7 @@ public sealed class WithheldResultTests
         var id = (await host.ExecuteAsync(new CreateWebhook { Name = "search", Url = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/", Events = ["entry.published"] })).Webhook.Id;
         await host.PublishAsync((await host.ExecuteAsync(new CreateEntry { Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Kari" } })).Entry.Id);
         var own = await host.ExecuteAsync(new GetWebhook { Webhook = id });
+        await host.WaitForEventsAsync(Ct);
         for (var i = 0; i < 200 && own.Enabled; i++)
         {
             await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);

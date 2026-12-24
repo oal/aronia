@@ -379,7 +379,7 @@ public static class ContainerRuntime
     /// line, after which Ryuk exits by itself and the start fails as a missing container. The failed reaper wasn't kept, so
     /// a later attempt starts a new one.
     /// </summary>
-    public static async Task StartAsync(IContainer container, CancellationToken cancellationToken = default)
+    internal static async Task StartAsync(IContainer container, CancellationToken cancellationToken = default)
     {
         const int Attempts = 3;
         for (var attempt = 1; ; attempt++)

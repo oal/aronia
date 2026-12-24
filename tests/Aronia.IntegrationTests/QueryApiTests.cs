@@ -42,17 +42,15 @@ public sealed class QueryApiTests
     {
         await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
         string? next = null;
+        var found = false;
         while (true)
         {
             var feed = (await host.Query.GetJson($"feed?site={site}&limit=500{(next is null ? "" : "&since=" + Uri.EscapeDataString(next))}")).Expect(HttpStatusCode.OK).Json;
-            if (feed["items"]!.AsArray().Any(i => (string?)i!["id"] == marker))
-            {
-                return (string)feed["next"]!;
-            }
+            found |= feed["items"]!.AsArray().Any(i => (string?)i!["id"] == marker);
             next = (string)feed["next"]!;
             if (!(bool)feed["more"]!)
             {
-                throw new InvalidOperationException($"The feed didn't name the marker {marker} from the start.");
+                return found ? next : throw new InvalidOperationException($"The feed didn't name the marker {marker} from the start.");
             }
         }
     }

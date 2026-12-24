@@ -547,9 +547,11 @@ public sealed class GraphQLProperties
         Assert.True(compared > Iterations / 2, $"Only {compared} of {Iterations} samples compared entries.");
         Assert.True(marked > 0, $"None of {Iterations} samples compared marked values.");
         // One count by a visible field and one by a hidden field (refused), so a run whose random samples miss them still checks both.
+        var before = (counted, hidden);
         await CheckAsync(new Spec("counts", "main", "landingPage", [], [], null, [], 1, 0, false) { By = "featured" });
+        Assert.True((counted, hidden) == (before.counted + 1, before.hidden), "A count by a visible field was refused.");
         await CheckAsync(new Spec("counts", "docs", "article", [], [], null, [], 1, 0, false) { By = "memberPick" });
-        Assert.True(counted > 0 && hidden > 0, $"Of {Iterations} samples {counted} compared counts and {hidden} counts refused for a hidden field.");
+        Assert.True((counted, hidden) == (before.counted + 1, before.hidden + 1), "A count by a hidden field was answered.");
     }
 
     /// <summary>Whether any string in a value carries a stega mark that decodes to an address.</summary>
