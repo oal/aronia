@@ -220,7 +220,11 @@ internal sealed partial class PostgresContentStore
         ),
         """;
 
-    /// <summary>The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.</summary>
+    /// <summary>
+    /// The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.
+    /// A title text is looked for in the documents titles are read from (<see cref="FindTitleKey"/>). What is asked about a document names
+    /// that document's entry, never <paramref name="id"/>: Postgres can then hash the documents once instead of looking them up for each entry.
+    /// </summary>
     private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false") => $"""
         AND ($4::text[] IS NULL
              OR EXISTS (SELECT 1 FROM draft_documents d
@@ -230,13 +234,13 @@ internal sealed partial class PostgresContentStore
                         WHERE d.entry_id = {id}
                           AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4)
                           AND NOT EXISTS (SELECT 1 FROM draft_documents x
-                                          WHERE x.entry_id = {id} AND x.layer_id = coalesce($5, $21) AND x.locale = d.locale AND NOT x.tombstone))
+                                          WHERE x.entry_id = d.entry_id AND x.layer_id = coalesce($5, $21) AND x.locale = d.locale AND NOT x.tombstone))
              OR EXISTS (SELECT 1 FROM draft_documents d
-                        WHERE $5::uuid IS NOT NULL AND d.entry_id = {id} AND d.layer_id = $21 AND NOT d.tombstone
+                        WHERE d.entry_id = {id} AND d.layer_id = $21 AND NOT d.tombstone AND {FindReadsShared("d.entry_id")}
                           AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4)
                           AND NOT EXISTS (SELECT 1 FROM draft_documents x
-                                          WHERE x.entry_id = {id} AND x.layer_id = $5 AND x.locale = d.locale AND NOT x.tombstone)
-                          AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE x.entry_id = {id} AND x.locale = d.locale))
+                                          WHERE x.entry_id = d.entry_id AND x.layer_id = $5 AND x.locale = d.locale AND NOT x.tombstone)
+                          AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE x.entry_id = d.entry_id AND x.locale = d.locale))
              OR {unprojected})
         AND ({(editedBy ? "" : "true OR ")}$10::text IS NULL
              OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = {id} AND d.changeset_id IS NOT DISTINCT FROM $5 AND d.updated_by ->> 'id' = $10)

@@ -109,6 +109,24 @@ public sealed class SortingTitleSourceTests
     }
 
     [Fact]
+    public async Task A_changeset_that_drafts_one_locale_isnt_found_by_the_shared_drafts_title_in_another()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        // Never published: a changeset's view reads its shared draft until the changeset holds a draft of its own.
+        var id = await Entries.CreateAsync(host, Entries.Article("written", "Quagga", author, parent: root, locale: "nb"));
+        var changeset = await Cs.CreateAsync(host, "In English");
+        async Task<string[]> FindAsync(string q, string layer = "") =>
+            [.. (await host.Authoring.GetJson($"entries?type=article&q={q}{layer}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(i => (string)i!["id"]!)];
+
+        Assert.Equal([id], await FindAsync("quagga", $"&changeset={changeset}"));
+        (await Cs.PatchAsync(host, id, changeset, new JsonObject { ["heading"] = "Okapi" }, "en")).Expect(HttpStatusCode.OK);
+        Assert.Equal([id], await FindAsync("okapi", $"&changeset={changeset}"));
+        Assert.Empty(await FindAsync("quagga", $"&changeset={changeset}"));
+        Assert.Equal([id], await FindAsync("quagga"));
+    }
+
+    [Fact]
     public async Task An_unprojected_nb_variant_uses_its_nb_key()
     {
         await using var host = await Hosts.StartAsync();
