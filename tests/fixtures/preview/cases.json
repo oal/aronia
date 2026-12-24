@@ -616,5 +616,127 @@
       "origins": {},
       "to": "/nb/b"
     }
+  ],
+  "addressLocales": [
+    {
+      "name": "single locale",
+      "site": { "locales": ["en"], "defaultLocale": "en", "urlStrategy": "singleLocale", "origin": "https://www.example.com", "origins": {} },
+      "url": "https://www.example.com/hello",
+      "path": "/hello",
+      "headers": {},
+      "preview": false,
+      "locale": "en"
+    },
+    {
+      "name": "locale prefix: the default locale without its prefix",
+      "site": { "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "localePrefix", "origin": "https://www.example.com", "origins": {} },
+      "url": "https://www.example.com/hello",
+      "path": "/hello",
+      "headers": {},
+      "preview": false,
+      "locale": "en"
+    },
+    {
+      "name": "locale prefix: a locale's prefix",
+      "site": { "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "localePrefix", "origin": "https://www.example.com", "origins": {} },
+      "url": "https://www.example.com/nb/nyheter",
+      "path": "/nb/nyheter",
+      "headers": {},
+      "preview": false,
+      "locale": "nb"
+    },
+    {
+      "name": "locale prefix: a prefix that isn't a locale",
+      "site": { "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "localePrefix", "origin": "https://www.example.com", "origins": {} },
+      "url": "https://www.example.com/nbx/hello",
+      "path": "/nbx/hello",
+      "headers": {},
+      "preview": false,
+      "locale": "en"
+    },
+    {
+      "name": "locale prefix except default: the default locale's path",
+      "site": { "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "localePrefixExceptDefault", "origin": "https://www.example.com", "origins": {} },
+      "url": "https://www.example.com/hello",
+      "path": "/hello",
+      "headers": {},
+      "preview": false,
+      "locale": "en"
+    },
+    {
+      "name": "locale prefix except default: another locale's prefix",
+      "site": { "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "localePrefixExceptDefault", "origin": "https://www.example.com", "origins": {} },
+      "url": "https://www.example.com/nb/nyheter",
+      "path": "/nb/nyheter",
+      "headers": {},
+      "preview": false,
+      "locale": "nb"
+    },
+    {
+      "name": "locale prefix except default: the default locale's own prefix is still the default",
+      "site": { "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "localePrefixExceptDefault", "origin": "https://www.example.com", "origins": {} },
+      "url": "https://www.example.com/en/hello",
+      "path": "/en/hello",
+      "headers": {},
+      "preview": false,
+      "locale": "en"
+    },
+    {
+      "name": "locale prefix except default: a prefix that isn't a locale",
+      "site": { "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "localePrefixExceptDefault", "origin": "https://www.example.com", "origins": {} },
+      "url": "https://www.example.com/nbx/hello",
+      "path": "/nbx/hello",
+      "headers": {},
+      "preview": false,
+      "locale": "en"
+    },
+    {
+      "name": "host per locale: a locale's origin",
+      "site": {
+        "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "hostPerLocale",
+        "origin": "https://www.example.com", "origins": { "en": "https://www.example.com", "nb": "https://www.example.no" }
+      },
+      "url": "https://www.example.no/nyheter",
+      "path": "/nyheter",
+      "headers": {},
+      "preview": false,
+      "locale": "nb"
+    },
+    {
+      "name": "host per locale: an unknown host names none",
+      "site": {
+        "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "hostPerLocale",
+        "origin": "https://www.example.com", "origins": { "en": "https://www.example.com", "nb": "https://www.example.no" }
+      },
+      "url": "https://web.internal/hello",
+      "path": "/hello",
+      "headers": {},
+      "preview": false,
+      "locale": null
+    },
+    {
+      "name": "host per locale: an unknown host in preview is the default locale",
+      "site": {
+        "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "hostPerLocale",
+        "origin": "https://www.example.com", "origins": { "en": "https://www.example.com", "nb": "https://www.example.no" }
+      },
+      "url": "https://web.internal/hello",
+      "path": "/hello",
+      "headers": {},
+      "preview": true,
+      "locale": "en"
+    },
+    {
+      "name": "host per locale: the locale the preview pane names wins over the host's",
+      "site": {
+        "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "hostPerLocale",
+        "origin": "https://www.example.com", "origins": { "en": "https://www.example.com", "nb": "https://www.example.no" }
+      },
+      "url": "https://www.example.com/nyheter",
+      "path": "/nyheter",
+      "headers": { "aronia-preview-locale": "nb" },
+      "preview": true,
+      "locale": "nb"
+    }
   ]
 }

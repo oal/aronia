@@ -541,6 +541,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             }, field)
             {
                 ReferenceChain = scope.Schema.ReadingChain(site, locale),
+                AppliedKeysByType = by.AppliedKeysByType,
             }, ct).ConfigureAwait(false);
         var page = rows.Take(limit).Select(r => (Value: JsonNode.Parse(r.ValueJson)!, r.Count)).ToList();
 

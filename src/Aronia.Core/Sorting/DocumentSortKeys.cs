@@ -70,9 +70,9 @@ public static class DocumentSortKeys
         Of(type, fields, title, locale).ToJsonString();
 
     /// <summary>
-    /// The stored JSON of the keys of the type in both the code's and the applied/stored model: an older host beside a
-    /// newer model writes the keys of fields only the newer one sorts by, and a newer code's plan adds its own keys, while
-    /// each model's readers find theirs. The same type in both is read once.
+    /// The stored JSON of the keys of the type in both the code's and the applied/stored model, while a plan waits: a
+    /// newer code's plan adds its own keys while an applied host still reads the applied ones. An older host passes the
+    /// applied model as both (its readers and writers go by that model's keys), and a type in one model is read once.
     /// </summary>
     public static string ToJson(ContentSchema schema, ContentSchema stored, string type, JsonObject? fields, string? title, string locale)
     {

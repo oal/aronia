@@ -101,9 +101,14 @@ internal sealed class EditedModel : IContentModel
         var field = Field(manifest, type, from);
         field["key"] = to;
         field["renamedFrom"] = new JsonArray(from);
-        if ((string?)SchemaPlanTests.Type(manifest, type)["titleField"] == from)
+        var owner = SchemaPlanTests.Type(manifest, type);
+        if ((string?)owner["titleField"] == from)
         {
-            SchemaPlanTests.Type(manifest, type)["titleField"] = to;
+            owner["titleField"] = to;
+        }
+        if ((string?)owner["singletonKey"] == from)
+        {
+            owner["singletonKey"] = to;
         }
         foreach (var other in manifest["types"]!.AsArray())
         {
@@ -791,6 +796,223 @@ public sealed class SchemaRenameTests
         Assert.Equal("Only published", (string?)link["caption"]);
         Assert.Equal("Only published more", (string?)link["more"]![0]!["fields"]!["words"]);
         Assert.False(link.ContainsKey("label") || link.ContainsKey("note"));
+    }
+
+    private static JsonObject Panel(string site, string field, string key, string? heading = null, string? changeset = null)
+    {
+        var body = new JsonObject
+        {
+            ["type"] = "panel",
+            ["site"] = site,
+            ["fields"] = new JsonObject { [field] = key, ["heading"] = heading ?? "Heading " + key },
+        };
+        if (changeset is not null)
+        {
+            body["changeset"] = changeset;
+        }
+        return body;
+    }
+
+    private static Task<Reply> SingletonAsync(AroniaTestHost host, string site, string key, string? changeset = null) =>
+        host.Authoring.GetJson($"singletons/panel?site={site}&key={key}" + (changeset is null ? "" : $"&changeset={changeset}"));
+
+    [Fact]
+    public async Task Renaming_a_keyed_singletons_key_field_keeps_its_keys()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var main = await Entries.CreateAndPublishAsync(older, Panel("main", "key", "one"));
+        var docs = await Entries.CreateAndPublishAsync(older, Panel("docs", "key", "two"));
+        var sharedDraft = await Entries.CreateAndPublishAsync(older, Panel("main", "key", "three"));
+        (await Cs.PatchAsync(older, sharedDraft, null, new JsonObject { ["heading"] = "Edited" })).Expect(HttpStatusCode.OK);
+        var draftOnly = await Entries.CreateAsync(older, Panel("main", "key", "four"));
+        var unpublished = await Entries.CreateAndPublishAsync(older, Panel("docs", "key", "five"));
+        (await older.Authoring.PostJson($"entries/{unpublished}/unpublish")).Expect(HttpStatusCode.OK);
+        var deleted = await Entries.CreateAndPublishAsync(older, Panel("main", "key", "six"));
+        (await older.Authoring.PostJson($"entries/{deleted}/delete")).Expect(HttpStatusCode.OK);
+        var changeset = await Cs.CreateAsync(older);
+        var inChangeset = await Entries.CreateAsync(older, Panel("docs", "key", "seven", changeset: changeset));
+
+        EditedModel.Use(m => EditedModel.RenameField(m, "panel", "key", "code"));
+        await using var host = await older.RestartAsync();
+
+        foreach (var (site, key, id, heading) in new[]
+        {
+            ("main", "one", main, "Heading one"),
+            ("docs", "two", docs, "Heading two"),
+            ("main", "three", sharedDraft, "Edited"),
+            ("main", "four", draftOnly, "Heading four"),
+            ("docs", "five", unpublished, "Heading five"),
+        })
+        {
+            var found = (await SingletonAsync(host, site, key)).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(id, (string?)found["id"]);
+            Assert.Equal(key, (string?)found["fields"]!["code"]);
+            Assert.Equal(heading, (string?)found["fields"]!["heading"]);
+        }
+        // The Query API finds the published ones by their keys too.
+        var queried = (await host.Query.GetJson("sites/main/singletons/panel?key=one")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(main, (string?)queried["id"]);
+        Assert.Equal("one", (string?)queried["fields"]!["code"]);
+        Assert.Equal(docs, (string?)(await host.Query.GetJson("sites/docs/singletons/panel?key=two")).Expect(HttpStatusCode.OK).Json["id"]);
+
+        // The deleted entry stays deleted and gives up its key; the changeset's create moves with its changeset.
+        (await SingletonAsync(host, "main", "six")).Problem(HttpStatusCode.NotFound, "not_found", "singleton");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1::uuid AND lifecycle = 'deleted' AND singleton_key IS NULL", deleted));
+        Assert.Equal("seven", (string?)(await Cs.EntryAsync(host, inChangeset, changeset))["fields"]!["code"]);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(inChangeset, (string?)(await SingletonAsync(host, "docs", "seven")).Expect(HttpStatusCode.OK).Json["id"]);
+
+        // Stored versions keep their old key, and no stored value was lost or changed.
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid AND data ->> 'key' = 'one' AND data ->> 'heading' = 'Heading one'", main));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1::uuid AND CAST(data AS text) LIKE '%four%' AND CAST(data AS text) LIKE '%Heading four%'", draftOnly));
+
+        // A second create with a key already taken is refused; a new key works.
+        (await host.Authoring.PostJson("entries", Panel("main", "code", "one"))).Problem(HttpStatusCode.Conflict, "conflict", "singletonExists");
+        var added = await Entries.CreateAndPublishAsync(host, Panel("main", "code", "eight"));
+        Assert.Equal(added, (string?)(await SingletonAsync(host, "main", "eight")).Expect(HttpStatusCode.OK).Json["id"]);
+    }
+
+    [Fact]
+    public async Task Renaming_a_keyed_singletons_key_field_twice_keeps_its_keys()
+    {
+        static void R1(JsonObject m) => EditedModel.RenameField(m, "panel", "key", "r1");
+        static void R2(JsonObject m)
+        {
+            R1(m);
+            EditedModel.RenameField(m, "panel", "r1", "r2");
+        }
+        static void R3(JsonObject m)
+        {
+            R2(m);
+            EditedModel.RenameField(m, "panel", "r2", "r3");
+        }
+
+        EditedModel.Use(R1);
+        await using var first = await EditedModel.StartAsync();
+        var main = await Entries.CreateAndPublishAsync(first, Panel("main", "r1", "one"));
+        var docs = await Entries.CreateAndPublishAsync(first, Panel("docs", "r1", "two"));
+        var draftOnly = await Entries.CreateAsync(first, Panel("main", "r1", "three"));
+
+        // The first rename leaves published versions and the draft under r1, while new drafts are written under r2.
+        EditedModel.Use(R2);
+        await using var second = await first.RestartAsync();
+        (await Cs.PatchAsync(second, main, null, new JsonObject { ["heading"] = "Edited" })).Expect(HttpStatusCode.OK);
+        var underR2 = await Entries.CreateAndPublishAsync(second, Panel("main", "r2", "four"));
+
+        // The second rename finds versions under r1, shared drafts under r1 and r2, and new versions under r2.
+        EditedModel.Use(R3);
+        await using var third = await second.RestartAsync();
+
+        foreach (var (site, key, id, heading) in new[]
+        {
+            ("main", "one", main, "Edited"),
+            ("docs", "two", docs, "Heading two"),
+            ("main", "three", draftOnly, "Heading three"),
+            ("main", "four", underR2, "Heading four"),
+        })
+        {
+            var found = (await SingletonAsync(third, site, key)).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(id, (string?)found["id"]);
+            Assert.Equal(key, (string?)found["fields"]!["r3"]);
+            Assert.Equal(heading, (string?)found["fields"]!["heading"]);
+        }
+        Assert.Equal(1, await Database.ScalarAsync(third, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid AND data ->> 'r1' = 'one'", main));
+        Assert.Equal(1, await Database.ScalarAsync(third, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid AND data ->> 'r2' = 'four'", underR2));
+        Assert.Equal(1, await Database.ScalarAsync(third, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1::uuid AND CAST(data AS text) LIKE '%three%' AND CAST(data AS text) LIKE '%Heading three%'", draftOnly));
+    }
+
+    [Fact]
+    public async Task A_keyed_singletons_rename_ignores_values_under_a_key_that_was_another_fields()
+    {
+        static void WithLabel(JsonObject m) => SchemaPlanTests.Type(m, "panel")["fields"]!.AsArray().Add(TextField("label"));
+        static void Renamed(JsonObject m)
+        {
+            WithLabel(m);
+            EditedModel.RenameField(m, "panel", "label", "note");
+            EditedModel.RenameField(m, "panel", "key", "code");
+        }
+        static void Again(JsonObject m)
+        {
+            Renamed(m);
+            EditedModel.RenameField(m, "panel", "code", "label");
+        }
+
+        EditedModel.Use(WithLabel);
+        await using var first = await EditedModel.StartAsync();
+        static JsonObject WithLabelValue(string site, string key) => new()
+        {
+            ["type"] = "panel",
+            ["site"] = site,
+            ["fields"] = new JsonObject { ["key"] = key, ["heading"] = "Heading " + key, ["label"] = "the same old label" },
+        };
+        var mainOne = await Entries.CreateAndPublishAsync(first, WithLabelValue("main", "one"));
+        var mainTwo = await Entries.CreateAndPublishAsync(first, WithLabelValue("main", "two"));
+        var docsThree = await Entries.CreateAndPublishAsync(first, WithLabelValue("docs", "three"));
+        var drafted = await Entries.CreateAsync(first, WithLabelValue("docs", "drafted"));
+        var changed = await Entries.CreateAndPublishAsync(first, WithLabelValue("docs", "changed"));
+        (await Cs.PatchAsync(first, changed, null, new JsonObject { ["heading"] = "Heading changed again" })).Expect(HttpStatusCode.OK);
+
+        EditedModel.Use(Renamed);
+        await using var second = await first.RestartAsync();
+        Assert.Equal("one", (string?)(await Cs.EntryAsync(second, mainOne))["fields"]!["code"]);
+        Assert.Equal("the same old label", (string?)(await Cs.EntryAsync(second, mainOne))["fields"]!["note"]);
+
+        // 'label' was another field's key before, and holds the same value in both entries of the site: it must not count as the key.
+        EditedModel.Use(Again);
+        await using var third = await second.RestartAsync();
+        foreach (var (site, key, id) in new[] { ("main", "one", mainOne), ("main", "two", mainTwo), ("docs", "three", docsThree), ("docs", "drafted", drafted), ("docs", "changed", changed) })
+        {
+            var found = (await SingletonAsync(third, site, key)).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal(id, (string?)found["id"]);
+            Assert.Equal(key, (string?)found["fields"]!["label"]);
+            Assert.Equal("the same old label", (string?)found["fields"]!["note"]);
+        }
+        (await SingletonAsync(third, "main", "the same old label")).Problem(HttpStatusCode.NotFound, "not_found", "singleton");
+        (await third.Authoring.PostJson("entries", Panel("main", "label", "one"))).Problem(HttpStatusCode.Conflict, "conflict", "singletonExists");
+        var added = await Entries.CreateAndPublishAsync(third, Panel("main", "label", "four"));
+        Assert.Equal(added, (string?)(await SingletonAsync(third, "main", "four")).Expect(HttpStatusCode.OK).Json["id"]);
+    }
+
+    [Fact]
+    public async Task A_keyed_singletons_change_of_key_refuses_two_entries_that_would_share_a_key_before_writing()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var first = await Entries.CreateAndPublishAsync(older, Panel("main", "key", "one", "Shared heading"));
+        var second = await Entries.CreateAndPublishAsync(older, Panel("main", "key", "two", "Shared heading"));
+        var revisions = await Database.ScalarAsync(older, "SELECT count(*) FROM aronia.schema_revisions");
+
+        EditedModel.Use(m =>
+        {
+            EditedModel.RenameField(m, "panel", "key", "code");
+            SchemaPlanTests.Type(m, "panel")["singletonKey"] = "heading";
+        });
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => older.RestartAsync());
+        Assert.Contains("entries share a site and 'heading'", refused.ToString(), StringComparison.Ordinal);
+        Assert.Equal(revisions, await Database.ScalarAsync(older, "SELECT count(*) FROM aronia.schema_revisions"));
+        Assert.Equal(1, await Database.ScalarAsync(older, "SELECT count(*) FROM aronia.entries WHERE id = $1::uuid AND singleton_key = 'one'", first));
+        Assert.Equal(1, await Database.ScalarAsync(older, "SELECT count(*) FROM aronia.entries WHERE id = $1::uuid AND singleton_key = 'two'", second));
+        Assert.Equal(1, await Database.ScalarAsync(older, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid AND data ? 'key' AND NOT data ? 'code'", first));
+
+        EditedModel.Use(_ => { });
+        await using var recovered = await older.RestartAsync();
+        Assert.Equal(first, (string?)(await SingletonAsync(recovered, "main", "one")).Expect(HttpStatusCode.OK).Json["id"]);
+        Assert.Equal(second, (string?)(await SingletonAsync(recovered, "main", "two")).Expect(HttpStatusCode.OK).Json["id"]);
+    }
+
+    [Fact]
+    public async Task A_keyed_singletons_rename_refuses_an_entry_without_a_site_before_writing()
+    {
+        EditedModel.Use(_ => { });
+        await using var older = await EditedModel.StartAsync();
+        var entry = await Entries.CreateAndPublishAsync(older, Panel("main", "key", "one"));
+        await Database.ExecuteAsync(older, "UPDATE aronia.entries SET site_id = NULL WHERE id = $1::uuid", entry);
+
+        EditedModel.Use(m => EditedModel.RenameField(m, "panel", "key", "code"));
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => older.RestartAsync());
+        Assert.Contains("or have no site or no 'code'", refused.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, await Database.ScalarAsync(older, "SELECT count(*) FROM aronia.entries WHERE id = $1::uuid AND singleton_key = 'one'", entry));
     }
 
     /// <summary>Leaves the enums to the plain objects, so nothing else plans a step for a member or has the documents projected again.</summary>

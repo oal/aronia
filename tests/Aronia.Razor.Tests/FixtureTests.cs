@@ -142,6 +142,45 @@ public sealed class FixtureTests
         });
         Each("redirects", c => Assert.Equal((string?)c["to"], HostRules.RedirectTo(new ResolvedRedirect((string)c["location"]!, 301, (string?)c["redirectLocale"]), (string?)c["locale"],
             (bool)c["preview"]!, Address(c["origins"]!))));
+        Each("addressLocales", c =>
+        {
+            var siteJson = c["site"]!;
+            var strategy = (string)siteJson["urlStrategy"]! switch
+            {
+                "singleLocale" => UrlStrategy.SingleLocale,
+                "localePrefix" => UrlStrategy.LocalePrefix,
+                "localePrefixExceptDefault" => UrlStrategy.LocalePrefixExceptDefault,
+                "hostPerLocale" => UrlStrategy.HostPerLocale,
+                var other => throw new InvalidOperationException($"Unknown urlStrategy {other}."),
+            };
+            var definition = new SiteDefinition("main", Strings(siteJson["locales"]), strategy);
+            var address = Address(siteJson["origins"]!);
+            var url = new Uri((string)c["url"]!);
+            var path = (string)c["path"]!;
+            var preview = (bool)c["preview"]!;
+            string? locale;
+            if (strategy == UrlStrategy.HostPerLocale)
+            {
+                var previewLocale = preview ? PreviewRules.RequestedLocale(url, Headers(c["headers"]!.AsObject())) : null;
+                SiteMatch? match = null;
+                foreach (var (name, origin) in siteJson["origins"]!.AsObject())
+                {
+                    var configured = new Uri((string)origin!);
+                    if (string.Equals(configured.Host, url.Host, StringComparison.OrdinalIgnoreCase) && configured.Port == url.Port)
+                    {
+                        match = new SiteMatch(definition, false, name);
+                        break;
+                    }
+                }
+                var target = HostRules.Target(definition, address, match, url, previewLocale, preview);
+                locale = preview || (target.Redirect is null && !target.Unknown && !target.OffOrigin) ? target.Locale : null;
+            }
+            else
+            {
+                locale = definition.LocaleOfPath(path);
+            }
+            Assert.Equal((string?)c["locale"], locale);
+        });
 
         void Each(string name, Action<JsonObject> check)
         {

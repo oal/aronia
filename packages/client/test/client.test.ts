@@ -6,12 +6,15 @@ import {
   isAroniaError,
   AroniaError,
   type AroniaClient,
+  type BatchProblem,
+  type BatchResult,
   type Entry,
   type EntryList,
   type EntryStub,
   type IsoDate,
   type LocaleOf,
   type PublishedSys,
+  type Query,
   type RefStub,
   type ResolveResult,
   type ResolveResultOf,
@@ -168,7 +171,7 @@ describe("resolve", () => {
 
   it("reads a site and the sites, and never batches them", async () => {
     const site = { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://www.example.com",
-      origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } };
+      origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true };
     const { impl, calls } = fakeFetch([() => json(site), () => json({ items: [site], meta: { cacheTags: [] } })]);
     const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
 
@@ -181,6 +184,152 @@ describe("resolve", () => {
     expect(all.items[0]!.id).toBe("main");
     expect(() => toBatchEntry(cms.q.site())).toThrow(/batch/);
     expect(() => toBatchEntry(cms.q.sites())).toThrow(/batch/);
+  });
+
+  it("answers site() from a kept sites() answer: one request, refreshed after the minute", async () => {
+    interface TwoSites extends Omit<Schema, "sites"> {
+      sites: { main: { locales: "en" }; docs: { locales: "en" } };
+    }
+    const twoSitesSchema = {
+      hash: "sha256:abc",
+      sites: { main: { locales: ["en"], defaultLocale: "en" }, docs: { locales: ["en"], defaultLocale: "en" } },
+    } as const;
+    const site = (id: string, origin = `https://${id}.example.com`) => ({ id, locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin, origins: { en: origin }, indexable: true });
+    const { impl, calls } = fakeFetch([
+      () => json({ items: [site("main"), site("docs")], meta: { cacheTags: [] } }),
+      () => json(site("docs")),
+      () => json({ items: [site("main"), site("docs", "https://docs-new.example.com")], meta: { cacheTags: [] } }),
+    ]);
+    const cms = createClient<TwoSites>({ baseUrl: "http://cms.example.com", schema: twoSitesSchema, fetch: impl });
+    expect(cms.siteId).toBeNull();
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const all = await cms.sites();
+      expect(calls).toHaveLength(1);
+      const docs = await cms.forSite("docs").site();
+      expect(calls).toHaveLength(1);
+      expect(docs).toEqual(all.items[1]);
+      expect((await cms.forSite("main").site()).origin).toBe("https://main.example.com");
+      expect(calls).toHaveLength(1);
+      now += 60_001;
+      // The kept list has expired: site() does not answer from it.
+      expect((await cms.forSite("docs").site()).origin).toBe("https://docs.example.com");
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.url).toBe("http://cms.example.com/api/query/v1/sites/docs");
+      await cms.sites();
+      expect(calls).toHaveLength(3);
+      expect((await cms.forSite("docs").site()).origin).toBe("https://docs-new.example.com");
+      expect(calls).toHaveLength(3);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("waits for a sites() refresh in flight before answering site()", async () => {
+    const site = (origin: string) => ({ id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin, origins: { en: origin }, indexable: true });
+    let release!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const { impl, calls } = fakeFetch([
+      () => json({ items: [site("https://old.example.com")], meta: { cacheTags: [] } }),
+      () => held,
+    ]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      await cms.sites();
+      now += 60_001;
+      const refresh = cms.sites();
+      const sitePromise = cms.site();
+      release(json({ items: [site("https://new.example.com")], meta: { cacheTags: [] } }));
+      await refresh;
+      expect((await sitePromise).origin).toBe("https://new.example.com");
+      expect(calls).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("falls back to /sites/{site} when a sites() refresh in flight is refused with a 403", async () => {
+    const site = (origin: string) => ({ id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin, origins: { en: origin }, indexable: true });
+    let release!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const { impl, calls } = fakeFetch([
+      () => json({ items: [site("https://old.example.com")], meta: { cacheTags: [] } }),
+      () => held,
+      () => json(site("https://direct.example.com")),
+    ]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      await cms.sites();
+      now += 60_001;
+      const refresh = cms.sites();
+      const sitePromise = cms.site();
+      release(
+        json(
+          { title: "Refused", status: 403, code: "refused", reason: "missingPermission", detail: null, hint: null, fix: null, errors: [] },
+          { status: 403, headers: { "content-type": "application/problem+json" } },
+        ),
+      );
+      await expect(refresh).rejects.toBeInstanceOf(AroniaError);
+      expect((await sitePromise).origin).toBe("https://direct.example.com");
+      expect(calls).toHaveLength(3);
+      expect(calls[1]!.url).toBe("http://cms.example.com/api/query/v1/sites");
+      expect(calls[2]!.url).toBe("http://cms.example.com/api/query/v1/sites/main");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("falls back to /sites/{site} when the kept sites() holds no such site or failed, and keeps another token's list apart", async () => {
+    const site = (id: string, origin: string) => ({ id, locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin, origins: { en: origin }, indexable: true });
+    const main = site("main", "https://main.example.com");
+    const docs = site("docs", "https://docs.example.com");
+    const { impl, calls } = fakeFetch([() => json({ items: [docs], meta: { cacheTags: [] } }), () => json(main)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    await cms.sites();
+    expect(calls).toHaveLength(1);
+    // The list doesn't hold main.
+    expect((await cms.site()).origin).toBe("https://main.example.com");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.url).toBe("http://cms.example.com/api/query/v1/sites/main");
+    // Another token's list is another answer, even when the kept list holds the site asked for.
+    const otherMain = site("main", "https://other.example.com");
+    const other = fakeFetch([() => json({ items: [main], meta: { cacheTags: [] } }), () => json(otherMain)]);
+    const cmsOther = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: other.impl, retries: 0 });
+    await cmsOther.sites();
+    expect(other.calls).toHaveLength(1);
+    expect((await cmsOther.withToken("arr_other").site()).origin).toBe("https://other.example.com");
+    expect(other.calls).toHaveLength(2);
+    expect(other.calls[1]!.url).toBe("http://cms.example.com/api/query/v1/sites/main");
+    expect(other.calls[1]!.headers["authorization"] ?? other.calls[1]!.headers["Authorization"]).toBe("Bearer arr_other");
+    expect((await cmsOther.site()).origin).toBe("https://main.example.com");
+    expect(other.calls).toHaveLength(2);
+    // A failed sites() is never kept, so site() still asks for the site itself.
+    const failing = fakeFetch([
+      () => json({ title: "Unavailable", status: 503, code: "internal", reason: "unavailable", detail: null, hint: null, fix: null, errors: [] }, { status: 503, headers: { "content-type": "application/problem+json" } }),
+      () => json(main),
+    ]);
+    const cms2 = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: failing.impl, retries: 0 });
+    await expect(cms2.sites()).rejects.toBeInstanceOf(AroniaError);
+    expect((await cms2.site()).origin).toBe("https://main.example.com");
+    expect(failing.calls).toHaveLength(2);
+    expect(failing.calls[1]!.url).toBe("http://cms.example.com/api/query/v1/sites/main");
+  });
+
+  it("types a batch's required, optional and conditionally spread entries", () => {
+    type One = Query<{ id: string }, "singleton">;
+    expectTypeOf<BatchResult<{ always: One }>["always"]>().toEqualTypeOf<{ id: string } | BatchProblem>();
+    expectTypeOf<BatchResult<{ always: One; settings?: One }>["settings"]>().toEqualTypeOf<{ id: string } | BatchProblem | undefined>();
+    const conditional = (main: boolean) => ({ always: null as unknown as One, ...(main ? { settings: null as unknown as One } : {}) });
+    expectTypeOf<BatchResult<ReturnType<typeof conditional>>["settings"]>().toEqualTypeOf<{ id: string } | BatchProblem | undefined>();
   });
 
   it("keeps a site's answer for a minute per site and token, and never a failure", async () => {

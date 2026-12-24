@@ -23,7 +23,7 @@
 // bootstrap, so its preview is that tab's only; the plain cookies are for a client that posts none.
 
 export { isProbeHost } from "@aronia-cms/client";
-import { AroniaError, QUERY_API_PATH, isAroniaError, isProbeHost, localeFromHost, redirectLocation, toProblem, type SiteOrigin } from "@aronia-cms/client";
+import { AroniaError, QUERY_API_PATH, isAroniaError, isProbeHost, localeFromHost, localeFromPath, redirectLocation, toProblem, type SiteOrigin } from "@aronia-cms/client";
 import {
   PREVIEW_ADMIN_COOKIE,
   PREVIEW_COOKIE,
@@ -631,6 +631,25 @@ function namedLocaleOf(site: RequestSite, request: { url: string; headers: { get
   const named = preview ? requestedPreviewLocale(request) : null;
   if (named !== null && site.locales.includes(named)) return named;
   return site.origins !== undefined ? localeFromHost(request.url, { origins: site.origins }) : null;
+}
+
+/**
+ * The locale a request's address names before anything is resolved, or null when only `resolve` can say. On a site
+ * with a host per locale it is the locale the request's host is an origin of (in preview the admin's pane's named
+ * locale, else the default); elsewhere the path's prefix says it. A host that is no locale's origin (an alias or an
+ * unknown host) names none outside preview.
+ */
+export function addressLocale(
+  site: RequestSite,
+  request: { url: string; headers: { get(name: string): string | null } },
+  options: { path: string; preview: boolean },
+): string | null {
+  if (site.urlStrategy === "hostPerLocale") {
+    const named = namedLocaleOf(site, request, options.preview);
+    if (named !== null) return named;
+    return options.preview ? site.defaultLocale : null;
+  }
+  return localeFromPath(options.path, site).locale;
 }
 
 /**

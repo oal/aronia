@@ -300,9 +300,11 @@ generated `Schema`, with no `any`:
   the target's title and URL, or the value itself.
 - `batch` sends one `GET /batch?q=` with the canonical encoding (keys sorted, no whitespace), or a `POST` when the
   URL would pass `batchGetLimit` (default 4 000 characters). Names are letters, digits, `-` and `_`, not `meta` (a
-  compile error too), 1 to 10 of them, and the feed isn't batchable. Each name is typed as its query's result or a
-  `BatchProblem`; `isProblem(value)` narrows, `unwrap(value)` returns the result or throws the `AroniaError`. The
-  batch's tags reach the tag collector.
+  compile error too), 1 to 10 of them, and the feed isn't batchable. Each name is typed (`BatchResult<Q>`) as its query's
+  result or a `BatchProblem`, and an optional entry (one spread conditionally, as `readShell` allows) as `undefined` too:
+  `isProblem(value)` narrows, `unwrap(value)` returns the result or throws the `AroniaError`. The
+  batch's tags reach the tag collector. A page shell is also sent as a `batch` beside `resolve` (Astro's `resolvePage` and
+  `readShell`), never as side queries on `resolve` itself.
 - Any other query a batch can hold whose URL would pass `batchGetLimit` (a catch-all `resolve` whose `select` has a
   fragment per page type, a long `where`) goes as a `POST /batch` of one, unwrapped: the caller gets the result, or the
   `AroniaError` with the cache tags, that its GET would have given. Like any POST it isn't stored by shared caches or
@@ -310,7 +312,9 @@ generated `Schema`, with no `any`:
 - Preview is a per-request `token` (`cms.withToken(pdp)` or `{ token }` on any call).
 - The site: `cms.site(id?)` (`GET /sites/{site}`, default the client's site) and `cms.sites()` (`GET /sites`) give each
   site's locales, URL strategy, `origin` (and `origins` per locale) and `indexable` as the host configures them in this
-  environment ([06](06-api.md#sites)); not batchable.
+  environment ([06](06-api.md#sites)); not batchable. A kept `sites()` answer that holds the site answers `site()` for it,
+  so a front end serving several sites asks only `GET /sites` for both within the minute; that includes another public
+  site a read token for one site sees in the list, where `GET /sites/{site}` with the token answers 403.
 - SEO helpers: `alternateLinks(entry, { site, baseUrl, xDefault })` (hreflang links from `sys.url` and
   `sys.alternates`), `canonicalUrl(entryOrResolved, { site, baseUrl, canonical })` (a resolved route's `canonical`, else the
   page's URL; `canonical` is [one the page gives](#the-canonical-url-of-a-paged-list) instead), `sitemap(routes, { site, baseUrl })` (sitemaps.org XML with `xhtml:link` alternates from `routes`),
@@ -396,6 +400,9 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
   a failed `fetch`, which becomes a plain error. In development (`isDevelopment()`) the original is thrown, for the starters'
   error pages to show. Await reads inside the function: one returned as an unawaited promise is thrown as it is, and its cache
   tags are missed.
+  A page shell (menus, settings: the reads around every page that need only the site and locale) is read by a root loader
+  beside the page's own `loadPage` loader, both through `withRequest`, so they run in parallel; the locale comes from
+  `localeFromPath` (or `localeOfRequest` on a site with a host per locale).
 - `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site, contentSecurity, frameAncestors })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in
@@ -471,7 +478,7 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   decides Astro's own `Astro.url`, its same-origin check on form posts (entering preview) and `clientAddress` behind a
   proxy; leaving it empty is intended rather than allowing every host, since `[{}]` also trusts `X-Forwarded-Host` from
   anyone, and behind a cache keyed on `Host` one visitor could store another host's page.
-- `resolvePage(Astro, { select? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
+- `resolvePage(Astro, { select?, shell? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
   as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
   { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
   404, which Astro renders with `src/pages/404.astro`; an empty 410 for a gone path, marked in `Astro.locals.aronia` so
@@ -485,6 +492,35 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   returns it, as `ResolvedPage<Schema, typeof pageSelect>` types the page for a layout), `templateFor`, `pageHead`, `seoHead`
   (`{ title, description, noIndex, canonical, alternates, image? }`) and `editableFor(preview)` (`editable(entry, "heading")`,
   `editable.component(…)`: `data-aronia` in preview only).
+- **The page shell** (`defineShell<Schema>()`, `readShell(Astro, shell)`): `defineShell<Schema>()(({ q, site, locale }) =>
+  ({ main: q.singleton("menu", { key: "main", locale }) }))` declares the reads around every page that need only the site and
+  locale ([06](06-api.md#batch)); `q` is the request's typed builder, `site` its site and `locale` the address's locale.
+  `resolvePage(Astro, { shell })` starts one batch for it after reading the site and before `resolve`, without waiting for it:
+  not on an unknown host, when the site couldn't be read, or when the address names no locale (an alias or an unknown host on
+  a site with a host per locale; the shell is then read later). The batch uses its own tag collector; a layout calls
+  `readShell(Astro, shell)` (every template that needs it does the same, getting the same answer with no second read; the
+  404 page's second pass has new locals but the same request, so the 404 page makes one batch, while a 410 page's 404 makes
+  a second) and `readShell` adds the answer's tags to `Astro.locals.aronia.tags` in a `finally`, a failed read's included
+  (the middleware sets a page's `Cache-Tag` from that collector). A redirect that never reads the shell carries none of its
+  tags, and a failed shell read whose answer no one awaits doesn't become an unhandled rejection; a `queries` function that
+  throws is kept as the rejected answer, so `resolvePage` still resolves the page. The locale is the page's `route.locale`
+  (never the entry's: a fallback page uses the address's locale), else the started answer's, else the address's
+  (`addressLocale` in `@aronia-cms/preview`), else the site's default; a started answer in another locale is read again
+  there (a percent-encoded prefix such as `/%6Eb` looks like the default locale to the address and resolves in `nb`). A
+  shell whose queries are all left out gives `{ meta: { cacheTags: [] } }` without a request, and entries that are
+  `undefined` are left out of the batch. Without the `shell` option `readShell` reads the batch at the layout, as before.
+  One failing query is a problem under its name (`isProblem`, `unwrap`); a failing batch rejects `readShell`. Preview, the
+  visitor's groups and stega come from the request's own client, so the batch sends what `resolve` does; a shell read
+  belongs to its request and is never given to another. On an app serving several sites, a host that is no site's gets
+  its 404 from `resolvePage` and has `Astro.locals.aronia.unknownHost` set; `readShell` throws that error, so the layout
+  catches `not_found` to render the 404 page:
+
+  ```astro
+  const answer = await readShell(Astro, shell).catch((error: unknown) => {
+    if (isAroniaError(error, "not_found")) return null; // a host no site has: the layout renders the 404 page
+    throw error;
+  });
+  ```
 - Components (`.astro` files the package ships): `ComponentList.astro` and `ComponentItem.astro`
   ([Component views](#component-views)), `RichText.astro` (`toHtml`'s markup, cut around embedded components,
   each rendered by its Astro component from `components`, typed with `RichTextComponents<C>`; `nodes`, typed with
@@ -1281,7 +1317,8 @@ Pick the read by what the navigation is:
 
 - **Curated menus** (header, footer, most sites' main navigation): the built-in `Menu`, a keyed singleton of nested
   `MenuItem`s ([04](04-schema.md)), read with `cms.q.singleton("menu", { key: "primary" })`, usually in the page
-  shell's batch. Editors choose the items, their order and labels; it doesn't follow the tree, and its size is what
+  shell's batch (Astro's `defineShell` and `readShell`, started beside `resolvePage`; a TanStack Start root loader runs
+  beside the page's loader). Editors choose the items, their order and labels; it doesn't follow the tree, and its size is what
   they put in it.
 - **The tree** for navigation that follows the pages. It is a paged depth-first walk ([06](06-api.md#trees)), so its
   cost follows what a page shows, never the size of the site:
@@ -2510,7 +2547,10 @@ site beside the page (`site`, null when it can't be read) and `seoHead(page, { s
 `cms.site()` keeps its answer a minute, and when a refresh fails for a reason that passes (the host unreachable or
 timing out, a 5xx, a 429) it keeps using the last answer for up to a day (`SITE_STALE_MS`; never for another 4xx, such as
 a site no longer served): sites change only when the host restarts, so a blip neither renders pages `noindex` nor leaves
-a site with a host per locale without its locales. A page rendered with no site at all (the first read failed) is
+a site with a host per locale without its locales. When `cms.sites()` has been read within the minute and its answer holds
+the site, `cms.site()` is answered from it, so a front end serving several sites reads one request for both. That
+includes another public site a token for one site sees in the list, though `GET /sites/{site}` with that token answers
+403. A page rendered with no site at all (the first read failed) is
 `noindex` and sent `Cache-Control: no-store`, so the page cache and a CDN never keep it past the blip.
 
 ### The canonical URL of a paged list

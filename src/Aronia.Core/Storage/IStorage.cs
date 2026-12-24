@@ -1190,8 +1190,11 @@ public interface IContentStore
     /// </summary>
     ValueTask<IReadOnlyList<(Guid Entry, string Type, string? Site, string Locale)>> GetPublishedPartsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
-    /// <summary>Each active entry of a type with its site and the value of its key field (from the shared draft, or what is published).</summary>
-    ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken cancellationToken);
+    /// <summary>
+    /// Each active entry of a type with its site, the stored values of some keys from its shared draft or else its
+    /// published version (null when it has none), and the hash of the manifest the version was written under (null for a draft).
+    /// </summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? ValuesJson, string? SchemaHash)>> GetSingletonCandidatesAsync(string type, IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
 
     /// <summary>Placed pages of a type, or placed under a page of the type: each with its type, parent and parent's type.</summary>
     ValueTask<IReadOnlyList<(Guid Entry, string Type, Guid? Parent, string? ParentType)>> GetPlacementsAroundAsync(string type, CancellationToken cancellationToken);

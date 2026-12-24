@@ -530,8 +530,10 @@ export interface FeedOptions<S extends SchemaShape> extends SiteOption<S> {
 /** A sub-query that failed in a batch: its problem (without a trace id), in place of its result. */
 export type BatchProblem = ProblemDetails;
 
-/** A batch's response: each name holds its query's result or its problem, and `meta` the merged cache tags. */
-export type BatchResult<Q> = { [N in keyof Q]: Q[N] extends Query<infer R> ? R | BatchProblem : never } & { meta: { cacheTags: string[] } };
+/** A batch's response: each name holds its query's result or its problem (undefined when the entry was), and `meta` the merged cache tags. */
+export type BatchResult<Q> = {
+  [N in keyof Q]: NonNullable<Q[N]> extends Query<infer R> ? R | BatchProblem | (undefined extends Q[N] ? undefined : never) : never;
+} & { meta: { cacheTags: string[] } };
 
 /** Whether a batch result is a problem (a failed sub-query) rather than the query's result. */
 export function isProblem(value: unknown): value is BatchProblem {
@@ -998,8 +1000,24 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     if (query.kind === "site" || query.kind === "sites") {
       // Before the answer is kept: it is shared, and a visitor that can't be sent fails their own read only.
       visitorOf(options);
-      const key = `${buildUrl(config.baseUrl, query)}\n${options?.token ?? scope.token ?? ""}`;
+      const token = options?.token ?? scope.token ?? "";
       const now = Date.now();
+      if (query.kind === "site") {
+        // A kept sites() answer already holds this site: answer from it rather than asking for the same item again.
+        // While the list refreshes, wait for that answer; a failed refresh falls through to the site endpoint.
+        const keptSites = sitesKept.get(`${config.baseUrl}${QUERY_API_PATH}/sites\n${token}`);
+        if (keptSites !== undefined && keptSites.expires > now) {
+          let listed: SiteList | undefined;
+          try {
+            listed = (await keptSites.value) as SiteList;
+          } catch {
+            listed = undefined;
+          }
+          const site = listed?.items.find((item) => item.id === query.args.site);
+          if (site !== undefined) return site as T;
+        }
+      }
+      const key = `${buildUrl(config.baseUrl, query)}\n${token}`;
       const kept = sitesKept.get(key);
       if (kept !== undefined && kept.expires > now) return kept.value as Promise<T>;
       const good = kept?.good ?? null;
