@@ -1,0 +1,15 @@
+---
+// Field hints in preview and not (test/loader.test.ts): nothing renders outside preview.
+import PageTemplate from "../../../../../components/PageTemplate.astro";
+import { defineTemplates } from "../../../../../dist/index.js";
+import HintsTemplate from "../../HintsTemplate.astro";
+import { article, type Schema } from "../../model";
+
+export const getStaticPaths = () => ["preview", "live"].map((mode) => ({ params: { mode } }));
+
+const preview = Astro.params.mode === "preview" ? { kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null } : null;
+Object.assign(Astro.locals, { aronia: { preview, page: null } });
+const page = { kind: "entry" as const, entry: article, route: { site: "main", locale: "en", path: `/hints/${Astro.params.mode}` }, breadcrumbs: [] };
+const templates = defineTemplates<Schema>()({ article: { component: HintsTemplate } });
+---
+<PageTemplate templates={templates} page={page} />

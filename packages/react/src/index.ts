@@ -3,6 +3,8 @@ export type { RichTextComponentProps, RichTextComponents, RichTextMarks, RichTex
 export { ComponentItem, ComponentList } from "./components.js";
 export type { ComponentItemProps, ComponentListProps, ComponentViewExtras, ComponentViewPropsOption, ComponentViews } from "./components.js";
 export { Image } from "./Image.js";
+export { FieldHint } from "./FieldHint.js";
+export type { FieldHintProps } from "./FieldHint.js";
 export type { ImageProps } from "./Image.js";
 export { PreviewBridge, PreviewProvider, useEditable, usePreview } from "./preview.js";
 export type { Editable } from "./preview.js";

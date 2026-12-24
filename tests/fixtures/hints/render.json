@@ -1,0 +1,34 @@
+{
+  "$comment": "A field hint's markup in preview (docs/spec/04-schema.md#editor-and-query-metadata, 07-frontend.md#field-hints), run by @aronia-cms/react, @aronia-cms/astro and Aronia.Razor's tests: a muted note named by its field's label and placeholder, addressed like editable(), with no inline style. Nothing renders outside preview or when the read has no hint.",
+  "entry": { "id": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b", "locale": "en" },
+  "cases": [
+    {
+      "name": "a text hint",
+      "path": "heading",
+      "hint": { "label": "Heading", "placeholder": "Give it a heading", "kind": "text" },
+      "attributes": {
+        "class": "aronia-hint",
+        "data-aronia": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b:en:heading",
+        "data-aronia-hint": "",
+        "data-kind": "text",
+        "role": "note",
+        "aria-label": "Heading: Give it a heading"
+      },
+      "text": "Give it a heading"
+    },
+    {
+      "name": "an asset hint",
+      "path": "hero",
+      "hint": { "label": "Hero", "placeholder": "Add a lead image", "kind": "asset" },
+      "attributes": {
+        "class": "aronia-hint",
+        "data-aronia": "0b9f6a52-3c1e-4d7a-9f00-1c2d3e4f5a6b:en:hero",
+        "data-aronia-hint": "",
+        "data-kind": "asset",
+        "role": "note",
+        "aria-label": "Hero: Add a lead image"
+      },
+      "text": "Add a lead image"
+    }
+  ]
+}

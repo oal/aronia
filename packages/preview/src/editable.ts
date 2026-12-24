@@ -2,6 +2,21 @@
 // the components of a list by their key (`sections[k:7Hq2].headline`), so they survive reordering. They render only
 // in preview; outside it the functions return an empty object, which costs nothing.
 
+import type { Edit } from "./views.js";
+
+/** The kind of a field's hint: a plain text, rich-text, asset or component field. */
+export type FieldHintKind = "text" | "richText" | "asset" | "components";
+
+/** A hint on an empty field in preview (`sys.hints`): its label and placeholder in preview's language, and its kind. */
+export interface FieldHint {
+  label: string;
+  placeholder: string;
+  kind: FieldHintKind;
+}
+
+/** A preview read's hints, keyed by `{entryId}:{path}` (docs/spec/06-api.md#field-hints). */
+export type FieldHintMap = Readonly<Record<string, FieldHint>>;
+
 /** What `editable` needs of an entry: its id, locale and fields. */
 export interface EditableEntry {
   id: string;
@@ -34,6 +49,15 @@ export type ComponentIn<E extends EditableEntry, F extends ComponentField<E>> =
 
 /** The attributes an editable region carries: `data-aronia` in preview, nothing outside it. */
 export type EditableAttributes = { "data-aronia"?: string };
+
+/** Where a field's hint of an editable entry or component edit is, or null when the read has none for it. */
+export function hintFor(of: EditableEntry | Edit, path: string): { scope: EditableScope; hint: FieldHint } | null {
+  const scope = typeof of === "function" ? of.scope : entryScope(of);
+  if (scope === null) return null;
+  const hints = typeof of === "function" ? of.hints : (of as { sys?: { hints?: FieldHintMap | null } }).sys?.hints;
+  const hint = hints?.[`${scope.entry}:${scope.prefix}${path}`];
+  return hint !== undefined && hint.placeholder.length > 0 ? { scope, hint } : null;
+}
 
 /** Formats the attribute's value. */
 export function editableRef(entryId: string, locale: string, path: string): string {

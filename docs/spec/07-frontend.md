@@ -1987,12 +1987,56 @@ a focus, and the admin offers the editor.
 the hover rules say (its outline was transparent before), and with `open: "tap"` only the highlight is outlined
 (`data-aronia-taps` on `<html>`), as a touch leaves what it last touched hovered.
 
+### Field hints
+
+*Preview-only placeholders for empty fields.* A preview read that sends `Aronia-Hints: 1` gets `sys.hints` on each
+shaped entry document ([06](06-api.md#field-hints)): the label, placeholder and kind of its empty selected fields that
+declare a placeholder, keyed `{entryId}:{path}` (a shared component's own entry and path from its root; the same
+address rule as [visual editing](#visual-editing), without the locale). The adapter's helpers render a hint only in
+preview and only where the map has the path; outside preview, or when an older host sends no map, they render nothing,
+so published HTML is unchanged and carries no attribute, element or inline style.
+
+- **Helpers.** Core helpers resolve a field's typed path through the same scope `editable()`/`Edit`/`EditScope` use:
+  `@aronia-cms/react`'s `FieldHint` (`<FieldHint of={entry} field="heading" />`, or `of={edit}` in a component view),
+  `@aronia-cms/astro`'s `FieldHint.astro` (the same props; `of` carries `hintFor`'s map), and `Aronia.Razor`'s
+  `<span>` fragment from `@Hint(a => a.Heading)` on `PageTemplate<T>`/`ComponentView<T>` or
+  `@Hint(entry, a => a.Heading)` for an `EntryRead<T>` in a listing. Each renders one `<span class="aronia-hint"
+  data-aronia="{entry}:{locale}:{path}" data-aronia-hint data-kind="{kind}" role="note"
+  aria-label="{label}: {placeholder}">{placeholder}</span>`, with no `style` or script; tests pin those attributes in
+  `tests/fixtures/hints/render.json` and the samples and starters use them.
+- **Kinds.** `text` (null or `""`), `richText` (an empty document), `asset` (null), `components`/`component` (an empty
+  list or null); other kinds stay out, and `[Hidden]`, `[Retired]`, `[ReadOnly]` and fields the reader can't see get no
+  hint. A field with a visibility or a missing permission is absent from the document and never mistaken for empty;
+  write grants aren't consulted (clicking a field the form can't write still shows its refusal).
+- **Overlay.** The hint is a region like any other: clicking it focuses its field (`aronia:focus`), Alt-click copies the
+  `aronia get` command outside the pane, and a double-click or Enter edits a plain-text field in place from `""` (the
+  hint text is never its value; a commit non-empty removes the hint's markup and leaves the typed value, while Escape
+  or an empty commit restores the hint). `aronia:patch` hides a hint when the form types a value and restores it when
+  the value clears; the server's next render replaces either. In a comparison frame (`compare=1` in the link fragment,
+  sent by the admin's compare route) the overlay marks `<html data-aronia-compare>` and its injected sheet hides
+  `.aronia-hint`; a static picture (`static=1`) marks `<html data-aronia-static>` and its sheet hides them too, with
+  no stream or overlay drawn. Hints add no preview protocol message or version.
+- **Style.** The overlay's injected sheet (inside `@layer aronia`) gives `.aronia-hint` a muted colour and italic
+  weight, frames `asset` and `components` hints, and reads the site-overridable custom properties
+  `--aronia-hint-color`, `--aronia-hint-border`, `--aronia-hint-height` (default `8rem`) and `--aronia-hint-radius`.
+  There is no inline style; the site's CSP admits the overlay's style element as it does for outlines.
+- **Language.** The preview token's language (`preview.createToken` takes the person's shown language; the admin
+  includes it in its token key and remakes its tokens when the UI language changes) chooses labels and placeholders
+  with the per-key fallback to the model's `[Display]` text; a preview tab outside the admin uses the token's stored
+  language.
+- **Tests.** `PreviewSiteTests` (Razor), `packages/react/test/hints.test.tsx`, `packages/astro/test/loader.test.ts`,
+  `packages/preview/test/hints.test.ts`, the admin's token tests and `e2e-admin.sh`'s `E2E_ONLY=hints` (preview
+  placeholders, click, in-place edit from empty, patch hide/restore, rich text focus, compare and static frames
+  without hints, Norwegian/dark/phone screenshots).
+
 ### Comparing two frames (M24)
 
 *M24.* The admin's compare route (planned, M24-A2) shows a changeset's page before and after in two frames side by side
 ([13](13-admin.md#comparing-on-the-pages-m24), [12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24),
 [plan](../plans/m24-compare.md)). Like M23's `open`, it is a feature of protocol version 2, not a new version: an overlay that does
 this names `compare` in `aronia:ready`'s `features`, and without it each side sends exactly what it sends today.
+The admin's compare links carry `compare=1` in the fragment beside `static=1` for pictures, which the bootstrap keeps
+in the slot state; a comparison overlay hides field hints ([above](#field-hints)).
 
 - **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths?, blocks?, current?, currentPath? }],
   style, labels }`: the regions of each entry at those paths (the admin names the changed paths only; without `paths`, all of

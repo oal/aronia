@@ -29,6 +29,7 @@
     "./ComponentItem.astro": "./components/ComponentItem.astro",
     "./Image.astro": "./components/Image.astro",
     "./PageTemplate.astro": "./components/PageTemplate.astro",
+    "./FieldHint.astro": "./components/FieldHint.astro",
     "./AroniaPreview.astro": "./components/AroniaPreview.astro",
     "./AroniaStatistics.astro": "./components/AroniaStatistics.astro",
     "./SearchStatistics.astro": "./components/SearchStatistics.astro",

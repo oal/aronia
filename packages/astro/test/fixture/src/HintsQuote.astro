@@ -1,0 +1,10 @@
+---
+import FieldHint from "../../../components/FieldHint.astro";
+import type { ComponentViewProps } from "../../../dist/index.js";
+import type { Quote } from "./model";
+
+type Props = ComponentViewProps<Quote>;
+
+const { fields, edit } = Astro.props;
+---
+<q>{fields.text}<FieldHint of={edit} field="text" /></q>

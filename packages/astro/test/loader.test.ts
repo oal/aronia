@@ -355,6 +355,37 @@ describe("a static Astro build over the loader", () => {
         '<p>Text</p><q id="r">So<span class="page">a1</span></q>',
     );
     expect(main("views/live")).toBe(main("views/preview").replace(/ data-aronia="[^"]*"/g, ""));
+    // Field hints in preview only (hints/preview against hints/live): the shared render fixture's text and asset
+    // hints, addressed in the entry, in a shared component (the page's hint map carried through its edit) and in rich
+    // text; nothing outside preview, no inline style.
+    const hints = main("hints/preview");
+    const render = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/hints/render.json"), "utf8")) as {
+      entry: { id: string };
+      cases: { path: string; attributes: Record<string, string>; text: string }[];
+    };
+    for (const c of render.cases) {
+      const a = c.attributes;
+      const expected = `<span class="${a.class}" data-aronia="${a["data-aronia"]!.replace(render.entry.id, "a1")}" data-aronia-hint data-kind="${a["data-kind"]}" role="${a.role}" aria-label="${a["aria-label"]}">${c.text}</span>`;
+      expect(hints, c.path).toContain(expected);
+    }
+    for (const [address, label, placeholder, kind] of [
+      ["shared:nb:text", "Quotation", "Say it", "text"],
+      ["a1:en:body[k:r].text", "Quotation", "Say it in the text", "text"],
+    ] as const) {
+      expect(hints).toContain('class="aronia-hint"');
+      expect(hints).toContain(`data-aronia="${address}"`);
+      expect(hints).toContain(`data-kind="${kind}"`);
+      expect(hints).toContain('role="note"');
+      expect(hints).toContain(`aria-label="${label}: ${placeholder}"`);
+      expect(hints).toContain(`>${placeholder}</span>`);
+    }
+    // Each hint carries the marker the overlay looks for (Astro prints the boolean attribute without a value).
+    expect(hints.match(/data-aronia-hint(?=[ >])/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+    expect(hints).not.toContain("style=");
+    const live = main("hints/live");
+    expect(live).not.toContain("aronia-hint");
+    expect(live).not.toContain("data-aronia");
+    expect(live).not.toContain("style=");
     // Without the middleware (no locals): the page template leaves the locals alone and pageOf answers null.
     expect(main("views/bare")).toBe(main("views/live").replaceAll('<span class="page">a1</span>', '<span class="page">none</span>'));
     // The structured data: one script, only for the head with absolute URLs, and nothing in it ends the script.

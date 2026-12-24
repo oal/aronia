@@ -102,6 +102,8 @@ export interface EditTarget {
   node: Text;
   ref: EditableRef;
   field: EditableField;
+  /** The region is a placeholder hint (docs/spec/07-frontend.md#field-hints): empty, edited from "". */
+  placeholder?: boolean;
 }
 
 /** An element's children that show something (comments and whitespace-only text aside). */
@@ -129,6 +131,12 @@ export function findEditTarget(target: Element | null, region: MarkRegion | null
   const attributed = typeof target.closest === "function" ? target.closest<HTMLElement>("[data-aronia]") : null;
   if (attributed) {
     ref = parseEditableRef(attributed.getAttribute("data-aronia"));
+    if (attributed.hasAttribute("data-aronia-hint")) {
+      const field = ref ? offers(fields, ref) : null;
+      const content = contentOf(attributed);
+      const hintNode = content.length === 1 && content[0]!.nodeType === 3 ? (content[0] as Text) : null;
+      return ref && field && hintNode ? { element: attributed, node: hintNode, ref, field, placeholder: true } : null;
+    }
     const content = contentOf(attributed);
     // Its text unmarked (stega off), or marked with the attribute's own address (both on).
     const text = content.length === 1 && content[0]!.nodeType === 3 ? (content[0] as Text) : null;
@@ -181,6 +189,8 @@ function readText(element: Element, nbsp: boolean): string {
 
 /** The attributes an edit sets on the region's element, put back as they were when it ends. */
 const EDIT_ATTRIBUTES = ["contenteditable", "role", "aria-label", "aria-multiline", "data-aronia-editing", "spellcheck"] as const;
+/** The attributes a hint's span carries, restored with the hint or removed once it holds a value (class among them). */
+const HINT_ATTRIBUTES = ["class", "data-aronia-hint", "data-kind", "role", "aria-label"] as const;
 
 export interface InPlaceEditOptions {
   doc: Document;
@@ -215,12 +225,28 @@ export class InPlaceEdit {
   private ended = false;
   private readonly nbsp: boolean;
   private readonly listeners: [string, EventListener][] = [];
+  /** The hint a placeholder target showed, restored when the edit ends empty. */
+  private readonly hintText: string | null = null;
 
   constructor(private readonly options: InPlaceEditOptions) {
     const { target } = options;
     this.element = target.element;
     this.node = target.node;
     this.children = [...this.element.childNodes];
+    if (target.placeholder === true) {
+      // A hint is empty: its text is the placeholder, not a value, and editing starts from "". `end` puts its hint
+      // back with its attributes, or leaves the typed value with the hint attributes removed.
+      this.hintText = this.node.data;
+      for (const name of HINT_ATTRIBUTES) this.attributes.set(name, this.element.getAttribute(name));
+      this.lead = "";
+      this.trail = "";
+      this.startValue = "";
+      this.mark = "";
+      this.after = "";
+      this.last = "";
+      this.nbsp = false;
+      return;
+    }
     const data = this.node.data;
     let text = data;
     let mark = "";
@@ -248,8 +274,8 @@ export class InPlaceEdit {
   start(): void {
     const { element, node, options } = this;
     const { doc, target, messages } = options;
-    for (const name of EDIT_ATTRIBUTES) this.attributes.set(name, element.getAttribute(name));
-    // Only the value while it is edited: the template's whitespace and the mark are set aside.
+    for (const name of EDIT_ATTRIBUTES) if (!this.attributes.has(name)) this.attributes.set(name, element.getAttribute(name));
+    // Only the value while it is edited: the template's whitespace and the mark (or the hint's text) are set aside.
     element.replaceChildren(node);
     node.data = this.startValue;
     element.setAttribute("contenteditable", "plaintext-only");
@@ -362,11 +388,23 @@ export class InPlaceEdit {
     for (const [type, listener] of this.listeners) this.element.removeEventListener(type, listener);
     const { element, node } = this;
     const focused = element.ownerDocument.activeElement === element;
+    const restored = this.hintText !== null && value.length === 0;
     element.replaceChildren(...this.children);
-    node.data = this.lead + value + this.trail + (value.length > 0 ? this.mark : "") + this.after;
+    node.data = this.hintText !== null ? (restored ? this.hintText! : value) : this.lead + value + this.trail + (value.length > 0 ? this.mark : "") + this.after;
     for (const [name, before] of this.attributes) {
+      if (this.hintText !== null && !restored && before !== null && HINT_ATTRIBUTES.includes(name as (typeof HINT_ATTRIBUTES)[number])) continue;
       if (before === null) element.removeAttribute(name);
       else element.setAttribute(name, before);
+    }
+    if (this.hintText !== null && !restored) {
+      // A value is in the hint's span now: no longer a placeholder or a note for assistive tech.
+      const classes = (this.attributes.get("class") ?? "").split(/\s+/).filter((c) => c.length > 0 && c !== "aronia-hint");
+      if (classes.length > 0) element.setAttribute("class", classes.join(" "));
+      else element.removeAttribute("class");
+      element.removeAttribute("data-aronia-hint");
+      element.removeAttribute("data-kind");
+      element.removeAttribute("role");
+      element.removeAttribute("aria-label");
     }
     if (focused) element.blur();
     this.options.post(phase, value);

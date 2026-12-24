@@ -45,10 +45,20 @@ export interface PatchedNode {
 /** How many of a field's values the page remembers (the values a node it patched may hold after a refresh). */
 const REMEMBERED = 64;
 
-/** The nodes patched so far, and the values each field has had in the patches (and edits) this page took. */
+/** What a placeholder hint's span looked like before its hint was hidden by an edit or patch. */
+export interface HintNode {
+  text: string;
+  className: string | null;
+  kind: string | null;
+  role: string | null;
+  ariaLabel: string | null;
+}
+
+/** The nodes patched so far, the values each field has had in the patches (and edits) this page took, and hints. */
 export class PatchMemory {
   readonly nodes = new WeakMap<Text, PatchedNode>();
   private readonly values = new Map<string, string[]>();
+  private readonly hints = new WeakMap<Text, HintNode>();
 
   /** Notes values a field has had (by address, `entry:locale:path` with `*` for any locale). */
   remember(address: string, ...values: string[]): void {
@@ -71,6 +81,41 @@ export class PatchMemory {
   take(node: Text, address: string, lead: string, trail: string): void {
     this.nodes.set(node, { address, lead, trail });
   }
+
+  /** Remembers the hint a placeholder span showed, before an edit or patch hides it, so an empty value restores it. */
+  rememberHint(node: Text, element: Element): void {
+    if (this.hints.has(node) || !element.hasAttribute("data-aronia-hint")) return;
+    this.hints.set(node, {
+      text: element.textContent ?? "",
+      className: element.getAttribute("class"),
+      kind: element.getAttribute("data-kind"),
+      role: element.getAttribute("role"),
+      ariaLabel: element.getAttribute("aria-label"),
+    });
+  }
+
+  /** The hint a node was, if it ever was one. */
+  hintOf(node: Text): HintNode | null {
+    return this.hints.get(node) ?? null;
+  }
+}
+
+function showHint(element: Element, hint: HintNode): void {
+  for (const [name, value] of [["class", hint.className], ["data-kind", hint.kind], ["role", hint.role], ["aria-label", hint.ariaLabel]] as const) {
+    if (value === null) element.removeAttribute(name);
+    else element.setAttribute(name, value);
+  }
+  element.setAttribute("data-aronia-hint", "");
+}
+
+function hideHint(element: Element): void {
+  element.removeAttribute("data-aronia-hint");
+  element.removeAttribute("data-kind");
+  element.removeAttribute("role");
+  element.removeAttribute("aria-label");
+  const classes = (element.getAttribute("class") ?? "").split(/\s+/).filter((c) => c.length > 0 && c !== "aronia-hint");
+  if (classes.length > 0) element.setAttribute("class", classes.join(" "));
+  else element.removeAttribute("class");
 }
 
 /** The address patches for a field use: any locale (`*`) for an entry without variants. */
@@ -157,8 +202,31 @@ export function applyPatch(doc: Document, marks: MarkIndex, message: PatchMessag
     if (!names(parseEditableRef(element.getAttribute("data-aronia")), message) || element.childNodes.length !== 1) continue;
     const node = element.firstChild as Text;
     if (node.nodeType !== 3 || hasStega(node.data) || skip(node)) continue;
+    if (element.hasAttribute("data-aronia-hint")) {
+      // The form typed into an empty field shown as a hint: hide the hint and show the value (or keep the hint).
+      if (message.previous !== "" || message.value === "" || element.getAttribute("data-kind") !== "text") continue;
+      memory.rememberHint(node, element);
+      memory.take(node, address, "", "");
+      hideHint(element);
+      if (node.data !== message.value) {
+        node.data = message.value;
+        changed++;
+      }
+      continue;
+    }
     const around = wrapping(node.data, message, memory.nodes.get(node), address, memory);
     if (around === null) continue;
+    const hint = memory.hintOf(node);
+    if (hint !== null && message.value === "") {
+      // Cleared back to empty on a node that was a hint before: show the hint again.
+      showHint(element, hint);
+      memory.take(node, address, "", "");
+      if (node.data !== hint.text) {
+        node.data = hint.text;
+        changed++;
+      }
+      continue;
+    }
     write(node, around.lead + message.value + around.trail, around);
   }
   memory.remember(address, message.value);
