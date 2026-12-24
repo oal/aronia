@@ -145,12 +145,18 @@ internal static class SearchText
     }
 
     /// <summary>A document read with the schema's rules, as index words in <paramref name="config"/>.</summary>
-    public static string Vector(JsonObject document, SearchRules rules, string type, string config) =>
-        Vector(SearchTexts.Collect(document, rules, type), config);
+    public static string Vector(JsonObject document, SearchRules rules, string type, string config)
+    {
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return Vector(SearchTexts.Collect(parsed.RootElement, rules, type), config);
+    }
 
     /// <summary>Compatibility for top-level searchable fields: a document read with rules for <paramref name="fields"/>.</summary>
-    public static string Vector(JsonObject document, IReadOnlyList<SearchField> fields, string config) =>
-        Vector(document, SearchRules.Of("document", [.. fields]), "document", config);
+    public static string Vector(JsonObject document, IReadOnlyList<SearchField> fields, string config)
+    {
+        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
+        return Vector(SearchTexts.Collect(parsed.RootElement, SearchRules.Of("document", [.. fields]), "document"), config);
+    }
 
     /// <summary>How a line of a vector begins, by weight (A, B, C, D).</summary>
     public const string Weights = "*+-.";

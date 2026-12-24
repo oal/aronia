@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json.Nodes;
 using Npgsql;
 using NpgsqlTypes;
 using Aronia.Postgres;
@@ -17,7 +16,7 @@ public sealed class VectorState
 }
 
 /// <summary>A published document as the indexer reads it.</summary>
-public sealed record PublishedText(string? SiteId, Guid EntryId, string Locale, string Type, string Visibility, JsonObject Document);
+public sealed record PublishedText(string? SiteId, Guid EntryId, string Locale, string Type, string Visibility, string Document);
 
 /// <summary>One chunk to store: its document's key, its position, its text's hash and its embedding.</summary>
 public sealed record VectorChunk(string? SiteId, Guid EntryId, string Locale, int Chunk, string Type, string Visibility, byte[] TextHash, float[] Embedding);
@@ -198,7 +197,7 @@ public sealed class VectorStore : IAsyncDisposable
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             rows.Add(new PublishedText(reader.IsDBNull(0) ? null : reader.GetString(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetString(4),
-                JsonNode.Parse(reader.GetString(5))!.AsObject()));
+                reader.GetString(5)));
         }
         return rows;
     }

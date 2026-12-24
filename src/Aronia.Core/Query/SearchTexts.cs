@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Reading;
 
@@ -112,12 +111,15 @@ public static class SearchTexts
     /// <summary>How much text nested components and plain objects contribute to one entry's search text, in characters (code points), cut in document order.</summary>
     public const int NestedTextLimit = 100_000;
 
-    /// <summary>Reads a document once with the entry type's search rules.</summary>
-    public static SearchDocumentText Collect(JsonObject document, SearchRules rules, string type)
+    /// <summary>The searchable text of a title alone (a synthetic document with no fields).</summary>
+    public static SearchWeightedText Title(string? title)
     {
-        ArgumentNullException.ThrowIfNull(document);
-        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
-        return Collect(parsed.RootElement, rules, type);
+        var weighted = new WeightedTextBuilder();
+        if (title is not null)
+        {
+            weighted.Add("A", title);
+        }
+        return weighted.Build();
     }
 
     /// <summary>Reads a stored document once with the entry type's search rules, from the parsed JSON.</summary>
@@ -140,14 +142,6 @@ public static class SearchTexts
     /// Reads a document's searchable text per weight only: what indexing a draft searches, without its parts or the
     /// text snippets are excerpted from.
     /// </summary>
-    public static SearchWeightedText CollectWeighted(JsonObject document, SearchRules rules, string type)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-        using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);
-        return CollectWeighted(parsed.RootElement, rules, type);
-    }
-
-    /// <summary><see cref="CollectWeighted(JsonObject, SearchRules, string)"/>, from the parsed JSON.</summary>
     public static SearchWeightedText CollectWeighted(JsonElement document, SearchRules rules, string type)
     {
         ArgumentNullException.ThrowIfNull(rules);
@@ -486,15 +480,6 @@ public static class SearchTexts
     private static string? Text(JsonElement node) => node.ValueKind == JsonValueKind.String ? node.GetString() : null;
 
     /// <summary>A JSON value as Postgres' <c>-&gt;&gt;</c> reads it: a string as itself, null as null, anything else as its JSON text.</summary>
-    public static string? StringOf(JsonNode? node) => node switch
-    {
-        null => null,
-        JsonValue value when value.GetValueKind() == JsonValueKind.Null => null,
-        JsonValue value when value.GetValueKind() == JsonValueKind.String && value.TryGetValue<string>(out var text) => text,
-        _ => node.ToJsonString(),
-    };
-
-    /// <summary><see cref="StringOf(JsonNode?)"/>, on parsed JSON.</summary>
     public static string? StringOf(JsonElement node) => node.ValueKind switch
     {
         JsonValueKind.Undefined or JsonValueKind.Null => null,
@@ -513,16 +498,6 @@ public static class SearchTexts
     }
 
     /// <summary>The plain-text value a searchable field contributes, or null when it has none (the same rule as a top-level field).</summary>
-    public static string? PlainText(JsonNode? value) => value switch
-    {
-        null => null,
-        JsonValue v when v.GetValueKind() == JsonValueKind.String => v.TryGetValue<string>(out var text) ? text : null,
-        JsonValue v when v.GetValueKind() == JsonValueKind.Null => null,
-        JsonValue => value.ToJsonString(),
-        _ => null,
-    };
-
-    /// <summary><see cref="PlainText(JsonNode?)"/>, on parsed JSON.</summary>
     public static string? PlainText(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.Undefined or JsonValueKind.Null => null,

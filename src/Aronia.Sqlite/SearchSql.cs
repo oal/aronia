@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Aronia.Query;
 using Aronia.Storage;
@@ -356,6 +355,6 @@ internal static class SearchSql
             }
             _asked[(config, query)] = terms = new SearchTerms(config, query);
         }
-        return !terms.IsEmpty && terms.Rank(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], config), null) is not null;
+        return !terms.IsEmpty && terms.Rank(SearchText.Vector(SearchTexts.Title(text), config), null) is not null;
     }
 }
