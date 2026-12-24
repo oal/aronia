@@ -216,6 +216,8 @@ public static class ReasonCatalog
         Info(UnavailableReason.SchemaPending, "The content model's schema hasn't been applied to this database yet.", "Run schema.apply, or restart the host so it applies the plan."),
         Info(UnavailableReason.SchemaAhead, "The database runs a newer schema this host can't safely run beside.", "Deploy the newer model."),
         Info(UnavailableReason.QueryTimeout, "A Query API read ran longer than the statement timeout (Aronia:Query:StatementTimeout).", "Narrow the query: a smaller limit, a more selective where, fewer expansions."),
+        Info(UnavailableReason.ConfirmationTimeout, "A person didn't answer the MCP server's confirmation question within the confirm token's ten minutes, so the call ended. Nothing changed.",
+            "Ask again, or show the user the dry run and call again with its confirm token; a new dry run issues a new one."),
         Info(UnavailableReason.EmailUnavailable, "Email can't go out here: no sender (Aronia:Email), no sign-in pages to link to (AddIdentity), or the send failed.", "Configure Aronia:Email and Aronia:Identity:Issuer, then try again."),
         Info(UnavailableReason.EmbeddingsUnavailable, "The embedding provider vector search uses didn't answer.", "Try again, or search with mode=fts; check the provider (Aronia:Search:Vector)."),
         Info(UnavailableReason.SyncSourceUnavailable, "The sync source didn't answer, refused the token, or answered something that isn't its change feed.",

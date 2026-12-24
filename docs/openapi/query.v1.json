@@ -3026,6 +3026,7 @@
               "concurrentChange",
               "configuredInCode",
               "confirmTokenRequired",
+              "confirmationTimeout",
               "connection",
               "contentChanged",
               "conversationTooLong",
@@ -4022,6 +4023,12 @@
             "reason": "queryTimeout",
             "description": "A Query API read ran longer than the statement timeout (Aronia:Query:StatementTimeout).",
             "hint": "Narrow the query: a smaller limit, a more selective where, fewer expansions."
+          },
+          {
+            "code": "unavailable",
+            "reason": "confirmationTimeout",
+            "description": "A person didn't answer the MCP server's confirmation question within the confirm token's ten minutes, so the call ended. Nothing changed.",
+            "hint": "Ask again, or show the user the dry run and call again with its confirm token; a new dry run issues a new one."
           },
           {
             "code": "unavailable",
