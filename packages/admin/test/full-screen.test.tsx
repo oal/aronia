@@ -238,7 +238,7 @@ describe("the full-screen preview", () => {
     expect(src.searchParams.get("path")).toBe("/news/hello");
     expect(src.hash).toContain(`admin=${encodeURIComponent(window.location.origin)}`);
     expect(src.hash).toMatch(/slot=[A-Za-z0-9]{12}/);
-    expect(fake.calls.find((c) => pathOf(c) === `${BASE}/preview-tokens`)?.body).toEqual({ site: "main", changesets: [CS] });
+    expect(fake.calls.find((c) => pathOf(c) === `${BASE}/preview-tokens`)?.body).toEqual({ site: "main", changesets: [CS], language: "en" });
     // No shell: no sidebar, sections or top line.
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
     expect(screen.queryByTestId("working-in")).toBeNull();
