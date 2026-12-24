@@ -36,6 +36,9 @@ internal static class Sql
     public static NpgsqlParameter NullableJsonb(JsonNode? node) =>
         node is null ? new() { Value = DBNull.Value, NpgsqlDbType = NpgsqlDbType.Jsonb } : Jsonb(node);
 
+    public static NpgsqlParameter NullableJsonbText(string? json) =>
+        new() { Value = (object?)json ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Jsonb };
+
     public static NpgsqlParameter NullTextArray() => new() { Value = DBNull.Value, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text };
 
     public static NpgsqlParameter NullUuidArray() => new() { Value = DBNull.Value, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid };

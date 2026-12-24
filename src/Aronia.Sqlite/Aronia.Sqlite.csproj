@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Sqlite.Tests" />
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
     <InternalsVisibleTo Include="Aronia.TestStorage" />
     <InternalsVisibleTo Include="Aronia.Testing" />
   </ItemGroup>

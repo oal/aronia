@@ -77,6 +77,22 @@ public sealed partial record Bulletin : IEntry
     public string? Title { get; init; }
 }
 
+
+/// <summary>A localized entry whose [Title] field can be cleared to null.</summary>
+[Entry("clearable"), Localized]
+public sealed partial record ClearableTitle : IEntry
+{
+    [Title]
+    public string? Name { get; init; }
+}
+
+/// <summary>A localized entry without [Title]: its title is null when its first text field is empty.</summary>
+[Entry("unmarked"), Localized]
+public sealed partial record UnmarkedTitle : IEntry
+{
+    public string? Label { get; init; }
+}
+
 public enum EssayKind
 {
     Story,

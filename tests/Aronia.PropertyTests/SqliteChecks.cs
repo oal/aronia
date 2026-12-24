@@ -52,11 +52,17 @@ internal static class SqliteChecks
             SELECT t.value ->> 'key' FROM (SELECT manifest FROM schema_revisions ORDER BY number DESC LIMIT 1) r, json_each(r.manifest -> 'types') t
             WHERE t.value -> 'route' ->> 'tree'
         ), titles AS (
-            SELECT v.shared, k.entry_id, k.locale, substr(nullif(fold(coalesce(
-                       (SELECT min(dd.doc -> 'sys' ->> 'title') FROM draft_documents dd
-                        WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
-                          AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone),
-                       (SELECT min(pd.doc -> 'sys' ->> 'title') FROM published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale))), ''), 1, 200) AS title
+            SELECT v.shared, k.entry_id, k.locale,
+                   CASE
+                       WHEN EXISTS (SELECT 1 FROM draft_documents dd
+                                    WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
+                                      AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone)
+                       THEN (SELECT min(nullif(dd.sort_keys ->> '$."sys.title"', '!!')) FROM draft_documents dd
+                             WHERE (v.shared OR NOT EXISTS (SELECT 1 FROM parts pi WHERE pi.entry_id = k.entry_id AND pi.locale = '' AND pi.first_published_at IS NOT NULL))
+                               AND dd.layer_id = '00000000-0000-0000-0000-000000000000' AND dd.entry_id = k.entry_id AND dd.locale = k.locale AND NOT dd.tombstone)
+                       WHEN EXISTS (SELECT 1 FROM published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale)
+                       THEN (SELECT min(nullif(pd.sort_keys ->> '$."sys.title"', '!!')) FROM published_documents pd WHERE pd.entry_id = k.entry_id AND pd.locale = k.locale)
+                   END AS title
             FROM (SELECT DISTINCT entry_id, locale FROM draft_documents UNION SELECT entry_id, locale FROM published_documents) k
             CROSS JOIN views v
             WHERE k.entry_id IN {Ids}

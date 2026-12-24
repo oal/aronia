@@ -45,6 +45,7 @@ public sealed class ListingTests
 
     [Theory]
     [InlineData("landingPage", "-publishedAt", null, "published_documents_listing (site_id=? AND type=? AND locale=?)")]
+    [InlineData("landingPage", "title", null, "published_documents_title (site_id=? AND type=? AND locale=?)")]
     [InlineData("landingPage", "-publishedAt", """{ "parent": "01990000-0000-7000-8000-000000000001" }""", "published_documents_parent (site_id=? AND locale=? AND <expr>=?)")]
     [InlineData("article", "publishedOn", null, "aronia_f_article_publishedOn (site_id=? AND locale=? AND <expr>>?)")]
     [InlineData("article", "-publishedOn", """{ "publishedOn": { "gte": "2027-02-01" } }""", "aronia_f_article_publishedOn (site_id=? AND locale=? AND <expr>>?)")]

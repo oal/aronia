@@ -575,7 +575,7 @@ public sealed class AdminFoundationTests : IDisposable
             if (!SqliteTestStorage.Selected)
             {
                 var walked = await All(query, walk: true);
-                Assert.True(walked.SequenceEqual(keyed), $"{asked}: walk [{string.Join(", ", walked)}], keys [{string.Join(", ", keyed)}]");
+                Assert.True(walked.SequenceEqual(keyed), $"{asked}: walk [{string.Join(", ", walked.Select(id => numbers[id]))}], keys [{string.Join(", ", keyed.Select(id => numbers[id]))}]");
             }
             compared++;
             if (keyed.Count > 0)
@@ -593,12 +593,9 @@ public sealed class AdminFoundationTests : IDisposable
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllTextAsync(path, answers.ToString(), TestContext.Current.CancellationToken);
         }
-        // Titles sort by code point on SQLite and by the database's language on Postgres, so those that begin with Å are compared apart.
-        var elsewhere = new[] { bjorn, fjell }.Select(id => numbers[Guid.Parse(id)].ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
-        string[] Comparable(string line) => !SqliteTestStorage.Selected || !line.Contains("title ", StringComparison.Ordinal) ? [line]
-            : [string.Join(' ', line.Split(' ').Except(elsewhere)), .. line.Split(' ').Intersect(elsewhere).Order()];
-        Assert.Equal((await File.ReadAllLinesAsync(path, TestContext.Current.CancellationToken)).SelectMany(Comparable),
-            answers.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).SelectMany(Comparable));
+        // Titles sort by the stored key's bytes on both storages, so both answer alike.
+        Assert.Equal(await File.ReadAllLinesAsync(path, TestContext.Current.CancellationToken),
+            answers.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }
 
     [Fact]

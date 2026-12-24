@@ -73,6 +73,10 @@ public sealed partial class SchemaFollower(IStorage storage, SchemaRegistry regi
                     return Wait();
                 }
             }
+            if (await session.Content.GetSortKeysMarkerAsync(cancellationToken).ConfigureAwait(false) != Content.DocumentSortKeys.CurrentMarker)
+            {
+                return Wait();
+            }
         }
         if (latest.Hash != view.Latest || view.Unreadable is not null)
         {

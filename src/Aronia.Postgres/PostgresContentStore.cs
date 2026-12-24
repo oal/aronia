@@ -687,18 +687,18 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         TouchFindKeyTitles(document.EntryId);
         await WriteAsync(
             $"""
-            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key, visibility)
-            SELECT $1, $2, $3, $4, $5, $9, $6, $7, $8, {EtagOf("$5::jsonb")}, p.parent_id, p.sort_key, e.effective_visibility
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key, sort_keys, visibility)
+            SELECT $1, $2, $3, $4, $5, $9, $6, $7, $8, {EtagOf("$5::jsonb")}, p.parent_id, p.sort_key, $10, e.effective_visibility
             FROM entries e LEFT JOIN placements p ON p.entry_id = $2 AND p.site_id = $1
             WHERE e.id = $2
             ON CONFLICT ON CONSTRAINT published_documents_key DO UPDATE SET
                 type = EXCLUDED.type, doc = EXCLUDED.doc, ref_ids = EXCLUDED.ref_ids, cache_tags = EXCLUDED.cache_tags,
                 schema_hash = EXCLUDED.schema_hash, published_at = EXCLUDED.published_at, etag = EXCLUDED.etag,
-                parent_id = EXCLUDED.parent_id, sort_key = EXCLUDED.sort_key, visibility = EXCLUDED.visibility
+                parent_id = EXCLUDED.parent_id, sort_key = EXCLUDED.sort_key, sort_keys = EXCLUDED.sort_keys, visibility = EXCLUDED.visibility
             """,
             ct, Sql.Text(document.SiteId), Sql.Uuid(document.EntryId), Sql.Text(document.Locale), Sql.Text(document.Type),
             Sql.Jsonb(document.DocumentJson), Sql.TextArray(document.CacheTags), Sql.Text(document.SchemaHash),
-            Sql.Time(document.PublishedAt), Sql.UuidArray(document.RefIds)).ConfigureAwait(false);
+            Sql.Time(document.PublishedAt), Sql.UuidArray(document.RefIds), Sql.NullableJsonbText(document.SortKeysJson)).ConfigureAwait(false);
     }
 
     public async ValueTask DeletePublishedDocumentsAsync(Guid entryId, IReadOnlyCollection<DocumentKey> keep, CancellationToken ct)
@@ -1257,15 +1257,15 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         {
             await WriteAsync(
                 $"""
-                INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, visibility)
-                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10, $11, $13, {EtagOf("$7::jsonb")}, $14 WHERE {current}
+                INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, visibility, sort_keys)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10, $11, $13, {EtagOf("$7::jsonb")}, $14, $15 WHERE {current}
                 ON CONFLICT ON CONSTRAINT draft_documents_key DO UPDATE SET tombstone = EXCLUDED.tombstone, type = EXCLUDED.type, doc = EXCLUDED.doc,
                     ref_ids = EXCLUDED.ref_ids, cache_tags = EXCLUDED.cache_tags, schema_hash = EXCLUDED.schema_hash, published_at = EXCLUDED.published_at, etag = EXCLUDED.etag,
-                    visibility = EXCLUDED.visibility
+                    visibility = EXCLUDED.visibility, sort_keys = EXCLUDED.sort_keys
                 """,
                 ct, Sql.Uuid(d.LayerId), Sql.Text(d.SiteId), Sql.Uuid(d.EntryId), Sql.Text(d.Locale), Sql.Bool(d.Tombstone), Sql.Text(d.Type),
                 Sql.Jsonb(d.DocumentJson), Sql.UuidArray(d.RefIds), Sql.Long(sourceRevision), Sql.TextArray(d.CacheTags), Sql.Text(d.SchemaHash), Sql.Uuid(changesetId),
-                Sql.Time(d.PublishedAt), Sql.Text(d.Visibility)).ConfigureAwait(false);
+                Sql.Time(d.PublishedAt), Sql.Text(d.Visibility), Sql.NullableJsonbText(d.SortKeysJson)).ConfigureAwait(false);
         }
         foreach (var r in routes)
         {

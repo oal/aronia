@@ -257,7 +257,11 @@ internal static class DraftProjection
             }
             var refIds = ValueWalker.References(ctx.Schema, type, fields).Select(r => r.Target).Distinct().ToList();
             documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, false, entry.Type, doc.ToJsonString(), refIds, [$"e:{entry.Id}"],
-                ctx.Schema.Hash, main.Part.PublishedAt) { Visibility = visibility ??= await EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false) });
+                ctx.Schema.Hash, main.Part.PublishedAt)
+            {
+                Visibility = visibility ??= await EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false),
+                SortKeysJson = DocumentSortKeys.ToJson(document.Sys.Title, locale),
+            });
         }
         return (documents, routes);
     }

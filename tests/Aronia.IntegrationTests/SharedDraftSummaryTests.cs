@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Content;
 using Aronia.Media.NetVips;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -181,9 +182,9 @@ public sealed class SharedDraftSummaryTests : IDisposable
         var changeset = await Cs.CreateAsync(host, "Spring");
         await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RunAsync(Ct);
 
-        Assert.Equal("lake", await Database.ScalarTextAsync(host, "SELECT title_key FROM aronia.entry_find_keys WHERE NOT shared AND locale = '' AND entry_id = $1::uuid", drafted));
+        Assert.Equal(SortKeys.Of("Lake", "en"), await Database.ScalarTextAsync(host, "SELECT title_key FROM aronia.entry_find_keys WHERE NOT shared AND locale = '' AND entry_id = $1::uuid", drafted));
         Assert.Equal("old-draft.jpg", await Database.ScalarTextAsync(host, "SELECT doc -> 'sys' ->> 'title' FROM aronia.draft_documents WHERE entry_id = $1::uuid", untitled));
-        Assert.Equal("old-draft.jpg", await Database.ScalarTextAsync(host, "SELECT title_key FROM aronia.entry_find_keys WHERE shared AND locale = '' AND entry_id = $1::uuid", untitled));
+        Assert.Equal(SortKeys.Of("old-draft.jpg", "en"), await Database.ScalarTextAsync(host, "SELECT title_key FROM aronia.entry_find_keys WHERE shared AND locale = '' AND entry_id = $1::uuid", untitled));
         var hit = Assert.Single((await host.Authoring.GetJson("entries/search?q=old-draft.jpg")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!;
         Assert.Equal(untitled, (string?)hit["entry"]!["id"]);
         var byTitle = (await host.Authoring.GetJson($"entries?type=image&changeset={changeset}&sort=title")).Expect(HttpStatusCode.OK).Json;

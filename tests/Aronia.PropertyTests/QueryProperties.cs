@@ -592,6 +592,14 @@ public sealed class QueryProperties
                 }
             }
 
+            // The last changeset changes a published page, so its version overlay stores a document (the startup
+            // sort-key invariant checks every stored overlay's key).
+            await api.SendAsync(HttpMethod.Patch, $"entries/{root}", new JsonObject
+            {
+                ["changeset"] = changesets[1],
+                ["set"] = new JsonObject { ["heading"] = "Home after" },
+            }, HttpStatusCode.OK);
+
             var token = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens",
                 new JsonObject { ["site"] = "main", ["shared"] = true, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) }, HttpStatusCode.Created))["secret"]!;
             var preview = await ReadSiteAsync(api, token);
@@ -633,6 +641,12 @@ public sealed class QueryProperties
                 {
                     Assert.True(JsonNode.DeepEquals(value, expected[name]), $"{side} {name}:\noverlay  {value?.ToJsonString()}\nexpected {expected[name]?.ToJsonString()}");
                 }
+            }
+            await Invariants.CheckSortKeysAsync(host.ConnectionString);
+            await using (var connection = await TestDb.OpenAsync(host.ConnectionString))
+            {
+                await using var command = connection.Command("SELECT count(*) FROM aronia.overlay_documents");
+                Assert.True((long)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))! > 0, "The version overlays stored no documents to check.");
             }
             if (hosts)
             {

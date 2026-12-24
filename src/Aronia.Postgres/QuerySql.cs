@@ -58,14 +58,14 @@ internal sealed class QuerySql
     {
         PublishedSource => "(SELECT pd.*, 0::bigint AS priority FROM published_documents pd)",
         StackSource stack => $"""
-            (SELECT pd.site_id, pd.entry_id, pd.locale, pd.type, pd.visibility, pd.doc, pd.head, pd.published_at, 0::bigint AS priority
+            (SELECT pd.site_id, pd.entry_id, pd.locale, pd.type, pd.visibility, pd.doc, pd.head, pd.published_at, pd.sort_keys, 0::bigint AS priority
              FROM published_documents pd
              WHERE NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({Layers(stack)}) AND x.entry_id = pd.entry_id AND x.locale = pd.locale
                                AND x.site_id IS NOT DISTINCT FROM pd.site_id){StoredAnti(stack)}
              UNION ALL
-             SELECT top.site_id, top.entry_id, top.locale, top.type, top.visibility, top.doc, top.head, top.published_at, top.priority FROM (
+             SELECT top.site_id, top.entry_id, top.locale, top.type, top.visibility, top.doc, top.head, top.published_at, top.sort_keys, top.priority FROM (
                  SELECT DISTINCT ON (dd.site_id, dd.entry_id, dd.locale, dd.type) dd.site_id, dd.entry_id, dd.locale, dd.type, dd.visibility, dd.doc, dd.head, dd.published_at,
-                        dd.tombstone, layer.n AS priority
+                        dd.sort_keys, dd.tombstone, layer.n AS priority
                  FROM draft_documents dd JOIN unnest({Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
                  ORDER BY dd.site_id, dd.entry_id, dd.locale, dd.type, layer.n DESC
              ) top WHERE NOT top.tombstone{OverlaidDocuments(stack)})
@@ -103,7 +103,7 @@ internal sealed class QuerySql
 
                  AND NOT EXISTS (SELECT 1 FROM {relation} WHERE o.entry_id = top.entry_id AND o.locale = top.locale AND o.site_id IS NOT DISTINCT FROM top.site_id)
              UNION ALL
-             SELECT o.site_id, o.entry_id, o.locale, o.type, o.visibility, o.doc, o.head, o.published_at, o.priority FROM {relation} WHERE NOT o.tombstone
+             SELECT o.site_id, o.entry_id, o.locale, o.type, o.visibility, o.doc, o.head, o.published_at, o.sort_keys, o.priority FROM {relation} WHERE NOT o.tombstone
             """;
     }
 
@@ -112,7 +112,7 @@ internal sealed class QuerySql
     /// <c>$n</c>), so the relation can sit in any statement whatever its parameters, and content can't break out of it.
     /// </summary>
     public static string OverlayDocuments(StackOverlay overlay) => overlay.Stored is { } stored
-        ? $"(SELECT s.site_id, s.entry_id, s.locale, s.type, s.visibility, s.tombstone, s.doc, s.head, s.published_at, 1::bigint AS priority FROM overlay_documents s WHERE s.layer_id = {Layer(stored)}) AS o"
+        ? $"(SELECT s.site_id, s.entry_id, s.locale, s.type, s.visibility, s.tombstone, s.doc, s.head, s.published_at, s.sort_keys, 1::bigint AS priority FROM overlay_documents s WHERE s.layer_id = {Layer(stored)}) AS o"
         : $"(SELECT r.*, document_head(r.doc) AS head FROM jsonb_to_recordset({Json(overlay.Documents, (w, d) =>
         {
             w.WriteString("site_id", d.SiteId);
@@ -127,8 +127,17 @@ internal sealed class QuerySql
             {
                 w.WriteString("published_at", at);
             }
+            w.WritePropertyName("sort_keys");
+            if (d.SortKeysJson is { } keys)
+            {
+                w.WriteRawValue(keys);
+            }
+            else
+            {
+                w.WriteNullValue();
+            }
             w.WriteNumber("priority", d.Priority);
-        })}) AS r(site_id text, entry_id uuid, locale text, type text, visibility text, tombstone boolean, doc jsonb, published_at timestamptz, priority bigint)) AS o";
+        })}) AS r(site_id text, entry_id uuid, locale text, type text, visibility text, tombstone boolean, doc jsonb, published_at timestamptz, sort_keys jsonb, priority bigint)) AS o";
 
     /// <summary>The overlay's routes as a relation <c>o</c> (see <see cref="OverlayDocuments"/>).</summary>
     public static string OverlayRoutes(StackOverlay overlay) => overlay.Stored is { } stored
@@ -274,7 +283,7 @@ internal sealed class QuerySql
         SystemField.UpdatedAt => new("((d.head -> 'sys' ->> 'updatedAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.CreatedAt => new("((d.head -> 'sys' ->> 'createdAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.FirstPublishedAt => new("((d.head -> 'sys' ->> 'firstPublishedAt')::timestamptz)", "timestamptz", key.Descending),
-        SystemField.Title => new("(d.head -> 'sys' ->> 'title')", "text", key.Descending),
+        SystemField.Title => new("(nullif(d.sort_keys ->> 'sys.title', '!!') COLLATE \"C\")", "text", key.Descending),
         null => new(DocumentSql.Scalar(key.Field.Content!.Key), "jsonb", key.Descending),
         _ => throw new InvalidOperationException($"'{key.Field.Name}' isn't sortable."),
     };
