@@ -56,7 +56,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
                 await ctx.Content.LockDraftRoutesAsync(ChangesetRules.SharedLayer, ct).ConfigureAwait(false);
             }
             var after = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);
-            await DraftProjection.RefreshAsync(ctx, [after.Entry.Id], ct, lockDraftRoutes: !movedParent).ConfigureAwait(false);
+            await DraftProjection.RefreshAsync(ctx, [after.Entry.Id], ct, lockDraftRoutes: !movedParent, moving: movedParent).ConfigureAwait(false);
             ctx.Emit(EventTypes.EntryMoved, after.Entry.Id, new EntryMovedPayload(after.Entry.Type, after.Entry.SiteId, parent, [], []), AroniaJson.Context.EntryMovedPayload);
             return Unpublishing.Result(ctx, await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false), unchanged: false);
         }

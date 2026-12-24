@@ -1677,7 +1677,7 @@ internal sealed partial class PostgresContentStore
             MapDraftRoute, ct, Sql.UuidArray(entryIds), Sql.Uuid(layerId)).ConfigureAwait(false);
 
     internal static readonly string DraftRouteLockRowsSql =
-        $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = ANY($1) AND entry_id = ANY($2) AND kind = 'canonical' AND derived_from IS NULL " +
+        $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = ANY($1) AND entry_id = ANY($2) AND kind = 'canonical' " +
         "UNION ALL " +
         $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = ANY($1) AND derived_from = ANY($2) " +
         "UNION ALL " +

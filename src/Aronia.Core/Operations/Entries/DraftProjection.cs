@@ -248,14 +248,14 @@ internal static class DraftProjection
     }
 
     /// <summary>
-    /// Whether the page's rows in the layer need its exclusive lock: it has routes derived from it, its own route's last
-    /// segment (its slug) differs from its current slug, or its first path is in a layer with a mount of its own. A tree
-    /// page's slug is changed only by its own writers, which hold its entry lock, so reading the rows before the lock is
-    /// safe.
+    /// Whether the page's rows in the layer need its exclusive lock: it has routes derived from or for it, its own route's
+    /// last segment (its slug) differs from its current slug, any unpublished locale has no own route there yet, or its
+    /// first path is in a layer with a mount of its own. A tree page's slug is changed only by its own writers, which
+    /// hold its entry lock, so reading the rows before the lock is safe.
     /// </summary>
     private static bool NeedsExclusiveWithRows(LoadedEntry loaded, SiteDefinition site, IEnumerable<DraftRouteRow> rows)
     {
-        if (rows.Any(r => r.DerivedFrom == loaded.Entry.Id))
+        if (rows.Any(r => r.DerivedFrom == loaded.Entry.Id || (r.DerivedFrom is not null && r.EntryId == loaded.Entry.Id)))
         {
             return true;
         }
@@ -272,7 +272,10 @@ internal static class DraftProjection
                 }
             }
         }
-        return own.Count == 0 && rows.Any(r => r.Kind == RouteRow.Mount && r.SiteId == site.Id);
+        var firstPath = loaded.Type.HasVariants
+            ? loaded.Variants.Any(v => v.Value.Published is null && !own.ContainsKey(v.Key))
+            : loaded.Invariant.Published is null && own.Count == 0;
+        return (own.Count == 0 && rows.Any(r => r.Kind == RouteRow.Mount && r.SiteId == site.Id)) || firstPath;
     }
 
     private static async ValueTask<bool> NeedsExclusiveLayerAsync(OperationContext ctx, LoadedEntry loaded, Guid layerId, IReadOnlyList<ChangeRow> changes,
@@ -517,8 +520,10 @@ internal static class DraftProjection
     /// exclusively for a layer whose projection changes a path or whose drafts are dropped, shared for the rest, chosen
     /// from each entry's own rows; above a quarter of the server's lock table they become one global exclusive lock.
     /// <paramref name="publishing"/> is the changeset being published, whose layer is deleted after the writes.
+    /// <paramref name="moving"/> is a move of the entry to another parent, which changes its path in every layer that
+    /// drafts it.
     /// </summary>
-    public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct, bool lockDraftRoutes = true, Guid? publishing = null)
+    public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct, bool lockDraftRoutes = true, Guid? publishing = null, bool moving = false)
     {
         List<Guid> ids = [.. entryIds.Distinct()];
         var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
@@ -550,6 +555,10 @@ internal static class DraftProjection
         var layers = keep.Values.SelectMany(v => v).Select(layer => layer ?? ChangesetRules.SharedLayer).Distinct().ToList();
         var lockLayers = deriving.SelectMany(input => keep[input.Entry.Id]).Select(layer => layer ?? ChangesetRules.SharedLayer).Distinct().ToList();
         var exclusiveLayers = new HashSet<Guid>(droppedLayers);
+        if (moving)
+        {
+            exclusiveLayers.UnionWith(lockLayers);
+        }
         if (publishing is { } publishedLayer && lockLayers.Contains(publishedLayer))
         {
             // The changeset being published has its content deleted after the writes; take its layer exclusively from the
@@ -578,7 +587,7 @@ internal static class DraftProjection
             var lockRows = await ctx.Content.GetDraftRouteLockRowsAsync(
                 [.. rowChecks.Select(c => c.Layer).Distinct()], [.. rowChecks.Select(c => c.Loaded.Entry.Id).Distinct()],
                 [.. rowChecks.Select(c => c.RowsFor!.Id).Distinct()], ct).ConfigureAwait(false);
-            var own = lockRows.Where(r => r.Kind == RouteRow.Canonical && r.DerivedFrom is null).ToLookup(r => (r.LayerId, r.EntryId));
+            var canonical = lockRows.Where(r => r.Kind == RouteRow.Canonical).ToLookup(r => (r.LayerId, r.EntryId));
             var derived = lockRows.Where(r => r.DerivedFrom is not null).ToLookup(r => (r.LayerId, r.DerivedFrom!.Value));
             var mountRows = lockRows.Where(r => r.Kind == RouteRow.Mount).ToLookup(r => (r.LayerId, r.SiteId));
             for (var i = 0; i < checks.Count; i++)
@@ -588,7 +597,7 @@ internal static class DraftProjection
                 {
                     continue;
                 }
-                var rows = own[(check.Layer, check.Loaded.Entry.Id)].Concat(derived[(check.Layer, check.Loaded.Entry.Id)]).Concat(mountRows[(check.Layer, site.Id)]);
+                var rows = canonical[(check.Layer, check.Loaded.Entry.Id)].Concat(derived[(check.Layer, check.Loaded.Entry.Id)]).Concat(mountRows[(check.Layer, site.Id)]);
                 if (NeedsExclusiveWithRows(check.Loaded, site, rows))
                 {
                     checks[i] = check with { Exclusive = true };

@@ -1247,7 +1247,11 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   lock and of its layer's own lock before reading them, and its layer's exclusive lock too when it moves a page, changes a path
   (a slug or route field, a move, a new locale), drafts a reference prefix or mount settings, or removes its drafts; that is
   chosen before the lock from the entry's own rows in the layer (its draft route's last segment against its slug, routes derived
-  from it) and its drafts, so ordinary writes never upgrade a shared layer lock. A publish
+  from it or for it, any unpublished locale with no own route there yet, a first path where the layer has a mount) and its
+  drafts, so ordinary writes never upgrade a shared layer lock. Moving an unpublished page to another parent in the shared
+  draft takes every layer drafting it exclusively, since its path changes there. A plan naming an existing changeset takes
+  the placement locks its steps need after locking its entries and before taking that changeset's layer exclusively and
+  before its first step, in a run's chunk too. A publish
   holds the global exclusive lock when its changes can move other entries' drafted documents or routes (a path, place,
   visibility, anchor, reference prefix or mount), and then projects the late drafts again without their entry locks, so neither
   misses what the other writes. When publishing drops an entry's own draft in a layer (its drafts were published or spent), it

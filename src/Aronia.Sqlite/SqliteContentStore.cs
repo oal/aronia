@@ -1587,7 +1587,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         {
             // One page's projection: equalities use the entry, derived and mount indexes (a list of keys would scan).
             return await ListAsync(
-                $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = $1 AND entry_id = $2 AND kind = 'canonical' AND derived_from IS NULL " +
+                $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = $1 AND entry_id = $2 AND kind = 'canonical' " +
                 "UNION ALL " +
                 $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = $1 AND derived_from = $2 " +
                 "UNION ALL " +
@@ -1596,7 +1596,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         }
         return await ListAsync(
             $"SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id IN (SELECT value FROM json_each($2)) AND layer_id IN (SELECT value FROM json_each($1)) " +
-            "AND kind = 'canonical' AND derived_from IS NULL " +
+            "AND kind = 'canonical' " +
             "UNION ALL " +
             $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id IN (SELECT value FROM json_each($1)) AND derived_from IN (SELECT value FROM json_each($2)) " +
             "UNION ALL " +
