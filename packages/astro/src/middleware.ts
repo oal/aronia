@@ -8,8 +8,8 @@ import {
   ENTRY_HEADER,
   ORIGIN_HEADER,
   SITE_HEADER,
-  aroniaUrl,
   budgetTags,
+  checkedFrameAncestors,
   createRevalidateHandler,
   createTagCache,
   createTagCollector,
@@ -32,7 +32,7 @@ import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, p
 import { setAronia } from "./locals.js";
 
 export interface AroniaMiddlewareOptions {
-  /** The CMS's base URL, for the preview check and the preview stream. Default `ARONIA_URL`. */
+  /** The CMS's base URL, for the preview check and the preview stream. Default: the client's own. */
   baseUrl?: string;
   /**
    * The site to read, by id, for an app that serves several (docs/spec/07-frontend.md#which-site-and-locale). Without it
@@ -94,6 +94,12 @@ export interface AroniaMiddlewareOptions {
    * `ARONIA_STATISTICS_TOKEN` (without it nothing is counted). `false` leaves both out. Default true.
    */
   statistics?: boolean;
+  /**
+   * Who may show the site in a frame beside the site itself, a list of CSP sources: `["https://partner.example.com"]`. With or without
+   * the full policy (`contentSecurity` of the integration, `@aronia-cms/astro/integration`). The admin's preview pane needs nothing here. A `Content-Security-Policy` that the app sets on a
+   * response itself wins: it stands in place of `contentSecurity`, and of this too when it has a `frame-ancestors`.
+   */
+  frameAncestors?: readonly string[];
 }
 
 const PUBLIC = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
@@ -211,21 +217,21 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     headers.delete(ENTRY_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
-  // Asked when a request is answered: a static build has its client's address, and may have no other.
-  const baseUrl = () => options.baseUrl ?? aroniaUrl();
+  const baseUrl = options.baseUrl ?? cms.baseUrl;
+  const frameAncestors = checkedFrameAncestors(options.frameAncestors);
   /** The protective headers, on every answer to a page's request: they depend on the request, and the page may come from the cache. */
   const secured = (rendered: Response, url: URL, adminOrigin: string | null): Response => {
     const headers = new Headers(rendered.headers);
     const policy = headers.get("Content-Security-Policy");
-    const local = policy === null ? null : localImages(url, baseUrl());
+    const local = policy === null ? null : localImages(url, baseUrl);
     if (policy !== null && local !== null) headers.set("Content-Security-Policy", withImagesFrom(policy, local));
-    secureHeaders(headers, { adminOrigin });
+    secureHeaders(headers, { frameAncestors, adminOrigin });
     return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
   };
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;
   const collector = options.statistics === false ? null : createCollector({
-    url: baseUrl,
+    url: () => baseUrl,
     token: () => env("ARONIA_STATISTICS_TOKEN"),
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
@@ -340,7 +346,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     // other method keeps its request, since rebuilding it would consume the body the page reads; it gets the URL beside it.
     const address = request.method === "GET" || request.method === "HEAD" ? new Request(url, request) : request;
     const preview = await handlePreviewRequest(address, {
-      baseUrl: baseUrl(),
+      baseUrl,
       ...(options.previewPath ? { basePath: options.previewPath } : {}),
       ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -377,7 +383,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     let renderedSite: string | null = options.site ?? cms.siteId;
     let adminOrigin: string | null = null;
     const render = async (): Promise<Response> => {
-      const session = await previewSessionOfRequest(address, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
+      const session = await previewSessionOfRequest(address, { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) });
       adminOrigin = session?.session.adminOrigin ?? null;
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);

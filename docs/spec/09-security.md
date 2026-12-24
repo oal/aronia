@@ -1449,7 +1449,13 @@ app set the header itself:
 
 - `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`, on every answer;
 - `Content-Security-Policy: frame-ancestors 'self'` on every page, error pages included. In the admin's preview pane the admin's origin is added, only as
-  the host confirms it ([07](07-frontend.md#the-admin-preview-pane)). A policy of the app's own stays, and gets the directive when it has none.
+  the host confirms it ([07](07-frontend.md#the-admin-preview-pane)).
+
+**Who may frame the site** beside itself is the option `frameAncestors` (`FrameAncestors` in Razor): a list of sources, with or without the policy below. Where it, or the
+preview pane, lets somebody in, an `X-Frame-Options` on the page is taken off, since it can't name them.
+
+**A policy the app sets on a response itself wins.** It is sent in place of `contentSecurity`'s, so what that says about scripts and the rest is gone from the response; it only
+gets `frame-ancestors`, with what the option lists, when it has none. To let another site frame the pages, use the option rather than a policy of one's own.
 
 **What a page may load** is the option `contentSecurity` (`ContentSecurity` in Razor). The starters and the samples set it, so a new project has a full
 policy; a site without the option gets no more than the above, so upgrading a package blocks nothing on it.
@@ -1476,7 +1482,8 @@ frame-ancestors 'self'
 - **Development is looser**: inline and evaluated scripts, WebSockets, workers from blobs and images over http are allowed, which hot reload needs. Astro has no
   policy at all under its dev server. Try a change to the policy in a production build.
 
-What it doesn't cover: files a front end's static server sends before the adapter (stylesheets, scripts, `public/`) don't carry these headers, and nor do pages
+What it doesn't cover: a page that reaches `aroniaHandler` compressed (`Content-Encoding`) can't be read, so its scripts can't be listed: it is passed on byte for byte with
+`nosniff`, the referrer policy and `frame-ancestors`, without the rest of the policy, and the log says so once. Compress after the handler. Files a front end's static server sends before the adapter (stylesheets, scripts, `public/`) don't carry these headers, and nor do pages
 Astro prerenders: their policy is a `<meta>` element, which can't say who may frame them, so the web server in front adds `frame-ancestors` and the rest. In TanStack
 Start an inline script that a route adds to the head only during navigation in the browser isn't in the first page's list and is blocked. HSTS is
 the proxy's, as for the CMS.

@@ -67,8 +67,11 @@ internal static partial class SiteHeaders
         return string.Join("; ", directives.Select(d => $"{d.Name} {string.Join(' ', d.Sources)}"));
     }
 
-    /// <summary>A source with a space, a comma or a semicolon would be read as something else, so it is refused at startup.</summary>
-    private static IReadOnlyList<string> Checked(IReadOnlyList<string> sources) =>
+    /// <summary>
+    /// A source with a space, a comma or a semicolon would be read as something else, and <c>'none'</c> as nothing beside the site itself,
+    /// so they are refused at startup.
+    /// </summary>
+    public static IReadOnlyList<string> Checked(IReadOnlyList<string> sources) =>
         sources.FirstOrDefault(s => !Source().IsMatch(s)) is { } wrong
             ? throw new InvalidOperationException($"\"{wrong}\" isn't one source of a Content-Security-Policy: list each on its own, such as \"https://example.com\".")
             : sources;
@@ -79,8 +82,9 @@ internal static partial class SiteHeaders
     /// <param name="headers">The answer's.</param>
     /// <param name="html">Whether it is a page.</param>
     /// <param name="policy">The page's policy; without one only who may frame it is said.</param>
+    /// <param name="frameAncestors">Who may frame the page beside the site itself (<see cref="RazorSiteOptions.FrameAncestors"/>).</param>
     /// <param name="admin">The admin's origin when the page is in its preview pane, and the host confirmed it.</param>
-    public static void Write(IHeaderDictionary headers, bool html, string? policy, string? admin)
+    public static void Write(IHeaderDictionary headers, bool html, string? policy, IReadOnlyList<string> frameAncestors, string? admin)
     {
         if (headers.XContentTypeOptions.Count == 0)
         {
@@ -97,17 +101,23 @@ internal static partial class SiteHeaders
         var own = headers.ContentSecurityPolicy.Count > 0 ? headers.ContentSecurityPolicy.ToString() : policy ?? "";
         if (!FrameAncestors().IsMatch(own))
         {
-            var ancestors = admin is null ? "frame-ancestors 'self'" : $"frame-ancestors 'self' {admin}";
+            string[] others = admin is null ? [.. frameAncestors] : [.. frameAncestors, admin];
+            var ancestors = string.Join(' ', ["frame-ancestors 'self'", .. others]);
             headers.ContentSecurityPolicy = string.IsNullOrWhiteSpace(own) ? ancestors : $"{own.TrimEnd(';', ' ')}; {ancestors}";
+            if (others.Length > 0)
+            {
+                // A form's antiforgery token asks for it. It can't name another origin, and would keep them out in browsers that read it.
+                headers.Remove("X-Frame-Options");
+            }
         }
         if (admin is not null)
         {
-            // A form's antiforgery token asks for it. It can't name another origin, and would keep the pane out in browsers that read it.
+            // Nor when the app's own frame-ancestors names the admin.
             headers.Remove("X-Frame-Options");
         }
     }
 
-    [GeneratedRegex(@"^[^\s;,]+\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?!'none'\z)[^\s;,]+\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Source();
 
     [GeneratedRegex(@"(?:^|[;,])\s*frame-ancestors(?:\s|[;,]|\z)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

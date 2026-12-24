@@ -35,7 +35,7 @@ describe("the integration (docs/spec/09-security.md#a-sites-pages)", () => {
   it("asks for ARONIA_URL first in the built server's entry, and nowhere else", () => {
     const plugin = configOf().vite!.plugins![0] as unknown as Plugin;
     const entry = plugin.renderChunk("start();", { isEntry: true, fileName: "entry.mjs" })!.code;
-    expect(entry).toContain(JSON.stringify(ARONIA_URL_MISSING));
+    expect(entry).toContain(JSON.stringify(ARONIA_URL_MISSING).slice(0, -1));
     expect(entry.endsWith("start();")).toBe(true);
     expect(plugin.renderChunk("page();", { isEntry: false, fileName: "chunks/page.mjs" })).toBeNull();
     expect([plugin.applyToEnvironment({ name: "ssr" }), plugin.applyToEnvironment({ name: "client" })]).toEqual([true, false]);
@@ -47,7 +47,7 @@ describe("the integration (docs/spec/09-security.md#a-sites-pages)", () => {
     run({ ARONIA_URL: "https://cms.example.com" });
     expect(exit).not.toHaveBeenCalled();
     run({});
-    expect([exit.mock.calls, error.mock.calls]).toEqual([[[1]], [[ARONIA_URL_MISSING]]]);
+    expect([exit.mock.calls, error.mock.calls]).toEqual([[[1]], [[expect.stringContaining(ARONIA_URL_MISSING)]]]);
   });
 });
 

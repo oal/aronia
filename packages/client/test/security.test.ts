@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cmsUrlOf } from "../src/cms-url.js";
-import { ARONIA_URL_MISSING, contentSecurityPolicy, localImages, secureHeaders, withImagesFrom, type ContentSecurity } from "../src/index.js";
+import { ARONIA_URL_MISSING, checkedFrameAncestors, contentSecurityPolicy, createClient, localImages, secureHeaders, withImagesFrom, type ContentSecurity } from "../src/index.js";
 
 // The headers of a site's pages, which Aronia.Razor has in C# too: both run tests/fixtures/security/cases.json (FixtureTests in
 // tests/Aronia.Razor.Tests).
 interface Cases {
   policies: { name: string; allow: ContentSecurity; development: boolean; policy: string }[];
   refusedSources: string[];
-  headers: { name: string; headers: Record<string, string>; policy: string | null; adminOrigin: string | null; sent: Record<string, string | null> }[];
+  headers: { name: string; headers: Record<string, string>; policy: string | null; frameAncestors?: string[]; adminOrigin: string | null; sent: Record<string, string | null> }[];
 }
 
 const cases = JSON.parse(readFileSync(new URL("../../../tests/fixtures/security/cases.json", import.meta.url), "utf8")) as Cases;
@@ -18,9 +18,11 @@ describe("a site's protective headers", () => {
 
   it.each(cases.refusedSources)("refuses %j as a source", (source) => expect(() => contentSecurityPolicy({ scripts: [source] })).toThrow(/isn't one source/));
 
-  it.each(cases.headers)("sends them on $name", ({ headers: own, policy, adminOrigin, sent }) => {
+  it.each(cases.refusedSources)("refuses %j as who may frame the site", (source) => expect(() => checkedFrameAncestors([source])).toThrow(/isn't one source/));
+
+  it.each(cases.headers)("sends them on $name", ({ headers: own, policy, frameAncestors = [], adminOrigin, sent }) => {
     const headers = new Headers(own);
-    secureHeaders(headers, { policy, adminOrigin });
+    secureHeaders(headers, { policy, frameAncestors, adminOrigin });
     for (const [name, value] of Object.entries(sent)) expect(headers.get(name), name).toBe(value);
   });
 
@@ -39,6 +41,15 @@ describe("a site's protective headers", () => {
 });
 
 describe("the CMS's address", () => {
+  it("is the client's, which says the same without one", () => {
+    expect(createClient({ baseUrl: "https://cms.example.com/" }).forSite("main").withToken("arr_x").baseUrl).toBe("https://cms.example.com");
+    vi.stubEnv("ARONIA_URL", undefined);
+    expect(() => createClient({ baseUrl: process.env["ARONIA_URL"]! })).toThrow(ARONIA_URL_MISSING);
+    vi.stubEnv("ARONIA_URL", "https://cms.example.com");
+    expect(() => createClient({ baseUrl: "" })).toThrow(/needs a baseUrl/);
+    vi.unstubAllEnvs();
+  });
+
   it("is ARONIA_URL, and has a default in development only", () => {
     expect(cmsUrlOf({ ARONIA_URL: "https://cms.example.com" }, false, "http://localhost:5180")).toBe("https://cms.example.com");
     expect(cmsUrlOf({}, true, "http://localhost:5180")).toBe("http://localhost:5180");

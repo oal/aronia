@@ -13,12 +13,14 @@ export interface AroniaIntegrationOptions {
   /**
    * What pages may load beyond the site itself, sent as their `Content-Security-Policy`: `{ scripts: ["https://plausible.io"] }`,
    * or `{}` for nothing more. Astro has no policy under its dev server. Left out, pages say who may frame them and nothing
-   * about what they load.
+   * about what they load. Who may frame them is the middleware's `frameAncestors`. A policy the app sets on a response itself wins over this one.
    */
   contentSecurity?: ContentSecurity;
-  /** Whether the built server refuses to start without `ARONIA_URL`. Default true; `false` for a site that gives its client the address another way. */
+  /** Whether the built server refuses to start without `ARONIA_URL`. Default true; `false` for a site that gives its client the CMS's address another way. */
   requireUrl?: boolean;
 }
+
+const MISSING = `${ARONIA_URL_MISSING} A site that gives its client the address another way sets requireUrl: false on aronia() in astro.config.mjs.`;
 
 /** `integrations: [aronia({ contentSecurity: {} })]`. */
 export function aronia(options: AroniaIntegrationOptions = {}): AstroIntegration {
@@ -57,7 +59,7 @@ function cspOf(allow: ContentSecurity): Csp {
  * built server's entry. A static build has none, and reads the CMS while it builds.
  */
 function requireUrl() {
-  const check = `if (globalThis.process && !process.env.ARONIA_URL) { console.error(${JSON.stringify(ARONIA_URL_MISSING)}); process.exit(1); }\n`;
+  const check = `if (globalThis.process && !process.env.ARONIA_URL) { console.error(${JSON.stringify(MISSING)}); process.exit(1); }\n`;
   return {
     name: "@aronia-cms/astro:require-url",
     apply: "build" as const,

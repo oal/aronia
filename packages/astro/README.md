@@ -25,6 +25,9 @@ import { aronia } from "@aronia-cms/astro/integration";
 export default defineConfig({ output: "server", integrations: [aronia({ contentSecurity: { scripts: [] } })] });
 ```
 
+The middleware uses the client's address for the CMS. Who may show the site in a frame is its option too: `aroniaMiddleware(cms, { frameAncestors: ["https://partner.example.com"] })`.
+A site whose client doesn't get its address from `ARONIA_URL` gives the integration `requireUrl: false`.
+
 The quickest start is the project template, which sets up the catch-all page, templates and preview:
 `dotnet new install Aronia.Templates` and `dotnet new aronia --frontend astro`.
 

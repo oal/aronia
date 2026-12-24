@@ -40,7 +40,7 @@ export default defineConfig({
     aronia({
       // What the pages may load beyond this site: their Content-Security-Policy, in the built site (Astro has none under its dev server).
       // The browser blocks everything else and says so in its console. A script from elsewhere needs its address here, and in connect too
-      // if it sends anything home. Images over https are always allowed.
+      // if it sends anything home. Images over https are always allowed. Who may show this site in a frame is in src/middleware.ts.
       contentSecurity: {
         scripts: [], // "https://plausible.io"
         connect: [], // "https://plausible.io"

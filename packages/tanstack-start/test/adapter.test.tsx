@@ -355,6 +355,18 @@ describe("loadPage on a site with a host per locale", () => {
 });
 
 describe("withRequest", () => {
+  it("checks a preview at the client's own address", async () => {
+    const asked: string[] = [];
+    const fetching: typeof fetch = async (input, init) => (asked.push(new Request(input, init).url), cms(input, init));
+    cookie = `aronia_preview=${token}`;
+    try {
+      await withRequest(createClient<Schema>({ baseUrl: "https://elsewhere.example.com", site: "main", fetch: fetching }), async () => null, { fetch: fetching });
+    } finally {
+      cookie = undefined;
+    }
+    expect(asked).toEqual(["https://elsewhere.example.com/api/query/v1/preview"]);
+  });
+
   beforeEach(() => {
     headers.clear();
     cookie = undefined;

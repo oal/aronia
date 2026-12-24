@@ -394,7 +394,7 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
   a failed `fetch`, which becomes a plain error. In development (`isDevelopment()`) the original is thrown, for the starters'
   error pages to show. Await reads inside the function: one returned as an unawaited promise is thrown as it is, and its cache
   tags are missed.
-- `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site, contentSecurity })` wraps the server entry's `fetch` (`src/server.ts`): the preview
+- `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site, contentSecurity, frameAncestors })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in
   development (`isDevelopment()`: Vite's `import.meta.env.DEV`, else `NODE_ENV=development`), where a dev server, which
@@ -555,9 +555,13 @@ on its own machine.
 | TanStack Start | works: the build doesn't read the CMS | `aroniaHandler()` throws as the server loads, and `srvx` exits with 1 |
 | Astro, rendered on demand (the starter) | works | the built server's entry says so and exits with 1 (`aronia()` in `astro.config.mjs`) |
 | Astro, static | fails: the build reads the CMS | there is no server |
+| Astro, mixed: rendered on demand, with prerendered pages | fails: one prerendered page is enough, since the middleware and its client are loaded for it | as rendered on demand |
 
-An app that gives its client and its adapter an address another way passes it as `baseUrl`; Astro's integration then takes `requireUrl: false`. The Razor front end reads in
-process and has no such variable.
+An app may give its client the address another way (`createClient({ baseUrl })`). Everything that has the client then uses the client's address: Astro's middleware, and in
+TanStack Start `loadPage` and `withRequest`. Two things ask for the variable as the server starts, before the client is loaded, and are told: `aroniaHandler({ baseUrl: cms.baseUrl })`,
+which needs the address for the preview routes and the statistics, and Astro's integration, `aronia({ requireUrl: false })`. An Astro site without the integration starts without the
+variable; if its client has no address either, every page fails with the same message in the log, since Astro loads the middleware at the first request. The Razor front end
+reads in process and has no such variable.
 
 #### Protective headers
 
@@ -566,6 +570,10 @@ The adapters send `nosniff`, a referrer policy and `frame-ancestors` with every 
 `ssr: routerNonce()`, which marks the router's own scripts; without that they are blocked and the page doesn't hydrate. A page is then read
 whole before it is sent, not streamed. In Astro it is the integration's, `aronia({ contentSecurity })` from `@aronia-cms/astro/integration`, which sets Astro's
 `security.csp`; the middleware adds the other headers. In Razor it is `RazorSiteOptions.ContentSecurity`.
+
+Who may show the site in a frame is an option of its own, with or without that policy: `frameAncestors: ["https://partner.example.com"]` on `aroniaHandler` and
+`aroniaMiddleware`, `RazorSiteOptions.FrameAncestors` in Razor. A policy the app sets on a response itself wins over both options
+([09](09-security.md#a-sites-pages)).
 
 ## The Razor front end (M19)
 

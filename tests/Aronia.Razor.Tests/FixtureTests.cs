@@ -56,6 +56,7 @@ public sealed class FixtureTests
         foreach (var source in Strings(fixture["refusedSources"]))
         {
             Assert.Throws<InvalidOperationException>(() => SiteHeaders.Policy(new ContentSecurity { Scripts = [source] }, development: false));
+            Assert.Throws<InvalidOperationException>(() => SiteHeaders.Checked([source]));
         }
         foreach (var c in fixture["headers"]!.AsArray())
         {
@@ -64,7 +65,7 @@ public sealed class FixtureTests
             {
                 headers[name] = (string?)value;
             }
-            SiteHeaders.Write(headers, ((string?)headers["Content-Type"])!.StartsWith("text/html", StringComparison.Ordinal), (string?)c["policy"], (string?)c["adminOrigin"]);
+            SiteHeaders.Write(headers, ((string?)headers["Content-Type"])!.StartsWith("text/html", StringComparison.Ordinal), (string?)c["policy"], c["frameAncestors"] is { } others ? Strings(others) : [], (string?)c["adminOrigin"]);
             foreach (var (name, value) in c["sent"]!.AsObject())
             {
                 Assert.True((string?)value == (string?)headers[name], $"{c["name"]}: {name}: {headers[name]}");

@@ -14,6 +14,8 @@ const aronia = aroniaHandler({
     connect: [], // "https://plausible.io"
     frames: [], // "https://www.youtube-nocookie.com"
   },
+  // Who may show this site in a frame, beside the site itself.
+  frameAncestors: [], // "https://partner.example.com"
 });
 
 export default createServerEntry({ fetch: (request) => aronia(request, (r) => handler.fetch(r)) });

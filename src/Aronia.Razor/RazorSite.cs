@@ -92,9 +92,17 @@ public sealed class RazorSiteOptions
     /// <summary>
     /// What pages may load beyond the site itself, sent as their <c>Content-Security-Policy</c> (docs/spec/09-security.md#a-sites-pages):
     /// <c>new() { Scripts = ["https://plausible.io"] }</c>, or <c>new()</c> for nothing more. Null, the default, says who may frame a page
-    /// and nothing about what it loads. A development host also allows what hot reload needs.
+    /// and nothing about what it loads. A development host also allows what hot reload needs. A policy that the app sets on a response itself
+    /// wins: it stands in place of this one.
     /// </summary>
     public ContentSecurity? ContentSecurity { get; set; }
+
+    /// <summary>
+    /// Who may show the site in a frame beside the site itself, a list of CSP sources: <c>["https://partner.example.com"]</c>. With or without
+    /// <see cref="ContentSecurity"/>. The admin's preview pane needs nothing here. A <c>Content-Security-Policy</c> of the app's own that has a
+    /// <c>frame-ancestors</c> wins.
+    /// </summary>
+    public IReadOnlyList<string> FrameAncestors { get; set; } = [];
 
     /// <summary>
     /// Whether preview's cookies are <c>Secure</c>, which a preview in the admin's pane on another origin needs (browsers
@@ -173,6 +181,7 @@ public static class RazorSiteExtensions
             // A source that isn't one fails the start, not the first page.
             SiteHeaders.Policy(allow, development: false);
         }
+        SiteHeaders.Checked(options.FrameAncestors);
         services.AddSingleton(options);
         services.AddSingleton(new RenderedSite(options.Site));
         services.AddRazorComponents();

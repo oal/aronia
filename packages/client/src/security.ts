@@ -57,26 +57,36 @@ export function contentSecurityPolicy(allow: ContentSecurity = {}, options: Poli
   return policyDirectives(allow, options).map(([name, sources]) => `${name} ${sources.join(" ")}`).join("; ");
 }
 
-/** A source with a space, a comma or a semicolon would be read as something else, so it is refused when the app starts. */
+/**
+ * A source with a space, a comma or a semicolon would be read as something else, and `'none'` as nothing beside the site itself, so
+ * they are refused when the app starts.
+ */
 function checked(sources: readonly string[] = []): readonly string[] {
   for (const source of sources) {
-    if (!/^[^\s;,]+$/.test(source)) throw new TypeError(`"${source}" isn't one source of a Content-Security-Policy: list each on its own, such as "https://example.com".`);
+    if (!/^(?!'none'$)[^\s;,]+$/i.test(source)) throw new TypeError(`"${source}" isn't one source of a Content-Security-Policy: list each on its own, such as "https://example.com".`);
   }
   return sources;
+}
+
+/** The adapters' `frameAncestors`, refused like any other source when one isn't one. */
+export function checkedFrameAncestors(sources?: readonly string[]): readonly string[] {
+  return checked(sources);
 }
 
 /** What `secureHeaders` needs to know of an answer. */
 export interface SecureHeadersOptions {
   /** The page's policy; without one only who may frame it is said. */
   readonly policy?: string | null;
+  /** Who may frame the page beside the site itself (the adapters' `frameAncestors`), checked with `checkedFrameAncestors`. */
+  readonly frameAncestors?: readonly string[];
   /** The admin's origin when the page is in its preview pane, and the CMS confirmed it (`PreviewSession.adminOrigin`). */
   readonly adminOrigin?: string | null;
 }
 
 /**
  * Puts the protective headers on an answer: `X-Content-Type-Options: nosniff`, a `Referrer-Policy`, and on a page a
- * `Content-Security-Policy` whose `frame-ancestors` lets in the site itself and, in its preview pane, the admin. A header
- * the app set stays: its own policy only gets `frame-ancestors`, when it has none.
+ * `Content-Security-Policy` whose `frame-ancestors` lets in the site itself, who else the app allows and, in its preview pane, the
+ * admin. A header the app set stays: its own policy only gets `frame-ancestors`, when it has none.
  */
 export function secureHeaders(headers: Headers, options: SecureHeadersOptions = {}): void {
   if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
@@ -85,10 +95,13 @@ export function secureHeaders(headers: Headers, options: SecureHeadersOptions = 
   const admin = options.adminOrigin ?? null;
   const own = headers.get("Content-Security-Policy") ?? options.policy ?? "";
   if (!/(?:^|[;,])\s*frame-ancestors(?:\s|[;,]|$)/i.test(own)) {
-    const ancestors = `frame-ancestors 'self'${admin === null ? "" : ` ${admin}`}`;
+    const others = [...(options.frameAncestors ?? []), ...(admin === null ? [] : [admin])];
+    const ancestors = ["frame-ancestors 'self'", ...others].join(" ");
     headers.set("Content-Security-Policy", own.trim() === "" ? ancestors : `${own.replace(/[;\s]+$/, "")}; ${ancestors}`);
+    // It can't name another origin, and would keep them out in browsers that read it.
+    if (others.length > 0) headers.delete("X-Frame-Options");
   }
-  // It can't name another origin, and would keep the pane out in browsers that read it.
+  // Nor when the app's own frame-ancestors names the admin.
   if (admin !== null) headers.delete("X-Frame-Options");
 }
 

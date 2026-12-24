@@ -12,6 +12,7 @@ import {
   SITE_HEADER,
   aroniaUrl,
   budgetTags,
+  checkedFrameAncestors,
   contentSecurityPolicy,
   createTagCache,
   createTagCollector,
@@ -71,7 +72,7 @@ export function pathInput(path: unknown): string {
 }
 
 export interface RequestOptions {
-  /** The CMS's base URL, for the preview check. Default `ARONIA_URL`. */
+  /** The CMS's base URL, for the preview check. Default: the client's own. */
   baseUrl?: string;
   /**
    * The site to read, by id, for an app that serves several (docs/spec/07-frontend.md#which-site-and-locale). Without it
@@ -104,10 +105,6 @@ export interface RequestOptions {
 /** Environment variables where the runtime has them (Node, Bun, Deno's Node compatibility), none on others. */
 function env(name: string): string | undefined {
   return (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env[name];
-}
-
-function cmsUrl(options: { baseUrl?: string }): string {
-  return options.baseUrl ?? aroniaUrl();
 }
 
 /** Adds `Host` to the response's `Vary` (a page on a site with a host per locale is a different page on each host). */
@@ -190,7 +187,7 @@ export async function withRequest<S extends SchemaShape, T>(
   const slot = requestedPreviewSlot(request);
   // The selector cookie only for a load into a frame (a tab of the site's own isn't in a frame's preview).
   const selector = readsPreviewSelector(request);
-  const baseUrl = cmsUrl(options);
+  const baseUrl = options.baseUrl ?? cms.baseUrl;
   const preview = await sessionOfRequest(baseUrl, () => previewSessionOf(getRequestHeader("cookie"), { baseUrl, slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) })).catch((error: unknown) => {
     throw withoutAddress(error, baseUrl);
   });
@@ -329,7 +326,7 @@ export async function clientForRequest<S extends SchemaShape>(cms: AroniaClient<
 }
 
 export interface AroniaHandlerOptions {
-  /** The CMS's base URL. Default `ARONIA_URL`. */
+  /** The CMS's base URL, for the preview routes and the statistics. Default `ARONIA_URL`; an app whose client gets its address another way passes `cms.baseUrl`. */
   baseUrl?: string;
   /** The revalidate webhook's secret (`whsec_…`). Default `ARONIA_REVALIDATE_SECRET`; without one the endpoint answers 404. */
   revalidateSecret?: string;
@@ -367,9 +364,16 @@ export interface AroniaHandlerOptions {
    * What pages may load beyond the site itself, sent as their `Content-Security-Policy` (docs/spec/09-security.md#a-sites-pages):
    * `{ scripts: ["https://plausible.io"] }`, or `{}` for nothing more. The app's router must have `ssr: routerNonce()`,
    * which is how its own inline scripts are known. A page is read whole before it is sent, since the header lists those by hash.
-   * Left out, pages say who may frame them and nothing about what they load.
+   * Left out, pages say who may frame them and nothing about what they load. A page that comes compressed from the app
+   * (`Content-Encoding`) is passed on as it is, without this policy: compress after this handler.
    */
   contentSecurity?: ContentSecurity;
+  /**
+   * Who may show the site in a frame beside the site itself, a list of CSP sources: `["https://partner.example.com"]`. With or without
+   * the full policy (`contentSecurity`). The admin's preview pane needs nothing here. A `Content-Security-Policy` that the app sets on a
+   * response itself wins: it stands in place of `contentSecurity`, and of this too when it has a `frame-ancestors`.
+   */
+  frameAncestors?: readonly string[];
 }
 
 /**
@@ -386,7 +390,8 @@ export interface AroniaHandlerOptions {
 export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Request, next: (request: Request) => Response | Promise<Response>) => Promise<Response> {
   const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
   // A front end that isn't told where its CMS is doesn't start, and nor does one with a source that isn't one.
-  const cmsAddress = cmsUrl(options);
+  const cmsAddress = options.baseUrl ?? handlerUrl();
+  const frameAncestors = checkedFrameAncestors(options.frameAncestors);
   const allow = options.contentSecurity;
   const development = isDevelopment();
   if (allow) contentSecurityPolicy(allow);
@@ -428,12 +433,22 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
   let warnedNoNonce = false;
+  let warnedEncoded = false;
   /** Renders a page with its own inline scripts named by hash, for its policy. Development allows any, so nothing is read there. */
   const renderSecured = async (request: Request, next: (request: Request) => Response | Promise<Response>): Promise<Response> => {
     if (!allow || development) return next(request);
     const nonce = crypto.randomUUID().replaceAll("-", "");
     const response = await nonces.run(nonce, async () => next(request));
     if (response.body === null || !isHtml(response)) return response;
+    if (isEncoded(response)) {
+      if (!warnedEncoded) {
+        warnedEncoded = true;
+        (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
+          "Aronia: a page came to aroniaHandler compressed (Content-Encoding), so its scripts can't be listed and it is sent without contentSecurity's policy. Compress after the handler instead, in the server or the proxy.",
+        );
+      }
+      return response;
+    }
     const { html, hashes } = await nonces.run(nonce, async () => hashScripts(await response.text(), nonce));
     if (hashes.length === 0 && !warnedNoNonce && html.includes("$_TSR")) {
       warnedNoNonce = true;
@@ -458,10 +473,11 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       // A page that read nothing for its request (an error before it could): whose pane this is has to be asked.
       adminOrigin = (await previewSessionOfRequest(request, { baseUrl: cmsAddress }).catch(() => null))?.session.adminOrigin ?? null;
     }
-    let policy = allow ? contentSecurityPolicy(allow, { scriptHashes, development }) : null;
+    // An encoded page's own scripts aren't known, and a policy without them would block them.
+    let policy = allow && (development || !isEncoded(rendered)) ? contentSecurityPolicy(allow, { scriptHashes, development }) : null;
     const local = policy === null ? null : localImages(request.url, cmsAddress);
     if (policy !== null && local !== null) policy = withImagesFrom(policy, local);
-    secureHeaders(headers, { policy, adminOrigin });
+    secureHeaders(headers, { policy, frameAncestors, adminOrigin });
     return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
   };
   return async (request, next) => {
@@ -513,6 +529,19 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     collector?.page(request, response, { publicUrl, site, preview: inPreview });
     return secured(request, capped(response), inPreview);
   };
+}
+
+/** `ARONIA_URL`, asked for as the server starts; the client, which may have the address from elsewhere, isn't loaded then. */
+function handlerUrl(): string {
+  try {
+    return aroniaUrl();
+  } catch (error) {
+    throw new Error(`${(error as Error).message} An app that gives its client the address another way passes it here too: aroniaHandler({ baseUrl: cms.baseUrl }).`);
+  }
+}
+
+function isEncoded(response: Response): boolean {
+  return response.headers.has("Content-Encoding");
 }
 
 function isHtml(response: Response): boolean {

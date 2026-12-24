@@ -642,9 +642,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         response.Headers.CacheControl = CacheControlOf(response, request, status, tags.Count > 0);
     }
 
-    /// <summary>The protective headers (docs/spec/09-security.md#a-sites-pages): the admin may frame a page in its preview pane, nobody else but the site itself any.</summary>
+    /// <summary>The protective headers (docs/spec/09-security.md#a-sites-pages): the admin may frame a page in its preview pane, and who the app allows any.</summary>
     private void Protect(HttpContext context, SiteRequest request, bool html) =>
-        SiteHeaders.Write(context.Response.Headers, html, _policy, request.Preview?.AdminOrigin);
+        SiteHeaders.Write(context.Response.Headers, html, _policy, options.FrameAncestors, request.Preview?.AdminOrigin);
 
     /// <summary>
     /// How an answer may be kept. A page, a redirect and a not-found are until a tag purges them, so only with one; an error and
@@ -734,7 +734,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     public async Task GuardAsync(HttpContext context, Func<HttpContext, Task> answer)
     {
-        SiteHeaders.Write(context.Response.Headers, html: false, policy: null, admin: null);
+        SiteHeaders.Write(context.Response.Headers, html: false, policy: null, frameAncestors: [], admin: null);
         try
         {
             await answer(context).ConfigureAwait(false);

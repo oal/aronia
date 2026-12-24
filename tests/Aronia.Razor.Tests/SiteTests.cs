@@ -429,6 +429,9 @@ public sealed class SiteTests
         // Without ContentSecurity a page says who may frame it, and nothing about what it loads.
         Assert.Equal("frame-ancestors 'self'", (await plain.GetAsync("/en")).Header("Content-Security-Policy"));
 
+        await using var framed = await SiteHost.StartAsync(o => o.FrameAncestors = ["https://partner.example.com"]).SeededAsync();
+        Assert.Equal("frame-ancestors 'self' https://partner.example.com", (await framed.GetAsync("/en")).Header("Content-Security-Policy"));
+
         await using var seeded = await SiteHost.StartAsync(o => o.ContentSecurity = new() { Scripts = ["https://stats.example.org"] }).SeededAsync();
         await using var host = await seeded.RestartAsync(new Dictionary<string, string?>(Public)
         {
@@ -456,6 +459,8 @@ public sealed class SiteTests
     {
         var refused = await Assert.ThrowsAnyAsync<Exception>(async () => await SiteHost.StartAsync(o => o.ContentSecurity = new() { Scripts = ["https://a.example https://b.example"] }));
         Assert.Contains("isn't one source", refused.ToString(), StringComparison.Ordinal);
+        var framing = await Assert.ThrowsAnyAsync<Exception>(async () => await SiteHost.StartAsync(o => o.FrameAncestors = ["'none'"]));
+        Assert.Contains("isn't one source", framing.ToString(), StringComparison.Ordinal);
     }
 
     private static readonly string Cookie = "aronia_preview=arp_" + new string('a', 43);

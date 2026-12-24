@@ -1,10 +1,21 @@
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+import { ARONIA_URL_MISSING } from "@aronia-cms/client";
 import { hashScripts, routerNonce } from "../src/nonce.js";
 
 vi.mock("@tanstack/react-start/server", () => ({}));
 const development = vi.hoisted(() => ({ value: false }));
-vi.mock("@aronia-cms/client", async (original) => ({ ...(await original<typeof import("@aronia-cms/client")>()), isDevelopment: () => development.value }));
+/** Whether the server isn't told where its CMS is: a test counts as development, where `aroniaUrl` has a default. */
+const untold = vi.hoisted(() => ({ value: false }));
+vi.mock("@aronia-cms/client", async (original) => {
+  const client = await original<typeof import("@aronia-cms/client")>();
+  const aroniaUrl = (): string => {
+    if (untold.value) throw new Error(client.ARONIA_URL_MISSING);
+    return client.aroniaUrl();
+  };
+  return { ...client, isDevelopment: () => development.value, aroniaUrl };
+});
 const { aroniaHandler, createTagCache } = await import("../src/server.js");
 
 const hashOf = (text: string) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
@@ -84,6 +95,48 @@ describe("contentSecurity", () => {
       expect(stranger.headers.get("Content-Security-Policy")).toMatch(/frame-ancestors 'self'$/);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("passes a compressed page on as it is, without a policy that would block its scripts", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const bytes = gzipSync("<h1>Hi</h1>");
+      const cache = createTagCache();
+      const handler = aroniaHandler({ cache, contentSecurity: {}, frameAncestors: ["https://partner.example.com"] });
+      const next = () => new Response(bytes, { headers: { "Content-Type": "text/html", "Content-Encoding": "gzip", "Content-Length": String(bytes.length), "Cache-Control": "public, s-maxage=60", "Cache-Tag": "e:1" } });
+      for (const from of ["miss", "hit"]) {
+        const answer = await handler(page("/"), next);
+        expect([answer.headers.get("X-Aronia-Cache"), answer.headers.get("Content-Encoding"), answer.headers.get("Content-Length")]).toEqual([from, "gzip", String(bytes.length)]);
+        expect(answer.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self' https://partner.example.com");
+        expect(answer.headers.get("X-Content-Type-Options")).toBe("nosniff");
+        expect(Buffer.from(await answer.arrayBuffer()).equals(bytes)).toBe(true);
+      }
+      expect(warn.mock.calls.flat().filter((text) => String(text).includes("Content-Encoding"))).toHaveLength(1);
+      const own = await handler(page("/own"), () => new Response(bytes, { headers: { "Content-Type": "text/html", "Content-Encoding": "gzip", "Content-Security-Policy": "script-src 'none'" } }));
+      expect(own.headers.get("Content-Security-Policy")).toBe("script-src 'none'; frame-ancestors 'self' https://partner.example.com");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("lets others frame the site, with and without the full policy", async () => {
+    const frameAncestors = ["https://partner.example.com"];
+    expect((await aroniaHandler({ cache: null, frameAncestors })(page("/"), render)).headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self' https://partner.example.com");
+    const full = (await aroniaHandler({ cache: null, frameAncestors, contentSecurity: {} })(page("/"), render)).headers.get("Content-Security-Policy")!;
+    expect(full).toContain("script-src 'self' 'sha256-");
+    expect(full.endsWith("; frame-ancestors 'self' https://partner.example.com")).toBe(true);
+    expect(() => aroniaHandler({ frameAncestors: ["https://a.example.com https://b.example.com"] })).toThrow(/isn't one source/);
+  });
+
+  it("starts without ARONIA_URL only when it is given the address, and says how", () => {
+    untold.value = true;
+    try {
+      expect(() => aroniaHandler()).toThrow(ARONIA_URL_MISSING);
+      expect(() => aroniaHandler()).toThrow(/aroniaHandler\(\{ baseUrl: cms\.baseUrl \}\)/);
+      expect(aroniaHandler({ baseUrl: "https://cms.example.com" })).toBeTypeOf("function");
+    } finally {
+      untold.value = false;
     }
   });
 

@@ -28,7 +28,7 @@
       "policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.example.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; media-src 'self' https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
     }
   ],
-  "refusedSources": ["", " ", "https://a.example.com https://b.example.com", "https://a.example.com;", "https://a.example.com,", "'self'\n"],
+  "refusedSources": ["", " ", "https://a.example.com https://b.example.com", "https://a.example.com;", "https://a.example.com,", "'self'\n", "'none'"],
   "headers": [
     {
       "name": "a page with a policy",
@@ -46,6 +46,26 @@
       "sent": { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin", "Content-Security-Policy": "default-src 'self'; frame-ancestors 'self' https://cms.example.com", "X-Frame-Options": null }
     },
     {
+      "name": "a page others may frame, without a policy",
+      "headers": { "Content-Type": "text/html", "X-Frame-Options": "SAMEORIGIN" }, "policy": null, "frameAncestors": ["https://partner.example.com", "https://*.example.org"], "adminOrigin": null,
+      "sent": { "Content-Security-Policy": "frame-ancestors 'self' https://partner.example.com https://*.example.org", "X-Frame-Options": null }
+    },
+    {
+      "name": "a page others may frame, in the admin's pane",
+      "headers": { "Content-Type": "text/html" }, "policy": "default-src 'self'", "frameAncestors": ["https://partner.example.com"], "adminOrigin": "https://cms.example.com",
+      "sent": { "Content-Security-Policy": "default-src 'self'; frame-ancestors 'self' https://partner.example.com https://cms.example.com" }
+    },
+    {
+      "name": "the app's own policy, which gets who may frame the page",
+      "headers": { "Content-Type": "text/html", "Content-Security-Policy": "default-src https:" }, "policy": "default-src 'self'", "frameAncestors": ["https://partner.example.com"], "adminOrigin": null,
+      "sent": { "Content-Security-Policy": "default-src https:; frame-ancestors 'self' https://partner.example.com" }
+    },
+    {
+      "name": "the app's own frame-ancestors, which wins",
+      "headers": { "Content-Type": "text/html", "Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY" }, "policy": "default-src 'self'", "frameAncestors": ["https://partner.example.com"], "adminOrigin": null,
+      "sent": { "Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY" }
+    },
+    {
       "name": "the app's own X-Frame-Options outside the pane",
       "headers": { "Content-Type": "text/html", "X-Frame-Options": "DENY" }, "policy": null, "adminOrigin": null,
       "sent": { "Content-Security-Policy": "frame-ancestors 'self'", "X-Frame-Options": "DENY" }
@@ -59,6 +79,11 @@
       "name": "the app's own frame-ancestors",
       "headers": { "Content-Type": "text/html", "Content-Security-Policy": "default-src https:; Frame-Ancestors 'none'" }, "policy": "default-src 'self'", "adminOrigin": null,
       "sent": { "Content-Security-Policy": "default-src https:; Frame-Ancestors 'none'" }
+    },
+    {
+      "name": "the app's own frame-ancestors, which names the admin, in its pane",
+      "headers": { "Content-Type": "text/html", "Content-Security-Policy": "frame-ancestors https://cms.example.com", "X-Frame-Options": "SAMEORIGIN" }, "policy": null, "adminOrigin": "https://cms.example.com",
+      "sent": { "Content-Security-Policy": "frame-ancestors https://cms.example.com", "X-Frame-Options": null }
     },
     {
       "name": "something that isn't a page",

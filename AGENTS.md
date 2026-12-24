@@ -453,7 +453,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   A change to the mark's form or the clean rule is a change to all three and to `tests/fixtures/stega/cases.json`,
   which every suite runs (`StegaFixtureTests`, `stega.test.ts`, `marks.test.ts`).
 - A site's protective headers ([09](docs/spec/09-security.md#a-sites-pages)) are written twice, on purpose: `packages/client/src/security.ts` (the TanStack Start and Astro adapters) and
-  `Aronia.Razor`'s `SiteHeaders`. A change to one is a change to both and to `tests/fixtures/security/cases.json` (`security.test.ts`, `FixtureTests.Security`). The policy is opt-in (`contentSecurity`), and
+  `Aronia.Razor`'s `SiteHeaders`. A change to one is a change to both and to `tests/fixtures/security/cases.json` (`security.test.ts`, `FixtureTests.Security`). The policy is opt-in (`contentSecurity`; who may frame the site is `frameAncestors`, with or without it), and
   every starter and sample opts in, so nothing they show may need an inline script; no nonce may reach a visitor (pages are cached). `scripts/site-browser.mjs` (`checkSite`) is the browser's proof:
   `e2e-template.sh` and `e2e-razor.sh` run it on each front end, in development and built; a new starter page joins its list there.
 - An npm version enters `pnpm-lock.yaml` three days after its release at the earliest (`minimumReleaseAge`; a frozen install fails on a newer one): the urgent exception is in

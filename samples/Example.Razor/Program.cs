@@ -56,6 +56,8 @@ builder.AddAronia(cms => (database.StartsWith(sqlite, StringComparison.OrdinalIg
             Connect = [], // "https://plausible.io"
             Frames = [], // "https://www.youtube-nocookie.com"
         };
+        // Who may show this site in a frame, beside the site itself.
+        site.FrameAncestors = []; // "https://partner.example.com"
     }));
 
 var app = builder.Build();

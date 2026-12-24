@@ -62,7 +62,7 @@ export type { JsonLdContext, JsonLdGraph, JsonLdIds, JsonLdInput, JsonLdNode, Js
 export { nestTree } from "./navigation.js";
 export { ARONIA_URL_MISSING, aroniaUrl } from "./cms-url.js";
 export { isDevelopment } from "./env.js";
-export { contentSecurityPolicy, localImages, policyDirectives, secureHeaders, withImagesFrom } from "./security.js";
+export { checkedFrameAncestors, contentSecurityPolicy, localImages, policyDirectives, secureHeaders, withImagesFrom } from "./security.js";
 export type { ContentSecurity, PolicyOptions, SecureHeadersOptions } from "./security.js";
 export type { AlternateLink, BaseOptions, CanonicalOptions, SiteOrigin, SitemapOptions } from "./seo.js";
 export { AroniaError, RestrictedError, isAroniaError, isRestrictedError, problemError, toProblem, codeForStatus } from "./errors.js";
