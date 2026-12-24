@@ -277,6 +277,10 @@ _Avoid_: Hierarchy, page tree (as a separate concept), sitemap
 Where the shared draft's tree shows a tree page that isn't placed (never published, unpublished in every locale, or deleted): its parent and its sort key among its siblings. It lives apart from the page's drafts, lasts until publishing places the page, and publishing puts the page there. A changeset's places are its create and move changes.
 _Avoid_: Draft position, pending placement
 
+**Language sort key**:
+The stored ASCII key `SortKeys.Of` makes from a title or text field in its locale (#497), compared as bytes to order by the language's alphabet. A tree page's **sort key** is different: its place among its siblings (`placements.sort_key`, see **Drafted place**).
+_Avoid_: Sort key (for a field), collation, collation key
+
 **Route**:
 A published URL path in a site and locale that resolves to a page, either canonically or as a redirect.
 _Avoid_: URL segment, slug (for the full path), path (for the stored record)

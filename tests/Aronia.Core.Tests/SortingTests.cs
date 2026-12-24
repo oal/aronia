@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Aronia.Content;
 
 namespace Aronia.Core.Tests;
@@ -161,6 +164,15 @@ public sealed class SortingTests
         Assert.True(string.CompareOrdinal(SortKeys.Of("1-2", "en"), SortKeys.Of("1.2", "en")) < 0);
         // Other scripts' decimal digits are not number runs: they sort by code point after the known characters.
         Assert.True(string.CompareOrdinal(SortKeys.Of("١٠", "en"), SortKeys.Of("٢", "en")) < 0);
+        // Leading zeros only break ties after the text, accents and case around the numbers.
+        Assert.True(string.CompareOrdinal(SortKeys.Of("Chapter 02: A", "nb"), SortKeys.Of("Chapter 2: B", "nb")) < 0);
+        Assert.True(string.CompareOrdinal(SortKeys.Of("2024-01-04", "nb"), SortKeys.Of("2024-1-05", "nb")) < 0);
+        Assert.True(string.CompareOrdinal(SortKeys.Of("01 Alpha", "nb"), SortKeys.Of("1 Beta", "nb")) < 0);
+        // Several numbers in one text: the second number decides before any leading-zero tie-break.
+        Assert.True(string.CompareOrdinal(SortKeys.Of("02 9", "en"), SortKeys.Of("2 10", "en")) < 0);
+        Assert.True(string.CompareOrdinal(SortKeys.Of("2 9", "en"), SortKeys.Of("02 09", "en")) < 0);
+        Assert.True(string.CompareOrdinal(SortKeys.Of("2", "en"), SortKeys.Of("02", "en")) < 0);
+        Assert.True(string.CompareOrdinal(SortKeys.Of("02", "en"), SortKeys.Of("002", "en")) < 0);
     }
 
     [Fact]
@@ -199,19 +211,86 @@ public sealed class SortingTests
         var longNine = new string('a', 119) + new string('9', 500);
         var longTen = new string('a', 119) + "1" + new string('0', 500);
         Assert.True(string.CompareOrdinal(SortKeys.Of(longNine, "nb"), SortKeys.Of(longTen, "nb")) < 0);
+        // A number losing all its leading-zero digits at the cut keeps its first significant digit.
+        Assert.True(string.CompareOrdinal(
+            SortKeys.Of(new string('a', 119) + "0", "nb"),
+            SortKeys.Of(new string('a', 119) + "007", "nb")) < 0);
+        Assert.True(string.CompareOrdinal(
+            SortKeys.Of(new string('a', 119) + "000", "nb"),
+            SortKeys.Of(new string('a', 119) + "007", "nb")) < 0);
     }
 
     [Fact]
-    public void Unknown_scripts_controls_and_surrogates_are_accepted_and_ordered_after_known_characters()
+    public void Completely_ignorable_characters_emit_nothing_and_do_not_count()
+    {
+        string[] invisible =
+        [
+            "\u00AD", "\u200B", "\u200C", "\u200D", "\u200E", "\u200F", "\u2060",
+            "\uFEFF", "\uFE0F", "\U000E0100", "\u0000", "\u0001", "\u0081", "\u009F",
+        ];
+        foreach (var hidden in invisible)
+        {
+            Assert.Equal(SortKeys.Of("ab", "nb"), SortKeys.Of("a" + hidden + "b", "nb"));
+            Assert.Equal(SortKeys.Of("ab", "de"), SortKeys.Of(hidden + "a" + hidden + "b" + hidden, "de"));
+        }
+        Assert.Equal(SortKeys.Of("sofa", "nb"), SortKeys.Of("so\u00ADfa", "nb"));
+        Assert.Equal(SortKeys.Of("alta", "nb"), SortKeys.Of("\uFEFFalta", "nb"));
+        Assert.Equal(SortKeys.Of("12", "nb"), SortKeys.Of("1\u200B2", "nb"));
+        Assert.Equal(SortKeys.Of(new string('b', 120), "nb"), SortKeys.Of(new string('b', 119) + "\u200B" + "b", "nb"));
+        // An ignorable between two plain a's stops the Norwegian/Danish aa contraction, as in ICU.
+        Assert.NotEqual(SortKeys.Of("aa", "nb"), SortKeys.Of("a\u200Ba", "nb"));
+        Assert.True(string.CompareOrdinal(SortKeys.Of("a\u200Ba", "nb"), SortKeys.Of("aa", "nb")) < 0);
+        Assert.Equal(SortKeys.Of("aa", "de"), SortKeys.Of("a\u200Ba", "de"));
+    }
+
+    [Fact]
+    public void Tab_and_line_break_controls_have_their_table_weights()
+    {
+        string[] ordered =
+        [
+            "alta\tx", "alta\nx", "alta\u000Bx", "alta\u000Cx", "alta\rx", "alta\u0085x", "alta x", "altax",
+        ];
+        foreach (var locale in AllLocales)
+        {
+            for (var i = 0; i + 1 < ordered.Length; i++)
+            {
+                Assert.True(string.CompareOrdinal(SortKeys.Of(ordered[i], locale), SortKeys.Of(ordered[i + 1], locale)) < 0,
+                    $"{locale}: '{ordered[i]}' should sort before '{ordered[i + 1]}'");
+            }
+        }
+        Assert.True(string.CompareOrdinal(SortKeys.Of("alta\tx", "nb"), SortKeys.Of("altaz", "nb")) < 0);
+        Assert.True(string.CompareOrdinal(SortKeys.Of("alta\nx", "nb"), SortKeys.Of("altaz", "nb")) < 0);
+    }
+
+    [Theory]
+    [InlineData("\u2126", "Ω")]
+    [InlineData("\u212A", "K")]
+    [InlineData("\u212B", "Å")]
+    [InlineData("\uFB00", "ff")]
+    [InlineData("\uFB01", "fi")]
+    [InlineData("\uFB02", "fl")]
+    [InlineData("\uFB03", "ffi")]
+    [InlineData("\uFB04", "ffl")]
+    [InlineData("\uFB05", "st")]
+    [InlineData("\uFB06", "st")]
+    public void Symbols_and_ligatures_have_the_keys_of_their_letters(string text, string letters)
+    {
+        foreach (var locale in AllLocales)
+        {
+            Assert.Equal(SortKeys.Of(letters, locale), SortKeys.Of(text, locale));
+        }
+    }
+
+    [Fact]
+    public void Unknown_scripts_and_surrogates_are_accepted_and_ordered_after_known_characters()
     {
         Assert.True(string.CompareOrdinal(SortKeys.Of("z", "nb"), SortKeys.Of("日", "nb")) < 0);
         Assert.True(string.CompareOrdinal(SortKeys.Of("日", "nb"), SortKeys.Of("😀", "nb")) < 0);
         Assert.True(string.CompareOrdinal(SortKeys.Of("😀", "nb"), SortKeys.Of("\uD800", "nb")) < 0);
         Assert.True(string.CompareOrdinal(SortKeys.Of("\uD800", "nb"), SortKeys.Of("\uDC00", "nb")) < 0);
-        Assert.NotEqual(SortKeys.Of("\0", "nb"), SortKeys.Of("", "nb"));
+        Assert.Equal(SortKeys.Of("", "nb"), SortKeys.Of("\0", "nb"));
         Assert.NotEqual(SortKeys.Of("\uD800", "nb"), SortKeys.Of("\uDC00", "nb"));
         Assert.Equal(SortKeys.Of("\uD83D\uDE00", "nb"), SortKeys.Of("😀", "nb"));
-        Assert.True(string.CompareOrdinal(SortKeys.Of("a", "nb"), SortKeys.Of("a\u0001", "nb")) < 0);
     }
 
     [Fact]
@@ -227,6 +306,7 @@ public sealed class SortingTests
             "e" + new string('\u0301', 100_000),
             new string('\uD800', 200_000),
             string.Concat(Enumerable.Repeat("1a", 60)),
+            string.Concat(Enumerable.Repeat("\uFB03", 120)),
             new string('a', 200_000),
             string.Concat(Enumerable.Repeat("😀", 50_000)),
         };
@@ -243,6 +323,65 @@ public sealed class SortingTests
             Assert.InRange(key.Length, 2, SortKeys.MaxLength);
             Assert.InRange(elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
             Assert.InRange(allocated, 0, 128 * 1024);
+        }
+    }
+
+    [Fact]
+    public void Version_is_tied_to_a_digest_of_all_fixture_keys()
+    {
+        var fixture = SortingFixtureTests.Fixture();
+        Assert.Equal(SortKeys.Version, (int)fixture["version"]!);
+        var keys = new List<string>();
+        foreach (var list in fixture["lists"]!.AsArray())
+        {
+            var locale = (string)list!["locale"]!;
+            foreach (var word in list["words"]!.AsArray())
+            {
+                keys.Add(SortKeys.Of((string)word!, locale));
+            }
+        }
+        var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', keys))));
+        Assert.True(digest == (string?)fixture["keysSha256"],
+            $"The fixture keys changed (digest {digest}). If stored keys exist, raise SortKeys.Version and update the version and keysSha256 beside it in tests/fixtures/sorting/words.json.");
+    }
+
+    [Fact]
+    public async Task The_Unicode_license_is_packed_in_the_core_package()
+    {
+        var temp = Directory.CreateTempSubdirectory("aronia-pack-").FullName;
+        try
+        {
+            var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+            var start = new ProcessStartInfo(dotnet)
+            {
+                WorkingDirectory = Program.Root(),
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            foreach (var argument in new[]
+            {
+                "pack", Path.Combine("src", "Aronia.Core", "Aronia.Core.csproj"),
+                "--no-restore", "-c", "Release", "--nologo", "-v:q", "-o", temp,
+            })
+            {
+                start.ArgumentList.Add(argument);
+            }
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
+            var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.True(process.ExitCode == 0, $"dotnet pack failed:\n{await output}\n{await error}");
+            var package = Directory.GetFiles(temp, "Aronia.Core.*.nupkg").Single();
+            using var zip = ZipFile.OpenRead(package);
+            var entry = zip.Entries.SingleOrDefault(e => e.FullName == "UNICODE-LICENSE.txt" || e.FullName.EndsWith("/UNICODE-LICENSE.txt", StringComparison.Ordinal));
+            Assert.NotNull(entry);
+            using var reader = new StreamReader(entry!.Open());
+            Assert.Equal(File.ReadAllText(Path.Combine(Program.Root(), "src", "Aronia.Core", "Sorting", "UNICODE-LICENSE.txt")), await reader.ReadToEndAsync(TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            Directory.Delete(temp, recursive: true);
         }
     }
 

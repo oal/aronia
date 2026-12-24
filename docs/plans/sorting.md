@@ -25,29 +25,59 @@ key; a null or unknown locale uses the general order. Raise `Version` when the r
 - **Rules**:
   - nb, nn, da: æ, ø, å after z; ä variant of æ; ö variant of ø; ü variant of y; þ after t; `aa` contracts to å (with all case
     combinations; ICU's mixed-case `aA` differs). Danish puts upper case before lower case.
-  - sv, fi: å, ä, ö after z; æ variant of ä; ø variant of ö; ü variant of y; þ after z.
+  - sv: å, ä, ö after z; æ variant of ä; ø variant of ö; ü variant of y; þ after t. fi has the same letters, with þ after z.
   - de, en, general: a–z with accented forms as variants of their base (umlauts with a, o, u; æ as ae; ø as o with stroke; å as a
     with ring; ß as ss). DUCET order gives accents and punctuation, Greek and Cyrillic after Latin.
-- **Canonical equivalence**: the generated table carries Unicode 16.0.0 decompositions and combining classes and canonical
-  reordering is done in code; composed and decomposed forms of a letter (Latin, Greek, Cyrillic) give the same key. No
-  `string.Normalize`, ICU, `CompareInfo` or `CultureInfo` is used anywhere in the key.
-- **Numbers**: a run of ASCII digits is a numeric token in the primary part: significant-digit count, the significant digits
-  included in the cut, then the count of leading zeros (so "2" < "02" < "002"; "0" < "00"). Any run length is handled without
-  integer overflow (the count is scanned to the end of the run). Other Unicode decimal digits, decimal separators (`1.5`) and
-  minus signs are ordinary punctuation; a hyphen is punctuation, so `1-2` is two number runs around a hyphen.
+- **Canonical equivalence and compatibility presentation forms**: the generated table carries Unicode 16.0.0 decompositions
+  and combining classes and canonical reordering is done in code; composed and decomposed forms of a letter (Latin, Greek,
+  Cyrillic) give the same key. U+2126 OHM SIGN, U+212A KELVIN SIGN and U+212B ANGSTROM SIGN have the same key as their
+  canonical letters Ω, K and Å. The six Latin presentation ligatures U+FB00 to U+FB06 have the exact key of their letters
+  (`ff`, `fi`, `fl`, `ffi`, `ffl`, `st` and `st`), including the long-s ligature as `st`; each is one character toward the
+  120-character cut. No `string.Normalize`, ICU, `CompareInfo` or `CultureInfo` is used anywhere in the key.
+- **Numbers**: a run of ASCII digits is a numeric token in the letters part: significant-digit count, then the significant
+  digits included in the cut; the count of leading zeros is written at the end of the case part as a tie-break. Numbers of
+  equal value therefore compare equal at the letters level, and leading zeros decide only when the letters, accents and case
+  around them are all equal: `"Chapter 02: A"` comes before `"Chapter 2: B"`, `"2024-01-04"` before `"2024-1-05"`, and
+  `"2"` < `"02"` < `"002"` (and `"0"` < `"00"`) when everything else is equal. Several numbers in one text compare in order,
+  each number's zero count at the end of the case part. Any run length is handled without integer overflow (the run is scanned
+  to its end). Other Unicode decimal digits, decimal separators (`1.5`) and minus signs are ordinary punctuation; a hyphen is
+  punctuation, so `1-2` is two number runs around a hyphen. A digit run separated by completely ignorable characters is one
+  number (`1<ZWSP>2` is 12).
+- **Completely ignorable characters**: characters DUCET gives zero weights emit nothing and do not count towards the 120
+  characters: soft hyphen, ZWSP/ZWJ/ZWNJ, LRM/RLM and the bidi controls, word joiner, C0/C1 controls other than tab and
+  line-break controls, U+FEFF, and variation selectors (including the supplementary ones). Tabs and line-break controls
+  U+0009 to U+000D and U+0085 have their DUCET weights (tab before newline before space before letters). An ignorable between
+  two plain `a`s stops the Norwegian/Danish `aa` contraction, so `a<ZWSP>a` is two `a`s rather than å, as in ICU; elsewhere
+  marks attach across it. Emoji, lone surrogates and unknown scripts sort after the known table by code point (a lone surrogate
+  by its UTF-16 code unit).
 - **Cut and bounds**: the first 120 characters count, a character being a base scalar plus up to 64 combining marks; at most 300
   mark weight characters are included overall. The cut never splits a surrogate pair, a combining sequence or a number run in a
   way that misorders texts that differ before the cut: composed/decomposed forms cut alike, number runs keep their full
-  significant length. The longest key is **2 222 ASCII bytes**; with a 36-byte id that is 2 258, below Postgres' 2 704-byte
-  index row limit.
-- **Everything is accepted**: empty, whitespace, controls, emoji, lone surrogates and unknown scripts get deterministic keys.
-  Unknown scalars (and controls without a table weight) come after the known table by code point; a lone surrogate sorts by its
-  UTF-16 code unit after the valid scalars.
+  significant length, and a number whose leading zeros reach the cut keeps its first significant digit (so after 119 characters
+  `"0"` comes before `"007"`). The largest single-character contribution is still U+2057 (four collation elements: 8 primary
+  bytes + 4 secondary + 4 tertiary = 16 bytes). A ligature expands to at most three letters of 3 bytes each = 9 bytes, below
+  16. A one-digit number run is 14 bytes (including its five-byte leading-zero tail, whose total only replaces bytes moved out
+  of the letters part). With 120 characters, two `!` separators and the 300 mark bytes: 120 × 16 + 2 + 300 = **2 222 ASCII
+  bytes**; with a 36-byte id that is 2 258, below Postgres' 2 704-byte index row limit.
 
-The generated table is `src/Aronia.Core/Sorting/SortTable.g.cs` (about 34 KB of data, 107 KB source) from pinned Unicode 16.0.0
+The generated table is `src/Aronia.Core/Sorting/SortTable.g.cs` (about 33 KB of data, 101 KB source) from pinned Unicode 16.0.0
 `UnicodeData.txt` and `allkeys.txt` (DUCET) via `scripts/sorting/generate.mjs`. The committed extract is
 `scripts/sorting/unicode-16.0.0.txt`; `node scripts/sorting/generate.mjs --check` verifies the table without the network and a
-core test runs it. The Unicode data is under Unicode License V3 (`scripts/sorting/UNICODE-LICENSE.txt`, repeated in the table).
+core test runs it. The Unicode data is under Unicode License V3 (`src/Aronia.Core/Sorting/UNICODE-LICENSE.txt`, repeated in
+the table and packed as `Sorting/UNICODE-LICENSE.txt` in the Aronia.Core NuGet package).
+
+## Known differences from ICU
+
+- **Numbers** sort by value; ICU's default collation compares digits as characters.
+- **`aa` in nb, nn and da** contracts for all case combinations; ICU leaves mixed-case `aA` uncontracted.
+- **þ** is placed after `t` in nb, nn, da and sv (after `z` in fi and the general order); ICU treats it as `th` in nb, da
+  and sv.
+- **Rarer letters** that differ from ICU: `ő` is with ø/ö in ICU's nb, da and sv; `œ` in nb and sv; `ű` is with y in ICU's nb,
+  da and sv; `ę` in nb and sv; `ô` in sv.
+- **Presentation ligatures** U+FB00 to U+FB06 have the exact key of their plain letters here; ICU ranks them after the plain
+  letters as variants.
+- **Ignorables** are transparent in a digit run here; ICU also ignores them there, and the `a<ZWSP>a` contraction break above
+  matches ICU for that pair.
 
 ## Where it is stored (next parts)
 
@@ -92,6 +122,7 @@ There is no fallback for old keys or old cursors: they are rebuilt at startup, a
   CsCheck properties for total order across languages, same key twice, numbers by value, prefixes first, ordinal vs UTF-8 order;
   ICU comparison per language with only numbers and mixed-case `aA` named, skipped where ICU is absent; fixtures inserted as keys
   into both databases with `COLLATE "C"`/`BINARY`; fixtures once in a child process in invariant globalization mode; a
-  time/allocation bound on worst inputs; the table-current check.
+  time/allocation bound on worst inputs; the table-current check; a fixture-key SHA-256 digest beside the version; and the
+  packed package carrying `UNICODE-LICENSE.txt`.
 - Next parts: paging in either direction returns every row once with mixed languages, ties and long texts; every stored key equals
   the key of its document; the changeset view of `entries.find`.

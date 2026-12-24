@@ -1,5 +1,7 @@
 {
-  "description": "Word lists in the order Aronia.Content.SortKeys.Of gives them, one list for each supported language (nb, nn, da, sv, fi, de, en) and one for the general order (any other locale, here 'und'). Each list is written to be read down by someone who knows the language: Nordic letters and aa, German umlauts, numbers by value and the general order are its cases. tests/Aronia.Core.Tests/SortingFixtureTests and tests/Aronia.IntegrationTests/SortingDatabaseTests run these.",
+  "description": "Word lists in the order Aronia.Content.SortKeys.Of gives them (one per supported language, the general order and numbers), equivalence cases for invisible characters, canonical symbols and ligatures, and order cases for controls and numbers followed by text. tests/Aronia.Core.Tests/SortingFixtureTests and tests/Aronia.IntegrationTests/SortingDatabaseTests run these; keysSha256 is the SHA-256 of all list keys joined by newlines in file order, beside the key version.",
+  "version": 1,
+  "keysSha256": "8fcaf9c254a3113e43c20ba482c71aa9d9756392d6d0731e98b6305cccdb4969",
   "lists": [
     {
       "name": "Norwegian Bokmål (nb)",
@@ -435,21 +437,243 @@
         "0",
         "00",
         "1",
+        "01 Alpha",
+        "1 Beta",
         "1-2",
         "1.5",
         "1.10",
         "2",
         "02",
         "002",
+        "02 9",
+        "2 10",
         "10",
+        "2024-01-04",
+        "2024-1-05",
         "Chapter 1",
         "Chapter 2",
         "Chapter 02",
+        "Chapter 02: A",
+        "Chapter 2: B",
         "Chapter 10",
         "Chapter 100",
         "Room 9",
         "Room 10"
       ]
+    }
+  ],
+  "equivalences": [
+    {
+      "locale": "nb",
+      "text": "so­fa",
+      "sameAs": "sofa"
+    },
+    {
+      "locale": "nb",
+      "text": "a​b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "\uFEFFalta",
+      "sameAs": "alta"
+    },
+    {
+      "locale": "nb",
+      "text": "a‌b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "a‍b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "a‎b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "a‏b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "a⁠b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "a\u0081b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "a\u0001b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "a️b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "a\uDB40\uDD00b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "nb",
+      "text": "1​2",
+      "sameAs": "12"
+    },
+    {
+      "locale": "de",
+      "text": "a​b",
+      "sameAs": "ab"
+    },
+    {
+      "locale": "sv",
+      "text": "1​2",
+      "sameAs": "12"
+    },
+    {
+      "locale": "nb",
+      "text": "Ω",
+      "sameAs": "Ω"
+    },
+    {
+      "locale": "de",
+      "text": "K",
+      "sameAs": "K"
+    },
+    {
+      "locale": "sv",
+      "text": "Å",
+      "sameAs": "Å"
+    },
+    {
+      "locale": "nb",
+      "text": "ﬀ",
+      "sameAs": "ff"
+    },
+    {
+      "locale": "nb",
+      "text": "ﬁ",
+      "sameAs": "fi"
+    },
+    {
+      "locale": "nb",
+      "text": "ﬂ",
+      "sameAs": "fl"
+    },
+    {
+      "locale": "nb",
+      "text": "ﬃ",
+      "sameAs": "ffi"
+    },
+    {
+      "locale": "nb",
+      "text": "ﬄ",
+      "sameAs": "ffl"
+    },
+    {
+      "locale": "nb",
+      "text": "ﬅ",
+      "sameAs": "st"
+    },
+    {
+      "locale": "nb",
+      "text": "ﬆ",
+      "sameAs": "st"
+    }
+  ],
+  "orders": [
+    {
+      "locale": "nb",
+      "first": "so­fa",
+      "second": "sozz"
+    },
+    {
+      "locale": "nb",
+      "first": "a​b",
+      "second": "az"
+    },
+    {
+      "locale": "nb",
+      "first": "\uFEFFalta",
+      "second": "zoo"
+    },
+    {
+      "locale": "nb",
+      "first": "alta\tx",
+      "second": "altaz"
+    },
+    {
+      "locale": "nb",
+      "first": "alta\nx",
+      "second": "altaz"
+    },
+    {
+      "locale": "nb",
+      "first": "alta\tx",
+      "second": "alta\nx"
+    },
+    {
+      "locale": "nb",
+      "first": "alta\nx",
+      "second": "alta x"
+    },
+    {
+      "locale": "nb",
+      "first": "alta\u0085x",
+      "second": "alta x"
+    },
+    {
+      "locale": "nb",
+      "first": "a​a",
+      "second": "aa"
+    },
+    {
+      "locale": "nb",
+      "first": "Chapter 2",
+      "second": "Chapter 02"
+    },
+    {
+      "locale": "nb",
+      "first": "Chapter 02",
+      "second": "Chapter 10"
+    },
+    {
+      "locale": "nb",
+      "first": "Chapter 02: A",
+      "second": "Chapter 2: B"
+    },
+    {
+      "locale": "nb",
+      "first": "2024-01-04",
+      "second": "2024-1-05"
+    },
+    {
+      "locale": "nb",
+      "first": "01 Alpha",
+      "second": "1 Beta"
+    },
+    {
+      "locale": "en",
+      "first": "02 9",
+      "second": "2 10"
+    },
+    {
+      "locale": "en",
+      "first": "2 9",
+      "second": "02 09"
+    },
+    {
+      "locale": "en",
+      "first": "2",
+      "second": "1​2"
     }
   ]
 }

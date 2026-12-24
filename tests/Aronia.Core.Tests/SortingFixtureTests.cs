@@ -17,12 +17,15 @@ public sealed class SortingFixtureTests
         CheckFixture();
     }
 
+    /// <summary>The whole fixture file.</summary>
+    public static JsonNode Fixture() =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(Program.Root(), "tests", "fixtures", "sorting", "words.json")))!;
+
     /// <summary>The fixture lists, in file order.</summary>
     public static IReadOnlyList<(string Name, string Locale, string[] Words)> Lists()
     {
-        var json = JsonNode.Parse(File.ReadAllText(Path.Combine(Program.Root(), "tests", "fixtures", "sorting", "words.json")))!;
         var lists = new List<(string, string, string[])>();
-        foreach (var list in json["lists"]!.AsArray())
+        foreach (var list in Fixture()["lists"]!.AsArray())
         {
             var words = list!["words"]!.AsArray().Select(w => (string)w!).ToArray();
             lists.Add(((string)list["name"]!, (string)list["locale"]!, words));
@@ -47,6 +50,23 @@ public sealed class SortingFixtureTests
                         $"{name}: '{words[i]}' ({keys[i]}) should come before '{words[i + 1]}' ({keys[i + 1]}).");
                 }
             }
+        }
+        var fixture = Fixture();
+        foreach (var item in fixture["equivalences"]!.AsArray())
+        {
+            var locale = (string)item!["locale"]!;
+            var text = (string)item["text"]!;
+            var sameAs = (string)item["sameAs"]!;
+            Assert.True(SortKeys.Of(text, locale) == SortKeys.Of(sameAs, locale),
+                $"{locale}: '{text}' and '{sameAs}' should have the same key.");
+        }
+        foreach (var item in fixture["orders"]!.AsArray())
+        {
+            var locale = (string)item!["locale"]!;
+            var first = (string)item["first"]!;
+            var second = (string)item["second"]!;
+            Assert.True(string.CompareOrdinal(SortKeys.Of(first, locale), SortKeys.Of(second, locale)) < 0,
+                $"{locale}: '{first}' should sort before '{second}'.");
         }
     }
 

@@ -15,26 +15,29 @@ namespace Aronia.Content;
 /// <para>
 /// Only the first 120 characters count. A character is a base scalar with up to 64 following combining
 /// marks, after canonical decomposition; a precomposed letter and its decomposed form give the same key.
-/// Up to 600 mark weights are included in all; more are ignored. ASCII digit runs sort by their numeric
-/// value (any number of digits): significant digit count first, then the digits included in the cut, then
-/// the number of leading zeros as a tie-break so the order stays total and deterministic. Only ASCII
+/// Up to 300 mark weights are included in all; more are ignored. ASCII digit runs sort by their numeric
+/// value (any number of digits): significant digit count, then the digits included in the cut, in the
+/// letters part; the number of leading zeros sits at the end of the case part as a tie-break, so numbers
+/// of equal value compare equal where the letters, accents and case around them are equal. Only ASCII
 /// digits form numbers; other decimal digits, decimal separators and minus signs are ordinary characters
 /// in their table order. The key is at most <see cref="MaxLength"/> characters long (2 222 ASCII bytes),
 /// so with a 36-character id it is well below Postgres' 2 704-byte index row limit.
 /// </para>
 /// <para>
-/// The table is generated from pinned Unicode 16.0.0 data and carries the canonical decompositions and
-/// DUCET weights for Latin, Greek, Cyrillic and common punctuation (the table and its notice are in
-/// <c>SortTable.g.cs</c>). It uses no globalization or run-time normalization APIs, so the same bytes
-/// come from every image, invariant mode and native AOT. Unknown
-/// scalars, lone surrogates and controls sort by code point after the known characters. The rules:
+/// The table is generated from pinned Unicode 16.0.0 data and carries the canonical decompositions,
+/// the six Latin presentation ligatures as their letters, the completely ignorable characters (which
+/// emit nothing and do not count) and DUCET weights for Latin, Greek, Cyrillic and common punctuation
+/// (the table and its notice are in <c>SortTable.g.cs</c>). Tab and line-break controls (U+0009 to
+/// U+000D and U+0085) have their DUCET weights. It uses no globalization or run-time normalization
+/// APIs, so the same bytes come from every image, invariant mode and native AOT. Unknown scalars and
+/// lone surrogates sort by code point after the known characters. The rules:
 /// </para>
 /// <list type="bullet">
 /// <item><description><b>nb, nn, da</b> (and <c>no</c> as nb): æ, ø, å after z in that order; ä is a
 /// variant of æ, ö of ø; <c>aa</c> (any case) is å; ü is a variant of y; þ is after t. Danish puts upper
 /// case before lower case.</description></item>
-/// <item><description><b>sv, fi</b>: å, ä, ö after z in that order; æ is a variant of ä, ø of ö; ü is a
-/// variant of y; þ stays after z.</description></item>
+/// <item><description><b>sv</b>: å, ä, ö after z in that order; æ is a variant of ä, ø of ö; ü is a
+/// variant of y; þ is after t. <b>fi</b> has the same letters but þ after z.</description></item>
 /// <item><description><b>de, en and other locales</b>: the general order: a–z with accented forms as
 /// variants of their base (German umlauts with a, o, u; ß as ss), æ as ae, ø as o, å as a with ring.</description></item>
 /// <item><description>All languages share the weights of a–z, so keys of different languages compare in
@@ -83,34 +86,18 @@ public static class SortKeys
             var i = 0;
             while (i < text.Length && !emitter.Stopped)
             {
-                var c = text[i];
-                if (c is >= '0' and <= '9')
+                if (text[i] is >= '0' and <= '9')
                 {
                     emitter.FinishCluster();
                     emitter.FlushPendingA();
-                    var start = i;
-                    while (i < text.Length && text[i] is >= '0' and <= '9')
-                    {
-                        i++;
-                    }
-                    emitter.Number(text, start, i);
+                    emitter.Number(text, ref i);
                     continue;
                 }
-                int cp;
-                if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                var cp = Decode(text, ref i);
+                if (IsIgnorable(cp))
                 {
-                    cp = char.ConvertToUtf32(c, text[i + 1]);
-                    i += 2;
-                }
-                else if (char.IsSurrogate(c))
-                {
-                    cp = RuneSurrogateBase + c;
-                    i++;
-                }
-                else
-                {
-                    cp = c;
-                    i++;
+                    emitter.Ignorable();
+                    continue;
                 }
                 emitter.Raw(cp);
             }
@@ -157,6 +144,57 @@ public static class SortKeys
             };
         }
         return Rule.General;
+    }
+
+    private static bool IsIgnorable(int cp)
+    {
+        if (cp is >= 0x20 and <= 0x7E)
+        {
+            return false;
+        }
+        if (cp is >= 0x09 and <= 0x0D or 0x85)
+        {
+            return false;
+        }
+        var starts = SortTable.IgnorableStart;
+        var ends = SortTable.IgnorableEnd;
+        var lo = 0;
+        var hi = starts.Length - 1;
+        while (lo <= hi)
+        {
+            var mid = (lo + hi) >>> 1;
+            if (cp < starts[mid])
+            {
+                hi = mid - 1;
+            }
+            else if (cp > ends[mid])
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int Decode(string text, ref int index)
+    {
+        var c = text[index];
+        if (char.IsHighSurrogate(c) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
+        {
+            var cp = char.ConvertToUtf32(c, text[index + 1]);
+            index += 2;
+            return cp;
+        }
+        if (char.IsSurrogate(c))
+        {
+            index++;
+            return RuneSurrogateBase + c;
+        }
+        index++;
+        return c;
     }
 
     private static int Find(int cp)
@@ -243,7 +281,7 @@ public static class SortKeys
 
         private void Scalar(int cp)
         {
-            if (Stopped)
+            if (Stopped || IsIgnorable(cp))
             {
                 return;
             }
@@ -265,6 +303,17 @@ public static class SortKeys
             _baseIndex = index;
             _markCount = 0;
             _characters++;
+        }
+
+        public void Ignorable()
+        {
+            // An ignorable between two plain a's keeps them from contracting to aa; marks around
+            // it still attach to their base.
+            if (_hasCluster && _baseCp is 'a' or 'A' && _markCount == 0)
+            {
+                FinishCluster();
+                FlushPendingA();
+            }
         }
 
         private void InsertMark(int cp, int index, int ccc)
@@ -559,53 +608,98 @@ public static class SortKeys
             _key.AppendPrimary(buffer);
         }
 
-        public void Number(string text, int start, int end)
+        public void Number(string text, ref int index)
         {
             if (_characters >= MaxCharacters)
             {
                 Stopped = true;
                 return;
             }
-            var runLength = end - start;
             var remaining = MaxCharacters - _characters;
-            var includedRaw = Math.Min(runLength, remaining);
-            _characters += includedRaw;
+            Span<char> digits = stackalloc char[MaxCharacters];
+            var digitCount = 0;
             var leadingZeros = 0;
-            while (leadingZeros < runLength && text[start + leadingZeros] == '0')
+            var allZeroSoFar = true;
+            var firstNonZero = '\0';
+            var j = index;
+            while (j < text.Length)
             {
-                leadingZeros++;
+                var c = text[j];
+                if (c is >= '0' and <= '9')
+                {
+                    if (digitCount < remaining)
+                    {
+                        digits[digitCount] = c;
+                    }
+                    if (allZeroSoFar)
+                    {
+                        if (c == '0')
+                        {
+                            leadingZeros++;
+                        }
+                        else
+                        {
+                            allZeroSoFar = false;
+                            firstNonZero = c;
+                        }
+                    }
+                    digitCount++;
+                    j++;
+                }
+                else
+                {
+                    var probe = j;
+                    var cp = Decode(text, ref probe);
+                    if (!IsIgnorable(cp))
+                    {
+                        break;
+                    }
+                    j = probe;
+                }
             }
+            index = j;
+            var includedRaw = Math.Min(digitCount, remaining);
+            _characters += includedRaw;
             int significant;
             int extraZeros;
-            var includedDigits = 0;
-            if (leadingZeros == runLength)
+            int includedDigits;
+            var digitStart = 0;
+            if (allZeroSoFar)
             {
                 significant = 1;
-                extraZeros = runLength - 1;
+                extraZeros = digitCount - 1;
                 includedDigits = 1;
+                digits[0] = '0';
             }
             else
             {
-                significant = runLength - leadingZeros;
+                significant = digitCount - leadingZeros;
                 extraZeros = leadingZeros;
-                includedDigits = Math.Max(0, includedRaw - leadingZeros);
-                if (includedDigits > significant)
+                var fromDigits = Math.Max(0, includedRaw - leadingZeros);
+                if (fromDigits > 0)
                 {
-                    includedDigits = significant;
+                    includedDigits = Math.Min(significant, fromDigits);
+                    digitStart = leadingZeros;
+                }
+                else
+                {
+                    // The cut fell inside leading zeros: keep the first significant digit so
+                    // "007" after 119 characters does not sort before "0".
+                    includedDigits = 1;
+                    digits[0] = firstNonZero;
                 }
             }
             AppendPrimary(SortTable.PrimaryNumStart);
             Span<char> field = stackalloc char[5];
             EncodeBase(significant, field);
             _key.AppendPrimary(field);
-            var digitStart = leadingZeros == runLength ? start : start + leadingZeros;
-            for (var i = 0; i < includedDigits; i++)
+            for (var k = 0; k < includedDigits; k++)
             {
-                _key.AppendPrimary((char)('0' + text[digitStart + i] - '0'));
+                _key.AppendPrimary(digits[digitStart + k]);
             }
             _key.AppendPrimary(SortTable.Alphabet[0]);
             EncodeBase(extraZeros, field);
-            _key.AppendPrimary(field);
+            _key.AppendTail(field);
         }
 
         private static void EncodeBase(int valueToEncode, Span<char> buffer)
@@ -624,15 +718,18 @@ public static class SortKeys
         private char[]? _primary;
         private char[]? _secondary;
         private char[]? _tertiary;
+        private char[]? _tail;
         private int _primaryLength;
         private int _secondaryLength;
         private int _tertiaryLength;
+        private int _tailLength;
 
         public KeyBuffers()
         {
             _primary = ArrayPool<char>.Shared.Rent(256);
             _secondary = ArrayPool<char>.Shared.Rent(128);
             _tertiary = ArrayPool<char>.Shared.Rent(128);
+            _tail = ArrayPool<char>.Shared.Rent(64);
         }
 
         public void Dispose()
@@ -642,9 +739,11 @@ public static class SortKeys
                 ArrayPool<char>.Shared.Return(_primary);
                 ArrayPool<char>.Shared.Return(_secondary!);
                 ArrayPool<char>.Shared.Return(_tertiary!);
+                ArrayPool<char>.Shared.Return(_tail!);
                 _primary = null;
                 _secondary = null;
                 _tertiary = null;
+                _tail = null;
             }
         }
 
@@ -688,6 +787,19 @@ public static class SortKeys
             _tertiary[_tertiaryLength++] = c;
         }
 
+        public void AppendTail(scoped ReadOnlySpan<char> chars)
+        {
+            if (_tailLength + chars.Length > _tail!.Length)
+            {
+                var grown = ArrayPool<char>.Shared.Rent(Math.Max(_tail.Length * 2, _tailLength + chars.Length));
+                _tail.AsSpan(0, _tailLength).CopyTo(grown);
+                ArrayPool<char>.Shared.Return(_tail);
+                _tail = grown;
+            }
+            chars.CopyTo(_tail.AsSpan(_tailLength));
+            _tailLength += chars.Length;
+        }
+
         private static void Grow(ref char[] buffer, ref int length)
         {
             var grown = ArrayPool<char>.Shared.Rent(buffer.Length * 2);
@@ -698,7 +810,7 @@ public static class SortKeys
 
         public string ToKey()
         {
-            var total = _primaryLength + 1 + _secondaryLength + 1 + _tertiaryLength;
+            var total = _primaryLength + 1 + _secondaryLength + 1 + _tertiaryLength + _tailLength;
             var final = ArrayPool<char>.Shared.Rent(total);
             try
             {
@@ -710,6 +822,8 @@ public static class SortKeys
                 at += _secondaryLength;
                 final[at++] = '!';
                 _tertiary!.AsSpan(0, _tertiaryLength).CopyTo(final.AsSpan(at));
+                at += _tertiaryLength;
+                _tail!.AsSpan(0, _tailLength).CopyTo(final.AsSpan(at));
                 return new string(final.AsSpan(0, total));
             }
             finally

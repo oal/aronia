@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Generates Aronia.Core's sort-key table (src/Aronia.Core/Sorting/SortTable.g.cs) from pinned
-// Unicode 16.0.0 data: UnicodeData.txt for canonical decompositions, combining classes and letter
-// case, and allkeys.txt (UCA/DUCET) for the collation weights of Latin, Greek, Cyrillic and common
-// punctuation.
+// Unicode 16.0.0 data: UnicodeData.txt for canonical decompositions, compatibility expansions of
+// the Latin presentation ligatures and combining classes, and allkeys.txt (UCA/DUCET) for the
+// collation weights of Latin, Greek, Cyrillic and common punctuation.
 //
 //   node scripts/sorting/generate.mjs             write the table from the committed data extract
 //   node scripts/sorting/generate.mjs --check     fail if the table is stale (no network)
@@ -11,7 +11,8 @@
 //
 // The extract carries only the scalars and weights the table needs, so generation and the test
 // that checks it run without the network. The Unicode data files are used under Unicode License
-// V3 (scripts/sorting/UNICODE-LICENSE.txt); the generated table repeats the notice.
+// V3 (src/Aronia.Core/Sorting/UNICODE-LICENSE.txt); the generated table repeats the notice and
+// the package packs that file.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -19,7 +20,7 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "../..");
 const extractPath = resolve(import.meta.dirname, "unicode-16.0.0.txt");
 const outputPath = resolve(root, "src/Aronia.Core/Sorting/SortTable.g.cs");
-const licensePath = resolve(import.meta.dirname, "UNICODE-LICENSE.txt");
+const licensePath = resolve(root, "src/Aronia.Core/Sorting/UNICODE-LICENSE.txt");
 
 const pins = {
   unicodeData: {
@@ -38,17 +39,22 @@ const pins = {
 // by code point. The ranges cover Latin, Greek, Cyrillic and the punctuation people put in
 // titles; canonical decomposition targets are added to them below.
 const ranges = [
+  [0x0009, 0x000d],
   [0x0020, 0x052f],
+  [0x0085, 0x0085],
   [0x1e00, 0x1eff],
   [0x1f00, 0x1fff],
   [0x2000, 0x206f],
   [0x20a0, 0x20cf],
+  [0x2126, 0x2126],
+  [0x212a, 0x212b],
   [0x2c60, 0x2c7f],
   [0xa640, 0xa69f],
   [0xa720, 0xa7ff],
   [0xab30, 0xab6f],
   [0x1c80, 0x1c8f],
   [0x2de0, 0x2dff],
+  [0xfb00, 0xfb06],
 ];
 
 const inRanges = (cp) => ranges.some(([a, b]) => cp >= a && cp <= b);
@@ -65,14 +71,15 @@ function parseUnicodeData(text) {
     const cat = f[2];
     const ccc = parseInt(f[3], 10);
     const decomp = f[5] && !f[5].startsWith("<") ? f[5].split(" ").map((x) => parseInt(x, 16)) : [];
-    chars.set(cp, { name, cat, ccc, decomp, first: name.endsWith(", First>"), last: name.endsWith(", Last>") });
+    const compat = f[5] && f[5].startsWith("<") ? f[5].slice(f[5].indexOf(">") + 1).trim().split(/\s+/).filter(Boolean).map((x) => parseInt(x, 16)) : [];
+    chars.set(cp, { name, cat, ccc, decomp, compat, first: name.endsWith(", First>"), last: name.endsWith(", Last>") });
   }
   // Expand <..., First> .. <..., Last> ranges (Hangul syllables, CJK, Tangut): not in our
   // ranges, but give every code point one record so a range lookup is complete.
   for (const [cp, c] of [...chars].filter(([, c]) => c.first)) {
     const end = [...chars].find(([, x]) => x.last && x.name.split(",")[0] === c.name.split(",")[0])?.[0];
     if (end === undefined) continue;
-    for (let x = cp + 1; x < end; x++) chars.set(x, { name: c.name, cat: c.cat, ccc: c.ccc, decomp: [] });
+    for (let x = cp + 1; x < end; x++) chars.set(x, { name: c.name, cat: c.cat, ccc: c.ccc, decomp: [], compat: [] });
   }
   return chars;
 }
@@ -129,13 +136,29 @@ function extract() {
       }
     }
     const sorted = [...included].sort((a, b) => a - b);
+    // Fully ignorable characters: DUCET gives them nothing at any level, so the key emits
+    // nothing for them and they don't count towards the cut (including non-BMP variation selectors).
+    const ignorable = [...ces.entries()].filter(([, els]) => !nonzero(els)).map(([cp]) => cp).sort((a, b) => a - b);
+    // The six Latin presentation ligatures expand to their compatibility letters (recursively, so
+    // long s becomes s): the key gives them the letters' exact weight.
+    const compatLetters = (cp, seen = new Set()) => {
+      const u = unicodeData.get(cp);
+      if (!u || u.compat.length === 0) return [cp];
+      if (seen.has(cp)) throw new Error(`Cyclic compatibility decomposition at U+${hex(cp)}`);
+      const next = new Set(seen);
+      next.add(cp);
+      return u.compat.flatMap((x) => compatLetters(x, next));
+    };
     const lines = [
       "# aronia sort-key data extract",
       `# UnicodeData ${pins.unicodeData.version} ${pins.unicodeData.url} sha256:${pins.unicodeData.sha256}`,
       `# allkeys ${pins.allkeys.version} ${pins.allkeys.url} sha256:${pins.allkeys.sha256}`,
       "# Unicode data files, copyright © 2024 Unicode, Inc., used under Unicode License V3",
-      "# (scripts/sorting/UNICODE-LICENSE.txt). Regenerate with --extract; do not edit.",
+      "# (src/Aronia.Core/Sorting/UNICODE-LICENSE.txt). Regenerate with --extract; do not edit.",
     ];
+    for (const cp of ignorable) {
+      lines.push(`I ${hex(cp)}`);
+    }
     for (const cp of sorted) {
       const u = unicodeData.get(cp);
       const ccc = u?.ccc ?? 0;
@@ -146,6 +169,9 @@ function extract() {
       const k = ces.get(cp);
       if (nonzero(k)) {
         lines.push(`K ${hex(cp)} ${k.map(([p, s, t]) => `${p.toString(16).toUpperCase().padStart(4, "0")}:${s.toString(16).toUpperCase().padStart(4, "0")}:${t.toString(16).toUpperCase().padStart(4, "0")}`).join(" ")}`);
+      }
+      if (cp >= 0xfb00 && cp <= 0xfb06) {
+        lines.push(`L ${hex(cp)} ${compatLetters(cp).map(hex).join(" ")}`);
       }
     }
     writeFileSync(extractPath, lines.join("\n") + "\n");
@@ -158,6 +184,8 @@ function parseExtract() {
   if (!existsSync(extractPath)) throw new Error(`${extractPath} is missing; run with --extract (needs the network).`);
   const chars = new Map();
   const ces = new Map();
+  const ignorable = new Set();
+  const ligatures = new Map();
   for (const raw of readFileSync(extractPath, "utf8").split("\n")) {
     if (!raw || raw.startsWith("#")) continue;
     const f = raw.split(" ");
@@ -169,9 +197,13 @@ function parseExtract() {
       });
     } else if (f[0] === "K") {
       ces.set(parseInt(f[1], 16), f.slice(2).map((x) => x.split(":").map((y) => parseInt(y, 16))));
+    } else if (f[0] === "I") {
+      ignorable.add(parseInt(f[1], 16));
+    } else if (f[0] === "L") {
+      ligatures.set(parseInt(f[1], 16), f.slice(2).map((x) => parseInt(x, 16)));
     }
   }
-  return { chars, ces };
+  return { chars, ces, ignorable, ligatures };
 }
 
 // The key alphabet: printable ASCII above the part separator '!', leaving out the single quote
@@ -180,7 +212,7 @@ function parseExtract() {
 const ALPHABET = [...Array(0x7f - 0x23).keys()].map((i) => String.fromCharCode(0x23 + i)).filter((c) => c !== "'" && c !== "\\").join("");
 
 function buildTable() {
-  const { chars, ces } = parseExtract();
+  const { chars, ces, ignorable, ligatures } = parseExtract();
   const nfdOf = (cp, seen = new Set()) => {
     const u = chars.get(cp);
     if (!u || u.decomp.length === 0) return [cp];
@@ -190,6 +222,7 @@ function buildTable() {
     return u.decomp.flatMap((x) => nfdOf(x, next));
   };
   const ceOf = (cp) => ces.get(cp) ?? [];
+  const ceOfRecord = (cp) => ligatures.has(cp) ? ligatures.get(cp).flatMap((x) => ceOf(x)) : ceOf(cp);
   const allCps = [...chars.keys()].sort((a, b) => a - b);
   for (const cp of allCps) {
     for (const x of nfdOf(cp)) if (x > 0xffff) throw new Error(`Non-BMP scalar U+${x.toString(16)} in the table`);
@@ -202,7 +235,7 @@ function buildTable() {
   const rawTertiary = new Set();
   for (const cp of allCps) {
     if (nfdOf(cp).length > 1) continue; // its decomposed scalars carry the weights
-    for (const [p, s, t] of ceOf(cp)) {
+    for (const [p, s, t] of ceOfRecord(cp)) {
       if (p !== 0) rawWeights.add(p);
       if (s !== 0) rawSecondary.add(s);
       if (t !== 0) rawTertiary.add(t);
@@ -281,8 +314,10 @@ function buildTable() {
     if (c.length === 1 && codes.some((x) => x.length > 1 && x.startsWith(c))) throw new Error(`Primary code ${c} is a prefix of a longer code`);
   }
 
-  const syntheticRanks = Object.fromEntries(Object.keys(synthetic).map((name) => [name, primaryOfSynthetic(name)]));
-  const yRank = primaryOfRaw(raw("y"));
+  // Rank 0 is the "no primary" marker in a packed collation element, so stored primary ranks
+  // start at 1 and PrimaryFirst/PrimarySecond carry a dummy slot at index 0.
+  const syntheticRanks = Object.fromEntries(Object.keys(synthetic).map((name) => [name, primaryOfSynthetic(name) + 1]));
+  const yRank = primaryOfRaw(raw("y")) + 1;
   const variantSecondary = secondaryRank.get(0x11e);
   if (variantSecondary === undefined) throw new Error("The DUCET variant secondary 0x011E is missing");
   const lowerTertiary = tertiaryRank.get(rawTertiaryTertiary("a"));
@@ -298,18 +333,18 @@ function buildTable() {
   const records = [];
   const nfdData = [];
   const ceData = [];
-  const caseFlag = (cat) => cat === "Lu" || cat === "Lt" ? 1 : 0;
   for (const cp of allCps) {
+    if (ignorable.has(cp)) continue;
     const u = chars.get(cp);
     const nfd = nfdOf(cp);
     const hasDecomp = nfd.length > 1;
-    const els = hasDecomp ? [] : ceOf(cp);
+    const els = hasDecomp ? [] : ceOfRecord(cp);
     if (!hasDecomp && els.length === 0 && (u?.ccc ?? 0) === 0) continue;
     const nfdOffset = nfdData.length;
     if (hasDecomp) nfdData.push(...nfd);
     const ceOffset = ceData.length;
     for (const [p, s, t] of els) {
-      const pr = p === 0 ? 0 : primaryOfRaw(p);
+      const pr = p === 0 ? 0 : primaryOfRaw(p) + 1;
       const sr = s === 0 ? 0 : secondaryRank.get(s) + 1;
       const tr = t === 0 ? 0 : tertiaryRank.get(t) + 1;
       if (pr === undefined && p !== 0) throw new Error(`Raw primary ${p} missing from U+${hex(cp)}`);
@@ -321,7 +356,6 @@ function buildTable() {
       nfdOffset: hasDecomp ? nfdOffset : 0,
       nfdLength: hasDecomp ? nfd.length : 0,
       ccc: u?.ccc ?? 0,
-      case: caseFlag(u?.cat ?? "Cn"),
       ceOffset,
       ceLength: els.length,
     });
@@ -330,6 +364,16 @@ function buildTable() {
   if (ceData.length > 0xffff) throw new Error(`CE data too large: ${ceData.length}`);
   if (records.length > 0xffff) throw new Error("Too many records");
   if (records.some((r) => r.nfdLength > 255 || r.ceLength > 255)) throw new Error("Record length > 255");
+  const ignorableStarts = [];
+  const ignorableEnds = [];
+  for (const cp of [...ignorable].sort((a, b) => a - b)) {
+    if (ignorableEnds.length > 0 && ignorableEnds.at(-1) + 1 === cp) {
+      ignorableEnds[ignorableEnds.length - 1] = cp;
+    } else {
+      ignorableStarts.push(cp);
+      ignorableEnds.push(cp);
+    }
+  }
 
   const license = readFileSync(licensePath, "utf8").trimEnd();
   const bytes = (arr, perLine = 24) => {
@@ -360,7 +404,6 @@ function buildTable() {
     "internal static class SortTable",
     "{",
     `    internal const string Alphabet = "${ALPHABET}";`,
-    `    internal const int SecondaryCount = ${secondaryValues.length};`,
     `    internal const int TertiaryCount = ${tertiaryValues.length};`,
     `    internal const int SecondaryVariant = ${variantSecondary};`,
     `    internal const int TertiaryLower = ${lowerTertiary};`,
@@ -370,12 +413,12 @@ function buildTable() {
     "",
     "    internal static readonly byte[] PrimaryFirst =",
     "    [",
-    bytes([...first]),
+    bytes([0, ...first]),
     "    ];",
     "",
     "    internal static readonly byte[] PrimarySecond =",
     "    [",
-    bytes([...second]),
+    bytes([0, ...second]),
     "    ];",
     "",
     "    internal static readonly ushort[] Cps =",
@@ -386,11 +429,6 @@ function buildTable() {
     "    internal static readonly byte[] Ccc =",
     "    [",
     bytes(records.map((r) => r.ccc)),
-    "    ];",
-    "",
-    "    internal static readonly byte[] Case =",
-    "    [",
-    bytes(records.map((r) => r.case)),
     "    ];",
     "",
     "    internal static readonly ushort[] NfdOffset =",
@@ -422,6 +460,24 @@ function buildTable() {
     "    [",
     uints(ceData),
     "    ];",
+    "",
+    "    internal static readonly int[] IgnorableStart =",
+    "    [",
+    ...(() => {
+      const out = [];
+      for (let i = 0; i < ignorableStarts.length; i += 10) out.push("        " + ignorableStarts.slice(i, i + 10).join(", ") + ",");
+      return out;
+    })(),
+    "    ];",
+    "",
+    "    internal static readonly int[] IgnorableEnd =",
+    "    [",
+    ...(() => {
+      const out = [];
+      for (let i = 0; i < ignorableEnds.length; i += 10) out.push("        " + ignorableEnds.slice(i, i + 10).join(", ") + ",");
+      return out;
+    })(),
+    "    ];",
     "}",
     "",
   ];
@@ -436,6 +492,7 @@ function buildTable() {
       alphabetUsed: ai,
       nfdValues: nfdData.length,
       ceValues: ceData.length,
+      ignorableRanges: ignorableStarts.length,
       bytes: Buffer.byteLength(lines.join("\n")),
     },
   };
