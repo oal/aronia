@@ -4,6 +4,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -1091,7 +1092,7 @@ internal static class Publisher
 
         var routeChanges = type.IsPage
             ? await Routing.WriteRoutesAsync(ctx, after, live.Count > 0 || outcome.Routes.Count > 0 ? outcome.Routes : [], existingRoutes, ct, plan.EarlierPaths).ConfigureAwait(false)
-            : new Routing.RouteChanges([], []);
+            : new Routing.RouteChanges([], type.IsRedirect ? RedirectCacheTags(ctx, outcome) : []);
         var sharedReferrer = false;
         var moved = movedDescendants.GetValueOrDefault(entry.Id) ?? [];
         var below = moved.Concat(movedFallbacks.GetValueOrDefault(entry.Id) ?? []).Distinct().ToList();
@@ -1137,7 +1138,8 @@ internal static class Publisher
         {
             if (plan.Lifecycle == "active" && before.Entry.Lifecycle == "deleted")
             {
-                ctx.Emit(EventTypes.EntryRestored, entry.Id, changesetId, new EntryLifecyclePayload(entry.Type, entry.SiteId), AroniaJson.Context.EntryLifecyclePayload);
+                ctx.Emit(EventTypes.EntryRestored, entry.Id, changesetId, new EntryLifecyclePayload(entry.Type, entry.SiteId), AroniaJson.Context.EntryLifecyclePayload,
+                    type.IsRedirect ? tags : null);
             }
             if (unpublished.Count > 0)
             {
@@ -1174,6 +1176,33 @@ internal static class Publisher
             publicationTags = [.. tags.Concat(visibilityTags).Distinct(StringComparer.Ordinal)];
         }
         return new EntryPublication(entry.Id, after, publishedParts, unpublished, changes, outcome.CanonicalRoutes, publicationTags) { Moved = routeChanges.Moved };
+    }
+
+    /// <summary>The <c>r:{site}:{locale}</c> tags a manual redirect's changed answer carries: its locale before and after.</summary>
+    private static IReadOnlyList<string> RedirectCacheTags(OperationContext ctx, EntryOutcome outcome)
+    {
+        var tags = new List<string>();
+        void Add(string? siteId, ContentTypeSchema type, JsonObject? data)
+        {
+            foreach (var tag in Routing.RedirectCacheTags(ctx.Schema, siteId, type, data))
+            {
+                if (!tags.Contains(tag, StringComparer.Ordinal))
+                {
+                    tags.Add(tag);
+                }
+            }
+        }
+        Add(outcome.Before.Entry.SiteId, outcome.Before.Type, outcome.Before.Invariant.Published?.Data ?? outcome.Before.Invariant.LastPublished?.Data);
+        Add(outcome.After.Entry.SiteId, outcome.After.Type, outcome.After.Invariant.Published?.Data);
+        foreach (var route in outcome.Redirects)
+        {
+            var tag = $"r:{route.SiteId}:{route.Locale}";
+            if (!tags.Contains(tag, StringComparer.Ordinal))
+            {
+                tags.Add(tag);
+            }
+        }
+        return tags;
     }
 
     /// <summary>

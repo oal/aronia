@@ -47,6 +47,10 @@
             Navigation.NavigateTo(to);
             return;
         }
+        if (query["probe"].FirstOrDefault() is { } probe)
+        {
+            await Site.ResolveAsync(probe);
+        }
         if (query.ContainsKey("nothing"))
         {
             Navigation.NotFound();

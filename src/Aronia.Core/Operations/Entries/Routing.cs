@@ -1223,9 +1223,20 @@ internal static class Routing
         {
             return null;
         }
-        var values = after.Type.Upgrade(Publishing.PublishedValues(after, site.DefaultLocale));
-        return ReadRedirectSource(site, values).Locale;
+        return RedirectLocale(schema, siteId, after.Type, Publishing.PublishedValues(after, site.DefaultLocale));
     }
+
+    /// <summary>The locale a manual redirect's published values put its from-path in, from the values of one published version.</summary>
+    internal static string? RedirectLocale(ContentSchema schema, string? siteId, ContentTypeSchema type, JsonObject publishedData) =>
+        siteId is not null && schema.FindSite(siteId) is { } site
+            ? ReadRedirectSource(site, type.Upgrade(publishedData)).Locale
+            : null;
+
+    /// <summary>The route cache tag a manual redirect's answer carries for the values of one published version.</summary>
+    internal static IReadOnlyList<string> RedirectCacheTags(ContentSchema schema, string? siteId, ContentTypeSchema type, JsonObject? publishedData) =>
+        siteId is not null && publishedData is not null && RedirectLocale(schema, siteId, type, publishedData) is { } locale
+            ? [$"r:{siteId}:{locale}"]
+            : [];
 
     /// <summary>
     /// Why a manual redirect's <c>from</c> isn't a path only: its query or fragment isn't looked at, or null when it is a path
