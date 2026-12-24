@@ -512,7 +512,7 @@ public sealed class GraphQLProperties
         // Half the previews ask for stega marks (M17-A, docs/spec/07-frontend.md#stega): the engine marks as it shapes, so
         // REST and GraphQL must mark the same values with the same addresses, and the cache tags can't change.
         var specs = Specs(content).SelectMany(spec => Gen.Bool.Select(stega => spec with { Stega = spec.Preview && stega }));
-        await specs.SampleAsync(async spec =>
+        async Task CheckAsync(Spec spec)
         {
             var token = spec.Preview ? spec.Site == "docs" ? api.DocsToken : content.Token : null;
             var (rest, graphql) = await RunAsync(api, spec, content, token);
@@ -541,11 +541,15 @@ public sealed class GraphQLProperties
             Assert.True(JsonNode.DeepEquals(rest.Data, graphql.Data), $"{spec}\nREST    {rest.Data?.ToJsonString()}\nGraphQL {graphql.Data?.ToJsonString()}");
             Assert.True(rest.Next == graphql.Next, $"{spec}\nnext: REST {rest.Next} GraphQL {graphql.Next}");
             Assert.True(rest.Tags.SetEquals(graphql.Tags), $"{spec}\ntags: REST {string.Join(",", rest.Tags.Order())} GraphQL {string.Join(",", graphql.Tags.Order())}");
-        }, seed: Seed, iter: Iterations, threads: 1, print: s => s.ToString());
+        }
+        await specs.SampleAsync(CheckAsync, seed: Seed, iter: Iterations, threads: 1, print: s => s.ToString());
         // Most samples compare entries, not empty pages (a where may match nothing).
         Assert.True(compared > Iterations / 2, $"Only {compared} of {Iterations} samples compared entries.");
-        Assert.True(counted > 0 && (hidden > 0 || Iterations < 100), $"Of {Iterations} samples {counted} compared counts and {hidden} counts refused for a hidden field.");
         Assert.True(marked > 0, $"None of {Iterations} samples compared marked values.");
+        // One count by a visible field and one by a hidden field (refused), so a run whose random samples miss them still checks both.
+        await CheckAsync(new Spec("counts", "main", "landingPage", [], [], null, [], 1, 0, false) { By = "featured" });
+        await CheckAsync(new Spec("counts", "docs", "article", [], [], null, [], 1, 0, false) { By = "memberPick" });
+        Assert.True(counted > 0 && hidden > 0, $"Of {Iterations} samples {counted} compared counts and {hidden} counts refused for a hidden field.");
     }
 
     /// <summary>Whether any string in a value carries a stega mark that decodes to an address.</summary>
