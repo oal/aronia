@@ -132,7 +132,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             touched = TouchedParts(loaded, locale, op);
             // The entry's own: a changeset has as many as an import has entries.
-            var changes = (await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false)).Where(c => c.ChangesetId == changeset.Id).ToList();
+            var entryChangesInChangeset = ctx.PlanEntries is { } planned
+                ? await planned.ChangesAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false)
+                : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+            var changes = entryChangesInChangeset.Where(c => c.ChangesetId == changeset.Id).ToList();
             if (NewVariant(loaded, locale, op))
             {
                 // A variant the write creates is drafted too: not in a changeset that deletes or unpublishes the entry.
@@ -247,7 +250,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], fields);
         }
 
-        var entryChanges = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        var entryChanges = ctx.PlanEntries is { } rows
+            ? await rows.ChangesAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false)
+            : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         await DraftProjection.ProjectLayerAsync(ctx, after, entryChanges, ct).ConfigureAwait(false);
 
         var remaining = after.PartsFor(locale).Where(p => p.Draft is not null).ToList();

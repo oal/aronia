@@ -53,6 +53,19 @@ internal sealed class PlanEntries
     public bool TryGetRow(Guid id, out EntryRow? row) => _rows.TryGetValue(id, out row);
 
     /// <summary>
+    /// The entry's changes in open changesets, as <see cref="IContentStore.GetEntryChangesAsync"/> reads them: from the
+    /// inputs read for all the plan's entries in bulk, or read once for an entry not among them.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<ChangeRow>> ChangesAsync(OperationContext ctx, Guid entryId, CancellationToken ct)
+    {
+        if (_inputs.TryGetValue(entryId, out var input))
+        {
+            return input.Changes;
+        }
+        return await ctx.Content.GetEntryChangesAsync(entryId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// The entry as <see cref="EntryLoader.LoadAsync"/> loads it in <paramref name="layer"/> (without locking, deleted entries
     /// not found), when it was read and nothing wrote it since; null otherwise, and for anything that load refuses or reads
     /// more for (a deleted entry, one created in another changeset, a site the actor doesn't read), which the caller loads
