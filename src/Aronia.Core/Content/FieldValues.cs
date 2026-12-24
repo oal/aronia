@@ -241,6 +241,13 @@ public static partial class FieldValues
 
     private static string? TextOf(JsonNode? node) => node is JsonValue text && text.GetValueKind() == JsonValueKind.String ? text.GetValue<string>() : null;
 
+    /// <summary>What is wrong with a text the field's index can't hold, retired or not; else null.</summary>
+    internal static FieldIssue? TooLongToIndex(FieldSchema field, JsonNode? value, string path) =>
+        field.IndexesText && TextOf(value) is { } text && IsTooLongToIndex(text)
+            ? new FieldIssue(path, "fieldInvalid",
+                $"'{field.Key}' is {Encoding.UTF8.GetByteCount(text)} bytes; a text that entries are filtered, sorted or named by holds at most {MaxIndexedBytes}")
+            : null;
+
     private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         foreach (var field in set.Fields)
@@ -253,14 +260,13 @@ public static partial class FieldValues
     {
         var value = fields[field.Key];
         var path = pointer + "/" + field.Key;
-        if (field.IndexesText && TextOf(value) is { } indexed && IsTooLongToIndex(indexed))
-        {
-            issues.Add(new FieldIssue(path, "fieldInvalid",
-                $"'{field.Key}' is {Encoding.UTF8.GetByteCount(indexed)} bytes; a text that entries are filtered, sorted or named by holds at most {MaxIndexedBytes}"));
-        }
         if (field.Retired)
         {
             return;
+        }
+        if (TooLongToIndex(field, value, path) is { } tooLong)
+        {
+            issues.Add(tooLong);
         }
         if (IsEmpty(field, value))
         {

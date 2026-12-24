@@ -133,15 +133,17 @@ internal sealed class PostgresSchemaStore(NpgsqlConnection connection, NpgsqlTra
             : $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents (site_id, locale, ({DocumentSql.Scalar(field, "doc")})) WHERE type = {DocumentSql.Literal(type)}";
         try
         {
-            await ExecuteAsync(sql, ct).ConfigureAwait(false);
+            await using var command = await CommandAsync(ct, sql).ConfigureAwait(false);
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ProgramLimitExceeded)
+        catch (PostgresException ex) when (UniqueViolations.IsIndexRowTooLong(ex))
         {
             // The plan found no published text that is too long, but Postgres also indexes the rows from before one was shortened, for as long as
-            // a transaction that began before that is open, in any database of the server.
+            // a snapshot from before that is held in this database. A snapshot is as old as the oldest transaction with an id (one that writes) in
+            // any database of the server, so those count too; what only reads in another database doesn't.
             throw new ProblemException(Fail.Conflict(ConflictReason.ConcurrentChange,
                 $"The index of '{type}.{field}' can't be made yet: a text that was too long for it was shortened, and a transaction that began before that is still open.",
-                "Nothing was changed. Wait for what has run since then on the database server to end, in its other databases too (a long query, a backup), then try again.").Problem) { RunAgain = true };
+                "Nothing was changed. Wait for what has run since then to end (a long query or a backup of this database, or a transaction that writes in any database of the server), then try again.").Problem) { RunAgain = true };
         }
     }
 

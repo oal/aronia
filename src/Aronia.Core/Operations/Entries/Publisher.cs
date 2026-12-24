@@ -283,7 +283,7 @@ internal static class Publisher
             .SelectMany(p =>
             {
                 var fields = p.CurrentFields;
-                return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Select(i => (Part: p, Issue: i));
+                return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Concat(RetiredTexts(p, fields)).Select(i => (Part: p, Issue: i));
             })
             .ToList();
         if (issues.Count > 0)
@@ -292,7 +292,9 @@ internal static class Publisher
             throw Fail.Validation(reason, "The entry can't be published",
                 string.Join(" ", issues.Select(i => i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'") + ".")) +
                     (count > 1 ? $" (entry '{entry.Id}')" : ""),
-                "Set the fields listed in 'errors' on the draft, then publish again.",
+                "Set the fields listed in 'errors' on the draft, then publish again." + (parts.SelectMany(p => RetiredTexts(p, p.CurrentFields)).Any()
+                    ? " A retired field can't be set: discard the draft if the entry is published, or leave [Filterable] and [Sortable] off the field in the model."
+                    : ""),
                 [.. issues.Select(i => new ProblemError(i.Issue.Path, i.Issue.Code, i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'"))
                 {
                     Entry = entry.Id,
@@ -320,6 +322,22 @@ internal static class Publisher
 
         // Last: a field that breaks a rule says more than the model's code failing on it.
         outcome.Computed = Publishing.CheckComputed(ctx, state, after);
+    }
+
+    /// <summary>
+    /// The texts in a part's retired fields that their indexes can't hold. Nobody can shorten one, so what is published already may be again:
+    /// the index holds it.
+    /// </summary>
+    private static IEnumerable<FieldIssue> RetiredTexts(PartState part, JsonObject fields)
+    {
+        foreach (var field in part.Schema.Fields.Where(f => f.Retired))
+        {
+            if (FieldValues.TooLongToIndex(field, fields[field.Key], "/fields/" + field.Key) is { } issue &&
+                (part.Published is null || !JsonNode.DeepEquals(fields[field.Key], part.BaseFields[field.Key])))
+            {
+                yield return issue;
+            }
+        }
     }
 
     /// <summary>

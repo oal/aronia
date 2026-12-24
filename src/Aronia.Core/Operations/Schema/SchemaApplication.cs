@@ -157,7 +157,7 @@ internal static class SchemaAnalysis
         {
             return plan;
         }
-        var tooLong = await TooLongToIndexAsync(ctx, plan, code, ct).ConfigureAwait(false);
+        var tooLong = await TooLongToIndexAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         if (tooLong.Count == 0 && plan.Steps.All(s => s.Check == SchemaCheck.None))
         {
             return plan;
@@ -176,7 +176,7 @@ internal static class SchemaAnalysis
             }
             if (tooLong.TryGetValue(step, out var entries))
             {
-                steps.Add(TooLong(step, entries.Fields, entries.Entries));
+                steps.Add(TooLong(step, entries.Fields, entries.Entries, entries.Advice));
                 continue;
             }
             steps.Add(step.Check is SchemaCheck.None or SchemaCheck.FormerType or SchemaCheck.FormerMember ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
@@ -184,38 +184,58 @@ internal static class SchemaAnalysis
         return plan with { Steps = steps };
     }
 
+    /// <summary>What helps where an editor can still change the values.</summary>
+    private const string Shorten = "shorten it and publish them first, on a host with the model that is applied now";
+
     /// <summary>A step whose index can't hold what some entries have, which names them: the host that says so may be one that doesn't start.</summary>
-    private static SchemaStep TooLong(SchemaStep step, IEnumerable<string> fields, IReadOnlyCollection<Guid> entries)
+    private static SchemaStep TooLong(SchemaStep step, IEnumerable<string> fields, IReadOnlyCollection<Guid> entries, IEnumerable<string> advice)
     {
         var result = Affected(step, entries);
         var more = result.AffectedCount > Named ? $" and {result.AffectedCount - Named} more" : "";
         return Refused(result, $"an index holds at most {FieldValues.MaxIndexedBytes} bytes of text, and these entries have more in {string.Join(", ", fields.Select(f => $"'{f}'"))}: " +
-            $"{string.Join(", ", result.Affected.Take(Named))}{more}; shorten it and publish them first, on a host with the model that is applied now");
+            $"{string.Join(", ", result.Affected.Take(Named))}{more}; {string.Join("; ", advice)}");
     }
 
     /// <summary>
     /// For each step that makes an index of a text field, the entries whose published value it couldn't hold
     /// (<see cref="FieldValues.MaxIndexedBytes"/>), whether their field is retired or not. Drafts aren't in the index: publishing refuses theirs.
+    /// The index is made of the documents as they are before the plan projects them again, so a computed value that had the field's key counts too.
     /// </summary>
-    private static async ValueTask<Dictionary<SchemaStep, (SortedSet<string> Fields, HashSet<Guid> Entries)>> TooLongToIndexAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code, CancellationToken ct)
+    private static async ValueTask<Dictionary<SchemaStep, (SortedSet<string> Fields, HashSet<Guid> Entries, SortedSet<string> Advice)>> TooLongToIndexAsync(OperationContext ctx, SchemaPlan plan, ContentSchema applied, ContentSchema code, CancellationToken ct)
     {
-        var tooLong = new Dictionary<SchemaStep, (SortedSet<string> Fields, HashSet<Guid> Entries)>(ReferenceEqualityComparer.Instance);
+        var tooLong = new Dictionary<SchemaStep, (SortedSet<string> Fields, HashSet<Guid> Entries, SortedSet<string> Advice)>(ReferenceEqualityComparer.Instance);
         var indexed = plan.Steps.SelectMany(s => s.Actions.Where(a => a.Kind == SchemaActionKind.CreateIndex).Select(a => (Step: s, Type: code.FindType(a.Type!)!, Field: a.Field!)))
             .Where(i => i.Type.CanBeEntry && i.Type.FindField(i.Field) is { IndexesText: true })
             .GroupBy(i => i.Type);
         foreach (var type in indexed)
         {
             var steps = type.ToLookup(i => i.Type.FindField(i.Field)!, i => i.Step);
+            var was = applied.FindType(StoredKey(plan, type.Key.Key));
+            foreach (var field in steps.Select(s => s.Key).Where(f => was?.Computed.Any(c => c.Key == f.Key) == true))
+            {
+                foreach (var entry in await ctx.Content.GetEntriesWithLongTextAsync(was!.Key, field.Key, FieldValues.MaxIndexedBytes, ct).ConfigureAwait(false))
+                {
+                    Add(field, entry, $"'{field.Key}' is a computed value there: leave [Filterable] and [Sortable] off the new field in this deploy, and add them in the next");
+                }
+            }
             await foreach (var page in PublishedValuesAsync(ctx, plan, code, type.Key, [.. steps.Select(s => s.Key)], ct).ConfigureAwait(false))
             {
                 foreach (var value in page.Where(v => v.Value is JsonValue text && text.TryGetValue<string>(out var written) && FieldValues.IsTooLongToIndex(written)))
                 {
-                    foreach (var step in steps[value.Field])
-                    {
-                        var found = tooLong.TryGetValue(step, out var known) ? known : tooLong[step] = (new SortedSet<string>(StringComparer.Ordinal), []);
-                        found.Fields.Add(value.Field.Key);
-                        found.Entries.Add(value.Entry);
-                    }
+                    Add(value.Field, value.Entry, was is not null && type.Key.EarlierField(value.Field, was) is { Retired: true }
+                        ? $"'{value.Field.Key}' is retired, so nobody can shorten it: leave [Filterable] and [Sortable] off it"
+                        : Shorten);
+                }
+            }
+
+            void Add(FieldSchema field, Guid entry, string advice)
+            {
+                foreach (var step in steps[field])
+                {
+                    var found = tooLong.TryGetValue(step, out var known) ? known : tooLong[step] = (new SortedSet<string>(StringComparer.Ordinal), [], new SortedSet<string>(StringComparer.Ordinal));
+                    found.Fields.Add(field.Key);
+                    found.Entries.Add(entry);
+                    found.Advice.Add(advice);
                 }
             }
         }
@@ -276,7 +296,7 @@ internal static class SchemaAnalysis
                     .ToList();
                 if (candidates.Where(c => FieldValues.IsTooLongToIndex(c.Key)).Select(c => c.Entry).ToList() is { Count: > 0 } tooLong)
                 {
-                    return TooLong(step, [type.SingletonKey!], tooLong);
+                    return TooLong(step, [type.SingletonKey!], tooLong, [Shorten]);
                 }
                 return conflicting.Count == 0 ? Affected(step, []) : Refused(Affected(step, conflicting),
                     type.SingletonKey is { } key

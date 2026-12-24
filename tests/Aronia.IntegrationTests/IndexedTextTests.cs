@@ -99,7 +99,98 @@ public sealed class IndexedTextTests
             EditedModel.Field(m, "author", "handle")["retired"] = true;
         });
         await using var host = await first.RestartAsync();
-        Refused(await PublishAsync(host, repeated), "handle", 2049);
+        var refused = await PublishAsync(host, repeated);
+        Refused(refused, "handle", 2049);
+        Assert.Contains("leave [Filterable] and [Sortable] off", (string?)refused.Json["hint"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_retired_field_s_longer_text_is_published_again_but_not_a_draft_s()
+    {
+        EditedModel.Use(Indexed);
+        await using var first = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(first, Author("kari"));
+        // From before there was a limit: an index holds it, since it compresses.
+        await SetPublishedAsync(first, author, new string('a', 4000));
+        var drafted = await Entries.CreateAndPublishAsync(first, Author("ola"));
+        (await Cs.PatchAsync(first, drafted, null, new JsonObject { ["handle"] = Text(4000) })).Expect(HttpStatusCode.OK);
+        EditedModel.Use(m =>
+        {
+            Indexed(m);
+            EditedModel.Field(m, "author", "handle")["retired"] = true;
+        });
+        await using var host = await first.RestartAsync();
+        var written = (await Cs.PatchAsync(host, author, null, new JsonObject { ["name"] = "Kari" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(written["warnings"]?.AsArray() ?? []);
+        (await PublishAsync(host, author)).Expect(HttpStatusCode.OK);
+
+        var refused = await PublishAsync(host, drafted);
+        Refused(refused, "handle", 4000);
+        Assert.Contains("discard the draft", (string?)refused.Json["hint"], StringComparison.Ordinal);
+        (await host.Authoring.PostConfirmed($"entries/{drafted}/drafts/discard", new JsonObject { ["target"] = "shared" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, drafted, null, new JsonObject { ["name"] = "Ola" })).Expect(HttpStatusCode.OK);
+        (await PublishAsync(host, drafted)).Expect(HttpStatusCode.OK);
+
+        // One the index doesn't hold, for whatever reason, is refused by the index itself.
+        if (!SqliteTestStorage.Selected)
+        {
+            await Database.ExecuteAsync(host, "UPDATE aronia.versions SET data = jsonb_set(data, '{handle}', to_jsonb($2::text)) WHERE entry_id = $1::uuid AND locale = ''", drafted, Text(4000));
+            (await Cs.PatchAsync(host, drafted, null, new JsonObject { ["name"] = "Ola N" })).Expect(HttpStatusCode.OK);
+            (await PublishAsync(host, drafted)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        }
+    }
+
+    [Fact]
+    public async Task An_index_added_to_a_retired_field_with_longer_values_is_refused_with_what_helps()
+    {
+        static void Retired(JsonObject m) => EditedModel.Field(m, "author", "handle")["retired"] = true;
+        EditedModel.Use(_ => { });
+        await using var first = await EditedModel.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(first, Author(Text(4000)));
+        EditedModel.Use(Retired);
+        await using var host = await first.RestartAsync();
+        EditedModel.Use(m =>
+        {
+            Retired(m);
+            Indexed(m);
+        });
+        var stopped = await Assert.ThrowsAsync<AroniaStartupException>(() => host.StartReplicaAsync());
+        Assert.Contains(author, stopped.Message, StringComparison.Ordinal);
+        Assert.Contains("'handle' is retired, so nobody can shorten it", stopped.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_computed_value_that_is_too_long_for_the_index_of_a_field_with_its_key_is_refused_with_what_helps()
+    {
+        static void Computed(JsonObject m) => EditedModel.Field(m, "landingPage", "heading").Remove("constraints");
+        static void Stored(JsonObject m)
+        {
+            Computed(m);
+            var type = SchemaPlanTests.Type(m, "landingPage");
+            type["computed"]!.AsArray().Remove(type["computed"]!.AsArray().Single(c => (string?)c!["key"] == "headingUpper"));
+            var field = EditedModel.Field(m, "author", "handle").DeepClone().AsObject();
+            field["key"] = "headingUpper";
+            type["fields"]!.AsArray().Add(field);
+        }
+        EditedModel.Use(Computed);
+        await using var host = await EditedModel.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main", extra: new JsonObject { ["heading"] = Text(4000) }));
+        void WithIndex(JsonObject m)
+        {
+            Stored(m);
+            EditedModel.Field(m, "landingPage", "headingUpper")["filterable"] = true;
+        }
+        EditedModel.Use(WithIndex);
+        var stopped = await Assert.ThrowsAsync<AroniaStartupException>(() => host.StartReplicaAsync());
+        Assert.Contains(home, stopped.Message, StringComparison.Ordinal);
+        Assert.Contains("'headingUpper' is a computed value there", stopped.Message, StringComparison.Ordinal);
+
+        // What it says helps.
+        EditedModel.Use(Stored);
+        await using var next = await host.RestartAsync();
+        EditedModel.Use(WithIndex);
+        await using var last = await OnceMadeAsync(() => next.StartReplicaAsync());
+        Assert.Empty((await last.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!["steps"]!.AsArray());
     }
 
     [Fact]
@@ -197,11 +288,7 @@ public sealed class IndexedTextTests
         var author = await Entries.CreateAndPublishAsync(host, Author("kari"));
         // A longer value from before there was a limit.
         await Database.ExecuteAsync(host, "DROP INDEX aronia.aronia_f_author_handle");
-        foreach (var (table, column, path) in new[] { ("versions", "data", "{handle}"), ("published_documents", "doc", "{fields,handle}") })
-        {
-            await Database.ExecuteAsync(host, $"UPDATE aronia.{table} SET {column} = jsonb_set({column}, '{path}', to_jsonb($2::text)) WHERE entry_id = $1::uuid{(table == "versions" ? " AND locale = ''" : "")}",
-                author, Text(4000));
-        }
+        await SetPublishedAsync(host, author, Text(4000));
         var step = Assert.Single((await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!["steps"]!.AsArray())!;
         Assert.False((bool)step["supported"]!);
         Assert.Equal([author], JsonAssert.Strings(step["affected"]));
@@ -219,10 +306,21 @@ public sealed class IndexedTextTests
         Assert.Equal(1, await CountIndexAsync(host));
     }
 
+    private static async Task SetPublishedAsync(AroniaTestHost host, string author, string handle)
+    {
+        foreach (var (table, column, path) in new[] { ("versions", "data", "{handle}"), ("published_documents", "doc", "{fields,handle}") })
+        {
+            await Database.ExecuteAsync(host, $"UPDATE aronia.{table} SET {column} = jsonb_set({column}, '{path}', to_jsonb($2::text)) WHERE entry_id = $1::uuid{(table == "versions" ? " AND locale = ''" : "")}",
+                author, handle);
+        }
+    }
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task An_index_waits_for_the_transactions_from_before_a_text_was_shortened(bool inAnotherDatabase)
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    public async Task An_index_waits_for_what_can_read_a_text_from_before_it_was_shortened(bool inAnotherDatabase, bool writes, bool waits)
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "Only Postgres indexes rows that were replaced; SQLite has no such limit.");
         EditedModel.Use(_ => { });
@@ -232,11 +330,18 @@ public sealed class IndexedTextTests
         await using var reader = await TestDb.OpenAsync(other ?? host);
         await using (var open = await reader.BeginAsync())
         {
-            // A transaction with an id keeps what was there when it began.
-            await reader.ExecuteAsync("SELECT pg_current_xact_id()");
+            // With a snapshot, as a backup has, or an id, as what writes has.
+            await reader.ExecuteAsync("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+            await reader.ExecuteAsync(writes ? "SELECT pg_current_xact_id()" : "SELECT count(*) FROM pg_class");
             (await Cs.PatchAsync(host, author, null, new JsonObject { ["handle"] = "kari" })).Expect(HttpStatusCode.OK);
             (await PublishAsync(host, author)).Expect(HttpStatusCode.OK);
             EditedModel.Use(Indexed);
+            if (!waits)
+            {
+                await using var beside = await OnceMadeAsync(() => host.StartReplicaAsync());
+                Assert.Equal(1, await CountIndexAsync(beside));
+                return;
+            }
             var stopped = await Assert.ThrowsAsync<AroniaStartupException>(() => host.StartReplicaAsync());
             Assert.Contains("'author.handle' can't be made yet", stopped.Message, StringComparison.Ordinal);
             await open.RollbackAsync(TestContext.Current.CancellationToken);
@@ -285,7 +390,14 @@ public sealed class IndexedTextTests
         Assert.SkipWhen(SqliteTestStorage.Selected, "One process holds a SQLite file, so no older host runs beside a newer one.");
         await using var host = await AroniaTestHost.StartAsync<Versioned>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
         var author = await Entries.CreateAsync(host, Author(Text(4000)));
+        var longer = await Entries.CreateAsync(host, Author(Text(12_000)));
         await using var newer = await Versioned.StartAsync(host, "sha256:newer", Indexed);
+        // Before it has read the newer model, the index itself refuses.
+        foreach (var entry in new[] { author, longer })
+        {
+            var problem = (await PublishAsync(host, entry)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+            Assert.Contains("at most 2048 bytes", (string?)problem["detail"], StringComparison.Ordinal);
+        }
         await FollowAsync(host);
         Refused(await PublishAsync(host, author), "handle", 4000);
         (await Cs.PatchAsync(host, author, null, new JsonObject { ["handle"] = Text(2048) })).Expect(HttpStatusCode.OK);
