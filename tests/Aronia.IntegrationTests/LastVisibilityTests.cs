@@ -52,8 +52,10 @@ public sealed class LastVisibilityTests
     private static async Task<(List<JsonNode> Items, string Next)> FeedAsync(AroniaTestHost host, string marker, string? since = null, string? token = null, int limit = 500,
         string site = "main")
     {
+        await host.WaitForEventsAsync(Ct);
         var items = new List<JsonNode>();
-        for (var attempt = 0; attempt < 300; attempt++)
+        var start = since;
+        while (true)
         {
             var feed = (await host.Query.GetJson($"feed?site={site}&limit={limit}{(since is null ? "" : "&since=" + Uri.EscapeDataString(since))}", r =>
             {
@@ -72,9 +74,8 @@ public sealed class LastVisibilityTests
             {
                 return (items, since);
             }
-            await Task.Delay(100, Ct);
+            throw new InvalidOperationException($"The feed didn't name {marker} from {start ?? "the start"}; it named {items.Count} items.");
         }
-        throw new InvalidOperationException("The feed didn't reach the marker.");
     }
 
     private static string[] Of(IEnumerable<JsonNode> items, string kind) =>

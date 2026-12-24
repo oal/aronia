@@ -24,6 +24,7 @@ public sealed class M10C2FixTests
     /// <summary>Reads the feed from the start to its end and returns the cursor there.</summary>
     internal static async Task<string> FeedEndAsync(AroniaTestHost host, string site)
     {
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
         string? next = null;
         for (var page = 0; page < 1000; page++)
         {
@@ -37,19 +38,26 @@ public sealed class M10C2FixTests
         throw new InvalidOperationException("The feed didn't end.");
     }
 
-    /// <summary>Polls the feed from a cursor until every id has an upsert (the horizon may hold events back a moment).</summary>
+    /// <summary>Reads the feed from a cursor until every id has an upsert, after waiting for the events to pass the horizon.</summary>
     internal static async Task<List<JsonNode>> FeedUntilAsync(AroniaTestHost host, string site, string since, IReadOnlyCollection<string> ids)
     {
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
         var seen = new List<JsonNode>();
         var next = since;
-        for (var attempt = 0; attempt < 100 && !ids.All(id => seen.Any(i => (string?)i["id"] == id && (string?)i["kind"] == "upsert")); attempt++)
+        while (true)
         {
             var feed = (await host.Query.GetJson($"feed?site={site}&since={Uri.EscapeDataString(next)}")).Expect(HttpStatusCode.OK).Json;
             seen.AddRange(feed["items"]!.AsArray().Select(i => i!.DeepClone()));
             next = (string)feed["next"]!;
-            await Task.Delay(100, TestContext.Current.CancellationToken);
+            if (ids.All(id => seen.Any(i => (string?)i["id"] == id && (string?)i["kind"] == "upsert")))
+            {
+                return seen;
+            }
+            if (!(bool)feed["more"]!)
+            {
+                throw new InvalidOperationException($"The feed didn't name all of [{string.Join(", ", ids)}] since {since}; it named {seen.Count} items.");
+            }
         }
-        return seen;
     }
 
     [Fact]
