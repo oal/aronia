@@ -390,8 +390,10 @@ internal static class DraftProjection
     /// Reprojects entries, in the order given, in every layer that has a draft of them or a structural change to them, and
     /// removes them from the layers that no longer do: what a publish, or discarding a draft, does after writing. What each
     /// reads is loaded for all of them at once. With <paramref name="lockDraftRoutes"/> false the caller already took the
-    /// draft-routes lock exclusively (a publish that changes what other drafts derive from), or its changes touch no
-    /// other entry's routes (a publish of a heading only), so this takes none.
+    /// global draft-routes lock exclusively (a publish that changes what other drafts derive from), or its changes touch
+    /// no other entry's routes (a publish of a heading only). Each layer whose drafts are dropped still takes its own
+    /// exclusive lock here before any draft document is written, since pages it derives routes for follow the next drafted
+    /// page above them.
     /// </summary>
     public static async ValueTask RefreshAsync(OperationContext ctx, IReadOnlyList<Guid> entryIds, CancellationToken ct, bool lockDraftRoutes = true)
     {
@@ -415,6 +417,13 @@ internal static class DraftProjection
         if (routed.Count > 0)
         {
             dropped = [.. (await ctx.Content.GetDraftingLayersAsync(routed, ct).ConfigureAwait(false)).Where(d => Dropped(d.Entry, d.Layer))];
+            // A layer where a routed page had a draft that is being dropped gets a derived route again below. Take
+            // its exclusive lock before any draft document is written, in a fixed order among layers: a rename in that
+            // layer holds it too (ADR 0022).
+            foreach (var layer in dropped.Select(d => d.Layer).Distinct().Order())
+            {
+                await ctx.Content.LockDraftRoutesAsync(layer, ct).ConfigureAwait(false);
+            }
             if (dropped.Count > 0)
             {
                 // The pages an entry derived routes for where it isn't drafted any more follow the next drafted page above them.

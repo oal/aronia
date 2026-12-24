@@ -486,7 +486,7 @@ internal static class Publisher
             // A page whose own visibility changes, or that moves under another parent, recomputes its subtree's effective visibility.
             var visibility = effective.Contains(outcome.After.Entry.Id) || outcome.After.Entry.Visibility != outcome.Before.Entry.Visibility ||
                 (outcome.Plan.Move is { } move && outcome.Before.Placement is { } placed && move.ParentId != placed.ParentId);
-            var moves = stored.Count > 0 && !stored.All(s => outcome.Routes.Any(r => r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
+            var moves = stored.Count > 0 && !stored.All(s => outcome.Routes.Any(r => r.Kind == s.Kind && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
             var gains = outcome.CanonicalRoutes.Any(r => !stored.Any(s => s.Kind == RouteRow.Canonical && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
             if (!visibility && !moves && !gains)
             {
@@ -523,7 +523,7 @@ internal static class Publisher
         var changesRoutes = pages.Any(o =>
         {
             var stored = routes[o.After.Entry.Id].ToList();
-            var moves = stored.Count > 0 && !stored.All(s => o.Routes.Any(r => r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
+            var moves = stored.Count > 0 && !stored.All(s => o.Routes.Any(r => r.Kind == s.Kind && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
             var gains = o.CanonicalRoutes.Any(r => !stored.Any(s => s.Kind == RouteRow.Canonical && r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path));
             return moves || gains;
         });

@@ -115,13 +115,17 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    transaction's first write, so the waiter's transaction id may be older than the holder's. That orders nothing a consumer
    relies on: the two write no entry in common, and the lock guards derived rows only, which no event describes. Everything
    derived is read after taking it, and it is held to the commit, so whoever comes second reads what the first committed. A
-   publish takes it exclusive only when what it publishes can change other entries' drafted documents or routes (a tree page's
-   path, place or effective visibility, going live or coming down, a moved anchor, or a changed reference prefix or mount);
-   a publish that changes only fields others don't derive from (a heading, say) takes no exclusive lock and waits for no
-   plan. When a publish takes it exclusive, it does so after its published writes and before it reads the drafted pages it projects again:
-   a writer that came first committed its draft, which the publish reads and projects again under the lock; one that comes
-   second waits and then derives from the new published state. A plan publishing in the steps' transaction
-   (`ctx.EntriesLocked`) projects those late drafted pages without entry-locking them, under this lock. The shared side can't
+   publish takes it exclusive when what it publishes can change other entries' drafted documents or routes (a tree page's
+   path, place or effective visibility, going live or coming down, a moved anchor, or a changed reference prefix or mount),
+   done after its published writes and before it reads the drafted pages it projects again: a writer that came first
+   committed its draft, which the publish reads and projects again under the lock; one that comes second waits and then
+   derives from the new published state. A plan publishing in the steps' transaction (`ctx.EntriesLocked`) projects those late
+   drafted pages without entry-locking them, under this lock. Projecting drafts again can also drop a page's own draft in a
+   layer (its drafts were published or spent), and the pages that layer derives routes for then follow the nearest page above
+   them it drafts again; so publishing takes the exclusive lock of each layer whose draft it drops (`draftRoutes:{layer}`, in
+   layer order) before writing any draft document. A publish that changes only fields others don't derive from (a heading,
+   say) takes no exclusive lock over other layers and waits for no plan; a heading publish that spends a shared draft takes
+   the shared layer's lock, as a rename there does. The shared side can't
    close a cycle with the locks above, which are all taken before the first write, nor with draft documents and routes, which
    are written only after it; a layer's exclusive lock can close one with the placement lock, when a plan's step holds it
    and its next step waits for a placement lock that a create in the same layer holds while waiting for the layer's lock
