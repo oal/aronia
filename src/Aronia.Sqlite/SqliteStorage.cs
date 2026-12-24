@@ -102,6 +102,9 @@ public sealed class SqliteStorage : IStorage, IDisposable
 
     internal SqliteConnections Connections => _connections;
 
+    /// <summary>How many SQL statements the host's connections have run (tests count them).</summary>
+    internal long StatementCount => _connections.StatementCount;
+
     public IWakeSignals Signals => _connections.Signals;
 
     public IQueryStore Query { get; }

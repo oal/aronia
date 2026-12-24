@@ -63,3 +63,32 @@ The small test in `tests/Aronia.IntegrationTests/VectorSearchTests.cs` forces a 
 a few hundred chunks. It checks semantic and hybrid, REST, batch and GraphQL, visibility, type, locale, site and a
 preview stack whose replaced document would otherwise fill the scan, and that a preview stack's plan still uses the HNSW
 index. Both the no-`where` filter test and the preview-stack test fail on main.
+
+## Crowding: documents with 64 near chunks (#624)
+
+A document has at most `MaxChunksPerDocument` (64) chunks, so 800 chunks can come from fewer than `Candidates` (200)
+documents and lose the rest. The first statement groups the nearest 800 chunks and, only when they give fewer than 200
+documents, probes for one more matching chunk in the same statement (`CASE ... EXISTS`; the plan shows the probe
+`(never executed)` when the 800 chunks give 200 documents, keeping the 2,242 buffers and one statement of the ordinary
+search). When more chunks exist, the exact statement ranks every matching document by its nearest matching chunk and
+takes 200 documents, within `Aronia:Query:ExactSearchTimeout`; a timeout keeps the approximate rows uncached with
+`searchApproximate`.
+
+91,280 chunks of `type=article` over `docs`/`en`: 20 documents with 64 near chunks each (1,280 chunks) and 90,000
+documents with one far chunk each, HNSW index (`hnsw.iterative_scan = relaxed_order`, `ef_search` 400), JIT off, warm
+SQL statement times; 800 chunks group into 15 documents:
+
+| Statement | 32 dimensions | 1,536 dimensions |
+|---|---|---|
+| First: 800 chunks, the probe finds more, groups 15 documents | 3.4–4.3 ms | 11.8–17.1 ms |
+| Exact: every matching document by its nearest chunk, 200 documents | 35–40 ms | 388–464 ms |
+
+A wider approximate scan (up to 12,800 chunks) was tried and dropped: at 1,536 dimensions with Postgres' default costs
+it planned a parallel sequential scan and cost about what exact did, it always came back short whenever fewer than
+12,800 chunks matched so exact repeated the work, and it could use up the shared deadline before exact ran.
+
+The crowding tests in `VectorSearchTests` use 11 documents with 64 near chunks each and 180 with one chunk each
+(semantic and hybrid, paging to the end, a `where` filter, a preview stack, and readers who can and cannot see some
+crowding documents), a crowded search whose exact ranking times out at 1 ms (keeping the approximate rows uncached
+with `searchApproximate`, and the host answering the next search), plus ordinary and no-more-chunks cases that still
+send one statement.

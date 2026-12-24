@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Query;
 using Aronia.Schema;
@@ -50,14 +51,16 @@ internal static class EmbeddedFields
     }
 
     /// <summary>A document's title, or null when it is a personal-data field's text.</summary>
-    public static string? Title(ContentTypeSchema? type, JsonObject document)
+    public static string? Title(ContentTypeSchema? type, JsonElement document)
     {
-        if (type is null || (string?)document["sys"]?["title"] is not { } title)
+        if (type is null || document.ValueKind != JsonValueKind.Object || !document.TryGetProperty("sys", out var sys) || sys.ValueKind != JsonValueKind.Object
+            || !sys.TryGetProperty("title", out var titleNode) || titleNode.ValueKind != JsonValueKind.String || titleNode.GetString() is not { } title)
         {
             return null;
         }
-        var fields = document["fields"] as JsonObject;
-        return type.Fields.Any(f => f.PersonalData && fields?[f.Key] is JsonValue value && value.TryGetValue<string>(out var text) && text.Trim() == title.Trim()) ? null : title;
+        var fields = document.TryGetProperty("fields", out var fieldSet) && fieldSet.ValueKind == JsonValueKind.Object ? fieldSet : default;
+        return type.Fields.Any(f => f.PersonalData && fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty(f.Key, out var value)
+            && value.ValueKind == JsonValueKind.String && value.GetString()?.Trim() == title.Trim()) ? null : title;
     }
 
     private static bool IsWithheld(ContentTypeSchema type, string key) =>

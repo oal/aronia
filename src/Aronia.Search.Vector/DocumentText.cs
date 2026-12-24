@@ -1,5 +1,5 @@
 using System.Text;
-using System.Text.Json.Nodes;
+using System.Text.Json;
 using Aronia.Query;
 
 namespace Aronia.Search.Vector;
@@ -23,9 +23,8 @@ public static class DocumentText
     /// <param name="title">Its title, or null to leave it out.</param>
     /// <param name="rules">What of each type is searched, without what an embedding provider doesn't get.</param>
     /// <param name="type">The document's type.</param>
-    public static IReadOnlyList<string> Paragraphs(JsonObject document, string? title, SearchRules rules, string type)
+    public static IReadOnlyList<string> Paragraphs(JsonElement document, string? title, SearchRules rules, string type)
     {
-        ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(rules);
         var text = SearchTexts.Collect(document, rules, type);
         var paragraphs = new List<string>();
@@ -58,7 +57,7 @@ public static class DocumentText
     }
 
     /// <summary>Compatibility for top-level searchable fields.</summary>
-    public static IReadOnlyList<string> Paragraphs(JsonObject document, string? title, IReadOnlyList<SearchField> fields) =>
+    public static IReadOnlyList<string> Paragraphs(JsonElement document, string? title, IReadOnlyList<SearchField> fields) =>
         Paragraphs(document, title, SearchRules.Of("document", [.. fields]), "document");
 
     /// <summary>The paragraphs as chunks of at most <paramref name="size"/> characters (about), at most <paramref name="max"/> of them.</summary>

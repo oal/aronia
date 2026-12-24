@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Text.Json.Nodes;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Aronia.Query;
 using Aronia.Storage;
@@ -123,9 +123,13 @@ internal static class SearchSql
             """,
             r =>
             {
-                var document = r.GetObject(4);
                 var type = r.GetString(3);
-                var (vector, words) = Vectors(SearchTexts.Collect(document, query.Fields, type), config);
+                using var parsed = JsonDocument.Parse(r.GetString(4), SearchSections.Stored);
+                if (parsed.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return null;
+                }
+                var (vector, words) = Vectors(SearchTexts.CollectWeighted(parsed.RootElement, query.Fields, type), config);
                 return terms.Rank(vector, words) is { } rank ? new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), true, rank) : null;
             }, p.ToArray()).OfType<Hit>()];
     }
@@ -260,6 +264,9 @@ internal static class SearchSql
     private static (string Vector, string? Words) Vectors(SearchDocumentText text, string config) =>
         (SearchText.Vector(text, config), WordForms.Has(config) ? SearchText.Vector(text, SearchText.Simple) : null);
 
+    private static (string Vector, string? Words) Vectors(SearchWeightedText text, string config) =>
+        (SearchText.Vector(text, config), WordForms.Has(config) ? SearchText.Vector(text, SearchText.Simple) : null);
+
     /// <summary>
     /// Brings the search documents of entries, published and drafted in every layer, in line with their documents. This
     /// runs inside the caller's single-writer transaction, so no other writer can change a document between its read and
@@ -269,24 +276,23 @@ internal static class SearchSql
     {
         var configs = new Dictionary<string, string>(StringComparer.Ordinal);
         var stamp = SearchSections.Stamp(fields);
-        (string Vector, string? Words, SnippetSource Source) Read(string locale, string type, JsonObject document)
+        (string Vector, string? Words, SnippetSource Source) Read(string locale, string type, string documentJson)
         {
             if (!configs.TryGetValue(locale, out var config))
             {
                 configs[locale] = config = Config(db, locale);
             }
-            var text = SearchTexts.Collect(document, fields, type);
+            using var parsed = JsonDocument.Parse(documentJson, SearchSections.Stored);
+            var text = SearchTexts.Collect(parsed.RootElement, fields, type);
             var (vector, words) = Vectors(text, config);
             return (vector, words, text.Source);
         }
-        // However deep it is: one that couldn't be read would stop the index for the whole site.
-        static JsonObject Parse(string document) => JsonNode.Parse(document, documentOptions: SearchSections.Stored)!.AsObject();
         foreach (var id in ids)
         {
             foreach (var (site, locale, type, visibility, document, etag) in db.List("SELECT site_id, locale, type, visibility, doc, etag FROM published_documents WHERE entry_id = $1",
                 r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)), Sql.Uuid(id)))
             {
-                var read = Read(locale, type, Parse(document));
+                var read = Read(locale, type, document);
                 db.Execute(
                     """
                     INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, indexed_at, tsv, words, snippet_text, snippet_outline, snippet_etag, snippet_fields)
@@ -300,11 +306,17 @@ internal static class SearchSql
             foreach (var (layer, site, locale, type, document) in db.List("SELECT layer_id, site_id, locale, type, doc FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
                 r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4)), Sql.Uuid(id)))
             {
+                if (!configs.TryGetValue(locale, out var config))
+                {
+                    configs[locale] = config = Config(db, locale);
+                }
+                using var parsed = JsonDocument.Parse(document, SearchSections.Stored);
+                var weighted = SearchTexts.CollectWeighted(parsed.RootElement, fields, type);
                 db.Execute(
                     """
                     INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, indexed_at, tsv) VALUES ($1, $2, $3, $4, $5, $6, $7)
                     ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, indexed_at = excluded.indexed_at, tsv = excluded.tsv
-                    """, Sql.Text(layer), Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Time(now), Sql.Text(Read(locale, type, Parse(document)).Vector));
+                    """, Sql.Text(layer), Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Time(now), Sql.Text(SearchText.Vector(weighted, config)));
             }
         }
         var these = Sql.UuidArray(ids);
@@ -343,6 +355,6 @@ internal static class SearchSql
             }
             _asked[(config, query)] = terms = new SearchTerms(config, query);
         }
-        return !terms.IsEmpty && terms.Rank(SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = text } }, [], config), null) is not null;
+        return !terms.IsEmpty && terms.Rank(SearchText.Vector(SearchTexts.Title(text), config), null) is not null;
     }
 }
