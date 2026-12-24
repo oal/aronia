@@ -313,8 +313,10 @@ public sealed class AuthoringApiTests
         (await host.Authoring.PostJson($"runs/{run["id"]}/cancel")).Problem(HttpStatusCode.Conflict, "conflict", "runFinished");
     }
 
-    [Theory, InlineData("disable"), InlineData("delete")]
-    public async Task A_users_runs_end_with_them_and_a_later_user_with_their_address_has_none_of_them(string how)
+    [Theory]
+    [InlineData("disable", false), InlineData("disable", true)]
+    [InlineData("delete", false), InlineData("delete", true)]
+    public async Task A_users_runs_end_with_them_and_a_later_user_with_their_address_has_none_of_them(string how, bool claimed)
     {
         const string Ola = "ola@example.com";
         var ct = TestContext.Current.CancellationToken;
@@ -328,9 +330,20 @@ public sealed class AuthoringApiTests
         using var ola = Client(host, await host.Services.IssueUserTokenAsync(Ola, Ola, ["admin"], ct));
         var run = (string)(await ola.PostJson("plans/apply", plan)).Expect(HttpStatusCode.Accepted).Json["run"]!["id"]!;
 
+        if (claimed)
+        {
+            // A worker has it, and stops before it wrote anything.
+            await using var session = await host.Services.GetRequiredService<Aronia.Storage.IStorage>().BeginAsync(ct);
+            Assert.NotNull(await session.Operations.ClaimRunAsync(host.Clock, RunProcessor.Lease, ct));
+            await session.CommitAsync(ct);
+        }
         (await host.Authoring.PostJson($"users/{Ola}/{how}")).Expect(HttpStatusCode.OK);
-        Assert.Equal("cancelled", (string?)(await host.Authoring.GetJson($"runs/{run}")).Expect(HttpStatusCode.OK).Json["state"]);
-        Assert.Equal(0, await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(ct));
+        host.Clock.Advance(RunProcessor.Lease + TimeSpan.FromMinutes(1));
+        Assert.Equal(claimed ? 1 : 0, await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(ct));
+        var ended = (await host.Authoring.GetJson($"runs/{run}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(claimed ? "failed" : "cancelled", (string?)ended["state"]);
+        Assert.DoesNotContain(Ola, ended.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE type = 'author'"));
 
         if (how == "delete")
         {

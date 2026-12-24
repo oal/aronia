@@ -728,7 +728,7 @@ five new tries. Only claims since the checkpoint that counts them are counted (i
 last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. The plan is stored beside its run (`run_plans`), so listing, claiming and checkpointing runs never read it, and
 a run takes time with its steps, however many there are. The publish
 the plan asks for is the last, atomic step. `runs.cancel` stops a run of the caller's own after its current chunk (`audit.read` reads everyone's runs and cancels none; disabling or
-deleting a user cancels theirs, and a service's stop at their next chunk once its token is revoked); applying the same plan
+deleting a user ends theirs, and a service's stop at their next chunk once its token is revoked); applying the same plan
 again (same input, same actor) resumes a failed or cancelled run, or starts a fresh one when that run's changeset was
 published or abandoned since. A worker writes a run's checkpoint with a fenced update (the run must still be running
 under the worker's claim; `attempts` is the fencing token) that never touches `cancel_requested`, so a cancel is never
