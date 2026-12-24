@@ -159,6 +159,7 @@ public sealed class RichTextFixtureTests
     /// </summary>
     [Theory]
     [MemberData(nameof(AdversarialCases))]
+    [Trait("Timing", "true")]
     public void Parses_the_adversarial_input_in_bounded_time(string name)
     {
         var fixtures = Load("markdown/adversarial", "cases");

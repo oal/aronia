@@ -29,6 +29,10 @@ const TEMPLATE_COMMAND =
 const TEST_PROJECTS = ["Aronia.Cli.IntegrationTests", "Aronia.Cli.Tests", "Aronia.Core.Tests", "Aronia.Generators.Tests",
   "Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Sqlite.Tests"];
 const STORAGE_SUITES = ["Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Cli.IntegrationTests"];
+// Tests that hold something to a tight time bound carry [Trait("Timing", "true")]; a busy machine fails them for nothing.
+// The suites leave them out, and a step of their own runs them one at a time, beside no other step of its gate.
+const TIMING_SUITES = [["Aronia.Core.Tests"], ["Aronia.Cli.Tests"], ["Aronia.Sqlite.Tests"], ["Aronia.IntegrationTests"], ["Aronia.IntegrationTests", true]];
+const hasTiming = (project) => TIMING_SUITES.some(([p]) => p === project);
 const TEST_ENV = { ARONIA_TEST_STORAGE: null, ARONIA_PROPERTY_ITERATIONS: null, ARONIA_PROPERTY_SEED: null };
 
 // One row helper: every step is a plain step depending on pnpm-build unless options say otherwise.
@@ -44,7 +48,14 @@ const dotnetTest = (project, sqlite = false) =>
   row(`dotnet-test-${project}${sqlite ? "-sqlite" : ""}`, `dotnet test tests/${project} --no-build`, {
     kind: "dotnet-test", project, dotnetTest: true, propertySuite: project === "Aronia.PropertyTests",
     env: sqlite ? { ...TEST_ENV, ARONIA_TEST_STORAGE: "sqlite" } : { ...TEST_ENV },
+    ...(hasTiming(project) ? { filter: "Timing!=true" } : {}),
   });
+const timingTest = (project, sqlite = false) => {
+  const suite = dotnetTest(project, sqlite);
+  return { ...suite, name: suite.name.replace("dotnet-test-", "timing-"), filter: "Timing=true", timing: true,
+    exclusive: true, runSettings: "xUnit.MaxParallelThreads=1" };
+};
+export const TIMING_PACKAGES = ["@aronia-cms/admin", "@aronia-cms/preview", "@aronia-cms/richtext"];
 const NATIVE_CLI = "src/Aronia.Cli/obj/Release/net10.0/linux-x64/native";
 
 export const STEPS = [
@@ -63,10 +74,14 @@ export const STEPS = [
       after: "git diff --exit-code -- docs/reference/ samples/.claude/", env: { ...TEST_ENV } }),
   row("cli-aot-publish", `rm -rf ${NATIVE_CLI} && dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror`, { retryClr: true }),
   row("codegen-check", "cd samples && dotnet run --no-build --project ../src/Aronia.Cli -- codegen --check --text"),
-  row("pnpm-test", "pnpm test"),
+  // Vitest's timing tests have [timing] in their names; pnpm hands the pattern to each project's vitest, and goes on past a project that fails.
+  row("pnpm-test", "pnpm -r --no-bail test -t '^(?!.*\\[timing\\])'"),
   row("storybook", "pnpm --filter @aronia-cms/admin build-storybook"),
   row("admin-demo-shots", "pnpm --filter @aronia-cms/admin build:demo && scripts/admin-demo-shots.sh"),
   row("gate-tests", "node --test scripts/gate.test.mjs", { deps: [] }),
+  ...TIMING_SUITES.map(([p, sqlite]) => timingTest(p, sqlite)),
+  row("timing-npm", TIMING_PACKAGES.map((p) => `pnpm --filter ${p} exec vitest run --no-file-parallelism -t '\\[timing\\]'`).join(" && "),
+    { timing: true, exclusive: true }),
   e2e("m1", "e2e-m1.sh", ["ARONIA_E2E_PG_PORT", "ARONIA_E2E_CMS_PORT", "ARONIA_E2E_WEB_PORT", "ARONIA_E2E_PROD_PORT",
     "ARONIA_E2E_PROD_WEB_PORT", "ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT"]),
   e2e("mcp", "e2e-mcp.sh", ["ARONIA_E2E_MCP_PG_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_MCP_OIDC_PORT"]),
@@ -100,7 +115,7 @@ const ALL_STEP_NAMES = STEPS.map((s) => s.name);
 const BASE_STEPS = [
   "build", "pnpm-install", "pnpm-build",
   ...STEPS.filter((s) => s.kind === "dotnet-test").map((s) => s.name),
-  "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "e2e-m1", "gate-tests",
+  "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "timing-npm", "e2e-m1", "gate-tests",
 ];
 // Path rows are data: each row is [path regex, extra steps, label]. The union of all matching rows is added to the base.
 export const SELECTION_ROWS = [
@@ -155,10 +170,17 @@ export const effectiveStep = (step, { nightly = false } = {}) =>
   nightly && step.kind === "dotnet-test" ? { ...step, env: { ...step.env, ARONIA_PROPERTY_ITERATIONS: "300" } } : step;
 const sortDeep = (v) => Array.isArray(v) ? v.map(sortDeep)
   : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortDeep(v[k])])) : v;
+/** The arguments a .NET test step adds: its own filter and a retry's together, and what goes to the runner itself last. */
+export function testArguments(step, retryFilter = null) {
+  const filters = [step.filter, retryFilter].filter(Boolean);
+  const filter = filters.length > 1 ? filters.map((f) => `(${f})`).join("&") : filters[0];
+  return { filter: filter ?? null, runSettings: step.runSettings ?? null };
+}
 export function stepDefinition(step, callerEnv = {}) {
   const env = { ...GATE_GLOBAL_ENV, ...step.env };
   for (const [k, v] of Object.entries(callerEnv)) if (v !== undefined && isKeyedEnv(k)) env[k] = v;
-  return { command: step.command, ...(step.after ? { after: step.after } : {}), env: sortDeep(env) };
+  const { filter, runSettings } = testArguments(step);
+  return { command: step.command, ...(filter ? { filter } : {}), ...(runSettings ? { runSettings } : {}), ...(step.after ? { after: step.after } : {}), env: sortDeep(env) };
 }
 export function resultKey({ tree, name, definition, dotnet, node }) {
   return createHash("sha256").update(JSON.stringify(sortDeep({ tree, name, definition, versions: { dotnet, node } }))).digest("hex");
@@ -177,8 +199,38 @@ export function environmentForStep(step, callerEnv, dynamic = {}) {
   return env;
 }
 
-/** Branch gate: base steps plus the union of matching path rows; docs prose keeps its own rule; unknown paths run everything but the stress scripts. */
-export function selectSteps({ changedFiles = [], all = false, nightly = false, only = null } = {}) {
+// The quick check: what one branch runs before its review. SQLite needs no container and takes half the time, so it stands for both
+// storages unless the change is to what only Postgres has. No E2E scripts and no timing tests: those are the full gate's.
+const NPM_PATH = /^(packages|samples\/web)\//;
+const NO_SUITE_PATH = /^(scripts|\.github|\.claude|deploy|packaging)\//;
+const SKIPS_ON_SQLITE = /Skip(?:When|Unless)\(\s*!?SqliteTestStorage\.Selected/;
+const QUICK_DOTNET = ["dotnet-test-Aronia.Core.Tests", "dotnet-test-Aronia.Generators.Tests", "dotnet-test-Aronia.Cli.Tests", "dotnet-test-Aronia.Sqlite.Tests",
+  "dotnet-test-Aronia.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite",
+  "openapi-current", "cli-reference-current", "codegen-check"];
+const QUICK_ROWS = [
+  [/^(src\/Aronia\.(Core|GraphQL|Postgres|Sqlite)|tests\/Aronia\.(PropertyTests|TestModel|TestStorage))\//, ["dotnet-test-Aronia.PropertyTests-sqlite"], "content and storage"],
+  [/^(src\/Aronia\.(Postgres|EntityFrameworkCore|Search\.Vector|Testing)|tests\/Aronia\.TestStorage)\//, ["dotnet-test-Aronia.IntegrationTests"], "only Postgres has it"],
+  [/^(packages|samples|tests\/fixtures|docs\/openapi)\//, ["pnpm-test"], "read by the npm projects"],
+  [/^samples\/web\//, ["codegen-check"], "generated front-end files"],
+  [ADMIN_USES, ["storybook", "admin-demo-shots"], "admin dependency"],
+  [/^scripts\/build-embedded-ui\.mjs$/, ["build"], "run by the build"],
+];
+function selectQuick(files, add, readFile) {
+  const code = files.filter((f) => !DOCS_PROSE.test(f) || NOT_PROSE.test(f));
+  if (code.length < files.length) {
+    for (const name of DOC_STEPS) if (!STORAGE_SUITES.some((p) => name === `dotnet-test-${p}`)) add(name, "docs prose changed; reads docs or is its prerequisite");
+  }
+  if (code.length) add("gate-tests", "holds the step table to the folders, the E2E scripts and the timing tests");
+  for (const file of code) {
+    if (!NPM_PATH.test(file) && !NO_SUITE_PATH.test(file)) for (const name of QUICK_DOTNET) add(name, `.NET or shared: ${file}`);
+    if (isEverythingPath(file) && !NO_SUITE_PATH.test(file)) add("pnpm-test", `root or config: ${file}`);
+    if (/^tests\/Aronia\.IntegrationTests\/.+\.cs$/.test(file) && SKIPS_ON_SQLITE.test(readFile(file))) add("dotnet-test-Aronia.IntegrationTests", `has tests SQLite skips: ${file}`);
+    for (const [re, names, label] of QUICK_ROWS) if (re.test(file)) for (const name of names) add(name, `${label}: ${file}`);
+  }
+}
+
+/** Full gate: base steps plus the union of matching path rows; docs prose keeps its own rule; unknown paths run everything but the stress scripts. */
+export function selectSteps({ changedFiles = [], quick = false, all = false, nightly = false, only = null, readFile = () => "" } = {}) {
   const byName = new Map(STEPS.map((s) => [s.name, s])), reasons = new Map();
   const add = (name, reason) => {
     if (!byName.has(name)) throw new Error(`unknown step '${name}'`);
@@ -187,6 +239,7 @@ export function selectSteps({ changedFiles = [], all = false, nightly = false, o
   };
   const addAll = (reason) => { for (const s of STEPS) if (nightly || !s.nightlyOnly) add(s.name, reason); };
   if (only && (all || nightly)) throw new Error("--only cannot be combined with --all or --nightly");
+  if (quick && (all || nightly || only)) throw new Error("--quick cannot be combined with --all, --nightly or --only");
   if (only) {
     for (const name of only.split(",").map((s) => s.trim()).filter(Boolean)) add(name, "--only");
     if (!reasons.size) throw new Error("--only needs at least one step name");
@@ -197,10 +250,12 @@ export function selectSteps({ changedFiles = [], all = false, nightly = false, o
   } else {
     const files = changedFiles.map((f) => f.replaceAll("\\", "/"));
     const docsOnly = files.every((f) => DOCS_PROSE.test(f) && !NOT_PROSE.test(f));
-    if (docsOnly) {
+    if (quick) {
+      selectQuick(files, add, readFile);
+    } else if (docsOnly) {
       for (const name of DOC_STEPS) add(name, "docs prose changed; reads docs or is its prerequisite");
     } else {
-      for (const name of BASE_STEPS) add(name, "branch gate base");
+      for (const name of BASE_STEPS) add(name, "full gate base");
       let everything = false;
       for (const file of files) {
         if (DOCS_PROSE.test(file) && !NOT_PROSE.test(file)) continue;
@@ -229,12 +284,15 @@ export function selectSteps({ changedFiles = [], all = false, nightly = false, o
   const selected = [...reasons.keys()].sort((a, b) => order.get(a) - order.get(b))
     .map((name) => ({ step: effectiveStep(byName.get(name), { nightly }), reason: reasons.get(name).join("; ") }));
   const kept = new Set(selected.map((i) => i.step.name));
-  const mode = only ? "only" : nightly ? "nightly" : all ? "all" : "changed";
+  const mode = only ? "only" : nightly ? "nightly" : all ? "all" : quick ? "quick" : "changed";
   const excluded = STEPS.filter((s) => !kept.has(s.name)).map((s) => ({
-    name: s.name, reason: mode === "only" ? "not selected by --only" : "left to nightly: not selected by the branch rows",
+    name: s.name, reason: mode === "only" ? "not selected by --only" : mode === "quick" ? "left to the batch's full gate" : "left to nightly: not selected by the branch rows",
   }));
   return { selected, excluded, mode };
 }
+
+/** A full gate is for branches gated together, a release or main, so one branch can't queue an hour of work for itself. */
+export const mayRunFullGate = (branch) => /^(main$|(gate|release)\/.)/.test(branch || "");
 
 const decode = (t) => t.replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 const stripTags = (t) => decode(t.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();

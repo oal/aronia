@@ -361,6 +361,7 @@ public sealed class ShelfReadTests : IDisposable
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task Includes_in_many_containers_cost_a_read_next_to_nothing()
     {
         await using var host = await StartAsync();

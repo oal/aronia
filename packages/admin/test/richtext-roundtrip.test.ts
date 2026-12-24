@@ -203,7 +203,7 @@ describe("pasted text read as Markdown", () => {
     ["blank lines", (n) => "\n".repeat(n)],
     ["lines of a dash and blanks", (n) => "-  \n".repeat(n / 4)],
   ];
-  it.each(hostile)("decides %s in linear time", (_, build) => {
+  it.each(hostile)("[timing] decides %s in linear time", (_, build) => {
     const size = 400_000;
     const full = build(size);
     const quarter = build(size / 4);
@@ -214,7 +214,9 @@ describe("pasted text read as Markdown", () => {
     };
     let best = Infinity;
     let bestQuarter = Infinity;
-    for (let run = 0; run < 3; run++) {
+    // Over a bound it measures on: quadratic work stays over it however often it runs, and a run that was interrupted doesn't.
+    const within = () => best < 500 && best / Math.max(bestQuarter, 2) <= 8;
+    for (let run = 0; run < 3 || (run < 15 && !within()); run++) {
       best = Math.min(best, time(full));
       bestQuarter = Math.min(bestQuarter, time(quarter));
     }
