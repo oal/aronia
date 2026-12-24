@@ -21,7 +21,7 @@
 // (`aronia:scrollTo`). A frame loaded static (`static=1` in the link's fragment, kept in its slot state) opens no stream
 // and draws no overlay: a picture of the page.
 
-import { parseEditableRef } from "./editable.js";
+import { getCommand, parseEditableRef } from "./editable.js";
 import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
 import { InPlaceEdit, findEditTarget, offers, readFields, type EditMessage, type EditTarget, type FieldsMessage } from "./edit.js";
 import { PatchMemory, applyPatch, patchAddress, type PatchMessage } from "./patch.js";
@@ -775,7 +775,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     } else if (event.altKey) {
       // Outside the admin: the command a developer or an agent runs to edit the field.
       event.preventDefault();
-      const command = `aronia get ${ref.entry} --locale ${ref.locale} --path ${ref.path}`;
+      const command = getCommand(ref);
+      if (command === null) return;
       void win.navigator.clipboard?.writeText(command);
       label.textContent = `Copied: ${command}`;
     }

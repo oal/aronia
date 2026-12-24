@@ -1023,7 +1023,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
-    return { context, page, errors };
+    return { context, page, errors, refreshes: serverCalls(page) };
   };
   const ready = async (page) => {
     await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
@@ -1087,6 +1087,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await tr.page.waitForLoadState("networkidle").catch(() => {});
   await check(tr.page, tr.errors, "translation mode (nb, light, desktop)");
   await shoot(tr.page, "translation-nb-light-desktop", { fullPage: true });
+  await tr.refreshes.settled("the article's preview before leaving it");
   await tr.page.goto(editorUrl(article, "nb"));
   await ready(tr.page);
   const enAside = tr.page.locator('[data-testid="translation-aside"][data-path="summary"]');
@@ -1138,6 +1139,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   ok("Restore showed what the published version changes, then wrote it into the draft; the form re-read it");
 
   // 5. Discard the about page's English draft: the dry run lists what goes; then the form shows what is published.
+  await a.refreshes.settled("the about page's preview before opening it again");
   await a.page.goto(editorUrl(about));
   await ready(a.page);
   const aboutSummary = a.page.locator('[data-path="summary"] :is(textarea, input)');

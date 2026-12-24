@@ -294,7 +294,8 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         CancellationToken ct)
     {
         var parent = await ctx.Content.GetEntryAsync(parentRef.Id, ct).ConfigureAwait(false);
-        if (parent is null || parent.Lifecycle != "active" || (parent.CreatedIn is { } createdIn && createdIn != layer))
+        if (parent is null || parent.Lifecycle != "active" || (parent.CreatedIn is { } createdIn && createdIn != layer)
+            || (parent.SiteId != siteId && !ctx.Actor.ReadsSite(parent.SiteId)))
         {
             throw Fail.NotFound(NotFoundReason.Entry, $"The parent '{parentRef.Id}' doesn't exist.");
         }

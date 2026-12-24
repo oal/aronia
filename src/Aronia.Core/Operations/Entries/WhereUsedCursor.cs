@@ -10,7 +10,7 @@ namespace Aronia.Operations.Entries;
 /// <summary>
 /// The cursor of <c>entries.whereUsed</c>'s pages (docs/spec/06-api.md#where-used): the last row's
 /// <see cref="ReferenceKey"/>, bound to the walk (the entry, the direction, published only or not, and the layer) and
-/// signed like <see cref="Query.TreeCursor"/>. Layout: a format byte, the walk's fingerprint (12 bytes), the other
+/// signed. Layout: a format byte, the walk's fingerprint (12 bytes), the other
 /// entry's id and the changeset's (16 bytes each, big-endian), the draft flag, the row's identity (8 bytes), the locale
 /// and the field path (each length-prefixed UTF-8); an HMAC-SHA256 tag (16 bytes) over all of it follows, and the whole
 /// is base64url. The key is the system key <c>authoring.cursor</c>, made once and shared by every replica. A cursor that

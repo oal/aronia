@@ -35,7 +35,7 @@ public sealed class HandlerProbe
     public int CallsOf(string handler) => Calls.Count(c => c.Handler == handler);
 }
 
-public sealed record NotifyInput(Guid Entry, string? Note = null);
+public sealed record NotifyInput(Guid Entry, string? Note = null, IReadOnlyList<Guid>? Related = null);
 
 [JsonSourceGenerationOptions(System.Text.Json.JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(NotifyInput))]
@@ -453,6 +453,12 @@ public sealed class EventHandlerTests
         var wrong = (await host.Authoring.PostJson("jobs/test.notify/run", new JsonObject { ["input"] = new JsonObject { ["entry"] = "not a guid" } }))
             .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         Assert.StartsWith("/input", (string?)wrong["errors"]![0]!["pointer"], StringComparison.Ordinal);
+        // It says when it lists only the first of many errors.
+        Assert.DoesNotContain("Only the first", (string)wrong["detail"]!, StringComparison.Ordinal);
+        var many = new JsonObject { ["entry"] = Guid.NewGuid(), ["related"] = new JsonArray([.. Enumerable.Range(0, 60).Select(i => (JsonNode)$"wrong {i}")]) };
+        var capped = (await host.Authoring.PostJson("jobs/test.notify/run", new JsonObject { ["input"] = many })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Equal(50, capped["errors"]!.AsArray().Count);
+        Assert.EndsWith("Only the first 50 errors are listed.", (string)capped["detail"]!, StringComparison.Ordinal);
         (await host.Authoring.PostJson("jobs/retention.expired/run", new JsonObject { ["input"] = new JsonObject() })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
 
         var entry = Guid.NewGuid();

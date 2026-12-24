@@ -445,7 +445,8 @@ internal static class Publisher
             // so a changeset of new pages reads no subtree per page.
             var subtree = outcome.Before.Placement is null ? [] : await ctx.Content.GetSubtreeAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
             more.UnionWith(subtree.Where(id => !locked.Contains(id)));
-            if (moves || gains)
+            // One that isn't live shows its own visibility to the drafts below it, though its effective one stays the last it was live with.
+            if (moves || gains || outcome.After.Entry.Visibility != outcome.Before.Entry.Visibility)
             {
                 parents.Add(outcome.After.Entry.Id);
             }
@@ -531,23 +532,25 @@ internal static class Publisher
     /// published now: its own visibility, a move into a more public section, a changeset's recorded value that has become
     /// wider since it was recorded) needs <c>content.visibility</c> (docs/spec/09-security.md#visibility-m20); the pages
     /// under it widen only with it; with grant limits, it needs it where each widening entry will be. The widening entries are observed, so a confirm token from the dry run binds to them.
-    /// Asked of a publish (not of a simulation, which validates other changesets as the actor's).
+    /// Asked of a publish, and of scheduling one (not of a simulation, which validates other changesets as the actor's).
     /// </summary>
-    public static async ValueTask CheckWideningAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    /// <param name="before">The state it is published over, when that isn't what is published now (scheduled changesets due before it).</param>
+    public static async ValueTask CheckWideningAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct, FutureState? before = null)
     {
         var widening = new List<(Guid Entry, VisibilityRule Before, VisibilityRule After)>();
         var widened = new List<EntryOutcome>();
         foreach (var outcome in outcomes)
         {
-            if (!outcome.Before.AllParts.Any(p => p.Published is not null) || state.LiveKeys(outcome.After).Count == 0)
+            if (state.LiveKeys(outcome.Before).Count == 0 || state.LiveKeys(outcome.After).Count == 0)
             {
-                continue; // nobody reads it now, or nobody will
+                continue; // nobody reads it now (its last locale was taken down, say), or nobody will
             }
-            var before = VisibilityRule.Parse(outcome.Before.Entry.EffectiveVisibility);
+            var was = before is null ? VisibilityRule.Parse(outcome.Before.Entry.EffectiveVisibility)
+                : await before.EffectiveVisibilityAsync(outcome.Before.Entry.Id, ct).ConfigureAwait(false);
             var after = await state.EffectiveVisibilityAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
-            if (after.Widens(before))
+            if (after.Widens(was))
             {
-                widening.Add((outcome.After.Entry.Id, before, after));
+                widening.Add((outcome.After.Entry.Id, was, after));
                 widened.Add(outcome);
             }
         }
@@ -1040,7 +1043,9 @@ internal static class Publisher
             await ctx.Content.SetEntryVisibilityAsync(entry.Id, entry.Visibility, ct).ConfigureAwait(false);
         }
         var effectiveParent = type.IsTreePage && after.Placement?.ParentId is { } placedUnder ? writes.Effective.GetValueOrDefault(placedUnder) : null;
-        var effective = Visibilities.Effective(type, entry.Visibility, effectiveParent).Encoded;
+        // An entry that isn't live any more keeps the one it was last live with, its former parents' included: who could read it is asked
+        // after it went (the change feed, webhooks).
+        var effective = live.Count == 0 && before.WasEverLive ? before.Entry.EffectiveVisibility : Visibilities.Effective(type, entry.Visibility, effectiveParent).Encoded;
         var effectiveChanged = effective != before.Entry.EffectiveVisibility;
         if (effectiveChanged)
         {
@@ -1133,7 +1138,8 @@ internal static class Publisher
                 liveLocales.Concat(stubsBefore.Select(d => d.Locale)), effectiveChanged ? visibilityReferrers : null);
             visibilityTags = [.. Publishing.WithBudgetTag(ctx.Schema, visibilityTags, entry.SiteId is null ? null : [entry.SiteId],
                 allSites: entry.SiteId is null || visibilityReferrers.Any(id => Shared(writes.Inputs.ReferrerSites, id)))];
-            Visibilities.Emit(ctx, entry.Id, entry.Type, entry.SiteId, changesetId, entry.Visibility, effective, visibilityTags);
+            Visibilities.Emit(ctx, entry.Id, entry.Type, entry.SiteId, changesetId, entry.Visibility, effective,
+                before.WasEverLive ? before.Entry.EffectiveVisibility : null, visibilityTags);
             // A changeset's publish carries them on its own event (its entries' events aren't revalidated one by one).
             publicationTags = [.. tags.Concat(visibilityTags).Distinct(StringComparer.Ordinal)];
         }

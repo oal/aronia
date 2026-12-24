@@ -504,7 +504,8 @@ public sealed partial class RemoteMcpTests
         Assert.Equal("Claude", Aronia.Identity.ClientMetadataResolver.Clean("Cl​au‮de"));
     }
 
-    private static async Task<McpClient> ConnectAsync(Setup setup, string token, Func<ModelContextProtocol.Protocol.ElicitRequestParams?, CancellationToken, ValueTask<ModelContextProtocol.Protocol.ElicitResult>>? elicit = null)
+    private static async Task<McpClient> ConnectAsync(Setup setup, string token, Func<ModelContextProtocol.Protocol.ElicitRequestParams?, CancellationToken, ValueTask<ModelContextProtocol.Protocol.ElicitResult>>? elicit = null,
+        ModelContextProtocol.Protocol.ElicitationCapability? elicitation = null)
     {
         var transport = new HttpClientTransport(new HttpClientTransportOptions
         {
@@ -516,6 +517,10 @@ public sealed partial class RemoteMcpTests
         if (elicit is not null)
         {
             options.Handlers = new McpClientHandlers { ElicitationHandler = elicit };
+        }
+        if (elicitation is not null)
+        {
+            options.Capabilities = new ModelContextProtocol.Protocol.ClientCapabilities { Elicitation = elicitation };
         }
         return await McpClient.CreateAsync(transport, options, cancellationToken: Ct);
     }
@@ -570,6 +575,64 @@ public sealed partial class RemoteMcpTests
             Assert.Equal("Asked", (string?)(await host.Query.GetJson("sites/main/resolve?path=/")).Json["entry"]!["fields"]!["heading"]);
             Assert.Equal(2, questions);
         }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("""{ "role": "editor", "types": ["article"] }""")]
+    public async Task A_confirmed_call_runs_with_the_rights_the_person_has_when_they_answer(string? left)
+    {
+        await using var setup = await StartAsync("viewer", new() { ["Aronia:Identity:Oidc:LinkByEmail"] = "true" });
+        var host = setup.Host;
+        var home = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Welcome" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{home}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "kari@example.com", ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser, scope: "content:read content:write content:publish");
+        var questions = 0;
+        await using var claude = await ConnectAsync(setup, (string)tokens["access_token"]!, async (_, _) =>
+        {
+            questions++;
+            (await host.Authoring.PutJson("users/kari@example.com/roles", new JsonObject
+            {
+                ["roles"] = new JsonArray(), ["grants"] = left is null ? new JsonArray() : new JsonArray(JsonNode.Parse(left)),
+            })).Expect(HttpStatusCode.OK);
+            return new ModelContextProtocol.Protocol.ElicitResult
+            {
+                Action = "accept", Content = new Dictionary<string, JsonElement> { ["confirm"] = JsonSerializer.SerializeToElement(true) },
+            };
+        });
+        var edit = Structured(await claude.CallToolAsync("update_entry", new Dictionary<string, object?> { ["entry"] = home, ["set"] = new Dictionary<string, object?> { ["heading"] = "Asked" } }, cancellationToken: Ct));
+        var refused = await claude.CallToolAsync("publish_changeset", new Dictionary<string, object?> { ["changeset"] = (string)edit["target"]!["changeset"]!["id"]! }, cancellationToken: Ct);
+        var text = refused.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().First().Text;
+        Assert.True(questions == 1 && refused.IsError == true, text);
+        Assert.Equal("missingPermission", (string?)JsonNode.Parse(text)!["error"]!["reason"]);
+        Assert.Equal("Welcome", (string?)(await host.Query.GetJson("sites/main/resolve?path=/")).Json["entry"]!["fields"]!["heading"]);
+    }
+
+    [Theory]
+    [InlineData("""{ "url": {} }""", false)]
+    [InlineData("""{}""", true)]
+    [InlineData("""{ "form": {}, "url": {} }""", true)]
+    public async Task A_call_is_confirmed_through_a_form_only_where_the_host_shows_forms(string declared, bool form)
+    {
+        await using var setup = await StartAsync();
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser, scope: "content:read content:write content:publish");
+        var questions = 0;
+        await using var claude = await ConnectAsync(setup, (string)tokens["access_token"]!, (_, _) =>
+        {
+            questions++;
+            return ValueTask.FromResult(new ModelContextProtocol.Protocol.ElicitResult { Action = "decline" });
+        }, JsonSerializer.Deserialize<ModelContextProtocol.Protocol.ElicitationCapability>(declared, ModelContextProtocol.McpJsonUtilities.DefaultOptions));
+        var created = Structured(await claude.CallToolAsync("create_entry", new Dictionary<string, object?> { ["type"] = "author", ["fields"] = new Dictionary<string, object?> { ["name"] = "Ada" } }, cancellationToken: Ct));
+        var asked = Structured(await claude.CallToolAsync("publish_changeset", new Dictionary<string, object?> { ["changeset"] = (string)created["target"]!["changeset"]!["id"]! }, cancellationToken: Ct));
+        Assert.Equal(form ? 1 : 0, questions);
+        Assert.True((bool?)asked[form ? "declined" : "needsConfirmation"]);
+        Assert.Equal(!form, asked["confirmToken"] is not null);
     }
 
     [Fact]

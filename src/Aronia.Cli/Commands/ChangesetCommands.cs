@@ -141,7 +141,7 @@ internal static class ChangesetCommands
             {
                 data["approvalUrl"] = url;
             }
-            return Exec.Print(output(), result.Data, text: $"{result.Data?["id"]}  [{result.Data?["state"]}]\nA person approves it at {url}");
+            return Exec.Print(output(), result.Data, text: $"{result.Data?["id"]}  [{result.Data?["state"]}]{(url is null ? "" : $"\nA person approves it at {url}")}");
         });
         cs.Subcommands.Add(review);
 
@@ -155,7 +155,7 @@ internal static class ChangesetCommands
         {
             var result = await Exec.RunAsync(connection, "changesets.get", new JsonObject { ["changeset"] = await ChangesetAsync(connection, parse.GetValue(changesetArg), ct).ConfigureAwait(false) }, new ExecOptions(), ct)
                 .ConfigureAwait(false);
-            var url = ApprovalUrl(connection, result.Data)!;
+            var url = ApprovalUrl(connection, result.Data) ?? throw HostAddresses.Elsewhere(connection.BaseUrl, "an approval page");
             var opened = !parse.GetValue(noBrowser) && context.OpenBrowser(url);
             var data = new JsonObject
             {
@@ -184,10 +184,10 @@ internal static class ChangesetCommands
         return cs;
     }
 
-    /// <summary>The approval page of a changeset on the host (its review's approvalPath, served by the admin).</summary>
+    /// <summary>The approval page of a changeset on the host (its review's approvalPath, served by the admin); null when the host names one elsewhere.</summary>
     private static string? ApprovalUrl(Connection connection, JsonNode? changeset) =>
-        (string?)changeset?["review"]?["approvalPath"] is { } path ? new Uri(connection.BaseUrl, path.TrimStart('/')).ToString()
-        : (string?)changeset?["id"] is { } id ? new Uri(connection.BaseUrl, $"admin/changesets/{id}").ToString() : null;
+        HostAddresses.Page(connection.BaseUrl, (string?)changeset?["review"]?["approvalPath"]
+            ?? ((string?)changeset?["id"] is { } id ? "admin/changesets/" + Uri.EscapeDataString(id) : null));
 
     /// <summary>A preview of changesets over the shared drafts (preview.createToken): the token, and the link the host builds from the site's preview address.</summary>
     public static Command Preview(CliContext context, Func<CliOutput> output)
@@ -228,7 +228,7 @@ internal static class ChangesetCommands
         var result = await Exec.RunAsync(connection, "preview.createToken", input, new ExecOptions(), ct).ConfigureAwait(false);
         var secret = (string?)result.Data?["secret"];
         // The host builds the link from the site's preview address; a site it renders on its own address previews there.
-        var url = (string?)result.Data?["url"] is { } link ? new Uri(connection.BaseUrl, link).ToString() : null;
+        var url = HostAddresses.Link(connection.BaseUrl, (string?)result.Data?["url"]);
         return new JsonObject
         {
             ["token"] = secret,

@@ -288,9 +288,9 @@ internal static class SyncCommands
             ["conflicts"] = conflicts,
             ["cursor"] = (string?)last?["cursor"],
         };
-        if ((string?)last?["approvalPath"] is { } path)
+        if (HostAddresses.Page(connection.BaseUrl, (string?)last?["approvalPath"]) is { } page)
         {
-            data["approvalUrl"] = new Uri(connection.BaseUrl, path.TrimStart('/')).ToString();
+            data["approvalUrl"] = page;
         }
         var text = new StringBuilder();
         text.Append($"{data["step"]}: {written} change(s) written");
