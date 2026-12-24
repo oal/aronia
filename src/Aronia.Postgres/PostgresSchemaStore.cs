@@ -1,3 +1,4 @@
+using Aronia.Problems;
 using Npgsql;
 using Aronia.Storage;
 
@@ -133,7 +134,20 @@ internal sealed class PostgresSchemaStore(NpgsqlConnection connection, NpgsqlTra
             : sortKey
                 ? $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents (site_id, locale, {DocumentSql.SortKey(field, null)}, entry_id) WHERE type = {DocumentSql.Literal(type)}"
                 : $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents (site_id, locale, ({DocumentSql.Scalar(field, "doc")})) WHERE type = {DocumentSql.Literal(type)}";
-        await ExecuteAsync(sql, ct).ConfigureAwait(false);
+        try
+        {
+            await using var command = await CommandAsync(ct, sql).ConfigureAwait(false);
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (UniqueViolations.IsIndexRowTooLong(ex))
+        {
+            // The plan found no published text that is too long, but Postgres also indexes the rows from before one was shortened, for as long as
+            // a snapshot from before that is held in this database. A snapshot is as old as the oldest transaction with an id (one that writes) in
+            // any database of the server, so those count too; what only reads in another database doesn't.
+            throw new ProblemException(Fail.Conflict(ConflictReason.ConcurrentChange,
+                $"The index of '{type}.{field}' can't be made yet: a text that was too long for it was shortened, and a transaction that began before that is still open.",
+                "Nothing was changed. Wait for what has run since then to end (a long query or a backup of this database, or a transaction that writes in any database of the server), then try again.").Problem) { RunAgain = true };
+        }
     }
 
     public async ValueTask DropFieldIndexAsync(string name, CancellationToken ct) =>

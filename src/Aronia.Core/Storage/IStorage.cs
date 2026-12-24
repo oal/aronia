@@ -1161,6 +1161,9 @@ public interface IContentStore
     /// <summary>Whether the SQL/JSON path finds anything in a document of the type, published or drafted in any layer: computed values are stored nowhere else.</summary>
     ValueTask<bool> HasProjectedValuesAsync(string type, string jsonPath, CancellationToken cancellationToken);
 
+    /// <summary>Entries of the type with a published document that holds a text of more than <paramref name="bytes"/> bytes (UTF-8) under the key, in id order.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetEntriesWithLongTextAsync(string type, string key, int bytes, CancellationToken cancellationToken);
+
     /// <summary>Entries of the type whose published documents share a non-empty value of the field with another entry's, in one site and locale.</summary>
     ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken cancellationToken);
 

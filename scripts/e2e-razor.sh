@@ -13,7 +13,8 @@
 #   2b. docs: the help centre's draft previewed with a token of its site, at the preview address the host builds for it
 #      and through the TanStack site's preview route; a main-site token doesn't show it.
 #   3. look: pages on a desktop and a phone, light and dark: axe (serious and critical), no errors, no CSP violations, no
-#      sideways scroll, and pictures of both sites.
+#      sideways scroll, and pictures of both sites. Then the TanStack site's pages and its preview under the policy it sends in
+#      production (scripts/site-browser.mjs): nothing blocked, nothing unknown let in, framed by the CMS's origin and no other.
 #   4. preview: the admin frames the page; typing shows there and the host renders the draft; a click opens the field, also of a
 #      component in a list and inside rich text, and a shared component's in its own entry; editing in place; publishing from the editor changes the live page; a preview
 #      link's badge, and Exit. Once with the admin on the site's origin, once on another (http://localhost and http://127.0.0.1).
@@ -21,7 +22,7 @@
 #      as a database user that may only read, beside the host with the CMS: the same pages, images from
 #      /__aronia, nothing of the CMS's, the preview pane of the CMS's admin on it, and what is published shows there. A page at /admin is refused while the site and the CMS share a host name
 #      and allowed on the site's own.
-#   6. The site in Production, then without its database (the site's own error page, 503) and with it again.
+#   6. The site in Production, its pages and its preview under its policy as in 3, then without its database (the site's own error page, 503) and with it again.
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. Ports: ARONIA_E2E_RAZOR_PG_PORT, ARONIA_E2E_RAZOR_PORT (the host and
 # its site), ARONIA_E2E_RAZOR_SITE_PORT (the site-only host) and ARONIA_E2E_RAZOR_WEB_PORT (TanStack Start); ARONIA_E2E_RAZOR_CONTAINER names the container, and
@@ -202,6 +203,7 @@ fi
 if runs look; then
   step "The pages in a browser"
   check look
+  check policy
 fi
 
 if runs preview; then
@@ -246,8 +248,14 @@ fi
 
 if runs production; then
   step "The site in Production, and without its database"
-  start_host production Production "Aronia__Identity__Issuer=$SITE"
-  check production
+  # Nothing the local developer made works there, so the draft in the pane is a user's.
+  stop_host
+  GRANT=(Aronia__Access__Grants__kari__User=kari@example.com Aronia__Access__Grants__kari__Roles__0=admin)
+  USER_TOKEN="$( (cd "$WORK/site" && env ASPNETCORE_ENVIRONMENT=Production "ConnectionStrings__aronia=$CONNECTION" "Blobs__Root=$WORK/blobs" "Aronia__Identity__Issuer=$SITE" "Aronia__Sites__main__Origin=$SITE" "${GRANT[@]}" \
+    timeout 60 dotnet Example.Razor.dll bootstrap-token kari@example.com "The end-to-end test" admin content:read content:write) 2>"$WORK/bootstrap.log" | tail -1)"
+  [[ "$USER_TOKEN" == aru_* ]] || { cat "$WORK/bootstrap.log" >&2; fail "bootstrap-token didn't print a token"; }
+  start_host production Production "Aronia__Identity__Issuer=$SITE" "${GRANT[@]}"
+  E2E_TOKEN="$USER_TOKEN" check production
 fi
 
 if runs production && [[ "$STORAGE" != sqlite ]]; then

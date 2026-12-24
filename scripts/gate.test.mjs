@@ -241,6 +241,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("scripts/mcp-claude.mjs", ["e2e-mcp", "e2e-admin", "e2e-aot"]);
   expect("scripts/admin-shots.mjs", ["e2e-admin", "e2e-aot"]);
   expect("scripts/razor-e2e.mjs", ["e2e-razor"]);
+  expect("scripts/site-browser.mjs", ["e2e-razor", "e2e-template", "e2e-template-sqlite"]);
   expect("scripts/pack-npm.mjs", ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"]);
   expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore"]);
   expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);
@@ -843,6 +844,45 @@ setInterval(() => {}, 1000);
   try { process.kill(pid, 0); } catch { alive = false; }
   assert.equal(alive, false, "trap process survives the gate");
   assert.match(done.out, /INTERRUPTED/);
+});
+
+test("SIGTERM to the whole process tree, the supervisor too, frees no lock before the step's cleanup is done", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const script = path.join(aux, "trap.mjs"), started = path.join(aux, "started"), cleaned = path.join(aux, "cleaned");
+  fs.writeFileSync(script, `import fs from "node:fs";
+process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(cleaned)}, "1"); process.exit(0); }, 500));
+fs.writeFileSync(${JSON.stringify(started)}, "1");
+setInterval(() => {}, 1000);
+`);
+  const gate = spawnGateChild({
+    root: repo, sharedDir: shared, logsDir: path.join(aux, "logs"), minMemoryBytes: 0, slots: 1, versions, fresh: true,
+    selected: selectedOf([step("trap-step", `node '${script}' && true`, { nameLocks: ["e2e-template"] })]),
+  }, aux);
+  await waitFile(started);
+  const parents = new Map(execFileSync("ps", ["-eo", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number)));
+  const below = (pid) => { for (let p = pid; p > 1; p = parents.get(p) ?? 0) if (p === gate.child.pid) return true; return false; };
+  const tree = [...parents.keys()].filter(below);
+  assert.ok(tree.length >= 4, `gate, supervisor, shell and step: ${tree}`);
+  for (const pid of tree) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
+  const done = await gate.done;
+  assert.notEqual(done.code, 0);
+  assert.ok(fs.existsSync(cleaned), "the gate let go of its locks while the step was still cleaning up");
+});
+
+test("a step stopped through its supervisor alone fails, even when it answers with exit code 0", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), started = path.join(aux, "started");
+  const gate = spawnGateChild({
+    root: repo, sharedDir: path.join(aux, "shared"), logsDir: path.join(aux, "logs"), minMemoryBytes: 0, slots: 1, versions, fresh: true,
+    selected: selectedOf([step("trap-step", `trap 'exit 0' TERM; echo 1 > '${started}'; while :; do sleep 0.05 || true; done`)]),
+  }, aux);
+  await waitFile(started);
+  const children = execFileSync("ps", ["-o", "pid=", "--ppid", String(gate.child.pid)], { encoding: "utf8" }).trim().split("\n").map(Number);
+  assert.equal(children.length, 1, "the gate's only child is the supervisor");
+  process.kill(children[0], "SIGTERM");
+  const done = await gate.done;
+  assert.notEqual(done.code, 0);
+  assert.match(done.out, /FAIL +step=trap-step/);
+  assert.doesNotMatch(done.out, /PASS +step=trap-step/);
 });
 
 test("summary helpers and trx parser classify failures, flaky, skipped and malformed runs", () => {

@@ -6,7 +6,8 @@ namespace Aronia.Sqlite;
 
 /// <summary>
 /// Brings a database file to this version at startup: the scripts it lacks, each in a transaction with its number, and the planner's
-/// statistics (<see cref="Statistics"/>). What is in the file before a script runs is copied beside it first, as there is no
+/// statistics (<see cref="Statistics"/>). A script is one it lacks by its own number, not by the highest: two that were made side by side
+/// run in whichever order they came, as on Postgres. What is in the file before a script runs is copied beside it first, as there is no
 /// going back to an older version otherwise.
 /// </summary>
 internal sealed partial class Migrator(string path, IReadOnlyList<Migration> migrations, NewerDatabase newer, ILogger logger)
@@ -38,6 +39,18 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
         }
     }
 
+    /// <summary>The scripts of this version the file lacks.</summary>
+    public List<Migration> Pending(SqliteDb db)
+    {
+        var applied = Applied(db);
+        return [.. migrations.Where(m => !applied.Contains(m.Version))];
+    }
+
+    /// <summary>The scripts that have run. A file from before they were listed has every one up to its version.</summary>
+    private HashSet<long> Applied(SqliteDb db) => db.Number("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'system_migrations'") > 0
+        ? [.. db.List("SELECT version FROM system_migrations", r => r.GetInt64(0))]
+        : [.. migrations.Select(m => (long)m.Version).Where(v => v <= Version(db))];
+
     /// <summary>What <c>aronia doctor</c> says when a newer version has upgraded the file.</summary>
     public StorageFinding? FindNewer(SqliteDb db) =>
         Version(db) is var version && version > Latest ? NewerDatabase.Finding([Number(version)], Number(Latest)) : null;
@@ -51,7 +64,7 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
     {
         Check(db);
         var version = Version(db);
-        var pending = migrations.Where(m => m.Version > version).ToList();
+        var pending = Pending(db);
         var unfinished = _copies.OfUnfinished(version);
         if (pending.Count > 0 && !IsEmpty(db) && unfinished is null)
         {
@@ -87,6 +100,12 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
         db.Run("BEGIN IMMEDIATE");
         try
         {
+            var applied = Applied(db);
+            db.Run("CREATE TABLE IF NOT EXISTS system_migrations (version INTEGER NOT NULL PRIMARY KEY) STRICT");
+            foreach (var number in applied.Append(migration.Version))
+            {
+                db.Run($"INSERT OR IGNORE INTO system_migrations (version) VALUES ({number.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+            }
             // The content model's field indexes, which a script that makes published_documents anew drops with the table.
             var fields = FieldIndexes(db);
             db.Run(migration.Sql);
@@ -98,7 +117,7 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
             {
                 throw new InvalidOperationException($"Rows of '{table}' refer to rows that aren't there.");
             }
-            db.Run($"PRAGMA user_version = {migration.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            db.Run($"PRAGMA user_version = {Math.Max(migration.Version, Version(db)).ToString(System.Globalization.CultureInfo.InvariantCulture)}");
             db.Run("COMMIT");
         }
         catch (Exception ex)

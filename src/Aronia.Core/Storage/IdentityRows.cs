@@ -31,6 +31,9 @@ public sealed record UserGrantRow(string UserId, string Role, string Source, Dat
     /// </summary>
     public bool LocalDeveloper { get; init; }
 
+    /// <summary>For an identity provider's: when the person last signed in through it and it gave them the role. Null for one made by hand.</summary>
+    public DateTimeOffset? ConfirmedAt { get; init; }
+
     /// <summary>What the grant is limited to (docs/spec/09-security.md#grant-limits-m21); none by default.</summary>
     public Operations.Access.GrantLimits Limits { get; init; } = Operations.Access.GrantLimits.None;
 }
@@ -103,6 +106,18 @@ public sealed record UserSessionRow(
 
     /// <summary>How the session last stepped up: <c>passkey</c>, <c>oidc:{provider}</c> or <c>local</c>.</summary>
     public string? StepUpMethod { get; init; }
+
+    /// <summary>The passkey (its credential id) the session was started with; null for another method, and for a passkey session from before it was recorded.</summary>
+    public byte[]? Passkey { get; init; }
+
+    /// <summary>The passkey the session last stepped up with, likewise.</summary>
+    public byte[]? StepUpPasskey { get; init; }
+
+    /// <summary>
+    /// Whether the session was started with a passkey, for ending it with the passkey
+    /// (docs/spec/09-security.md#identity). One that doesn't tell which passkey is taken for every one's.
+    /// </summary>
+    public bool StartedWith(byte[] credentialId) => Method == "passkey" && (Passkey is null || Passkey.AsSpan().SequenceEqual(credentialId));
 }
 
 /// <summary>What revoking a user's access revoked: the tokens' hashes (to drop from caches) and the connections.</summary>
@@ -326,11 +341,11 @@ public interface IIdentityStore
     ValueTask LockRoleManagersAsync(CancellationToken ct);
 
     /// <summary>
-    /// The users who have signed in (not invited, not disabled: <see cref="Operations.Users.UserStates.Active"/>) and hold
-    /// one of <paramref name="roles"/> through stored grants (a grant the local developer stored only when
-    /// <paramref name="localDeveloperGrants"/>), by id.
+    /// The unlimited stored grants of <paramref name="roles"/> to users who have signed in (not invited, not disabled:
+    /// <see cref="Operations.Users.UserStates.Active"/>), one the local developer stored only when
+    /// <paramref name="localDeveloperGrants"/>, by user. Whether a mapped one counts is the caller's to ask.
     /// </summary>
-    ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct);
+    ValueTask<IReadOnlyList<UserGrantRow>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct);
 
     /// <summary>
     /// Locks the rows of the users <paramref name="inviterId"/> invited (whose <c>invited_by</c> names them), in id order:
@@ -373,6 +388,9 @@ public interface IIdentityStore
 
     /// <summary>The roles granted to a user in storage.</summary>
     ValueTask<IReadOnlyList<UserGrantRow>> GetGrantsAsync(string userId, CancellationToken ct);
+
+    /// <summary>Records that a source (an identity provider) confirmed the grants a user has from it: they signed in through it now.</summary>
+    ValueTask ConfirmGrantsAsync(string userId, string source, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>
     /// Removes the stored grants limited to a site, or to a subtree under one of its pages (a site being removed); returns
@@ -461,7 +479,7 @@ public interface IIdentityStore
     ValueTask<UserSessionRow?> GetSessionAsync(Guid id, CancellationToken ct);
 
     /// <summary>Records a session's step-up (the session must be live: false when it was revoked meanwhile).</summary>
-    ValueTask<bool> SetSessionStepUpAsync(Guid id, DateTimeOffset at, string method, CancellationToken ct);
+    ValueTask<bool> SetSessionStepUpAsync(Guid id, DateTimeOffset at, string method, byte[]? passkey, CancellationToken ct);
 
     ValueTask SetSessionCeremonyAsync(Guid id, string? ceremony, CancellationToken ct);
 
@@ -477,6 +495,13 @@ public interface IIdentityStore
     /// hashes (to forget them in caches).
     /// </summary>
     ValueTask<IReadOnlyList<byte[]>> EndSessionAsync(Guid id, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>
+    /// Ends the user's sessions that were started, or last stepped up, with a passkey, each as <see cref="EndSessionAsync"/> does,
+    /// but <paramref name="keepSession"/>, which only loses a step-up made with it. A session that doesn't tell which passkey it
+    /// went by counts as this one's. Returns the expired tokens' hashes.
+    /// </summary>
+    ValueTask<IReadOnlyList<byte[]>> EndPasskeySessionsAsync(string userId, byte[] credentialId, Guid? keepSession, DateTimeOffset at, CancellationToken ct);
 
     /// <summary>
     /// Revokes everything a user signs in with somewhere: their tokens (personal access, OAuth and the tokens made with

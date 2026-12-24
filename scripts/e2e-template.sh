@@ -31,12 +31,17 @@
 #      its photos and older posts, a post with its box, a category, a tag, search, the feed, the 404 page and preview, with no error in
 #      the log. The built TanStack Start and Astro servers then run in production: a cached category that publishing a post purges, a
 #      feed no forged host gets into, and a 404 page from a CMS with nothing published. ARONIA_E2E_TPL_ONLY=blog runs this pass alone; blog-razor, blog-tanstack, blog-astro or blog-none one of them.
-#  11. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
+#  11. In 5 and 8 to 10, every front end in headless Chromium (scripts/site-browser.mjs): its pages, a missing one and the preview framed
+#      from the CMS's origin, under aronia dev (with hot reload) and built for production, where the policy is strict: anything the
+#      Content-Security-Policy blocks fails, a script nobody allowed must be blocked, and no other origin may frame the preview. A built
+#      JavaScript front end doesn't start without ARONIA_URL.
+#  12. Tear everything down: the AppHost (which stops its containers and processes), the data volume, user secrets.
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. The ports the template uses (5180, 5181, 15180, 19180,
 # 20180), the production servers' (5182, and 5183 for a stand-in CMS) and aronia dev's Postgres servers' (25432 to 25435, the dashboard's port
 # and 10252 to 10255: below 32768, where Linux takes the ports of outgoing connections from) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
-# tests. ARONIA_E2E_STORAGE=sqlite makes the projects with `--storage sqlite` and lets nothing start a container (podman and
+# tests. ARONIA_E2E_TPL_PLAYWRIGHT is the folder playwright-core and headless Chromium are installed into once (default
+# ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright, shared with the other scripts). ARONIA_E2E_STORAGE=sqlite makes the projects with `--storage sqlite` and lets nothing start a container (podman and
 # docker on the PATH are stand-ins that refuse). ARONIA_E2E_UPDATE=1 writes the starters' skills, and the blog's manifest, back into the template when they changed. ARONIA_E2E_ASPIRE names
 # an Aspire CLI (`dotnet tool install Aspire.Cli --tool-path …`): the AppHost then starts with `aspire run --detach` and
 # stops with `aspire stop`; without it, the built AppHost runs directly (what `aspire run` and `dotnet run` start).
@@ -44,6 +49,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$ROOT/artifacts/e2e-template"
+PLAYWRIGHT="${ARONIA_E2E_TPL_PLAYWRIGHT:-${XDG_CACHE_HOME:-$HOME/.cache}/aronia/playwright}"
+PLAYWRIGHT_VERSION="1.65.0"
 VERSION="0.1.0-e2e.$(date +%s)"
 CMS_PORT="${ARONIA_E2E_TPL_CMS_PORT:-5180}"
 WEB_PORT="${ARONIA_E2E_TPL_WEB_PORT:-5181}"
@@ -95,6 +102,19 @@ build_in() {
   done
   return 1
 }
+
+# in_browser JSON: what the site answers in headless Chromium (scripts/site-browser.mjs has the options).
+in_browser() { PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers" node "$ROOT/scripts/site-browser.mjs" "$PLAYWRIGHT" "$1" || fail "a site's pages in a browser"; }
+# listens PORT: whether anything has the port on this machine, by either address (Astro's dev server may have only the IPv6 one).
+listens() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null || (exec 3<>"/dev/tcp/::1/$1") 2>/dev/null; }
+# refuses_without_url NAME DIR COMMAND…: a built front end ends at once, and says which variable it misses.
+refuses_without_url() {
+  local name="$1" dir="$2" status=0; shift 2
+  (cd "$dir" && env -u ARONIA_URL NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" timeout 30 "$@") >"$WORK/without-url.log" 2>&1 || status=$?
+  [[ "$status" != 0 && "$status" != 124 ]] || { cat "$WORK/without-url.log" >&2; fail "$name starts without ARONIA_URL ($status)"; }
+  expect_contains "$WORK/without-url.log" "ARONIA_URL isn't set" "$name doesn't start without ARONIA_URL, and says so"
+}
+TANSTACK_SERVER=(node ./node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js --static ../client)
 
 # The AppHost running now: the project's folder and the AppHost's name (the TanStack project's, then the Astro one's).
 APPHOST_PROJECT="$PROJECT"
@@ -201,6 +221,15 @@ only_a_file() {
   (cd "$1/.." && git init -q --initial-branch=main . 2>/dev/null; git -C "$1" check-ignore -q data/aronia.db) || fail "git would take data/aronia.db"
   ok "the content is in data/aronia.db, ignored by git, and nothing started a container"
 }
+
+step "Playwright and headless Chromium ($PLAYWRIGHT)"
+if [[ "$(node -p "require('$PLAYWRIGHT/node_modules/playwright-core/package.json').version" 2>/dev/null)" != "$PLAYWRIGHT_VERSION" ]]; then
+  mkdir -p "$PLAYWRIGHT"
+  [[ -f "$PLAYWRIGHT/package.json" ]] || echo '{"private":true}' >"$PLAYWRIGHT/package.json"
+  (cd "$PLAYWRIGHT" && npm install --no-audit --no-fund --no-save "playwright-core@$PLAYWRIGHT_VERSION") >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core failed"; }
+fi
+PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers" node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
+ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
 step "Packing the NuGet packages ($VERSION) and the npm packages"
 for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.Sqlite src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity src/Aronia.Mcp src/Aronia.Admin src/Aronia.Media.NetVips src/Aronia.Blobs.S3 src/Aronia.Blobs.Azure src/Aronia.Search.Vector src/Aronia.Assistant src/Aronia.Statistics src/Aronia.Razor src/Aronia.Testing \
@@ -347,6 +376,7 @@ razor_pass() {
   curl -sS -o /dev/null -D "$WORK/razor-exit.headers" "$CMS/__aronia/preview/exit?path=/"
   grep -qi "^set-cookie: aronia_preview=;" "$WORK/razor-exit.headers" || fail "exiting preview (Razor) doesn't clear the cookie"
   ok "exit clears the cookie"
+  in_browser '{"label":"the Razor starter under aronia dev","site":"'"$CMS"'","strict":false,"pages":{"/":"Welcome","/about":"About","/no-such-page":"Page not found"},"preview":{"cms":"'"$CMS"'","token":"'"$token"'","path":"/","h1":"Draft welcome"}}'
   confirm="$(aronia_razor cs publish "$changeset" 2>/dev/null | json '$.error.details.confirmToken')" || true
   aronia_razor cs publish "$changeset" --confirm "$confirm" >/dev/null
   curl -fsS -o "$WORK/razor-after.html" "$CMS/"
@@ -384,6 +414,7 @@ razor_pass() {
   curl -fsS -D "$WORK/production-css.headers" -o /dev/null "$CMS/${file#/}" || fail "the published stylesheet ($file) isn't served"
   grep -qi "^cache-control:.*immutable" "$WORK/production-css.headers" || { cat "$WORK/production-css.headers" >&2; fail "the stylesheet isn't fingerprinted ($file)"; }
   ok "its pages carry cache tags and may be indexed, and its stylesheet is fingerprinted and immutable"
+  in_browser '{"label":"the published Razor starter","site":"'"$CMS"'","pages":{"/":"Draft welcome","/about":"About","/no-such-page":"Page not found"}}'
   kill "$PUBLISHED_PID"; wait "$PUBLISHED_PID" 2>/dev/null || true
   PUBLISHED_PID=""
   "$CONTAINER_CLI" rm -f "$RAZOR_CONTAINER" >/dev/null 2>&1
@@ -675,6 +706,11 @@ blog_pass() {
   curl -fsS -o "$WORK/blog-preview-post.html" -H "Cookie: aronia_preview=$token" "$site/posts/a-bench-from-one-plank"
   grep -qE "<h2 [^>]*data-aronia=[^>]*>What you need" "$WORK/blog-preview-post.html" || fail "in preview the box in a post's text has no editable attributes"
   ok "in preview a list shows the draft, and a post's box can be edited on the page"
+  local react=false
+  [[ "$frontend" == tanstack ]] && react=true
+  local blog_pages='{"/":"Weekend projects, finished or not","/posts/the-loaf-that-survives-a-busy-week":"The loaf that survives a busy week","/kitchen":"Kitchen","/search?q=sourdough":"Search","/no-such-page":"Page not found"}'
+  local blog_preview='{"cms":"'"$CMS"'","token":"'"$token"'","path":"/posts/a-bench-from-one-plank","h1":"A bench from one plank"}'
+  in_browser '{"label":"the '"$frontend"' blog under aronia dev","site":"'"$site"'","strict":false,"react":'"$react"',"pages":'"$blog_pages"',"preview":'"$blog_preview"'}'
   check_blog_skills
   if [[ "$frontend" != razor ]]; then
     # The built server (npm start) keeps a page cache, which a publish purges for the lists a post is in.
@@ -682,7 +718,8 @@ blog_pass() {
     (cd "$project" && dotnet aronia webhooks create production --url "$prod/__aronia/revalidate" --kind revalidate) >"$WORK/blog-webhook.json"
     secret="$(json '$.data.secret' <"$WORK/blog-webhook.json")"
     server=(node ./dist/server/entry.mjs)
-    [[ "$frontend" == tanstack ]] && server=(node ./node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js --static ../client)
+    [[ "$frontend" == tanstack ]] && server=("${TANSTACK_SERVER[@]}")
+    refuses_without_url "the built $frontend blog" "$project/web" "${server[@]}"
     (cd "$project/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" ARONIA_REVALIDATE_SECRET="$secret" "${server[@]}") >"$WORK/blog-production.log" 2>&1 &
     ASTRO_PROD_PID=$!
     for _ in $(seq 1 60); do curl -fsS -o /dev/null "$prod/workshop" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server exited"; }; sleep 0.5; done
@@ -691,6 +728,7 @@ blog_pass() {
     curl -fsS -D "$WORK/blog-prod-feed.headers" -o "$WORK/blog-prod-feed.xml" -H "Host: other.example" "$prod/feed.xml?z=1"
     curl -fsS -o "$WORK/blog-prod-feed.xml" "$prod/feed.xml?z=1"
     ! grep -q "other.example" "$WORK/blog-prod-feed.xml" || fail "the feed was cached with another request's host in its links"
+    in_browser '{"label":"the built '"$frontend"' blog","site":"'"$prod"'","react":'"$react"',"pages":'"$blog_pages"',"preview":'"$blog_preview"',"click":{"href":"/about","h1":"About","soft":'"$react"'}}'
     file="$(cd "$project" && dotnet aronia cs publish "$changeset" 2>/dev/null | json '$.error.details.confirmToken')" || true
     (cd "$project" && dotnet aronia cs publish "$changeset" --confirm "$file") >/dev/null
     for _ in $(seq 1 60); do curl -fsS -o "$WORK/blog-prod.html" "$prod/workshop" && grep -q ">A drafted summary.<" "$WORK/blog-prod.html" && break; sleep 0.5; done
@@ -855,6 +893,20 @@ curl -sS -o /dev/null -D "$WORK/exit.headers" "$WEB/__aronia/preview/exit?path=/
 grep -qi "^set-cookie: aronia_preview=;.*Max-Age=0" "$WORK/exit.headers" || fail "exiting preview doesn't clear the cookie"
 ok "exit clears the cookie"
 
+step "The TanStack Start starter in a browser: the dev server with hot reload, and the build in production"
+STARTER_PAGES='{"/":"Welcome","/about":"About","/no-such-page":"Page not found"}'
+STARTER_PREVIEW='{"cms":"'"$CMS"'","token":"'"$PREVIEW_TOKEN"'","path":"/","h1":"Draft welcome"}'
+in_browser '{"label":"the TanStack starter under its dev server","site":"'"$WEB"'","strict":false,"pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"react":true,"edit":{"file":"'"$PROJECT"'/web/src/templates/PageTemplate.tsx","from":"<article>","to":"<article className=\"edited\">","selector":"article.edited"}}'
+(cd "$PROJECT/web" && env -u ARONIA_URL npm run build) >"$WORK/web-build.log" 2>&1 || { tail -40 "$WORK/web-build.log" >&2; fail "the TanStack starter doesn't build without ARONIA_URL"; }
+ok "it builds without ARONIA_URL"
+refuses_without_url "the built TanStack starter" "$PROJECT/web" "${TANSTACK_SERVER[@]}"
+(cd "$PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="$CMS" "${TANSTACK_SERVER[@]}") >"$WORK/web-production.log" 2>&1 &
+ASTRO_PROD_PID=$!
+for _ in $(seq 1 60); do curl -fsS -o /dev/null "http://localhost:$ASTRO_PROD_PORT/" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/web-production.log" >&2; fail "the built TanStack starter exited"; }; sleep 0.5; done
+in_browser '{"label":"the built TanStack starter","site":"http://localhost:'"$ASTRO_PROD_PORT"'","pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"react":true}'
+kill "$ASTRO_PROD_PID" 2>/dev/null; wait "$ASTRO_PROD_PID" 2>/dev/null || true
+ASTRO_PROD_PID=""
+
 step "Revalidation: the dev server renders every request, and publishing sends the signed webhook"
 curl -fsS -o /dev/null "$WEB/"
 curl -fsS -D "$WORK/cached.headers" -o "$WORK/cached.html" "$WEB/"
@@ -1011,6 +1063,9 @@ expect_contains "$WORK/astro-stream.txt" "event: ready" "the bridge's event stre
 curl -sS -o /dev/null -D "$WORK/astro-exit.headers" "$WEB/__aronia/preview/exit?path=/"
 grep -qi "^set-cookie: aronia_preview=;.*Max-Age=0" "$WORK/astro-exit.headers" || fail "exiting preview (Astro) doesn't clear the cookie"
 ok "outside preview the page is published content; exit clears the cookie"
+STARTER_PREVIEW='{"cms":"'"$CMS"'","token":"'"$PREVIEW_TOKEN"'","path":"/","h1":"Draft welcome"}'
+in_browser '{"label":"the Astro starter under its dev server","site":"'"$WEB"'","strict":false,"pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"',"edit":{"file":"'"$ASTRO_PROJECT"'/web/src/templates/PageTemplate.astro","from":"<article>","to":"<article class=\"edited\">","selector":"article.edited"}}'
+refuses_without_url "the built Astro starter" "$ASTRO_PROJECT/web" node ./dist/server/entry.mjs
 # The built server (what npm start runs) in production keeps a page cache, purged by a revalidate webhook of its own.
 ASTRO_PROD="http://localhost:$ASTRO_PROD_PORT"
 aronia_astro webhooks create astro-production --url "$ASTRO_PROD/__aronia/revalidate" --kind revalidate >"$WORK/astro-webhook.json"
@@ -1030,6 +1085,7 @@ ok "the Astro production server keeps the page in its page cache (a revalidate s
 status="$(curl -sS -o /dev/null -D "$WORK/astro-prod-alias.headers" -w '%{http_code}' -H "Host: $ASTRO_ALIAS" "$ASTRO_PROD/about")"
 [[ "$status" == "308" ]] && grep -qi "^location: $WEB/about" "$WORK/astro-prod-alias.headers" || { cat "$WORK/astro-prod-alias.headers" >&2; fail "the Astro production server answered $status for an alias, without redirecting to the site's origin"; }
 ok "the Astro production server redirects an alias named by the Host header to the site's origin"
+in_browser '{"label":"the built Astro starter","site":"'"$ASTRO_PROD"'","pages":'"$STARTER_PAGES"',"preview":'"$STARTER_PREVIEW"'}'
 curl -fsS -o /dev/null "$WEB/"
 curl -fsS -D "$WORK/astro-cached.headers" -o /dev/null "$WEB/"
 grep -qi "^x-aronia-cache:" "$WORK/astro-cached.headers" && { cat "$WORK/astro-cached.headers" >&2; fail "the Astro dev server keeps a page cache (a changed template wouldn't show)"; }
@@ -1053,7 +1109,7 @@ kill -TERM "$DEV_PID"
 for _ in $(seq 1 60); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 1; done
 kill -0 "$DEV_PID" 2>/dev/null && fail "aronia dev didn't stop (Astro project)"
 DEV_PID=""
-(exec 3<>"/dev/tcp/127.0.0.1/$WEB_PORT") 2>/dev/null && fail "the Astro dev server outlived aronia dev"
+listens "$WEB_PORT" && fail "the Astro dev server outlived aronia dev"
 ok "aronia dev stops the Astro dev server with the rest"
 "$CONTAINER_CLI" rm -f "$ASTRO_CONTAINER" >/dev/null 2>&1
 "$CONTAINER_CLI" volume rm -f "$ASTRO_CONTAINER-pgdata" >/dev/null 2>&1
@@ -1065,7 +1121,7 @@ start_apphost
 for _ in $(seq 1 180); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the Astro AppHost exited"; sleep 1; done
 curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready (Astro AppHost)"
 for _ in $(seq 1 240); do
-  curl -fsS -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" && break
+  curl -fsS --max-time 10 -o "$WORK/astro-apphost.html" "$WEB/" 2>/dev/null && grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro-apphost.html" && break
   kill -0 "$APPHOST_PID" 2>/dev/null || fail "the Astro AppHost exited"
   sleep 1
 done
@@ -1078,7 +1134,7 @@ APPHOST_PID=""
 for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
 [[ -z "$(containers)" ]] || fail "the Astro AppHost left containers: $(containers)"
 "$CONTAINER_CLI" volume rm -f "$ASTRO_VOLUME" >/dev/null 2>&1
-(exec 3<>"/dev/tcp/127.0.0.1/$WEB_PORT") 2>/dev/null && fail "the Astro front end outlived its AppHost"
+listens "$WEB_PORT" && fail "the Astro front end outlived its AppHost"
 ok "the Astro AppHost stopped its containers and processes"
 
 razor_pass

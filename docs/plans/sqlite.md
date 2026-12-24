@@ -53,7 +53,7 @@ worker's loops themselves.
 - **Schema.** Ids are lowercase text, times UTC text of one width (text order is time order), JSON and arrays are text with the keys in `jsonb`'s order, so reads and ETags are
   Postgres's; tables are `STRICT`. Foreign keys are deferred to commit. SQLite can't defer unique constraints, so triggers note the routes and placements written, and
   the session checks those rows (`deferred_checks`) before it commits.
-- **Migrations** are `Migrations/NNNN_name.sql`, and `user_version` is the last one applied. Each runs in a transaction with its number, foreign keys off as SQLite's way
+- **Migrations** are `Migrations/NNNN_name.sql`, `system_migrations` lists those applied and `user_version` is the highest. Each runs in a transaction with its number, foreign keys off as SQLite's way
   of remaking a table needs, then checked. A released script never changes. A file from a newer version, or that isn't Aronia's (`application_id`), is refused. Without room
   for the copy before an upgrade, the upgrade goes on with a warning: a full disk undoes a script too. A copy's name has the version it holds and the one the upgrade goes to: with the
   database between the two, the upgrade was cut off and its copy is kept. The file is switched to a write-ahead log before the scripts run, so that an upgrade cut off leaves

@@ -252,7 +252,7 @@ aronia login --env "$STAGING" --json >"$WORK/login-staging-dev.json" || fail "ar
 DEV_MADE="$(api "$STAGING" POST /tokens '{"kind":"service","name":"e2e","scopes":["content:read","admin"],"roles":["admin"]}' | json '$.secret')"
 [[ "$DEV_MADE" == ars_* ]] || fail "no service token from the development start"
 stop "$STAGING_PID"
-STAGING_VARS=(Aronia__Environment=staging Aronia__Identity__Issuer="$STAGING" Aronia__RateLimits__Enabled=false "Aronia__Access__Grants__ops__User=ops@example.com" "Aronia__Access__Grants__ops__Roles__0=admin")
+STAGING_VARS=(Aronia__Environment=staging Aronia__Sync__PushFrom__0=development Aronia__Identity__Issuer="$STAGING" Aronia__RateLimits__Enabled=false "Aronia__Access__Grants__ops__User=ops@example.com" "Aronia__Access__Grants__ops__Roles__0=admin")
 # Host code's bootstrap issues the first token on staging, as a user granted admin there (the sample's bootstrap-token).
 STAGING_TOKEN="$(cd "$ROOT/samples/Example.Cms" && env ASPNETCORE_ENVIRONMENT=Staging \
   ConnectionStrings__aronia="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_staging" \

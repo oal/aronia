@@ -1,4 +1,5 @@
-@* The site's document, around every page. Static HTML: a script tag here, or a custom element, is how a page gets interactive. *@
+@* The site's document, around every page. Static HTML: a script tag here, or a custom element, is how a page gets interactive. Give it a file
+   (wwwroot/site.js): ContentSecurity in Program.cs says which other scripts may run. *@
 @inject SiteRequest Request
 <!DOCTYPE html>
 <html lang="@Request.Locale">

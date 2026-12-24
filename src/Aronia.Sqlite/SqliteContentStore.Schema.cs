@@ -60,6 +60,13 @@ internal sealed partial class SqliteContentStore
                 OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.type = $1 AND stored_path_exists(d.doc, $2))
             """, ct, Sql.Text(type), Sql.Text(jsonPath));
 
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesWithLongTextAsync(string type, string key, int bytes, CancellationToken ct) =>
+        await ListAsync(
+            $"""
+            SELECT DISTINCT entry_id FROM published_documents
+            WHERE type = $1 AND typeof({DocumentSql.Scalar(key, "doc")}) = 'text' AND octet_length({DocumentSql.Scalar(key, "doc")}) > $2 ORDER BY entry_id
+            """, r => r.GetGuid(0), ct, Sql.Text(type), Sql.Int(bytes)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken ct) =>
         // Compared as SQLite's own values, as FindLiveDuplicatesAsync and the field's index have them.
         await ListAsync(

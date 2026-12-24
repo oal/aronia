@@ -194,7 +194,8 @@ async function axeCheck(page, label, { strict = false } = {}) {
 }
 
 async function cspCheck(page, label, errors) {
-  const violations = await page.evaluate(() => window.__cspViolations ?? []);
+  // The preview's frames too: the site's pages have a policy of their own. One that navigates meanwhile is asked the next time.
+  const violations = (await Promise.all(page.frames().map((frame) => frame.evaluate(() => window.__cspViolations ?? []).catch(() => [])))).flat();
   if (violations.length > 0) fail(`CSP violations on ${label}: ${violations.join(" | ")}`);
   const relevant = errors.filter((e) => !e.startsWith("Failed to load resource"));
   if (relevant.length > 0) fail(`the page logged errors on ${label}: ${relevant.join(" | ")}`);

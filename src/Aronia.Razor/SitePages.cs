@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Diagnostics;
@@ -27,13 +28,26 @@ namespace Aronia.Razor;
 /// of everything read while it rendered, so it is rendered whole before anything is sent.
 /// </summary>
 internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap map, SiteReaders readers, ReadScopes scopes, SiteOrigins origins, SchemaRegistry registry,
-    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, PageCache cache, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
+    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, MediaOptions media, PageCache cache, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
 {
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
 
     private readonly FrontEndAssetUrls _urls = new(urls);
 
+    /// <summary>What the pages may load (<see cref="RazorSiteOptions.ContentSecurity"/>); the same for every page, so a shared cache can keep them.</summary>
+    private readonly string? _policy = options.ContentSecurity is { } allow ? SiteHeaders.Policy(WithMedia(allow, media), host.Value.EnvironmentKind == EnvironmentKind.Development) : null;
+
     private bool Development => host.Value.EnvironmentKind == EnvironmentKind.Development;
+
+    /// <summary>With the address of the assets among the images and media, where they have one of their own over plain http (https is allowed as it is).</summary>
+    private static ContentSecurity WithMedia(ContentSecurity allow, MediaOptions media) =>
+        Uri.TryCreate(media.BaseUrl, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttp
+            ? new ContentSecurity
+            {
+                Scripts = allow.Scripts, Styles = allow.Styles, Images = [.. allow.Images, url.GetLeftPart(UriPartial.Authority)], Media = [.. allow.Media, url.GetLeftPart(UriPartial.Authority)],
+                Fonts = allow.Fonts, Connect = allow.Connect, Frames = allow.Frames, Forms = allow.Forms,
+            }
+            : allow;
 
     // ---------------------------------------------------------------------------------------------------------------
     // Requests
@@ -213,7 +227,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             context.Response.ContentType = null;
             return;
         }
-        // What the app puts in it is the app's to call cacheable: it sets Cache-Control itself, before or while it renders.
+        // What the app puts in it is the app's to call cacheable: it sets Cache-Control itself, before or while it renders (Finish
+        // keeps to the visitor what was read with their groups).
         request.CacheControl = "no-store";
         try
         {
@@ -343,7 +358,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (map.Current.NotFound is not { } template)
         {
             Finish(context, request, status);
-            await PlainAsync(context, status == StatusCodes.Status410Gone ? "Gone" : "Not found").ConfigureAwait(false);
+            await PlainAsync(context, request, status == StatusCodes.Status410Gone ? "Gone" : "Not found").ConfigureAwait(false);
             return;
         }
         request.Body = (template, new Dictionary<string, object?> { [nameof(NotFoundTemplate.Gone)] = gone });
@@ -360,8 +375,18 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var response = context.Response;
         response.Headers.CacheControl = "private, no-store";
         response.Headers.AppendCommaSeparatedValues("Vary", "Cookie");
+        Protect(context, request, html: true);
         if (options.OnRestricted is { } answer)
         {
+            // The app's answer stands at the page's address, where a member gets the page.
+            response.OnStarting(() =>
+            {
+                if (!IsOneVisitors(response.Headers.CacheControl.ToString()))
+                {
+                    response.Headers.CacheControl = "private, no-store";
+                }
+                return Task.CompletedTask;
+            });
             response.StatusCode = restricted.SignedIn ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
             await answer(context, restricted).ConfigureAwait(false);
             return;
@@ -370,7 +395,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (scheme is null)
         {
             response.StatusCode = restricted.SignedIn ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
-            await PlainAsync(context, restricted.SignedIn ? "Forbidden" : "Sign in to read this").ConfigureAwait(false);
+            await PlainAsync(context, request, restricted.SignedIn ? "Forbidden" : "Sign in to read this").ConfigureAwait(false);
             return;
         }
         if (restricted.SignedIn)
@@ -621,18 +646,10 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             response.Headers.AppendCommaSeparatedValues("Vary", "Host");
         }
-        if (request.Preview is { } preview)
+        Protect(context, request, html: response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true);
+        if (request.Preview is not null)
         {
             response.Headers.CacheControl = "private, no-store";
-            if (preview.AdminOrigin is { } admin)
-            {
-                // The admin's pane frames the page. A form's antiforgery token asks for X-Frame-Options, which can't name another origin.
-                response.Headers.Remove("X-Frame-Options");
-                if (response.Headers.ContentSecurityPolicy.Count == 0)
-                {
-                    response.Headers.ContentSecurityPolicy = $"frame-ancestors 'self' {admin}";
-                }
-            }
             return;
         }
         if (options.VisitorGroups is not null)
@@ -642,14 +659,23 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         response.Headers.CacheControl = CacheControlOf(response, request, status, tags.Count > 0);
     }
 
+    /// <summary>The protective headers (docs/spec/09-security.md#a-sites-pages): the admin may frame a page in its preview pane, and who the app allows any.</summary>
+    private void Protect(HttpContext context, SiteRequest request, bool html) =>
+        SiteHeaders.Write(context.Response.Headers, html, _policy, options.FrameAncestors, request.Preview?.AdminOrigin);
+
     /// <summary>
     /// How an answer may be kept. A page, a redirect, a not-found and a gone answer are until a tag purges them, so only with one; an error and
     /// what a made-up host name got never are. A page where a read threw is <c>no-store</c>. What the app or the template set as
-    /// <c>private</c> or <c>no-store</c> stays.
+    /// <c>private</c> or <c>no-store</c> stays; anything else it set is dropped where the answer was read with a visitor's groups.
     /// </summary>
     private string CacheControlOf(HttpResponse response, SiteRequest request, int status, bool tagged)
     {
         var own = response.Headers.CacheControl.ToString();
+        var shared = request.Site.Personal && own.Length > 0 && !IsOneVisitors(own);
+        if (shared)
+        {
+            own = "";
+        }
         if (request.Site.Failed && !KeptFromOthers(own))
         {
             return "no-store";
@@ -658,12 +684,20 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             return status < 500 && KeptFromOthers(own) ? own : "no-store";
         }
-        return own.Length > 0 && (KeptFromOthers(own) || request.CacheControl is not null) ? own
+        return shared ? OneVisitors
+            : own.Length > 0 && (KeptFromOthers(own) || request.CacheControl is not null) ? own
             : request.CacheControl is { } policy ? policy
-            : request.Site.Personal ? "private, max-age=0"
+            : request.Site.Personal ? OneVisitors
             : !tagged || LeavesTheSite(response) ? "no-store"
             : options.CacheControl;
     }
+
+    /// <summary>How an answer read with a visitor's groups is kept: by their browser alone.</summary>
+    private const string OneVisitors = "private, max-age=0";
+
+    /// <summary>Whether a <c>Cache-Control</c> keeps the whole answer from shared caches: a <c>private</c> that names headers is about those alone.</summary>
+    private static bool IsOneVisitors(string cacheControl) =>
+        CacheControlHeaderValue.TryParse(cacheControl, out var parsed) && (parsed.NoStore || parsed is { Private: true, Public: false, PrivateHeaders.Count: 0 });
 
     private static bool KeptFromOthers(string cacheControl) =>
         cacheControl.Contains("private", StringComparison.OrdinalIgnoreCase) || cacheControl.Contains("no-store", StringComparison.OrdinalIgnoreCase);
@@ -721,7 +755,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         Clear(context);
         context.Response.StatusCode = status;
         context.Response.Headers.CacheControl = "no-store";
-        await PlainAsync(context, "Something went wrong").ConfigureAwait(false);
+        await PlainAsync(context, request, "Something went wrong").ConfigureAwait(false);
     }
 
     /// <summary>
@@ -730,6 +764,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     public async Task GuardAsync(HttpContext context, Func<HttpContext, Task> answer)
     {
+        SiteHeaders.Write(context.Response.Headers, html: false, policy: null, frameAncestors: [], admin: null);
         try
         {
             await answer(context).ConfigureAwait(false);
@@ -790,8 +825,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         context.Response.Headers.Location = default;
     }
 
-    private static async Task PlainAsync(HttpContext context, string text)
+    private async Task PlainAsync(HttpContext context, SiteRequest request, string text)
     {
+        Protect(context, request, html: true);
         var html = Encoding.UTF8.GetBytes($"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"robots\" content=\"noindex\"><title>{text}</title></head><body><h1>{text}</h1></body></html>");
         context.Response.ContentType = "text/html; charset=utf-8";
         context.Response.ContentLength = html.Length;
@@ -816,7 +852,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 /// page (docs/spec/07-frontend.md#page-endpoints). What a page endpoint or an ordinary endpoint returns:
 /// <c>blog.MapPageEndpoint&lt;Blog&gt;("more", (SitePage&lt;Blog&gt; blog, string? after) =&gt; new SiteFragmentResult&lt;MorePosts&gt;(new { After = after }))</c>.
 /// The component reads the site as a template does. From an endpoint of the app's own it is <c>no-store</c> unless the endpoint
-/// or the component sets <c>Cache-Control</c>; from a page endpoint it is cached as the endpoint is. It is a 404 on the CMS's host
+/// or the component sets <c>Cache-Control</c>, and never public when read with a visitor's groups; from a page endpoint it is cached as the endpoint is. It is a 404 on the CMS's host
 /// name where the site has another, as <see cref="SitePageResult{TComponent}"/> is.
 /// </summary>
 /// <typeparam name="TComponent">The component.</typeparam>
@@ -834,7 +870,8 @@ public sealed class SiteFragmentResult<TComponent>(object? parameters = null, in
 /// <summary>
 /// A page of the app's own (a search page, a form's answer) in the site's document and layout: what an ordinary endpoint
 /// returns. <c>app.MapMethods("/search", ["GET", "HEAD"], (string? q) => new SitePageResult&lt;SearchPage&gt;(new { Query = q }))</c>. The component reads
-/// the site as a template does. It is <c>no-store</c> unless the endpoint or the page sets <c>Cache-Control</c>. Like the site's
+/// the site as a template does. It is <c>no-store</c> unless the endpoint or the page sets <c>Cache-Control</c>, and never public when
+/// read with a visitor's groups. Like the site's
 /// other pages it is a 404 on the CMS's host name where the site has another; the endpoint's handler has run by then.
 /// </summary>
 /// <typeparam name="TComponent">The component to show where a page's template would be, in its own <c>@layout</c> or the default one.</typeparam>

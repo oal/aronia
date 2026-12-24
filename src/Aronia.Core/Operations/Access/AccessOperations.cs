@@ -39,6 +39,38 @@ public sealed record AccessView(
     /// what the actor may do with such entries: the approval policy's rules without a site.
     /// </summary>
     public IReadOnlyList<TypeAccess> Unsited { get; init; } = [];
+
+    /// <summary>
+    /// The roles the person has through identity providers, and until when they count for connections, personal tokens, work
+    /// that runs later and sessions started another way (docs/spec/09-security.md#mapped-roles-and-connections); left out when there are none, or no
+    /// limit. Roles that give nothing the person's other roles don't are left out too.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ProviderRoles>? ProviderRoles { get; init; }
+
+    /// <summary>
+    /// The identity providers whose roles don't count for the actor asking, here and now, until the person signs in through them
+    /// again; left out when there are none.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ProviderSignIn>? SignInAgain { get; init; }
+}
+
+/// <summary>
+/// An identity provider, as people see it called, whose roles don't count until the person signs in through it again;
+/// <paramref name="Removed"/> when it can't give those roles here any more (it isn't configured, or maps no group to them), so they can't.
+/// </summary>
+public sealed record ProviderSignIn(string Provider, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Removed);
+
+/// <summary>
+/// Roles mapped from an identity provider's groups (<paramref name="Provider"/>, as people see it called), confirmed at the
+/// person's last sign-in through it; after <paramref name="CountsUntil"/> they count only once they sign in there again, except in a session such a
+/// sign-in started. <see cref="Removed"/>: the provider can't give them here any more, so nobody can.
+/// </summary>
+public sealed record ProviderRoles(string Provider, IReadOnlyList<string> Roles, DateTimeOffset ConfirmedAt, DateTimeOffset CountsUntil, bool Lapsed)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Removed { get; init; }
 }
 
 /// <summary>Who is asking: the actor's kind, id, name and client, and whether the client is an agent.</summary>
@@ -141,29 +173,49 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
         }
 
         UserPreferences? preferences = null;
+        IReadOnlyList<ProviderRoles> providerRoles = [];
         // A site limit narrows reading too: permissions only where a grant reaches.
         permissions = actor.Grants is null ? permissions : [.. permissions.Where(p => !ContentPermissions.Contains(p) || sites.Any(s => s.Types.Any(t => t.Permissions.Contains(p) || t.Limited.Any(l => l.Permissions.Contains(p))))
             || unsited.Any(t => t.Permissions.Contains(p) || t.Limited.Any(l => l.Permissions.Contains(p))))];
         if (actor.Kind == ActorKind.User && await ctx.Session.Identity.GetUserAsync(actor.Id, ct).ConfigureAwait(false) is { } user)
         {
             preferences = new UserPreferences(user.Language);
+            var stored = await ctx.Session.Identity.GetGrantsAsync(actor.Id, ct).ConfigureAwait(false);
+            // What the person has without a provider, or what counts now, may give the same: then there is nothing to say of a role.
+            var lasting = AccessGrants.Of(ctx.Access, actor.Id, user, [.. stored.Where(g => AccessGrants.Provider(g) is null)], ctx.Now).Grants;
+            var counting = AccessGrants.Of(ctx.Access, actor.Id, user, stored, ctx.Now).Grants;
+            providerRoles = [.. stored
+                .Select(g => (Grant: g, Until: AccessGrants.CountsUntil(ctx.Access, g)))
+                .Where(g => g.Until is { } until && !AccessGrants.Covers(ctx.Access, until <= ctx.Now ? counting : lasting, g.Grant))
+                .GroupBy(g => (Provider: AccessGrants.Provider(g.Grant)!, Removed: !ctx.Access.GivesRole(AccessGrants.Provider(g.Grant)!, g.Grant.Role)))
+                .OrderBy(g => g.Key.Provider, StringComparer.Ordinal).ThenBy(g => g.Key.Removed)
+                .Select(g => new ProviderRoles(ctx.Access.ProviderLabel(g.Key.Provider), [.. g.Select(r => r.Grant.Role).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                    g.Min(r => r.Grant.ConfirmedAt ?? r.Grant.CreatedAt), g.Min(r => r.Until!.Value), g.Min(r => r.Until!.Value) <= ctx.Now) { Removed = g.Key.Removed })];
         }
         return new AccessView(new AccessActor(actor.Kind, actor.Id, actor.Name, actor.Client, actor.Agent), [.. actor.Scopes], permissions,
             mayPublish && approval is null, approval, await ChangesetReviews.MayApproveAsync(actor, policy, catalog, ct).ConfigureAwait(false), sites, allowed, preferences)
         {
             Unsited = unsited,
+            ProviderRoles = providerRoles.Count > 0 ? providerRoles : null,
+            SignInAgain = actor.Lapsed.Count > 0 ? [.. actor.Lapsed.Select(l => new ProviderSignIn(l.Provider, l.Removed))] : null,
         };
     }
 }
 
 [Operation("sites.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too.")]
+    Summary = "List the sites this host serves (with a grant limited to some sites, only those: limited is then true): each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too.")]
 [HttpEndpoint("GET", "sites")]
 [OperationExample("Every site", "{}")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ListSites : IOperation<SiteList>;
 
-public sealed record SiteList(IReadOnlyList<SiteView> Items);
+/// <summary>The sites this host serves that the actor's grants reach.</summary>
+public sealed record SiteList(IReadOnlyList<SiteView> Items)
+{
+    /// <summary>Whether the host serves sites the actor's grants don't reach, which are left out; left out itself when it doesn't.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Limited { get; init; }
+}
 
 /// <summary>
 /// A served site: its locales (the default first), how its URLs carry the locale, and, from this environment's
@@ -195,7 +247,7 @@ public sealed record SiteView(string Id, IReadOnlyList<string> Locales, string D
 internal sealed class ListSitesHandler(SchemaRegistry registry, IUrlSites? hosts = null) : IOperationHandler<ListSites, SiteList>
 {
     public ValueTask<SiteList> Handle(ListSites op, OperationContext ctx, CancellationToken ct) => ValueTask.FromResult(new SiteList([..
-        registry.ServedSites.Select(s =>
+        registry.ServedSites.Where(s => ctx.Actor.SeesSite(s.Id)).Select(s =>
         {
             var address = hosts?.AddressOf(s.Id) ?? new SiteAddress(null, [], false);
             return new SiteView(s.Id, s.Locales, s.DefaultLocale, JsonNamingPolicy.CamelCase.ConvertName(s.UrlStrategy.ToString()), address.Origin, address.Aliases, address.Indexable,
@@ -206,5 +258,8 @@ internal sealed class ListSitesHandler(SchemaRegistry registry, IUrlSites? hosts
                 Preview = address.Preview,
                 Previews = address.Previews(s.Locales),
             };
-        })]));
+        })])
+    {
+        Limited = registry.ServedSites.Any(s => !ctx.Actor.SeesSite(s.Id)),
+    });
 }

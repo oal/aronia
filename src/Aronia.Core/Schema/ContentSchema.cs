@@ -81,6 +81,19 @@ public sealed class FieldSchema
     /// </summary>
     public bool PersonalData { get; private set; }
 
+    /// <summary>
+    /// Whether an index holds the field's text, so that it can be no longer than <see cref="Content.FieldValues.MaxIndexedBytes"/>: a text or
+    /// slug that is <c>[Filterable]</c> or <c>[Sortable]</c>, or the key of a keyed singleton; on a host running an older model than the
+    /// applied one, in either model. (A list's index holds its items' hashes, which no length matters to.)
+    /// </summary>
+    public bool IndexesText { get; private set; }
+
+    /// <summary>By this manifest alone.</summary>
+    private bool _indexesText;
+
+    /// <summary>The field names its keyed singletons (<see cref="ContentTypeSchema.SingletonKey"/>), so an index holds it.</summary>
+    internal void IsSingletonKey() => IndexesText = _indexesText = Kind is FieldKind.Text or FieldKind.Slug;
+
     /// <summary>What scrubbing puts in a personal value's place, when declared: the applied model's, else this manifest's.</summary>
     public string? PersonalDataPlaceholder { get; private set; }
 
@@ -90,6 +103,7 @@ public sealed class FieldSchema
         Visibility = applied.Select(f => f.DeclaredVisibility).OfType<Content.VisibilityRule>().Aggregate(DeclaredVisibility, (rule, other) => rule?.And(other) ?? other);
         RequiredPermissions = [.. applied.Select(f => f.Manifest.RequiresPermission).Prepend(Manifest.RequiresPermission).OfType<string>().Distinct(StringComparer.Ordinal)];
         PersonalData = Manifest.PersonalData || applied.Any(f => f.Manifest.PersonalData);
+        IndexesText = _indexesText || (Kind is FieldKind.Text or FieldKind.Slug && applied.Any(f => f._indexesText));
         PersonalDataPlaceholder = applied.Select(f => f.Manifest.PersonalDataPlaceholder).FirstOrDefault(p => p is not null) ?? Manifest.PersonalDataPlaceholder;
     }
 
@@ -162,6 +176,7 @@ public sealed class FieldSchema
             "json" => FieldKind.Json,
             _ => throw new InvalidManifestException($"The field '{owner}.{field.Key}' has kind '{field.Kind}', which this version of Aronia doesn't know."),
         };
+        IndexesText = _indexesText = Kind is FieldKind.Text or FieldKind.Slug && (field.Filterable || field.Sortable);
         if (Kind == FieldKind.Text && field.Format is not null)
         {
             // [Format] on a text field: a hint for the admin's input, and a check (docs/spec/04-schema.md#editor-and-query-metadata).
@@ -652,6 +667,10 @@ public sealed class ContentTypeSchema : IFieldSet
         };
         Fields = [.. (type.Fields ?? []).Select(f => new FieldSchema(f, type.Key))];
         _fieldsByKey = Fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
+        if (type.SingletonKey is { } singletonKey)
+        {
+            FindField(singletonKey)?.IsSingletonKey();
+        }
         Computed = [.. (type.Computed ?? []).Select(c => new FieldSchema(c, type.Key))];
         DocumentFields = Computed.Count == 0 ? Fields : [.. Fields, .. Computed];
         if (Kind == ContentTypeKind.Page)

@@ -30,5 +30,14 @@ export const Default: Story = {};
 
 export const Empty: Story = { parameters: { fakeHost: settingsHost({ noConnections: true }) } };
 
+/** Roles from an identity provider, and until when they count for the connections. */
+export const ProviderRoles: Story = { parameters: { fakeHost: settingsHost({ providerRoles: "count" }) } };
+
+/** The last sign-in through the provider is too long ago: the connections can't use those roles until the next one. */
+export const ProviderRolesLapsed: Story = { parameters: { fakeHost: settingsHost({ providerRoles: "lapsed" }) } };
+
+/** The provider doesn't give those roles here any more: signing in can't bring them back. */
+export const ProviderRemoved: Story = { parameters: { fakeHost: settingsHost({ providerRoles: "removed" }) } };
+
 /** On a phone: each connection as a card. */
 export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };

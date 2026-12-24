@@ -198,11 +198,11 @@ extracts and registers trusted documents. As built (M9-B1): the model build writ
 ## The client and the typed query builder
 
 ```ts
-import { createClient } from "@aronia-cms/client";
+import { aroniaUrl, createClient } from "@aronia-cms/client";
 import { schema, type Schema } from "./aronia.gen";
 
 export const cms = createClient<Schema>({
-  baseUrl: process.env.ARONIA_URL!,
+  baseUrl: aroniaUrl("http://localhost:5180"),   // ARONIA_URL; the address here is development's
   site: "main",
   token: process.env.ARONIA_READ_TOKEN,   // optional for public sites; server-only
   schema,
@@ -396,7 +396,7 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
   a failed `fetch`, which becomes a plain error. In development (`isDevelopment()`) the original is thrown, for the starters'
   error pages to show. Await reads inside the function: one returned as an unawaited promise is thrown as it is, and its cache
   tags are missed.
-- `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site })` wraps the server entry's `fetch` (`src/server.ts`): the preview
+- `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site, contentSecurity, frameAncestors })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in
   development (`isDevelopment()`: Vite's `import.meta.env.DEV`, else `NODE_ENV=development`), where a dev server, which
@@ -538,7 +538,8 @@ default port), so a production build picks each site by host too, and an alias o
 a probe `Host` that is no configured origin keeps Astro's URL and the first site, as before. A failed origin read keeps
 Astro's URL and marks the response `no-store`, outside the page cache. A server route outside a page's server function
 (`/sitemap.xml`, `/robots.txt`) takes a client for its
-request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`; `sitemap` and
+request's site from `clientForRequest(cms, request)` (TanStack Start) or `Astro.locals.aronia.client`, which reads
+[as a visitor who isn't signed in](#members-only-content) unless `clientForRequest`'s `visitor` names one; `sitemap` and
 `robots` take the site they are given. What such a route answers differs by host, so where a shared cache may keep it it says
 `Vary: Host`, and it is `no-store` where the site has no origin and its addresses come from the request. A prerendered Astro page reads the `site` option, else the client's own. A single
 site app asks nothing more than before: its client has its site.
@@ -547,8 +548,39 @@ site app asks nothing more than before: its client has its site.
 mounts `aroniaHandler()`, `src/server/page.ts` is `createServerFn(…).validator(pathInput).handler(({ data }) =>
 loadPage(cms, data))`, and `routes/$.tsx` (which also matches `/`) loads it, builds the head with `seoHead` and renders
 `<AroniaPreview session={preview}><PageTemplate templates={templates} page={page} /></AroniaPreview>`. Templates use
-`RichText`, `Image` and `useEditable` from the adapter. `ARONIA_URL` configures the client (default
-`http://localhost:5180`); a production build is served with `srvx`.
+`RichText`, `Image` and `useEditable` from the adapter. A production build is served with `srvx`.
+
+#### Where the CMS is
+
+A JavaScript front end reads the CMS's address from `ARONIA_URL`, through `aroniaUrl()`. Under a dev server and in tests under Vitest (`VITEST`; `NODE_ENV=test` alone doesn't count, since a deployed server may have it) it has a default
+(`http://localhost:5180`, or the project's `--cms-port`). Anywhere else there is none: a deployment that forgot the variable says so at once rather than looking for a CMS
+on its own machine.
+
+| Front end | Building without `ARONIA_URL` | Starting the build without it |
+| --- | --- | --- |
+| TanStack Start | works: the build doesn't read the CMS | `aroniaHandler()` throws as the server loads, and `srvx` exits with 1 |
+| Astro, rendered on demand (the starter) | works | the built server's entry says so and exits with 1 (`aronia()` in `astro.config.mjs`) |
+| Astro, static | fails: the build reads the CMS | there is no server |
+| Astro, mixed: rendered on demand, with prerendered pages | fails: one prerendered page is enough, since the middleware and its client are loaded for it | as rendered on demand |
+
+An app may give its client the address another way (`createClient({ baseUrl })`). Everything that has the client then uses the client's address: Astro's middleware, and in
+TanStack Start `loadPage` and `withRequest`. Two things ask for the variable as the server starts, before the client is loaded, and are told: `aroniaHandler({ baseUrl: cms.baseUrl })`,
+which needs the address for the preview routes and the statistics, and Astro's integration, `aronia({ requireUrl: false })`. An Astro site without the integration starts without the
+variable; if its client has no address either, every page fails with the same message in the log, since Astro loads the middleware at the first request. The Razor front end
+reads in process and has no such variable.
+
+#### Protective headers
+
+The adapters send `nosniff`, a referrer policy and `frame-ancestors` with every page, and with the option `contentSecurity` a full
+`Content-Security-Policy`, which the starters set ([09](09-security.md#a-sites-pages)). In TanStack Start the option is `aroniaHandler`'s, and the app's router takes
+`ssr: routerNonce()`, which marks the router's own scripts; without that they are blocked and the page doesn't hydrate. A page is then read
+whole before it is sent, not streamed. In Astro it is the integration's, `aronia({ contentSecurity })` from `@aronia-cms/astro/integration`, which sets Astro's
+`security.csp`; the middleware adds the other headers. In Razor it is `RazorSiteOptions.ContentSecurity`.
+
+Who may show the site in a frame is an option of its own, with or without that policy: `frameAncestors: ["https://partner.example.com"]` on `aroniaHandler` and
+`aroniaMiddleware`, `RazorSiteOptions.FrameAncestors` in Razor. A policy the app sets on a response itself wins over both options,
+except that Astro, with `contentSecurity`, writes its own over one in `Astro.response.headers`; a page there says `Astro.csp?.insertDirective("frame-ancestors 'none'")`
+([09](09-security.md#a-sites-pages)).
 
 ## The Razor front end (M19)
 
@@ -903,15 +935,18 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   none, the visitor gets a line of text. `sitemap.xml`, `robots.txt` and the preview routes fail with the same statuses and headers, in plain text.
 - **A page of the app's own** (search, a form's answer) is an endpoint that returns `SitePageResult<TComponent>`: the component
   in the site's document, able to read the site as a template does (or alone, with `SiteFragmentResult<TComponent>`). It is `no-store` unless the endpoint sets `Cache-Control`, and so is
-  the 404 or redirect it may turn into. Like the site's other pages it is a 404 on the CMS's host name where the site has
+  the 404 or redirect it may turn into. Read with a visitor's groups it is `private, max-age=0` where the endpoint's `Cache-Control` lets others keep it, so an
+  endpoint can set `public` for the visitors who aren't signed in. Like the site's other pages it is a 404 on the CMS's host name where the site has
   [another](02-architecture.md#one-process-two-host-names-m19).
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
   failure halfway is an error page.
 - **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is
   `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects,
-  404s and 410s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
+  404s and 410s; `private, max-age=0` for anything read with a visitor's groups (a page, a page of the app's own, a fragment, a page endpoint), whatever `Cache-Control` the app or a
+  template set, unless that is `private` or `no-store` itself; `private, no-store` in a preview; `no-store` for errors
   and host names that aren't the site's, and for a page where a template caught a read that threw anything but a `badCursor`
-  refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
+  refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. This is `Cache-Control` as
+  it is when the answer is made: what the app sets for a CDN alone (`CDN-Cache-Control`, `Surrogate-Control`) or in its own `OnStarting` is the app's to keep right. Only an answer
   with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
   picked the site (a host serving several sites without `options.Site`, as the adapters do) or the locale (a host per locale), and
   `Cookie` when the visitor hook is set; a host serving one site with paths that name the locale sends no `Vary: Host`.
@@ -936,7 +971,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   `Field`) and a shared component's in its own entry, from its root (`{id}:{locale}:text`, in the locale its document was read
   in), wherever it is placed. After a draft change the overlay loads the
   page again in the same slot, as with Astro. In the pane the response allows the admin's origin in `frame-ancestors` and drops
-  `X-Frame-Options`, unless the app sends a `Content-Security-Policy` of its own, which must then name `SiteRequest.Preview.AdminOrigin`.
+  `X-Frame-Options`. An app that sends a `frame-ancestors` of its own must name `SiteRequest.Preview.AdminOrigin` in it
+  ([09](09-security.md#a-sites-pages)).
 - **The overlay's script** is `@aronia-cms/preview`'s, built by `packages/razor` and embedded in `Aronia.Razor` when that is built or packed
   ([02](02-architecture.md#net-nuget)). A site that uses the package needs no Node.
 
@@ -990,7 +1026,7 @@ from the sign-in and never from the request.
 site answers it with ASP.NET Core's `Challenge` (sign in) when the visitor isn't signed in and `Forbid` otherwise, through
 `site.VisitorScheme`; without one it answers a plain `401` or `403` (never the app's default scheme, which may be the CMS's
 own sign-in). `site.OnRestricted(context, restricted)` answers it instead (the status is set before it runs, and
-`restricted` has `SignedIn` and `Visibility`). Either way the answer is `private, no-store`. The groups the hook returns
+`restricted` has `SignedIn` and `Visibility`). Either way the answer is `private, no-store`, or a `private` that `OnRestricted` sets. The groups the hook returns
 are checked against the model's declared groups when it declares any.
 
 ### Forms
@@ -1208,16 +1244,27 @@ The front ends' part of visibility ([09](09-security.md#visibility-m20)):
 - `visitor: { groups }` is a signed-in visitor (`groups: []` for one in no group, sent as `signedIn`) and
   `visitor: null` one who isn't signed in (sent as `public`: public content only, though the token holds groups).
   Leaving it out of `createClient` reads with all the token's groups, which is right only for a script or a site without
-  members-only content. The adapters fail closed (since the M20 review): without a visitor (TanStack Start's
-  `visitor` option, Astro's hook) a request reads as a visitor who isn't signed in, so a page an adapter caches publicly
-  was never read with the token's groups.
-  `cms.withVisitor(visitor)` makes a client for one; the header goes only with a token. `RestrictedError` has
+  members-only content.
+- **Every client an adapter hands out reads as a visitor who isn't signed in, unless the caller names the visitor**: in
+  `withRequest`, `loadPage` and `clientForRequest` (TanStack Start's `visitor` option), in `Astro.locals.aronia.client` and
+  `resolvePage` (Astro's hook), on a prerendered page and in the content loader (which have no visitor). So a page, a
+  sitemap or a feed that is cached publicly was never read with the token's groups. Reading with them is something the
+  caller asks for: `client.withVisitor(undefined)`. A preview's client reads its preview token's stack, every visibility
+  included. The app's own `cms`, from `createClient`, is not an adapter's: what it reads for the public it reads through
+  `cms.withVisitor(null)`. Each adapter's `visitor.test.ts` holds this for everything the adapter's modules export.
+- A group is named as the read token holds it. The header lists names with commas, so a name `tokens.create` wouldn't take (empty,
+  over 64 characters, with a space, `|`, `&`, `,` or a control character, or `public` or `signedIn`) fails each read with a `TypeError` that
+  says which; a page that reads nothing still answers. An app whose sign-in provider has groups of its own maps them to the
+  token's: the model's where it declares groups ([04](04-schema.md#visibility-groups-m20)), else the free-form names it uses
+  ([09](09-security.md#visibility-m20)).
+- `cms.withVisitor(visitor)` makes a client for one; the header goes only with a token, given as `token` or as an
+  `Authorization` header in `createClient`'s `headers` (one a custom `fetch` adds is unknown to the client). `RestrictedError` has
   `signedIn` and `visibility`; `isRestrictedError` tells it apart.
 - TanStack Start: `loadPage(cms, path, { visitor })` reads for the visitor (a signed-in one's page is
   `private, max-age=0`; left out, `null`); a restricted page sets the response's status to 401 or 403 and `private, no-store`, and
   rethrows the `RestrictedError` for the route's error component to show.
 - Astro: `aroniaMiddleware(cms, { visitor: (context) => … })` (a visitor who isn't signed in is `null` or `undefined`, as
-  is every request without the hook);
+  is every request without the hook, and every prerendered page);
   a signed-in visitor's requests skip the page cache and are `private`. `resolvePage` gives
   `{ kind: "restricted", error, response }` (401 or 403, `private, no-store`). The content loader reads as a visitor who
   isn't signed in and logs the members-only pages it left out.
@@ -1269,9 +1316,10 @@ const { items } = await cms.run(cms.q.tree({ root: sectionId, depth: 1, select: 
 // The whole site's navigation, nested (at most 10 000 pages unless maxNodes says otherwise).
 const { root, truncated } = await cms.tree({ depth: 3 });
 
-// Every route, for a sitemap.
+// Every route a visitor who isn't signed in may open, for a sitemap (an adapter's client reads as one already).
+const visitor = cms.withVisitor(null);
 const routes: RouteItem[] = [];
-for await (const page of cms.pages(cms.q.routes({ locale: "en", limit: 500 }))) routes.push(...page.items);
+for await (const page of visitor.pages(visitor.q.routes({ locale: "en", limit: 500 }))) routes.push(...page.items);
 // Absolute URLs on the site's origin in this environment (Aronia:Sites:main:Origin on the host): no domain in the code.
 const site = await cms.site();
 const xml = sitemap(routes, { site });
@@ -1421,11 +1469,11 @@ admin's origin and the site must let the admin frame it.
   `aronia:patch` as a plain text field changes ([Editing on the page](#editing-on-the-page)), accepted as a highlight
   is. The admin posts only to the preview URL's origin and accepts only from its frame's window and that origin.
 - **Framing.** The admin's CSP has `frame-src <the preview URL's origin>` (and still `frame-ancestors 'none'`). The
-  site must allow the admin to frame its preview pages: no `X-Frame-Options: DENY`/`SAMEORIGIN` on them, and a
-  `Content-Security-Policy: frame-ancestors` that includes the admin's origin (for example `frame-ancestors 'self'
-  https://cms.example.com`) if it sends one. The cookies are `SameSite=None; Secure; Partitioned`, so the preview works
-  in the frame when the admin and the site are on different sites. The adapters and the starters send no framing
-  headers; a site that adds them adds the admin's origin.
+  site's pages say `frame-ancestors 'self'`, and in a preview whose admin origin the host confirmed that origin too, so the pane frames them and no other site
+  does ([09](09-security.md#a-sites-pages)). A site that sends framing headers of its own must let the admin's origin in: no `X-Frame-Options:
+  DENY`/`SAMEORIGIN` on preview pages, and the origin in its `frame-ancestors`. The cookies are `SameSite=None; Secure; Partitioned`, so the preview works
+  in the frame when the admin and the site are on different sites. Once a preview's token has
+  stopped working its page is a visitor's again, which an admin on another origin can't frame: the pane renews its token before that.
 - **React.** `PreviewBridge` keeps its stream and overlay across server refreshes (it mounts again only when the
   session changes in more than its cursor), so no `change` event is lost between renders.
 

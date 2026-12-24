@@ -13,7 +13,8 @@ namespace Aronia.AspNetCore;
 /// <summary>
 /// A surface an add-on package maps with <c>MapAronia()</c> (the OAuth endpoints of <c>Aronia.Identity</c>, the remote
 /// MCP server of <c>Aronia.Mcp</c>): registered in DI by the package's builder extension (<c>AddIdentity()</c>,
-/// <c>AddMcp()</c>), so one <c>MapAronia()</c> maps every surface the host added.
+/// <c>AddMcp()</c>), so one <c>MapAronia()</c> maps every surface the host added. Its endpoints get no sign-in and no rate limit
+/// unless it adds them (docs/spec/10-platform.md#modules).
 /// </summary>
 public interface IAroniaEndpoints
 {
@@ -78,7 +79,8 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton(sp =>
         {
             var options = sp.GetRequiredService<IOptions<AroniaHostOptions>>().Value;
-            return options.Access.ForEnvironment(options.EnvironmentKind.ToString().ToLowerInvariant());
+            var access = options.Access.ForEnvironment(options.EnvironmentKind.ToString().ToLowerInvariant());
+            return sp.GetService<Aronia.Operations.Access.MappedRoleRule>() is { } mapped ? access.ForProviders(mapped) : access;
         });
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<AroniaHostOptions>>().Value.Plans);
         services.TryAddSingleton(_ => new Aronia.Operations.OperationLimits(name => AroniaHostOptionsValidator.InputSize(builder.Configuration, name)));

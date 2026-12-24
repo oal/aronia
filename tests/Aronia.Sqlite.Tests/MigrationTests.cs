@@ -77,6 +77,31 @@ public sealed class MigrationTests : IDisposable
         Assert.Equal(2L, Tool(Database, "SELECT count(*) FROM one"));
     }
 
+    [Fact]
+    public async Task A_script_numbered_before_one_that_has_run_runs_when_it_comes()
+    {
+        var one = new Migration(Latest + 1, "one", "CREATE TABLE one (n INTEGER);");
+        var two = new Migration(Latest + 2, "two", "CREATE TABLE two (n INTEGER);");
+        await MigrateWithAsync(two);
+        Assert.Equal((long)Latest + 2, Tool(Database, "PRAGMA user_version"));
+        await MigrateWithAsync(one, two);
+        await MigrateWithAsync(one, two);
+        Assert.Equal(2L, Tool(Database, "SELECT count(*) FROM sqlite_schema WHERE name IN ('one', 'two')"));
+        Assert.Equal((long)Latest + 2, Tool(Database, "PRAGMA user_version"));
+        // From before the scripts were listed: every one up to its version has run.
+        Tool(Database, "DROP TABLE system_migrations");
+        await MigrateWithAsync(one, two);
+        Assert.Equal((long)Latest + 2, Tool(Database, "PRAGMA user_version"));
+    }
+
+    private async Task MigrateWithAsync(params Migration[] more)
+    {
+        using var storage = new SqliteStorage(new SqliteStorageOptions { Path = Database, LockTimeout = TimeSpan.Zero, Migrations = [.. Migration.All, .. more] });
+        Assert.False(File.Exists(Database) && await storage.IsMigratedAsync(Ct) && Tool(Database, $"SELECT count(*) FROM sqlite_schema WHERE name = '{more[0].Name}'") is 0L);
+        await storage.MigrateAsync(Ct);
+        Assert.True(await storage.IsMigratedAsync(Ct));
+    }
+
     [Theory]
     [InlineData("CREATE TABLE half (n INTEGER); INSERT INTO entries (id) VALUES ('x');", "NOT NULL")]
     [InlineData("CREATE TABLE half (n INTEGER); INSERT INTO parts (entry_id, locale, created_at, updated_at) VALUES ('nobody', '', '', '');", "parts")]

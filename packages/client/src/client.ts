@@ -1,5 +1,6 @@
 import { withoutMarks } from "./marks.js";
 import { AroniaError, problemError, toProblem, type ProblemDetails } from "./errors.js";
+import { ARONIA_URL_MISSING } from "./cms-url.js";
 import { isProduction } from "./env.js";
 import { nestTree } from "./navigation.js";
 import {
@@ -312,7 +313,7 @@ export interface ClientOptions<S extends SchemaShape, TSite extends SiteOf<S> = 
   timeoutMs?: number;
   /** How often a GET is retried after a network failure or a 502, 503 or 504. Default 1. */
   retries?: number;
-  /** Extra request headers. */
+  /** Extra request headers. A token given here as `Authorization` reads for the visitor as `token` does, which takes its place. */
   headers?: Record<string, string>;
   /** The response header that carries cache tags, as the host is configured (`Cache-Tag` or `Surrogate-Key`). */
   cacheTagHeader?: string;
@@ -347,13 +348,46 @@ export interface Visitor {
   groups: readonly string[];
 }
 
+/** What separates names (in a stored visibility and in the header), whitespace and control characters: never in a group's name. */
+const NOT_IN_GROUP = /[|&,\p{Cc}\p{Z}]/u;
+
+/**
+ * Whether a visibility group can be called this: what a read token can be given (`CreateToken.Validate`;
+ * tests/fixtures/visibility/groups.json holds both to it). A model that declares its groups is stricter.
+ */
+function isGroupName(name: unknown): name is string {
+  return typeof name === "string" && name.length > 0 && name.length <= 64 && name !== "public" && name !== "signedIn" && !NOT_IN_GROUP.test(name);
+}
+
 /**
  * The `Aronia-Visitor-Groups` value for a visitor: their groups, `signedIn` for one in no group (an empty header may not
- * be sent), or `public` for a visitor who isn't signed in (`null`).
+ * be sent), or `public` for a visitor who isn't signed in (`null`). The header lists names with commas, so a name no
+ * read token can hold (a sign-in provider's own, passed on as it is) throws a TypeError that says which.
  */
 export function visitorHeader(visitor: Visitor | null): string {
   if (visitor === null) return "public";
+  for (const group of visitor.groups) {
+    if (!isGroupName(group)) {
+      throw new TypeError(
+        `${JSON.stringify(group)} can't be a visibility group's name: one has 1 to 64 characters, without spaces, '|', '&' or ',' (public and signedIn are implied). ` +
+          "Map the sign-in's groups to the ones the read token holds; a signed-in visitor in none of them is { groups: [] }.",
+      );
+    }
+  }
   return visitor.groups.length === 0 ? "signedIn" : visitor.groups.join(", ");
+}
+
+/** A client's visitor as its reads send it: the header (null: none), or why it can't be sent, which each read throws. */
+type VisitorScope = string | null | { readonly error: unknown };
+
+/** The visitor as given now, whatever the caller does with the object later. A name that can't be sent fails the reads, not a page that reads nothing. */
+function visitorScope(visitor: Visitor | null | undefined): VisitorScope {
+  if (visitor === undefined) return null;
+  try {
+    return visitorHeader(visitor);
+  } catch (error) {
+    return { error };
+  }
 }
 
 /** `graphql`'s options: a request's, and whether to send this document by id (default: the client's `trustedDocuments`). */
@@ -590,6 +624,8 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
    * null on a schema with several sites (queries then name theirs, or go through `forSite`).
    */
   readonly siteId: SiteOf<S> | null;
+  /** The host's base URL, as given to `createClient` (without a slash at its end). */
+  readonly baseUrl: string;
   /** The hash of the generated `schema` given to `createClient`, or null when none was given. */
   readonly schemaHash: string | null;
   /** Sends a query. */
@@ -703,7 +739,8 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
   /**
    * A client that reads for a visitor (sent as `Aronia-Visitor-Groups`): a signed-in one's groups, `null` for one who
    * isn't signed in (public content only), or `undefined` for nobody in particular (the token reads with all its groups).
-   * The engine filters what the read token's groups unlock down to the visitor's.
+   * The engine filters what the read token's groups unlock down to the visitor's. A group that can't be one
+   * (`visitorHeader`) fails the client's reads.
    */
   withVisitor(visitor: Visitor | null | undefined): AroniaClient<S, TLocale>;
   /**
@@ -730,7 +767,7 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
 export function createClient<S extends SchemaShape, const TSite extends SiteOf<S> = SiteOf<S>>(
   options: ClientOptions<S, TSite>,
 ): AroniaClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>> {
-  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, visitor: options.visitor !== undefined ? visitorHeader(options.visitor) : null }, new Map());
+  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, visitor: visitorScope(options.visitor) }, new Map());
 }
 
 /**
@@ -781,8 +818,8 @@ interface Scope {
   token: string | null;
   /** Whether requests ask for stega marks. */
   stega: boolean;
-  /** The visitor's groups header, when requests read for a signed-in visitor. */
-  visitor: string | null;
+  /** The visitor requests read for. */
+  visitor: VisitorScope;
 }
 
 /** A finished response, read once and shared by every caller of a de-duplicated request. */
@@ -797,6 +834,9 @@ interface Fetched {
 
 function normalize<S extends SchemaShape>(options: ClientOptions<S, SiteOf<S>>): Config {
   if (!options.baseUrl) {
+    // On a server it is nearly always the variable that is missing, so that is said as the adapters say it.
+    const { process } = globalThis as { process?: { env?: Record<string, string | undefined> } };
+    if (process?.env && !process.env["ARONIA_URL"]) throw new TypeError(ARONIA_URL_MISSING);
     throw new TypeError("createClient needs a baseUrl (for example from ARONIA_URL).");
   }
   const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -831,7 +871,7 @@ function args<T extends object>(base: Record<string, unknown>, options?: object,
     if (value !== undefined) out[key] = value;
   }
   for (const [key, value] of Object.entries(options ?? {})) {
-    if (value !== undefined && key !== "signal" && key !== "token" && key !== "site" && !omit.includes(key)) out[key] = value;
+    if (value !== undefined && key !== "signal" && key !== "token" && key !== "visitor" && key !== "site" && !omit.includes(key)) out[key] = value;
   }
   return out as T;
 }
@@ -845,7 +885,11 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
   scope: Scope,
   sitesKept: Map<string, KeptSite>,
 ): AroniaClient<S, TLocale> {
-  const visitorOf = (options: RequestOptions | undefined): string | null => (options?.visitor !== undefined ? visitorHeader(options.visitor) : scope.visitor);
+  const visitorOf = (options: RequestOptions | undefined): string | null => {
+    if (options?.visitor !== undefined) return visitorHeader(options.visitor);
+    if (scope.visitor !== null && typeof scope.visitor === "object") throw scope.visitor.error;
+    return scope.visitor;
+  };
   const siteFor = (site: string | undefined): string => {
     const id = site ?? config.site;
     if (!id) {
@@ -887,7 +931,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       return { kind: "entry", args: args<QueryArgs["entry"]>({ site: siteFor(options?.site), id, select: select(types, options?.select) }, options, ["select", "type"]) };
     },
     tree(options) {
-      return { kind: "tree", args: args<QueryArgs["tree"]>({ site: siteFor(options?.site), select: select(pageTypes(), options?.select) }, options, ["select", "maxNodes"]) };
+      return { kind: "tree", args: args<QueryArgs["tree"]>({ site: siteFor(options?.site), select: select(pageTypes(), options?.select) }, options, ["select", "maxNodes", "pageSize"]) };
     },
     singleton(type, options) {
       return {
@@ -941,6 +985,8 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
 
   async function run<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
     if (query.kind === "site" || query.kind === "sites") {
+      // Before the answer is kept: it is shared, and a visitor that can't be sent fails their own read only.
+      visitorOf(options);
       const key = `${buildUrl(config.baseUrl, query)}\n${options?.token ?? scope.token ?? ""}`;
       const now = Date.now();
       const kept = sitesKept.get(key);
@@ -1219,9 +1265,10 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       return makeClient<S, TLocale>(config, inFlight, { ...scope, stega: on }, sitesKept);
     },
     withVisitor(visitor) {
-      return makeClient<S, TLocale>(config, inFlight, { ...scope, visitor: visitor !== undefined ? visitorHeader(visitor) : null }, sitesKept);
+      return makeClient<S, TLocale>(config, inFlight, { ...scope, visitor: visitorScope(visitor) }, sitesKept);
     },
     siteId: config.site as SiteOf<S> | null,
+    baseUrl: config.baseUrl,
     schemaHash: config.schema?.hash ?? null,
     forSite<K extends SiteOf<S>>(site: K): AroniaClient<S, SiteLocaleOf<S, K>> {
       if (typeof site !== "string" || site.length === 0) throw new TypeError("forSite needs a site id.");
@@ -1304,12 +1351,15 @@ async function fetchWithRetries(
   stega = false,
   visitor: string | null = null,
 ): Promise<Response> {
-  const headers: Record<string, string> = { accept, ...config.headers };
+  // By lowercase name, so what the client sets takes the place of a configured header instead of joining it.
+  const headers: Record<string, string> = { accept };
+  for (const [name, value] of Object.entries(config.headers)) headers[name.toLowerCase()] = value;
   if (token) headers["authorization"] = `Bearer ${token}`;
   // Only a preview token's read is marked; the header means nothing without one, so it goes only with a token.
   if (stega && token) headers["aronia-stega"] = "1";
-  // A visitor's groups narrow a read token's; without a token the header means nothing, so it goes only with one.
-  if (visitor !== null && token) headers["aronia-visitor-groups"] = visitor;
+  // A visitor's groups narrow a read token's; without a token the header means nothing, so it goes only with one, given
+  // as the token or as a configured `Authorization` header.
+  if (visitor !== null && headers["authorization"]) headers["aronia-visitor-groups"] = visitor;
   if (body !== undefined) headers["content-type"] = "application/json";
   const method = body === undefined ? "GET" : "POST";
   // Only GETs are retried.

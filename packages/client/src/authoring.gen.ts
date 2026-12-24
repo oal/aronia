@@ -51,6 +51,18 @@ export interface AccessMineResult {
       ownOnly: boolean;
     })[];
   })[];
+  providerRoles?: ({
+    provider: string;
+    roles: string[];
+    confirmedAt: string;
+    countsUntil: string;
+    lapsed: boolean;
+    removed?: boolean;
+  })[] | null;
+  signInAgain?: ({
+    provider: string;
+    removed: boolean;
+  })[] | null;
 }
 
 export interface ChangesetsAbandonInput {
@@ -5090,6 +5102,7 @@ export interface PasskeysDeleteResult {
     lastUsedAt: string | null;
     backedUp: boolean;
     transports: string[];
+    current?: boolean;
   })[];
   signIn: {
     passkeys: number;
@@ -5097,6 +5110,7 @@ export interface PasskeysDeleteResult {
     providers: string[];
     providerNames?: string[];
   };
+  signedOut?: boolean;
 }
 
 export type PasskeysListInput = { [key: string]: never };
@@ -5109,6 +5123,7 @@ export interface PasskeysListResult {
     lastUsedAt: string | null;
     backedUp: boolean;
     transports: string[];
+    current?: boolean;
   })[];
   signIn: {
     passkeys: number;
@@ -5116,6 +5131,7 @@ export interface PasskeysListResult {
     providers: string[];
     providerNames?: string[];
   };
+  signedOut?: boolean;
 }
 
 export interface PasskeysRegisterInput {
@@ -5130,6 +5146,7 @@ export interface PasskeysRegisterResult {
   lastUsedAt: string | null;
   backedUp: boolean;
   transports: string[];
+  current?: boolean;
 }
 
 export interface PlansApplyInput {
@@ -5831,6 +5848,7 @@ export interface SitesListResult {
     preview?: string | null;
     previews?: { [key: string]: string };
   })[];
+  limited?: boolean;
 }
 
 export interface SitesTreeInput {
@@ -7368,7 +7386,7 @@ export interface AuthoringOperations {
   "migrations.run": { input: MigrationsRunInput; result: MigrationsRunResult };
   /** Start registering a passkey for yourself: the WebAuthn creation options for the browser. Only a person in a session on the host's pages (the account page), with a recent step-up (a passkey, or the identity provider's multi-factor sign-in); a first passkey otherwise comes from an invitation or recovery link. */
   "passkeys.beginRegistration": { input: PasskeysBeginRegistrationInput; result: PasskeysBeginRegistrationResult };
-  /** Remove one of your own passkeys. Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link or a new invitation. */
+  /** Remove one of your own passkeys, and sign out the sessions that were started, or last stepped up, with it. The session you are in stays, unless it was started with that passkey (signedOut is then true). Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link or a new invitation. */
   "passkeys.delete": { input: PasskeysDeleteInput; result: PasskeysDeleteResult };
   /** List your own passkeys (name, when added and last used, whether backed up), and how else you sign in (a password, identity providers). */
   "passkeys.list": { input: PasskeysListInput; result: PasskeysListResult };
@@ -7400,7 +7418,7 @@ export interface AuthoringOperations {
   "schema.get": { input: SchemaGetInput; result: SchemaGetResult };
   /** Diff the applied manifest against the code's manifest: the steps a schema apply would take, each classified as consumer-safe or breaking, destructive or not, with the stored entries it affects. */
   "schema.plan": { input: SchemaPlanInput; result: SchemaPlanResult };
-  /** List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too. */
+  /** List the sites this host serves (with a grant limited to some sites, only those: limited is then true): each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too. */
   "sites.list": { input: SitesListInput; result: SitesListResult };
   /** A site's page tree as the shared drafts (or a changeset) have it, depth first, a page at a time: published, changed and unpublished pages alike, each with its title, type, status per locale and whether it has children. Paged with next; the cost is the page's, never the tree's. */
   "sites.tree": { input: SitesTreeInput; result: SitesTreeResult };
@@ -7428,7 +7446,7 @@ export interface AuthoringOperations {
   "sync.fetchFiles": { input: SyncFetchFilesInput; result: SyncFetchFilesResult };
   /** Pull content from a configured source environment (Aronia:Sync:Sources): one step a call. It reads the source's change feed from the cursor this environment keeps and writes the next page into a sync changeset (upserting by id; entries changed here since the last sync are conflicts left alone unless theirs), and once the feed is read to its end publishes the changeset (or asks for a review where publishing needs an approval). Call it until more is false; aronia sync pull does. */
   "sync.pull": { input: SyncPullInput; result: SyncPullResult };
-  /** Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). aronia sync push sends the pages. */
+  /** Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). The environment pushing must be listed in Aronia:Sync:PushFrom here, by name; with none listed only a development environment takes pushes. aronia sync push sends the pages. */
   "sync.push": { input: SyncPushInput; result: SyncPushResult };
   /** The environments this one has synced from: each source's environment, the cursor in its change feed applied so far, and the sync changeset being written or waiting for approval; and the sources configured for sync pull. */
   "sync.sources": { input: SyncSourcesInput; result: SyncSourcesResult };

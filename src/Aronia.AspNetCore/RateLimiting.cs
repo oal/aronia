@@ -81,7 +81,92 @@ public static class RateLimiting
             await RefuseAsync(context, metadata.Policy, decision).ConfigureAwait(false);
             return;
         }
-        await next(context).ConfigureAwait(false);
+        // JSON bodies are held in memory while a request runs. An upload's isn't, and the Query API's are small (its own limit).
+        if (metadata.Policy is not (RateLimitPolicies.Authoring or RateLimitPolicies.Assistant or RateLimitPolicies.Mcp) || AuthoringEndpoints.IsMultipart(context.Request) ||
+            keys.FirstOrDefault(k => k.Kind == RateLimitKind.Actor) is not { Value: { } actor })
+        {
+            await next(context).ConfigureAwait(false);
+            return;
+        }
+        var arrived = context.Request.Body;
+        var body = new HeldBody(arrived, limiter, actor, context.Response);
+        context.Request.Body = body;
+        try
+        {
+            await next(context).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ReferenceEquals(ex, body.Refusal) && !context.Response.HasStarted)
+        {
+            // MCP's endpoint answers no problems itself.
+            await ProblemWriter.WriteAsync(context, ex.Problem).ConfigureAwait(false);
+        }
+        finally
+        {
+            // However the request ended: answered, refused, or its client gone.
+            body.Release();
+            context.Request.Body = arrived;
+        }
+    }
+
+    /// <summary>A request's body, whose bytes count against its actor from when they arrive until the request ends.</summary>
+    private sealed class HeldBody(Stream inner, RateLimiter limiter, string actor, HttpResponse response) : Stream
+    {
+        private long _held;
+
+        /// <summary>What reading it threw when the actor had too much in flight.</summary>
+        public ProblemException? Refusal { get; private set; }
+
+        public void Release()
+        {
+            limiter.ReleaseBody(actor, _held);
+            _held = 0;
+        }
+
+        private int Hold(int read)
+        {
+            if (read <= 0 || limiter.TryHoldBody(actor, read))
+            {
+                _held += Math.Max(read, 0);
+                return read;
+            }
+            var most = limiter.Options.BodyBytesPerActor;
+            if (_held + read > most)
+            {
+                // Waiting wouldn't help.
+                throw Refusal = Fail.Usage(UsageReason.TooComplex, $"The request body is larger than the {most} bytes one actor may have in flight (Aronia:RateLimits:BodyBytesPerActor).",
+                    "Send a smaller request, or raise the setting.");
+            }
+            response.Headers.RetryAfter = "1";
+            throw Refusal = Fail.RateLimited(RateLimitedReason.TooManyBytes,
+                $"Your requests under way hold too much: at most {most} bytes of request bodies at once, over the Authoring API and MCP together (Aronia:RateLimits:BodyBytesPerActor).",
+                "Wait until the others are answered, then send this again; send large requests one after another.");
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Hold(await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => Hold(inner.Read(buffer, offset, count));
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     /// <summary>The keys the rate limits counted the request against (none when it is exempt or limits are off).</summary>

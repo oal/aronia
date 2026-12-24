@@ -55,6 +55,14 @@ clone share its queue and the passes it keeps.
 
 Say in the pull request what you ran.
 
+## Dependencies
+
+pnpm takes an npm version only once it has been out for three days (`minimumReleaseAge` in `pnpm-workspace.yaml`), so a release that is withdrawn soon after
+never gets here. It checks the lock file too: `pnpm install --frozen-lockfile` fails on a version that is too new. Our own packages are excepted.
+
+An urgent update, a security fix above all, doesn't wait: name that exact version under `minimumReleaseAgeExclude` (`some-package@1.2.3`, never the
+package alone), say why in the pull request, and remove the line once the version is three days old.
+
 ## Running the sample from source
 
 Start Postgres and the sample host (Halvard Outdoor, a made-up maker of outdoor gear, with a journal of articles, pages,
@@ -96,7 +104,7 @@ Then build the npm packages and run the sample front end (TanStack Start) agains
 
 ```sh
 pnpm install && pnpm build                       # at the repository root
-pnpm --filter example-web dev                    # Vite dev server on port 3000 (ARONIA_URL defaults to http://localhost:5180)
+pnpm --filter example-web dev                    # Vite dev server on port 3000 (ARONIA_URL defaults to http://localhost:5180; a production build needs it set)
 ```
 
 The sample has two sites, picked by host name: the journal at http://localhost:3000 and its help centre at

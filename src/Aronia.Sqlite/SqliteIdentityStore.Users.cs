@@ -12,14 +12,14 @@ namespace Aronia.Sqlite;
 /// </summary>
 internal sealed partial class SqliteIdentityStore
 {
-    public async ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<UserGrantRow>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct) =>
         roles.Count == 0 ? [] : await ListAsync(
-            """
-            SELECT DISTINCT g.user_id FROM grants g JOIN users u ON u.id = g.user_id
-            WHERE g.role IN (SELECT value FROM json_each($1)) AND g.limits_key = '' AND u.disabled_at IS NULL
-              AND NOT (u.last_sign_in_at IS NULL AND u.invited_at IS NOT NULL) AND ($2 OR NOT g.local_developer)
-            ORDER BY g.user_id
-            """, r => r.GetString(0), ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants)).ConfigureAwait(false);
+            $"""
+            SELECT {RoleGrantColumns} FROM grants
+            WHERE role IN (SELECT value FROM json_each($1)) AND limits_key = '' AND ($2 OR NOT local_developer)
+              AND user_id IN (SELECT id FROM users WHERE disabled_at IS NULL AND NOT (last_sign_in_at IS NULL AND invited_at IS NOT NULL))
+            ORDER BY user_id, role, source
+            """, MapRoleGrant, ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants)).ConfigureAwait(false);
 
     public async ValueTask LockInviteesAsync(string inviterId, CancellationToken ct) => await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
 
@@ -287,19 +287,21 @@ internal sealed partial class SqliteIdentityStore
         return ceremony;
     }
 
-    private const string SessionColumns = "id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, revoked_at, stepped_up_at, step_up_method";
+    private const string SessionColumns = "id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, revoked_at, stepped_up_at, step_up_method, passkey, step_up_passkey";
 
     private static UserSessionRow MapSession(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetBytes(2), r.GetString(3), r.GetTime(4), r.GetTime(5), r.GetTime(6), r.GetTimeOrNull(7))
         {
             SteppedUpAt = r.GetTimeOrNull(8),
             StepUpMethod = r.GetText(9),
+            Passkey = r.IsDBNull(10) ? null : r.GetBytes(10),
+            StepUpPasskey = r.IsDBNull(11) ? null : r.GetBytes(11),
         };
 
     public ValueTask InsertSessionAsync(UserSessionRow row, CancellationToken ct) =>
-        WriteAsync($"INSERT INTO user_sessions ({SessionColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", ct,
+        WriteAsync($"INSERT INTO user_sessions ({SessionColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)", ct,
             Sql.Uuid(row.Id), Sql.Text(row.UserId), Sql.Bytes(row.SecretHash), Sql.Text(row.Method), Sql.Time(row.AuthenticatedAt), Sql.Time(row.CreatedAt),
-            Sql.Time(row.ExpiresAt), Sql.Time(row.RevokedAt), Sql.Time(row.SteppedUpAt), Sql.Text(row.StepUpMethod));
+            Sql.Time(row.ExpiresAt), Sql.Time(row.RevokedAt), Sql.Time(row.SteppedUpAt), Sql.Text(row.StepUpMethod), Sql.Bytes(row.Passkey), Sql.Bytes(row.StepUpPasskey));
 
     public ValueTask<UserSessionRow?> FindSessionAsync(byte[] secretHash, CancellationToken ct) =>
         SingleAsync($"SELECT {SessionColumns} FROM user_sessions WHERE secret_hash = $1", MapSession, ct, Sql.Bytes(secretHash));
@@ -307,9 +309,9 @@ internal sealed partial class SqliteIdentityStore
     public ValueTask<UserSessionRow?> GetSessionAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {SessionColumns} FROM user_sessions WHERE id = $1", MapSession, ct, Sql.Uuid(id));
 
-    public async ValueTask<bool> SetSessionStepUpAsync(Guid id, DateTimeOffset at, string method, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE user_sessions SET stepped_up_at = $2, step_up_method = $3 WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2", ct,
-            Sql.Uuid(id), Sql.Time(at), Sql.Text(method)).ConfigureAwait(false) == 1;
+    public async ValueTask<bool> SetSessionStepUpAsync(Guid id, DateTimeOffset at, string method, byte[]? passkey, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE user_sessions SET stepped_up_at = $2, step_up_method = $3, step_up_passkey = $4 WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2", ct,
+            Sql.Uuid(id), Sql.Time(at), Sql.Text(method), Sql.Bytes(passkey)).ConfigureAwait(false) == 1;
 
     public ValueTask SetSessionCeremonyAsync(Guid id, string? ceremony, CancellationToken ct) => SetCeremonyAsync("user_sessions", id, ceremony, ct);
 
@@ -320,6 +322,25 @@ internal sealed partial class SqliteIdentityStore
         await LockTokensAsync(ct).ConfigureAwait(false);
         await WriteAsync("UPDATE user_sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
         return await WriteListAsync(EndSessionTokensSql, r => r.GetBytes(0), ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<byte[]>> EndPasskeySessionsAsync(string userId, byte[] credentialId, Guid? keepSession, DateTimeOffset at, CancellationToken ct)
+    {
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        var sessions = await ListAsync("""
+            SELECT id FROM user_sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $3 AND ($4 IS NULL OR id <> $4)
+                AND ((method = 'passkey' AND (passkey IS NULL OR passkey = $2)) OR (step_up_method = 'passkey' AND (step_up_passkey IS NULL OR step_up_passkey = $2)))
+            """, r => r.GetGuid(0), ct, Sql.Text(userId), Sql.Bytes(credentialId), Sql.Time(at), Sql.Uuid(keepSession)).ConfigureAwait(false);
+        var hashes = new List<byte[]>();
+        foreach (var id in sessions)
+        {
+            hashes.AddRange(await EndSessionAsync(id, at, ct).ConfigureAwait(false));
+        }
+        await WriteAsync("""
+            UPDATE user_sessions SET stepped_up_at = NULL, step_up_method = NULL, step_up_passkey = NULL
+            WHERE id = $1 AND step_up_method = 'passkey' AND (step_up_passkey IS NULL OR step_up_passkey = $2)
+            """, ct, Sql.Uuid(keepSession), Sql.Bytes(credentialId)).ConfigureAwait(false);
+        return hashes;
     }
 
     /// <summary>
