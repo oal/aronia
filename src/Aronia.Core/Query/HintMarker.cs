@@ -14,7 +14,8 @@ internal static class HintMarker
 {
     private readonly record struct Pending(IFieldSet Set, JsonObject Values, string Prefix, string? UsedIn);
 
-    public static JsonObject Hints(ContentSchema schema, ContentTypeSchema type, JsonObject fields, Reader reader, string? language)
+    public static JsonObject Hints(ContentSchema schema, ContentTypeSchema type, JsonObject fields, Reader reader, string? language,
+        IReadOnlySet<(JsonObject Parent, string Key)>? removed = null)
     {
         var hints = new JsonObject();
         var pending = new Queue<Pending>();
@@ -34,6 +35,7 @@ internal static class HintMarker
                     continue;
                 }
                 var path = prefix + field.Key;
+                var exists = removed?.Contains((values, field.Key)) != true;
                 switch (field.Kind)
                 {
                     case FieldKind.Object when value is JsonObject obj && field.Object is { } objectType:
@@ -61,7 +63,7 @@ internal static class HintMarker
                         }
                         break;
                     case FieldKind.RichText when value is JsonObject doc:
-                        if (doc["content"] is not JsonArray { Count: > 0 })
+                        if (doc["content"] is not JsonArray { Count: > 0 } && exists)
                         {
                             Add(schema, set, field, path, language, usedIn, hints);
                         }
@@ -76,7 +78,7 @@ internal static class HintMarker
                             }
                         }
                         break;
-                    case FieldKind.Text or FieldKind.Asset or FieldKind.RichText or FieldKind.Component or FieldKind.Components when Empty(field, value):
+                    case FieldKind.Text or FieldKind.Asset or FieldKind.RichText or FieldKind.Component or FieldKind.Components when exists && Empty(field, value):
                         Add(schema, set, field, path, language, usedIn, hints);
                         break;
                 }
