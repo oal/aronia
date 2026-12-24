@@ -119,6 +119,8 @@ export async function checkSite(browser, { label, site, pages, strict = true, im
     try {
       writeFileSync(edit.file, source.replace(edit.from, edit.to));
       await page.locator(edit.selector).first().waitFor({ timeout: 30_000 });
+      // Vite's watcher leaves out a change that comes within 50 ms of the last one.
+      await page.waitForTimeout(1000);
     } finally {
       writeFileSync(edit.file, source);
     }
