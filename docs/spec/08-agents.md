@@ -1027,11 +1027,13 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
      token durably and checks the state the preview observed before anything is sent. A preparer sends outside the
      operation's transaction, without holding one; a handler that sends runs inside the operation's transaction and
      holds it while it sends;
-  3. an idempotency key is passed on to the external system;
-  4. a repeated token returns the first result; while the first call is still running, or after one failed before
-     storing a result, the others answer `conflict`/`concurrentChange` without acting. The answer says the operation may
-     already have acted outside Aronia: check there (for a webhook, at its receiver) before confirming again with a new
-     dry run;
+  3. an idempotency key is passed on to the external system; the call claims it durably before it acts, in the same
+     short transaction as its confirm token when it has one (both, or neither). A call with a key and no token claims
+     the key alone;
+  4. a repeated token or key returns the first result; while the first call is still running, or after one failed
+     before storing a result, the others answer `conflict`/`concurrentChange` without acting, and the same key or
+     token never acts again. The answer says the operation may already have acted outside Aronia: check there (for a
+     webhook, at its receiver) before confirming again with a new dry run or retrying with a new key;
   5. an external operation whose sending isn't in a preparer is never rerun once its real handler has been entered: a
      failure after it may have sent ends in a typed problem saying so. One with a preparer may rerun its handler, since
      the preparer ran once.
