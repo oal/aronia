@@ -1222,9 +1222,10 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   drafted there (discarded, undone, taken out of the changeset), and when a publish elsewhere moves it or one above it, or
   makes it live. A layer that moves a mount (the
   singleton's reference, also to another page at the published mount's path, or the mount page's path) records its own
-  `mount` row, with the page it is at (a publish that moves that page moves the row too, and one that moves the published
-  mount away from a path they share doesn't), so preview (M4) can resolve draft-only
-  paths and pages below a moved mount; the published pages below the published mount that the layer doesn't draft get
+  `mount` row, with the page it is at (a publish that moves that page, also by a derived route that follows a renamed
+  page above it, moves the row too, and one that moves the published mount away from a path they share doesn't), so
+  preview (M4) can resolve draft-only paths and pages below a moved mount; the published pages below the published mount
+  that the layer doesn't draft get
   derived routes below the layer's mount, one per page and locale, written again each time the layer's mount path changes
   (in a fixed number of round trips: about 50 for 1,000 pages, under 40 ms). A write to a mount's settings, or one that changes a
   tree page's path in the layer, holds the layer's draft-routes lock, as a publish of a page below the

@@ -349,6 +349,19 @@ public sealed class RouteProperties
         await new RouteRunner(host).RunAsync([new AddDraftPage(0, 1, -1), new Mount(1), new DiscardEdit(1, TakeDown: false)]);
     }
 
+    /// <summary>
+    /// A mounted page moved under a page another open changeset renamed: the derived route that moves the mount page's
+    /// path in that layer moves the layer's own mount row with it (#573).
+    /// </summary>
+    [Fact]
+    public async Task A_mount_moved_under_a_page_renamed_in_the_same_program_keeps_its_row()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+        await new RouteRunner(host).RunAsync([
+            new AddPage(5, 3), new Mount(1), new AddArticle(6, 5), new Rename(2, 3, InChangeset: true), new MovePage(1, 5, InChangeset: true),
+        ]);
+    }
+
     [Fact]
     public async Task A_manual_prefix_redirect_below_its_prefix_in_another_case_ends()
     {
