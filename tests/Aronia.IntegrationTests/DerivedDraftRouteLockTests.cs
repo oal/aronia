@@ -263,26 +263,32 @@ public sealed class DerivedDraftRouteLockTests
     }
 
     [Fact]
-    public async Task Plans_into_an_existing_changeset_take_its_layer_lock_before_their_first_step()
+    public async Task Plans_into_an_existing_changeset_take_its_lock_exclusively_before_any_entry_lock()
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "Reads Postgres's advisory locks; SQLite has one writer at a time.");
         await using var host = await Routes.StartAsync();
         var root = await Routes.PageAsync(host, "home");
         var layer = await Cs.CreateAsync(host, "Shared plans");
         var page = await Routes.PageAsync(host, "p0", root);
+        var changesetKey = Migrator.LockKey($"aronia:aronia:changeset:{layer}");
+        var entryKey = Migrator.LockKey($"aronia:aronia:entry:{page}");
         var layerKey = Migrator.LockKey($"aronia:aronia:draftRoutes:{layer}");
         const string Here = "FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
-        var keyed = $"((classid::bigint << 32) | objid::bigint) = {layerKey}";
+        string Keyed(long key) => $"((classid::bigint << 32) | objid::bigint) = {key}";
         await using var blocker = new NpgsqlConnection(host.ConnectionString);
         await blocker.OpenAsync(Ct);
         await using var transaction = await blocker.BeginTransactionAsync(Ct);
         await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock_shared($1)", blocker, transaction))
         {
-            command.Parameters.AddWithValue(layerKey);
+            command.Parameters.AddWithValue(changesetKey);
             await command.ExecuteNonQueryAsync(Ct);
         }
-        // A plan that takes the layer's shared side first and upgrades when its second step changes the path deadlocks with
-        // any writer holding the shared side. Taking the layer's exclusive lock before its first step waits without one.
+        // Hold the routes too: a plan without the changeset's exclusive lock would take entry and layer locks first and wait
+        // here on its first step, rather than waiting on the changeset's lock before any of them.
+        await using (var command = new NpgsqlCommand("LOCK TABLE aronia.routes IN ACCESS EXCLUSIVE MODE", blocker, transaction))
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+        }
         var running = host.Authoring.PostJson("plans/apply", new JsonObject
         {
             ["plan"] = new JsonObject
@@ -297,22 +303,19 @@ public sealed class DerivedDraftRouteLockTests
             },
         });
         var deadline = DateTime.UtcNow.AddSeconds(20);
-        long heldShared = -1;
-        while (heldShared < 0)
+        while (!running.IsCompleted && await Database.ScalarAsync(host,
+                   "SELECT count(DISTINCT pid) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") < 1)
         {
-            var blockerPid = await PidAsync(host, blocker);
-            var waiting = await Database.ScalarAsync(host, "SELECT count(*) " + Here + $" AND NOT granted AND pid <> {blockerPid} AND {keyed}");
-            if (waiting > 0)
-            {
-                heldShared = await Database.ScalarAsync(host, "SELECT count(*) " + Here + " AND granted AND mode = 'ShareLock' AND pid IN (SELECT pid " + Here + $" AND NOT granted AND {keyed}) AND {keyed} AND pid <> {blockerPid}");
-                break;
-            }
-            Assert.True(DateTime.UtcNow < deadline, "the plan waits for the layer's draft-routes lock");
+            Assert.True(DateTime.UtcNow < deadline, "the plan waits for the changeset's lock");
             await Task.Delay(20, Ct);
         }
-        Assert.Equal(0, heldShared);
+        var blockerPid = await PidAsync(host, blocker);
+        var waitingOnChangeset = await Database.ScalarAsync(host, "SELECT count(DISTINCT pid) " + Here + $" AND NOT granted AND {Keyed(changesetKey)} AND pid <> {blockerPid}");
+        var heldBelow = await Database.ScalarAsync(host, "SELECT count(*) " + Here + $" AND granted AND pid IN (SELECT pid {Here} AND NOT granted AND {Keyed(changesetKey)} AND pid <> {blockerPid}) AND ({Keyed(entryKey)} OR {Keyed(layerKey)})");
         await transaction.CommitAsync(Ct);
         (await running).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, waitingOnChangeset);
+        Assert.Equal(0, heldBelow);
     }
 
     [Fact]

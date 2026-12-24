@@ -339,8 +339,7 @@ public sealed class OperationContext
 
     /// <summary>
     /// Set by a plan, whose steps run in one transaction: a step's placement lock (<see cref="Storage.IContentStore.LockPlacementAsync"/>)
-    /// comes when the step needs it (up front, before an existing changeset's layer lock), after the steps before it wrote,
-    /// and a step re-keys no siblings that share a key.
+    /// comes when the step needs it, after the steps before it wrote, and a step re-keys no siblings that share a key.
     /// </summary>
     internal bool PlacesInSteps { get; set; }
 

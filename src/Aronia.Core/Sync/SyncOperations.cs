@@ -956,6 +956,12 @@ internal static class SyncApplier
         Guid? changeset = pending;
         if (plan.Steps.Count > 0)
         {
+            if (pending is { } pendingChangeset)
+            {
+                // The page writes into a changeset that exists: take its lock exclusively before any entry or placement lock,
+                // as a plan applying into an existing changeset does (ADR 0022).
+                await ChangesetRules.LockAsync(ctx, pendingChangeset, exclusive: true, ct).ConfigureAwait(false);
+            }
             // Every entry the steps touch is locked before the first write (ADR 0022), the blob rows included.
             await PlanExecutor.LockAsync(ctx, plan, key => throw Fail.Usage(UsageReason.BadInput, $"A sync plan has no keys ('{key}')."), ct).ConfigureAwait(false);
             foreach (var (blob, asset) in absent)
@@ -976,6 +982,8 @@ internal static class SyncApplier
                     Kind = ChangesetKinds.Sync,
                 }, ct).ConfigureAwait(false);
                 changeset = created.Id;
+                // Nobody else sees the changeset before this transaction commits, so it needs no changeset or placement locks.
+                ctx.CreatedChangesets.Add(created.Id);
                 // A confirm token binds to what the sync changes, not to the new changeset's id (as a plan's does).
                 ctx.ObserveAs(created.Id, "plan-changeset");
                 plan = plan with { Changeset = plan.Changeset with { Id = created.Id } };

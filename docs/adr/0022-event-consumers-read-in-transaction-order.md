@@ -77,7 +77,11 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    run, before they count the actor's unfinished ones and before any write, and hold it until the run is stored. Nothing that holds it takes a sync source's.
 2. The publish lock (advisory), then the changeset lock (advisory; shared for a write into it, exclusive to publish,
    schedule or review it), then entry locks in id order (advisory, before the first write), and after them, in the same
-   statement, a share of the **covering lock** (advisory, `entries`), which it only tries for. A transaction over very many entries takes the covering
+   statement, a share of the **covering lock** (advisory, `entries`), which it only tries for. A plan naming a changeset
+   that already exists takes its lock exclusively before any entry or placement lock, whether or not it publishes
+   (`PlanExecutor.ApplyAsync`), and a run's chunk does the same (`ApplyStepsAsync`); so the plan has the changeset to
+   itself: no other writer can hold an entry, placement or layer lock in it, and its state is checked under the lock.
+   A plan with a new changeset needs no lock on it, since no other transaction sees it. A transaction over very many entries takes the covering
    lock exclusively instead of a lock per entry ([below](#many-entries-179)). Whatever publishes takes the publish lock before its
    entries, a plan with `publish: true` included; the Postgres store refuses the publish lock after entry locks.
    After the entry locks, and still before the first write, a write that chooses a tree page's sort key takes the
@@ -88,10 +92,7 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    siblings' entries right after it (before the first write; out of id order with the moved entry, so a deadlock with
    another writer is possible and retried). A plan's steps take it as each step places a page, after the steps before
    it wrote (`OperationContext.PlacesInSteps`; such a step re-keys nothing): its waiters order only sibling keys,
-   which no consumer reads in event order. A plan naming a changeset that already exists takes the placement locks its
-   steps need up front, after its entry locks and before its layer's draft-routes lock (below), in site and parent
-   order, so a step never waits for a placement lock while holding the layer; the handlers' calls then find them held.
-   A changeset the operation created itself (an agent's first write) needs no
+   which no consumer reads in event order. A changeset the operation created itself (an agent's first write) needs no
    placement lock: nobody else sees it. Publishing doesn't take it: the publish lock serializes it with moves and
    restores, and `SiblingPlacer` keeps placed keys apart; a placed key meeting an unplaced page's draft key is ordered
    placed first and re-keyed by the next move beside it. The rule: whoever chooses a sort key takes the placement lock
@@ -130,10 +131,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    layer that drafts the page exclusively before it projects it, since the page's path changes in each of them. A move
    recorded in a changeset under another parent takes its layer's before its cycle check, which reads
    the changeset's own moves (#211): two moves into one changeset that would put two pages under each other take turns, and the
-   second sees the first (the move's projection takes the same lock anyway). Both `plans.apply` (`PlanExecutor.ApplyAsync`)
-   and a run's chunk (`ApplyStepsAsync`) take the exclusive lock of a changeset that already exists after the entry and
-   placement locks and before the first step, whatever its steps change, so plans on one changeset take turns; a plan with
-   a new changeset can still take its own new layer shared and later exclusive, which no other transaction can see. A draft write that derives nothing takes neither.
+   second sees the first (the move's projection takes the same lock anyway). A plan with a new changeset can still take
+   its own new layer shared and later exclusive, which no other transaction can see. A draft write that derives nothing takes neither.
    They are taken after the transaction's first write, so the waiter's transaction id may be older than the holder's. That
    orders nothing a consumer relies on: the two write no entry in common, and the locks guard derived rows only, which no event
    describes. What a projection derives from routes is read after taking them, and they are held to the commit, so whoever comes second reads what
@@ -154,9 +153,10 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    are written only after them. The covering lock (#179) is one of those: shares are
    only tried for (or, in a turn, waited for before the first write), and it is asked for exclusively only with entry locks, before
    the first write, so a holder of the draft-routes locks never waits for it. Ordinary writes decide their layer lock before
-   taking it and never upgrade; a transaction that writes drafts and then needs a lock it didn't take (a publishing plan
-   that needs the global lock exclusively after its steps held it shared, or `changesets.addEntry` with a discard) can
-   deadlock with another such transaction, and is retried; four deadlocks in one call answer 500.
+   taking it and never upgrade; a transaction that writes drafts and then needs a lock it didn't take (a plan whose steps
+   first take a layer shared and then change a path in it, or need the global lock after a step held it shared, or
+   `changesets.addEntry` with a discard) can deadlock with another such transaction, and is retried; four deadlocks in one
+   call answer 500.
 3. Row locks of identity rows, in the order users → (the role managers' lock) → the token lock (advisory, per schema)
    → connections (`authorizations`) and their grants (`oauth_grants`) → sessions and tokens. Between the user's row and the connections sits the role managers' lock (advisory, exclusive,
    `roleManagers`, M15-B2): `users.setRoles`, `users.disable` and `users.delete` take it after the target user's row

@@ -197,13 +197,14 @@ internal static class PlanExecutor
             // publish holding it may be waiting for those entries, or for the lock that covers them all.
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
-        // The changeset: the open one the plan names, or a new one. A plan that publishes takes the changeset's lock
-        // before its entries too, so no write can add an entry to it between our lock and publishing it.
+        // The changeset: the open one the plan names, or a new one. A plan naming one that already exists takes its lock
+        // exclusively before any entry or placement lock, whatever the plan does, so it has the changeset to itself and
+        // its state is read under the lock (ADR 0022); publishing it in the steps' transaction relies on that too.
         ChangesetRow? existing = null;
         if (plan.Changeset?.Id is { } named)
         {
             existing = await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false);
-            if (existing is not null && plan.Publish)
+            if (existing is not null && !ctx.CreatedChangesets.Contains(named))
             {
                 existing = await ChangesetRules.LockAsync(ctx, named, exclusive: true, ct).ConfigureAwait(false);
             }
@@ -240,16 +241,6 @@ internal static class PlanExecutor
             ctx.ObserveAs(changesetId, "plan-changeset");
         }
 
-        if (existing is not null)
-        {
-            // The steps' placement locks come before the changeset's draft-routes lock (ADR 0022): take the ones they need
-            // now, after the entry locks and before the layer lock, so a step never waits for a placement lock while
-            // holding the layer.
-            await LockPlacementsAsync(ctx, plan.Steps, changesetId, IdOf, ct).ConfigureAwait(false);
-            // The changeset pre-exists, so another plan may write its layer: take its draft-routes lock exclusively after
-            // the entry locks and before the first step (ADR 0022), whatever the steps change.
-            await ctx.Content.LockDraftRoutesAsync(changesetId, ct).ConfigureAwait(false);
-        }
         var results = new List<PlanStepResult>();
         var warnings = new List<WriteWarning>();
         var tracking = plan.Publish ? null : new PlanWarnings();
@@ -437,6 +428,11 @@ internal static class PlanExecutor
     public static async ValueTask<(List<PlanStepResult> Steps, IReadOnlyList<WriteWarning> Warnings)> ApplyStepsAsync(OperationContext ctx, PlanDocument plan, PlanNames names, Guid changesetId, int offset,
         int count, CancellationToken ct)
     {
+        // The chunk writes into its changeset, which may be shared with another plan or write: take its lock exclusively
+        // before any entry or placement lock, whatever its steps change, so it has the changeset to itself (ADR 0022).
+        // Its state is checked under the lock; a changeset that left the writable states between chunks refuses it.
+        var changeset = await ChangesetRules.LockAsync(ctx, changesetId, exclusive: true, ct).ConfigureAwait(false);
+        ChangesetRules.EnsureWritable(changeset);
         var chunk = plan with { Steps = [.. plan.Steps.Skip(offset).Take(count)] };
         Guid IdOf(string key) => names.IdOf(key);
         var keyless = KeylessIds(ctx, plan, offset, chunk.Steps.Count);
@@ -444,13 +440,6 @@ internal static class PlanExecutor
         // entry left behind in a finished changeset (ExistingAsync): they are locked with the chunk's own.
         var laterCreates = LaterCreates(ctx, plan, offset, chunk.Steps.Count, names).ToHashSet();
         var locked = await LockAsync(ctx, chunk, IdOf, ct, [.. keyless.Values, .. laterCreates]).ConfigureAwait(false);
-        // A chunk writes into a changeset that exists and may be shared with another plan or write: the placement locks its
-        // steps need come after the entry locks and before the layer's exclusive lock, which is taken before the first step,
-        // whatever the steps change (ADR 0022).
-        await LockPlacementsAsync(ctx,
-            [.. chunk.Steps, .. plan.Steps.Where(step => step.Action == "create" && (step.Id ?? (step.Key is { } key ? IdOf(key) : null)) is { } id && laterCreates.Contains(id))],
-            changesetId, IdOf, ct).ConfigureAwait(false);
-        await ctx.Content.LockDraftRoutesAsync(changesetId, ct).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
         var warnings = new List<WriteWarning>();
         var tracking = plan.Publish ? null : new PlanWarnings();
@@ -1063,108 +1052,6 @@ internal static class PlanExecutor
     }
 
     /// <summary>
-    /// Takes the placement locks a plan's steps will take, before the changeset's draft-routes lock (ADR 0022): a tree
-    /// page's create or move takes the placement lock under its parent in the changeset. The locks come in site and parent
-    /// order so two plans don't cross, and the handlers' own calls afterwards are no-ops.
-    /// </summary>
-    private static async ValueTask LockPlacementsAsync(OperationContext ctx, IReadOnlyList<PlanStep> steps, Guid changesetId,
-        Func<string, Guid> idOf, CancellationToken ct)
-    {
-        var placements = new HashSet<(string Site, Guid? Parent)>();
-        var moves = new Dictionary<Guid, Guid?>();
-        var existingPlaces = new List<Guid>();
-        foreach (var step in steps)
-        {
-            if (step.Action == "create")
-            {
-                var type = step.Create is { } key ? ctx.Schema.FindTypeOrAlias(key) : null;
-                if (type is null)
-                {
-                    continue;
-                }
-                string? site;
-                try
-                {
-                    site = CreateEntryHandler.CheckSite(ctx, type, step.Site);
-                }
-                catch (ProblemException)
-                {
-                    continue;
-                }
-                if (site is null)
-                {
-                    continue;
-                }
-                if (step.Parent is not null)
-                {
-                    try
-                    {
-                        placements.Add((site, await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false)));
-                    }
-                    catch (ProblemException)
-                    {
-                        // The step refuses it, with its own path.
-                    }
-                }
-                else if (type.IsTreePage)
-                {
-                    placements.Add((site, null));
-                }
-                if ((step.After ?? step.Before) is not null && (step.Id ?? (step.Key is { } key2 ? idOf(key2) : null)) is { } current)
-                {
-                    existingPlaces.Add(current);
-                }
-            }
-            else if (step.Action == "move")
-            {
-                var id = Target(step.Move!, idOf);
-                if (step.Parent is null)
-                {
-                    moves[id] = null;
-                }
-                else
-                {
-                    try
-                    {
-                        moves[id] = await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false);
-                    }
-                    catch (ProblemException)
-                    {
-                        // The step refuses it, with its own path.
-                    }
-                }
-            }
-        }
-        if (moves.Count > 0)
-        {
-            var heads = await ctx.Content.GetEntryHeadsAsync([.. moves.Keys], ct).ConfigureAwait(false);
-            foreach (var (id, parent) in moves)
-            {
-                if (heads.TryGetValue(id, out var head) && head.SiteId is { } site
-                    && ctx.Schema.FindTypeOrAlias(head.Type) is { IsTreePage: true })
-                {
-                    placements.Add((site, parent));
-                }
-            }
-        }
-        if (existingPlaces.Count > 0)
-        {
-            var inputs = await ctx.Content.GetEntryInputsAsync([.. existingPlaces.Distinct()], ct).ConfigureAwait(false);
-            foreach (var id in existingPlaces.Distinct())
-            {
-                if (inputs.TryGetValue(id, out var input) && EntryLoader.Load(ctx, input, changesetId) is { Type.IsTreePage: true, Entry.SiteId: { } site } loaded)
-                {
-                    placements.Add((site, loaded.CurrentParent));
-                }
-            }
-        }
-        foreach (var (site, parent) in placements.OrderBy(p => p.Site, StringComparer.Ordinal).ThenBy(p => p.Parent?.ToString() ?? "", StringComparer.Ordinal))
-        {
-            await MoveEntryHandler.LockPlacementAsync(ctx, site, changesetId, parent, ct).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>
     /// Locks, in one statement and in id order, the entries the plan's steps name (and parents), and, when it publishes,
     /// everything publishing it may lock: the entries its changeset already holds (<paramref name="changeset"/>), the
     /// stored subtrees of the tree pages among them, the pages drafted below those, and the drafted entries with
@@ -1174,8 +1061,7 @@ internal static class PlanExecutor
     internal static async ValueTask<IReadOnlyCollection<Guid>> LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct,
         IEnumerable<Guid>? keyless = null, Guid? changeset = null)
     {
-        // A plan creating its changeset takes a step's placement lock as the step places a page, after the steps before it
-        // wrote; an existing changeset's are taken before its layer lock (ADR 0022).
+        // The steps' placement locks come as each step places a page, after the steps before it wrote.
         ctx.PlacesInSteps = true;
         // The entries keyless create steps make (their ids are made before this, KeylessIds) are written too.
         var ids = new SortedSet<Guid>(keyless ?? []);
