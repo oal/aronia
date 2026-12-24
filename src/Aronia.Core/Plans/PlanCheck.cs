@@ -78,7 +78,7 @@ public static class PlanCheck
     /// <summary>The checks a plan check does not do, in plain words.</summary>
     public static readonly IReadOnlyList<string> NotChecked =
     [
-        "routes and tree placement: whether pages fit the tree, a parent is a page in the same site that takes this child type, a neighbour is a sibling under the parent, pages take a free address and follow the route rules (publishing checks these)",
+        "routes and tree placement: whether pages fit the tree and how deep it may be, a parent is a page in the same site that takes this child type, a neighbour is a sibling under the parent, pages take a free address and follow the route rules (applying and publishing check these)",
         "uniqueness: [Unique] fields and singleton keys against stored entries (publishing checks these)",
         "permissions on entries: the actor's rights to change the entries the plan names, and field permissions (the executor checks these when applying)",
         "plan-wide permissions: whether the actor may apply the plan (content.write) and, when it asks for them, publish it (content.publish), set visibility (content.visibility) or backdate entries (content.backdate)",
@@ -89,6 +89,7 @@ public static class PlanCheck
         "whether a write changes anything: a set or create that writes the value already stored (or the defaults a changeset shows for an unpublished part) drafts nothing, so applying can accept a plan or a later delete/unpublish while the check refuses it",
         "publishedAt on an existing entry: whether it equals the time the entry first published (applying refuses a different time, and refuses a shared entry never published)",
         "changesets: whether changeset.id names an open changeset (applying checks this)",
+        "runs: whether the actor already has as many unfinished runs as it may, for a plan large enough to apply as one (applying checks this)",
     ];
 }
 
@@ -220,6 +221,19 @@ internal sealed class PlanChecker
         catch (ProblemException ex)
         {
             AddProblem(null, "/publishedAt", ex);
+        }
+        try
+        {
+            PlanExecutor.ValidateParentOrder(_ctx, _plan, _names);
+        }
+        catch (ProblemException ex) when (ex.Problem.Reason == "tooComplex")
+        {
+            var pointer = ex.Problem.Errors[0].Pointer;
+            AddProblem(StepOf(pointer), pointer, ex);
+        }
+        catch (ProblemException)
+        {
+            // A step that names what it depends on wrongly: the passes below say so, with every other problem.
         }
 
         for (var i = 0; i < _plan.Steps.Count; i++)

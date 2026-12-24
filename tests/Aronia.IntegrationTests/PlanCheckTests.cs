@@ -774,6 +774,31 @@ public sealed class PlanCheckTests
     }
 
     [Fact]
+    public async Task Pages_listed_long_before_their_parents_are_refused_as_applying_refuses_them()
+    {
+        await using var host = await StartAsync();
+        var steps = new JsonArray();
+        for (var i = 103; i >= 0; i--)
+        {
+            var step = new JsonObject
+            {
+                ["create"] = "article", ["key"] = $"p{i}", ["site"] = "docs", ["locale"] = "en",
+                ["fields"] = new JsonObject { ["slug"] = $"p{i}", ["heading"] = $"P{i}" },
+            };
+            if (i > 0)
+            {
+                step["parent"] = new JsonObject { ["$key"] = $"p{i - 1}" };
+            }
+            steps.Add((JsonNode)step);
+        }
+        var plan = new JsonObject { ["version"] = 1, ["namespace"] = Seed.ToString(), ["steps"] = steps };
+        Assert.Equal("tooComplex", ApplyError(host, plan)?.Problem.Reason);
+        var result = await CheckAsync(host, plan);
+        Assert.False((bool)result["valid"]!);
+        Assert.Contains(result["problems"]!.AsArray(), p => (string?)p!["reason"] == "tooComplex" && (int?)p["step"] == 0);
+    }
+
+    [Fact]
     public async Task Many_small_entries_with_invariant_components_fit_the_plan_budget()
     {
         await using var host = await StartAsync();

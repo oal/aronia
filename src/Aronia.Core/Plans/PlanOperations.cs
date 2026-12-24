@@ -1572,9 +1572,6 @@ internal sealed partial class PlanNames
         return new ProblemException(ex.Problem with { Detail = $"{Describe(step, index)}: {detail}" });
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")]
-    private static partial System.Text.RegularExpressions.Regex Ids();
-
     private string Name(Guid id) => _keys.TryGetValue(id, out var key) ? key : id.ToString();
 }
 
