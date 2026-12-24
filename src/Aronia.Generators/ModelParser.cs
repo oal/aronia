@@ -1080,19 +1080,24 @@ internal static class ModelParser
             }
             foreach (var attribute in property.GetAttributes())
             {
-                var attributeName = attribute.AttributeClass?.ToDisplayString();
+                var attributeClass = attribute.AttributeClass;
+                var attributeName = attributeClass?.ToDisplayString();
                 if (attributeName is "Aronia.SearchableAttribute" or "Aronia.FilterableAttribute" or "Aronia.SortableAttribute" or "Aronia.RetiredAttribute" or "Aronia.RenamedFromAttribute")
                 {
-                    var name = attribute.AttributeClass!.Name;
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
-                        $"[{name.Substring(0, name.Length - "Attribute".Length)}] doesn't apply to a computed value: it is never searched, filtered, sorted, retired or renamed"));
+                        $"[{AttributeName(attributeClass!)}] doesn't apply to a computed value: it is never searched, filtered, sorted, retired or renamed"));
                 }
                 else if (attributeName is "Aronia.MaxLengthAttribute" or "Aronia.MinLengthAttribute" or "Aronia.PatternAttribute"
-                    or "Aronia.UniqueAttribute" or "Aronia.LocalizedAttribute" or "Aronia.InvariantAttribute")
+                    or "Aronia.UniqueAttribute" or "Aronia.MaxItemsAttribute" or "Aronia.RangeAttribute" or "Aronia.LocalizedAttribute" or "Aronia.InvariantAttribute")
                 {
-                    var name = attribute.AttributeClass!.Name;
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
-                        $"[{name.Substring(0, name.Length - "Attribute".Length)}] doesn't apply to a computed value: it is never validated as input or given a locale; put the rule on the fields it is computed from"));
+                        $"[{AttributeName(attributeClass!)}] doesn't apply to a computed value: it is never validated as input or given a locale; put the rule on the fields it is computed from"));
+                }
+                else if (attributeName == "Aronia.RichTextAttribute" || attributeClass is { IsGenericType: true } allowed
+                    && allowed.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowComponentsAttribute<", StringComparison.Ordinal))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
+                        $"[{AttributeName(attributeClass!)}] doesn't apply to a computed value: it is never rich text or a component field; put the rule on the fields it is computed from"));
                 }
             }
             return new FieldModel(
@@ -1981,6 +1986,18 @@ internal static class ModelParser
 
     private static bool HasAttribute(ISymbol symbol, string name) =>
         symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == name);
+
+    /// <summary>An attribute's short name, without <c>Attribute</c> or a generic arity suffix, for messages.</summary>
+    private static string AttributeName(INamedTypeSymbol type)
+    {
+        var name = type.Name;
+        var tick = name.IndexOf('`');
+        if (tick >= 0)
+        {
+            name = name.Substring(0, tick);
+        }
+        return name.EndsWith("Attribute", StringComparison.Ordinal) ? name.Substring(0, name.Length - "Attribute".Length) : name;
+    }
 
     private static readonly SymbolDisplayFormat GuardedTypeFormat =
         SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
