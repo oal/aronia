@@ -907,7 +907,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   and 404s; `private, max-age=0` for anything read with a visitor's groups (a page, a page of the app's own, a fragment, a page endpoint), whatever `Cache-Control` the app or a
   template set, unless that is `private` or `no-store` itself; `private, no-store` in a preview; `no-store` for errors
   and host names that aren't the site's, and for a page where a template caught a read that threw anything but a `badCursor`
-  refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
+  refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. This is `Cache-Control` as
+  it is when the answer is made: what the app sets for a CDN alone (`CDN-Cache-Control`, `Surrogate-Control`) or in its own `OnStarting` is the app's to keep right. Only an answer
   with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
   picked the site (a host serving several sites without `options.Site`, as the adapters do) or the locale (a host per locale), and
   `Cookie` when the visitor hook is set; a host serving one site with paths that name the locale sends no `Vary: Host`.

@@ -933,8 +933,8 @@ the executor with Aronia's own (authorization, validation, dry runs, idempotency
 on HTTP, in `GET /operations` and in OpenAPI.
 
 Every operation names its `Effect` and its `Scope` (`ARN0105`). **What it asks of its caller** beyond being signed in is
-that scope and its `Permissions`. `content:read`, `content:write`, `content:publish` and `schema:apply` ask for the permission of
-the same name too, so a person needs a role that gives it. `admin`, a scope of the module's own and `Scopes.None` ask for no
+that scope and its `Permissions`. `content:read`, `content:write`, `content:publish`, `content:delete` and `schema:apply` ask for the
+permission of the same name too, so a person needs a role that gives it. `admin`, a scope of the module's own and `Scopes.None` ask for no
 permission: someone signed in to the admin has every scope, so without `Permissions` such an operation is open to everyone who
 can sign in, whatever their role. Name the `Permissions` there unless that is what you mean.
 

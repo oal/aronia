@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Host;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Aronia.Cli.IntegrationTests;
@@ -68,6 +70,16 @@ public sealed class McpStdioTests
             var annotations = Aronia.Operations.McpToolRules.Annotations(operation.Metadata);
             Assert.Equal(annotations.ReadOnlyHint, (bool)listed["annotations"]!["readOnlyHint"]!);
             Assert.Equal(annotations.DestructiveHint, (bool)listed["annotations"]!["destructiveHint"]!);
+        }
+        // The CLI's copy of which operations are confirmed first is the core's rule, whatever the operation declares.
+        foreach (var effect in Enum.GetValues<Aronia.Operations.Effect>())
+        {
+            foreach (var destructive in new[] { false, true })
+            {
+                var metadata = executor.Catalog.Operations[0].Metadata with { Effect = effect, Destructive = destructive };
+                var copy = new CatalogOperation { Name = "test", Effect = JsonNamingPolicy.CamelCase.ConvertName(effect.ToString()), Destructive = destructive };
+                Assert.True(Aronia.Operations.ConfirmationRules.AsksFirst(metadata) == copy.NeedsConfirmation, $"{effect}, destructive: {destructive}");
+            }
         }
         Assert.Equal(Aronia.Operations.AgentRules.All, Aronia.Cli.Skill.SkillGenerator.Rules);
 
