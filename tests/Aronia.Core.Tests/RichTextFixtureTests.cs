@@ -12,7 +12,6 @@ namespace Aronia.Core.Tests;
 /// <c>invalid/*.json</c> is <c>{ description, doc, pointer }</c>: the validator rejects <c>doc</c> at <c>pointer</c>,
 /// for a field called <c>body</c>.
 /// </summary>
-[Collection(TimedTests.Name)]
 public sealed class RichTextFixtureTests
 {
     private static readonly string Fixtures = FindFixtures();
