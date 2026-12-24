@@ -33,6 +33,8 @@ public sealed class HintExpansionTests
         }
         """);
 
+    private static readonly Guid Entry = Guid.Parse("44444444-4444-4444-4444-444444444444");
+
     [Fact]
     public async Task A_reference_or_component_left_out_because_it_is_not_live_is_not_reported_as_empty()
     {
@@ -76,13 +78,13 @@ public sealed class HintExpansionTests
         Assert.Empty(values["body"]!["content"]!.AsArray());
         Assert.Null(values["shared"]![0]!["fields"]!["hero"]);
 
-        var hints = HintMarker.Hints(Schema, Schema.FindType("page")!, values, Reader.Preview, null, removed);
-        foreach (var path in new[] { "hero", "only", "list", "body", "shared[k:s].hero" })
+        var hints = HintMarker.Hints(Schema, Schema.FindType("page")!, values, Entry, Reader.Preview, null, removed);
+        foreach (var key in new[] { $"{Entry}:hero", $"{Entry}:only", $"{Entry}:list", $"{Entry}:body", $"{liveShared}:hero" })
         {
-            Assert.False(hints.ContainsKey(path), path);
+            Assert.False(hints.ContainsKey(key), key);
         }
         // What is genuinely empty still hints, beside the shared component's dropped hero.
-        Assert.True(hints.ContainsKey("heading"));
-        Assert.True(hints.ContainsKey("shared[k:s].title"));
+        Assert.True(hints.ContainsKey($"{Entry}:heading"));
+        Assert.True(hints.ContainsKey($"{liveShared}:title"));
     }
 }

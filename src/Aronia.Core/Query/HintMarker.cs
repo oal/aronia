@@ -12,17 +12,17 @@ namespace Aronia.Query;
 /// </summary>
 internal static class HintMarker
 {
-    private readonly record struct Pending(IFieldSet Set, JsonObject Values, string Prefix, string? UsedIn, Selection? Selection);
+    private readonly record struct Pending(IFieldSet Set, JsonObject Values, Guid Entry, string Prefix, string? UsedIn, Selection? Selection);
 
-    public static JsonObject Hints(ContentSchema schema, ContentTypeSchema type, JsonObject fields, Reader reader, string? language,
+    public static JsonObject Hints(ContentSchema schema, ContentTypeSchema type, JsonObject fields, Guid entryId, Reader reader, string? language,
         IReadOnlySet<(JsonObject Parent, string Key)>? removed = null, Selection? selection = null)
     {
         var hints = new JsonObject();
         var pending = new Queue<Pending>();
-        pending.Enqueue(new Pending(type, fields, "", null, selection));
+        pending.Enqueue(new Pending(type, fields, entryId, "", null, selection));
         while (pending.Count > 0)
         {
-            var (set, values, prefix, usedIn, chosen) = pending.Dequeue();
+            var (set, values, entry, prefix, usedIn, chosen) = pending.Dequeue();
             foreach (var field in set.Fields)
             {
                 // Missing is withheld, unselected or unknown to this model: never empty. A field read only as a computed
@@ -41,33 +41,33 @@ internal static class HintMarker
                 switch (field.Kind)
                 {
                     case FieldKind.Object when value is JsonObject obj && field.Object is { } objectType:
-                        pending.Enqueue(new Pending(objectType, obj, path + ".", FieldHints.UsedIn(set, usedIn, field.Key), Nested(chosen, field.Key)));
+                        pending.Enqueue(new Pending(objectType, obj, entry, path + ".", FieldHints.UsedIn(set, usedIn, field.Key), Nested(chosen, field.Key)));
                         break;
                     case FieldKind.Objects when value is JsonArray items && field.Object is { } itemType:
                         foreach (var item in items.OfType<JsonObject>())
                         {
                             if ((string?)item["key"] is { } key && item["fields"] is JsonObject itemFields)
                             {
-                                pending.Enqueue(new Pending(itemType, itemFields, $"{path}[k:{key}].", FieldHints.UsedIn(set, usedIn, field.Key), Nested(chosen, field.Key)));
+                                pending.Enqueue(new Pending(itemType, itemFields, entry, $"{path}[k:{key}].", FieldHints.UsedIn(set, usedIn, field.Key), Nested(chosen, field.Key)));
                             }
                         }
                         break;
                     case FieldKind.Component when value is JsonObject component:
-                        Component(component, path + ".", schema, pending, Nested(chosen, field.Key));
+                        Component(component, entry, path + ".", schema, pending, Nested(chosen, field.Key));
                         break;
                     case FieldKind.Components when value is JsonArray { Count: > 0 } components:
                         foreach (var component in components.OfType<JsonObject>())
                         {
                             if ((string?)component["key"] is { } key)
                             {
-                                Component(component, $"{path}[k:{key}].", schema, pending, Nested(chosen, field.Key));
+                                Component(component, entry, $"{path}[k:{key}].", schema, pending, Nested(chosen, field.Key));
                             }
                         }
                         break;
                     case FieldKind.RichText when value is JsonObject doc:
                         if (doc["content"] is not JsonArray { Count: > 0 } && exists)
                         {
-                            Add(schema, set, field, path, language, usedIn, hints);
+                            Add(schema, set, field, entry, path, language, usedIn, hints);
                         }
                         if (field.Components.Count > 0)
                         {
@@ -75,13 +75,13 @@ internal static class HintMarker
                             {
                                 if ((string?)attrs["key"] is { } key)
                                 {
-                                    Component(attrs, $"{path}[k:{key}].", schema, pending, Nested(chosen, field.Key));
+                                    Component(attrs, entry, $"{path}[k:{key}].", schema, pending, Nested(chosen, field.Key));
                                 }
                             }
                         }
                         break;
                     case FieldKind.Text or FieldKind.Asset or FieldKind.RichText or FieldKind.Component or FieldKind.Components when exists && Empty(field, value):
-                        Add(schema, set, field, path, language, usedIn, hints);
+                        Add(schema, set, field, entry, path, language, usedIn, hints);
                         break;
                 }
             }
@@ -92,12 +92,17 @@ internal static class HintMarker
     private static Selection? Nested(Selection? selection, string field) =>
         selection?.Fields.TryGetValue(field, out var chosen) == true ? chosen.Nested : null;
 
-    private static void Component(JsonObject component, string prefix, ContentSchema schema, Queue<Pending> pending, Selection? selection)
+    private static void Component(JsonObject component, Guid entry, string prefix, ContentSchema schema, Queue<Pending> pending, Selection? selection)
     {
         if (component["fields"] is JsonObject fields && (string?)(component["componentType"] ?? component["type"]) is { } typeKey &&
             schema.FindType(typeKey) is { IsComponent: true } type)
         {
-            pending.Enqueue(new Pending(type, fields, prefix, null, selection?.ForComponent(typeKey)));
+            if (component["sys"]?["ref"] is JsonValue shared && Guid.TryParse((string?)shared, out var sharedEntry))
+            {
+                entry = sharedEntry;
+                prefix = "";
+            }
+            pending.Enqueue(new Pending(type, fields, entry, prefix, null, selection?.ForComponent(typeKey)));
         }
     }
 
@@ -111,14 +116,14 @@ internal static class HintMarker
         _ => false,
     };
 
-    private static void Add(ContentSchema schema, IFieldSet set, FieldSchema field, string path, string? language, string? usedIn, JsonObject hints)
+    private static void Add(ContentSchema schema, IFieldSet set, FieldSchema field, Guid entry, string path, string? language, string? usedIn, JsonObject hints)
     {
         var (label, placeholder) = FieldHints.Resolve(schema, set, field, language, usedIn);
         if (placeholder is null)
         {
             return;
         }
-        hints[path] = new JsonObject
+        hints[$"{entry}:{path}"] = new JsonObject
         {
             ["label"] = label,
             ["placeholder"] = placeholder,

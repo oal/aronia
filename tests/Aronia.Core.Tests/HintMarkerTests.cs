@@ -54,6 +54,10 @@ public sealed class HintMarkerTests
         }
         """);
 
+    private static readonly Guid Entry = Guid.Parse("55555555-5555-5555-5555-555555555555");
+
+    private static string Key(string path) => $"{Entry}:{path}";
+
     private static JsonObject Page() => new()
     {
         ["heading"] = "",
@@ -77,13 +81,13 @@ public sealed class HintMarkerTests
     };
 
     private static JsonObject Hints(JsonObject fields, string? language = null, Reader? reader = null) =>
-        HintMarker.Hints(Schema, Schema.FindType("page")!, fields, reader ?? Reader.Preview, language);
+        HintMarker.Hints(Schema, Schema.FindType("page")!, fields, Entry, reader ?? Reader.Preview, language);
 
     [Fact]
     public void Reports_the_empty_fields_that_declare_a_placeholder_with_their_kind_and_name()
     {
         var hints = Hints(Page());
-        string[] expected = ["heading", "summary", "body", "hero", "sections", "only", "seo.title", "seo.inner.tag", "editNote", "email", "memberNote"];
+        string[] expected = new[] { "heading", "summary", "body", "hero", "sections", "only", "seo.title", "seo.inner.tag", "editNote", "email", "memberNote" }.Select(Key).ToArray();
         Assert.Equal(expected.Order(StringComparer.Ordinal), hints.Select(p => p.Key).Order(StringComparer.Ordinal));
         AssertHint(hints, "heading", "Heading", "Give it a heading", "text");
         AssertHint(hints, "summary", "Summary", "Say what it's about", "text");
@@ -98,7 +102,7 @@ public sealed class HintMarkerTests
         // Not hints: formatted text, slugs, lists, hidden/retired/read-only fields, no reader's field.
         foreach (var key in new[] { "formatted", "slug", "keywords", "editorNote", "hiddenNote", "retiredNote", "readOnlyNote", "hiddenBox" })
         {
-            Assert.False(hints.ContainsKey(key), key);
+            Assert.False(hints.ContainsKey(Key(key)), key);
         }
     }
 
@@ -108,8 +112,8 @@ public sealed class HintMarkerTests
         var fields = Page();
         // Without an admitted reader the members field is withheld (its key absent), and even if a caller left it in, the walk skips it.
         var anonymous = Hints(fields, reader: Reader.Anonymous);
-        Assert.False(anonymous.ContainsKey("memberNote"));
-        Assert.Contains("heading", anonymous.Select(p => p.Key));
+        Assert.False(anonymous.ContainsKey(Key("memberNote")));
+        Assert.Contains(Key("heading"), anonymous.Select(p => p.Key));
         // A value withheld from the reader is absent, never reported as empty: top level and nested.
         var withheld = Page();
         withheld.Remove("heading");
@@ -123,9 +127,9 @@ public sealed class HintMarkerTests
         var hints = Hints(withheld);
         foreach (var key in new[] { "heading", "editNote", "email", "seo.title", "seo.inner.tag", "futureField", "seo.futureNested" })
         {
-            Assert.False(hints.ContainsKey(key), key);
+            Assert.False(hints.ContainsKey(Key(key)), key);
         }
-        Assert.True(hints.ContainsKey("summary"));
+        Assert.True(hints.ContainsKey(Key("summary")));
     }
 
     [Fact]
@@ -156,15 +160,17 @@ public sealed class HintMarkerTests
             new JsonObject { ["key"] = "a", ["type"] = "part", ["sys"] = new JsonObject { ["ref"] = null }, ["fields"] = new JsonObject { ["headline"] = "", ["note"] = null } },
             new JsonObject { ["key"] = "s", ["type"] = "part", ["sys"] = new JsonObject { ["ref"] = "5d0c7a10-aaaa-4bbb-8ccc-0123456789ab", ["locale"] = "en" }, ["fields"] = new JsonObject { ["headline"] = null } });
         var hints = Hints(fields);
-        Assert.False(hints.ContainsKey("sections"));
-        Assert.False(hints.ContainsKey("body"));
+        Assert.False(hints.ContainsKey(Key("sections")));
+        Assert.False(hints.ContainsKey(Key("body")));
         // Whitespace is a value; filled headings aren't empty.
-        Assert.False(hints.ContainsKey("heading"));
-        Assert.False(hints.ContainsKey("summary"));
-        foreach (var key in new[] { "body[k:q].headline", "body[k:q].note", "sections[k:a].headline", "sections[k:a].note", "sections[k:s].headline" })
+        Assert.False(hints.ContainsKey(Key("heading")));
+        Assert.False(hints.ContainsKey(Key("summary")));
+        var shared = Guid.Parse("5d0c7a10-aaaa-4bbb-8ccc-0123456789ab");
+        foreach (var key in new[] { "body[k:q].headline", "body[k:q].note", "sections[k:a].headline", "sections[k:a].note" })
         {
-            Assert.True(hints.ContainsKey(key), key);
+            Assert.True(hints.ContainsKey(Key(key)), key);
         }
+        Assert.True(hints.ContainsKey($"{shared}:headline"));
         AssertHint(hints, "sections[k:a].headline", "Headline", "Part headline", "text");
         AssertHint(hints, "body[k:q].note", "Note", "Part note", "richText");
     }
@@ -188,19 +194,19 @@ public sealed class HintMarkerTests
             ["words"] = new FieldSelection(null, null, []),
             ["heading"] = new FieldSelection(null, null, []) { ComputedInput = true },
         }, new Dictionary<string, Selection>(StringComparer.Ordinal));
-        var hints = HintMarker.Hints(Schema, Schema.FindType("page")!, fields, Reader.Preview, null, selection: computed);
+        var hints = HintMarker.Hints(Schema, Schema.FindType("page")!, fields, Entry, Reader.Preview, null, selection: computed);
         Assert.Empty(hints);
         var returned = new Selection(false, false, new Dictionary<string, FieldSelection>(StringComparer.Ordinal)
         {
             ["heading"] = new FieldSelection(null, null, []),
         }, new Dictionary<string, Selection>(StringComparer.Ordinal));
-        var one = HintMarker.Hints(Schema, Schema.FindType("page")!, fields, Reader.Preview, null, selection: returned);
-        Assert.Equal(["heading"], one.Select(p => p.Key).ToArray());
+        var one = HintMarker.Hints(Schema, Schema.FindType("page")!, fields, Entry, Reader.Preview, null, selection: returned);
+        Assert.Equal([Key("heading")], one.Select(p => p.Key).ToArray());
     }
 
     private static void AssertHint(JsonObject hints, string path, string label, string placeholder, string kind)
     {
-        var hint = hints[path]?.AsObject() ?? throw new Xunit.Sdk.XunitException($"No hint for {path}: {hints.ToJsonString()}");
+        var hint = hints[Key(path)]?.AsObject() ?? throw new Xunit.Sdk.XunitException($"No hint for {path}: {hints.ToJsonString()}");
         Assert.Equal((label, placeholder, kind), ((string?)hint["label"], (string?)hint["placeholder"], (string?)hint["kind"]));
     }
 }

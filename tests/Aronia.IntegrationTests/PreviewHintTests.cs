@@ -56,9 +56,10 @@ public sealed class PreviewHintTests
     private static JsonObject Hints(JsonNode entry) =>
         entry["sys"]?["hints"]?.AsObject() ?? throw new Xunit.Sdk.XunitException($"No sys.hints on {entry.ToJsonString()}");
 
-    private static void Hint(JsonObject hints, string path, string label, string placeholder, string kind)
+    private static void Hint(JsonObject hints, Guid entry, string path, string label, string placeholder, string kind)
     {
-        var hint = hints[path]?.AsObject() ?? throw new Xunit.Sdk.XunitException($"No hint for {path}: {hints.ToJsonString()}");
+        var key = $"{entry}:{path}";
+        var hint = hints[key]?.AsObject() ?? throw new Xunit.Sdk.XunitException($"No hint for {key}: {hints.ToJsonString()}");
         Assert.Equal((label, placeholder, kind), ((string?)hint["label"], (string?)hint["placeholder"], (string?)hint["kind"]));
     }
 
@@ -74,13 +75,13 @@ public sealed class PreviewHintTests
         Assert.Contains("Aronia-Hints", reply.Header("Vary")!, StringComparison.Ordinal);
         var fields = reply.Json["fields"]!;
         var hints = Hints(reply.Json);
-        Assert.False(hints.ContainsKey("heading"));
-        Hint(hints, "summary", "Summary", "Say what it's about in a sentence or two", "text");
-        Hint(hints, "body", "Text", "Start writing, or type / for headings, lists and quotes", "richText");
+        Assert.False(hints.ContainsKey($"{Ridge}:heading"));
+        Hint(hints, Ridge, "summary", "Summary", "Say what it's about in a sentence or two", "text");
+        Hint(hints, Ridge, "body", "Text", "Start writing, or type / for headings, lists and quotes", "richText");
 
         // A selection carries hints for the selected empty fields only.
         var selected = (await host.Query.GetJson($"{path}&select=summary", Marked(token))).Expect(HttpStatusCode.OK).Json;
-        Hint(Hints(selected), "summary", "Summary", "Say what it's about in a sentence or two", "text");
+        Hint(Hints(selected), Ridge, "summary", "Summary", "Say what it's about in a sentence or two", "text");
         Assert.Single(Hints(selected));
 
         // The same map in a batch's sub-queries (sayings from the source's own request header), and the response says so.
@@ -91,12 +92,12 @@ public sealed class PreviewHintTests
         };
         var batched = (await host.Query.PostJson("batch", batch, Marked(token))).Expect(HttpStatusCode.OK);
         Assert.Equal("on", batched.Header("Aronia-Hints"));
-        Hint(Hints(batched.Json["page"]!["entry"]!), "summary", "Summary", "Say what it's about in a sentence or two", "text");
+        Hint(Hints(batched.Json["page"]!["entry"]!), Ridge, "summary", "Summary", "Say what it's about in a sentence or two", "text");
         Assert.All(batched.Json["list"]!["items"]!.AsArray(), item =>
         {
             if ((string?)item!["id"] == Ridge.ToString())
             {
-                Hint(Hints(item), "summary", "Summary", "Say what it's about in a sentence or two", "text");
+                Hint(Hints(item), Ridge, "summary", "Summary", "Say what it's about in a sentence or two", "text");
             }
         });
 
@@ -112,7 +113,7 @@ public sealed class PreviewHintTests
         var readers = host.Services.GetRequiredService<SiteReaders>();
         var site = await readers.OpenAsync(new ReadRequest { Site = "main", Locale = "en", PreviewToken = token, Hints = true }, cancellationToken: Ct);
         var entry = await site.EntryAsync<Article>(Ridge, cancellationToken: Ct);
-        Hint(Hints(entry!.Document), "summary", "Summary", "Say what it's about in a sentence or two", "text");
+        Hint(Hints(entry!.Document), Ridge, "summary", "Summary", "Say what it's about in a sentence or two", "text");
         var plainSite = await readers.OpenAsync(new ReadRequest { Site = "main", Locale = "en", PreviewToken = token }, cancellationToken: Ct);
         var plainEntry = await plainSite.EntryAsync<Article>(Ridge, cancellationToken: Ct);
         Assert.Null(plainEntry!.Document["sys"]?["hints"]);
@@ -152,19 +153,19 @@ public sealed class PreviewHintTests
         var path = $"entries/{article}?site=main&locale=en";
         var norwegian = await TokenAsync(host, "nb");
         var reply = (await host.Query.GetJson(path, Marked(norwegian))).Expect(HttpStatusCode.OK);
-        Hint(Hints(reply.Json), "summary", "Sammendrag", "Si hva den handler om i en setning eller to", "text");
-        Hint(Hints(reply.Json), "body", "Tekst", "Begynn å skrive, eller skriv / for overskrifter, lister og sitater", "richText");
+        Hint(Hints(reply.Json), article, "summary", "Sammendrag", "Si hva den handler om i en setning eller to", "text");
+        Hint(Hints(reply.Json), article, "body", "Tekst", "Begynn å skrive, eller skriv / for overskrifter, lister og sitater", "richText");
 
         var english = await TokenAsync(host, "en");
-        Hint(Hints((await host.Query.GetJson(path, Marked(english))).Expect(HttpStatusCode.OK).Json), "summary", "Summary", "Say what it's about in a sentence or two", "text");
+        Hint(Hints((await host.Query.GetJson(path, Marked(english))).Expect(HttpStatusCode.OK).Json), article, "summary", "Summary", "Say what it's about in a sentence or two", "text");
 
         // The language defaults to the creator's stored preference, else the model's own.
         (await host.Authoring.PostConfirmed("users", new JsonObject { ["email"] = Kari, ["language"] = "nb", ["delivery"] = "link" })).Expect(HttpStatusCode.Created);
         using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Kari, "Kari", ["content:read"], Ct));
         var chosen = (string)(await kari.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json["secret"]!;
-        Hint(Hints((await host.Query.GetJson(path, Marked(chosen))).Expect(HttpStatusCode.OK).Json), "summary", "Sammendrag", "Si hva den handler om i en setning eller to", "text");
+        Hint(Hints((await host.Query.GetJson(path, Marked(chosen))).Expect(HttpStatusCode.OK).Json), article, "summary", "Sammendrag", "Si hva den handler om i en setning eller to", "text");
         var local = await TokenAsync(host);
-        Hint(Hints((await host.Query.GetJson(path, Marked(local))).Expect(HttpStatusCode.OK).Json), "summary", "Summary", "Say what it's about in a sentence or two", "text");
+        Hint(Hints((await host.Query.GetJson(path, Marked(local))).Expect(HttpStatusCode.OK).Json), article, "summary", "Summary", "Say what it's about in a sentence or two", "text");
 
         // An unknown language is a typed refusal like other inputs.
         var refused = (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true, ["language"] = "de" })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
@@ -221,6 +222,6 @@ public sealed class PreviewHintTests
         var token = await TokenAsync(host, "en", published: true);
         var reply = (await host.Query.GetJson($"entries/{Ridge}?site=main&locale=en", Marked(token))).Expect(HttpStatusCode.OK);
         Assert.Equal("on", reply.Header("Aronia-Hints"));
-        Hint(Hints(reply.Json), "summary", "Summary", "Say what it's about in a sentence or two", "text");
+        Hint(Hints(reply.Json), Ridge, "summary", "Summary", "Say what it's about in a sentence or two", "text");
     }
 }

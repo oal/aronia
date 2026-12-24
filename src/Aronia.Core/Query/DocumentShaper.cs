@@ -451,7 +451,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 sys["requestedLocale"] = node.RequestedLocale;
                 if (scope.Hints && node.Type is { } hintType)
                 {
-                    sys["hints"] = HintMarker.Hints(Schema, hintType, node.Fields, scope.Reader, scope.PreviewLanguage, _removed, node.Selection);
+                    sys["hints"] = HintMarker.Hints(Schema, hintType, node.Fields, node.Hit.EntryId, scope.Reader, scope.PreviewLanguage, _removed, node.Selection);
                 }
             }
         }

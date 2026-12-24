@@ -188,7 +188,7 @@ public sealed class SiteOnlyDatabaseTests
         // Field hints write nothing and work on a read-only user: the preview's hints for an empty field come with the read.
         var hints = await SendAsync(app, $"/__aronia/api/query/v1/entries/{Id("chutney")}?site=main&locale=en&select=intro", headers: [("Authorization", "Bearer " + token), ("Aronia-Hints", "1")]);
         Assert.True(hints.Status == HttpStatusCode.OK, hints.Text);
-        var hint = hints.Json["sys"]!["hints"]!["intro"]!;
+        var hint = hints.Json["sys"]!["hints"]![$"{Id("chutney")}:intro"]!;
         Assert.Equal(("Intro", "What the story is about", "text"), ((string?)hint["label"], (string?)hint["placeholder"], (string?)hint["kind"]));
         var noHints = await SendAsync(app, $"/__aronia/api/query/v1/entries/{Id("chutney")}?site=main&locale=en&select=intro", headers: [("Authorization", "Bearer " + token)]);
         Assert.Equal(HttpStatusCode.OK, noHints.Status);

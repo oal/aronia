@@ -2148,8 +2148,9 @@ from that entry's root, so a click opens the shared entry.
 ### Field hints
 
 A preview read that sends `Aronia-Hints: 1` with its preview token gets `sys.hints` on every shaped entry
-document: an object by field path (`heading`, `seo.title`, `sections[k:7Hq2].headline`, `body[k:q].text`)
-of `{ "label", "placeholder", "kind" }` (`kind`: `text`, `richText`, `asset` or `components`), for each
+document: an object keyed `{entryId}:{path}` (`{entryId}` its own, or a shared component's entry, with the path
+from that entry's root: `heading`, `seo.title`, `sections[k:7Hq2].headline`, `body[k:q].text`; no locale in
+the key) of `{ "label", "placeholder", "kind" }` (`kind`: `text`, `richText`, `asset` or `components`), for each
 selected field that is present in the document, empty, readable by the reader, not `[Hidden]`, `[Retired]`
 or `[ReadOnly]`, and declares a placeholder (`[Display(Placeholder)]` or a label file's
 `{type}.{field}:placeholder`, `{object}.{field}:placeholder`; same keys and fallback as the admin,
