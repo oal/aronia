@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Postgres;
 using Aronia.Query;
 using Aronia.Search;
 using Aronia.TestStorage;
@@ -127,6 +128,34 @@ public sealed class SearchStackCapTests
             """));
     }
 
+    private static async Task SeedTinyDraftsAsync(AroniaTestHost host, int count)
+    {
+        const string seed = """'{"kind":"system","id":"seed"}'""";
+        await Database.ExecuteAsync(host, TestDb.Either($$"""
+            INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT ('019e0000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', {{seed}}::jsonb
+            FROM generate_series(1, {{count}}) n;
+            INSERT INTO aronia.draft_documents (layer_id, site_id, entry_id, locale, type, visibility, doc, schema_hash, etag)
+            SELECT '00000000-0000-0000-0000-000000000000'::uuid, 'docs', ('019e0000-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, 'en', 'article', 'public',
+                jsonb_build_object('id', '019e0000-0000-7000-8000-' || lpad(n::text, 12, '0'), 'type', 'article', 'locale', 'en',
+                    'sys', jsonb_build_object('title', 'Draft ' || n, 'url', '/en/draft-' || n),
+                    'fields', jsonb_build_object('heading', 'Draft ' || n, 'summary', 'nothing here', 'publishedOn', '2027-01-01')),
+                'seed', 'etag-' || n
+            FROM generate_series(1, {{count}}) n;
+            """, $$"""
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {{count}})
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT printf('019e0000-0000-7000-8000-%012d', i), 'article', 'docs', 'active', '2026-01-01T00:00:00.000000Z', {{seed}} FROM n;
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {{count}})
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, visibility, doc, schema_hash, etag)
+            SELECT '00000000-0000-0000-0000-000000000000', 'docs', printf('019e0000-0000-7000-8000-%012d', i), 'en', 'article', 'public',
+                json_object('id', printf('019e0000-0000-7000-8000-%012d', i), 'type', 'article', 'locale', 'en',
+                    'sys', json_object('title', 'Draft ' || i, 'url', '/en/draft-' || i),
+                    'fields', json_object('heading', 'Draft ' || i, 'summary', 'nothing here', 'publishedOn', '2027-01-01')),
+                'seed', 'etag-' || i FROM n;
+            """));
+    }
+
     [Fact]
     public async Task The_preview_stack_matches_the_newest_1000_documents_and_filters_before_reading_texts()
     {
@@ -245,5 +274,41 @@ public sealed class SearchStackCapTests
         Assert.Equal(1000, ids.Count);
         Assert.Contains("019d0000-0000-7000-8000-000000000001", ids);
         Assert.DoesNotContain("00000000-0000-7000-8000-000000000002", ids);
+    }
+
+    [Fact]
+    public async Task The_whole_preview_stack_search_shares_one_deadline()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres statement_timeout; SQLite reads happen in process.");
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:StatementTimeout"] = "00:00:01" });
+        await SeedTinyDraftsAsync(host, 450);
+        var store = (PostgresQueryStore)host.Services.GetRequiredService<PostgresStorage>().Query;
+        var elapsed = TimeSpan.Zero;
+        store.SearchElapsed = () => elapsed;
+        store.AfterStackBatch = () => elapsed = TimeSpan.FromSeconds(2);
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: true);
+        (await host.Query.GetJson("search?site=docs&type=article&q=nomatchword&limit=20", PreviewTests.With(token)))
+            .Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "queryTimeout");
+
+        // The next search is unharmed: the setting was local to the transaction and left with it.
+        store.SearchElapsed = null;
+        store.AfterStackBatch = null;
+        (await host.Query.GetJson("search?site=docs&type=article&q=nomatchword&limit=20", PreviewTests.With(token)))
+            .Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_zero_preview_stack_statement_timeout_is_off()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres statement_timeout; SQLite reads happen in process.");
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:StatementTimeout"] = "00:00:00" });
+        await SeedTinyDraftsAsync(host, 450);
+        var store = (PostgresQueryStore)host.Services.GetRequiredService<PostgresStorage>().Query;
+        var elapsed = TimeSpan.Zero;
+        store.SearchElapsed = () => elapsed;
+        store.AfterStackBatch = () => elapsed = TimeSpan.FromSeconds(2);
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: true);
+        (await host.Query.GetJson("search?site=docs&type=article&q=nomatchword&limit=20", PreviewTests.With(token)))
+            .Expect(HttpStatusCode.OK);
     }
 }

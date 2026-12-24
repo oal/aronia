@@ -1599,8 +1599,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   outside them. A batch sent with an `Authorization` header is never publicly cacheable, whatever its sub-queries
   returned (an invalid token included), and neither is one with an `unauthenticated` or `refused` sub-query.
 - **Statement timeout:** Query API statements run with a `statement_timeout` (`Aronia:Query:StatementTimeout`, default
-  5 s, zero turns it off; a separate connection pool from operations). A read that runs longer is
-  `unavailable`/`queryTimeout` (in a batch, that sub-query's problem).
+  5 s, zero turns it off; a separate connection pool from operations). A search's statements share one deadline, each
+  getting the time left; a read that runs longer is `unavailable`/`queryTimeout` (in a batch, that sub-query's problem).
 - **Search:** `GET /search?site=&locale=&q=&type=&where=&mode=&select=&limit=&cursor=&snippet=&prefix=` returns `{ items, next }`, entries
   shaped like a listing's, best match first: `ts_rank_cd` over the search document (the title at weight A and the
   `[Searchable(Weight)]` fields at theirs, rich text by its text nodes, including those of a page's embedded components and

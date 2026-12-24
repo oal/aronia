@@ -12,14 +12,24 @@ namespace Aronia.Postgres;
 /// redirects and prefix redirects), published documents and the breadcrumb trail. Reads run outside the executor, in
 /// autocommit.
 /// </summary>
-internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes, KeptPlans plans) : IQueryStore
+internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes, KeptPlans plans, TimeSpan? statementTimeout = null) : IQueryStore
 {
+    private readonly TimeSpan _statementTimeout = statementTimeout ?? QueryOptions.DefaultStatementTimeout;
+
+    /// <summary>Test seam: the time since a search began, instead of the real clock.</summary>
+    internal Func<TimeSpan>? SearchElapsed { get; set; }
+
+    /// <summary>Test seam: runs after a stack search's batch, before its next statement.</summary>
+    internal Action? AfterStackBatch { get; set; }
+
+    /// <summary>The problem a read that ran out of time answers.</summary>
+    private static ProblemException QueryTimeoutProblem() =>
+        Fail.Unavailable(UnavailableReason.QueryTimeout, "The query took longer than the Query API allows.",
+            "Narrow it: a smaller limit, a more selective where, fewer expansions, or a less common search word.");
+
     /// <summary>A read cancelled by the Query API's <c>statement_timeout</c> (not by the caller) as the problem it is.</summary>
     private static ProblemException? Timeout(Exception ex, CancellationToken ct) =>
-        ex is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } && !ct.IsCancellationRequested
-            ? Fail.Unavailable(UnavailableReason.QueryTimeout, "The query took longer than the Query API allows.",
-                "Narrow it: a smaller limit, a more selective where, fewer expansions, or a less common search word.")
-            : null;
+        ex is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } && !ct.IsCancellationRequested ? QueryTimeoutProblem() : null;
 
     private static RouteRow MapHolder(NpgsqlDataReader r) =>
         new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4), r.GetTime(5))
@@ -42,7 +52,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var prefixes = Aronia.Content.RoutePaths.Prefixes(path);
         // One connection for both steps, unless the first goes with other reads' statements.
         await using var connection = _together is { Sent: false } ? null : await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        var here = connection is null ? this : new PostgresQueryStore(dataSource, writes, plans) { _connection = connection };
+        var here = connection is null ? this : new PostgresQueryStore(dataSource, writes, plans, _statementTimeout) { _connection = connection };
         if (await HolderAsync(here, RouteRow.Canonical).ConfigureAwait(false) is { } canonical)
         {
             return canonical;
@@ -971,25 +981,21 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             prelude = prelude is null ? SearchSql.VectorPrelude : prelude + "; " + SearchSql.VectorPrelude;
         }
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = query.Source is StackSource || prelude is not null
+        // The whole search has one deadline: SET LOCAL statement_timeout is only valid in a transaction, and with it the
+        // setting ends with the transaction, never on the pooled connection.
+        await using var transaction = query.Source is StackSource || prelude is not null || _statementTimeout > TimeSpan.Zero
             ? await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false)
             : null;
+        var run = new SearchRun(connection, transaction, new SearchBudget(_statementTimeout, System.Diagnostics.Stopwatch.GetTimestamp(), SearchElapsed), prelude);
         if (query.Source is StackSource stack && query.Mode != SearchMode.Semantic)
         {
-            await StackMatchDraftsAsync(connection, transaction!, query, stack, ct).ConfigureAwait(false);
+            await StackMatchDraftsAsync(run, query, stack, ct).ConfigureAwait(false);
         }
         var (sql, parameters) = SearchSql.Compile(query);
         var items = new List<DocumentHit>();
         var fallback = new List<bool>();
-        await using (var batch = new NpgsqlBatch(connection, transaction))
+        await using (var batch = run.Begin(sql, parameters))
         {
-            foreach (var setting in prelude?.Split(';', StringSplitOptions.TrimEntries) ?? [])
-            {
-                batch.BatchCommands.Add(new NpgsqlBatchCommand(setting));
-            }
-            var command = new NpgsqlBatchCommand(sql);
-            command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
-            batch.BatchCommands.Add(command);
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await NextResultSetAsync(reader, ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -1033,9 +1039,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             if (bodies.Count > 0)
             {
                 var (headline, headlineParameters) = SearchSql.Headline(query, bodies);
-                await using var command = new NpgsqlCommand(headline, connection, transaction);
-                command.Parameters.AddRange(headlineParameters.Select(p => p.Clone()).ToArray());
-                await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                await using var batch = run.Begin(headline, headlineParameters);
+                await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                await NextResultSetAsync(reader, ct).ConfigureAwait(false);
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
                     var at = indices[checked((int)reader.GetInt64(0) - 1)];
@@ -1054,69 +1060,136 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return new DocumentPage(items, null);
     }
 
+    /// <summary>The whole search's one deadline, checked before every statement; null when the timeout is off.</summary>
+    private readonly record struct SearchBudget(TimeSpan Timeout, long Started, Func<TimeSpan>? Elapsed)
+    {
+        public bool Enabled => Timeout > TimeSpan.Zero;
+
+        public int? NextStatementMilliseconds()
+        {
+            if (!Enabled)
+            {
+                return null;
+            }
+            var used = Elapsed?.Invoke() ?? System.Diagnostics.Stopwatch.GetElapsedTime(Started);
+            var left = Timeout - used;
+            if (left <= TimeSpan.Zero)
+            {
+                throw QueryTimeoutProblem();
+            }
+            var ms = left.TotalMilliseconds;
+            return ms >= int.MaxValue ? int.MaxValue : Math.Max(1, (int)Math.Ceiling(ms));
+        }
+    }
+
+    /// <summary>
+    /// Runs a search's statements in its transaction. The prelude is sent right after the transaction begins with the
+    /// first statement, and each statement (with its parameters) is sent in one round trip preceded by
+    /// <c>SET LOCAL statement_timeout</c> for the time the whole search has left.
+    /// </summary>
+    private sealed class SearchRun(NpgsqlConnection connection, NpgsqlTransaction? transaction, SearchBudget budget, string? prelude)
+    {
+        private bool _preludeSent;
+
+        public NpgsqlBatch Begin(string sql, IReadOnlyList<NpgsqlParameter>? parameters = null)
+        {
+            var timeout = budget.NextStatementMilliseconds();
+            var batch = new NpgsqlBatch(connection, transaction);
+            if (!_preludeSent)
+            {
+                foreach (var setting in prelude?.Split(';', StringSplitOptions.TrimEntries) ?? [])
+                {
+                    if (setting.Length > 0)
+                    {
+                        batch.BatchCommands.Add(new NpgsqlBatchCommand(setting));
+                    }
+                }
+                _preludeSent = true;
+            }
+            if (timeout is { } ms)
+            {
+                batch.BatchCommands.Add(new NpgsqlBatchCommand(
+                    "SET LOCAL statement_timeout = " + ms.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            }
+            var command = new NpgsqlBatchCommand(sql);
+            if (parameters is not null)
+            {
+                command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
+            }
+            batch.BatchCommands.Add(command);
+            return batch;
+        }
+
+        public async ValueTask ExecuteAsync(string sql, IReadOnlyList<NpgsqlParameter>? parameters, CancellationToken ct)
+        {
+            await using var batch = Begin(sql, parameters);
+            await batch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask<long> ScalarLongAsync(string sql, IReadOnlyList<NpgsqlParameter> parameters, CancellationToken ct)
+        {
+            await using var batch = Begin(sql, parameters);
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+            return await reader.ReadAsync(ct).ConfigureAwait(false) ? reader.GetInt64(0) : 0;
+        }
+    }
+
+    /// <summary>A stack draft's key, read in order from the admitted drafts once per search.</summary>
+    private readonly record struct StackDraftKey(string? SiteId, Guid EntryId, string Locale);
+
     /// <summary>How many stack drafts are read and matched in one batch.</summary>
     private const int StackBatch = 200;
 
     /// <summary>
-    /// Reads the stack's own documents (drafts, merged overlays and stored version overlays) newest first, in bounded
-    /// batches, matches each batch in Postgres and keeps only its matches with the vectors built once for them. The search
-    /// caps its matches at <see cref="SearchSql.MaxCandidates"/>, newest first: the walk stops once the draft matches plus
-    /// the published matches at or above the batch's oldest entry id reach the cap (unread drafts are older, so they cannot
+    /// Reads the stack's admitted draft keys in order once, then reads their documents in bounded batches, newest first,
+    /// matches each batch in Postgres and keeps only its matches with the vectors built once for them. The search caps its
+    /// matches at <see cref="SearchSql.MaxCandidates"/>, newest first: the walk stops once the draft matches plus the
+    /// published matches at or above the batch's oldest entry id reach the cap (unread drafts are older, so they cannot
     /// enter the newest candidates), or when the admitted drafts run out. Only documents the reader's visibility admits
     /// and the query's type and <c>where</c> admit are read; each is cut to its searchable roots
     /// (<see cref="SearchRules.RootKeys"/>) like the published indexer reads a published document.
     /// </summary>
-    private static async Task StackMatchDraftsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, SearchQuery query, StackSource stack,
-        CancellationToken ct)
+    private async Task StackMatchDraftsAsync(SearchRun run, SearchQuery query, StackSource stack, CancellationToken ct)
     {
-        await using (var create = new NpgsqlCommand(
+        await run.ExecuteAsync(
             "CREATE TEMP TABLE search_stack_matches (site_id text, entry_id uuid NOT NULL, locale text NOT NULL, v tsvector NOT NULL, w tsvector) ON COMMIT DROP",
-            connection, transaction))
-        {
-            await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-        Guid? before = null;
+            null, ct).ConfigureAwait(false);
+        var keys = await StackAdmittedDraftKeysAsync(run, query, stack, ct).ConfigureAwait(false);
         var matches = 0;
-        while (matches < SearchSql.MaxCandidates)
+        for (var at = 0; at < keys.Count && matches < SearchSql.MaxCandidates; at += StackBatch)
         {
-            var (textsJson, last, count) = await StackDraftTextsBatchAsync(connection, transaction, query, stack, before, StackBatch, ct).ConfigureAwait(false);
-            if (count == 0)
-            {
-                break;
-            }
+            var batch = keys.GetRange(at, Math.Min(StackBatch, keys.Count - at));
+            var textsJson = await StackDraftTextsBatchAsync(run, query, stack, batch, ct).ConfigureAwait(false);
             var (matchSql, matchParameters) = SearchSql.StackMatchBatch(query, textsJson);
-            await using (var match = new NpgsqlCommand(matchSql, connection, transaction))
+            await using (var match = run.Begin(matchSql, matchParameters))
             {
-                match.Parameters.AddRange(matchParameters.Select(p => p.Clone()).ToArray());
-                matches += await match.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                await using var reader = await match.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    matches++;
+                }
             }
-            if (matches >= SearchSql.MaxCandidates || count < StackBatch)
+            if (matches >= SearchSql.MaxCandidates || at + batch.Count >= keys.Count)
             {
                 break;
             }
             // Unread drafts have entry ids below the batch's last (smallest). Once as many matches (draft plus published)
             // as the cap are at or above it, no unread draft can enter the newest MaxCandidates matches.
-            var boundary = last!.Value;
+            var boundary = batch[^1].EntryId;
             var (countSql, countParameters) = SearchSql.StackPublishedMatchCount(query, stack, boundary, SearchSql.MaxCandidates - matches);
-            await using (var published = new NpgsqlCommand(countSql, connection, transaction))
+            var countPublished = await run.ScalarLongAsync(countSql, countParameters, ct).ConfigureAwait(false);
+            if (matches + countPublished >= SearchSql.MaxCandidates)
             {
-                published.Parameters.AddRange(countParameters.Select(p => p.Clone()).ToArray());
-                var countPublished = Convert.ToInt32(await published.ExecuteScalarAsync(ct).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
-                if (matches + countPublished >= SearchSql.MaxCandidates)
-                {
-                    break;
-                }
+                break;
             }
-            before = boundary;
+            AfterStackBatch?.Invoke();
         }
     }
 
-    /// <summary>
-    /// One bounded batch of the stack's own admitted documents, newest first (below <paramref name="before"/> when given):
-    /// each is cut to its searchable roots (<see cref="SearchRules.RootKeys"/>) and its texts sent to Postgres by weight.
-    /// </summary>
-    private static async Task<(string Json, Guid? Last, int Count)> StackDraftTextsBatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        SearchQuery query, StackSource stack, Guid? before, int take, CancellationToken ct)
+    /// <summary>The stack's admitted draft keys, newest first, read once (ids only).</summary>
+    private static async Task<List<StackDraftKey>> StackAdmittedDraftKeysAsync(SearchRun run, SearchQuery query, StackSource stack, CancellationToken ct)
     {
         var parameters = new List<NpgsqlParameter>();
         string Param(NpgsqlParameter p)
@@ -1129,28 +1202,74 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var types = query.Types is { Count: > 0 } wanted ? $" AND d.type = ANY({Param(Sql.TextArray(wanted))})" : "";
         var visibility = query.Visibility is { } seen ? SearchSql.VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
         var where = query.Where is null ? null : " AND " + QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
-        var older = before is not { } after ? "" : $" AND d.entry_id < {Param(Sql.Uuid(after))}";
-        var limit = Param(Sql.Int(take));
+        var sql = $"""
+            SELECT d.site_id, d.entry_id, d.locale
+            FROM {QuerySql.Relation(stack)} d
+            WHERE d.priority > 0 AND (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{where}
+            ORDER BY d.entry_id DESC
+            """;
+        await using var batch = run.Begin(sql, parameters);
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+        var keys = new List<StackDraftKey>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            keys.Add(new StackDraftKey(reader.GetText(0), reader.GetGuid(1), reader.GetString(2)));
+        }
+        return keys;
+    }
+
+    /// <summary>
+    /// One bounded batch of the stack's own admitted documents, by the keys read once: each is cut to its searchable
+    /// roots (<see cref="SearchRules.RootKeys"/>) and its texts sent to Postgres by weight.
+    /// </summary>
+    private static async Task<string> StackDraftTextsBatchAsync(SearchRun run, SearchQuery query, StackSource stack, IReadOnlyList<StackDraftKey> batch,
+        CancellationToken ct)
+    {
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return "$" + parameters.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        var sites = Param(Sql.NullableTextArray(batch.Select(k => k.SiteId)));
+        var entries = Param(Sql.UuidArray(batch.Select(k => k.EntryId)));
+        var locales = Param(Sql.TextArray(batch.Select(k => k.Locale)));
         var cut = new DocumentFieldCut(query.Fields.EntryTypes.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)query.Fields.RootKeys(f.Key), StringComparer.Ordinal));
         var document = DocumentCutSql.Text("x", "x.type", cut, p => Param(p));
         var rows = new JsonArray();
-        Guid? last = null;
-        await using var command = new NpgsqlCommand(
-            $"""
-            SELECT x.site_id, x.entry_id, x.locale, x.type, x.head -> 'sys' ->> 'title', {document}
-            FROM (
-                SELECT d.* FROM {QuerySql.Relation(stack)} d
-                WHERE d.priority > 0 AND (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{where}{older}
-                ORDER BY d.entry_id DESC
-                LIMIT {limit}
-            ) x
-            """, connection, transaction);
-        command.Parameters.AddRange(parameters.ToArray());
+        // Without an overlay the stack's own documents are its layers' rows: reading them by the batch's keys uses the
+        // entry index, where going through the stack's whole relation repeats its walk for every batch.
+        var sql = stack.Overlay is { HasDocuments: true }
+            ? $"""
+                SELECT x.site_id, x.entry_id, x.locale, x.type, x.head -> 'sys' ->> 'title', {document}
+                FROM (
+                    SELECT d.* FROM {QuerySql.Relation(stack)} d
+                    JOIN unnest({sites}::text[], {entries}::uuid[], {locales}::text[]) AS k(site_id, entry_id, locale)
+                      ON d.entry_id = k.entry_id AND d.locale = k.locale AND d.site_id IS NOT DISTINCT FROM k.site_id
+                    WHERE d.priority > 0
+                ) x
+                """
+            : $"""
+                SELECT x.site_id, x.entry_id, x.locale, x.type, x.head -> 'sys' ->> 'title', {document}
+                FROM (
+                    SELECT DISTINCT ON (dd.site_id, dd.entry_id, dd.locale, dd.type)
+                           dd.site_id, dd.entry_id, dd.locale, dd.type, dd.doc, dd.head, dd.tombstone, layer.n AS priority
+                    FROM draft_documents dd
+                    JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
+                    JOIN unnest({sites}::text[], {entries}::uuid[], {locales}::text[]) AS k(site_id, entry_id, locale)
+                      ON dd.site_id IS NOT DISTINCT FROM k.site_id AND dd.entry_id = k.entry_id AND dd.locale = k.locale
+                    WHERE dd.entry_id = ANY({entries}::uuid[])
+                    ORDER BY dd.site_id, dd.entry_id, dd.locale, dd.type, layer.n DESC
+                ) x
+                WHERE NOT x.tombstone
+                """;
+        await using var command = run.Begin(sql, parameters);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await NextResultSetAsync(reader, ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             var (rowSite, entry, rowLocale, type, title) = (reader.GetText(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetText(4));
-            last = entry;
             var (a, b, c, d) = (title ?? "", "", "", "");
             try
             {
@@ -1169,7 +1288,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 ["site_id"] = rowSite, ["entry_id"] = entry.ToString(), ["locale"] = rowLocale, ["a"] = a, ["b"] = b, ["c"] = c, ["d"] = d,
             });
         }
-        return (rows.ToJsonString(), last, rows.Count);
+        return rows.ToJsonString();
     }
 
     /// <summary>How many entries are indexed in one transaction: their texts are held at once, and publishing one of them waits for it.</summary>
@@ -1695,7 +1814,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     /// A stack's reads on a session's connection, in its transaction. Nothing is prepared there: the settings a kept plan is made with
     /// would last as long as the transaction.
     /// </summary>
-    public IStackReads On(NpgsqlConnection session) => new PostgresQueryStore(dataSource, writes, KeptPlans.None) { _connection = session };
+    public IStackReads On(NpgsqlConnection session) => new PostgresQueryStore(dataSource, writes, KeptPlans.None, _statementTimeout) { _connection = session };
 
     public async ValueTask TogetherAsync(IReadOnlyList<Func<IQueryStore, Task>> reads, CancellationToken ct)
     {
@@ -1705,7 +1824,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             return;
         }
         var together = new ReadsTogether();
-        var store = new PostgresQueryStore(dataSource, writes, plans) { _together = together };
+        var store = new PostgresQueryStore(dataSource, writes, plans, _statementTimeout) { _together = together };
         // Each runs until its first statement, which the batch then answers or fails; what a read asks after that, it asks by itself.
         var running = reads.Select(StartAsync).ToList();
         // (Where this store has a connection, the reads must end with the batch: another statement would wait for a second one.)

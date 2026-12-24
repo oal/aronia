@@ -574,7 +574,10 @@ public sealed class NotifySlack : IEventHandler
   by its title from `head`, without a kept snippet text. On Postgres the draft search documents have the same etag guard
   and bounded reread; SQLite reads and writes a batch in one single-writer transaction, so no gap exists there. A
   preview stack's search reads its admitted drafts newest first in bounded batches, cut to their searchable roots and
-  matched in Postgres, instead of every drafted document whole; the 1 000 cap is on matches, not on drafts read. The search text is read once in C# (`SearchTexts`) from the document: the title at weight A, each
+  matched in Postgres, instead of every drafted document whole; the 1 000 cap is on matches, not on drafts read. The
+  whole search shares one deadline (`Aronia:Query:StatementTimeout`): every statement, from the first to the snippet's
+  headline in the same transaction, gets the time left as `SET LOCAL statement_timeout`, so a stack's batches cannot run
+  past it. The search text is read once in C# (`SearchTexts`) from the document: the title at weight A, each
   `[Searchable]` field at its weight (rich text by its text blocks), and the weighted texts are sent to Postgres per
   weight, where `to_tsvector` in `locales.fts_config` of the document's locale turns them into the search vector and
   words; SQLite runs the same C# definition. Rules are keyed by component/object type and field, never by whole path, so

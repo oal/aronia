@@ -325,6 +325,7 @@ internal static class SearchSql
             SELECT b.site_id, b.entry_id, b.locale, b.v, b.w
             FROM batch b
             WHERE {Over(ts.Where, "b.v", "b.w")}
+            RETURNING entry_id
             """;
         return (sql, parameters);
     }
@@ -350,11 +351,21 @@ internal static class SearchSql
         var minimum = Param(Sql.Uuid(minimumEntryId));
         var cap = Param(Sql.Int(limit));
         var where = query.Where is null ? null : QuerySql.CompileWhere(query.Where, query.Source, query.SiteId, parameters);
+        // Only the published rows no stack layer or stored version overlay replaces: reading them directly, instead of
+        // through the stack's whole relation (whose draft branch would be walked for every batch), keeps this look-up small.
+        var stored = stack.Overlay?.Stored is { } layer
+            ? $"""
+                 AND NOT EXISTS (SELECT 1 FROM overlay_documents v WHERE v.layer_id = {QuerySql.Layer(layer)} AND v.entry_id = d.entry_id AND v.locale = d.locale
+                                 AND v.site_id IS NOT DISTINCT FROM d.site_id)
+              """
+            : "";
         var sql = $"""
             SELECT count(*) FROM (
-                SELECT 1 FROM {QuerySql.Relation(stack)} d
-                JOIN search_documents s ON d.priority = 0 AND s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
-                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)}
+                SELECT 1 FROM published_documents d
+                JOIN search_documents s ON s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
+                WHERE NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({QuerySql.Layers(stack)}) AND x.entry_id = d.entry_id AND x.locale = d.locale
+                                  AND x.site_id IS NOT DISTINCT FROM d.site_id){stored}
+                  AND (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility}{(where is null ? "" : " AND " + where)}
                   AND d.entry_id >= {minimum} AND {Over(ts.Where, "s.tsv", "s.words")}
                 LIMIT {cap}
             ) x
