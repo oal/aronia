@@ -1020,7 +1020,10 @@ their anchor ([Routes](#routes)).
 - **Exact matching, then one lower-case retry.** Paths are matched as they are; a miss with an upper-case letter (or a
   locale prefix in another case) is looked up once folded, with a locale prefix written as the site does, and a page's
   address there answers a 301 to its canonical address ([06](06-api.md#endpoints)). Exact routes, manual redirects (410
-  included) and earlier addresses win before it; a retry that would lead back to the path asked is a miss, so it never loops.
+  included) and earlier addresses win before it. A retry whose answer leads back to the path asked is a miss, as is a
+  prefix redirect whose target is at or below its own prefix and at or below the path asked as written (own-origin URLs
+  included), so a retry does not loop through itself. Publishing a chain of live redirects back to its own path is refused
+  as `redirectLoop`; unpublishing a redirect can leave a loop among the remaining redirects.
 - **Some addresses belong to the CMS.** A site that shares a host name with it can't publish a page there
   ([Reserved addresses](#reserved-addresses-m19)).
 - **Both directions are first-class.** URL → entry is `resolve`. Entry → URL is `sys.url` plus `sys.alternates`,

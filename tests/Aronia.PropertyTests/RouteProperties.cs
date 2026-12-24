@@ -143,10 +143,10 @@ public sealed record LimitedMove(int Page, int Parent, bool InChangeset) : Route
 
 /// <summary>
 /// Publishes a manual redirect (301, 302 or 410) from a path or prefix, with upper case in its from or its target (or
-/// neither): a page, or another such redirect path. A target page that is later unpublished exercises a chain that
-/// must end gone or missing rather than loop.
+/// neither): a page, another such redirect path, or one below its own prefix in the other letter case. A target page that
+/// is later unpublished exercises a chain that must end gone or missing rather than loop.
 /// </summary>
-public sealed record ManualRedirect(int From, int To, bool UpperFrom, bool UpperTarget, bool Prefix, bool ToPage, int Status) : RouteCommand;
+public sealed record ManualRedirect(int From, int To, bool UpperFrom, bool UpperTarget, bool Prefix, bool ToPage, int Status, bool BelowPrefix) : RouteCommand;
 
 public static class RoutePrograms
 {
@@ -186,8 +186,8 @@ public static class RoutePrograms
         (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new DiscardEdit(p, d))),
         (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new ChangesetEdit(p, d))),
         (3, Gen.Select(Page, Gen.Int[0, Visibilities.Length - 1], Gen.Bool, (p, v, c) => (RouteCommand)new SetVisibility(p, v, c))),
-        (3, Gen.Select(Slug, Slug, Gen.Bool, Gen.Bool, Gen.Bool, Gen.Bool, Gen.Int[0, 2],
-            (f, t, uf, ut, p, page, k) => (RouteCommand)new ManualRedirect(f, t, uf, ut, p, page, k switch { 0 => 301, 1 => 302, _ => 410 }))),
+        (3, Gen.Select(Slug, Slug, Gen.Bool, Gen.Bool, Gen.Bool, Gen.Bool, Gen.Int[0, 2], Gen.Bool,
+            (f, t, uf, ut, p, page, k, below) => (RouteCommand)new ManualRedirect(f, t, uf, ut, p, page, k switch { 0 => 301, 1 => 302, _ => 410 }, below))),
     ];
 
     /// <summary>Commands on a changeset that stays open across steps, so its derived routes meet everything else (#195).</summary>
@@ -347,6 +347,13 @@ public sealed class RouteProperties
     {
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
         await new RouteRunner(host).RunAsync([new AddDraftPage(0, 1, -1), new Mount(1), new DiscardEdit(1, TakeDown: false)]);
+    }
+
+    [Fact]
+    public async Task A_manual_prefix_redirect_below_its_prefix_in_another_case_ends()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+        await new RouteRunner(host).RunAsync([new ManualRedirect(0, 1, false, false, Prefix: true, ToPage: false, Status: 301, BelowPrefix: true)]);
     }
 }
 
@@ -641,7 +648,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     await AllowedAsync($"entries/{Page(page)}/publish");
                 }
                 break;
-            case ManualRedirect(var from, var to, var upperFrom, var upperTarget, var prefix, var toPage, var status):
+            case ManualRedirect(var from, var to, var upperFrom, var upperTarget, var prefix, var toPage, var status, var belowPrefix):
             {
                 static string Cased(string text, bool upper) => upper ? text.ToUpperInvariant() : text;
                 var fromPath = "/r-" + Cased(RoutePrograms.Slugs[from], upperFrom) + (prefix ? "/*" : "");
@@ -653,7 +660,11 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 else
                 {
                     string target;
-                    if (toPage)
+                    if (prefix && belowPrefix)
+                    {
+                        target = "/" + Cased("r-" + RoutePrograms.Slugs[from], !upperFrom) + "/" + Cased(RoutePrograms.Slugs[to], upperTarget);
+                    }
+                    else if (toPage)
                     {
                         if (await CanonicalPathAsync(Page(to)) is not { } path)
                         {
@@ -1686,24 +1697,37 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 Expect(resolved.Status == HttpStatusCode.OK && (string?)resolved.Json?["entry"]?["id"] == entry.ToString(),
                     $"Resolving '{path}' in {locale} didn't give {entry}: {resolved.Json}");
             }
-            var redirects = new List<string>();
+            var redirects = new List<(string Path, string Kind)>();
             await using (var command = connection.Command(
-                $"SELECT DISTINCT path FROM aronia.routes WHERE kind IN ('redirect', 'prefixRedirect') AND site_id = '{site}' AND locale = '{locale}'"))
+                $"SELECT DISTINCT path, kind FROM aronia.routes WHERE kind IN ('redirect', 'prefixRedirect') AND site_id = '{site}' AND locale = '{locale}'"))
             await using (var reader = await command.ExecuteReaderAsync())
             {
                 while (await reader.ReadAsync())
                 {
-                    redirects.Add(reader.GetString(0));
+                    redirects.Add((reader.GetString(0), reader.GetString(1)));
                 }
             }
             // Every page and redirect address is asked as it is and in the other letter case, following every redirect
             // until it ends at a page, a gone or missing answer, or another host, within a few hops and never in a loop.
             var addresses = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var path in paths.Values.Concat(redirects))
+            foreach (var path in paths.Values)
             {
                 addresses.Add(path);
                 addresses.Add(path.ToUpperInvariant());
                 addresses.Add(path.ToLowerInvariant());
+            }
+            foreach (var (path, kind) in redirects)
+            {
+                addresses.Add(path);
+                addresses.Add(path.ToUpperInvariant());
+                addresses.Add(path.ToLowerInvariant());
+                if (kind == "prefixRedirect")
+                {
+                    var below = path == "/" ? "/a" : path + "/a";
+                    addresses.Add(below);
+                    addresses.Add(below.ToUpperInvariant());
+                    addresses.Add(below.ToLowerInvariant());
+                }
             }
             foreach (var address in addresses)
             {

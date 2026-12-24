@@ -166,10 +166,12 @@ public sealed class LetterCaseRedirectTests
         await Routes.PageAsync(host, "home");
 
         // Direct case: allowed so a static file or another app can answer the target; the engine treats the retry as a
-        // miss when nothing does.
-        await Entries.CreateAndPublishAsync(host, Redirect("/report.pdf", Href("/Report.pdf")));
+        // miss when nothing does, and keeps the redirect entry's cache tag on that miss.
+        var direct = await Entries.CreateAndPublishAsync(host, Redirect("/report.pdf", Href("/Report.pdf")));
         await Entries.CreateAndPublishAsync(host, Redirect("/files/*", Href("/Files")));
-        (await Routes.ResolveAsync(host, "/Report.pdf")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        var directMiss = await Routes.ResolveAsync(host, "/Report.pdf");
+        directMiss.Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Contains($"e:{direct}", directMiss.Header("Cache-Tag")!.Split(','));
         (await Routes.ResolveAsync(host, "/Files/nothing")).Problem(HttpStatusCode.NotFound, "not_found", "route");
         Assert.Equal(("/Files/nothing", 301), await Routes.RedirectAsync(host, "/files/nothing"));
         // Once the target redirect is unpublished, the remaining redirect no longer loops.
@@ -183,6 +185,39 @@ public sealed class LetterCaseRedirectTests
         await Entries.CreateAndPublishAsync(host, Redirect("/loop-first", Href("/LOOP-SECOND")));
         var second = await Entries.CreateAsync(host, Redirect("/loop-second", Href("/LOOP-FIRST")));
         (await host.Authoring.PostJson($"entries/{second}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+    }
+
+    [Fact]
+    public async Task A_prefix_redirect_target_at_or_below_its_prefix_is_a_miss_after_the_retry()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com",
+        });
+        await Routes.PageAsync(host, "home");
+        var files = await Entries.CreateAndPublishAsync(host, Redirect("/files/*", Href("/Files/new")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/docs/*", Href("/DOCS/docs")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/letters/*", Href("/Letters")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/abs/*", Href("https://www.example.com/Abs/new")));
+        await Entries.CreateAndPublishAsync(host, Redirect("/low/*", Href("https://www.example.com/low/new")));
+
+        // The exact path leads to the target once; a retry at or below the target misses instead of adding another segment.
+        Assert.Equal(("/Files/new/a", 301), await Routes.RedirectAsync(host, "/files/a"));
+        var miss = await Routes.ResolveAsync(host, "/Files/new/a");
+        miss.Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Contains($"e:{files}", miss.Header("Cache-Tag")!.Split(','));
+        (await Routes.ResolveAsync(host, "/Files/new/new/a")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Equal(("/DOCS/docs/a", 301), await Routes.RedirectAsync(host, "/docs/a"));
+        (await Routes.ResolveAsync(host, "/DOCS/docs/a")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Equal(("https://www.example.com/Abs/new/a", 301), await Routes.RedirectAsync(host, "/abs/a"));
+        (await Routes.ResolveAsync(host, "/Abs/new/a")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        // A same-case own-origin target below the prefix is ignored even on an exact path.
+        (await Routes.ResolveAsync(host, "/low/new/a")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        // /letters/* -> /Letters keeps redirecting exact paths, and the retry at the target misses directly.
+        Assert.Equal(("/Letters/readme.pdf", 301), await Routes.RedirectAsync(host, "/letters/readme.pdf"));
+        (await Routes.ResolveAsync(host, "/Letters/Readme.PDF")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Empty((await LeadsSomewhere.CompareAsync(host, "main", "/files/a", "/Files/new/a", "/Files/new/new/a", "/docs/a", "/DOCS/docs/a",
+            "/abs/a", "/Abs/new/a", "/low/new/a", "/letters/readme.pdf", "/Letters/Readme.PDF")).Differences);
     }
 
     [Fact]

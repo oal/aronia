@@ -1190,8 +1190,11 @@ is served there, as for any manual redirect. A prefix redirect's location ends w
 has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
 byte that isn't UTF-8 is left. When the path matched only by letter case and the target is on this site, the rest is
 instead lower-cased after decoding once and percent-encoded again (`/Y/%C3%85%41` leads to `/new/%C3%A5a`); when the target
-is another host, it stays as asked. What can't stand in a URL's path (a control character, a space, a letter outside ASCII, a
-backslash) is percent-encoded. Every way to resolve (`resolve?path=`, `resolve?url=`, a batch's `resolve`, GraphQL's, the typed reads'
+is another host, it stays as asked. A prefix redirect whose target is at or below its own prefix does not answer paths at
+or below that target: SQL leaves them out for exact lookups, and the engine applies the same rule to a retry and an
+own-origin absolute target. Publishing a manual prefix redirect like that (for example `/files/*` to `/Files/new`) is allowed and harmless: `/files/a`
+leads once to `/Files/new/a`, and a retry of a path at or below the target misses instead of adding another segment. What
+can't stand in a URL's path (a control character, a space, a letter outside ASCII, a backslash) is percent-encoded. Every way to resolve (`resolve?path=`, `resolve?url=`, a batch's `resolve`, GraphQL's, the typed reads'
 and the Razor front end) matches the path **decoded once**, as a web server decodes it, a query string or fragment cut off:
 `/bl%C3%A5b%C3%A6r` finds the redirect from `/blåbær`, and `/old%20page` the one from `/old page`. `%2F` stays (so `/a%2Fb` is never the
 page at `/a/b`), and so do bytes that aren't UTF-8, so `/a%252Fb` is matched as `/a%2Fb` is. `%3F` and `%23` are characters of the path, and
@@ -1230,10 +1233,14 @@ canonical mode it answers a 301 to the fallback route's own address. The retry m
 address. It runs only after the exact lookup found nothing: a live page, a manual redirect or a 410 (exact or prefix), and
 an earlier address in route history all win first, so `/About` with a manual redirect from `/About` goes where the editor
 said. A page is never served under the other case. A retry that finds something leading back to the path asked (compared
-as asked after decoding, including for an absolute URL on one of the site's own origins) is a miss, so a redirect never
-loops through the retry; a direct manual redirect whose target differs only in letter case is allowed at publish for a
-static file or another app to answer, while a chain through another redirect back to its own path is still refused as
-`redirectLoop`. The answer carries `r:{site}:{locale}` for every locale involved (the asked path's locale too when the
+as asked after decoding, including for an absolute URL on one of the site's own origins) is a miss, and so is a prefix
+redirect whose target is at or below its own prefix and at or below the path asked as written (own-origin targets
+included): a retry does not loop through itself, and a missing `/Files/Readme.PDF` under `/letters/*` to `/Letters` answers
+404 directly instead of taking one more hop to `/Letters/readme.pdf`. A direct manual redirect whose target differs only
+in letter case is allowed at publish for a static file or another app to answer, while a chain through another redirect
+back to its own path is refused as `redirectLoop`. That loop check runs when a redirect is published; unpublishing a
+redirect in a chain can leave a loop among the remaining redirects (for example `/B` to elsewhere, `/a` to `/B` and `/b` to
+`/A`, then unpublishing `/B`, leaves `/A` and `/B` redirecting to each other). The answer carries `r:{site}:{locale}` for every locale involved (the asked path's locale too when the
 retry found something in another locale, and `e:{entry}` for a page) so publishing a page there purges it; a miss with
 upper case carries the tags of both the exact and the folded lookup, including both locales on a site whose paths name
 them. A stored path whose upper case is anywhere but in a locale prefix as the site writes it (a manual redirect's `from`,

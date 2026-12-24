@@ -1137,14 +1137,20 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 {
                     tags.Add($"e:{source}");
                 }
-                return Done(answer with { Location = location, Status = route.Status ?? 301, LocationLocale = targetLocale });
+                return Done(answer with { Location = location, Status = route.Status ?? 301, LocationLocale = targetLocale },
+                    PrefixTargetsAsked(site, route, match, written, askedLocale, targetRoutes));
             }
         }
 
-        AddressAnswer Done(AddressAnswer candidate) =>
-            letterCase && ReturnsTo(site, written, askedLocale, candidate.Location, candidate.LocationLocale)
-                ? new AddressAnswer(askedLocale, path) { Miss = miss }
+        AddressAnswer Done(AddressAnswer candidate, bool prefixMiss = false) =>
+            prefixMiss || (letterCase && ReturnsTo(site, written, askedLocale, candidate.Location, candidate.LocationLocale))
+                ? Missed()
                 : candidate;
+        AddressAnswer Missed() => new(askedLocale, path)
+        {
+            Tags = tags,
+            Miss = [.. miss, .. tags.Where(t => !miss.Contains(t, StringComparer.Ordinal))],
+        };
     }
 
     /// <summary>The redirect another locale has at a path of <paramref name="locale"/>'s that counts there (see its use in resolve).</summary>
@@ -1288,15 +1294,22 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 case { } redirect:
                     var leadsSomewhere = redirect.Route.IsGone || (ByEntry(redirect) ? RedirectTarget(site, redirect.Route, [.. routes[redirect.Route.EntryId]]) is not null
                         : redirect.TargetPrefix is not null || redirect.Route.Location is not null);
-                    if (wasCase && leadsSomewhere && !redirect.Route.IsGone)
+                    if (leadsSomewhere && !redirect.Route.IsGone && (wasCase || redirect.Route.Kind == RouteRow.PrefixRedirect))
                     {
                         var needsTargetRoutes = !(redirect.Route.Kind == RouteRow.PrefixRedirect && redirect.TargetPrefix is not null)
                             && redirect.Route.Location is null && redirect.Route.EntryId != redirect.Route.SourceEntryId;
-                        var (location, targetLocale, _) = RedirectLocation(site, redirect.Route, redirect, written, askedLocale, true,
-                            needsTargetRoutes ? [.. routes[redirect.Route.EntryId]] : []);
-                        if (location is not null && ReturnsTo(site, written, askedLocale, location, targetLocale))
+                        IReadOnlyList<RouteRow> targetRoutes = needsTargetRoutes ? [.. routes[redirect.Route.EntryId]] : [];
+                        if (PrefixTargetsAsked(site, redirect.Route, redirect, written, askedLocale, targetRoutes))
                         {
                             leadsSomewhere = false;
+                        }
+                        else if (wasCase)
+                        {
+                            var (location, targetLocale, _) = RedirectLocation(site, redirect.Route, redirect, written, askedLocale, true, targetRoutes);
+                            if (location is not null && ReturnsTo(site, written, askedLocale, location, targetLocale))
+                            {
+                                leadsSomewhere = false;
+                            }
                         }
                     }
                     leads[index] = leadsSomewhere;
@@ -1316,20 +1329,29 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         return leads;
     }
 
-    /// <summary>Whether a redirect target is a path of this site: relative, on its own host, or an absolute URL on one of its origins.</summary>
-    private bool OnSiteTarget(SiteDefinition site, RequestedPath from, string target, string? askedLocale)
+    /// <summary>
+    /// A redirect target as a path of this site when it is relative, on the visitor's own host, or an absolute URL on one
+    /// of the site's own origins; null on another host or when no address resolves.
+    /// </summary>
+    private RequestedPath? OnSitePath(SiteDefinition site, RequestedPath from, string target, string? askedLocale)
     {
         if (from.Follow(target) is not { } url)
         {
-            return false;
+            return null;
         }
         if (url.Host == RequestedPath.OwnHost)
         {
-            return true;
+            return RequestedPath.OfUrl(url);
         }
         return url.Scheme is "http" or "https" && urlSites?.Match(url) is { } match && match.Site.Id == site.Id
-            && (site.PathsNameLocale || match.Locale is null || match.Locale == askedLocale);
+            && (site.PathsNameLocale || match.Locale is null || match.Locale == askedLocale)
+            ? RequestedPath.OfUrl(url)
+            : null;
     }
+
+    /// <summary>Whether a redirect target is a path of this site: relative, on its own host, or an absolute URL on one of its origins.</summary>
+    private bool OnSiteTarget(SiteDefinition site, RequestedPath from, string target, string? askedLocale) =>
+        OnSitePath(site, from, target, askedLocale) is not null;
 
     /// <summary>
     /// Whether a redirect location leads back to the path that was asked, compared as it was asked after decoding (and as
@@ -1337,7 +1359,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// </summary>
     private bool ReturnsTo(SiteDefinition site, RequestedPath asked, string? askedLocale, string? location, string? locationLocale)
     {
-        if (location is null || asked.Normalized is not { } queried || asked.Follow(location) is not { } url)
+        if (location is null || asked.Normalized is not { } queried)
         {
             return false;
         }
@@ -1345,30 +1367,60 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             return false;
         }
-        RequestedPath target;
-        if (url.Host == RequestedPath.OwnHost)
-        {
-            target = RequestedPath.OfUrl(url);
-        }
-        else if (url.Scheme is "http" or "https" && urlSites?.Match(url) is { } match && match.Site.Id == site.Id
-            && (site.PathsNameLocale || match.Locale is null || match.Locale == askedLocale))
-        {
-            target = RequestedPath.OfUrl(url);
-        }
-        else
-        {
-            return false;
-        }
-        return target.Normalized is { } normalized && string.Equals(normalized, queried, StringComparison.Ordinal);
+        return OnSitePath(site, asked, location, askedLocale)?.Normalized is { } normalized
+            && string.Equals(normalized, queried, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// Where a redirect route sends a visitor, its locale, and whether its target is an entry's live route. A prefix
-    /// redirect found by the letter-case retry lower-cases the rest of the path on this site and keeps it as asked on
-    /// another host.
+    /// Whether a prefix redirect found for the asked path doesn't apply because the path as written is at or below the
+    /// redirect's target, as the SQL rule does for exact paths, and with an absolute URL on one of the site's own origins:
+    /// a target at or below the redirect's own path tells the visitor they are already where it would send them.
+    /// </summary>
+    private bool PrefixTargetsAsked(SiteDefinition site, RouteRow route, RouteMatch match, RequestedPath asked, string? askedLocale,
+        IReadOnlyList<RouteRow> targetRoutes)
+    {
+        if (route.Kind != RouteRow.PrefixRedirect || asked.Normalized is not { } queried)
+        {
+            return false;
+        }
+        var (target, _, _) = RedirectLocationTarget(site, route, match, targetRoutes);
+        if (target is null || OnSitePath(site, asked, target, askedLocale)?.Normalized is not { } targetPath)
+        {
+            return false;
+        }
+        var prefix = RoutePaths.Normalize(route.Path) ?? route.Path;
+        return AtOrBelow(targetPath, prefix, StringComparison.OrdinalIgnoreCase) && AtOrBelow(queried, targetPath, StringComparison.Ordinal);
+    }
+
+    private static bool AtOrBelow(string path, string at, StringComparison comparison) =>
+        at == "/" ? path.StartsWith('/') : path.Equals(at, comparison) || path.StartsWith(at + "/", comparison);
+
+    /// <summary>
+    /// Where a redirect route points, its locale, and whether its target is an entry's live route. A prefix redirect
+    /// found by the letter-case retry lower-cases the rest of the path on this site and keeps it as asked on another host.
     /// </summary>
     private (string? Location, string? Locale, bool TagEntry) RedirectLocation(SiteDefinition site, RouteRow route, RouteMatch match, RequestedPath written,
         string? askedLocale, bool letterCase, IReadOnlyList<RouteRow> targetRoutes)
+    {
+        var (target, targetLocale, entryTarget) = RedirectLocationTarget(site, route, match, targetRoutes);
+        if (target is null)
+        {
+            return (null, null, entryTarget);
+        }
+        var anchor = route.Kind == RouteRow.PrefixRedirect ? match.TargetPrefix : null;
+        var rest = "";
+        if (route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 })
+        {
+            rest = letterCase && OnSiteTarget(site, written, target, askedLocale) ? written.BelowLower(route.Path) : written.Below(route.Path);
+        }
+        var location = anchor is not null ? RouteRow.Join(anchor, rest)
+            : rest.Length > 0 ? target.TrimEnd('/') + "/" + rest : target;
+        return (location, targetLocale, entryTarget);
+    }
+
+    /// <summary>Where a redirect route points (before a prefix redirect's rest is added), its locale, and whether its target is an entry's live route.</summary>
+    private static (string? Target, string? Locale, bool EntryTarget) RedirectLocationTarget(SiteDefinition site, RouteRow route, RouteMatch match,
+        IReadOnlyList<RouteRow> targetRoutes)
     {
         var targetLocale = route.Locale;
         var entryTarget = false;
@@ -1393,18 +1445,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 targetLocale = null;
             }
         }
-        if (target is null)
-        {
-            return (null, null, entryTarget);
-        }
-        var rest = "";
-        if (route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 })
-        {
-            rest = letterCase && OnSiteTarget(site, written, target, askedLocale) ? written.BelowLower(route.Path) : written.Below(route.Path);
-        }
-        var location = anchor is not null ? RouteRow.Join(anchor, rest)
-            : rest.Length > 0 ? target.TrimEnd('/') + "/" + rest : target;
-        return (location, targetLocale, entryTarget);
+        return (target, targetLocale, entryTarget);
     }
 
     /// <summary>What was found for a path, in which locale, and the tags an answer that finds nothing there carries.</summary>

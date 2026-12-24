@@ -303,7 +303,8 @@ The redirect a path that matches nothing exactly answers when the same path fold
 prefix written as the site does) matches a page's or fallback route's address: a page answers a 301 to its canonical
 address, and a fallback route keeps its mode (redirect mode the same status and target, canonical mode a 301 to the
 fallback route's own address). A manual redirect, a 410 or an earlier address at the folded path answers as it does at
-its own path, and a retry that would lead back to the asked path is a miss.
+its own path, and a retry that would lead back to the asked path, or a prefix redirect whose target is at or below the
+path as written, is a miss.
 _Avoid_: Case-insensitive path, spelling redirect
 
 **Slug**:

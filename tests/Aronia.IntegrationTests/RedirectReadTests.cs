@@ -324,10 +324,17 @@ public sealed class RedirectReadTests
         await Entries.CreateAndPublishAsync(host, Redirect("/b", Href("/c")));
         await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = 'https://www.example.com/a?again=1' WHERE path = '/b'");
         Assert.Equal("/a (manual 301) > /b (manual 301) > /a: loop", Trail(await CheckAsync(host, "/a")));
-        // One that never comes back to where it was, but never ends either.
+        // An own-origin target at or below its prefix and the asked path as written is a miss, not a growing chain.
         await Entries.CreateAndPublishAsync(host, Redirect("/deep/*", Href("/other")));
         await Database.ExecuteAsync(host, "UPDATE aronia.routes SET location = 'https://www.example.com/deep/x' WHERE path = '/deep'");
-        var endless = await CheckAsync(host, "/deep/x");
+        Assert.Equal("/deep/x: nothing", Trail(await CheckAsync(host, "/deep/x")));
+        (await Routes.ResolveAsync(host, "/deep/x")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        // One that never comes back to where it was, but never ends either: a chain past the hop limit.
+        for (var i = 0; i < CheckAddress.MaxRedirects + 2; i++)
+        {
+            await Entries.CreateAndPublishAsync(host, Redirect($"/chain-{i}", Href($"/chain-{i + 1}")));
+        }
+        var endless = await CheckAsync(host, "/chain-0");
         Assert.EndsWith(": loop", Trail(endless), StringComparison.Ordinal);
         Assert.InRange(endless["steps"]!.AsArray().Count, CheckAddress.MaxRedirects, CheckAddress.MaxRedirects + 2);
 
