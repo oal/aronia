@@ -1176,6 +1176,10 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   them, so the token's groups never reach an anonymous visitor (and a private site's token still works). Without the
   header the token reads with all its groups, as before. A preview token ignores the header. The response varies on
   `Authorization, Aronia-Visitor-Groups`.
+- **Group names are ASCII.** Every name an operation, `tokens.create`, a read token's visitor header, Razor's
+  `VisitorGroups`, `ReadRequest.VisitorGroups` or content visibility takes is 1 to 64 ASCII characters without spaces,
+  `|`, `&` or `,` (`public` and `signedIn` are implied); a name outside is `usage`/`badInput` naming the group, also
+  where the model declares no groups.
 - **Declared groups** are checked (`tokens.create`'s groups, Razor's `VisitorGroups` and `ReadRequest.VisitorGroups`)
   only when the model declares groups, so a model from before M20 keeps its free-form groups until it declares them.
 - **`restricted`** is 401 `unauthenticated` for a reader who isn't signed in and 403 `refused` for one who is, with

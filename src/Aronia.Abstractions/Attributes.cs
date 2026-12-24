@@ -577,8 +577,8 @@ public static class TextFormats
 /// <summary>
 /// A visibility group: a named set of site visitors that an entry's visibility, a type's minimum and read tokens can
 /// name (docs/spec/04-schema.md#visibility-groups). Declared once per model assembly
-/// (<c>[assembly: VisibilityGroup("members")]</c>). A name starts with a lowercase letter and holds letters, digits and
-/// hyphens; <c>public</c>, <c>signedIn</c> and <c>nobody</c> are reserved. Its label comes from <see cref="Label"/> and the
+/// (<c>[assembly: VisibilityGroup("members")]</c>). A name starts with a lowercase ASCII letter and holds ASCII letters,
+/// digits and hyphens; <c>public</c>, <c>signedIn</c> and <c>nobody</c> are reserved. Its label comes from <see cref="Label"/> and the
 /// <c>Labels.*.resx</c> files (key <c>visibility:{name}</c>).
 /// </summary>
 [AttributeUsage(AttributeTargets.Assembly, Inherited = false, AllowMultiple = true)]

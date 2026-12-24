@@ -337,9 +337,12 @@ responses in every site (`purgeType`: `s:{site}`, `x:{site}` and the type's list
   label and description are the group's English texts, and `Labels.*.resx` translate them under `visibility:{key}` and
   `visibility:{key}:description`. An earlier name is on the group's own attribute (`[RenamedFrom]` takes types and
   members).
-- `ARN0036` refuses a group name that isn't lowercase letters, digits and hyphens starting with a letter, the reserved
-  names (`public`, `signedIn`, `nobody`), a group declared twice or renamed from one still declared, and on a type: a
-  name that isn't declared, `public`, `signedIn` beside groups, or the attribute on a component.
+- `ARN0036` refuses a group name that isn't 1 to 64 ASCII characters: a lowercase ASCII letter, then ASCII letters,
+  digits and hyphens; the reserved names (`public`, `signedIn`, `nobody`), a group declared twice or renamed from one still
+  declared, and on a type: a name that isn't declared, `public`, `signedIn` beside groups, or the attribute on a component.
+  Every group name an operation, a read token, a visitor header or content visibility takes is ASCII only too (1 to 64
+  ASCII characters without spaces, `|`, `&` or `,`; one outside is `usage`/`badInput` naming it), with or without declared
+  groups.
 
 #### Computed values' rules
 

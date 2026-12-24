@@ -89,12 +89,20 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
     /// </summary>
     private void CheckDeclared(IEnumerable<string> groups)
     {
+        var listed = groups.ToList();
+        var invalid = listed.Where(g => g != Reader.SignedInVisibility && !VisibilityGroupNames.IsName(g)).ToList();
+        if (invalid.Count > 0)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"The visitor's groups name {(invalid.Count == 1 ? "a group" : "groups")} that can't be one: {string.Join(", ", invalid.Select(g => $"'{g}'"))}. A group's name is {VisibilityGroupNames.Rule}.",
+                "Leave out names that aren't groups, or declare the group with [assembly: VisibilityGroup].",
+                [new ProblemError("/visitorGroups", "badInput", string.Join(", ", invalid))]);
+        }
         var declared = registry.Schema.VisibilityGroups;
         if (declared.Count == 0)
         {
             return;
         }
-        var unknown = groups.Where(g => !declared.Contains(g)).ToList();
+        var unknown = listed.Where(g => g != Reader.SignedInVisibility && !declared.Contains(g)).ToList();
         if (unknown.Count > 0)
         {
             throw Fail.Usage(UsageReason.BadInput, $"The visitor's groups name {(unknown.Count == 1 ? "a group" : "groups")} the model doesn't declare: {string.Join(", ", unknown)}.",
@@ -198,6 +206,12 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
             throw Fail.Usage(UsageReason.BadInput, $"{VisitorGroupsHeader} names public with groups: public alone is a visitor who isn't signed in.",
                 "Send public alone, or the visitor's groups (signedIn for a visitor in none).",
                 [new ProblemError("/headers/" + VisitorGroupsHeader, "badInput", header)]);
+        }
+        if (named.FirstOrDefault(g => !VisibilityGroupNames.IsName(g)) is { } invalidName)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"{VisitorGroupsHeader} names '{invalidName}', which isn't a visibility group's name ({VisibilityGroupNames.Rule}).",
+                $"Send only the token's group names: name a group with {VisibilityGroupNames.Rule}.",
+                [new ProblemError("/headers/" + VisitorGroupsHeader, "badInput", invalidName)]);
         }
         var missing = named.Where(g => !held.Contains(g)).ToList();
         if (missing.Count > 0)

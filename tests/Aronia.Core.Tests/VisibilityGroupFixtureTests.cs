@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Aronia.Content;
 using Aronia.Operations.Tokens;
 
 namespace Aronia.Core.Tests;
@@ -27,4 +28,14 @@ public sealed class VisibilityGroupFixtureTests
             }
         }
     }
+
+    [Theory]
+    [InlineData("medlemmør")]
+    [InlineData("会員")]
+    public void A_visibility_refuses_a_name_outside_ascii_and_names_it(string name)
+    {
+        var refused = Assert.Throws<ArgumentException>(() => VisibilityRule.Of([name]));
+        Assert.Contains($"'{name}'", refused.Message, StringComparison.Ordinal);
+    }
+
 }

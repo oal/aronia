@@ -56,9 +56,9 @@ public sealed class VisibilityRule : IEquatable<VisibilityRule>
         {
             return list.Count == 1 ? Public : throw new ArgumentException("public can't be combined with other names.");
         }
-        if (list.Any(n => n.Length == 0 || n.Contains('|') || n.Contains('&')))
+        if (list.FirstOrDefault(n => n != SignedInName && !VisibilityGroupNames.IsName(n)) is { } invalid)
         {
-            throw new ArgumentException("A group name can't be empty or contain '|' or '&'.");
+            throw new ArgumentException($"'{invalid}' isn't a visibility group's name ({VisibilityGroupNames.Rule}).");
         }
         return Canonical([list]);
     }
