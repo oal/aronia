@@ -295,6 +295,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - The slug rule exists twice, on purpose: `Routing.Slugify` (core) and `packages/admin/src/model/slug.ts` (the form's
   slug follows the title per keystroke). A change to one is a change to both and to `tests/fixtures/slugs/cases.json`,
   which both suites run (`SlugFixtureTests`, `slug.test.ts`).
+- What a visibility group can be called is written twice, on purpose: `CreateToken.Validate` and `visitorHeader` in `@aronia-cms/client`.
+  A change to one is a change to both and to `tests/fixtures/visibility/groups.json`, which both suites run (`VisibilityGroupFixtureTests`,
+  `visibility.test.ts`). What a model may declare is stricter (`ARN0036`).
 - The link rule exists twice, on purpose: `Markdown.IsSafeHref` (core) and `isSafeHref` in `@aronia-cms/richtext`. A change to one is a
   change to both and to `tests/fixtures/links/cases.json`, which both suites run (`LinkFixtureTests`, `richtext.test.ts`).
 - The entry editor (`packages/admin/src/editor`, M12-A): every field editor is registered in `builtins.ts` (`{ kind,
@@ -363,7 +366,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     `Assert.SkipWhen(SqliteTestStorage.Selected, "why, and where its counterpart is")`. If its rule holds on SQLite too, write the counterpart in `Aronia.Sqlite.Tests`.
     Prefer asserting through operations or the storage contract, which needs neither. A test's own SQL goes through `Database.*` or `TestDb`
     (`tests/Aronia.TestStorage`), which respell Postgres SQL; give both spellings with `TestDb.Of` where that isn't enough.
-  - A change to the system schema is a new file in both `Migrations` folders (in one, when the other has nothing like it: a setting of a Postgres function, say), numbered on from the baselines (Postgres' 0021, SQLite's 0009), after which older versions refuse to start on the database
+  - A change to the system schema is a new file in both `Migrations` folders (in one, when the other has nothing like it: a setting of a Postgres function, say), numbered on from the baselines (Postgres' 0021, SQLite's 0009; a number another branch took is skipped, never reused), after which older versions refuse to start on the database
     (`NewerDatabase` in the core, asked by both providers' migrators; `Aronia:Storage:AllowNewerDatabase`, [02](docs/spec/02-architecture.md#rolling-back-aronia)). A new or changed index on SQLite is also a row in `Statistics.cs`. SQLite plans by those numbers alone: a table without any
     is read by whichever index comes first. `ManyPagesTests` counts each statement's steps when a page or mount with many pages below it moves, with changesets approved, and when many pages of one parent are published; give a new way to move pages a line there. A change to an invariant
     in `Invariants.cs` is a change to `SqliteChecks.cs`, and an answer both storages must give alike can be a fixture
@@ -396,6 +399,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`SchemaAnalysis.HoldsRemovedAsync`), never for a step that only reshapes: a host that goes on making entries would use up the four attempts.
   Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
   transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
+- A text an index holds needs a bound, which Postgres' btree indexes have (2 704 bytes an entry) and SQLite's don't (#582): a field's is `FieldValues.MaxIndexedBytes`
+  (`FieldSchema.IndexesText`; `FieldValues.Check`, and `SchemaAnalysis` for a step that makes an index), a path's `RoutePaths.MaxBytes`. A new index over text someone
+  writes, a second one on the same field included, goes by one of them or cuts it, and joins `IndexedTextTests`, whose texts are random: what compresses fits by luck.
 - A stored key can have changed hands (#345, [04](docs/spec/04-schema.md#reading-old-versions)): whatever reads a version's stored `Data` runs `SchemaHistory.Rekey`
   with its schema hash first (`EntryLoader` does for what it loads), and stamps new versions with `ctx.VersionHash`. What finds stored values by key in SQL or
   in versions as written asks `FieldSchema.VersionKeys`, what reads rekeyed values, drafts or documents `ReadKeys`, and names in input `GoesBy`. Drafts and documents carry no
@@ -461,6 +467,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `withoutMarks` in `packages/client/src/marks.ts` (the client can't import the preview package, which depends on it).
   A change to the mark's form or the clean rule is a change to all three and to `tests/fixtures/stega/cases.json`,
   which every suite runs (`StegaFixtureTests`, `stega.test.ts`, `marks.test.ts`).
+- A site's protective headers ([09](docs/spec/09-security.md#a-sites-pages)) are written twice, on purpose: `packages/client/src/security.ts` (the TanStack Start and Astro adapters) and
+  `Aronia.Razor`'s `SiteHeaders`. A change to one is a change to both and to `tests/fixtures/security/cases.json` (`security.test.ts`, `FixtureTests.Security`). The policy is opt-in (`contentSecurity`; who may frame the site is `frameAncestors`, with or without it), and
+  every starter and sample opts in, so nothing they show may need an inline script; no nonce may reach a visitor (pages are cached). `scripts/site-browser.mjs` (`checkSite`) is the browser's proof:
+  `e2e-template.sh` and `e2e-razor.sh` run it on each front end, in development and built; a new starter page joins its list there.
+- An npm version enters `pnpm-lock.yaml` three days after its release at the earliest (`minimumReleaseAge`; a frozen install fails on a newer one): the urgent exception is in
+  [CONTRIBUTING.md](CONTRIBUTING.md#dependencies).
 - Where a component's fields are addressed for editing on the page is written three times, on purpose: `StegaMarker` (the engine's
   marks), `ViewOf.ScopeOf` (`Aronia.Razor`) and `componentScope` in `@aronia-cms/preview`'s `editable.ts`. A change to one is a
   change to all three and to `tests/fixtures/addresses/cases.json`, which every suite runs (`AddressFixtureTests`,
@@ -656,7 +668,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   actions only; a new way to place or publish a tree page keeps it in step (the route programs' invariant fails
   otherwise). A direct read of something live the reader isn't admitted to answers `QueryResult.RestrictedRead`; every
   other read leaves it out. The visitor header's `public` is a visitor who isn't signed in: front ends that read with
-  one token for every visitor send it (`withVisitor(null)`), or the token's groups reach them.
+  one token for every visitor send it (`withVisitor(null)`), or the token's groups reach them. Every client an adapter hands out is made so; a new export of
+  an adapter joins its `visitor.test.ts`.
 - Restricted files (M20-C, `Media/RestrictedAssets.cs`): a restricted asset's file is served only with `access`, which
   the engine appends where it makes an asset URL for a reader who sees the asset (`ReadScope.RestrictedAssets`, set by
   `ReadScopes` for any reader who sees more than public content; `ExpandOptions.RestrictedAssets` for stubs, with the
@@ -1135,7 +1148,7 @@ its README has the steps). `cms.Dockerfile` pins the SDK image whose runtime the
 move. A new project the host references outside `src/`, or a file a build reads from elsewhere in the repository, needs a
 `COPY` there.
 
-The front end (`samples/web`, TanStack Start) reads the host from `ARONIA_URL` (default `http://localhost:5180`):
+The front end (`samples/web`, TanStack Start) reads the host from `ARONIA_URL` (default `http://localhost:5180` in development; a production build doesn't start without it):
 
 ```sh
 pnpm install && pnpm build                       # at the repository root

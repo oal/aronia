@@ -74,7 +74,7 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
 
     public async ValueTask LockRoleManagersAsync(CancellationToken ct) => await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
 
-    internal const string RoleGrantColumns = "user_id, role, source, created_at, granted_by, local_developer, site, subtree, types, locales, own_only";
+    internal const string RoleGrantColumns = "user_id, role, source, created_at, granted_by, local_developer, site, subtree, types, locales, own_only, confirmed_at";
 
     private static UserGrantRow MapRoleGrant(SqliteDataReader r) => MapRoleGrant(r, 0);
 
@@ -84,6 +84,7 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
         {
             GrantedBy = r.IsDBNull(at + 4) ? null : r.GetActor(at + 4),
             LocalDeveloper = r.GetBoolean(at + 5),
+            ConfirmedAt = r.GetTimeOrNull(at + 11),
             Limits = new GrantLimits
             {
                 Site = r.GetText(at + 6),
@@ -96,6 +97,9 @@ internal sealed partial class SqliteIdentityStore(SqliteSession session) : Sqlit
 
     public async ValueTask<IReadOnlyList<UserGrantRow>> GetGrantsAsync(string userId, CancellationToken ct) =>
         await ListAsync($"SELECT {RoleGrantColumns} FROM grants WHERE user_id = $1 ORDER BY role, source, limits_key", MapRoleGrant, ct, Sql.Text(userId)).ConfigureAwait(false);
+
+    public ValueTask ConfirmGrantsAsync(string userId, string source, DateTimeOffset at, CancellationToken ct) =>
+        WriteAsync("UPDATE grants SET confirmed_at = $3 WHERE user_id = $1 AND source = $2", ct, Sql.Text(userId), Sql.Text(source), Sql.Time(at));
 
     public async ValueTask<IReadOnlyList<UserGrantRow>> DeleteSiteGrantsAsync(string site, CancellationToken ct) =>
         await WriteListAsync($"DELETE FROM grants WHERE site = $1 OR subtree IN (SELECT id FROM entries WHERE site_id = $1) RETURNING {RoleGrantColumns}",

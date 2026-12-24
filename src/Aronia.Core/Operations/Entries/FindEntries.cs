@@ -193,7 +193,7 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
                 $"The content types are: {string.Join(", ", ctx.Schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key))}.")).Key).ToList() : null;
         if (op.Site is { } site && (ctx.Schema.FindSite(site) is null || !ctx.Actor.ReadsSite(site)))
         {
-            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"The sites are: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"The sites are: {ctx.SiteIds}.");
         }
         if (op.Locale is { } wanted && !ctx.Schema.AllLocales.Contains(wanted))
         {

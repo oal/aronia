@@ -42,7 +42,14 @@ public sealed record AuthorizeRequest(
 }
 
 /// <summary>A request waiting on the consent page: who signed in, for which client, asking for what, and whether they have any access here.</summary>
-public sealed record PendingConsent(Guid Id, UserRow User, AuthorizeRequest Request, string Csrf, IReadOnlyList<string> Offered, bool HasAccess);
+public sealed record PendingConsent(Guid Id, UserRow User, AuthorizeRequest Request, string Csrf, IReadOnlyList<string> Offered, bool HasAccess)
+{
+    /// <summary>The providers (as people see them called) whose mapped roles won't count for the connection until the person signs in through them again.</summary>
+    public IReadOnlyList<string> SignInAgain { get; init; } = [];
+
+    /// <summary>Likewise, of providers that aren't configured here any more: signing in can't bring those back.</summary>
+    public IReadOnlyList<string> RemovedProviders { get; init; } = [];
+}
 
 /// <summary>A request on the sign-in page (before anyone signed in): its id, CSRF value, client, and a passkey ceremony's state.</summary>
 public sealed record SigningIn(Guid Id, AuthorizeRequest Request, string Csrf, string? Ceremony);
@@ -437,9 +444,16 @@ public sealed partial class AuthorizationServer(
             : firstParty ? CliClient(issuer) : await clients.ResolveAsync((string?)row.Request["clientId"], AllowLoopbackClients, cancellationToken).ConfigureAwait(false);
         var request = RequestOf(row, client, issuer, firstParty);
         // Only what the user's own grants allow is offered (content:read always, so a user without access sees why).
-        var userAccess = await AccessGrants.LoadAsync(session.Identity, access, user.Id, cancellationToken).ConfigureAwait(false);
+        // Roles a provider hasn't confirmed lately are offered too: the connection works with them once the person signs in there again.
+        var userAccess = await AccessGrants.LoadAsync(session.Identity, access, user.Id, at: null, cancellationToken).ConfigureAwait(false);
+        var asConnection = await AccessGrants.LoadAsync(session.Identity, access, user.Id, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         var offered = request.Scopes.Where(s => Offers(s, userAccess.Permissions)).ToList();
-        return new PendingConsent(id, user, request, row.Csrf, offered, userAccess.Any);
+        var lapsed = Actor.LapsedOf(asConnection, access, offered);
+        return new PendingConsent(id, user, request, row.Csrf, offered, userAccess.Any)
+        {
+            SignInAgain = [.. lapsed.Where(l => !l.Removed).Select(l => l.Provider).Distinct(StringComparer.Ordinal)],
+            RemovedProviders = [.. lapsed.Where(l => l.Removed).Select(l => l.Provider).Distinct(StringComparer.Ordinal)],
+        };
     }
 
     /// <summary>The user approved: the authorization (connection) is recorded and a single-use code issued; returns where to send the browser.</summary>
@@ -751,7 +765,8 @@ public sealed partial class AuthorizationServer(
         {
             throw new OAuthException("invalid_target", "A refresh token is for its connection's resource only.");
         }
-        if (!(await AccessGrants.LoadAsync(session.Identity, access, authorization.UserId, cancellationToken).ConfigureAwait(false)).Any)
+        // Roles that don't count until the person signs in through their provider again don't end the connection: its calls say so.
+        if (!(await AccessGrants.LoadAsync(session.Identity, access, authorization.UserId, at: null, cancellationToken).ConfigureAwait(false)).Any)
         {
             throw new OAuthException("invalid_grant", "The user has no access here any more.");
         }

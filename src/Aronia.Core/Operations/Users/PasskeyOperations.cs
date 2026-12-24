@@ -24,12 +24,24 @@ public interface IPasskeyCeremonies
 /// <summary>A passkey as the API shows it: never its key material. <c>id</c> is the credential id, base64url.</summary>
 public sealed record PasskeyView(string Id, string? Name, DateTimeOffset CreatedAt, DateTimeOffset? LastUsedAt, bool BackedUp, IReadOnlyList<string> Transports)
 {
-    internal static PasskeyView From(PasskeyRow row) =>
-        new(OperationExecutor.Base64Url(row.CredentialId), row.Name, row.CreatedAt, row.LastUsedAt, row.BackedUp, row.Transports);
+    /// <summary>This session was started with it, so removing it signs you out here too; left out otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Current { get; init; }
+
+    internal static PasskeyView From(PasskeyRow row, UserSessionRow? session = null) =>
+        new(OperationExecutor.Base64Url(row.CredentialId), row.Name, row.CreatedAt, row.LastUsedAt, row.BackedUp, row.Transports)
+        {
+            Current = session?.StartedWith(row.CredentialId) == true,
+        };
 }
 
 /// <summary>Your passkeys, and every way you sign in (what removing one would leave).</summary>
-public sealed record PasskeyList(IReadOnlyList<PasskeyView> Items, UserSignInView SignIn);
+public sealed record PasskeyList(IReadOnlyList<PasskeyView> Items, UserSignInView SignIn)
+{
+    /// <summary>After removing the passkey this session was started with: the session has ended, sign in again. Left out otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SignedOut { get; init; }
+}
 
 /// <summary>The options a browser registers a new passkey with (<c>navigator.credentials.create({ publicKey })</c>).</summary>
 public sealed record PasskeyCreationOptions(JsonObject Options);
@@ -81,7 +93,7 @@ public sealed record RegisterPasskey : IOperation<PasskeyView>, IValidatableOper
 }
 
 [Operation("passkeys.delete", Effect = Effect.Write, Scope = Scopes.ContentRead,
-    Summary = "Remove one of your own passkeys. Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link or a new invitation.")]
+    Summary = "Remove one of your own passkeys, and sign out the sessions that were started, or last stepped up, with it. The session you are in stays, unless it was started with that passkey (signedOut is then true). Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link or a new invitation.")]
 [HttpEndpoint("POST", "passkeys/{passkey}/delete")]
 [OperationExample("Remove a passkey", """{ "passkey": "q83vEjRWeJA" }""")]
 [OperationReasons(NotFoundReason.Passkey, RefusedReason.PersonRequired, RefusedReason.StepUpRequired, RefusedReason.LastSignInMethod)]
@@ -142,7 +154,8 @@ internal static class PasskeyRules
         var store = ctx.Session.Identity;
         var passkeys = await store.GetPasskeysAsync(userId, ct).ConfigureAwait(false);
         var methods = await store.GetSignInMethodsAsync(userId, ct).ConfigureAwait(false);
-        return new PasskeyList([.. passkeys.OrderBy(p => p.CreatedAt).Select(PasskeyView.From)], UserSignInView.From(methods, users));
+        var session = ctx.Actor.SessionId is { } id ? await store.GetSessionAsync(id, ct).ConfigureAwait(false) : null;
+        return new PasskeyList([.. passkeys.OrderBy(p => p.CreatedAt).Select(p => PasskeyView.From(p, session))], UserSignInView.From(methods, users));
     }
 
     public static string State(string state) => CeremonyPrefix + state;
@@ -203,11 +216,11 @@ internal sealed class RegisterPasskeyHandler(IPasskeyCeremonies? ceremonies = nu
     }
 }
 
-internal sealed class DeletePasskeyHandler(UserOptions users) : IOperationHandler<DeletePasskey, PasskeyList>
+internal sealed class DeletePasskeyHandler(UserOptions users, Tokens.TokenAuthenticator authenticator) : IOperationHandler<DeletePasskey, PasskeyList>
 {
     public async ValueTask<PasskeyList> Handle(DeletePasskey op, OperationContext ctx, CancellationToken ct)
     {
-        var (_, user) = await PasskeyRules.RequireSessionAsync(ctx, passkeys: 1, ct).ConfigureAwait(false);
+        var (session, user) = await PasskeyRules.RequireSessionAsync(ctx, passkeys: 1, ct).ConfigureAwait(false);
         var store = ctx.Session.Identity;
         await store.LockUserAsync(user.Id, ct).ConfigureAwait(false);
         byte[] id;
@@ -231,8 +244,18 @@ internal sealed class DeletePasskeyHandler(UserOptions users) : IOperationHandle
                 "Add another passkey first, or remove it anyway with allowLastSignInMethod: true.");
         }
         await store.DeletePasskeyAsync(user.Id, id, ct).ConfigureAwait(false);
+        // What was signed in with it goes with it: whoever else has the passkey is out. This session too, if that is how it began.
+        var signedOut = session.StartedWith(id);
+        var hashes = await store.EndPasskeySessionsAsync(user.Id, id, signedOut ? null : session.Id, ctx.Now, ct).ConfigureAwait(false);
+        ctx.OnCommitted(() =>
+        {
+            foreach (var hash in hashes)
+            {
+                authenticator.Forget(hash);
+            }
+        });
         ctx.Emit(EventTypes.UserPasskeyRemoved, null, new UserPasskeyPayload(user.Id, op.Passkey, passkey.Name), AroniaJson.Context.UserPasskeyPayload);
-        return await PasskeyRules.ListAsync(ctx, users, user.Id, ct).ConfigureAwait(false);
+        return (await PasskeyRules.ListAsync(ctx, users, user.Id, ct).ConfigureAwait(false)) with { SignedOut = signedOut };
     }
 
     private static byte[] Base64UrlDecode(string text)

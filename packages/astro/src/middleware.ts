@@ -9,13 +9,17 @@ import {
   ORIGIN_HEADER,
   SITE_HEADER,
   budgetTags,
+  checkedFrameAncestors,
   createRevalidateHandler,
   createTagCache,
   createTagCollector,
   isAroniaError,
   isDevelopment,
   isProbeHost,
+  localImages,
+  secureHeaders,
   uncachedError,
+  withImagesFrom,
   type AroniaClient,
   type AroniaError,
   type SchemaShape,
@@ -28,7 +32,7 @@ import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, p
 import { isGone, setAronia } from "./locals.js";
 
 export interface AroniaMiddlewareOptions {
-  /** The CMS's base URL, for the preview check and the preview stream. Default `ARONIA_URL`. */
+  /** The CMS's base URL, for the preview check and the preview stream. Default: the client's own. */
   baseUrl?: string;
   /**
    * The site to read, by id, for an app that serves several (docs/spec/07-frontend.md#which-site-and-locale). Without it
@@ -81,7 +85,7 @@ export interface AroniaMiddlewareOptions {
    * from the app's own sign-in (a session cookie it checks), never from a request header; `null` or `undefined` for a
    * visitor who isn't signed in, who then reads public content only (the read token's groups aren't used for them). The
    * client needs a read token holding the groups. A signed-in visitor's requests skip the page cache and are `private`.
-   * Without the hook every request reads as a visitor who isn't signed in.
+   * Without the hook every request reads as a visitor who isn't signed in, as every prerendered page does.
    */
   visitor?: (context: Parameters<MiddlewareHandler>[0]) => Visitor | null | undefined | Promise<Visitor | null | undefined>;
   /**
@@ -90,6 +94,14 @@ export interface AroniaMiddlewareOptions {
    * `ARONIA_STATISTICS_TOKEN` (without it nothing is counted). `false` leaves both out. Default true.
    */
   statistics?: boolean;
+  /**
+   * Who may show the site in a frame beside the site itself, a list of CSP sources: `["https://partner.example.com"]`. With or without
+   * the full policy (`contentSecurity` of the integration, `@aronia-cms/astro/integration`). The admin's preview pane needs nothing here. A
+   * `frame-ancestors` of the app's own wins over this. With `contentSecurity` one page says it in its frontmatter,
+   * `Astro.csp?.insertDirective("frame-ancestors 'none'")`, since Astro then writes its policy over one in `Astro.response.headers`;
+   * without it, that header is the way. An endpoint's `Response`, or a middleware after this one in a `sequence`, may set the header in both.
+   */
+  frameAncestors?: readonly string[];
 }
 
 const PUBLIC = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
@@ -161,7 +173,8 @@ function isPrerenderedRefusal(error: unknown): boolean {
 
 /**
  * The Aronia middleware: export it from `src/middleware.ts` (`export const onRequest = aroniaMiddleware(cms);`, or in a
- * `sequence`). For a prerendered page (a static build) it only binds the client, since there is no request to read.
+ * `sequence`). For a prerendered page (a static build) it only binds the client, as a visitor who isn't signed in, since
+ * there is no request to read.
  *
  * - `GET /__aronia/preview?path=…` (the bootstrap page), `POST /__aronia/preview` (checks the token with the CMS and sets
  *   the HttpOnly cookie), `/__aronia/preview/exit` and `/__aronia/preview/stream` (the SSE bridge) come from
@@ -217,11 +230,21 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     headers.delete(ENTRY_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
-  const baseUrl = () => options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";
+  const baseUrl = options.baseUrl ?? cms.baseUrl;
+  const frameAncestors = checkedFrameAncestors(options.frameAncestors);
+  /** The protective headers, on every answer to a page's request: they depend on the request, and the page may come from the cache. */
+  const secured = (rendered: Response, url: URL, adminOrigin: string | null): Response => {
+    const headers = new Headers(rendered.headers);
+    const policy = headers.get("Content-Security-Policy");
+    const local = policy === null ? null : localImages(url, baseUrl);
+    if (policy !== null && local !== null) headers.set("Content-Security-Policy", withImagesFrom(policy, local));
+    secureHeaders(headers, { frameAncestors, adminOrigin });
+    return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
+  };
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;
   const collector = options.statistics === false ? null : createCollector({
-    url: baseUrl,
+    url: () => baseUrl,
     token: () => env("ARONIA_STATISTICS_TOKEN"),
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
@@ -319,7 +342,9 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
 
   return async (context, next) => {
     if (context.isPrerendered) {
-      setAronia(context.locals, { client: options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms, preview: null, page: null, tags: createTagCollector() });
+      // A static page has no visitor: it reads as one who isn't signed in, whatever groups the token holds (as the loader does).
+      const bound = options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms;
+      setAronia(context.locals, { client: bound.withVisitor(null), preview: null, page: null, tags: createTagCollector() });
       return next();
     }
     if (warnedDefaultOff && !warnedNoCache) {
@@ -336,7 +361,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     // other method keeps its request, since rebuilding it would consume the body the page reads; it gets the URL beside it.
     const address = request.method === "GET" || request.method === "HEAD" ? new Request(url, request) : request;
     const preview = await handlePreviewRequest(address, {
-      baseUrl: baseUrl(),
+      baseUrl,
       ...(options.previewPath ? { basePath: options.previewPath } : {}),
       ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -371,8 +396,10 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     const visitor = options.visitor ? ((await options.visitor(context)) ?? null) : null;
     const signedIn = visitor !== null;
     let renderedSite: string | null = options.site ?? cms.siteId;
+    let adminOrigin: string | null = null;
     const render = async (): Promise<Response> => {
-      const session = await previewSessionOfRequest(address, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
+      const session = await previewSessionOfRequest(address, { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) });
+      adminOrigin = session?.session.adminOrigin ?? null;
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);
       const added = new Headers();
@@ -478,6 +505,6 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const page = becomesPage ? new Response(null, { status: 404, headers: { "Content-Type": "text/html" } }) : response;
       collector.page(address, page, { publicUrl: url, site: renderedSite, preview: inPreview });
     }
-    return capped(originsUnread ? withNoStore(response) : response, renderedSite);
+    return secured(capped(originsUnread ? withNoStore(response) : response, renderedSite), url, adminOrigin);
   };
 }

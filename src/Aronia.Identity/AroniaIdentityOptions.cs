@@ -31,6 +31,18 @@ public sealed class AroniaIdentityOptions
     /// <summary>How long an access token (<c>aro_</c>) works. Default one hour.</summary>
     public TimeSpan AccessTokenLifetime { get; set; } = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// How long after a person's last sign-in through an identity provider the roles its groups map to (<c>RoleMappings</c>) count
+    /// for their connections, personal tokens, work that runs later, and sessions started some other way (a passkey, another
+    /// provider). Then such calls are refused with <c>providerSignInRequired</c> until the person signs in through it again, which is
+    /// when the groups are read. A session that sign-in started keeps them while it lives, and roles given in Aronia or in
+    /// configuration always count. Default 7 days, at most <see cref="LongestMappedRolesMaxAge"/>; zero turns it off.
+    /// </summary>
+    public TimeSpan MappedRolesMaxAge { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>The longest <see cref="MappedRolesMaxAge"/> may be: a year.</summary>
+    public static readonly TimeSpan LongestMappedRolesMaxAge = TimeSpan.FromDays(365);
+
     /// <summary>How long a refresh token works unused. Each use rotates it. Default 30 days.</summary>
     public TimeSpan RefreshTokenLifetime { get; set; } = TimeSpan.FromDays(30);
 
@@ -252,6 +264,10 @@ internal sealed partial class AroniaIdentityOptionsValidator(AroniaHostSettings 
             options.InvitationLifetime <= TimeSpan.Zero || options.RecoveryLifetime <= TimeSpan.Zero || options.HandedLinkLifetime <= TimeSpan.Zero)
         {
             failures.Add("Aronia:Identity's token and link lifetimes must be positive (and RefreshReuseGrace not negative).");
+        }
+        if (options.MappedRolesMaxAge < TimeSpan.Zero || options.MappedRolesMaxAge > AroniaIdentityOptions.LongestMappedRolesMaxAge)
+        {
+            failures.Add("Aronia:Identity:MappedRolesMaxAge must be between 0 and 365 days: write a time (7.00:00:00 is seven days), or 0 for no limit.");
         }
         if (options.DeviceCodeLifetime < TimeSpan.FromMinutes(1) || options.DeviceCodeLifetime > TimeSpan.FromHours(1))
         {

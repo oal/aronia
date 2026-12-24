@@ -287,6 +287,11 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
   at most 1160 px (`--content-width`). `.app[data-layer]` is `shared`, `changeset` (the top line tinted with a 3 px
   teal edge) or `closed` (a 3 px amber edge and an alert line under it). A page may fold the sidebar to a 76 px icon
   rail (`useFoldedRail`, `data-rail="folded"`); the entry editor's Canvas does.
+- **A notice about the person** (`.roles-notice`: roles that don't count now) sits between the top line and the page and scrolls
+  away with it, since what stays in view takes the page's room in a small window. Where the editor fills the window (canvas,
+  write), it keeps that height under the notice and the window scrolls past it. The full screen and the compare page have no
+  frame, and show it only where they have nothing else to show.
+- **Focus stays clear of what stays:** `scroll-padding` on `html` covers the top line and a phone's tab bar. Change it with their heights.
 - **Phone (820 px and below):** the sidebar becomes a bottom tab bar (Home, Content, Assets, Changesets, More); More
   opens a sheet with the site switcher, People, System (when held), Settings and the person. "Edits go to" is hidden visually.
 - **Content:** the index of types as a column beside the page; the tree as a grid with column headers (Page, Locales,

@@ -20,13 +20,14 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
     public async ValueTask LockRoleManagersAsync(CancellationToken ct) =>
         await ExecuteAsync("SELECT pg_advisory_xact_lock($1)", ct, Sql.Long(Migrator.LockKey("aronia:" + schema + ":roleManagers"))).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<string>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct) =>
+    public async ValueTask<IReadOnlyList<UserGrantRow>> GetStoredHoldersAsync(IReadOnlyCollection<string> roles, bool localDeveloperGrants, CancellationToken ct) =>
         roles.Count == 0 ? [] : await ListAsync(
-            """
-            SELECT DISTINCT g.user_id FROM grants g JOIN users u ON u.id = g.user_id
-            WHERE g.role = ANY ($1) AND g.limits_key = '' AND u.disabled_at IS NULL AND NOT (u.last_sign_in_at IS NULL AND u.invited_at IS NOT NULL) AND ($2 OR NOT g.local_developer)
-            ORDER BY g.user_id
-            """, r => r.GetString(0), ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants)).ConfigureAwait(false);
+            $"""
+            SELECT {RoleGrantColumns} FROM grants
+            WHERE role = ANY ($1) AND limits_key = '' AND ($2 OR NOT local_developer)
+              AND user_id IN (SELECT id FROM users WHERE disabled_at IS NULL AND NOT (last_sign_in_at IS NULL AND invited_at IS NOT NULL))
+            ORDER BY user_id, role, source
+            """, MapRoleGrant, ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants)).ConfigureAwait(false);
 
     public async ValueTask LockInviteesAsync(string inviterId, CancellationToken ct) =>
         await ListAsync("SELECT id FROM users WHERE invited_by ->> 'id' = $1 ORDER BY id FOR NO KEY UPDATE", r => r.GetString(0), ct, Sql.Text(inviterId)).ConfigureAwait(false);
@@ -493,7 +494,7 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         $"jsonb_set({column}, '{{id}}', to_jsonb($2::text)) || CASE WHEN strpos({column} ->> 'client', $1) > 0 " +
         $"THEN jsonb_build_object('client', replace({column} ->> 'client', $1, $2)) ELSE '{{}}'::jsonb END";
 
-    internal const string RoleGrantColumns = "user_id, role, source, created_at, granted_by::text, local_developer, site, subtree, types, locales, own_only";
+    internal const string RoleGrantColumns = "user_id, role, source, created_at, granted_by::text, local_developer, site, subtree, types, locales, own_only, confirmed_at";
 
     private static UserGrantRow MapRoleGrant(NpgsqlDataReader r) => MapRoleGrant(r, 0);
 
@@ -503,6 +504,7 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         {
             GrantedBy = r.IsDBNull(at + 4) ? null : r.GetActor(at + 4),
             LocalDeveloper = r.GetBoolean(at + 5),
+            ConfirmedAt = r.IsDBNull(at + 11) ? null : r.GetTime(at + 11),
             Limits = new Operations.Access.GrantLimits
             {
                 Site = r.IsDBNull(at + 6) ? null : r.GetString(at + 6),
@@ -515,6 +517,9 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     public async ValueTask<IReadOnlyList<UserGrantRow>> GetGrantsAsync(string userId, CancellationToken ct) =>
         await ListAsync($"SELECT {RoleGrantColumns} FROM grants WHERE user_id = $1 ORDER BY role, source, limits_key", MapRoleGrant, ct, Sql.Text(userId)).ConfigureAwait(false);
+
+    public async ValueTask ConfirmGrantsAsync(string userId, string source, DateTimeOffset at, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE grants SET confirmed_at = $3 WHERE user_id = $1 AND source = $2", ct, Sql.Text(userId), Sql.Text(source), Sql.Time(at)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<UserGrantRow>> DeleteSiteGrantsAsync(string site, CancellationToken ct) =>
         await ListAsync(
@@ -592,7 +597,7 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     public async ValueTask<int> DeletePasskeysAsync(string userId, byte[]? except, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM passkeys WHERE user_id = $1 AND ($2::bytea IS NULL OR credential_id <> $2)", ct, Sql.Text(userId),
-            except is null ? new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bytea } : Bytes(except)).ConfigureAwait(false);
+            NullableBytes(except)).ConfigureAwait(false);
 
     public async ValueTask<bool> DeletePasskeyAsync(string userId, byte[] credentialId, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM passkeys WHERE user_id = $1 AND credential_id = $2", ct, Sql.Text(userId), Bytes(credentialId)).ConfigureAwait(false) == 1;
@@ -681,18 +686,21 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
 
     public async ValueTask InsertSessionAsync(UserSessionRow row, CancellationToken ct) =>
         await ExecuteAsync("""
-            INSERT INTO user_sessions (id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, revoked_at, stepped_up_at, step_up_method)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            INSERT INTO user_sessions (id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, revoked_at, stepped_up_at, step_up_method, passkey, step_up_passkey)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             """, ct, Sql.Uuid(row.Id), Sql.Text(row.UserId), Bytes(row.SecretHash), Sql.Text(row.Method), Sql.Time(row.AuthenticatedAt), Sql.Time(row.CreatedAt),
-            Sql.Time(row.ExpiresAt), Sql.Time(row.RevokedAt), Sql.Time(row.SteppedUpAt), Sql.Text(row.StepUpMethod)).ConfigureAwait(false);
+            Sql.Time(row.ExpiresAt), Sql.Time(row.RevokedAt), Sql.Time(row.SteppedUpAt), Sql.Text(row.StepUpMethod),
+            NullableBytes(row.Passkey), NullableBytes(row.StepUpPasskey)).ConfigureAwait(false);
 
-    private const string SessionColumns = "id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, revoked_at, stepped_up_at, step_up_method";
+    private const string SessionColumns = "id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, revoked_at, stepped_up_at, step_up_method, passkey, step_up_passkey";
 
     private static UserSessionRow MapSession(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetFieldValue<byte[]>(2), r.GetString(3), r.GetTime(4), r.GetTime(5), r.GetTime(6), r.GetTimeOrNull(7))
         {
             SteppedUpAt = r.GetTimeOrNull(8),
             StepUpMethod = r.GetText(9),
+            Passkey = r.IsDBNull(10) ? null : r.GetFieldValue<byte[]>(10),
+            StepUpPasskey = r.IsDBNull(11) ? null : r.GetFieldValue<byte[]>(11),
         };
 
     public ValueTask<UserSessionRow?> FindSessionAsync(byte[] secretHash, CancellationToken ct) =>
@@ -701,9 +709,9 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
     public ValueTask<UserSessionRow?> GetSessionAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {SessionColumns} FROM user_sessions WHERE id = $1", MapSession, ct, Sql.Uuid(id));
 
-    public async ValueTask<bool> SetSessionStepUpAsync(Guid id, DateTimeOffset at, string method, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE user_sessions SET stepped_up_at = $2, step_up_method = $3 WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2", ct,
-            Sql.Uuid(id), Sql.Time(at), Sql.Text(method)).ConfigureAwait(false) == 1;
+    public async ValueTask<bool> SetSessionStepUpAsync(Guid id, DateTimeOffset at, string method, byte[]? passkey, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE user_sessions SET stepped_up_at = $2, step_up_method = $3, step_up_passkey = $4 WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2", ct,
+            Sql.Uuid(id), Sql.Time(at), Sql.Text(method), NullableBytes(passkey)).ConfigureAwait(false) == 1;
 
     public async ValueTask SetSessionCeremonyAsync(Guid id, string? ceremony, CancellationToken ct) =>
         await ExecuteAsync("UPDATE user_sessions SET ceremony = $2 WHERE id = $1", ct, Sql.Uuid(id), Sql.Text(ceremony)).ConfigureAwait(false);
@@ -719,6 +727,25 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         await LockTokensAsync(ct).ConfigureAwait(false);
         await ExecuteAsync("UPDATE user_sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL", ct, Sql.Uuid(id), Sql.Time(at)).ConfigureAwait(false);
         return await ListAsync(EndSessionTokensSql, r => (byte[])r.GetValue(0), ct, Sql.Text(id.ToString()), Sql.Time(at)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<byte[]>> EndPasskeySessionsAsync(string userId, byte[] credentialId, Guid? keepSession, DateTimeOffset at, CancellationToken ct)
+    {
+        await LockTokensAsync(ct).ConfigureAwait(false);
+        var sessions = await ListAsync("""
+            SELECT id FROM user_sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $3 AND ($4::uuid IS NULL OR id <> $4)
+                AND ((method = 'passkey' AND (passkey IS NULL OR passkey = $2)) OR (step_up_method = 'passkey' AND (step_up_passkey IS NULL OR step_up_passkey = $2)))
+            """, r => r.GetGuid(0), ct, Sql.Text(userId), Bytes(credentialId), Sql.Time(at), Sql.Uuid(keepSession)).ConfigureAwait(false);
+        var hashes = new List<byte[]>();
+        foreach (var id in sessions)
+        {
+            hashes.AddRange(await EndSessionAsync(id, at, ct).ConfigureAwait(false));
+        }
+        await ExecuteAsync("""
+            UPDATE user_sessions SET stepped_up_at = NULL, step_up_method = NULL, step_up_passkey = NULL
+            WHERE id = $1 AND step_up_method = 'passkey' AND (step_up_passkey IS NULL OR step_up_passkey = $2)
+            """, ct, Sql.Uuid(keepSession), Bytes(credentialId)).ConfigureAwait(false);
+        return hashes;
     }
 
     /// <summary>

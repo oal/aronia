@@ -100,7 +100,7 @@ internal static class SchemaRules
         {
             try
             {
-                var approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Approver, ct).ConfigureAwait(false);
+                var approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Approver, ctx.Now, ct).ConfigureAwait(false);
                 if (approver.HasPermission(Access.Permissions.SchemaApply))
                 {
                     ctx.Observe("schema.approval", hash);
@@ -147,9 +147,18 @@ internal static class SchemaAnalysis
 
     private const int Page = 500;
 
+    /// <summary>How many of the entries that keep an index from being made its step's description names: what a host that can't start says.</summary>
+    private const int Named = 5;
+
+    /// <param name="plan">The plan with the indexes it repairs (<see cref="RepairIndexesAsync"/>), which stored values can be too long for as well.</param>
     public static async ValueTask<SchemaPlan> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, ContentSchema? applied, ContentSchema code, CancellationToken ct)
     {
-        if (applied is null || plan.Steps.All(s => s.Check == SchemaCheck.None))
+        if (applied is null)
+        {
+            return plan;
+        }
+        var tooLong = await TooLongToIndexAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
+        if (tooLong.Count == 0 && plan.Steps.All(s => s.Check == SchemaCheck.None))
         {
             return plan;
         }
@@ -165,9 +174,72 @@ internal static class SchemaAnalysis
             {
                 continue;
             }
+            if (tooLong.TryGetValue(step, out var entries))
+            {
+                steps.Add(TooLong(step, entries.Fields, entries.Entries, entries.Advice));
+                continue;
+            }
             steps.Add(step.Check is SchemaCheck.None or SchemaCheck.FormerType or SchemaCheck.FormerMember ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
         }
         return plan with { Steps = steps };
+    }
+
+    /// <summary>What helps where an editor can still change the values.</summary>
+    private const string Shorten = "shorten it and publish them first, on a host with the model that is applied now";
+
+    /// <summary>A step whose index can't hold what some entries have, which names them: the host that says so may be one that doesn't start.</summary>
+    private static SchemaStep TooLong(SchemaStep step, IEnumerable<string> fields, IReadOnlyCollection<Guid> entries, IEnumerable<string> advice)
+    {
+        var result = Affected(step, entries);
+        var more = result.AffectedCount > Named ? $" and {result.AffectedCount - Named} more" : "";
+        return Refused(result, $"an index holds at most {FieldValues.MaxIndexedBytes} bytes of text, and these entries have more in {string.Join(", ", fields.Select(f => $"'{f}'"))}: " +
+            $"{string.Join(", ", result.Affected.Take(Named))}{more}; {string.Join("; ", advice)}");
+    }
+
+    /// <summary>
+    /// For each step that makes an index of a text field, the entries whose published value it couldn't hold
+    /// (<see cref="FieldValues.MaxIndexedBytes"/>), whether their field is retired or not. Drafts aren't in the index: publishing refuses theirs.
+    /// The index is made of the documents as they are before the plan projects them again, so a computed value that had the field's key counts too.
+    /// </summary>
+    private static async ValueTask<Dictionary<SchemaStep, (SortedSet<string> Fields, HashSet<Guid> Entries, SortedSet<string> Advice)>> TooLongToIndexAsync(OperationContext ctx, SchemaPlan plan, ContentSchema applied, ContentSchema code, CancellationToken ct)
+    {
+        var tooLong = new Dictionary<SchemaStep, (SortedSet<string> Fields, HashSet<Guid> Entries, SortedSet<string> Advice)>(ReferenceEqualityComparer.Instance);
+        var indexed = plan.Steps.SelectMany(s => s.Actions.Where(a => a.Kind == SchemaActionKind.CreateIndex).Select(a => (Step: s, Type: code.FindType(a.Type!)!, Field: a.Field!)))
+            .Where(i => i.Type.CanBeEntry && i.Type.FindField(i.Field) is { IndexesText: true })
+            .GroupBy(i => i.Type);
+        foreach (var type in indexed)
+        {
+            var steps = type.ToLookup(i => i.Type.FindField(i.Field)!, i => i.Step);
+            var was = applied.FindType(StoredKey(plan, type.Key.Key));
+            foreach (var field in steps.Select(s => s.Key).Where(f => was?.Computed.Any(c => c.Key == f.Key) == true))
+            {
+                foreach (var entry in await ctx.Content.GetEntriesWithLongTextAsync(was!.Key, field.Key, FieldValues.MaxIndexedBytes, ct).ConfigureAwait(false))
+                {
+                    Add(field, entry, $"'{field.Key}' is a computed value there: leave [Filterable] and [Sortable] off the new field in this deploy, and add them in the next");
+                }
+            }
+            await foreach (var page in PublishedValuesAsync(ctx, plan, code, type.Key, [.. steps.Select(s => s.Key)], ct).ConfigureAwait(false))
+            {
+                foreach (var value in page.Where(v => v.Value is JsonValue text && text.TryGetValue<string>(out var written) && FieldValues.IsTooLongToIndex(written)))
+                {
+                    Add(value.Field, value.Entry, was is not null && type.Key.EarlierField(value.Field, was) is { Retired: true }
+                        ? $"'{value.Field.Key}' is retired, so nobody can shorten it: leave [Filterable] and [Sortable] off it"
+                        : Shorten);
+                }
+            }
+
+            void Add(FieldSchema field, Guid entry, string advice)
+            {
+                foreach (var step in steps[field])
+                {
+                    var found = tooLong.TryGetValue(step, out var known) ? known : tooLong[step] = (new SortedSet<string>(StringComparer.Ordinal), [], new SortedSet<string>(StringComparer.Ordinal));
+                    found.Fields.Add(field.Key);
+                    found.Entries.Add(entry);
+                    found.Advice.Add(advice);
+                }
+            }
+        }
+        return tooLong;
     }
 
     /// <summary>The key a type's entries are stored under before the plan applies (its earlier key when the plan renames it).</summary>
@@ -222,6 +294,10 @@ internal static class SchemaAnalysis
                     .SelectMany(g => g.Select(c => c.Entry))
                     .Order()
                     .ToList();
+                if (candidates.Where(c => FieldValues.IsTooLongToIndex(c.Key)).Select(c => c.Entry).ToList() is { Count: > 0 } tooLong)
+                {
+                    return TooLong(step, [type.SingletonKey!], tooLong, [Shorten]);
+                }
                 return conflicting.Count == 0 ? Affected(step, []) : Refused(Affected(step, conflicting),
                     type.SingletonKey is { } key
                         ? $"entries share a site and '{key}' (or have no site or no '{key}'); delete the extra ones first"
@@ -568,20 +644,14 @@ internal static class SchemaAnalysis
             {
                 continue;
             }
-            // A field may be renamed in the same plan, or since a version was published: its values are under any of its keys.
-            var keys = holders.SelectMany(f => f.VersionKeys).ToHashSet(StringComparer.Ordinal);
-            var variants = holders.Any(f => f.Localized);
-            Guid? after = null;
-            while (await ctx.Content.GetPublishedValuesAsync(StoredKey(plan, type.Key), keys, variants, after, Page, ct).ConfigureAwait(false) is { Count: > 0 } page)
+            await foreach (var page in PublishedValuesAsync(ctx, plan, code, type, holders, ct).ConfigureAwait(false))
             {
-                foreach (var entry in page.GroupBy(p => p.Entry))
+                foreach (var (entry, holder, value, locale) in page)
                 {
-                    Check(entry.Key, type, holders, [.. entry.Where(p => p.SchemaHash is not null)
-                        .Select(p => (p.Locale!, code.History.Rekey(type, p.ValuesJson is { } json ? JsonNode.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
+                    CheckValue(entry, holder, value, locale);
                 }
                 await CheckDoubtfulAsync().ConfigureAwait(false);
                 await CheckRequiredAsync().ConfigureAwait(false);
-                after = page[^1].Entry;
             }
         }
         return refused;
@@ -589,47 +659,18 @@ internal static class SchemaAnalysis
         FieldSchema? Checked(SchemaStep step) =>
             (step.Object is { } name ? (IFieldSet?)code.Objects.FirstOrDefault(o => o.Name == name) : code.FindType(step.Type!))?.FindField(step.Field!);
 
-        void Check(Guid entry, ContentTypeSchema type, List<FieldSchema> holders, List<(string Locale, JsonObject Values)> parts)
+        void CheckValue(Guid entry, FieldSchema holder, JsonNode? value, string? locale)
         {
-            var invariant = parts.FirstOrDefault(p => p.Locale == PartRow.Invariant).Values;
-            var localized = parts.Where(p => p.Locale != PartRow.Invariant).ToList();
-            foreach (var holder in holders)
+            var values = new JsonObject { [holder.Key] = holder.UpgradeValue(value?.DeepClone()) };
+            foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => !s.Retired && (checks.Contains(s.Field) || WritableAround(s).Any())))
             {
-                if (!holder.Localized)
+                FindRequired(entry, site, locale);
+                if (FieldValues.DoubtfulTargets(site).Any(t => !targetTypes.ContainsKey(t)))
                 {
-                    if (invariant is not null)
-                    {
-                        CheckValue(holder, holder.TryRead(invariant, out var value) ? value : holder.CreateDefault(), null);
-                    }
+                    doubtful.Add((entry, site));
                     continue;
                 }
-                // As the entry loader reads it: a value from before the field was localized is in the invariant part, until a variant sets its own.
-                JsonNode? before = null;
-                var fallsBack = invariant is not null && holder.TryRead(invariant, out before);
-                foreach (var (locale, values) in localized)
-                {
-                    CheckValue(holder, holder.TryRead(values, out var value) ? value : fallsBack ? before : holder.CreateDefault(), locale);
-                }
-                if (localized.Count == 0 && fallsBack)
-                {
-                    // The type's first localized field: its variants are made when the plan applies.
-                    CheckValue(holder, before, null);
-                }
-            }
-
-            void CheckValue(FieldSchema holder, JsonNode? value, string? locale)
-            {
-                var values = new JsonObject { [holder.Key] = holder.UpgradeValue(value?.DeepClone()) };
-                foreach (var site in ValueWalker.Fields(code, new SingleField(holder), values).Where(s => !s.Retired && (checks.Contains(s.Field) || WritableAround(s).Any())))
-                {
-                    FindRequired(entry, site, locale);
-                    if (FieldValues.DoubtfulTargets(site).Any(t => !targetTypes.ContainsKey(t)))
-                    {
-                        doubtful.Add((entry, site));
-                        continue;
-                    }
-                    CheckSite(entry, site);
-                }
+                CheckSite(entry, site);
             }
         }
 
@@ -774,6 +815,59 @@ internal static class SchemaAnalysis
             {
                 // A value of another kind: earlier versions applied a kind change inside a plain object (#288).
                 return (false, true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// What some fields of a type hold in its published entries, as they are read once the plan is applied: the fields' default where nothing is
+    /// stored, and the locale of the variant that holds a value (null: wherever the entry is live). A page of entries at a time.
+    /// </summary>
+    private static async IAsyncEnumerable<List<(Guid Entry, FieldSchema Field, JsonNode? Value, string? Locale)>> PublishedValuesAsync(OperationContext ctx, SchemaPlan plan,
+        ContentSchema code, ContentTypeSchema type, IReadOnlyList<FieldSchema> fields, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        // A field may be renamed in the same plan, or since a version was published: its values are under any of its keys.
+        var keys = fields.SelectMany(f => f.VersionKeys).ToHashSet(StringComparer.Ordinal);
+        var variants = fields.Any(f => f.Localized);
+        Guid? after = null;
+        while (await ctx.Content.GetPublishedValuesAsync(StoredKey(plan, type.Key), keys, variants, after, Page, ct).ConfigureAwait(false) is { Count: > 0 } page)
+        {
+            var found = new List<(Guid Entry, FieldSchema Field, JsonNode? Value, string? Locale)>();
+            foreach (var entry in page.GroupBy(p => p.Entry))
+            {
+                Read(found, entry.Key, [.. entry.Where(p => p.SchemaHash is not null)
+                    .Select(p => (p.Locale!, code.History.Rekey(type, p.ValuesJson is { } json ? JsonNode.Parse(json)!.AsObject() : [], p.SchemaHash!)))]);
+            }
+            yield return found;
+            after = page[^1].Entry;
+        }
+
+        void Read(List<(Guid Entry, FieldSchema Field, JsonNode? Value, string? Locale)> found, Guid entry, List<(string Locale, JsonObject Values)> parts)
+        {
+            var invariant = parts.FirstOrDefault(p => p.Locale == PartRow.Invariant).Values;
+            var localized = parts.Where(p => p.Locale != PartRow.Invariant).ToList();
+            foreach (var field in fields)
+            {
+                if (!field.Localized)
+                {
+                    if (invariant is not null)
+                    {
+                        found.Add((entry, field, field.TryRead(invariant, out var value) ? value : field.CreateDefault(), null));
+                    }
+                    continue;
+                }
+                // As the entry loader reads it: a value from before the field was localized is in the invariant part, until a variant sets its own.
+                JsonNode? before = null;
+                var fallsBack = invariant is not null && field.TryRead(invariant, out before);
+                foreach (var (locale, values) in localized)
+                {
+                    found.Add((entry, field, field.TryRead(values, out var value) ? value : fallsBack ? before : field.CreateDefault(), locale));
+                }
+                if (localized.Count == 0 && fallsBack)
+                {
+                    // The type's first localized field: its variants are made when the plan applies.
+                    found.Add((entry, field, before, null));
+                }
             }
         }
     }

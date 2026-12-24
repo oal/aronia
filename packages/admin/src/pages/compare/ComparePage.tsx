@@ -8,6 +8,7 @@
 // the bar decides (Approve…, Reject…), or says when and by whom it was published. The shell leaves it bare. A site's
 // second frame loads only once its first said its overlay compares; an older overlay is shown one side at a time
 // (`editor/preview/support.ts`). Holds no rule: the core decides every call.
+import { RolesNotCounting } from "../../components/Shell.js";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
@@ -146,6 +147,7 @@ export function ComparePage({ id, search }: { id: string; search: CompareSearch 
   const missing = (title: string, text: string) => (
     <main className="compare-missing" id="main">
       <h1 className="visually-hidden">{title}</h1>
+      <RolesNotCounting />
       <EmptyState icon="swap" title={title}>
         <p>{text}</p>
         <p>

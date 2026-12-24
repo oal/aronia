@@ -2,6 +2,7 @@
 // src/server.ts only. It reads the preview cookie, sets the page's Cache-Tag and Cache-Control headers, mounts the
 // preview routes and the revalidate endpoint, and keeps a page cache that a publish purges by tag.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { isNotFound, isRedirect, notFound, redirect } from "@tanstack/react-router";
 import { getRequest, getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader, setResponseStatus } from "@tanstack/react-start/server";
 import {
@@ -9,16 +10,23 @@ import {
   ENTRY_HEADER,
   ORIGIN_HEADER,
   SITE_HEADER,
+  aroniaUrl,
   budgetTags,
+  checkedFrameAncestors,
+  contentSecurityPolicy,
   createTagCache,
   createTagCollector,
   createRevalidateHandler,
   isAroniaError,
   isDevelopment,
   isRestrictedError,
+  localImages,
+  secureHeaders,
   uncachedError,
+  withImagesFrom,
   type AnyEntry,
   type AroniaClient,
+  type ContentSecurity,
   type ResolvedEntry,
   type SchemaShape,
   type Site,
@@ -30,6 +38,7 @@ import { createCollector } from "@aronia-cms/client/collector";
 import {
   handlePreviewRequest,
   previewSessionOf,
+  previewSessionOfRequest,
   previewTokenOfRequest,
   previewWantsStega,
   readsPreviewSelector,
@@ -39,9 +48,22 @@ import {
   siteOfRequest,
   type PreviewSession,
 } from "@aronia-cms/preview";
+import { hashScripts, provideNonce } from "./nonce.js";
 
 export { createTagCache } from "@aronia-cms/client";
-export type { TagCache } from "@aronia-cms/client";
+export type { ContentSecurity, TagCache } from "@aronia-cms/client";
+
+/** The confirmed admin origin of a page in the admin's pane, from `withRequest` to the handler, which takes it off again. */
+const ADMIN_HEADER = "Aronia-Preview-Admin";
+
+/** The hashes of a page's inline scripts, kept with it in the page cache; the handler takes them off again. */
+const SCRIPTS_HEADER = "Aronia-Scripts";
+/** `SCRIPTS_HEADER` on the answer to a HEAD, whose page wasn't there to read. */
+const UNREAD = "unread";
+
+/** The nonce of the page being rendered (nonce.ts). */
+const nonces = new AsyncLocalStorage<string>();
+provideNonce(() => nonces.getStore());
 
 /** Checks a path sent to a server function (it arrives over the wire on client-side navigations). */
 export function pathInput(path: unknown): string {
@@ -52,7 +74,7 @@ export function pathInput(path: unknown): string {
 }
 
 export interface RequestOptions {
-  /** The CMS's base URL, for the preview check. Default `ARONIA_URL`. */
+  /** The CMS's base URL, for the preview check. Default: the client's own. */
   baseUrl?: string;
   /**
    * The site to read, by id, for an app that serves several (docs/spec/07-frontend.md#which-site-and-locale). Without it
@@ -85,10 +107,6 @@ export interface RequestOptions {
 /** Environment variables where the runtime has them (Node, Bun, Deno's Node compatibility), none on others. */
 function env(name: string): string | undefined {
   return (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env[name];
-}
-
-function cmsUrl(options: { baseUrl?: string }): string {
-  return options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";
 }
 
 /** Adds `Host` to the response's `Vary` (a page on a site with a host per locale is a different page on each host). */
@@ -171,7 +189,7 @@ export async function withRequest<S extends SchemaShape, T>(
   const slot = requestedPreviewSlot(request);
   // The selector cookie only for a load into a frame (a tab of the site's own isn't in a frame's preview).
   const selector = readsPreviewSelector(request);
-  const baseUrl = cmsUrl(options);
+  const baseUrl = options.baseUrl ?? cms.baseUrl;
   const preview = await sessionOfRequest(baseUrl, () => previewSessionOf(getRequestHeader("cookie"), { baseUrl, slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) })).catch((error: unknown) => {
     throw withoutAddress(error, baseUrl);
   });
@@ -200,6 +218,7 @@ export async function withRequest<S extends SchemaShape, T>(
     throw withoutAddress(error, baseUrl);
   } finally {
     if (resolvedSite !== null) setResponseHeader(SITE_HEADER, resolvedSite);
+    if (preview) setResponseHeader(ADMIN_HEADER, preview.session.adminOrigin ?? "none");
     const tagHeader = options.tagHeader ?? "Cache-Tag";
     const merged = [...new Set([...tagsOf(getResponseHeader(tagHeader)), ...tags.tags])];
     if (merged.length > 0) setResponseHeader(tagHeader, merged.join(","));
@@ -306,15 +325,21 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
  * A client bound to the site of a request outside a page's server function, such as a server route's `/sitemap.xml`
  * or `/robots.txt`, by the same rule as `withRequest` (the `site` option, the client's own, else the request's host name;
  * no preview): an app serving several sites answers each host with its own site's routes and indexability, so what a shared
- * cache may keep of it says `Vary: Host`.
+ * cache may keep of it says `Vary: Host`. It reads as a visitor who isn't signed in unless `visitor` names one, as
+ * `withRequest`'s does (docs/spec/07-frontend.md#members-only-content); what is read for a signed-in one is theirs alone, so
+ * the route answers `private`. `client.withVisitor(undefined)` reads with all of the read token's groups.
  */
-export async function clientForRequest<S extends SchemaShape>(cms: AroniaClient<S>, request: Request, options: { site?: string } = {}): Promise<AroniaClient<S>> {
+export async function clientForRequest<S extends SchemaShape>(
+  cms: AroniaClient<S>,
+  request: Request,
+  options: Pick<RequestOptions, "site" | "visitor"> = {},
+): Promise<AroniaClient<S>> {
   const { site } = await siteOfRequest(cms, request, { site: options.site ?? null });
-  return cms.forSite(site as SiteOf<S>);
+  return cms.forSite(site as SiteOf<S>).withVisitor(options.visitor ?? null);
 }
 
 export interface AroniaHandlerOptions {
-  /** The CMS's base URL. Default `ARONIA_URL`. */
+  /** The CMS's base URL, for the preview routes and the statistics. Default `ARONIA_URL`; an app whose client gets its address another way passes `cms.baseUrl`. */
   baseUrl?: string;
   /** The revalidate webhook's secret (`whsec_…`). Default `ARONIA_REVALIDATE_SECRET`; without one the endpoint answers 404. */
   revalidateSecret?: string;
@@ -348,6 +373,20 @@ export interface AroniaHandlerOptions {
    * `ARONIA_STATISTICS_TOKEN` (without it nothing is counted). `false` leaves both out. Default true.
    */
   statistics?: boolean;
+  /**
+   * What pages may load beyond the site itself, sent as their `Content-Security-Policy` (docs/spec/09-security.md#a-sites-pages):
+   * `{ scripts: ["https://plausible.io"] }`, or `{}` for nothing more. The app's router must have `ssr: routerNonce()`,
+   * which is how its own inline scripts are known. A page is read whole before it is sent, since the header lists those by hash.
+   * Left out, pages say who may frame them and nothing about what they load. A page that comes compressed from the app
+   * (`Content-Encoding`) is passed on as it is, without this policy: compress after this handler.
+   */
+  contentSecurity?: ContentSecurity;
+  /**
+   * Who may show the site in a frame beside the site itself, a list of CSP sources: `["https://partner.example.com"]`. With or without
+   * the full policy (`contentSecurity`). The admin's preview pane needs nothing here. A `Content-Security-Policy` that the app sets on a
+   * response itself wins: it stands in place of `contentSecurity`, and of this too when it has a `frame-ancestors`.
+   */
+  frameAncestors?: readonly string[];
 }
 
 /**
@@ -363,6 +402,12 @@ export interface AroniaHandlerOptions {
  */
 export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Request, next: (request: Request) => Response | Promise<Response>) => Promise<Response> {
   const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
+  // A front end that isn't told where its CMS is doesn't start, and nor does one with a source that isn't one.
+  const cmsAddress = options.baseUrl ?? handlerUrl();
+  const frameAncestors = checkedFrameAncestors(options.frameAncestors);
+  const allow = options.contentSecurity;
+  const development = isDevelopment();
+  if (allow) contentSecurityPolicy(allow);
   const maxTags = options.maxTags ?? 200;
   const tagHeader = options.tagHeader ?? "Cache-Tag";
   const cache = options.cache === undefined
@@ -377,7 +422,7 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
   const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
   let revalidate: ((request: Request) => Promise<Response>) | null = null;
   let revalidateSecret: string | undefined;
-  const collector = options.statistics === false ? null : createCollector({ url: () => cmsUrl(options), token: () => env("ARONIA_STATISTICS_TOKEN") });
+  const collector = options.statistics === false ? null : createCollector({ url: () => cmsAddress, token: () => env("ARONIA_STATISTICS_TOKEN") });
   /**
    * Caps a response's tag header on the way out (server functions merge the full set until the end), drops the site and entry
    * headers, and takes an error out of shared caches: a render can fail after its reads set the page's `Cache-Control`.
@@ -400,6 +445,64 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     headers.delete(ENTRY_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
+  let warnedNoNonce = false;
+  let warnedEncoded = false;
+  /** Renders a page with its own inline scripts named by hash, for its policy. Development allows any, so nothing is read there. */
+  const renderSecured = async (request: Request, next: (request: Request) => Response | Promise<Response>): Promise<Response> => {
+    if (!allow || development) return next(request);
+    const nonce = crypto.randomUUID().replaceAll("-", "");
+    const response = await nonces.run(nonce, async () => next(request));
+    if (!isHtml(response)) return response;
+    if (response.body === null) {
+      if (request.method !== "HEAD" || isEncoded(response) || response.headers.has("Content-Security-Policy")) return response;
+      // The page's scripts can't be listed without its body. A shared cache may update the page it keeps from a HEAD's answer
+      // (RFC 9111, 4.3.5), and a policy without them would block them there, so this answer has none and isn't stored.
+      const headers = new Headers(response.headers);
+      headers.set("Cache-Control", "no-store");
+      headers.set(SCRIPTS_HEADER, UNREAD);
+      return new Response(null, { status: response.status, statusText: response.statusText, headers });
+    }
+    if (isEncoded(response)) {
+      if (!warnedEncoded) {
+        warnedEncoded = true;
+        (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
+          "Aronia: a page came to aroniaHandler compressed (Content-Encoding), so its scripts can't be listed and it is sent without contentSecurity's policy. Compress after the handler instead, in the server or the proxy.",
+        );
+      }
+      return response;
+    }
+    const { html, hashes } = await nonces.run(nonce, async () => hashScripts(await response.text(), nonce));
+    if (hashes.length === 0 && !warnedNoNonce && html.includes("$_TSR")) {
+      warnedNoNonce = true;
+      (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
+        "Aronia: the pages' own scripts are blocked by their Content-Security-Policy. Give the router its nonce: createRouter({ ssr: routerNonce(), … }), with routerNonce from @aronia-cms/tanstack-start.",
+      );
+    }
+    const headers = new Headers(response.headers);
+    headers.delete("Content-Length");
+    if (hashes.length > 0) headers.set(SCRIPTS_HEADER, hashes.join(" "));
+    return new Response(html, { status: response.status, statusText: response.statusText, headers });
+  };
+  /** The protective headers, put on last: they depend on the request, and the page may come from the cache. */
+  const secured = async (request: Request, rendered: Response, inPreview: boolean): Promise<Response> => {
+    const headers = new Headers(rendered.headers);
+    const named = headers.get(ADMIN_HEADER);
+    const listed = headers.get(SCRIPTS_HEADER);
+    const scriptHashes = listed === null || listed === UNREAD ? [] : listed.split(" ");
+    headers.delete(ADMIN_HEADER);
+    headers.delete(SCRIPTS_HEADER);
+    let adminOrigin = named === "none" ? null : named;
+    if (named === null && inPreview && isHtml(rendered)) {
+      // A page that read nothing for its request (an error before it could): whose pane this is has to be asked.
+      adminOrigin = (await previewSessionOfRequest(request, { baseUrl: cmsAddress }).catch(() => null))?.session.adminOrigin ?? null;
+    }
+    // The scripts of an encoded page, or of one only its headers were asked for, aren't known, and a policy without them would block them.
+    let policy = allow && (development || !(isEncoded(rendered) || listed === UNREAD)) ? contentSecurityPolicy(allow, { scriptHashes, development }) : null;
+    const local = policy === null ? null : localImages(request.url, cmsAddress);
+    if (policy !== null && local !== null) policy = withImagesFrom(policy, local);
+    secureHeaders(headers, { policy, frameAncestors, adminOrigin });
+    return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
+  };
   return async (request, next) => {
     if (warnedDefaultOff && !warnedNoCache) {
       warnedNoCache = true;
@@ -407,9 +510,8 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
         "Aronia: the page cache is off because ARONIA_REVALIDATE_SECRET isn't set, so every request renders the page again. Configure a revalidate webhook to turn it on, or pass cache: null to silence this.",
       );
     }
-    const baseUrl = cmsUrl(options);
     const preview = await handlePreviewRequest(request, {
-      baseUrl,
+      baseUrl: cmsAddress,
       ...(options.previewPath ? { basePath: options.previewPath } : {}),
       ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
     });
@@ -437,9 +539,9 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     if (collected) return collected;
     // The handler's site option reaches the cache's own budget as the site header, as withRequest's resolved site does.
     const render = options.site === undefined
-      ? next
+      ? (r: Request) => renderSecured(r, next)
       : async (r: Request): Promise<Response> => {
-        const response = await next(r);
+        const response = await renderSecured(r, next);
         if (response.headers.has(SITE_HEADER)) return response;
         const headers = new Headers(response.headers);
         headers.set(SITE_HEADER, options.site!);
@@ -448,6 +550,23 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     const response = cache && !inPreview ? await cache.handle(request, render) : await render(request);
     // Outside the cache, so a page it answers counts too.
     collector?.page(request, response, { publicUrl, site, preview: inPreview });
-    return capped(response);
+    return secured(request, capped(response), inPreview);
   };
+}
+
+/** `ARONIA_URL`, asked for as the server starts; the client, which may have the address from elsewhere, isn't loaded then. */
+function handlerUrl(): string {
+  try {
+    return aroniaUrl();
+  } catch (error) {
+    throw new Error(`${(error as Error).message} An app that gives its client the address another way passes it here too: aroniaHandler({ baseUrl: cms.baseUrl }).`);
+  }
+}
+
+function isEncoded(response: Response): boolean {
+  return response.headers.has("Content-Encoding");
+}
+
+function isHtml(response: Response): boolean {
+  return /^text\/html\b/i.test(response.headers.get("Content-Type") ?? "");
 }

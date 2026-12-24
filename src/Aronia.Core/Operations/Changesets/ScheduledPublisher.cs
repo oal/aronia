@@ -82,11 +82,13 @@ public sealed partial class ScheduledPublisher(
             changesetId = changeset.Id;
             name = ChangesetNames.English(changeset);
             var input = new PublishChangeset { Changeset = changeset.Id };
+            Actor? acting = null;
             try
             {
                 // Never as the stored snapshot alone: the scheduler is checked again (deleted, disabled, a revoked token)
                 // and their rights read again; one who can't act any more fails the changeset, keeping its drafts.
-                var actor = await Access.StoredActors.RecheckAsync(session, access, changeset.ScheduledBy ?? Actor.System, ct).ConfigureAwait(false);
+                var actor = await Access.StoredActors.RecheckAsync(session, access, changeset.ScheduledBy ?? Actor.System, clock.GetUtcNow(), ct).ConfigureAwait(false);
+                acting = actor;
                 failure = await policy.AuthorizeAsync(actor, descriptor, input, ct).ConfigureAwait(false);
                 if (failure is null)
                 {
@@ -105,7 +107,7 @@ public sealed partial class ScheduledPublisher(
             }
             catch (ProblemException ex)
             {
-                failure = ex.Problem;
+                failure = acting?.Explain(ex.Problem) ?? ex.Problem;
             }
             catch (Exception ex) when (ex is not OperationCanceledException && storage.IsDataError(ex))
             {

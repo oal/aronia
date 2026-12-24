@@ -57,20 +57,30 @@ public sealed class DefaultOperationPolicy : IOperationPolicy
         var needed = operation.Metadata.RequiredPermissions.Concat(input is IRequiresPermissions r ? r.RequiredPermissions : []);
         if (needed.FirstOrDefault(p => !actor.HasPermission(p)) is { } missing)
         {
+            if (actor.Lapsed.FirstOrDefault(l => !l.Removed && Access.AccessRules.Allows(l.Permissions, missing)) is { } lapsed)
+            {
+                return ValueTask.FromResult<Problem?>(Fail.Refused(
+                    RefusedReason.ProviderSignInRequired,
+                    $"'{operation.Name}' needs the permission '{missing}', which {actor.Name ?? actor.Id} has through {lapsed.Provider}, but their last sign-in there is too long ago for it to count here.",
+                    lapsed.Hint, fix: null, lapsed.Facts()).Problem);
+            }
+            // One from a provider that is gone is lost, not waiting for a sign-in: what the hint says of it, too.
+            var gone = actor.Lapsed.FirstOrDefault(l => l.Removed && Access.AccessRules.Allows(l.Permissions, missing));
             return ValueTask.FromResult<Problem?>(Fail.Refused(
                 RefusedReason.MissingPermission,
                 $"'{operation.Name}' needs the permission '{missing}', which {actor.Name ?? actor.Id} doesn't have{(actor.TokenId is null ? "" : " with this token")}.",
-                "Ask for a role (or a token) that has it. Don't try to reach the same result through another operation.").Problem);
+                (gone is null ? "" : gone.Hint + " ") + "Ask for a role (or a token) that has it. Don't try to reach the same result through another operation.",
+                fix: null, gone?.Facts()).Problem);
         }
         return ValueTask.FromResult<Problem?>(null);
     }
 }
 
 /// <summary>
-/// When a real call that changes published content needs the confirm token from its dry run
-/// (docs/spec/08-agents.md#confirmations-versus-boundaries). It is asked about what an operation does, not what it
-/// declares: the executor asks once the handler has changed published state (a publish, a plan with <c>publish: true</c>,
-/// scheduling), and a long-running plan asks when its run starts. Confirmations protect against mistakes; they are not
+/// Whether an actor confirms with the token from a dry run (docs/spec/08-agents.md#confirmations-versus-boundaries). For one
+/// who does, the executor asks for it by what the operation does (<see cref="ConfirmationRules"/>): one that destroys or reaches
+/// outside always, and any other once its handler has changed published state (a publish, a plan with <c>publish: true</c>,
+/// scheduling); a long-running plan asks when its run starts. Confirmations protect against mistakes; they are not
 /// boundaries (scopes, grants and the environment policy are).
 /// </summary>
 public interface IConfirmationPolicy
@@ -79,9 +89,37 @@ public interface IConfirmationPolicy
 }
 
 /// <summary>
+/// Which operations an actor who confirms (<see cref="IConfirmationPolicy"/>) is asked about, whichever surface they came by:
+/// the executor, the MCP servers' tools and the admin assistant go by these.
+/// </summary>
+public static class ConfirmationRules
+{
+    /// <summary>
+    /// Whether a call is a person's to confirm by what its operation declares: it publishes, destroys or reaches outside. A tool
+    /// server runs the dry run of such a call first; one that turns out to publish nothing (a move recorded in a changeset) gets
+    /// no confirm token and needs none.
+    /// </summary>
+    public static bool AsksFirst(OperationMetadata operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        return Always(operation) || operation.Effect == Effect.Publish;
+    }
+
+    /// <summary>Whether every call needs the token, whatever it turns out to change: it destroys or reaches outside.</summary>
+    internal static bool Always(OperationMetadata operation) =>
+        operation.Effect != Effect.Read && (operation.Destructive || operation.Effect is Effect.Destructive or Effect.External);
+
+    /// <summary>
+    /// Whether the token is needed before anything of the operation runs: what reaches outside can't be rolled back once its
+    /// handler (or its preparation) has run.
+    /// </summary>
+    internal static bool BeforeItRuns(OperationMetadata operation) => operation.Effect == Effect.External;
+}
+
+/// <summary>
 /// The v0 default: agent clients confirm every change to published content, whatever the operation's declared effect,
-/// and every destructive operation (<c>entries.delete</c>, even of a draft-only entry or into a changeset); people's
-/// clients don't.
+/// every destructive operation (<c>entries.delete</c>, even of a draft-only entry or into a changeset) and every one that
+/// reaches outside; people's clients don't.
 /// </summary>
 public sealed class DefaultConfirmationPolicy : IConfirmationPolicy
 {

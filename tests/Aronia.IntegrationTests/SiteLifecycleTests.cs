@@ -655,6 +655,62 @@ public sealed class SiteLifecycleTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_grant_limited_to_a_site_given_as_it_is_removed_is_not_left_behind(bool invited)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres advisory lock concurrency; SQLite has one writer.");
+        const string Late = "late@example.com";
+        var host = await StartAsync();
+        AroniaTestHost? older = null;
+        try
+        {
+            (await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Initial docs", ["site"] = "docs" })).Expect(HttpStatusCode.Created);
+            (await host.Authoring.PostJson("users", new JsonObject { ["email"] = Late })).Expect(HttpStatusCode.Created);
+            (await host.Authoring.PostJson("webhooks", new JsonObject { ["name"] = "docs-only", ["url"] = "http://127.0.0.1:9/hook", ["events"] = new JsonArray("entry.published"), ["sites"] = new JsonArray("docs") }))
+                .Expect(HttpStatusCode.Created);
+            host = await DeployAsync(host, withoutDocs: true);
+            var hash = (string)(await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["planHash"]!;
+            // A replica still on the older model, which serves the site.
+            WithoutDocs(false);
+            older = await host.StartReplicaAsync();
+            WithoutDocs(true);
+
+            // The removal has deleted the grants it saw, and waits to change a webhook before it commits.
+            await using var locker = await TestDb.OpenAsync(host.ConnectionString);
+            await using var transaction = await locker.BeginAsync();
+            await using (var lockCommand = locker.Command("SELECT id FROM aronia.webhooks WHERE name = 'docs-only' FOR UPDATE"))
+            {
+                await lockCommand.ExecuteNonQueryAsync(Ct);
+            }
+            var applying = host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true, ["plan"] = hash });
+            for (var i = 0; i < 1000 && await Database.ScalarAsync(host, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'transactionid'") == 0; i++)
+            {
+                await Task.Delay(10, Ct);
+            }
+            var grants = new JsonArray(new JsonObject { ["role"] = "docsEditor", ["site"] = "docs" });
+            var giving = invited
+                ? older.Authoring.PostJson("users", new JsonObject { ["email"] = Late, ["grants"] = grants })
+                : older.Authoring.PutJson($"users/{Late}/roles", new JsonObject { ["roles"] = new JsonArray(), ["grants"] = grants });
+            await Task.WhenAny(giving, WaitForAdvisoryWaitersAsync(host, 1));
+            await transaction.CommitAsync(Ct);
+
+            (await applying).Expect(HttpStatusCode.OK);
+            (await giving).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+            Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.grants WHERE site = 'docs'"));
+        }
+        finally
+        {
+            if (older is not null)
+            {
+                await older.DisposeAsync();
+            }
+            WithoutDocs(false);
+            await host.DisposeAsync();
+        }
+    }
+
     /// <summary>
     /// A site is removed at startup without asking only when nothing is stored for it: a token, a grant or a webhook's filter made for it after that was judged counts too.
     /// </summary>

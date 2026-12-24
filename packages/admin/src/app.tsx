@@ -154,7 +154,7 @@ export interface SiteChoice {
   site: string | null;
   /**
    * What lists follow (Home's panels, the Changesets list, the palette's search): the chosen site, or null for "All
-   * sites" (and with one site, whose lists need no filter).
+   * sites" (and with one site, whose lists need no filter, unless the host serves others the person's grants don't reach).
    */
   scope: string | null;
   /** Whether "All sites" is chosen (only for someone who reads more than one site). */
@@ -198,7 +198,8 @@ function SiteProvider({ children }: { children: ReactNode }) {
   const allSites = mayChooseAll && (stored === ALL_SITES || stored === null);
   const chosen = stored !== ALL_SITES ? stored : last;
   const site = items.find((s) => s.id === chosen)?.id ?? readable[0] ?? items[0]?.id ?? null;
-  const scope = allSites || !several ? null : site;
+  // Someone whose grants reach only one of several sites has nothing to switch between, but their lists still follow it.
+  const scope = allSites || !(several || sites.data?.limited === true) ? null : site;
   const ready = sites.isFetched && (!several || access.isFetched || (stored !== null && stored !== ALL_SITES));
   const value = useMemo(() => ({ sites: items, site, scope, allSites, mayChooseAll, setSite, ready }), [items, site, scope, allSites, mayChooseAll, setSite, ready]);
   return <SiteContext.Provider value={value}>{children}</SiteContext.Provider>;

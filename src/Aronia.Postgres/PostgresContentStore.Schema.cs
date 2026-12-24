@@ -70,6 +70,13 @@ internal sealed partial class PostgresContentStore
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesWithLongTextAsync(string type, string key, int bytes, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT DISTINCT entry_id FROM published_documents
+            WHERE type = $1 AND jsonb_typeof(doc -> 'fields' -> $2) = 'string' AND octet_length(doc -> 'fields' ->> $2) > $3 ORDER BY entry_id
+            """, r => r.GetGuid(0), ct, Sql.Text(type), Sql.Text(key), Sql.Int(bytes)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken ct) =>
         await ListAsync(
             """

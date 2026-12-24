@@ -93,7 +93,7 @@ Example/
   start no container, and its tests run on SQLite too.
 - **Ports.** `--cms-port` (default 5180) and `--web-port` (default 5181) set the two local ports where the template
   writes them: `aronia.json` (the local environment's URL and `dev.webPort`), the host's launch profile,
-  `.mcp.json` and the front end's default `ARONIA_URL`. After that `aronia.json` is where they live: `aronia dev` and
+  `.mcp.json` and the front end's `ARONIA_URL` in development. After that `aronia.json` is where they live: `aronia dev` and
   the AppHost both read them there (the AppHost gives the host the local environment's port whatever its launch
   profile says, and the front end `aronia.WebPort`), so moving a port later means `aronia.json`, plus the launch
   profile for a plain `dotnet run`, `.mcp.json` and the `cms.ts` fallback. The Aspire dashboard's ports stay in the
@@ -762,7 +762,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   - **Blob fall-through:** missing blobs are fetched from the source on first use instead of being copied up front,
     so syncing doesn't mean copying terabytes.
 - **`aronia sync push --to staging`** creates a changeset on the target. On production-like environments it waits
-  for approval there ([09 Security](09-security.md#environments-and-policies)).
+  for approval there ([09 Security](09-security.md#environments-and-policies)). Outside development the target takes it only from the environments it lists,
+  `Aronia:Sync:PushFrom`.
 - As built (M10-B; the rules in the core's `Aronia.Sync`, the CLI a loop over them):
   - **The feed.** `sync.changes` (Authoring API, `content:read`) is an environment's change feed in sync's form: the
     entries whose published state changed after a cursor (`{transaction}.{position}` in the event log, read in
@@ -883,7 +884,9 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     changeset in a `development` target and asks for its review everywhere else, where it waits for a person's
     approval (M8-B2's gate; finishing first sets aside what wouldn't publish, and the CLI finishes again). A push
     after an earlier one a person published or abandoned settles it first, so its pages compare with what that push
-    left. Users, tokens, identity and secrets are never part of the feed.
+    left. Users, tokens, identity and secrets are never part of the feed. The target takes pages only from an environment whose
+    name (or database id) it lists in `Aronia:Sync:PushFrom` (`Aronia__Sync__PushFrom__0=staging`), else `refused`/`syncPushNotAccepted`; a `development`
+    target takes any while none is listed. What the name proves: [09](09-security.md#environments-and-policies).
   - Events: `sync.applied` (audit class) for each page written, each set of entries set aside (`setAside`) and each
     sync changeset finished. `scripts/e2e-sync.sh` is the end-to-end proof (three hosts: pull with scrub, a conflict and
     `--theirs`, fall-through and `sync files`, an entry deleted and restored there, restored mode and adopt with its confirm token, a push

@@ -56,8 +56,8 @@ export function createSettingsHost(options: SettingsHostOptions): (call: Call) =
       const at = passkeys.findIndex((p) => p["id"] === id);
       if (at < 0) return problem(404, "not_found", "passkeyNotFound", "No passkey has that id.", "Reload the list.");
       if (dry) return ok(passkeyList(), "ct_passkey_delete");
-      passkeys.splice(at, 1);
-      return ok(passkeyList());
+      const [removed] = passkeys.splice(at, 1);
+      return ok(removed?.["current"] === true ? { ...(passkeyList() as Row), signedOut: true } : passkeyList());
     }
 
     if (path === `${BASE}/connections` && call.method === "GET") {

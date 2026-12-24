@@ -523,7 +523,8 @@ public sealed record ChangesetScheduleResult
 {
     public required ChangesetView Changeset { get; init; }
 
-    /// <summary><c>nothingToPublish</c> when the changeset has no changes, so publishing it when due will change nothing.</summary>
+    /// <summary><c>nothingToPublish</c> when the changeset has no changes, so publishing it when due will change nothing; <c>providerRolesLapse</c> when the
+    /// scheduler's right to publish comes from an identity provider and won't count by then unless they sign in there again (docs/spec/09-security.md#mapped-roles-and-connections).</summary>
     public required IReadOnlyList<WriteWarning> Warnings { get; init; }
 }
 

@@ -453,6 +453,48 @@ public sealed class SiteTests
         }
     }
 
+    /// <summary>docs/spec/09-security.md#a-sites-pages.</summary>
+    [Fact]
+    public async Task Every_answer_carries_the_protective_headers()
+    {
+        await using var plain = await SiteHost.StartAsync().SeededAsync();
+        // Without ContentSecurity a page says who may frame it, and nothing about what it loads.
+        Assert.Equal("frame-ancestors 'self'", (await plain.GetAsync("/en")).Header("Content-Security-Policy"));
+
+        await using var framed = await SiteHost.StartAsync(o => o.FrameAncestors = ["https://partner.example.com"]).SeededAsync();
+        Assert.Equal("frame-ancestors 'self' https://partner.example.com", (await framed.GetAsync("/en")).Header("Content-Security-Policy"));
+
+        await using var seeded = await SiteHost.StartAsync(o => o.ContentSecurity = new() { Scripts = ["https://stats.example.org"] }).SeededAsync();
+        await using var host = await seeded.RestartAsync(new Dictionary<string, string?>(Public)
+        {
+            ["Aronia:Environment"] = "test", ["Aronia:Authoring:DevelopmentToken"] = null, ["Aronia:Media:BaseUrl"] = "http://files.example.org/media", ["Aronia:PageCache:Megabytes"] = "8",
+        });
+        // A page, one from the page cache, a page of the app's own, a missing one and one that failed.
+        foreach (var path in new[] { "/en/jam", "/en/jam", "/en/search?q=jam", "/en/nothing", "/en/nothing?broken" })
+        {
+            var page = await host.GetAsync(path);
+            Assert.Equal((path, "nosniff", "strict-origin-when-cross-origin"), (path, page.Header("X-Content-Type-Options"), page.Header("Referrer-Policy")));
+            var policy = page.Header("Content-Security-Policy")!;
+            Assert.Contains("script-src 'self' https://stats.example.org;", policy, StringComparison.Ordinal);
+            Assert.Contains("img-src 'self' data: https: http://files.example.org;", policy, StringComparison.Ordinal);
+            Assert.EndsWith("; frame-ancestors 'self'", policy, StringComparison.Ordinal);
+        }
+        foreach (var path in new[] { "/sitemap.xml", "/robots.txt", "/en/feed.xml" })
+        {
+            var file = await host.GetAsync(path);
+            Assert.Equal((path, HttpStatusCode.OK, "nosniff", null), (path, file.Status, file.Header("X-Content-Type-Options"), file.Header("Content-Security-Policy")));
+        }
+    }
+
+    [Fact]
+    public async Task What_isnt_one_source_fails_the_start()
+    {
+        var refused = await Assert.ThrowsAnyAsync<Exception>(async () => await SiteHost.StartAsync(o => o.ContentSecurity = new() { Scripts = ["https://a.example https://b.example"] }));
+        Assert.Contains("isn't one source", refused.ToString(), StringComparison.Ordinal);
+        var framing = await Assert.ThrowsAnyAsync<Exception>(async () => await SiteHost.StartAsync(o => o.FrameAncestors = ["'none'"]));
+        Assert.Contains("isn't one source", framing.ToString(), StringComparison.Ordinal);
+    }
+
     private static readonly string Cookie = "aronia_preview=arp_" + new string('a', 43);
 
     [Fact]
@@ -699,6 +741,48 @@ public sealed class SiteTests
         Assert.Contains("Jam", (await host.GetAsync("/en", headers: ("X-Test-Groups", "members"))).Text, StringComparison.Ordinal);
         Assert.DoesNotContain(">Jam<", (await host.GetAsync("/en")).Text, StringComparison.Ordinal);
         Assert.DoesNotContain("/en/jam<", (await host.GetAsync("/sitemap.xml", headers: ("X-Test-Groups", "members"))).Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("public, max-age=60", "private, max-age=0")]
+    [InlineData("max-age=60", "private, max-age=0")]
+    [InlineData("public, private=\"Set-Cookie\", max-age=60", "private, max-age=0")]
+    [InlineData("private, max-age=60", "private, max-age=60")]
+    [InlineData("no-store", "no-store")]
+    public async Task What_is_read_with_a_visitors_groups_is_the_visitors_whatever_the_app_says(string set, string personal)
+    {
+        await using var host = await SiteHost.StartAsync(o => o.VisitorGroups = context =>
+            ValueTask.FromResult<IReadOnlyCollection<string>?>(context.Request.Headers["X-Test-Groups"] is { Count: > 0 } groups ? groups.ToString().Split(',') : null)).SeededAsync();
+        var cache = "cache=" + Uri.EscapeDataString(set);
+        // An app's own page, a fragment, a page endpoint, a template and a template that finds nothing.
+        foreach (var path in new[] { "/en/search/cached?" + cache, "/en/search/fragment?" + cache, "/en/cached?" + cache, "/en?" + cache, "/en?nothing&" + cache })
+        {
+            var member = await host.GetAsync(path, headers: ("X-Test-Groups", "members"));
+            Assert.Equal((path, personal), (path, member.Header("Cache-Control")));
+            Assert.Contains("Cookie", member.Header("Vary"), StringComparison.Ordinal);
+        }
+        // What nobody signed in to read is cached as the app's endpoint says, as before.
+        foreach (var path in new[] { "/en/search/cached?" + cache, "/en/search/fragment?" + cache })
+        {
+            Assert.Equal((path, set), (path, (await host.GetAsync(path)).Header("Cache-Control")));
+        }
+        // What an app's own page finds nothing for, and an error, are nobody's to share either.
+        Assert.DoesNotContain("public", (await host.GetAsync("/en/search/cached?after=made-up&cache=public", headers: ("X-Test-Groups", "members"))).Header("Cache-Control"), StringComparison.Ordinal);
+        var failed = await host.GetAsync("/en/search/cached?status=500&" + cache, headers: ("X-Test-Groups", "members"));
+        Assert.Equal((HttpStatusCode.InternalServerError, "no-store"), (failed.Status, failed.Header("Cache-Control")));
+    }
+
+    [Fact]
+    public async Task What_OnRestricted_answers_is_never_shared()
+    {
+        await using var host = await SiteHost.StartAsync(o => o.OnRestricted = (context, restricted) =>
+        {
+            context.Response.Headers.CacheControl = context.Request.Query["cache"].ToString();
+            return context.Response.WriteAsync("sign in", context.RequestAborted);
+        }).SeededAsync();
+        await host.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{Id("jam")}'");
+        Assert.Equal("private, no-store", (await host.GetAsync("/en/jam?cache=public")).Header("Cache-Control"));
+        Assert.Equal("private, max-age=5", (await host.GetAsync("/en/jam?cache=private,%20max-age=5")).Header("Cache-Control"));
     }
 
     [Fact]

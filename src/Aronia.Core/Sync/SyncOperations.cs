@@ -135,11 +135,11 @@ public sealed record SyncPull : IOperation<SyncResult>
 }
 
 [Operation("sync.push", Effect = Effect.Write, Scope = Scopes.ContentWrite, Permissions = [Operations.Access.Permissions.ContentWrite], MaxInputBytes = InputSizes.Bulk, MaxInputBytesSetting = "Aronia:Sync:MaxRequestBytes",
-    Summary = "Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). aronia sync push sends the pages.")]
+    Summary = "Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). The environment pushing must be listed in Aronia:Sync:PushFrom here, by name; with none listed only a development environment takes pushes. aronia sync push sends the pages.")]
 [HttpEndpoint("POST", "sync/push")]
 [OperationExample("Finish a push", """{ "changes": { "environment": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "name": "development", "kind": "development" }, "schema": "sha256:…", "since": "812.4410", "items": [], "next": "812.4410", "more": false }, "finish": true }""")]
 [OperationReasons(UsageReason.BadInput, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.RevisionMismatch, ValidationReason.FieldInvalid,
-    RefusedReason.MissingPermission, RefusedReason.EnvironmentPolicy)]
+    RefusedReason.MissingPermission, RefusedReason.EnvironmentPolicy, RefusedReason.SyncPushNotAccepted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPush : IOperation<SyncResult>, IRequiresPermissions
 {
@@ -395,10 +395,20 @@ internal sealed class SyncPullHandler(SyncOptions options) : IOperationHandler<S
     }
 }
 
-internal sealed class SyncPushHandler(Operations.HostInfo? host = null) : IOperationHandler<SyncPush, SyncResult>
+internal sealed class SyncPushHandler(SyncOptions options, Operations.HostInfo? host = null) : IOperationHandler<SyncPush, SyncResult>
 {
     public async ValueTask<SyncResult> Handle(SyncPush op, OperationContext ctx, CancellationToken ct)
     {
+        var kind = host?.Environment ?? "production";
+        if (!options.AcceptsPush(op.Changes.Environment, kind))
+        {
+            throw Fail.Refused(RefusedReason.SyncPushNotAccepted,
+                options.PushFrom.Count == 0
+                    ? "This environment takes no pushes: Aronia:Sync:PushFrom lists no environment."
+                    : $"This environment takes no pushes from '{op.Changes.Environment.Name}': Aronia:Sync:PushFrom doesn't list it.",
+                $"To take them, add the sender's name to the list Aronia:Sync:PushFrom in this environment's configuration, beside what is there, under a number that list doesn't use yet " +
+                $"(Aronia:Sync:PushFrom:<number>={op.Changes.Environment.Name}), and restart it.");
+        }
         // Another environment's published content, into the sync changeset: a person's open form doesn't stop it.
         ctx.LeasesExempt = true;
         if (op.Changes.Scrubbed && await SyncItems.ReplacesPersonalDataAsync(ctx, op.Changes.Items, ct).ConfigureAwait(false) is { } personal)
@@ -416,7 +426,7 @@ internal sealed class SyncPushHandler(Operations.HostInfo? host = null) : IOpera
             // 09's policy table: a push applies directly in development, and waits for a person's approval everywhere else.
             return row is null
                 ? new SyncResult(key, "upToDate", null, [], [], false) { DryRun = ctx.DryRun }
-                : await SyncApplier.FinishAsync(ctx, row, publish: (host?.Environment ?? "production") == "development", ct).ConfigureAwait(false);
+                : await SyncApplier.FinishAsync(ctx, row, publish: kind == "development", ct).ConfigureAwait(false);
         }
         // An earlier push's changeset a person published (or abandoned) since: its entries' state becomes the base, so the
         // page compares with what that push left.

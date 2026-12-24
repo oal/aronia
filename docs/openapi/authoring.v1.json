@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:1c65431280007eefa6be79d982b661eb38e7746e893245b29c8936c23a361056"
+    "x-aronia-catalog-hash": "sha256:890c0aa009976009e83de8775b8a3a2b705c5f750435d046f0ea4b3193a49070"
   },
   "servers": [
     {
@@ -7405,7 +7405,7 @@
     "/passkeys/{passkey}/delete": {
       "post": {
         "operationId": "passkeys.delete",
-        "summary": "Remove one of your own passkeys. Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link or a new invitation.",
+        "summary": "Remove one of your own passkeys, and sign out the sessions that were started, or last stepped up, with it. The session you are in stays, unless it was started with that passkey (signedOut is then true). Only a person in a session on the host's pages with a recent step-up. Removing your last way to sign in needs allowLastSignInMethod: you then sign in again only through a recovery link or a new invitation.",
         "tags": [
           "passkeys"
         ],
@@ -8831,7 +8831,7 @@
     "/sites": {
       "get": {
         "operationId": "sites.list",
-        "summary": "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too.",
+        "summary": "List the sites this host serves (with a grant limited to some sites, only those: limited is then true): each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}); its label (and translations) from the model, and where it is previewed: a template with {token} (Aronia:Sites:{site}:PreviewUrl, else its origin's /__aronia/preview?path=/#token={token}), per locale too.",
         "tags": [
           "sites"
         ],
@@ -10477,7 +10477,7 @@
     "/sync/push": {
       "post": {
         "operationId": "sync.push",
-        "summary": "Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). aronia sync push sends the pages.",
+        "summary": "Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). The environment pushing must be listed in Aronia:Sync:PushFrom here, by name; with none listed only a development environment takes pushes. aronia sync push sends the pages.",
         "tags": [
           "sync"
         ],
@@ -10580,7 +10580,8 @@
           "conflict/revisionMismatch",
           "validation/fieldInvalid",
           "refused/missingPermission",
-          "refused/environmentPolicy"
+          "refused/environmentPolicy",
+          "refused/syncPushNotAccepted"
         ]
       }
     },
@@ -13254,6 +13255,68 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AccessMineResult/properties/sites/items/properties/types/items"
+            }
+          },
+          "providerRoles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "confirmedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "countsUntil": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lapsed": {
+                  "type": "boolean"
+                },
+                "removed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "provider",
+                "roles",
+                "confirmedAt",
+                "countsUntil",
+                "lapsed"
+              ]
+            }
+          },
+          "signInAgain": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "removed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "provider",
+                "removed"
+              ]
             }
           }
         },
@@ -39427,6 +39490,9 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "current": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -39466,6 +39532,9 @@
               "password",
               "providers"
             ]
+          },
+          "signedOut": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -39525,6 +39594,9 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "current": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -39564,6 +39636,9 @@
               "password",
               "providers"
             ]
+          },
+          "signedOut": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -39620,6 +39695,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "current": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -42975,6 +43053,9 @@
                 "localeAliases"
               ]
             }
+          },
+          "limited": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -50288,6 +50369,7 @@
               "pathTooLong",
               "personRequired",
               "previewOutdated",
+              "providerSignInRequired",
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
@@ -50314,6 +50396,7 @@
               "singletonExists",
               "site",
               "stepUpRequired",
+              "syncPushNotAccepted",
               "syncSource",
               "syncSourceChanged",
               "syncSourceUnavailable",
@@ -50321,6 +50404,7 @@
               "tokenExpired",
               "tokenRevoked",
               "tooComplex",
+              "tooManyBytes",
               "tooManyEmails",
               "tooManyRequests",
               "tooManyRuns",
@@ -50588,9 +50672,21 @@
           },
           {
             "code": "refused",
+            "reason": "providerSignInRequired",
+            "description": "The permission comes from a role an identity provider's groups map to, and the person's last sign-in through it is longer ago than Aronia:Identity:MappedRolesMaxAge: it counts only in a browser session that sign-in started. Problems name it in provider.",
+            "hint": "The person signs in through the provider again on the host's sign-in page; the same connection or token works again at once."
+          },
+          {
+            "code": "refused",
             "reason": "missingScope",
             "description": "The token's scopes don't cover the operation.",
             "hint": "Use a token with the scope. Don't work around the refusal."
+          },
+          {
+            "code": "refused",
+            "reason": "syncPushNotAccepted",
+            "description": "The environment pushed to doesn't list the sender in Aronia:Sync:PushFrom (with none listed, only a development environment takes pushes).",
+            "hint": "Whoever runs the receiving environment adds the sender's name to the list Aronia:Sync:PushFrom, beside what is there, and restarts it."
           },
           {
             "code": "refused",
@@ -51287,6 +51383,12 @@
             "reason": "tooManySessions",
             "description": "The person has as many MCP sessions as one may (Aronia:Mcp:MaxSessionsPerPerson), each with a request running or its event stream open.",
             "hint": "Close an assistant that isn't used, then connect again."
+          },
+          {
+            "code": "rate_limited",
+            "reason": "tooManyBytes",
+            "description": "The actor's requests under way hold more bytes of JSON bodies than Aronia:RateLimits:BodyBytesPerActor, over the Authoring API and MCP together.",
+            "hint": "Wait for the other requests to be answered (Retry-After), and send large ones one after another."
           },
           {
             "code": "rate_limited",

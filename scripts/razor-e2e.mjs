@@ -5,15 +5,17 @@
 //                                             main site and the help centre, E2E_DOCS, asked for by its host name)
 //   node scripts/razor-e2e.mjs docs           the help centre previewed with a token of its own site, on both front ends
 //   node scripts/razor-e2e.mjs look           the pages in a browser: axe, errors, and pictures of both sites (E2E_SHOTS)
+//   node scripts/razor-e2e.mjs policy         the TanStack site's pages and its preview under the policy it sends in production
 //   node scripts/razor-e2e.mjs preview        the admin's preview pane on the Razor site (E2E_ADMIN and E2E_SITE may differ)
 //   node scripts/razor-e2e.mjs refused        a page at /admin, where the site and the CMS share a host name
 //   node scripts/razor-e2e.mjs siteonly       a host that serves the site alone, beside the one with the CMS (E2E_ADMIN)
-//   node scripts/razor-e2e.mjs production     the Razor site outside development: what it says, and what it doesn't
+//   node scripts/razor-e2e.mjs production     the Razor site outside development: what it says, what it doesn't, and its policy in a browser
 //   node scripts/razor-e2e.mjs down           the same with its database gone
 import { mkdirSync } from 'node:fs';
 import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
+import { LAUNCH, checkSite } from './site-browser.mjs';
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const SITE = env('E2E_SITE', 'http://localhost:5197');
@@ -34,7 +36,7 @@ const fail = (text) => {
 };
 const expect = (condition, text) => condition || fail(text);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(LAUNCH);
 
 // ---------------------------------------------------------------- comparing the sites
 
@@ -133,6 +135,11 @@ async function comparePages(parser, target) {
     // Both serve two sites and pick one by the host name, so what is at a path depends on it.
     const variesByHost = (r) => (r.headers.get('vary') ?? '').toLowerCase().split(',').map((n) => n.trim()).includes('host');
     same(path, 'Vary: Host', variesByHost(razor), variesByHost(web));
+    for (const header of ['x-content-type-options', 'referrer-policy']) same(path, header, razor.headers.get(header), web.headers.get(header));
+    same(path, 'nosniff', razor.headers.get('x-content-type-options'), 'nosniff');
+    // The Razor site runs in development here, whose policy is looser; both say who may frame a page.
+    const framing = (r) => /frame-ancestors [^;]*/.exec(r.headers.get('content-security-policy') ?? '')?.[0];
+    same(path, 'who may frame it', framing(razor), framing(web));
     if (razor.status < 300 || razor.status >= 400) {
       // A redirect's body isn't a page, and only the TanStack site reads the menus for one.
       const [razorTags, webTags] = [tagsOf(razor), tagsOf(web)];
@@ -628,6 +635,28 @@ async function siteonly() {
 
 // ---------------------------------------------------------------- outside development, and without a database
 
+/**
+ * The site's pages under their policy in a browser, and an article's draft in a pane at the CMS's origin (scripts/site-browser.mjs).
+ * The TanStack site is asked without images: the Razor host's are at its own address.
+ */
+async function policyHolds(label, site, { react, images }) {
+  const path = '/journal/2026/layering-for-autumn-hikes';
+  const { entry } = await (await fetch(`${ADMIN}/api/query/v1/sites/main/resolve?path=${path}`)).json();
+  const heading = 'Drafted under the policy';
+  await author('PATCH', `entries/${entry.id}`, { locale: 'en', set: { heading } });
+  try {
+    const { secret } = await author('POST', 'preview-tokens', { site: 'main', shared: true });
+    const h1 = (page) => page.replace(/^.*?<h1[^>]*>(.*?)<\/h1>.*$/s, '$1').replace(/<[^>]*>/g, '');
+    const headed = async (at) => h1((await get(site, at)).body);
+    await checkSite(browser, {
+      label, site, react, images, pages: { '/': await headed('/'), '/nb': await headed('/nb'), [path]: entry.fields.heading, '/search?q=layering': await headed('/search?q=layering'), '/nope': 'Page not found' },
+      click: { href: '/about', h1: await headed('/about') }, preview: { cms: ADMIN, token: secret, path, h1: heading },
+    });
+  } finally {
+    await author('PATCH', `entries/${entry.id}`, { locale: 'en', set: { heading: entry.fields.heading } });
+  }
+}
+
 async function production() {
   const article = '/journal/2026/layering-for-autumn-hikes';
   const parser = await browser.newPage();
@@ -648,6 +677,7 @@ async function production() {
       `${sheet} answers ${response.status}, ${response.headers.get('cache-control')}, ${response.headers.get('content-encoding')}`);
   }
   ok('the published site in Production: pages, a 404, a redirect, and stylesheets browsers keep');
+  await policyHolds('the Razor site in Production', SITE, { react: false, images: true });
 }
 
 async function down() {
@@ -678,7 +708,8 @@ async function down() {
 }
 
 try {
-  const flow = { compare, docs: docsPreview, look, preview, refused, siteonly, production, down }[process.argv[2]] ?? fail(`no flow ${process.argv[2]}`);
+  const flow =
+    { compare, policy: () => policyHolds('the built TanStack site', WEB, { react: true, images: false }), docs: docsPreview, look, preview, refused, siteonly, production, down }[process.argv[2]] ?? fail(`no flow ${process.argv[2]}`);
   await flow();
 } catch (error) {
   console.error(`FAIL: ${error.stack ?? error}`);

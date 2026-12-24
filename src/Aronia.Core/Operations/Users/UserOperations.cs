@@ -507,6 +507,31 @@ internal static class UserViews
         [.. Effective(access, await store.GetGrantsAsync(userId, ct).ConfigureAwait(false)).Where(g => g.Source == UserAccounts.AssignedSource).Select(g => new GrantedRole(g.Role, g.Limits))];
 
     /// <summary>
+    /// Refuses a grant limited to a site or a page that was removed meanwhile, right before the grants are stored: a schema plan that
+    /// removes a site takes the token lock before it deletes the grants limited to it (docs/adr/0022-event-consumers-read-in-transaction-order.md),
+    /// so either it deletes these too, or it has committed and the site is gone from the applied model here.
+    /// </summary>
+    public static async ValueTask HoldLimitsAsync(OperationContext ctx, IReadOnlyList<GrantedRole> grants, CancellationToken ct)
+    {
+        if (grants.All(g => g.Limits.Site is null && g.Limits.Subtree is null))
+        {
+            return;
+        }
+        await ctx.Session.Operations.LockTokensAsync(ct).ConfigureAwait(false);
+        foreach (var grant in grants)
+        {
+            if (grant.Limits.Site is { } site && !await Tokens.TokenSites.DeclaredAsync(ctx, site, ct).ConfigureAwait(false))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"The grant of '{grant.Role}' names the site '{site}', which was removed.", "List the sites with sites.list.");
+            }
+            if (grant.Limits.Subtree is { } page && await ctx.Content.GetEntryAsync(page, ct).ConfigureAwait(false) is null)
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"The grant of '{grant.Role}' names the page '{page}', which was removed.", "Name a page that exists.");
+            }
+        }
+    }
+
+    /// <summary>
     /// The grants an input gives: its roles everywhere and its limited grants, each limit checked against the model (a served
     /// site, content types and locales it has, a page of the site for a subtree, as the shared draft has it).
     /// </summary>
@@ -646,7 +671,8 @@ internal static class UserViews
     /// (docs/spec/09-security.md#effective-rights). Who can: a user id a configuration grant gives <c>roles.manage</c> to,
     /// unless that user is disabled (an id without a user can still sign in and gets it then, so a deletion leaves a
     /// configured holder counting); and a user who has signed in and isn't disabled, holding it through stored roles (an
-    /// invited user doesn't count: sending their link again needs someone who manages roles). A change that leaves this
+    /// invited user doesn't count: sending their link again needs someone who manages roles; nor does a role from an identity provider
+    /// that doesn't count now, or that no sign-in can confirm any more, docs/spec/09-security.md#mapped-roles-and-connections). A change that leaves this
     /// user counting as they did, or a user who didn't count, passes; otherwise someone else must count, else
     /// <c>refused</c>/<c>lastRoleManager</c>. On a development host the local developer, who holds everything, can always
     /// act. The others are counted under the role managers' lock (after the user's row lock, ADR 0022), so two managers
@@ -665,11 +691,15 @@ internal static class UserViews
         var configured = ManagesRoles(AccessRules.GrantedSomewhere(access.GrantsOf(user.Id), access.AllRoles));
         var signedIn = UserStates.Of(user) == UserStates.Active;
         var stored = Effective(access, await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false));
-        var countsBefore = configured || (signedIn && ManagesRoles(AccessRules.GrantedSomewhere([.. stored.Select(g => new GrantedRole(g.Role, g.Limits))], access.AllRoles)));
+        // New roles take nothing from a mapped role that doesn't last, and leave nothing in it either. A disable or a deletion would
+        // keep a sign-in from bringing it back, so it is guarded.
+        var counting = stored.Where(g => AccessGrants.Lasts(access, g, ctx.Now)).ToList();
+        var countsBefore = configured || (signedIn && ManagesRoles(AccessRules.GrantedSomewhere(
+            [.. (change == RoleManagerChange.SetRoles ? counting : stored).Select(g => new GrantedRole(g.Role, g.Limits))], access.AllRoles)));
         var countsAfter = change switch
         {
             RoleManagerChange.SetRoles => configured || (signedIn && ManagesRoles(AccessRules.GrantedSomewhere(
-                [.. stored.Where(g => g.Source != UserAccounts.AssignedSource).Select(g => new GrantedRole(g.Role, g.Limits)).Concat(assignedAfter ?? [])], access.AllRoles))),
+                [.. counting.Where(g => g.Source != UserAccounts.AssignedSource).Select(g => new GrantedRole(g.Role, g.Limits)).Concat(assignedAfter ?? [])], access.AllRoles))),
             RoleManagerChange.Delete => configured,
             _ => false,
         };
@@ -688,7 +718,7 @@ internal static class UserViews
         }
         var managing = access.AllRoles.Where(r => ManagesRoles(AccessRules.Granted([r.Name], access.AllRoles))).Select(r => r.Name).ToList();
         var holders = await store.GetStoredHoldersAsync(managing, localDeveloperGrants: false, ct).ConfigureAwait(false);
-        if (!holders.Any(h => h != user.Id))
+        if (!holders.Any(g => g.UserId != user.Id && AccessGrants.Lasts(access, g, ctx.Now)))
         {
             var action = change switch { RoleManagerChange.Disable => "disable them", RoleManagerChange.Delete => "delete them", _ => "take it from them" };
             throw Fail.Refused(RefusedReason.LastRoleManager,
@@ -823,6 +853,7 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
         {
             var before = await UserViews.AssignedAsync(store, access, email, ct).ConfigureAwait(false);
             await UserViews.CheckGrantableAsync(ctx, access, before.Except(grants), ct).ConfigureAwait(false);
+            await UserViews.HoldLimitsAsync(ctx, grants, ct).ConfigureAwait(false);
             await store.SetGrantsAsync(email, UserAccounts.AssignedSource, grants, ctx.Now, ct, ctx.Actor.ToRef(),
                 await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false)).ConfigureAwait(false);
             UserViews.EmitRolesChanged(ctx, email, UserAccounts.AssignedSource, before, grants);
@@ -956,7 +987,7 @@ internal sealed class SetUserRolesHandler(AccessOptions access, UserOptions user
         {
             // Your own last role that manages roles can't go: nobody might be left to give it back (an administrator granted
             // in configuration is the way back, which is why only roles held otherwise count).
-            var others = (await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false)).Where(g => g.Source != UserAccounts.AssignedSource)
+            var others = (await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false)).Where(g => g.Source != UserAccounts.AssignedSource && AccessGrants.Lasts(access, g, ctx.Now))
                 .Select(g => new GrantedRole(g.Role, g.Limits)).Concat(access.GrantsOf(user.Id)).ToList();
             var held = AccessRules.GrantedSomewhere([.. others.Concat(before)], access.AllRoles);
             var after = AccessRules.GrantedSomewhere([.. others.Concat(roles)], access.AllRoles);
@@ -968,6 +999,7 @@ internal sealed class SetUserRolesHandler(AccessOptions access, UserOptions user
         }
         await UserViews.GuardRoleManagersAsync(ctx, access, user, RoleManagerChange.SetRoles, roles, ct).ConfigureAwait(false);
         await StepUps.RequireForAccessAsync(ctx, "Changing someone's roles", ct).ConfigureAwait(false);
+        await UserViews.HoldLimitsAsync(ctx, roles, ct).ConfigureAwait(false);
         await store.SetGrantsAsync(user.Id, UserAccounts.AssignedSource, roles, ctx.Now, ct, ctx.Actor.ToRef(),
             await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false)).ConfigureAwait(false);
         UserViews.EmitRolesChanged(ctx, user.Id, UserAccounts.AssignedSource, before, roles);
