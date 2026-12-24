@@ -2,7 +2,12 @@
 // happy-dom loads none into a frame and says so on Node's own console (which it was given before Vitest's) each time.
 // That is expected here, so it isn't printed; anything else is.
 import nodeConsole from "node:console";
+import { configure } from "@testing-library/react";
 import { afterAll, beforeAll } from "vitest";
+
+// Testing Library waits a second by default, which a busy machine uses up on the first render of a page loaded when opened.
+// What a test finds, it finds as soon as before.
+configure({ asyncUtilTimeout: 10_000 });
 
 const consoleError = nodeConsole.error;
 beforeAll(() => {

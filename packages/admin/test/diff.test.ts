@@ -98,7 +98,7 @@ describe("diffRichText", () => {
     expect(rows.filter((r) => r.kind === "removed").length).toBeGreaterThan(0);
   });
 
-  it("stays fast on adversarial sizes", () => {
+  it("[timing] stays fast on adversarial sizes", () => {
     const n = 5_000;
     const before = doc(...Array.from({ length: n }, (_, i) => p(`block ${i} ${"word ".repeat(40)}`)));
     const after = doc(...Array.from({ length: n }, (_, i) => p(`block ${n - i} ${"other ".repeat(40)}`)));

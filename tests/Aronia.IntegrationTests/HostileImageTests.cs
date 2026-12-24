@@ -50,6 +50,7 @@ public sealed class HostileImageTests : IDisposable
     [InlineData("xmp-open", false)]
     [InlineData("xmp-utf16", false)]
     [InlineData("video", false)]
+    [Trait("Timing", "true")]
     public async Task Metadata_that_repeats_itself_is_read_in_time_that_follows_its_size(string kind, bool located)
     {
         // A header whose folder is a long way on, so that every header here shares it.
@@ -155,6 +156,7 @@ public sealed class HostileImageTests : IDisposable
     [InlineData("png", 90_000)]
     [InlineData("webp", 1_600)]
     [InlineData("avif", 4_000)]
+    [Trait("Timing", "true")]
     public async Task An_image_of_very_many_parts_is_refused_unopened(string kind, int taken)
     {
         var uploads = new Aronia.Media.BlobUploads(new Aronia.Media.MediaOptions { StagingDirectory = _blobs }, new Aronia.Media.FileSystemBlobStore(_blobs), new NetVipsImageProcessor());
@@ -180,6 +182,7 @@ public sealed class HostileImageTests : IDisposable
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task A_stored_image_of_very_many_parts_or_without_its_file_is_not_rendered()
     {
         await using var host = await StartAsync();
@@ -355,6 +358,7 @@ public sealed class HostileImageTests : IDisposable
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips());
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task Hostile_files_are_refused_with_a_typed_problem_or_served_safely_quickly_and_in_little_memory()
     {
         await using var host = await StartAsync();

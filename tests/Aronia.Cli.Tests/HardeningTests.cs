@@ -491,6 +491,7 @@ public sealed class HardeningTests : IDisposable
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task Waiting_for_the_credentials_lock_asynchronously_blocks_no_thread()
     {
         var ct = TestContext.Current.CancellationToken;
