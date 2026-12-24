@@ -20,7 +20,11 @@ using Aronia.Statistics;
 //
 // App.razor is the site's document, Layouts what is around every page, Templates one Razor component per page type, and
 // Components one per component type and the pieces they share.
-var builder = WebApplication.CreateBuilder(args);
+
+// A user's first token where nobody can sign in yet, as samples/Example.Cms/Program.cs explains:
+//   dotnet run --project samples/Example.Razor -- bootstrap-token ops@example.com "Deploy" admin
+var bootstrap = args is ["bootstrap-token", _, _, ..];
+var builder = WebApplication.CreateBuilder(bootstrap ? [] : args);
 
 // As in samples/Example.Cms: "Data Source=<file>" is a SQLite file, which one process owns, so stop that sample before this one.
 const string sqlite = "Data Source=";
@@ -55,6 +59,11 @@ builder.AddAronia(cms => (database.StartsWith(sqlite, StringComparison.OrdinalIg
     }));
 
 var app = builder.Build();
+if (bootstrap)
+{
+    Console.WriteLine(await app.Services.IssueUserTokenAsync(args[1], args[2], args.Length > 3 ? args[3..] : ["admin"]));
+    return;
+}
 app.MapStaticAssets();
 // The CMS's own addresses (/api, /admin, …) and, behind every other endpoint, the site's pages, sitemap.xml and robots.txt.
 app.MapAronia();

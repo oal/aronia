@@ -250,10 +250,11 @@ if runs production; then
   step "The site in Production, and without its database"
   # Nothing the local developer made works there, so the draft in the pane is a user's.
   stop_host
-  USER_TOKEN="$( (cd "$WORK/site" && env ASPNETCORE_ENVIRONMENT=Production "ConnectionStrings__aronia=$CONNECTION" "Blobs__Root=$WORK/blobs" "Aronia__Identity__Issuer=$SITE" "Aronia__Sites__main__Origin=$SITE" \
-    dotnet Example.Razor.dll bootstrap-token kari@example.com "The end-to-end test" admin content:read content:write) 2>"$WORK/bootstrap.log" | tail -1)"
+  GRANT=(Aronia__Access__Grants__kari__User=kari@example.com Aronia__Access__Grants__kari__Roles__0=admin)
+  USER_TOKEN="$( (cd "$WORK/site" && env ASPNETCORE_ENVIRONMENT=Production "ConnectionStrings__aronia=$CONNECTION" "Blobs__Root=$WORK/blobs" "Aronia__Identity__Issuer=$SITE" "Aronia__Sites__main__Origin=$SITE" "${GRANT[@]}" \
+    timeout 60 dotnet Example.Razor.dll bootstrap-token kari@example.com "The end-to-end test" admin content:read content:write) 2>"$WORK/bootstrap.log" | tail -1)"
   [[ "$USER_TOKEN" == aru_* ]] || { cat "$WORK/bootstrap.log" >&2; fail "bootstrap-token didn't print a token"; }
-  start_host production Production "Aronia__Identity__Issuer=$SITE"
+  start_host production Production "Aronia__Identity__Issuer=$SITE" "${GRANT[@]}"
   E2E_TOKEN="$USER_TOKEN" check production
 fi
 
