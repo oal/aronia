@@ -280,12 +280,12 @@ public sealed class SearchStackCapTests
     public async Task The_whole_preview_stack_search_shares_one_deadline()
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres statement_timeout; SQLite reads happen in process.");
-        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:StatementTimeout"] = "00:00:01" });
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:StatementTimeout"] = "00:00:30" });
         await SeedTinyDraftsAsync(host, 450);
         var store = (PostgresQueryStore)host.Services.GetRequiredService<PostgresStorage>().Query;
         var elapsed = TimeSpan.Zero;
         store.SearchElapsed = () => elapsed;
-        store.AfterStackBatch = () => elapsed = TimeSpan.FromSeconds(2);
+        store.AfterStackBatch = () => elapsed = TimeSpan.FromSeconds(31);
         var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: true);
         (await host.Query.GetJson("search?site=docs&type=article&q=nomatchword&limit=20", PreviewTests.With(token)))
             .Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "queryTimeout");
