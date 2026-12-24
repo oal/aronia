@@ -73,6 +73,32 @@ public static class SortKeys
     }
 
     /// <summary>
+    /// Whether <paramref name="text"/> has the form <see cref="Of"/> gives every key: at most
+    /// <see cref="MaxLength"/> characters, three parts separated by <c>!</c>, of the alphabet. Used to
+    /// refuse a key taken from a cursor before it reaches a query.
+    /// </summary>
+    public static bool IsKey(string text)
+    {
+        if (text.Length is < 2 or > MaxLength)
+        {
+            return false;
+        }
+        var separators = 0;
+        foreach (var c in text)
+        {
+            if (c == '!')
+            {
+                separators++;
+            }
+            else if (c is < '#' or > '~' || c is '\'' or '\\')
+            {
+                return false;
+            }
+        }
+        return separators == 2;
+    }
+
+    /// <summary>
     /// The sort key of <paramref name="text"/> for <paramref name="locale"/>. A null or empty text has
     /// the empty-content key; a null, empty or unrecognised locale uses the general order.
     /// </summary>

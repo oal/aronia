@@ -445,7 +445,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var limit = Limit(request.Limit);
         CheckCost(scope, selection, types, limit, request.Count ? QueryCost.Count : 0);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
-        var fingerprint = QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), QueryCursor.CanonicalWhere(request.Where), string.Join(",", sort));
+        var fingerprintParts = new List<string?> { site.Id, locale, string.Join(",", typeKeys ?? []), QueryCursor.CanonicalWhere(request.Where), string.Join(",", sort) };
+        if (sort.Any(k => k.Field.System == SystemField.Title))
+        {
+            fingerprintParts.Add("keys:" + SortKeys.Version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        var fingerprint = QueryCursor.Fingerprint([.. fingerprintParts]);
         var key = await CursorKeyAsync(ct).ConfigureAwait(false);
         var query = new DocumentQuery(scope.Source, site.Id, site.FallbackChain(locale), typeKeys, where, sort, scope.Reader.Filter, limit)
         {

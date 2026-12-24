@@ -347,7 +347,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             foreach (var document in documents)
             {
                 Documents.Add(new OverlayDocument(document.SiteId, id, document.Locale, document.Type, document.Visibility, document.Tombstone, document.DocumentJson,
-                    document.PublishedAt, prepared.Priority));
+                    document.PublishedAt, prepared.Priority) { SortKeysJson = document.SortKeysJson });
                 if (!loaded.Type.IsPage || document.SiteId != site.Id)
                 {
                     continue;

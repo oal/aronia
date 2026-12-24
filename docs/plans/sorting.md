@@ -2,7 +2,9 @@
 
 For those who build sort keys and the surfaces over them (#497). Why this way is in
 [ADR 0040](../adr/0040-sort-keys-for-the-languages-alphabet.md); the glossary is [GLOSSARY.md](../../GLOSSARY.md).
-Part 1 (the key function, generated table, fixtures, tests and the ADR) is built; the rest is the plan in the same issue.
+Part 1 (the key function, generated table, fixtures, tests and the ADR) and part 2 (title sorting through storage,
+both providers, cursors, `entries.find` and the startup rebuild) are built; parts 3 (`[Sortable]` fields) and 4 (the
+EF Core bridge and website docs) follow.
 
 ## Answers
 
@@ -79,41 +81,57 @@ the table and packed as `Sorting/UNICODE-LICENSE.txt` in the Aronia.Core NuGet p
 - **Ignorables** are transparent in a digit run here; ICU also ignores them there, and the `a<ZWSP>a` contraction break above
   matches ICU for that pair.
 
-## Where it is stored (next parts)
+## Where it is stored (part 2 built)
 
-A nullable `sort_keys jsonb` column (JSON text on SQLite) on `published_documents`, `draft_documents` and `overlay_documents`:
-one key per sortable text field, e.g. `{ "sys.title": "…", "heading": "…" }`. It stays out of `doc`, so ETags and API answers
-don't change. Slugs, enums, numbers and dates sort as today.
+A nullable `sort_keys jsonb` column (JSON text on SQLite, before `head` and `doc`) on `published_documents`,
+`draft_documents` and `overlay_documents`: one key per sortable text field. Titles are built now (`{ "sys.title": "…" }`,
+from each document's own title and locale); the column's shape takes a key per field later. It stays out of `doc`, so
+ETags and API answers don't change. Slugs, enums, numbers and dates sort as today.
 
-- Publishing, schema actions, drafts and stored version overlays already build documents in C# and add keys to the row. Preview
-  stacks carry the column; overlays built per request send keys with their documents.
-- `entry_find_keys` gets `title_key`/`default_title_key`; Postgres' `refresh_entry_find_keys` copies them from the document row.
-  A changeset's entries with no draft document have their title worked out in SQL today: read those titles and make keys in C#.
-- A sortable text field's index is on `sort_keys ->> 'field'` with `COLLATE "C"`, then the entry id. Adding `[Sortable]` fills the
-  keys; a field also `[Filterable]` keeps its value index.
-- EF Core's `FieldRewriter` can point a direct `OrderBy`/`ThenBy` on a sortable text field at the key column; `Published<T>`
-  selects it. Other shapes, such as `Max()` or sorting after a projection, keep the database's order.
+- Publishing, schema actions, drafts and stored version overlays build documents in C# and add the keys to the row. Preview
+  stacks carry the column; overlays built per request carry the keys with their documents. Tombstones leave it null.
+- `entry_find_keys` gets `title_key`/`default_title_key` holding the key (null without a title), `COLLATE "C"` on Postgres and
+  `BINARY` on SQLite; Postgres' `refresh_entry_find_keys` copies them from the document row, and SQLite's key refresh makes them
+  in C# from the titles one statement reads. A changeset's entries with no draft document have their title worked out in SQL:
+  those titles are read first in one statement and their keys made in C# before the page's statement.
+- `published_documents_title` indexes `(site_id, type, locale, (nullif(sort_keys ->> 'sys.title', '!!') COLLATE "C"), entry_id)`
+  on Postgres (SQLite's JSON path and `BINARY`), serving title-sorted listings in both directions.
+- The startup marker `system_keys.sort.keys` is `v{SortKeys.Version}:sys.title`. When it differs, one host at a time (Postgres
+  advisory lock; SQLite's single writer) recomputes every row in batches of 1 000 and refreshes `entry_find_keys` in one
+  transaction, then records the marker. An interrupted transaction leaves the old marker and keys; a site-only host waits for
+  the marker before it is ready.
+- Part 3 adds a sortable text field's index on `sort_keys ->> 'field'`, then the entry id, and fills its key; a field also
+  `[Filterable]` keeps its value index. Part 4 points EF Core's direct `OrderBy`/`ThenBy` at the key column; other shapes keep the
+  database's order.
 
 ## What a reader sees
 
 - **Fallback and shared entries**: each document sorts by its own locale's rules. Types without variants have a document per
   locale, so they follow the locale read.
-- **The admin's list**: with a locale chosen, that locale's order; without one, each entry sorts by the language its title is
-  shown in; types without variants have one row there in the default locale.
+- **The admin's list**: with a locale chosen, that locale's order for types with variants; types without variants keep their
+  entry's default-locale order, as their stored row does; without one, each entry sorts by the language its title is
+  shown in.
 - **Empty values**: missing, null and empty text come last ascending and first descending; in `entries.find`, untitled entries
-  stay last both ways. (Empty text in a published listing sorts first today, so that changes.)
+  stay last both ways.
 - **Filters don't change**: `=` stays exact and `where title >= "O"` still compares `jsonb` as the database does; a range filter
   and a sort can disagree about "Å".
+- **Other surfaces**: the admin's type lists and keyed menus use `entries.find`'s title order; the statistics page list's title
+  tie-break reads the same `entry_find_keys` keys. The media library stays newest-edit first, references keep their reference
+  order, the palette uses search rank, and the tree's siblings keep their stored place keys.
 
 ## Cursors, upgrade and rebuild
 
 The cursor carries the key instead of the title. The Query API adds the key version to the cursor's fingerprint when a sort uses
-keys; old cursors then answer `badCursor`. `entries.find` renames its sort tag in the cursor, so old ones answer `badInput`.
+keys, so old cursors answer `badCursor`; its title sort values must be keys the key function makes. `entries.find` renames its
+sort tag in the cursor to `title{SortKeys.Version}`, so old ones answer `badInput`; redirects validate their title keys too.
 
 A migration on each provider adds the column (Postgres needs no table rewrite; SQLite remakes its tables as the heads upgrade
-did, keeping `doc` last). At startup one step compares a stored marker (key version, sortable fields, language rules) with the
-code's; when they differ it recomputes keys in batches in one transaction and refreshes `entry_find_keys`. Stop old hosts first.
-There is no fallback for old keys or old cursors: they are rebuilt at startup, and old cursors may simply fail.
+did, keeping `doc` last). At startup one step compares the stored marker (key version and the fields keys are made for) with the
+code's; when they differ it recomputes keys in batches in one transaction and refreshes `entry_find_keys`. There is no fallback
+for old keys or old cursors: they are rebuilt at startup, and old cursors fail.
+
+An older build publishing or saving drafts on this database writes rows without keys or leaves the old key on rows it updates while the
+marker stays current: before the newer build starts, delete the `sort.keys` row from `system_keys` so startup rebuilds them.
 
 ## Tests
 
@@ -124,5 +142,18 @@ There is no fallback for old keys or old cursors: they are rebuilt at startup, a
   into both databases with `COLLATE "C"`/`BINARY`; fixtures once in a child process in invariant globalization mode; a
   time/allocation bound on worst inputs; the table-current check; a fixture-key SHA-256 digest beside the version; and the
   packed package carrying `UNICODE-LICENSE.txt`.
-- Next parts: paging in either direction returns every row once with mixed languages, ties and long texts; every stored key equals
-  the key of its document; the changeset view of `entries.find`.
+- Part 2 (`tests/Aronia.IntegrationTests/SortingTitlesTests.cs`): the word fixtures through a published listing, a preview stack
+  and `entries.find` (ascending and descending, with and without a locale, and a changeset's view, whose unprojected
+  titles take one statement whether the changeset has 1 or 20 of them); paging in both directions
+  returns every row once with mixed languages, ties, long titles and untitled entries; emptied, invisible and null draft
+  titles (including a type without `[Title]`) stay the draft's title source, sort last and don't match the old published
+  title with `q`, in shared drafts and changesets; a chosen locale keeps types without variants on their default-locale
+  key; an unprojected nb variant uses the nb key; every document writer keys å, aa and ä in en and nb with the document's
+  own locale; cursor tags and key validation; the startup rebuild from a database without keys, an interrupted rebuild, one
+  host rebuilding with a site-only host waiting, and the find keys refreshed in batches of 1 000 on both storages (also
+  after a site's default locale changes on SQLite); and `EXPLAIN` plans using `published_documents_title` and
+  `entry_find_keys_title` on Postgres and SQLite's planning test. `Invariants.CheckSortKeysAsync` checks every stored key
+  against its document's title and locale in all three tables, from the note, route, tree and query programs (the query
+  programs make a version overlay for it), and `Invariants.FindKeysSql`/`SqliteChecks.FindKeys` check `entry_find_keys`
+  against them after every property step.
+- Part 3 will extend these to `[Sortable]` fields.

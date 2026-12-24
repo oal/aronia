@@ -105,7 +105,7 @@ does, ranks and excerpts. A query never reaches FTS5 as its own syntax.
 ## Other differences from Postgres
 
 - Writes aren't held back (`DeferWrites`), so a broken unique rule shows at the write and not at the flush. A broken foreign key is refused at commit.
-- Titles, names and texts sort by code point. A collation of our own could fix it.
+- Titles sort by the language's alphabet ([sorting.md](sorting.md)); other `[Sortable]` text fields still sort by code point. A collation of our own could fix it.
 - `AddVectorSearch` and `UseAronia` (EF Core) refuse SQLite. `Aronia.Assistant` keeps its two tables behind `IAssistantUsageStore`, which the storage provider may register; it isn't
   part of `IStorage` because a provider then couldn't do without it.
 - EF Core can't provide this storage. The bridge for a site's own `DbContext` could read a SQLite site's documents, with its own translation of field expressions and the site's tables in

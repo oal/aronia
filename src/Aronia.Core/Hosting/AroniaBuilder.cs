@@ -238,6 +238,7 @@ public sealed class AroniaBuilder
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, Operations.Changesets.ApprovalOptionsCheck>());
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, LocalDeveloperSweep>());
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, Media.StagedUploadSweep>());
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, SortKeysStartup>());
         Services.TryAddSingleton<Query.IStackOverlayBuilder, Operations.Entries.StackOverlayBuilder>();
         Services.TryAddSingleton<OperationExecutor>();
         Services.TryAddSingleton<AroniaInitializer>();

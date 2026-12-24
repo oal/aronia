@@ -458,8 +458,8 @@ changeset title status=any locale=any types=author editedBy=any: 2 6 7 11 1 3 4
 changeset title status=any locale=any types=author editedBy=developer: 2 6 7 11 1
 changeset title status=any locale=any types=author editedBy=editor: 3
 changeset title status=any locale=any types=author deleted editedBy=any: 5
-changeset title status=any locale=any types=any editedBy=any: 9 2 10 12 6 7 11 8 1 3 4
-changeset title status=any locale=any types=any editedBy=developer: 9 2 12 6 7 11 8 1
+changeset title status=any locale=any types=any editedBy=any: 2 10 12 6 7 11 8 1 9 3 4
+changeset title status=any locale=any types=any editedBy=developer: 2 12 6 7 11 8 1 9
 changeset title status=any locale=any types=any editedBy=editor: 3
 changeset title status=any locale=any types=any deleted editedBy=any: 5
 changeset title status=any locale=en types=author editedBy=any: 2 6 7 11 1 3
@@ -470,8 +470,8 @@ changeset title status=any locale=en types=any editedBy=developer: 2 6 7 11 8 1
 changeset title status=any locale=en types=any editedBy=editor: 3
 changeset title status=any locale=nb types=author editedBy=any: 6
 changeset title status=any locale=nb types=author editedBy=developer: 6
-changeset title status=any locale=nb types=any editedBy=any: 8 9 12 6
-changeset title status=any locale=nb types=any editedBy=developer: 8 9 12 6
+changeset title status=any locale=nb types=any editedBy=any: 12 6 8 9
+changeset title status=any locale=nb types=any editedBy=developer: 12 6 8 9
 changeset title status=draft locale=any types=author editedBy=any: 11 3
 changeset title status=draft locale=any types=author editedBy=developer: 11
 changeset title status=draft locale=any types=author editedBy=editor: 3
@@ -496,16 +496,16 @@ changeset title status=published locale=en types=any editedBy=any: 2 6 7 8
 changeset title status=published locale=en types=any editedBy=developer: 2 6 7 8
 changeset title status=changed locale=any types=author editedBy=any: 6 1
 changeset title status=changed locale=any types=author editedBy=developer: 6 1
-changeset title status=changed locale=any types=any editedBy=any: 9 6 8 1
-changeset title status=changed locale=any types=any editedBy=developer: 9 6 8 1
+changeset title status=changed locale=any types=any editedBy=any: 6 8 1 9
+changeset title status=changed locale=any types=any editedBy=developer: 6 8 1 9
 changeset title status=changed locale=en types=author editedBy=any: 1
 changeset title status=changed locale=en types=author editedBy=developer: 1
 changeset title status=changed locale=en types=any editedBy=any: 1
 changeset title status=changed locale=en types=any editedBy=developer: 1
 changeset title status=changed locale=nb types=author editedBy=any: 6
 changeset title status=changed locale=nb types=author editedBy=developer: 6
-changeset title status=changed locale=nb types=any editedBy=any: 8 9 6
-changeset title status=changed locale=nb types=any editedBy=developer: 8 9 6
+changeset title status=changed locale=nb types=any editedBy=any: 6 8 9
+changeset title status=changed locale=nb types=any editedBy=developer: 6 8 9
 changeset title status=scheduled locale=any types=author editedBy=any: 2
 changeset title status=scheduled locale=any types=author editedBy=developer: 2
 changeset title status=scheduled locale=any types=any editedBy=any: 2
@@ -518,8 +518,8 @@ changeset -title status=any locale=any types=author editedBy=any: 1 11 7 6 2 4 3
 changeset -title status=any locale=any types=author editedBy=developer: 1 11 7 6 2
 changeset -title status=any locale=any types=author editedBy=editor: 3
 changeset -title status=any locale=any types=author deleted editedBy=any: 5
-changeset -title status=any locale=any types=any editedBy=any: 1 8 11 7 6 12 10 2 9 4 3
-changeset -title status=any locale=any types=any editedBy=developer: 1 8 11 7 6 12 2 9
+changeset -title status=any locale=any types=any editedBy=any: 9 1 8 11 7 6 12 10 2 4 3
+changeset -title status=any locale=any types=any editedBy=developer: 9 1 8 11 7 6 12 2
 changeset -title status=any locale=any types=any editedBy=editor: 3
 changeset -title status=any locale=any types=any deleted editedBy=any: 5
 changeset -title status=any locale=en types=author editedBy=any: 1 11 7 6 2 3
@@ -530,8 +530,8 @@ changeset -title status=any locale=en types=any editedBy=developer: 1 8 11 7 6 2
 changeset -title status=any locale=en types=any editedBy=editor: 3
 changeset -title status=any locale=nb types=author editedBy=any: 6
 changeset -title status=any locale=nb types=author editedBy=developer: 6
-changeset -title status=any locale=nb types=any editedBy=any: 6 12 9 8
-changeset -title status=any locale=nb types=any editedBy=developer: 6 12 9 8
+changeset -title status=any locale=nb types=any editedBy=any: 9 8 6 12
+changeset -title status=any locale=nb types=any editedBy=developer: 9 8 6 12
 changeset -title status=draft locale=any types=author editedBy=any: 11 3
 changeset -title status=draft locale=any types=author editedBy=developer: 11
 changeset -title status=draft locale=any types=author editedBy=editor: 3
@@ -556,16 +556,16 @@ changeset -title status=published locale=en types=any editedBy=any: 8 7 6 2
 changeset -title status=published locale=en types=any editedBy=developer: 8 7 6 2
 changeset -title status=changed locale=any types=author editedBy=any: 1 6
 changeset -title status=changed locale=any types=author editedBy=developer: 1 6
-changeset -title status=changed locale=any types=any editedBy=any: 1 8 6 9
-changeset -title status=changed locale=any types=any editedBy=developer: 1 8 6 9
+changeset -title status=changed locale=any types=any editedBy=any: 9 1 8 6
+changeset -title status=changed locale=any types=any editedBy=developer: 9 1 8 6
 changeset -title status=changed locale=en types=author editedBy=any: 1
 changeset -title status=changed locale=en types=author editedBy=developer: 1
 changeset -title status=changed locale=en types=any editedBy=any: 1
 changeset -title status=changed locale=en types=any editedBy=developer: 1
 changeset -title status=changed locale=nb types=author editedBy=any: 6
 changeset -title status=changed locale=nb types=author editedBy=developer: 6
-changeset -title status=changed locale=nb types=any editedBy=any: 6 9 8
-changeset -title status=changed locale=nb types=any editedBy=developer: 6 9 8
+changeset -title status=changed locale=nb types=any editedBy=any: 9 8 6
+changeset -title status=changed locale=nb types=any editedBy=developer: 9 8 6
 changeset -title status=scheduled locale=any types=author editedBy=any: 2
 changeset -title status=scheduled locale=any types=author editedBy=developer: 2
 changeset -title status=scheduled locale=any types=any editedBy=any: 2

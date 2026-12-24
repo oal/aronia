@@ -274,7 +274,7 @@ builder.AddAronia(cms => cms.UseSqlite("/data/aronia.db") /* … */);
 | A handler's own commits | Once an [event handler](10-platform.md#event-handlers) has written itself (queued a job, say), its operations commit with it and not one by one. The next ones see what they wrote; the site's reads (`SiteReader`, the Query API) see it when the handler is done |
 | [Vector search](10-platform.md#search) | It needs pgvector. Full-text search works, with word forms in 28 languages, but only English has stop words |
 | [EF Core beside Aronia](10-platform.md#ef-core-beside-aronia) | Written for Postgres. An app's own tables can be anywhere; keep them out of Aronia's file |
-| Titles in a language's order | Titles and names sort by code point: `Å` comes after `Z`, before `Æ` and `Ø` |
+| Text fields in a language's order | Titles sort by the language's alphabet; other `[Sortable]` text fields still sort by code point: `Å` comes after `Z`, before `Æ` and `Ø` |
 | Fast filters on list fields | Filtering on a list of references or values reads every document of the type |
 
 The host refuses to start with something that can't work, and says why: a second process, another role than `web,worker`, both storages, vector
@@ -582,6 +582,10 @@ To go back to the older version, put back a backup from before the upgrade. Or s
 The older version's statements weren't written for that schema: they may fail, or write what the newer version doesn't expect. Use it when the
 release's migrations are known to leave what the older version uses alone (they add a table, say), and remove it once the newer version runs
 again. Until then `aronia doctor` warns (`systemSchema`).
+
+If an older build than stored sort keys publishes or saves drafts on this database, its new rows have no keys and rows it updates keep
+their old ones while the `sort.keys` marker still says the keys are current. Before a build with stored sort keys starts again, delete the
+`sort.keys` row from `system_keys`; at startup it rebuilds every document's key and the find keys.
 
 **In a rolling deploy** only a start is refused. An older replica that runs when the first new one migrates the database keeps running
 until it is replaced. If it restarts in the middle of the deploy (a crash, a node drained), it is refused, unless it has the setting: the deploy then goes on

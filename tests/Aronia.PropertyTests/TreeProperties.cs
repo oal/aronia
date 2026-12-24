@@ -743,6 +743,7 @@ public sealed class TreeProperties
         {
             throw new PropertyFailure($"{stale} published documents have a parent or sort key that isn't their placement's.");
         }
+        await Invariants.CheckSortKeysAsync(connection);
     }
 
     private static JsonObject Story(string slug) => new()

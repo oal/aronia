@@ -577,7 +577,9 @@ internal sealed class ListRedirectsHandler(IUrlSites? hosts = null) : IOperation
                 }
                 return json switch
                 {
-                    JsonArray { Count: 3 } a when manual && (string?)a[0] == "manual" => new Position(new EntryFindPosition(null, (string?)a[1], Guid.ParseExact((string)a[2]!, "N")), null),
+                    JsonArray { Count: 3 } a when manual && (string?)a[0] == "manual"
+                        && ((string?)a[1] is { Length: 0 } || ((string?)a[1] is { } key && SortKeys.IsKey(key)))
+                        => new Position(new EntryFindPosition(null, (string?)a[1] ?? "", Guid.ParseExact((string)a[2]!, "N")), null),
                     JsonArray { Count: 4 } a when history && (string?)a[0] == "moved" => new Position(null, new HistoryRedirectPosition((string)a[1]!, (string)a[2]!, Guid.ParseExact((string)a[3]!, "N"))),
                     _ => throw new FormatException(),
                 };

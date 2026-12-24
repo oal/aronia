@@ -1,3 +1,4 @@
+using Aronia.Content;
 using Npgsql;
 using Aronia.Storage;
 
@@ -149,11 +150,11 @@ internal sealed partial class PostgresContentStore
     /// the type's title fields with a value, each from the variant, else the invariant part; the draft's value when the
     /// draft changed the field, else the published or last published version's.
     /// </summary>
-    private static string FindUnprojectedTitle(string locale) => $"""
-        SELECT tv.value FROM unnest($24::text[], $25::text[]) WITH ORDINALITY AS tf(type, field, n)
+    private static string FindUnprojectedTitle(string locale, string changeset = "$5", string types = "$24", string fields = "$25") => $"""
+        SELECT tv.value FROM unnest({types}::text[], {fields}::text[]) WITH ORDINALITY AS tf(type, field, n)
         CROSS JOIN LATERAL (
             SELECT held.data ->> tf.field AS value, jsonb_typeof(held.data -> tf.field) AS kind FROM parts tp
-            LEFT JOIN drafts td ON td.entry_id = tp.entry_id AND td.locale = tp.locale AND td.changeset_id = $5
+            LEFT JOIN drafts td ON td.entry_id = tp.entry_id AND td.locale = tp.locale AND td.changeset_id = {changeset}
             CROSS JOIN LATERAL (
                 SELECT CASE WHEN tf.field = ANY (td.changed_fields) THEN td.data
                             WHEN tp.published_version_id IS NOT NULL THEN (SELECT tv.data FROM versions tv WHERE tv.id = tp.published_version_id)
@@ -164,8 +165,8 @@ internal sealed partial class PostgresContentStore
             ORDER BY tp.locale DESC LIMIT 1
         ) tv
         WHERE tf.type = e.type AND tv.kind = 'string' AND btrim(tv.value, E' \t\n\r') <> ''
-          AND EXISTS (SELECT 1 FROM drafts td WHERE td.entry_id = e.id AND td.changeset_id = $5)
-          AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $5 AND dd.entry_id = e.id AND ({locale} = '' OR dd.locale = {locale}))
+          AND EXISTS (SELECT 1 FROM drafts td WHERE td.entry_id = e.id AND td.changeset_id = {changeset})
+          AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = {changeset} AND dd.entry_id = e.id AND ({locale} = '' OR dd.locale = {locale}))
         ORDER BY tf.n LIMIT 1
         """;
 
@@ -175,28 +176,67 @@ internal sealed partial class PostgresContentStore
         """;
 
     /// <summary>
-    /// The title key as refresh_entry_find_keys writes it: lower case, at most 200 characters, null without a title. In a
-    /// changeset's view an entry that reads from its shared draft takes that draft document's title (as the keys'
-    /// published view does).
+    /// The document title key and the summary locale for an entry in the view. A document source is chosen by whether
+    /// a non-tombstone document exists, never by whether its title is null: a draft document whose title is null keeps
+    /// the draft as the source and sorts untitled. <c>has_doc</c> is true when a document supplies the title, even if
+    /// its key is null; otherwise the key comes from <c>title_keys</c>. In a changeset's view an entry that reads from
+    /// its shared draft takes that draft document. A type without variants uses its own default locale, not the
+    /// requested locale.
     /// </summary>
     private static readonly string FindTitleKey = $"""
-        SELECT left(nullif(lower(coalesce(
-            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
-             WHERE dd.layer_id = coalesce($5, $21) AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone ORDER BY dd.site_id LIMIT 1),
-            (SELECT pd.head -> 'sys' ->> 'title' FROM published_documents pd WHERE pd.entry_id = e.id AND pd.locale = l.locale ORDER BY pd.site_id LIMIT 1),
-            (SELECT dd.head -> 'sys' ->> 'title' FROM draft_documents dd
-             WHERE {FindReadsShared("e.id")} AND dd.layer_id = $21 AND dd.entry_id = e.id AND dd.locale = l.locale AND NOT dd.tombstone
-             ORDER BY dd.site_id LIMIT 1),
-            ({FindUnprojectedTitle("l.locale")}))), ''), 200) AS key
+        SELECT CASE
+            WHEN dd.found THEN nullif(dd.key, '!!')
+            WHEN pd.found THEN nullif(pd.key, '!!')
+            WHEN sd.found THEN nullif(sd.key, '!!')
+        END COLLATE "C" AS key,
+        coalesce(dd.found, false) OR coalesce(pd.found, false) OR coalesce(sd.found, false) AS has_doc,
+        l.locale
         FROM (SELECT coalesce((SELECT s.d FROM unnest($18::text[], $19::text[]) AS s(id, d) WHERE s.id = e.site_id), $20) AS locale) dl
-        CROSS JOIN LATERAL (SELECT coalesce($17, ({FindFirstLocale}), dl.locale) AS locale) l
+        CROSS JOIN LATERAL (SELECT coalesce(CASE WHEN e.type = ANY ($8) THEN $17 END, ({FindFirstLocale}), dl.locale) AS locale) l
+        LEFT JOIN LATERAL (
+            SELECT true AS found, d.sort_keys ->> 'sys.title' AS key
+            FROM draft_documents d
+            WHERE d.layer_id = coalesce($5, $21) AND d.entry_id = e.id AND d.locale = l.locale AND NOT d.tombstone
+            ORDER BY d.site_id LIMIT 1
+        ) dd ON true
+        LEFT JOIN LATERAL (
+            SELECT true AS found, d.sort_keys ->> 'sys.title' AS key
+            FROM published_documents d
+            WHERE d.entry_id = e.id AND d.locale = l.locale
+            ORDER BY d.site_id LIMIT 1
+        ) pd ON true
+        LEFT JOIN LATERAL (
+            SELECT true AS found, d.sort_keys ->> 'sys.title' AS key
+            FROM draft_documents d
+            WHERE {FindReadsShared("e.id")} AND d.layer_id = $21 AND d.entry_id = e.id AND d.locale = l.locale AND NOT d.tombstone
+            ORDER BY d.site_id LIMIT 1
+        ) sd ON true
+        """;
+
+    /// <summary>The key map made in C# from the unprojected titles read before a changeset's title sort.</summary>
+    private static string TitleKeysCte => """
+        title_keys AS MATERIALIZED (
+            SELECT entry_id, locale, key FROM jsonb_to_recordset($26::jsonb) AS k(entry_id uuid, locale text, key text)
+        ),
         """;
 
     /// <summary>The filters on what an entry holds (its id is <paramref name="id"/>): a title text, who last edited it, an asset's media type.</summary>
     private static string FindContentFilters(string id, bool editedBy = true, string unprojected = "false") => $"""
         AND ($4::text[] IS NULL
-             OR EXISTS (SELECT 1 FROM published_documents d WHERE d.entry_id = {id} AND d.head -> 'sys' ->> 'title' ILIKE ANY ($4))
-             OR EXISTS (SELECT 1 FROM draft_documents d WHERE d.entry_id = {id} AND d.layer_id IN ($21, coalesce($5, $21)) AND d.head -> 'sys' ->> 'title' ILIKE ANY ($4))
+             OR EXISTS (SELECT 1 FROM draft_documents d
+                        WHERE d.entry_id = {id} AND d.layer_id = coalesce($5, $21) AND NOT d.tombstone
+                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4))
+             OR EXISTS (SELECT 1 FROM published_documents d
+                        WHERE d.entry_id = {id}
+                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4)
+                          AND NOT EXISTS (SELECT 1 FROM draft_documents x
+                                          WHERE x.entry_id = {id} AND x.layer_id = coalesce($5, $21) AND x.locale = d.locale AND NOT x.tombstone))
+             OR EXISTS (SELECT 1 FROM draft_documents d
+                        WHERE $5::uuid IS NOT NULL AND d.entry_id = {id} AND d.layer_id = $21 AND NOT d.tombstone
+                          AND coalesce(d.head -> 'sys' ->> 'title', '') ILIKE ANY ($4)
+                          AND NOT EXISTS (SELECT 1 FROM draft_documents x
+                                          WHERE x.entry_id = {id} AND x.layer_id = $5 AND x.locale = d.locale AND NOT x.tombstone)
+                          AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE x.entry_id = {id} AND x.locale = d.locale))
              OR {unprojected})
         AND ({(editedBy ? "" : "true OR ")}$10::text IS NULL
              OR EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = {id} AND d.changeset_id IS NOT DISTINCT FROM $5 AND d.updated_by ->> 'id' = $10)
@@ -231,12 +271,13 @@ internal sealed partial class PostgresContentStore
         ArgumentNullException.ThrowIfNull(query);
         // What this transaction wrote is in the keys before it reads them.
         await RefreshFindKeysAsync(ct).ConfigureAwait(false);
+        var titleKeys = query.Sort == EntrySorts.Title && query.Changeset is not null ? await ReadTitleKeysAsync(query, ct).ConfigureAwait(false) : "[]";
         // Without JIT: a changeset's walk of its own entries is estimated far above what it costs, and compiling the
         // statement took about 20 ms a page (docs/perf/v2.md). One batch, one round trip.
         await using var batch = await BatchAsync(ct).ConfigureAwait(false);
         batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
         var find = new NpgsqlBatchCommand(FindSql(query));
-        find.Parameters.AddRange(FindParameters(query));
+        find.Parameters.AddRange(FindParameters(query, titleKeys));
         batch.BatchCommands.Add(find);
         await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (reader.FieldCount == 0 && await reader.NextResultAsync(ct).ConfigureAwait(false))
@@ -250,15 +291,80 @@ internal sealed partial class PostgresContentStore
         return rows;
     }
 
+    /// <summary>
+    /// The keys of the titles a changeset's view computes without a draft document (docs/spec/06-api.md#finding-entries),
+    /// read in one statement and made in C#: the walk passes them to the statement that sorts the page.
+    /// </summary>
+    private async ValueTask<string> ReadTitleKeysAsync(EntryFindQuery query, CancellationToken ct)
+    {
+        var changeset = query.Changeset!.Value;
+        var keys = new System.Text.Json.Nodes.JsonArray();
+        // As a batch without JIT, like the page statement: its estimate over the changeset's members can reach jit_above_cost.
+        await using var batch = await BatchAsync(ct).ConfigureAwait(false);
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
+        var read = new NpgsqlBatchCommand($"""
+            WITH members AS MATERIALIZED (
+                SELECT d.entry_id FROM drafts d WHERE d.changeset_id = $1
+                UNION SELECT ch.entry_id FROM changes ch WHERE ch.changeset_id = $1
+                UNION SELECT dd.entry_id FROM draft_documents dd WHERE dd.layer_id = $1
+                UNION SELECT e.id FROM entries e WHERE e.created_in = $1
+            ),
+            targets AS MATERIALIZED (
+                SELECT e.id, e.type,
+                       coalesce((SELECT s.default_locale FROM sites s WHERE s.id = e.site_id),
+                                (SELECT s.default_locale FROM sites s WHERE s.ordinal IS NOT NULL ORDER BY s.ordinal LIMIT 1)) AS site_locale
+                FROM members m JOIN entries e ON e.id = m.entry_id
+            ),
+            locales AS MATERIALIZED (
+                SELECT DISTINCT locale FROM (
+                    SELECT p.locale AS locale FROM parts p WHERE p.entry_id IN (SELECT id FROM targets) AND p.locale <> ''
+                    UNION SELECT site_locale FROM targets WHERE site_locale IS NOT NULL
+                    UNION SELECT $2::text WHERE $2::text IS NOT NULL
+                    UNION SELECT dd.locale FROM draft_documents dd WHERE dd.layer_id = $1 AND dd.entry_id IN (SELECT id FROM targets) AND dd.locale <> ''
+                    UNION SELECT pd.locale FROM published_documents pd WHERE pd.entry_id IN (SELECT id FROM targets) AND pd.locale <> ''
+                ) x
+            )
+            SELECT x.entry_id, x.locale, x.title FROM (
+                SELECT e.id AS entry_id, l.locale, ({FindUnprojectedTitle("l.locale", "$1", "$3", "$4")}) AS title
+                FROM targets e CROSS JOIN locales l
+                WHERE EXISTS (SELECT 1 FROM drafts td WHERE td.entry_id = e.id AND td.changeset_id = $1)
+                  AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $1 AND dd.entry_id = e.id AND (l.locale = '' OR dd.locale = l.locale))
+            ) x WHERE x.title IS NOT NULL
+            """);
+        read.Parameters.Add(Sql.Uuid(changeset));
+        read.Parameters.Add(Sql.Text(query.TitleLocale));
+        read.Parameters.Add(Sql.TextArray([.. query.TitleFields.Select(f => f.Type)]));
+        read.Parameters.Add(Sql.TextArray([.. query.TitleFields.Select(f => f.Field)]));
+        batch.BatchCommands.Add(read);
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (reader.FieldCount == 0 && await reader.NextResultAsync(ct).ConfigureAwait(false))
+        {
+        }
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var (id, locale, title) = (reader.GetGuid(0), reader.GetString(1), reader.GetText(2));
+            if (title is not null && DocumentSortKeys.TitleKey(title, locale) is { } key)
+            {
+                keys.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+                {
+                    ["entry_id"] = id.ToString(),
+                    ["locale"] = locale,
+                    ["key"] = key,
+                });
+            }
+        }
+        return keys.ToJsonString();
+    }
+
     /// <summary>The statement that finds a page: the walk over the keys by last edit or title, else over entries.</summary>
     internal static string FindSql(EntryFindQuery query) =>
         query.Sort is EntrySorts.UpdatedAt or EntrySorts.Title ? FindByKeysSql(query) : FindByEntriesSql(query);
 
-    internal static NpgsqlParameter[] FindParameters(EntryFindQuery query)
+    internal static NpgsqlParameter[] FindParameters(EntryFindQuery query, string titleKeys = "[]")
     {
         var sites = query.DefaultLocales.Keys.ToList();
-        return
-        [
+        var parameters = new List<NpgsqlParameter>
+        {
             query.Types is null ? Sql.NullTextArray() : Sql.TextArray(query.Types), Sql.Text(query.SiteId), Sql.Text(query.Deleted ? "deleted" : "active"),
             query.TitlePatterns is null ? Sql.NullTextArray() : Sql.TextArray(query.TitlePatterns), Sql.Uuid(query.Changeset), Sql.Text(query.Status), Sql.Text(query.Locale), Sql.TextArray(query.VariantTypes),
             Sql.TextArray(query.SitesWithLocale), Sql.Text(query.EditedBy), Sql.TextArray(query.BlobFields), Sql.Text(query.MediaTypePattern),
@@ -268,7 +374,12 @@ internal sealed partial class PostgresContentStore
             Sql.Text(query.Types is { Count: 1 } one ? one.First() : null),
             query.ReadableSites is null ? Sql.NullTextArray() : Sql.TextArray(query.ReadableSites),
             Sql.TextArray([.. query.TitleFields.Select(f => f.Type)]), Sql.TextArray([.. query.TitleFields.Select(f => f.Field)]),
-        ];
+        };
+        if (query.Sort == EntrySorts.Title)
+        {
+            parameters.Add(Sql.Jsonb(titleKeys));
+        }
+        return [.. parameters];
     }
 
     /// <summary>
@@ -282,7 +393,7 @@ internal sealed partial class PostgresContentStore
         var direction = query.Descending ? "DESC" : "ASC";
         var nulls = title ? " NULLS LAST" : "";
         return $"""
-            WITH page AS (
+            WITH {(title ? TitleKeysCte : "")}page AS (
                 {FindWalk(query, "entries e", "e.id, e.created_at, e.created_by")}
             )
             SELECT page.id, page.created_at, coalesce(le.at, page.created_at), coalesce(le.by, page.created_by)::text,
@@ -290,7 +401,7 @@ internal sealed partial class PostgresContentStore
             FROM page
             LEFT JOIN LATERAL ({FindLastEdit("page")}) le ON true
             LEFT JOIN LATERAL ({FindScheduledAt("page.id")}) sc ON true
-            ORDER BY page.sort_key {direction}{nulls}, page.id {direction}
+            ORDER BY page.sort_key{(title ? " COLLATE \"C\"" : "")} {direction}{nulls}, page.id {direction}
             """;
     }
 
@@ -304,7 +415,8 @@ internal sealed partial class PostgresContentStore
         var (key, lateral) = query.Sort switch
         {
             EntrySorts.UpdatedAt => ("coalesce(le.at, e.created_at)", $"LEFT JOIN LATERAL ({FindLastEdit("e")}) le ON true"),
-            EntrySorts.Title => ("tk.key", $"LEFT JOIN LATERAL ({FindTitleKey}) tk ON true"),
+            EntrySorts.Title => ("((CASE WHEN tk.has_doc THEN tk.key ELSE tkey.key END) COLLATE \"C\")",
+                $"LEFT JOIN LATERAL ({FindTitleKey}) tk ON true LEFT JOIN title_keys tkey ON tkey.entry_id = e.id AND tkey.locale = tk.locale"),
             _ => ("e.created_at", ""),
         };
         var direction = query.Descending ? "DESC" : "ASC";
@@ -441,7 +553,7 @@ internal sealed partial class PostgresContentStore
                   UNION SELECT e.id FROM entries e WHERE e.created_in = $5
               ),
               """
-            : "");
+            : "") + (title ? TitleKeysCte : "");
 
         string Part(string column, string position) => $"""
             (SELECT {(anyLocale || byEditor ? $"DISTINCT ON ({column}, k.entry_id) " : "")}k.entry_id AS id, {column} AS sort_key
@@ -459,7 +571,7 @@ internal sealed partial class PostgresContentStore
         else
         {
             // Titled entries in the sort's order, then the untitled ones by id: last in either direction. Each is a range.
-            var column = anyLocale ? "k.default_title_key" : "k.title_key";
+            var column = anyLocale ? "k.default_title_key COLLATE \"C\"" : "k.title_key COLLATE \"C\"";
             var untitledCursor = query.After is { Title: null or "" };
             var untitled = Part(column, query.After is null || !untitledCursor ? $"{column} IS NULL" : $"{column} IS NULL AND k.entry_id {compare} $15");
             page = untitledCursor
@@ -482,7 +594,7 @@ internal sealed partial class PostgresContentStore
             FROM page JOIN entries e ON e.id = page.id
             LEFT JOIN LATERAL ({FindLastEdit("e")}) le ON true
             LEFT JOIN LATERAL ({FindScheduledAt("page.id")}) sc ON true
-            ORDER BY page.sort_key IS NULL, page.sort_key {direction}, page.id {direction}
+            ORDER BY page.sort_key IS NULL, page.sort_key{(title ? " COLLATE \"C\"" : "")} {direction}, page.id {direction}
             LIMIT $16
             """;
     }
@@ -768,17 +880,17 @@ internal sealed partial class PostgresContentStore
         {
             await ExecuteAsync(
                 """
-                INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, doc, published_at, sort_key)
-                SELECT $1, d.site_id, d.entry_id, d.locale, d.tombstone, d.type, d.visibility, d.doc::jsonb, d.published_at::timestamptz, d.sort_key
-                FROM unnest($2::text[], $3::uuid[], $4::text[], $5::boolean[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[])
-                     AS d(site_id, entry_id, locale, tombstone, type, visibility, doc, published_at, sort_key)
+                INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, doc, published_at, sort_key, sort_keys)
+                SELECT $1, d.site_id, d.entry_id, d.locale, d.tombstone, d.type, d.visibility, d.doc::jsonb, d.published_at::timestamptz, d.sort_key, d.sort_keys::jsonb
+                FROM unnest($2::text[], $3::uuid[], $4::text[], $5::boolean[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[])
+                     AS d(site_id, entry_id, locale, tombstone, type, visibility, doc, published_at, sort_key, sort_keys)
                 """, ct, Sql.Uuid(overlay.LayerId),
                 Sql.NullableTextArray(documents.Select(d => d.Document.SiteId)), Sql.UuidArray(documents.Select(d => d.Document.EntryId)),
                 Sql.TextArray(documents.Select(d => d.Document.Locale)), Sql.BoolArray(documents.Select(d => d.Document.Tombstone)),
                 Sql.TextArray(documents.Select(d => d.Document.Type)), Sql.TextArray(documents.Select(d => d.Document.Visibility)),
                 Sql.TextArray(documents.Select(d => d.Document.DocumentJson)),
                 Sql.NullableTextArray(documents.Select(d => d.Document.PublishedAt?.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture))),
-                Sql.NullableTextArray(documents.Select(d => d.SortKey))).ConfigureAwait(false);
+                Sql.NullableTextArray(documents.Select(d => d.SortKey)), Sql.NullableTextArray(documents.Select(d => d.Document.SortKeysJson))).ConfigureAwait(false);
         }
         if (routes.Count > 0)
         {
