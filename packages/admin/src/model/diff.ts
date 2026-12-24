@@ -133,16 +133,18 @@ export function canonical(value: JsonValue | undefined): string {
 
 export type RichBlock = BlockNode | ComponentNode<ComponentLike>;
 
-/** What changed about kept text without its words changing: its formatting (other than the link it is in). */
-export type InlineChange = "formatting";
+/** What changed about kept text without its words changing: its formatting or its link. */
+export type InlineChange = "formatting" | "link";
 
 /** One run of an inline diff: text kept, inserted or deleted, with the marks it has (the after side's for kept text). */
 export interface InlineSpan {
   op: "same" | "ins" | "del";
   text: string;
   marks: readonly Mark[];
-  /** Kept words whose formatting changed; the marks are the after side's. */
+  /** Kept words whose formatting or link changed; the marks are the after side's. */
   changes?: readonly InlineChange[];
+  /** The marks before the change, when `changes` is set (the before side's). */
+  beforeMarks?: readonly Mark[];
   /** A line break (`hardBreak`) rather than text. */
   hardBreak?: true;
 }
@@ -199,12 +201,24 @@ export const DIFF_LIMITS: DiffLimits = { cells: 250_000, budget: 2_000_000 };
  * The longest common subsequence of two lists of keys, as index pairs. The common start and end are matched first (most
  * edits are local), and only the rest is compared cell by cell; when that is more than `cells`, null.
  */
-export function lcsWithin(a: readonly string[], b: readonly string[], cells: number = Infinity, cost?: { cells: number }): [number, number][] | null {
+export function lcsWithin(
+  a: readonly string[],
+  b: readonly string[],
+  cells: number = Infinity,
+  cost?: { cells: number },
+  prefer?: (i: number, j: number) => boolean,
+  weak?: (key: string) => boolean,
+): [number, number][] | null {
   let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  while (start < a.length && start < b.length && a[start] === b[start] && !(weak?.(a[start]!) && prefer && !prefer(start, start))) start++;
   let endA = a.length;
   let endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+  while (
+    endA > start &&
+    endB > start &&
+    a[endA - 1] === b[endB - 1] &&
+    !(weak?.(a[endA - 1]!) && prefer && !prefer(endA - 1, endB - 1))
+  ) {
     endA--;
     endB--;
   }
@@ -216,16 +230,23 @@ export function lcsWithin(a: readonly string[], b: readonly string[], cells: num
   for (let i = 0; i < start; i++) pairs.push([i, i]);
   if (n > 0 && m > 0) {
     const width = m + 1;
+    // A match counts more than any tie-break bonus, so the number of matches stays the LCS length, and `prefer`
+    // chooses among equal keys (the same spaces in different marks, say).
+    const unit = Math.min(n, m) + 1;
+    const score = (i: number, j: number) => (prefer?.(start + i, start + j) ? 1 : 0);
     const table = new Uint32Array((n + 1) * width);
     for (let i = n - 1; i >= 0; i--) {
       for (let j = m - 1; j >= 0; j--) {
-        table[i * width + j] = a[start + i] === b[start + j] ? table[(i + 1) * width + j + 1]! + 1 : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
+        let best = Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
+        if (a[start + i] === b[start + j]) best = Math.max(best, table[(i + 1) * width + j + 1]! + unit + score(i, j));
+        table[i * width + j] = best;
       }
     }
     let i = 0;
     let j = 0;
     while (i < n && j < m) {
-      if (a[start + i] === b[start + j]) {
+      const here = table[i * width + j]!;
+      if (a[start + i] === b[start + j] && table[(i + 1) * width + j + 1]! + unit + score(i, j) === here) {
         pairs.push([start + i, start + j]);
         i++;
         j++;
@@ -264,26 +285,28 @@ export function linkKey(mark: LinkMark | null): string {
 }
 
 const TEXT_BLOCKS = new Set(["paragraph", "heading", "codeBlock"]);
+/** A whitespace token's key starts with this, so equal keys can still be matched by their marks when a diff chooses. */
+const SPACE_KEY = "\u0000s";
 
 interface Token {
   text: string;
   marks: readonly Mark[];
-  /** What it is matched by: its text and the link it is in, so a word whose link changed isn't the same word. */
+  /** What it is matched by: its text, so a word keeps its place when only its marks or link changed. */
   key: string;
   hardBreak?: true;
 }
 
-/** A text block's inline content as words and runs of space, each with its text node's marks (a token never spans two). `links`: a number for each link met, so keys stay short however long the addresses. */
-function tokensOf(block: RichBlock, links: Map<string, number>): Token[] {
+/** A text block's inline content as words and runs of space, each with its text node's marks (a token never spans two). */
+function tokensOf(block: RichBlock): Token[] {
   const tokens: Token[] = [];
   const content = (block as { content?: JsonValue[] }).content ?? [];
   for (const node of content as unknown as ({ type: "text"; text: string; marks?: Mark[] } | { type: "hardBreak" })[]) {
     if (node.type === "hardBreak") tokens.push({ text: "\n", marks: [], key: "\u0000br", hardBreak: true });
     else if (node.type === "text") {
       const marks = node.marks ?? [];
-      const link = linkKey(linkOf(marks));
-      if (link && !links.has(link)) links.set(link, links.size);
-      for (const piece of node.text.split(/(\s+)/)) if (piece.length > 0) tokens.push({ text: piece, marks, key: link ? `${piece}\u0000${links.get(link)}` : piece });
+      for (const piece of node.text.split(/(\s+)/)) {
+        if (piece.length > 0) tokens.push({ text: piece, marks, key: /^\s+$/.test(piece) ? `${SPACE_KEY}${piece}` : piece });
+      }
     }
   }
   return tokens;
@@ -301,9 +324,9 @@ function markKey(mark: Mark): string {
     const attrs = mark.attrs;
     if (attrs.kind === "internal") {
       const ref = typeof attrs.ref?.id === "string" ? attrs.ref.id : null;
-      return canonical({ type: "link", kind: "internal", ref, query: attrs.query ?? null, anchor: attrs.anchor ?? null, title: attrs.title ?? null });
+      return canonical({ type: "link", kind: "internal", ref, query: attrs.query ?? null, anchor: attrs.anchor ?? null, title: attrs.title ?? null, newTab: attrs.newTab === true });
     }
-    return canonical({ type: "link", kind: "external", href: attrs.href, title: attrs.title ?? null });
+    return canonical({ type: "link", kind: "external", href: attrs.href, title: attrs.title ?? null, newTab: attrs.newTab === true });
   }
   return canonical(mark as unknown as JsonValue);
 }
@@ -312,10 +335,13 @@ function marksKey(marks: readonly Mark[]): string {
   return marks.map(markKey).sort().join("\u0001");
 }
 
-/** What a kept word's marks changed: its formatting (other marks than the link it is in, which is matched by key). */
+/** What a kept word's marks changed: its formatting or its link (where it goes, its title and new-tab choice). */
 function changesOfMarks(before: readonly Mark[], after: readonly Mark[]): InlineChange[] {
-  if (marksKey(before.filter((m) => m.type !== "link")) === marksKey(after.filter((m) => m.type !== "link"))) return [];
-  return ["formatting"];
+  if (marksKey(before) === marksKey(after)) return [];
+  const out: InlineChange[] = [];
+  if (marksKey(before.filter((m) => m.type !== "link")) !== marksKey(after.filter((m) => m.type !== "link"))) out.push("formatting");
+  if (linkKey(linkOf(before)) !== linkKey(linkOf(after))) out.push("link");
+  return out;
 }
 
 function sameMarksKey(a: readonly Mark[], b: readonly Mark[]): boolean {
@@ -328,15 +354,23 @@ function sameChanges(a: readonly InlineChange[] | undefined, b: readonly InlineC
   return a.every((change, i) => change === b[i]);
 }
 
-function pushSpan(spans: InlineSpan[], op: InlineSpan["op"], token: Token, changes?: readonly InlineChange[]) {
+function pushSpan(spans: InlineSpan[], op: InlineSpan["op"], token: Token, changes?: readonly InlineChange[], beforeMarks?: readonly Mark[]) {
   const last = spans[spans.length - 1];
   const changed = changes !== undefined && changes.length > 0 ? changes : undefined;
   if (token.hardBreak) {
     spans.push({ op, text: "\n", marks: [], hardBreak: true });
     return;
   }
-  if (last && !last.hardBreak && last.op === op && sameMarksKey(last.marks, token.marks) && sameChanges(last.changes, changed)) last.text += token.text;
-  else spans.push({ op, text: token.text, marks: token.marks, ...(changed !== undefined ? { changes: changed } : {}) });
+  if (
+    last &&
+    !last.hardBreak &&
+    last.op === op &&
+    sameMarksKey(last.marks, token.marks) &&
+    sameChanges(last.changes, changed) &&
+    marksKey(last.beforeMarks ?? []) === marksKey(beforeMarks ?? [])
+  )
+    last.text += token.text;
+  else spans.push({ op, text: token.text, marks: token.marks, ...(changed !== undefined ? { changes: changed, beforeMarks: beforeMarks ?? [] } : {}) });
 }
 
 /** A token's step in an inline diff: kept, inserted, deleted, or kept with different marks or link target. */
@@ -344,6 +378,7 @@ interface Step {
   op: "same" | "ins" | "del";
   token: Token;
   changes?: readonly InlineChange[];
+  beforeMarks?: readonly Mark[];
 }
 
 function isWordToken(token: Token): boolean {
@@ -397,7 +432,7 @@ function spansOf(steps: readonly Step[]): InlineSpan[] {
     const seg = segments[i]!;
     if (seg.kind === "marks") {
       flush();
-      for (const step of seg.steps) pushSpan(spans, "same", step.token, step.changes);
+      for (const step of seg.steps) pushSpan(spans, "same", step.token, step.changes, step.beforeMarks);
       continue;
     }
     if (seg.kind === "same" && !fold[i]) {
@@ -422,7 +457,7 @@ function stepsOf(a: readonly Token[], b: readonly Token[], pairs: readonly [numb
       const before = a[i]!;
       const after = b[j]!;
       const changes = changesOfMarks(before.marks, after.marks);
-      steps.push({ op: "same", token: after, ...(changes.length > 0 ? { changes } : {}) });
+      steps.push({ op: "same", token: after, ...(changes.length > 0 ? { changes, beforeMarks: before.marks } : {}) });
       i++;
       j++;
     }
@@ -442,10 +477,27 @@ interface WordDiff {
  * The cost is taken from `budget` when the comparison ran.
  */
 function wordsOf(a: readonly Token[], b: readonly Token[], limits: DiffLimits, budget: { left: number }): WordDiff | null {
-  const cost = { cells: 0 };
-  const pairs = lcsWithin(a.map((t) => t.key), b.map((t) => t.key), Math.min(limits.cells, budget.left), cost);
-  if (pairs === null) return null;
-  budget.left -= cost.cells;
+  const keysA = a.map((t) => t.key);
+  const keysB = b.map((t) => t.key);
+  const same = keysA.length === keysB.length && keysA.every((key, i) => key === keysB[i]);
+  let pairs: [number, number][] | null;
+  if (same) {
+    pairs = keysA.map((_, i) => [i, i] as [number, number]);
+  } else {
+    const cells = Math.min(limits.cells, budget.left);
+    const cost = { cells: 0 };
+    // Equal keys are preferred in the same marks (a word inserted into a link's text keeps the space with it); when
+    // that would cost too much, the same keys are matched greedily first, which keeps the comparison bounded.
+    pairs = lcsWithin(keysA, keysB, cells, cost, (i, j) => sameMarksKey(a[i]!.marks, b[j]!.marks), (key) => key.startsWith(SPACE_KEY));
+    if (pairs === null) {
+      const retry = { cells: 0 };
+      pairs = lcsWithin(keysA, keysB, cells, retry);
+      if (pairs === null) return null;
+      budget.left -= retry.cells;
+    } else {
+      budget.left -= cost.cells;
+    }
+  }
   return {
     spans: spansOf(stepsOf(a, b, pairs)),
     kept: pairs.filter(([i]) => isWord(a[i]!)).length,
@@ -458,8 +510,7 @@ function wordsOf(a: readonly Token[], b: readonly Token[], limits: DiffLimits, b
  * or comparing them would cost more than `cells` (the cost is taken from `budget`).
  */
 function diffWords(before: RichBlock, after: RichBlock, limits: DiffLimits, budget: { left: number }): InlineSpan[] | null {
-  const links = new Map<string, number>();
-  const diff = wordsOf(tokensOf(before, links), tokensOf(after, links), limits, budget);
+  const diff = wordsOf(tokensOf(before), tokensOf(after), limits, budget);
   if (diff === null) return null;
   if (diff.words > 0 && diff.kept * 3 < diff.words) return null;
   return diff.spans;
@@ -476,14 +527,14 @@ function cellsOf(row: TableRowNode): Cell[] {
 }
 
 /** A cell's inline content (its text blocks' tokens, broken up between blocks with a boundary key of its own so it isn't a hard break), or null when it holds more than text blocks. */
-function cellTokens(cell: Cell, links: Map<string, number>): Token[] | null {
+function cellTokens(cell: Cell): Token[] | null {
   const content = (cell as unknown as { content?: JsonValue }).content;
   if (!Array.isArray(content)) return null;
   const tokens: Token[] = [];
   for (const block of content as unknown as RichBlock[]) {
     if (!block || !TEXT_BLOCKS.has(block.type)) return null;
     if (tokens.length > 0) tokens.push({ text: "\n", marks: [], key: "\u0000cellblock", hardBreak: true });
-    tokens.push(...tokensOf(block, links));
+    tokens.push(...tokensOf(block));
   }
   return tokens;
 }
@@ -535,8 +586,8 @@ function cellBlockShape(cell: Cell): string {
   return canonical(content.map((block) => (isObject(block) ? { type: typeof block["type"] === "string" ? block["type"] : null, attrs: block["attrs"] ?? null } : null)) as JsonValue);
 }
 
-function prepareCell(cell: Cell, links: Map<string, number>): PreparedCell {
-  const tokens = cellTokens(cell, links);
+function prepareCell(cell: Cell): PreparedCell {
+  const tokens = cellTokens(cell);
   const stats = tokens === null ? null : wordStats(tokens);
   return {
     cell,
@@ -549,8 +600,8 @@ function prepareCell(cell: Cell, links: Map<string, number>): PreparedCell {
   };
 }
 
-function prepareRow(row: TableRowNode, links: Map<string, number>): PreparedRow {
-  const cells = cellsOf(row).map((cell) => prepareCell(cell, links));
+function prepareRow(row: TableRowNode): PreparedRow {
+  const cells = cellsOf(row).map(prepareCell);
   return {
     row,
     cells,
@@ -703,7 +754,6 @@ function diffTable(before: TableNode, after: TableNode, limits: DiffLimits, budg
   const b = rowsOf(after);
   const columns = cellsOf(a[0] ?? ({ content: [] } as unknown as TableRowNode)).length;
   if (columns === 0 || a.some((r) => cellsOf(r).length !== columns) || b.some((r) => cellsOf(r).length !== columns)) return null;
-  const links = new Map<string, number>();
   // The rows' canonical forms include their cells (and attributes): equal rows are kept unchanged.
   const cost = { cells: 0 };
   const pairs = lcsWithin(a.map((r) => canonical(r as unknown as JsonValue)), b.map((r) => canonical(r as unknown as JsonValue)), Math.min(limits.cells, budget.left), cost);
@@ -713,8 +763,8 @@ function diffTable(before: TableNode, after: TableNode, limits: DiffLimits, budg
   let i = 0;
   let j = 0;
   for (const [pi, pj] of [...pairs, [a.length, b.length] as [number, number]]) {
-    const removed = a.slice(i, pi).map((row) => prepareRow(row, links));
-    const added = b.slice(j, pj).map((row) => prepareRow(row, links));
+    const removed = a.slice(i, pi).map(prepareRow);
+    const added = b.slice(j, pj).map(prepareRow);
     for (const item of pairRows(removed, added, limits, budget)) {
       if (!Array.isArray(item)) {
         const row = item as PreparedRow;
@@ -749,12 +799,12 @@ interface PreparedListItem {
   words: number;
 }
 
-function prepareListItem(item: ListItemNode, links: Map<string, number>): PreparedListItem | null {
+function prepareListItem(item: ListItemNode): PreparedListItem | null {
   const content = (item as unknown as { content?: unknown }).content;
   if (!Array.isArray(content) || content.length !== 1) return null;
   const block = content[0] as RichBlock | undefined;
   if (block === undefined || block.type !== "paragraph") return null;
-  const tokens = tokensOf(block, links);
+  const tokens = tokensOf(block);
   const stats = wordStats(tokens);
   return {
     item,
@@ -825,9 +875,8 @@ function diffList(before: ListBlock, after: ListBlock, limits: DiffLimits, budge
   const a = before.content ?? [];
   const b = after.content ?? [];
   if (a.length + b.length > MAX_PAIRED_LIST_ITEMS) return null;
-  const links = new Map<string, number>();
-  const preparedA = a.map((item) => prepareListItem(item, links));
-  const preparedB = b.map((item) => prepareListItem(item, links));
+  const preparedA = a.map(prepareListItem);
+  const preparedB = b.map(prepareListItem);
   if (preparedA.some((item) => item === null) || preparedB.some((item) => item === null)) return null;
   const pa = preparedA as PreparedListItem[];
   const pb = preparedB as PreparedListItem[];

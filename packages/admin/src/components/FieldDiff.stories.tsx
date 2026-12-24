@@ -84,7 +84,23 @@ const examples: { [name: string]: Change[] } = {
       ),
     },
   ],
-  // Links changed, added and removed, with the words around them as they were: each says where it goes.
+  // Marks changed on kept words: formatting names which mark, and a link says where it went before and after.
+  richTextMarks: [
+    {
+      path: "body",
+      before: doc(
+        paragraph("Bring ", "the ", ["programme", "https://events.example.org/programme"], " to read ", "at home", "."),
+        paragraph("Bring ", "the ", ["old programme", "https://events.example.org/old"], " to read."),
+        { type: "paragraph", content: [{ type: "text", text: "A " }, { type: "text", text: "bold", marks: [{ type: "bold" }] }, { type: "text", text: " reminder, and " }, { type: "text", text: "an italic note", marks: [{ type: "italic" }] }, { type: "text", text: "." }] },
+      ),
+      after: doc(
+        paragraph("Bring ", ["the programme", "https://events.example.org/programme"], " to read ", "at home", "."),
+        paragraph("Bring ", "the ", "old programme", " to read."),
+        { type: "paragraph", content: [{ type: "text", text: "A " }, { type: "text", text: "bold", marks: [{ type: "italic" }] }, { type: "text", text: " reminder, and " }, { type: "text", text: "an italic note", marks: [{ type: "italic" }] }, { type: "text", text: "." }] },
+      ),
+    },
+  ],
+  // Links changed, added and removed, with the words around them as they were: each says where it goes before and after.
   richTextLinks: [
     {
       path: "body",
@@ -202,7 +218,9 @@ export const Text: Story = {};
 export const Added: Story = { args: { example: "added" } };
 export const RichText: Story = { args: { example: "richText" } };
 export const RichTextEdits: Story = { args: { example: "richTextEdits" } };
-/** Links in rich text: a changed address is deleted and inserted, a link's address follows its text. */
+/** Marks changed on kept words: which formatting changed, and a link's old and new address or new-tab state. */
+export const RichTextMarks: Story = { args: { example: "richTextMarks" } };
+/** Links in rich text: a changed, added or removed link keeps its words and says where it goes before and after. */
 export const RichTextLinks: Story = { args: { example: "richTextLinks" } };
 
 /** Links to entries: each by its entry's title and address, or its id where it has none, so two with one title are told apart. */

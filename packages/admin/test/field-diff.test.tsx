@@ -192,8 +192,12 @@ describe("the diff's labels", () => {
     });
     const { container } = show("en", [{ path: "body", before: body("the page", false), after: body("the page", true) }]);
     const block = container.querySelector(".block-edited")!;
-    expect(block.querySelector("del")?.textContent).toBe("the page goes to (https://example.com/talk)");
-    expect(block.querySelector("ins")?.textContent).toBe("the page goes to (https://example.com/talk, opens in a new tab)");
+    expect(block.querySelector("del")).toBeNull();
+    expect(block.querySelector("ins")).toBeNull();
+    expect(block.querySelector(".diff-mark-change")?.textContent).toBe("the page");
+    expect(block.querySelector("[data-change=link] .diff-change-note, .diff-change-note[data-change=link]")?.textContent).toBe(
+      "Link changed from https://example.com/talk to https://example.com/talk, opens in a new tab",
+    );
     cleanup();
     // The same in a table's cell.
     const table = (newTab: boolean): JsonValue => ({
@@ -202,8 +206,9 @@ describe("the diff's labels", () => {
       content: [{ type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", content: [(body("the page", newTab) as { content: JsonValue[] }).content[0]!] }] }] }],
     });
     const { container: cells } = show("en", [{ path: "body", before: table(false), after: table(true) }]);
-    expect(cells.querySelector("td del")?.textContent).toBe("the page goes to (https://example.com/talk)");
-    expect(cells.querySelector("td ins")?.textContent).toBe("the page goes to (https://example.com/talk, opens in a new tab)");
+    expect(cells.querySelector("td del")).toBeNull();
+    expect(cells.querySelector("td ins")).toBeNull();
+    expect(cells.querySelector("td .diff-change-note[data-change=link]")?.textContent).toBe("Link changed from https://example.com/talk to https://example.com/talk, opens in a new tab");
     cleanup();
     // Its text is the address already: only the new tab is said.
     const { container: added } = show("en", [{ path: "body", before: null, after: body("https://example.com/talk", true) }]);
@@ -221,15 +226,36 @@ describe("the diff's labels", () => {
       for (const hidden of container.querySelectorAll(".visually-hidden")) hidden.remove();
       const block = container.querySelector(".block-edited")!;
       const texts = (name: string) => [...block.querySelectorAll(name)].map((e) => e.textContent);
-      const out = { all: block.textContent, del: texts("del"), ins: texts("ins") };
+      const out = { all: block.textContent, del: texts("del"), ins: texts("ins"), change: block.querySelector(".diff-change-note[data-change=link]")?.textContent };
       cleanup();
       return out;
     };
     const [one, two] = ["https://example.org/talk", "https://example.net/talk"];
-    expect(read(body("the page", one), body("the page", two))).toMatchObject({ del: [`the page (${one})`], ins: [`the page (${two})`] });
-    expect(read(body("the page", one), body("the new page", one))).toEqual({ all: `Sign up on the new page (${one}) before Friday.`, del: [], ins: ["new "] });
+    expect(read(body("the page", one), body("the page", two))).toEqual({
+      all: `Sign up on the page before Friday.Link changed from ${one} to ${two}`,
+      del: [],
+      ins: [],
+      change: `Link changed from ${one} to ${two}`,
+    });
+    expect(read(body("the page", one), body("the new page", one))).toEqual({ all: `Sign up on the new page (${one}) before Friday.`, del: [], ins: ["new "], change: undefined });
     // The changed word is the link's last: the address isn't new.
-    expect(read(body("the page", one), body("the page here", one))).toEqual({ all: `Sign up on the page here (${one}) before Friday.`, del: [], ins: [" here"] });
+    expect(read(body("the page", one), body("the page here", one))).toEqual({ all: `Sign up on the page here (${one}) before Friday.`, del: [], ins: [" here"], change: undefined });
+    // A link added to or taken off words that stay is named with its address, in words.
+    const plain = (text: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Sign up on " }, { type: "text", text }, { type: "text", text: " before Friday." }] }],
+    });
+    expect(read(plain("the page"), body("the page", one))).toMatchObject({
+      del: [],
+      ins: [],
+      change: `Link added: ${one}`,
+    });
+    expect(read(body("the page", one), plain("the page"))).toMatchObject({
+      del: [],
+      ins: [],
+      change: `Link removed: ${one}`,
+    });
   });
 
   const [guide, other] = ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e02"];
@@ -246,15 +272,18 @@ describe("the diff's labels", () => {
     });
     const read = (titles: Titles, lang: UiLanguage = "en") => {
       const { container } = show(lang, [{ path: "body", before: body(guide), after: body(other) }], titles);
-      const out = [visible(container.querySelector("del")!), visible(container.querySelector("ins")!)];
+      const note = container.querySelector(".diff-change-note[data-change=link]") as HTMLElement;
+      const out = visible(note);
       cleanup();
       return out;
     };
     const known = (title: string | null, one: string | null, two: string | null): Titles => new Map([[guide, { title, type: "landing", url: one }], [other, { title, type: "landing", url: two }]]);
-    expect(read(known("Guide", "/guide", "/en/guide"))).toEqual(["Guide (/guide)", "Guide (/en/guide)"]);
-    expect(read(known("Guide", null, null))).toEqual([`Guide (${guide})`, `Guide (${other})`]);
-    expect(read(known(null, null, null), "nb")).toEqual([`Guide (Uten tittel, ${guide})`, `Guide (Uten tittel, ${other})`]);
-    expect(read(new Map([[guide, null], [other, null]]), "nb")).toEqual([`Guide (en oppføring du ikke har tilgang til, ${guide})`, `Guide (en oppføring du ikke har tilgang til, ${other})`]);
+    expect(read(known("Guide", "/guide", "/en/guide"))).toBe("Link changed from Guide, /guide to Guide, /en/guide");
+    expect(read(known("Guide", null, null))).toBe(`Link changed from Guide, ${guide} to Guide, ${other}`);
+    expect(read(known(null, null, null), "nb")).toBe(`Lenken er endret fra Uten tittel, ${guide} til Uten tittel, ${other}`);
+    expect(read(new Map([[guide, null], [other, null]]), "nb")).toBe(
+      `Lenken er endret fra en oppføring du ikke har tilgang til, ${guide} til en oppføring du ikke har tilgang til, ${other}`,
+    );
   });
 
   it("shows a link's address when only its old and new text together spell it", () => {
@@ -397,7 +426,7 @@ describe("rich-text tables in a diff", () => {
     expect(marked).not.toBeNull();
     expect(marked.textContent).toBe("Make this bold");
     expect(marked.getAttribute("data-change")).toBe("formatting");
-    expect(within(formatting.container).getByText("Formatting changed")).toBeTruthy();
+    expect(within(formatting.container).getByText("Formatting changed: Bold added")).toBeTruthy();
     formatting.unmount();
 
     // The same inside a table cell: the cell is diffed word by word, and its formatting is named there too.
@@ -413,7 +442,22 @@ describe("rich-text tables in a diff", () => {
     expect(scroller.getAttribute("aria-label")).toBe("Table changes");
     expect(scroller.tabIndex).toBe(0);
     expect(scroller.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("formatting");
-    expect(within(scroller).getByText("Formatting changed")).toBeTruthy();
+    expect(within(scroller).getByText("Formatting changed: Bold added")).toBeTruthy();
+  });
+
+  it("names which formatting changed, added and removed, in English and Norwegian", () => {
+    const doc = (text: string, marks: JsonValue[]): JsonValue => ({ type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text, marks }] }] });
+    const bold: JsonValue = { type: "bold" };
+    const italic: JsonValue = { type: "italic" };
+    const italicBold = show("en", [{ path: "body", before: doc("Both", [bold]), after: doc("Both", [italic]) }]);
+    expect(within(italicBold.container).getByText("Formatting changed: Italic added and Bold removed")).toBeTruthy();
+    cleanup();
+    const removed = show("en", [{ path: "body", before: doc("Was bold", [bold]), after: doc("Was bold", []) }]);
+    expect(within(removed.container).getByText("Formatting changed: Bold removed")).toBeTruthy();
+    cleanup();
+    const nb = show("nb", [{ path: "body", before: doc("Begge", [bold]), after: doc("Begge", [italic]) }]);
+    expect(nb.container.textContent).toContain("Formateringen er endret: Kursiv lagt til og Fet fjernet");
+    expect(nb.container.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("formatting");
   });
 
   it("shows a changed link target's old and new address in a paired table cell, and addresses in unchanged cells", () => {
@@ -440,12 +484,11 @@ describe("rich-text tables in a diff", () => {
     expect(row).not.toBeNull();
     const [changed, unchanged] = [...row.querySelectorAll("td")];
     expect(unchanged!.textContent).toContain("https://example.org/note");
-    expect(changed!.querySelector("del")?.textContent).toContain("guide");
-    expect(changed!.querySelector("del")?.textContent).toContain(oldUrl);
-    expect(changed!.querySelector("ins")?.textContent).toContain("guide");
-    expect(changed!.querySelector("ins")?.textContent).toContain(newUrl);
-    expect(changed!.querySelector(".diff-mark-change")).toBeNull();
-    expect(container.textContent).not.toContain("Link changed");
+    expect(changed!.querySelector("del")).toBeNull();
+    expect(changed!.querySelector("ins")).toBeNull();
+    expect(changed!.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("link");
+    expect(changed!.querySelector(".diff-change-note[data-change=link]")?.textContent).toBe(`Link changed from ${oldUrl} to ${newUrl}`);
+    expect(changed!.textContent).toContain("guide");
   });
 
   it("shows a changed link target's old and new address in a paired list item, in unchanged items and in whole items", () => {
@@ -471,16 +514,16 @@ describe("rich-text tables in a diff", () => {
     // Only an ordered list gets a start attribute.
     expect(list.hasAttribute("start")).toBe(false);
     const items = [...list.querySelectorAll("li")];
-    expect(items.some((li) => li.classList.contains("list-item-removed"))).toBe(true);
-    expect(items.some((li) => li.classList.contains("list-item-added"))).toBe(true);
     const unchanged = items[0]!;
     expect(unchanged.textContent).toContain("https://example.org/keep");
     const edited = items[1]!;
-    expect(edited.querySelector("del")?.textContent).toContain(oldUrl);
-    expect(edited.querySelector("ins")?.textContent).toContain(newUrl);
-    expect(container.textContent).not.toContain("Link changed");
-    expect(container.querySelector(".list-item-removed")?.textContent).toContain(oldEvent);
-    expect(container.querySelector(".list-item-added")?.textContent).toContain(newEvent);
+    expect(edited.querySelector("del")).toBeNull();
+    expect(edited.querySelector("ins")).toBeNull();
+    expect(edited.querySelector(".diff-change-note[data-change=link]")?.textContent).toBe(`Link changed from ${oldUrl} to ${newUrl}`);
+    // The third item's words stay paired by text too: only its words and link change are named.
+    const changedItem = items[2]!;
+    expect(changedItem.querySelector(".diff-change-note[data-change=link]")?.textContent).toBe(`Link changed from ${oldEvent} to ${newEvent}`);
+    expect(changedItem.textContent).toContain("programme");
   });
 
   it("shows link addresses in whole blocks and whole table rows added or removed", () => {

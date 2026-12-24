@@ -6,7 +6,7 @@
 // developers. Holds no rule: it only shows what entries.diff and changesets.diff report.
 import type { JsonValue } from "@aronia-cms/client";
 import type { BlockNode, ComponentLike, ComponentNode, Mark, RichText as RichTextValue, TableCellNode, TableHeaderNode, TableNode, TableRowNode } from "@aronia-cms/richtext";
-import { createContext, createElement, Fragment, useContext, useMemo } from "react";
+import { createContext, createElement, Fragment, useContext, useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../app.js";
 import { AssetThumb } from "./assets.js";
@@ -21,7 +21,6 @@ import {
   isReference,
   isRichText,
   linkOf,
-  type InlineChange,
   type InlineSpan,
   type ListItemDiff,
   type RichBlock,
@@ -507,14 +506,88 @@ function spanText(text: string, marks: readonly Mark[], code: boolean, t: I18n["
   ));
 }
 
-/** Words kept, inserted or deleted: the inline part of an edited block, table cell or paired list item, with formatting named and where a link goes beside it. */
+/** A formatting mark's name in the UI language. */
+function markLabel(type: string, t: I18n["t"]): string {
+  switch (type) {
+    case "bold":
+      return t("rt.bold");
+    case "italic":
+      return t("rt.italic");
+    case "underline":
+      return t("rt.underline");
+    case "strike":
+      return t("rt.strike");
+    case "code":
+      return t("rt.code");
+    case "subscript":
+      return t("rt.subscript");
+    case "superscript":
+      return t("rt.superscript");
+    default:
+      return type;
+  }
+}
+
+/** Marks added or removed between two sets of formatting marks (the link is named with its destination instead). */
+function formattingMarkChanges(before: readonly Mark[], after: readonly Mark[]): { added: string[]; removed: string[] } {
+  const keyOf = (mark: Mark) => `${mark.type}:${canonical(mark as unknown as JsonValue)}`;
+  const keep = (marks: readonly Mark[]) => marks.filter((mark) => mark.type !== "link");
+  const beforeKeys = new Map(keep(before).map((mark) => [keyOf(mark), mark.type]));
+  const afterKeys = new Map(keep(after).map((mark) => [keyOf(mark), mark.type]));
+  const added = [...new Set([...afterKeys].filter(([key]) => !beforeKeys.has(key)).map(([, type]) => type))];
+  const removed = [...new Set([...beforeKeys].filter(([key]) => !afterKeys.has(key)).map(([, type]) => type))];
+  return { added, removed };
+}
+
+/** What changed about a kept run's marks, in words: which formatting marks and where its link went before and after. */
+function MarkChangeNotes({ span, titles }: { span: InlineSpan; titles: Titles }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const changes = span.changes ?? [];
+  const formatting: ReactNode[] = [];
+  if (changes.includes("formatting")) {
+    const marks = formattingMarkChanges(span.beforeMarks ?? [], span.marks);
+    const described = [
+      ...marks.added.map((type) => t("diff.markAdded", { mark: markLabel(type, t) })),
+      ...marks.removed.map((type) => t("diff.markRemoved", { mark: markLabel(type, t) })),
+    ];
+    formatting.push(described.length > 0 ? t("diff.formattingMarks", { marks: i18n.list(described) }) : t("diff.formattingChanged"));
+  }
+  let link: ReactNode = null;
+  if (changes.includes("link")) {
+    const before = linkOf(span.beforeMarks ?? []);
+    const after = linkOf(span.marks);
+    if (before && after) {
+      link = i18n.rich("diff.linkChanged", {
+        before: <LinkNote run={{ mark: before, texts: [] }} titles={titles} bare />,
+        after: <LinkNote run={{ mark: after, texts: [] }} titles={titles} bare />,
+      });
+    } else if (after) {
+      link = i18n.rich("diff.linkAdded", { where: <LinkNote run={{ mark: after, texts: [] }} titles={titles} bare /> });
+    } else if (before) {
+      link = i18n.rich("diff.linkRemoved", { where: <LinkNote run={{ mark: before, texts: [] }} titles={titles} bare /> });
+    }
+  }
+  return (
+    <>
+      {formatting.map((text, i) => (
+        <span key={i} className="diff-change-note" data-change="formatting">
+          {text}
+        </span>
+      ))}
+      {link ? (
+        <span className="diff-change-note diff-link-change" data-change="link">
+          {link}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** Words kept, inserted or deleted: the inline part of an edited block, table cell or paired list item, with formatting and link changes named and where a link goes beside it. */
 function InlineSpans({ spans, titles, code = false }: { spans: readonly InlineSpan[]; titles: Titles; code?: boolean }) {
   const { t } = useI18n();
   const links = linkRuns(spans);
-  const notes: InlineChange[] = [];
-  for (const span of spans) {
-    for (const change of span.changes ?? []) if (!notes.includes(change)) notes.push(change);
-  }
   const rendered = spans.map((span, i) => {
     if (span.hardBreak) {
       if (span.op === "same") return <br key={i} />;
@@ -527,7 +600,8 @@ function InlineSpans({ spans, titles, code = false }: { spans: readonly InlineSp
       );
     }
     const link = links[i];
-    const note = link ? <LinkNote run={link} titles={titles} /> : null;
+    const linkChanged = span.op === "same" && (span.changes?.includes("link") ?? false);
+    const note = link && !linkChanged ? <LinkNote run={link} titles={titles} /> : null;
     // A link inserted or deleted whole takes its address with it; one with a word changed keeps it beside them.
     let from = i;
     while (link && from > 0 && links[from - 1] === null && linkOf(spans[from - 1]!.marks)) from--;
@@ -572,11 +646,9 @@ function InlineSpans({ spans, titles, code = false }: { spans: readonly InlineSp
   return (
     <>
       {rendered}
-      {notes.map((change) => (
-        <span key={change} className="diff-change-note" data-change={change}>
-          {t("diff.formattingChanged")}
-        </span>
-      ))}
+      {spans.map((span, i) =>
+        span.op === "same" && span.changes !== undefined && span.changes.length > 0 ? <MarkChangeNotes key={`change-${i}`} span={span} titles={titles} /> : null,
+      )}
     </>
   );
 }
