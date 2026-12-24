@@ -119,6 +119,12 @@ public interface IAroniaStartupTask
 }
 
 /// <summary>
+/// A startup task that runs last, after the schema plan and the other tasks, so it reads by the model the database has applied. On a
+/// site-only host that is once reads are answered, so it must not be anything they need, and what it throws isn't tried again.
+/// </summary>
+public interface IStartupAfterSchema : IAroniaStartupTask;
+
+/// <summary>
 /// Webhook payloads (docs/spec/10-platform.md#webhooks). Thin: the event's ids, type, actor, typed payload and cache
 /// tags. Every body has the Standard Webhooks shape <c>{ "type", "timestamp", "data" }</c>.
 /// </summary>

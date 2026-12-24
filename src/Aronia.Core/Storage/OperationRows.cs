@@ -137,8 +137,14 @@ public interface IOperationStore
 
     ValueTask<ConfirmTokenRow?> GetConfirmTokenAsync(byte[] tokenHash, CancellationToken cancellationToken);
 
-    /// <summary>Claims an unused, unexpired token with the call's result; false when it was used (or has expired) meanwhile.</summary>
-    ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string resultJson, CancellationToken cancellationToken);
+    /// <summary>
+    /// Claims an unused, unexpired token with the call's result, or with none when <paramref name="resultJson"/> is null (an
+    /// operation that acts outside claims before it acts and records its result after); false when it was used (or has expired) meanwhile.
+    /// </summary>
+    ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string? resultJson, CancellationToken cancellationToken);
+
+    /// <summary>Records the result of a token claimed without one (an operation that acts outside), if none was recorded yet.</summary>
+    ValueTask RecordConfirmTokenResultAsync(byte[] tokenHash, string resultJson, CancellationToken cancellationToken);
 
     /// <summary>Stores a run, and the plan it applies (its JSON), if any.</summary>
     ValueTask InsertRunAsync(RunRow run, string? plan, CancellationToken cancellationToken);

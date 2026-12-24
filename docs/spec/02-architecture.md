@@ -497,6 +497,13 @@ language.
   reads its key ring when it starts, finds `data_protection_keys` on a fresh database). Content-model changes are
   different: a pending schema plan is applied according to policy, which defaults to non-destructive changes only
   outside development (see [04 Schema](04-schema.md#applying-plans)).
+- **The first read path is warmed before the host is ready.** After the schema plan (on a site-only host, once it has found the
+  database ready for this build and run its other startup tasks), a host that maps the site or the Query API reads the root page of its first served
+  site through the query engine once, as a visitor without groups sees it (`StartupReadWarmup`). The read compiles the
+  read path for the first visitor and changes nothing: a site-only host's read-only user is enough, and it touches no
+  page cache, statistics or rate limit and holds no connection. It has a two-second limit; no site or published page, a
+  pending schema plan and a failing read are all fine, and a failure is logged at most once. A host that maps only the
+  Authoring API does neither.
 
 ### Very many entries at once
 
