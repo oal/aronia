@@ -385,7 +385,7 @@ rechecks HEAD, tree and clean status. Its queue and last results live under the 
 worktrees of one clone, not the whole machine: `ARONIA_GATE_SLOTS` (default 3) limits concurrent steps, a slot is held
 only while a step runs, memory is rechecked after winning a slot (16 GB available, with a printed line while waiting),
 and queue/run times are reported separately. A supervisor per step holds a shared active lock and stops its process
-group (TERM, grace, KILL) when the gate dies in any way (SIGKILL or SIGHUP included), so another gate in that
+group (TERM, grace, KILL) when the gate dies in any way (SIGKILL or SIGHUP included) or it is signalled itself, so another gate in that
 worktree cannot start until it is gone; lock descriptors never leak into children. Build and `pnpm install`/`pnpm
 build` are worktree-local and always rerun; each other result is recorded atomically as the step finishes, with its
 finish time and after checking HEAD/tree/clean, keyed by tree, exact command/environment and dotnet/node versions;
