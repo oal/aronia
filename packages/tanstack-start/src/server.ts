@@ -301,11 +301,17 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
  * A client bound to the site of a request outside a page's server function, such as a server route's `/sitemap.xml`
  * or `/robots.txt`, by the same rule as `withRequest` (the `site` option, the client's own, else the request's host name;
  * no preview): an app serving several sites answers each host with its own site's routes and indexability, so what a shared
- * cache may keep of it says `Vary: Host`.
+ * cache may keep of it says `Vary: Host`. It reads as a visitor who isn't signed in unless `visitor` names one, as
+ * `withRequest`'s does (docs/spec/07-frontend.md#members-only-content); what is read for a signed-in one is theirs alone, so
+ * the route answers `private`. `client.withVisitor(undefined)` reads with all of the read token's groups.
  */
-export async function clientForRequest<S extends SchemaShape>(cms: AroniaClient<S>, request: Request, options: { site?: string } = {}): Promise<AroniaClient<S>> {
+export async function clientForRequest<S extends SchemaShape>(
+  cms: AroniaClient<S>,
+  request: Request,
+  options: Pick<RequestOptions, "site" | "visitor"> = {},
+): Promise<AroniaClient<S>> {
   const { site } = await siteOfRequest(cms, request, { site: options.site ?? null });
-  return cms.forSite(site as SiteOf<S>);
+  return cms.forSite(site as SiteOf<S>).withVisitor(options.visitor ?? null);
 }
 
 export interface AroniaHandlerOptions {

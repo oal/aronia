@@ -286,6 +286,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - The slug rule exists twice, on purpose: `Routing.Slugify` (core) and `packages/admin/src/model/slug.ts` (the form's
   slug follows the title per keystroke). A change to one is a change to both and to `tests/fixtures/slugs/cases.json`,
   which both suites run (`SlugFixtureTests`, `slug.test.ts`).
+- What a visibility group can be called is written twice, on purpose: `CreateToken.Validate` and `visitorHeader` in `@aronia-cms/client`.
+  A change to one is a change to both and to `tests/fixtures/visibility/groups.json`, which both suites run (`VisibilityGroupFixtureTests`,
+  `visibility.test.ts`). What a model may declare is stricter (`ARN0036`).
 - The link rule exists twice, on purpose: `Markdown.IsSafeHref` (core) and `isSafeHref` in `@aronia-cms/richtext`. A change to one is a
   change to both and to `tests/fixtures/links/cases.json`, which both suites run (`LinkFixtureTests`, `richtext.test.ts`).
 - The entry editor (`packages/admin/src/editor`, M12-A): every field editor is registered in `builtins.ts` (`{ kind,
@@ -647,7 +650,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   actions only; a new way to place or publish a tree page keeps it in step (the route programs' invariant fails
   otherwise). A direct read of something live the reader isn't admitted to answers `QueryResult.RestrictedRead`; every
   other read leaves it out. The visitor header's `public` is a visitor who isn't signed in: front ends that read with
-  one token for every visitor send it (`withVisitor(null)`), or the token's groups reach them.
+  one token for every visitor send it (`withVisitor(null)`), or the token's groups reach them. Every client an adapter hands out is made so; a new export of
+  an adapter joins its `visitor.test.ts`.
 - Restricted files (M20-C, `Media/RestrictedAssets.cs`): a restricted asset's file is served only with `access`, which
   the engine appends where it makes an asset URL for a reader who sees the asset (`ReadScope.RestrictedAssets`, set by
   `ReadScopes` for any reader who sees more than public content; `ExpandOptions.RestrictedAssets` for stubs, with the
