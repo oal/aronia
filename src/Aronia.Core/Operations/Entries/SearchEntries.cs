@@ -107,7 +107,8 @@ internal sealed class SearchEntriesHandler : IOperationHandler<SearchEntries, En
             ReadableSites = ctx.Actor.ReadableSites,
             After = DecodeCursor(op.Cursor),
             // What the snippets are cut from. The match itself is by the whole index (docs/spec/08-agents.md#personal-data).
-            Fields = QueryEngine.SearchFields(ctx.Schema, personal: !ctx.Actor.WithholdsPersonalData),
+            // Draft documents and their search documents are in the applied model's shape.
+            Fields = QueryEngine.SearchFields(ctx.View.StoredSchema, personal: !ctx.Actor.WithholdsPersonalData),
         };
         var rows = await ctx.Content.SearchEntriesAsync(query, ct).ConfigureAwait(false);
         var page = rows.Take(limit).ToList();

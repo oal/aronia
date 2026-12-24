@@ -565,10 +565,12 @@ one process and nobody else to apply a model, so nothing looks.
   a page of a type only the newer model has keeps that type's minimum visibility when a publish here recomputes it. Adding `[PersonalData]` has no step in the schema
   plan: the manifest is applied and recorded all the same, which is what the other hosts look at, and they go on as beside any compatible change.
 - **Documents are stored in the applied model's shape.** A host on the applied model projects a type's published and draft documents again when a plan renames
-  a field, and an older host that still writes stores what it projects (published and draft documents, sort keys, and the search indexed from them) under the
-  applied keys too, stamped with the applied manifest's hash, so a host on that model finds it in filters, sorts, counts and search ([04](04-schema.md#applying-plans)).
-  Query reads on the older host compile its fields by the applied key as well, while answers keep its own field names and the deprecated aliases; the EF Core
-  bridge does the same. Versions and drafts keep their stored values, read through the key history.
+  a field, and an older host that has followed it and still writes stores what it projects (published and draft documents, sort keys, and the search indexed
+  from them) under the applied keys too, stamped with the applied manifest's hash, so a host on that model finds it in filters, sorts, counts and search
+  ([04](04-schema.md#applying-plans)). Query reads on the older host compile its fields by the applied key as well, while answers keep its own field names and
+  the deprecated aliases; the EF Core bridge does the same. Versions and drafts keep their stored values, read through the key history. Until the older host has
+  followed the applied manifest (at most ten seconds), what it writes is in its own shape; an edit and publish of the entry, or a plan that rebuilds the type's
+  documents, puts it right.
 - **A read goes by one model from start to end**, a batch, a GraphQL request and a page with all of its reads included, also when another model is applied meanwhile.
 - **The site's own queries** (typed reads, so Razor pages too) that sort, filter or count by a field the host's model gives the reader and only
   the applied one restricts are `unavailable`/`schemaAhead`, a page 503: the code was right for its model, and is again once it is deployed.

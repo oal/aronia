@@ -523,6 +523,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             }, field)
             {
                 ReferenceChain = scope.Schema.ReadingChain(site, locale),
+                AppliedKeysByType = by.AppliedKeysByType,
             }, ct).ConfigureAwait(false);
         var page = rows.Take(limit).Select(r => (Value: JsonNode.Parse(r.ValueJson)!, r.Count)).ToList();
 
@@ -1806,7 +1807,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }
         var fingerprint = FingerprintOf(mode);
         var vector = mode == SearchMode.Fts ? null : new VectorQuery(embedding!, embedder!.ExtensionSchema, embedder.Candidates);
-        var query = new SearchQuery(scope.Source, site.Id, locale, typeKeys, text, scope.Reader.Filter, limit, SearchFields(schema))
+        // Search documents and stored documents are in the applied model's shape (the indexer builds with it too).
+        var query = new SearchQuery(scope.Source, site.Id, locale, typeKeys, text, scope.Reader.Filter, limit, SearchFields(scope.View!.StoredSchema))
         {
             Mode = mode,
             Vector = vector,

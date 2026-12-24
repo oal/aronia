@@ -51,9 +51,9 @@ internal sealed class FutureState
     // The overlaid singletons without a key, by type and site; made when first asked after an entry was applied.
     private Dictionary<(string Type, string SiteId), Guid>? _singletons;
 
-    // The first other live entry storage has with a value of a [Unique] field (null for none), by type, site, locale and field; read when first
-    // asked (FindDuplicateAsync), and again once another entry is laid over the state, whose entries it leaves out.
-    private readonly Dictionary<(string Type, string? SiteId, string Locale, string Field), Dictionary<JsonNode, Guid?>> _duplicates = [];
+    // The first other live entry storage has with a value of a [Unique] field (null for none), by type, site, locale, field and its stored key;
+    // read when first asked (FindDuplicateAsync), and again once another entry is laid over the state, whose entries it leaves out.
+    private readonly Dictionary<(string Type, string? SiteId, string Locale, string Field, string StoredField), Dictionary<JsonNode, Guid?>> _duplicates = [];
 
     /// <summary>Stored facts read during validation, which don't change until the publish writes.</summary>
     private sealed class StoredCache
@@ -639,7 +639,8 @@ internal sealed class FutureState
     /// </summary>
     public async ValueTask<Guid?> FindDuplicateAsync(string type, string? siteId, string locale, string field, JsonNode value, Guid except, CancellationToken ct)
     {
-        var place = (type, siteId, locale, field);
+        var storedField = _ctx.Schema.FindType(type)?.FindField(field)?.AppliedKey ?? field;
+        var place = (type, siteId, locale, field, storedField);
         var overlaid = OverlaidValues(type, siteId, locale, field);
         if (overlaid.TryGetValue(value, out var holders))
         {
@@ -658,7 +659,7 @@ internal sealed class FutureState
         if (!stored.TryGetValue(value, out var duplicate))
         {
             JsonNode[] asked = [value, .. overlaid.Keys.Where(v => !stored.ContainsKey(v) && !JsonValueComparer.Instance.Equals(v, value))];
-            var found = await _ctx.Content.FindLiveDuplicatesAsync(type, siteId, locale, field, [.. asked.Select(v => v.ToJsonString())], _entries.Keys, ct).ConfigureAwait(false);
+            var found = await _ctx.Content.FindLiveDuplicatesAsync(type, siteId, locale, storedField, [.. asked.Select(v => v.ToJsonString())], _entries.Keys, ct).ConfigureAwait(false);
             for (var i = 0; i < asked.Length; i++)
             {
                 stored[asked[i]] = found[i];
@@ -996,7 +997,10 @@ internal sealed class FutureState
         if (!_stored.Values.TryGetValue((entryId, site.Id, locale, field), out var stored))
         {
             var rows = await _ctx.Content.GetReferencedAsync(site.Id, chain, [entryId], null, ct).ConfigureAwait(false);
-            stored = rows.FirstOrDefault()?.DocumentJson is { } json ? JsonNode.Parse(json)?["fields"]?[field]?.DeepClone() : null;
+            var row = rows.FirstOrDefault();
+            // The document is in the applied model's shape: a field the model renamed is under its applied key.
+            var key = row is null ? field : _ctx.Schema.FindType(row.Type)?.FindField(field)?.AppliedKey ?? field;
+            stored = row?.DocumentJson is { } json ? JsonNode.Parse(json)?["fields"]?[key]?.DeepClone() : null;
             _stored.Values[(entryId, site.Id, locale, field)] = stored;
         }
         return stored?.DeepClone();

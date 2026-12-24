@@ -214,8 +214,9 @@ internal sealed class QuerySql
         var where = query.Where is null ? "true" : sql.Predicate(query.Where);
         var seen = query.Visibility is { } visibility ? sql.Param(Sql.TextArray(visibility)) : null;
         string Seen(string column) => seen is null ? "" : SearchSql.VisibilityFilter(column, seen);
-        var key = Key(counts.Field);
-        var field = counts.IsList || counts.IsReference ? FieldExpression(key) : DocumentSql.Scalar(key);
+        var field = counts.IsList || counts.IsReference
+            ? ByType(counts.AppliedKeysByType, counts.Field.AppliedKey, k => DocumentSql.Field(k))
+            : ByType(counts.AppliedKeysByType, counts.Field.AppliedKey, k => DocumentSql.Scalar(k));
         var value = counts.IsList ? "i.value" : field;
         var items = counts.IsList ? $" CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof({field}) WHEN 'array' THEN {field} END) AS i(value)" : "";
         if (counts.IsReference)
@@ -274,10 +275,17 @@ internal sealed class QuerySql
 
     private static string Literal(string identifier) => DocumentSql.Literal(identifier);
 
-    private static string FieldExpression(string key) => DocumentSql.Field(key);
+    /// <summary>
+    /// A content field's stored expression, by the document's type when the queried types hold the field under different
+    /// applied keys (an older host's renamed field on one type); otherwise exactly the expression of its applied key.
+    /// </summary>
+    private static string ByType(IReadOnlyDictionary<string, string>? keys, string key, Func<string, string> shape) =>
+        keys is null ? shape(key) : "(CASE d.type " + string.Join(" ", keys.OrderBy(p => p.Key, StringComparer.Ordinal)
+            .Select(p => $"WHEN {DocumentSql.Literal(p.Key)} THEN {shape(p.Value)}")) + " ELSE NULL END)";
 
-    /// <summary>A content field's key in the applied model: an older host's field is stored under the key a newer model renamed it to.</summary>
-    private static string Key(FieldSchema field) => field.NewerKeys.Count > 0 ? field.NewerKeys[0] : field.Key;
+    private static string FieldExpression(QueryField field) => ByType(field.AppliedKeysByType, field.Content!.AppliedKey, k => DocumentSql.Field(k));
+
+    private static string ScalarExpression(QueryField field) => ByType(field.AppliedKeysByType, field.Content!.AppliedKey, k => DocumentSql.Scalar(k));
 
     private sealed record SortExpression(string Expression, string Cast, bool Descending);
 
@@ -289,8 +297,8 @@ internal sealed class QuerySql
         SystemField.FirstPublishedAt => new("((d.head -> 'sys' ->> 'firstPublishedAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.Title => new(DocumentSql.SortKey("sys.title", "d"), "text", key.Descending),
         null => key.Field.Content is { SortsByKey: true } field
-            ? new(DocumentSql.SortKey(Key(field), "d"), "text", key.Descending)
-            : new(DocumentSql.Scalar(Key(key.Field.Content!)), "jsonb", key.Descending),
+            ? new(ByType(key.Field.AppliedKeysByType, field.AppliedKey, k => DocumentSql.SortKey(k, "d")), "text", key.Descending)
+            : new(ScalarExpression(key.Field), "jsonb", key.Descending),
         _ => throw new InvalidOperationException($"'{key.Field.Name}' isn't sortable."),
     };
 
@@ -362,13 +370,12 @@ internal sealed class QuerySql
     private string ContentComparison(Comparison c)
     {
         var field = c.Field.Content!;
-        var key = Key(field);
-        var e = FieldExpression(key);
         var values = c.Values;
         switch (field.Kind)
         {
             case FieldKind.Ref or FieldKind.Asset:
             {
+                var e = FieldExpression(c.Field);
                 // Containment on {"id": …} uses the field's GIN index.
                 string Has(JsonNode? v) => $"{e} @> {Param(Sql.Jsonb(new JsonObject { ["id"] = v?.DeepClone() }))}";
                 return c.Operator switch
@@ -383,6 +390,7 @@ internal sealed class QuerySql
             }
             case FieldKind.Refs or FieldKind.List:
             {
+                var e = FieldExpression(c.Field);
                 if (c.Operator == "exists")
                 {
                     return Exists(e, (bool)values[0]!, list: true);
@@ -392,7 +400,7 @@ internal sealed class QuerySql
             }
             default:
             {
-                e = DocumentSql.Scalar(key);
+                var e = ScalarExpression(c.Field);
                 string Value(JsonNode? v) => Param(Sql.Jsonb(v?.ToJsonString() ?? "null"));
                 return c.Operator switch
                 {

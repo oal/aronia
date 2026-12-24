@@ -106,10 +106,14 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         var documents = PreviewStack.Documents(query.Source);
         var (sites, rest) = Conditions();
         var field = counts.Field;
-        var key = Key(field);
-        var json = DocumentSql.Field(key);
-        var items = counts.IsList ? $" JOIN json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(key)))}) i ON json_type({json}) = 'array'" : "";
-        var value = counts.IsReference ? counts.IsList ? "(i.value ->> 'id')" : $"({json} ->> 'id')" : counts.IsList ? "i.value" : DocumentSql.Scalar(key);
+        var json = ByType(counts.AppliedKeysByType, field.AppliedKey, k => DocumentSql.Field(k));
+        var items = counts.IsList
+            ? counts.AppliedKeysByType is null
+                ? $" JOIN json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.AppliedKey)))}) i ON json_type({json}) = 'array'"
+                : $" JOIN json_each({json}) i ON json_type({json}) = 'array'"
+            : "";
+        var value = counts.IsReference ? counts.IsList ? "(i.value ->> 'id')" : $"({json} ->> 'id')"
+            : counts.IsList ? "i.value" : ByType(counts.AppliedKeysByType, field.AppliedKey, k => DocumentSql.Scalar(k));
         // The value as JSON: grouped ones are equal, so any of them says it. An item is an SQL value, where a boolean is a number.
         var text = counts.IsReference ? $"json_quote({value})"
             : counts.IsList ? "CASE i.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE json_quote(i.value) END" : json;
@@ -203,8 +207,13 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         _ => throw new InvalidOperationException($"'{field}' isn't sortable."),
     };
 
-    /// <summary>A content field's key in the applied model: an older host's field is stored under the key a newer model renamed it to.</summary>
-    private static string Key(FieldSchema field) => field.NewerKeys.Count > 0 ? field.NewerKeys[0] : field.Key;
+    /// <summary>
+    /// A content field's stored expression, by the document's type when the queried types hold the field under different
+    /// applied keys (an older host's renamed field on one type); otherwise exactly the expression of its applied key.
+    /// </summary>
+    private static string ByType(IReadOnlyDictionary<string, string>? keys, string key, Func<string, string> shape) =>
+        keys is null ? shape(key) : "(CASE d.type " + string.Join(" ", keys.OrderBy(p => p.Key, StringComparer.Ordinal)
+            .Select(p => $"WHEN {DocumentSql.Literal(p.Key)} THEN {shape(p.Value)}")) + " ELSE NULL END)";
 
     private static SortExpression Sort(SortKey key)
     {
@@ -213,14 +222,16 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             var expression = System(system);
             return new(expression, expression, false, key.Descending);
         }
+        var keys = key.Field.AppliedKeysByType;
         if (key.Field.Content is { SortsByKey: true } field)
         {
-            var keyExpression = DocumentSql.SortKey(Key(field), "d");
+            var keyExpression = ByType(keys, field.AppliedKey, k => DocumentSql.SortKey(k, "d"));
             return new(keyExpression, keyExpression, false, key.Descending);
         }
-        var content = Key(key.Field.Content!);
-        var scalar = DocumentSql.Scalar(content);
-        return new(scalar, $"CASE WHEN {scalar} IS NOT NULL THEN {DocumentSql.Field(content)} END", true, key.Descending);
+        var content = key.Field.Content!;
+        var scalar = ByType(keys, content.AppliedKey, k => DocumentSql.Scalar(k));
+        var fieldExpression = ByType(keys, content.AppliedKey, k => DocumentSql.Field(k));
+        return new(scalar, $"CASE WHEN {scalar} IS NOT NULL THEN {fieldExpression} END", true, key.Descending);
     }
 
     private string Keyset(List<SortExpression> keys, KeysetPosition after)
@@ -275,8 +286,8 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
     private string ContentComparison(Comparison c)
     {
         var field = c.Field.Content!;
-        var key = Key(field);
-        var json = DocumentSql.Field(key);
+        var keys = c.Field.AppliedKeysByType;
+        var json = ByType(keys, field.AppliedKey, k => DocumentSql.Field(k));
         if (field.Kind is FieldKind.Refs or FieldKind.List)
         {
             if (c.Operator == "exists")
@@ -286,9 +297,12 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             }
             // Contains every value. Nothing indexes the items of a JSON array in SQLite: this reads the type's documents.
             var item = field.Kind == FieldKind.Refs ? "i.value ->> 'id'" : "i.value";
-            return Joined(" AND ", [.. c.Values.Select(v => $"EXISTS (SELECT 1 FROM json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(key)))}) i WHERE {item} = {Json(v)})")]);
+            var each = keys is null
+                ? $"json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.AppliedKey)))})"
+                : $"json_each({json})";
+            return Joined(" AND ", [.. c.Values.Select(v => $"EXISTS (SELECT 1 FROM {each} i WHERE {item} = {Json(v)})")]);
         }
-        var e = field.Kind is FieldKind.Ref or FieldKind.Asset ? $"({json} ->> 'id')" : DocumentSql.Scalar(key);
+        var e = field.Kind is FieldKind.Ref or FieldKind.Asset ? $"({json} ->> 'id')" : ByType(keys, field.AppliedKey, k => DocumentSql.Scalar(k));
         return c.Operator switch
         {
             "in" => In(e, Sql.Jsonb(Array(c.Values))),

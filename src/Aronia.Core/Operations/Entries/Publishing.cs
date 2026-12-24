@@ -588,7 +588,7 @@ internal static class Publishing
                 [$"e:{entry.Id}"], ctx.View.IsOlder ? ctx.View.AppliedHash : carriesUnknown ? ctx.View.AppliedHash : ctx.Schema.Hash, publishedAt)
             {
                 RefIds = refIds,
-                SortKeysJson = DocumentSortKeys.ToJson(ctx.Schema, ctx.View.StoredSchema, model.Key, fields, document.Sys.Title, key.Locale),
+                SortKeysJson = DocumentSortKeys.ToJson(ctx.View.IsOlder ? ctx.View.StoredSchema : ctx.Schema, ctx.View.StoredSchema, model.Key, fields, document.Sys.Title, key.Locale),
             },
                 new DocumentStub(key.SiteId, key.Locale, document.Sys.Title, url)));
         }

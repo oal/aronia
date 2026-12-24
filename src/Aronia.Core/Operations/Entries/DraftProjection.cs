@@ -333,7 +333,7 @@ internal static class DraftProjection
                 schemaHash, main.Part.PublishedAt)
             {
                 Visibility = visibility ??= await EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false),
-                SortKeysJson = DocumentSortKeys.ToJson(ctx.Schema, ctx.View.StoredSchema, model.Key, documentFields, document.Sys.Title, locale),
+                SortKeysJson = DocumentSortKeys.ToJson(ctx.View.IsOlder ? ctx.View.StoredSchema : ctx.Schema, ctx.View.StoredSchema, model.Key, documentFields, document.Sys.Title, locale),
             });
         }
         return (documents, routes);
@@ -377,8 +377,12 @@ internal static class DraftProjection
         {
             return await Routing.ReferencePrefixAsync(ctx, new FutureState(ctx), site, locale, key, target, ct).ConfigureAwait(false);
         }
-        var value = await ctx.Content.GetLayerFieldAsync(layerId, target, site.Id, locale, reference.TargetField!, ct).ConfigureAwait(false);
-        if (Routing.ReferenceSegment(Routing.ReferenceField(ctx, type, reference), value) is not { } segment)
+        var targetType = (await GetEntryAsync(ctx, target, ct).ConfigureAwait(false)) is { } row ? ctx.Schema.FindType(row.Type) : null;
+        var targetField = Routing.ReferenceField(ctx, type, reference, targetType);
+        // A draft document is stored in the applied model's shape: read a field the model renamed under its applied key.
+        var storedKey = targetField?.AppliedKey ?? reference.TargetField!;
+        var value = await ctx.Content.GetLayerFieldAsync(layerId, target, site.Id, locale, storedKey, ct).ConfigureAwait(false);
+        if (Routing.ReferenceSegment(targetField, value) is not { } segment)
         {
             return null;
         }

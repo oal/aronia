@@ -840,16 +840,18 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     A renamed enum *member* isn't a field's rename: nothing is read under another key for it. A plain object's renamed
     field has a `rename` step that names the `object` and isn't expand-compatible; a site-only host on the older
     model, which goes on anyway, reads it as missing.
-  - **What an older replica writes is in the applied model's shape.** Its published and draft documents, their sort
-    keys and the search documents indexed from them store a renamed field under the applied key (with the applied
-    model's fields inside components and plain objects too), and are stamped with the applied manifest's hash, so
-    filters, sorts, counts and search on hosts on the applied model find what it wrote as if one of them had written
-    it. Its own filters, sorts and counts read a field it has by its applied key as well, so it goes on finding it by
-    the name its manifest gives. Versions and drafts keep the values as that model wrote them and are read through
-    the key history; the reference index keeps the paths those values have. A document stored under a field's
-    earlier key (written before the plan that renamed the field projected the type's documents) is served whole
-    through the alias, but filters, sorts and counts read the applied key and miss it until that plan or an edit
-    projects it again.
+  - **What an older replica writes is in the applied model's shape, once it has followed it.** Within ten seconds at
+    most of another host applying a manifest, an older replica's published and draft documents, their sort keys and
+    the search documents indexed from them store a renamed field under the applied key (with the applied model's
+    fields inside components and plain objects too), and are stamped with the applied manifest's hash, so filters,
+    sorts, counts and search on hosts on the applied model find what it wrote as if one of them had written it. Its
+    own filters, sorts and counts read a field it has by its applied key as well, so it goes on finding it by the
+    name its manifest gives. Versions and drafts keep the values as that model wrote them and are read through the
+    key history; the reference index keeps the paths those values have. Until the replica has followed the applied
+    manifest, a write is stored in its own shape even though the database has applied the newer one; that write,
+    like a document stored before the plan that renamed the field projected the type's documents, is served whole
+    through the alias, but filters, sorts, counts and search read the applied key and miss it until an edit and
+    publish of the entry, or a plan that rebuilds the type's documents, projects it again.
   - **Nested fields go along with the value that holds them.** A write on an older replica that sends a whole component, plain object, list
     or rich text keeps the fields inside it that only the applied model has, as they are stored: for the same object, or for the item with the
     same `key` and type, also when it moved to another list. Sending back what was read works, since unknown fields that equal what is stored
