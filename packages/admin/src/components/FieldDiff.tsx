@@ -34,7 +34,7 @@ import {
   type OrderChange,
   type OrderItem,
 } from "../model/diff.js";
-import { addressWithHost, entryAddress, linkRuns, unnamed } from "../model/links.js";
+import { addressWithHost, entryAddress, linkRuns, unnamed, visibleAddress } from "../model/links.js";
 import { enumLabel, fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel } from "../model/form.js";
 import { parsePath } from "../model/patch.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
@@ -196,7 +196,7 @@ function fileOf(value: JsonValue | undefined): { sha256: string; mediaType: stri
  * A reference to an asset: a small thumbnail of its file (read through the Authoring API, so restricted and unpublished
  * assets show too) with its title, file name and size. Without a readable file, the reference as a title.
  */
-function AssetValue({ value, titles, model }: { value: JsonObject & { id: string }; titles: Titles; model: FormModel }) {
+function AssetValue({ value, titles, model, address }: { value: JsonObject & { id: string }; titles: Titles; model: FormModel; address?: string | null | undefined }) {
   const i18n = useI18n();
   const { api } = useApp();
   const reads = useContext(DiffReads);
@@ -216,23 +216,56 @@ function AssetValue({ value, titles, model }: { value: JsonObject & { id: string
     <span className="diff-asset" data-testid="diff-asset">
       <AssetThumb file={file} alt="" width={256} className="diff-thumb" />
       <span className="diff-asset-meta">
-        <ReferenceValue value={value} titles={titles} model={model} />
+        <ReferenceValue value={value} titles={titles} model={model} address={address} />
         {file ? <span className="muted">{[file.name, file.size !== null ? sizeText(file.size, i18n.number) : null].filter(Boolean).join(" · ")}</span> : null}
       </span>
     </span>
   );
 }
 
-export function ReferenceValue({ value, titles, model }: { value: JsonValue; titles: Titles; model?: FormModel | undefined }) {
+/** What a reference reads as its title: the loaded title, the stub's, else untitled or what couldn't be read. */
+function referenceTitleOf(value: JsonValue, titles: Titles, t: I18n["t"]): string | null {
+  if (!isReference(value)) return null;
+  const known = titles.get(value.id);
+  const stubTitle = isObject(value["sys"]) && typeof value["sys"]["title"] === "string" ? value["sys"]["title"] : null;
+  return known?.title ?? stubTitle ?? (known === undefined ? "…" : known && !known.failed ? t("entry.untitled") : `(${t(unnamed(known))})`);
+}
+
+/** Where a reference goes: its entry's address, else its stub's, else its id. */
+function referenceAddressOf(value: JsonValue, titles: Titles): string | null {
+  if (!isReference(value)) return null;
+  const known = titles.get(value.id);
+  const stubUrl = isObject(value["sys"]) && typeof value["sys"]["url"] === "string" ? value["sys"]["url"] : null;
+  return known?.url ?? stubUrl ?? value.id;
+}
+
+/**
+ * The address or id to show beside a reference whose title the other side reads the same as, so the two can be told
+ * apart; null when the titles differ or it is one entry on both sides.
+ */
+function distinctReference(value: JsonValue, other: JsonValue, titles: Titles, t: I18n["t"]): string | null {
+  if (!isReference(value) || !isReference(other) || value.id === other.id) return null;
+  const title = referenceTitleOf(value, titles, t);
+  if (title === null || title !== referenceTitleOf(other, titles, t)) return null;
+  const own = referenceAddressOf(value, titles);
+  const theirs = referenceAddressOf(other, titles);
+  return visibleAddress(own === theirs ? value.id : (own ?? value.id));
+}
+
+function distinctIds(id: string, otherId: string | null, titles: Titles, t: I18n["t"]): string | null {
+  return otherId ? distinctReference({ id } as JsonValue, { id: otherId } as JsonValue, titles, t) : null;
+}
+
+export function ReferenceValue({ value, titles, model, address }: { value: JsonValue; titles: Titles; model?: FormModel | undefined; address?: string | null | undefined }) {
   const { t } = useI18n();
   if (!isReference(value)) return <ValueView value={value} def={null} scope={null} model={model ?? EMPTY_MODEL} titles={titles} />;
   const known = titles.get(value.id);
-  const stubTitle = isObject(value["sys"]) && typeof value["sys"]["title"] === "string" ? value["sys"]["title"] : null;
   const type = known?.type ?? (typeof value["type"] === "string" ? value["type"] : null);
   return (
     <span className="reference" title={value.id}>
-      <bdi>{known?.title ?? stubTitle ?? (known === undefined ? "…" : known && !known.failed ? t("entry.untitled") : `(${t(unnamed(known))})`)}</bdi>
+      <bdi>{referenceTitleOf(value, titles, t)}</bdi>
       {type ? <span className="muted"> {model ? typeLabel(model, type) : type}</span> : null}
+      {address ? <span className="reference-address"> ({address})</span> : null}
     </span>
   );
 }
@@ -249,7 +282,7 @@ export function JsonView({ value }: { value: JsonValue | undefined }) {
 }
 
 /** A plain object's or a component's fields, each labelled and shown by its kind, in the model's order. */
-function FieldList({ fields, scope, model, titles }: { fields: JsonObject; scope: Scope | null; model: FormModel; titles: Titles }) {
+function FieldList({ fields, scope, model, titles, other }: { fields: JsonObject; scope: Scope | null; model: FormModel; titles: Titles; other?: JsonObject | undefined }) {
   const { t } = useI18n();
   const defs = fieldsOf(model, scope);
   const known = defs.filter((d) => d.key in fields && !d.hidden);
@@ -261,7 +294,7 @@ function FieldList({ fields, scope, model, titles }: { fields: JsonObject; scope
         <div key={d.key}>
           <dt>{labelOf(model, scope, d.key, t)}</dt>
           <dd>
-            <ValueView value={fields[d.key]} def={d} scope={scopeInside(d, fields[d.key], scope)} model={model} titles={titles} />
+            <ValueView value={fields[d.key]} other={other?.[d.key]} def={d} scope={scopeInside(d, fields[d.key], scope)} model={model} titles={titles} />
           </dd>
         </div>
       ))}
@@ -269,7 +302,7 @@ function FieldList({ fields, scope, model, titles }: { fields: JsonObject; scope
         <div key={k}>
           <dt>{labelOf(model, null, k, t)}</dt>
           <dd>
-            <ValueView value={fields[k]} def={null} scope={null} model={model} titles={titles} />
+            <ValueView value={fields[k]} other={other?.[k]} def={null} scope={null} model={model} titles={titles} />
           </dd>
         </div>
       ))}
@@ -281,7 +314,7 @@ function FieldList({ fields, scope, model, titles }: { fields: JsonObject; scope
  * A component as a reader sees it: its type's label and summary in the heading (the key in its tooltip), a shared one
  * by the entry it comes from, then its own fields, labelled.
  */
-export function ComponentBox({ item, model, titles, label, bare = false }: { item: JsonValue | undefined; model: FormModel; titles: Titles; label?: string | undefined; bare?: boolean }) {
+export function ComponentBox({ item, model, titles, label, bare = false, other }: { item: JsonValue | undefined; model: FormModel; titles: Titles; label?: string | undefined; bare?: boolean; other?: JsonValue | undefined }) {
   const { t } = useI18n();
   if (!isObject(item)) return <JsonView value={item ?? null} />;
   const type = typeof item["type"] === "string" ? item["type"] : typeof item["componentType"] === "string" ? item["componentType"] : null;
@@ -291,16 +324,27 @@ export function ComponentBox({ item, model, titles, label, bare = false }: { ite
   const shared = sharedRef(item);
   const summary = summaryOf(model, scope, fields);
   const sharedTitle = shared ? (titles.get(shared)?.title ?? null) : null;
+  const otherItem = isObject(other) ? other : null;
+  const otherShared = otherItem ? sharedRef(otherItem) : null;
+  const otherSharedTitle = otherShared ? (titles.get(otherShared)?.title ?? null) : null;
+  // Two shared entries named by the same title read the same: the address or id tells them apart.
+  const sharedAddress = shared && sharedTitle !== null && otherShared && otherSharedTitle === sharedTitle ? distinctIds(shared, otherShared, titles, t) : null;
+  const otherFields = otherItem && isObject(otherItem["fields"]) ? otherItem["fields"] : undefined;
   return (
     <div className="component-box">
       {bare ? null : (
         <p className="component-head" title={key ? t("diff.key", { key }) : undefined}>
           <strong>{label ?? (type ? typeLabel(model, type) : t("diff.item"))}</strong>
           {summary ? <span className="component-summary"> {summary}</span> : null}
-          {shared ? <span className="muted"> · {sharedTitle ? t("diff.sharedFrom", { title: sharedTitle }) : t("diff.shared")}</span> : null}
+          {shared ? (
+            <span className="muted">
+              {" "}· {sharedTitle ? t("diff.sharedFrom", { title: sharedTitle }) : t("diff.shared")}
+              {sharedAddress ? <span className="reference-address"> ({sharedAddress})</span> : null}
+            </span>
+          ) : null}
         </p>
       )}
-      {isObject(fields) ? <FieldList fields={fields} scope={scope} model={model} titles={titles} /> : null}
+      {isObject(fields) ? <FieldList fields={fields} other={otherFields} scope={scope} model={model} titles={titles} /> : null}
     </div>
   );
 }
@@ -360,7 +404,7 @@ function BlobView({ value }: { value: JsonObject }) {
 }
 
 /** One value, shown by its field's kind (or, without a field, by its shape). */
-export function ValueView({ value, def, scope, model, titles }: { value: JsonValue | undefined; def: FieldDef | null; scope: Scope | null; model: FormModel; titles: Titles }) {
+export function ValueView({ value, other, def, scope, model, titles }: { value: JsonValue | undefined; other?: JsonValue | undefined; def: FieldDef | null; scope: Scope | null; model: FormModel; titles: Titles }) {
   const { t, dateTime } = useI18n();
   if (value === null || value === undefined) return <span className="muted">{t("diff.empty")}</span>;
   const kind = def?.kind ?? null;
@@ -388,8 +432,9 @@ export function ValueView({ value, def, scope, model, titles }: { value: JsonVal
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return <JsonView value={value} />;
   if (isReference(value)) {
     const type = titles.get(value.id)?.type ?? (typeof value["type"] === "string" ? value["type"] : null);
-    if (kind === "asset" || (type !== null && (model.types.get(type)?.assetKind ?? null) !== null)) return <AssetValue value={value} titles={titles} model={model} />;
-    return <ReferenceValue value={value} titles={titles} model={model} />;
+    const address = other !== undefined ? distinctReference(value, other, titles, t) : null;
+    if (kind === "asset" || (type !== null && (model.types.get(type)?.assetKind ?? null) !== null)) return <AssetValue value={value} titles={titles} model={model} address={address} />;
+    return <ReferenceValue value={value} titles={titles} model={model} address={address} />;
   }
   if (kind === "link" && isObject(value)) {
     if (value["kind"] === "external" && typeof value["href"] === "string") return <span className="text-value">{addressWithHost(value["href"])}</span>;
@@ -404,32 +449,35 @@ export function ValueView({ value, def, scope, model, titles }: { value: JsonVal
   }
   if (Array.isArray(value)) {
     if (value.length === 0) return <span className="muted">{t("diff.none")}</span>;
+    const others = Array.isArray(other) ? other : undefined;
     return (
       <ul className="value-list">
         {value.map((item, i) => (
           <li key={isObject(item) && typeof item["key"] === "string" ? item["key"] : i}>
             {isComponentItem(item) || kind === "components" ? (
-              <ComponentBox item={item} model={model} titles={titles} />
+              <ComponentBox item={item} other={others?.[i]} model={model} titles={titles} />
             ) : kind === "objects" && isObject(item) ? (
-              <ObjectItem item={item} scope={scope} model={model} titles={titles} />
+              <ObjectItem item={item} other={others?.[i]} scope={scope} model={model} titles={titles} />
             ) : (
-              <ValueView value={item} def={def?.item ? { ...def, kind: def.item.kind, enum: def.item.enum } : null} scope={null} model={model} titles={titles} />
+              <ValueView value={item} other={others?.[i]} def={def?.item ? { ...def, kind: def.item.kind, enum: def.item.enum } : null} scope={null} model={model} titles={titles} />
             )}
           </li>
         ))}
       </ul>
     );
   }
-  if (isComponentItem(value) || kind === "component") return <ComponentBox item={value} model={model} titles={titles} />;
-  return <FieldList fields={value} scope={scope} model={model} titles={titles} />;
+  if (isComponentItem(value) || kind === "component") return <ComponentBox item={value} other={other} model={model} titles={titles} />;
+  return <FieldList fields={value} other={isObject(other) ? other : undefined} scope={scope} model={model} titles={titles} />;
 }
 
 /** An item of a list of plain objects: its summary in the heading (the key in the tooltip), then its fields. */
-function ObjectItem({ item, scope, model, titles, label, bare = false }: { item: JsonObject; scope: Scope | null; model: FormModel; titles: Titles; label?: string | undefined; bare?: boolean }) {
+function ObjectItem({ item, scope, model, titles, label, bare = false, other }: { item: JsonObject; scope: Scope | null; model: FormModel; titles: Titles; label?: string | undefined; bare?: boolean; other?: JsonValue | undefined }) {
   const { t } = useI18n();
   const key = typeof item["key"] === "string" ? item["key"] : null;
   const fields = isObject(item["fields"]) ? item["fields"] : Object.fromEntries(Object.entries(item).filter(([k]) => k !== "key"));
   const summary = summaryOf(model, scope, fields);
+  const otherItem = isObject(other) ? other : null;
+  const otherFields = otherItem ? (isObject(otherItem["fields"]) ? otherItem["fields"] : Object.fromEntries(Object.entries(otherItem).filter(([k]) => k !== "key"))) : undefined;
   return (
     <div className="component-box">
       {bare ? null : (
@@ -438,7 +486,7 @@ function ObjectItem({ item, scope, model, titles, label, bare = false }: { item:
           {summary ? <span className="component-summary"> {summary}</span> : null}
         </p>
       )}
-      <FieldList fields={fields} scope={scope} model={model} titles={titles} />
+      <FieldList fields={fields} other={otherFields} scope={scope} model={model} titles={titles} />
     </div>
   );
 }
@@ -894,11 +942,11 @@ function ComponentChange({ row, model, titles }: { row: ComponentRow; model: For
         <div className="sides">
           <div className="side side-before">
             <h5>{t("diff.before")}</h5>
-            <ComponentBox item={row.before ?? undefined} model={model} titles={titles} />
+            <ComponentBox item={row.before ?? undefined} other={row.after} model={model} titles={titles} />
           </div>
           <div className="side side-after">
             <h5>{t("diff.after")}</h5>
-            <ComponentBox item={row.after ?? undefined} model={model} titles={titles} />
+            <ComponentBox item={row.after ?? undefined} other={row.before} model={model} titles={titles} />
           </div>
         </div>
       ) : row.status === "added" || row.status === "removed" ? (
@@ -908,12 +956,12 @@ function ComponentChange({ row, model, titles }: { row: ComponentRow; model: For
   );
 }
 
-function Side({ side, value, def, scope, model, titles }: { side: "before" | "after"; value: JsonValue; def: FieldDef | null; scope: Scope | null; model: FormModel; titles: Titles }) {
+function Side({ side, value, other, def, scope, model, titles }: { side: "before" | "after"; value: JsonValue; other?: JsonValue | undefined; def: FieldDef | null; scope: Scope | null; model: FormModel; titles: Titles }) {
   const { t } = useI18n();
   return (
     <div className={`side side-${side}`}>
       <h5>{t(side === "before" ? "diff.before" : "diff.after")}</h5>
-      <ValueView value={value} def={def} scope={scope} model={model} titles={titles} />
+      <ValueView value={value} other={other} def={def} scope={scope} model={model} titles={titles} />
     </div>
   );
 }
@@ -943,8 +991,8 @@ function ValueDiff({ path, changePath, label, def, scope, before, after, model, 
         </ul>
       ) : (
         <div className="sides">
-          <Side side="before" value={before} def={def} scope={inner(before)} model={model} titles={titles} />
-          <Side side="after" value={after} def={def} scope={inner(after)} model={model} titles={titles} />
+          <Side side="before" value={before} other={after} def={def} scope={inner(before)} model={model} titles={titles} />
+          <Side side="after" value={after} other={before} def={def} scope={inner(after)} model={model} titles={titles} />
         </div>
       )}
     </div>
@@ -978,11 +1026,11 @@ function ItemChange({ item, type, model, titles, types }: { item: ItemChanges; t
   const summary =
     summaryOf(model, scope, valueFields ?? (isObject(item.before) ? item.before["fields"] : undefined)) ?? (typeof newTitle === "string" && newTitle.trim().length > 0 ? newTitle : null);
   const status = item.status === "replaced" ? "changed" : item.status;
-  const box = (v: JsonValue, bare = false) =>
+  const box = (v: JsonValue, bare = false, other?: JsonValue) =>
     itemType !== null || (objectScope === null && isComponentItem(v)) ? (
-      <ComponentBox item={v} model={model} titles={titles} bare={bare} />
+      <ComponentBox item={v} other={other} model={model} titles={titles} bare={bare} />
     ) : isObject(v) ? (
-      <ObjectItem item={v} scope={scope} model={model} titles={titles} bare={bare} />
+      <ObjectItem item={v} other={other} scope={scope} model={model} titles={titles} bare={bare} />
     ) : (
       <JsonView value={v} />
     );
@@ -998,11 +1046,11 @@ function ItemChange({ item, type, model, titles, types }: { item: ItemChanges; t
         <div className="sides">
           <div className="side side-before">
             <h5>{t("diff.before")}</h5>
-            {box(item.before)}
+            {box(item.before, false, item.after)}
           </div>
           <div className="side side-after">
             <h5>{t("diff.after")}</h5>
-            {box(item.after)}
+            {box(item.after, false, item.before)}
           </div>
         </div>
       ) : item.status === "added" || item.status === "removed" ? (

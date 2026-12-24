@@ -45,6 +45,7 @@ const titles: Titles = new Map<string, EntryTitle | null>([
   [BLOSSOM, { title: "Apple trees in bloom", type: "image" }],
   [OAK, { title: "The old oak in the courtyard", type: "image" }],
   ["0195f3b0-0000-7000-8000-0000000000a2", { title: "Ingrid Berg", type: "author" }],
+  ["0195f3b0-0000-7000-8000-0000000000a4", { title: "Ingrid Berg", type: "author" }],
   ["0195f3b0-0000-7000-8000-000000000101", { title: "Per Hansen", type: "author" }],
   [HOURS, { title: "Opening hours", type: "landingPage", url: "/opening-hours" }],
   [BRANCH_HOURS, { title: "Opening hours", type: "landingPage", url: "/branches/harbour/opening-hours" }],
@@ -152,6 +153,21 @@ const examples: { [name: string]: Change[] } = {
   image: [{ path: "image", before: { id: BLOSSOM, type: "image" }, after: { id: OAK, type: "image" } }],
   instant: [{ path: "starts", before: "2027-04-14T16:00:00Z", after: "2027-04-21T16:00:00Z" }],
   reference: [{ path: "speaker", before: { id: "0195f3b0-0000-7000-8000-000000000101", type: "author" }, after: { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author" } }],
+  referenceSameTitle: [{ path: "speaker", before: { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author" }, after: { id: "0195f3b0-0000-7000-8000-0000000000a4", type: "author" } }],
+  referenceListSameTitle: [
+    {
+      path: "speakers",
+      before: [{ id: "0195f3b0-0000-7000-8000-000000000101", type: "author" }, { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author" }],
+      after: [{ id: "0195f3b0-0000-7000-8000-000000000101", type: "author" }, { id: "0195f3b0-0000-7000-8000-0000000000a4", type: "author" }],
+    },
+  ],
+  sharedSameTitle: [
+    {
+      path: "sections",
+      before: [{ key: "s1", type: "hero", sys: { ref: HOURS }, fields: { headline: "Opening hours" } }],
+      after: [{ key: "s1", type: "hero", sys: { ref: BRANCH_HOURS }, fields: { headline: "Opening hours" } }],
+    },
+  ],
   number: [{ path: "seats", before: 40, after: 60 }],
   link: [{ path: "signUp", before: null, after: { kind: "external", href: "https://events.example.org/garden-talk" } }],
   linkSameTitle: [{ path: "signUp", before: { kind: "internal", ref: { id: HOURS, type: "landingPage" }, anchor: null, query: null }, after: { kind: "internal", ref: { id: BRANCH_HOURS, type: "landingPage" }, anchor: "easter", query: null } }],
@@ -233,6 +249,11 @@ export const Table: Story = { args: { example: "table" } };
 export const Image: Story = { args: { example: "image" }, parameters: { fakeHost: imageHost } };
 export const Instant: Story = { args: { example: "instant" } };
 export const Reference: Story = { args: { example: "reference" } };
+/** Two references with one title are told apart by their address or id; different titles add nothing. */
+export const ReferenceSameTitle: Story = { args: { example: "referenceSameTitle" } };
+export const ReferenceListSameTitle: Story = { args: { example: "referenceListSameTitle" } };
+/** Shared components named by the same title say which entry each comes from. */
+export const SharedSameTitle: Story = { args: { example: "sharedSameTitle" } };
 export const NumberValue: Story = { args: { example: "number" } };
 export const Link: Story = { args: { example: "link" } };
 /** A link field changed to another page with the same title: its address says which. */

@@ -720,9 +720,12 @@ part's versions only, as the core compares within a part) and shows `entries.dif
 components, rich text rendered. *Activity* lists `entries.events`, changed fields by their labels. *M12-B2*: the diff
 (the review page's, the history's and Restore's, `components/FieldDiff.tsx`) reads the form model in the UI language: a
 plain object or a component shows as its labelled fields, each value by its kind (enums and booleans by their labels,
-references by title, rich text rendered); a component by its type's label and a short summary (its title field, else
-its first text), a shared one with the entry it comes from; a place inside a value by its fields' labels (`Sections ›
-Questions`), an order change's items by type and summary (else their former position). Item keys are only in tooltips. **Restore…** runs `entries.restoreVersion` as a dry
+references by title, rich text rendered); a reference whose two sides read the same title (a single reference, an item of a
+reference list, or a shared component named by its title) shows each side's address, or its id when it has none or both
+share one, so two entries with one title can be told apart—where titles differ nothing is added; a component by its type's
+label and a short summary (its title field, else its first text), a shared one with the entry it comes from; a place inside
+a value by its fields' labels (`Sections › Questions`), an order change's items by type and summary (else their former
+position). Item keys are only in tooltips. **Restore…** runs `entries.restoreVersion` as a dry
 run (what it changes, or that the draft already has these values) and restores with the dry run's confirm token when it
 gave one. **Discard draft…** (in the header's More menu, for an actor who may run `drafts.discard`) asks for this
 locale's variant or every part (a localized type), runs the dry run (each part's changed fields and conflicts, plus the

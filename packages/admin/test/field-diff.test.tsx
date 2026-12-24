@@ -28,10 +28,12 @@ const manifest: JsonValue = {
         { key: "more", kind: "link", label: "Read more" },
         { key: "menu", kind: "object", object: "Menu", label: "Menu" },
         { key: "cta", kind: "component", components: ["button"], label: "Button" },
+        { key: "author", kind: "ref", label: "Author" },
+        { key: "authors", kind: "refs", label: "Authors" },
       ],
     },
     { key: "button", kind: "component", label: "Button", titleField: "label", fields: [{ key: "label", kind: "text", label: "Label" }, { key: "to", kind: "link", label: "Goes to" }] },
-    { key: "hero", kind: "component", label: "Hero", titleField: "headline", fields: [{ key: "headline", kind: "text", label: "Headline" }, { key: "tone", kind: "enum", enum: "Tone", label: "Tone" }] },
+    { key: "hero", kind: "component", label: "Hero", titleField: "headline", fields: [{ key: "headline", kind: "text", label: "Headline" }, { key: "tone", kind: "enum", enum: "Tone", label: "Tone" }, { key: "author", kind: "ref", label: "Author" }] },
     {
       key: "faq",
       kind: "component",
@@ -284,6 +286,77 @@ describe("the diff's labels", () => {
     expect(read(new Map([[guide, null], [other, null]]), "nb")).toBe(
       `Lenken er endret fra en oppføring du ikke har tilgang til, ${guide} til en oppføring du ikke har tilgang til, ${other}`,
     );
+  });
+
+  it("tells two references with one title apart by address or id, and adds nothing when their titles differ", () => {
+    const [kari, nora, landing, branch] = [
+      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e11",
+      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e12",
+      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e13",
+      "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e14",
+    ];
+    const ref = (id: string, type = "author"): JsonValue => ({ id, type });
+    const title = (entry: string, name: string, url: string | null = null) => [entry, { title: name, type: "author", url }] as const;
+    const authors: Titles = new Map([title(kari, "Kari Nordmann"), title(nora, "Kari Nordmann")]);
+    const read = (change: Change, titles: Titles = authors) => {
+      const { container } = show("en", [change], titles);
+      const out = {
+        before: container.querySelector(".side-before .reference-address")?.textContent,
+        after: container.querySelector(".side-after .reference-address")?.textContent,
+      };
+      cleanup();
+      return out;
+    };
+    expect(read({ path: "author", before: ref(kari), after: ref(nora) })).toEqual({ before: ` (${kari})`, after: ` (${nora})` });
+    // Addresses are shown when the entries have them.
+    const pages: Titles = new Map([
+      [landing, { title: "Kari Nordmann", type: "author", url: "/team/kari" }],
+      [branch, { title: "Kari Nordmann", type: "author", url: "/team/nora" }],
+    ]);
+    expect(read({ path: "author", before: ref(landing), after: ref(branch) }, pages)).toEqual({ before: " (/team/kari)", after: " (/team/nora)" });
+    // Two entries with one path in two sites are told apart by their ids.
+    const sharedPath: Titles = new Map([
+      [landing, { title: "Kari Nordmann", type: "author", url: "/team/kari" }],
+      [branch, { title: "Kari Nordmann", type: "author", url: "/team/kari" }],
+    ]);
+    expect(read({ path: "author", before: ref(landing), after: ref(branch) }, sharedPath)).toEqual({ before: ` (${landing})`, after: ` (${branch})` });
+    // Different titles already tell them apart; one entry on both sides is not changed.
+    expect(read({ path: "author", before: ref(kari), after: ref(nora) }, new Map([title(kari, "Per Hansen"), title(nora, "Kari Nordmann")]))).toEqual({ before: undefined, after: undefined });
+    expect(read({ path: "author", before: ref(kari), after: ref(kari) })).toEqual({ before: undefined, after: undefined });
+    // A reference list applies the same rule item by item.
+    const { container } = show("en", [{ path: "authors", before: [ref(kari), ref(landing)], after: [ref(nora), ref(landing)] }], new Map([...authors, ...pages]));
+    expect([...container.querySelectorAll(".side-before .reference-address")].map((e) => e.textContent)).toEqual([` (${kari})`]);
+    expect([...container.querySelectorAll(".side-after .reference-address")].map((e) => e.textContent)).toEqual([` (${nora})`]);
+    cleanup();
+  });
+
+  it("tells two shared components with one title apart by address or id, and adds nothing when their titles differ", () => {
+    const [one, two] = ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e21", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e22"];
+    const component = (ref: string, headline: string): JsonValue => ({ key: "s1", type: "hero", sys: { ref }, fields: { headline } });
+    const change: Change = { path: "sections[k:s1]", before: component(one, "Same headline"), after: component(two, "Same headline"), component: "hero" };
+    const titles: Titles = new Map([
+      [one, { title: "Opening hours", type: "hero", url: "/hours" }],
+      [two, { title: "Opening hours", type: "hero", url: "/branches/harbour/hours" }],
+    ]);
+    const { container } = show("en", [change], titles);
+    expect(container.querySelector(".side-before .component-head")?.textContent).toContain("shared, from Opening hours");
+    expect(container.querySelector(".side-before .reference-address")?.textContent).toBe(" (/hours)");
+    expect(container.querySelector(".side-after .reference-address")?.textContent).toBe(" (/branches/harbour/hours)");
+    cleanup();
+    const different: Titles = new Map([
+      [one, { title: "Opening hours", type: "hero", url: "/hours" }],
+      [two, { title: "Garden talk", type: "hero", url: "/talk" }],
+    ]);
+    const { container: none } = show("en", [change], different);
+    expect(none.querySelector(".reference-address")).toBeNull();
+    cleanup();
+    // References inside a component follow the same rule.
+    const [kari, nora] = ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e11", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e12"];
+    const authors: Titles = new Map([[kari, { title: "Kari Nordmann", type: "author", url: null }], [nora, { title: "Kari Nordmann", type: "author", url: null }]]);
+    const { container: inside } = show("en", [{ path: "sections[k:s1].author", before: { id: kari, type: "author" }, after: { id: nora, type: "author" }, component: "hero" }], authors);
+    expect(inside.querySelector(".side-before .reference-address")?.textContent).toBe(` (${kari})`);
+    expect(inside.querySelector(".side-after .reference-address")?.textContent).toBe(` (${nora})`);
+    cleanup();
   });
 
   it("shows a link's address when only its old and new text together spell it", () => {
