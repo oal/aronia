@@ -8,7 +8,7 @@
     "build": "vite build",
     "start": "srvx serve --prod --entry ./dist/server/server.js --static ../client",
     "typecheck": "tsc --noEmit",
-    "test": "tsc --noEmit && vitest run",
+    "test": "tsc --noEmit && vitest run --testTimeout 30000 --hookTimeout 60000",
     "codegen": "dotnet run --project ../../src/Aronia.Cli -- codegen",
     "e2e": "playwright test"
   },

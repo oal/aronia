@@ -21,7 +21,7 @@ describe("withMarksInTextOnly, as Aronia.Razor leaves marks", () => {
     expect(withMarksInTextOnly(marked(c.html), c.keep ? { keep: c.keep } : {})).toBe(marked(c.clean));
   });
 
-  it("stays linear on a page of many scripts and tags", () => {
+  it("[timing] stays linear on a page of many scripts and tags", () => {
     const html = (`<script>a${mark}</script><p class="b${mark}">c${mark}</p>`).repeat(20_000);
     const started = performance.now();
     expect(withMarksInTextOnly(html)).toBe((`<script>a</script><p class="b">c${mark}</p>`).repeat(20_000));

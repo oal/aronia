@@ -43,14 +43,17 @@ for suite in IntegrationTests PropertyTests Razor.Tests Cli.IntegrationTests; do
 done
 ```
 
-CI runs the same, plus the end-to-end scripts in `scripts/`. Locally, use the shared gate rather than a gate script
-of your own: run targeted tests while working, then `scripts/gate.sh` once on your committed branch (a branch gate
-runs the base steps plus the path rows for your changed files; what it leaves out is named in `--plan`, the summary
-and the last line; it shares its queue and kept passes with all worktrees of this clone). Reviewers read that result
-with `scripts/gate.sh --plan` (which shows each step's last result) and run only their own probing tests; before
-merging, approved branches may be merged locally and gated once. The nightly run on `main` is
-`scripts/gate.sh --nightly`; a release still needs a full `scripts/gate.sh --all` pass and benchy. Say in the pull
-request what you ran.
+CI runs the same, plus the end-to-end scripts in `scripts/`. Locally, use the shared gate rather than a gate script of your own. All worktrees of a
+clone share its queue and the passes it keeps.
+
+- **For a branch:** run targeted tests while working, then `scripts/gate.sh` once on your committed branch. This is the quick check: build, unit
+  tests, the suites on SQLite and `pnpm test`, by the files you changed. Reviewers read its result with `scripts/gate.sh --plan` and run only their
+  own probing tests.
+- **Before merging:** approved branches are merged together into a `gate/<name>` branch, which gets the full gate once (`scripts/gate.sh --full`): every suite on
+  both storages, the timing tests and the end-to-end scripts of the changed paths. It runs on `main`, `gate/*` and `release/*` branches only, one at a time.
+- **Nightly on `main`:** `scripts/gate.sh --nightly`. **For a release:** `scripts/gate.sh --all` and benchy.
+
+Say in the pull request what you ran.
 
 ## Running the sample from source
 

@@ -264,6 +264,7 @@ public sealed class MediaAvifTests : IDisposable
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task Decompression_bombs_are_refused_from_their_header_quickly()
     {
         await using var host = await StartAsync(new Dictionary<string, string?>

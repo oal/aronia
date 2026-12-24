@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   effectiveStep, selectSteps, stepDefinition, resultKey, environmentForStep, verifyTrx,
   looksSeededSource, looksSeededMessage, displayNameFilter, missingRequiredTests, summarize, formatSummaryTable,
+  testArguments, mayRunFullGate,
 } from "./gate-lib.mjs";
 const LOCK_FD = 9, DEFAULT_SLOTS = 3, DEFAULT_MIN_MEMORY = 16 * 1024 ** 3, DEFAULT_STOP_GRACE_MS = 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,11 +26,13 @@ const requireFlock = () => {
   if (r.error || r.status !== 0) throw new Error("scripts/gate.sh needs util-linux's flock command");
 };
 function parseArgs(argv) {
-  const o = { base: "origin/main", all: false, nightly: false, plan: false, fresh: false, only: null, help: false };
+  const o = { base: "origin/main", quick: false, full: false, all: false, nightly: false, plan: false, fresh: false, only: null, help: false };
   const next = (arg, i) => { if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--all") o.all = true;
+    if (arg === "--quick") o.quick = true;
+    else if (arg === "--full") o.full = true;
+    else if (arg === "--all") o.all = true;
     else if (arg === "--nightly") o.nightly = true;
     else if (arg === "--plan") o.plan = true;
     else if (arg === "--fresh") o.fresh = true;
@@ -40,15 +43,21 @@ function parseArgs(argv) {
     else if (arg.startsWith("--only=")) o.only = arg.slice(7);
     else throw new Error(`unknown option '${arg}'`);
   }
+  const modes = ["quick", "full", "all", "nightly", "only"].filter((m) => o[m]);
+  if (modes.length > 1) throw new Error(`--${modes[0]} cannot be combined with --${modes[1]}`);
+  if (!modes.length) o.quick = true;
   return o;
 }
 const usage = `Usage: scripts/gate.sh [options]
-Runs the branch gate for files changed against origin/main (the merge base): the base steps plus the union of matching
-path rows (docs prose keeps its own rule; unknown paths run everything but the stress scripts). What is left out is named in --plan, the
-summary and the last line.
-  --all             run every step but the stress scripts
-  --nightly         run every step and the load, upgrade and crash scripts, with longer property runs
-  --only a,b        run the named steps (and what they need); cannot combine with --all/--nightly
+Without an option it is the quick check, which every branch passes before its review.
+  --quick           the quick check: build, unit tests, the suites on SQLite and pnpm test, by the files changed against
+                    origin/main (the merge base); no E2E scripts and no timing tests
+  --full            the full gate, once for approved branches merged together in a gate/<name> branch: every suite on both
+                    storages, the timing tests alone and the E2E scripts of the changed paths
+  --all             the full gate with every step but the stress scripts (a release)
+  --nightly         every step and the load, upgrade and crash scripts, with longer property runs
+--full, --all and --nightly run on main, gate/* and release/* branches only, one at a time over all worktrees.
+  --only a,b        run the named steps (and what they need); cannot combine with the modes above
   --plan            print selected and left-out steps, reasons, and each step's last result; run nothing
   --base <ref>      compare against <ref> instead of origin/main
   --fresh           ignore kept passes
@@ -115,6 +124,15 @@ function makeRelease(fd) {
   let closed = false;
   return () => { if (closed) return; closed = true; closeQuietly(fd); };
 }
+/** One full gate at a time over all worktrees; whoever waits is told who has it. */
+async function fullGateLock(sharedDir, root, branch, stop, write) {
+  const holder = path.join(sharedDir, "names", "full-gate.json");
+  let who = "";
+  try { const h = JSON.parse(fs.readFileSync(holder, "utf8")); who = ` (last taken by ${h.branch} in ${h.where} at ${h.since})`; } catch { /* none yet */ }
+  const lock = await acquireNamedLock(sharedDir, "full-gate", stop, write, `the clone's one full gate${who}`);
+  if (lock) writeAtomic(holder, `${JSON.stringify({ branch, where: root, since: new Date().toISOString() })}\n`);
+  return lock;
+}
 async function acquireNamedLock(sharedDir, name, stop, write, label = name) {
   const fd = openLock(path.join(sharedDir, "names", `${name}.lock`));
   try {
@@ -125,6 +143,7 @@ async function acquireNamedLock(sharedDir, name, stop, write, label = name) {
     return null;
   } catch (e) { closeQuietly(fd); throw e; }
 }
+// A step takes one slot, never more: one that held a slot while it waited for the others kept every gate waiting for hours.
 async function acquireSlot(sharedDir, count, stop) {
   const waiters = [];
   for (let i = 0; i < count; i++) {
@@ -363,9 +382,10 @@ async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
   const step = state.step, trxDir = path.join(ctx.logsDir, "trx");
   fs.mkdirSync(trxDir, { recursive: true });
   let attempt = 0;
-  const runAttempt = async (filter) => {
+  const runAttempt = async (retryFilter) => {
+    const { filter, runSettings } = testArguments(step, retryFilter);
     const tag = attempt++ === 0 ? "initial" : `retry-${attempt - 1}`, trxFile = `${step.name}-${tag}.trx`, trxPath = path.join(trxDir, trxFile);
-    const args = ` --logger ${shellQuote(`trx;LogFileName=${trxFile}`)} --results-directory ${shellQuote(trxDir)}${filter ? ` --filter ${shellQuote(filter)}` : ""}`;
+    const args = ` --logger ${shellQuote(`trx;LogFileName=${trxFile}`)} --results-directory ${shellQuote(trxDir)}${filter ? ` --filter ${shellQuote(filter)}` : ""}${runSettings ? ` -- ${runSettings}` : ""}`;
     const run = await runShell(ctx, step, `${step.command}${args}`, logPath, dynamic);
     let xml = null;
     try { xml = fs.readFileSync(trxPath, "utf8"); } catch { /* missing */ }
@@ -408,9 +428,10 @@ async function executeDotnetStep(ctx, state, logPath, dynamic, finish) {
       for (const item of v.trx?.failed || []) stillFailed.add(item.name);
       continue;
     }
-    const names = v.trx.results.map((r) => r.name);
-    if (names.length !== expected.size || !names.every((n) => expected.has(n)) || !v.trx.results.every((r) => r.outcome === "passed")) {
-      allPassed = false; reason = "rerun did not run exactly the failed tests";
+    // The filter finds names that contain the failed one's words, so another case of the same theory can run with it: that one must pass too.
+    const names = new Set(v.trx.results.map((r) => r.name));
+    if (![...expected].every((n) => names.has(n)) || !v.trx.results.every((r) => r.outcome === "passed")) {
+      allPassed = false; reason = "rerun did not run every failed test";
     }
   }
   if (allPassed) return finish("flaky", { flakyTests: failed.map((f) => f.name) });
@@ -714,7 +735,7 @@ async function runGate(options) {
     });
     if (worktreeChanged) ordered.push(emptyRow("worktree-check", "failed", { reason: "worktree or HEAD changed during the run; no result was recorded" }));
     const mode = options.mode || "changed";
-    const scopeSuffix = mode === "only" ? `only: ${selected.map((i) => i.step.name).join(", ")}`
+    const scopeSuffix = mode === "quick" ? "quick check only; the full gate runs on the batch" : mode === "only" ? `only: ${selected.map((i) => i.step.name).join(", ")}`
       : (mode === "changed" || mode === "all") && excluded.length ? `left to nightly: ${excluded.map((e) => e.name).join(", ")}` : "";
     const overall = summarize(ordered, scopeSuffix);
     let exitCode = overall.exitCode, lastLine = overall.lastLine;
@@ -757,9 +778,15 @@ async function runCli(argv, options = {}) {
   if (args.help) { write(`${usage}\n`); return { exitCode: 0 }; }
   const root = path.resolve(options.root ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."));
   const env = options.env ?? process.env;
-  let lock = null;
+  let lock = null, fullLock = null;
   try {
     requireFlock();
+    const branch = git(root, ["branch", "--show-current"]).trim();
+    if ((args.full || args.all || args.nightly) && !args.plan && !mayRunFullGate(branch)) {
+      writeErr(`Refusing to run the full gate on ${branch ? `'${branch}'` : "a detached HEAD"}: it is for approved branches together, not for one branch.\n` +
+        "Run scripts/gate.sh (the quick check) here. Once approved, whoever coordinates merges the branches into gate/<name> and runs scripts/gate.sh --full there.\n");
+      return { exitCode: 2, refused: true };
+    }
     const { sharedDir } = paths(root, options);
     const stop = createStop();
     if (!args.plan) {
@@ -793,13 +820,20 @@ async function runCli(argv, options = {}) {
           return { exitCode: 0, lastLine: line };
         }
       }
-      const selection = selectSteps({ changedFiles, all: args.all, nightly: args.nightly, only: args.only });
+      const selection = selectSteps({ changedFiles, quick: args.quick, readFile: (f) => { try { return fs.readFileSync(path.join(root, f), "utf8"); } catch { return ""; } }, all: args.all, nightly: args.nightly, only: args.only });
       if (!selection.selected.length) { write("No steps selected; nothing to run.\n"); return { exitCode: 0 }; }
       if (args.plan) {
         return await runGate({
           root, selected: selection.selected, excluded: selection.excluded, mode: selection.mode, base: args.base,
           plan: true, fresh: args.fresh, callerEnv: env, stdout: out, stderr: err, versions: options.versions, sharedDir: options.sharedDir,
         });
+      }
+      if (args.full || args.all || args.nightly) {
+        const onSig = () => stop.stop();
+        for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(s, onSig);
+        try { fullLock = await fullGateLock(sharedDir, root, branch, stop, write); }
+        finally { for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.off(s, onSig); }
+        if (!fullLock) return { exitCode: stop.stopped ? 143 : 2 };
       }
       return await runGate({
         root, selected: selection.selected, excluded: selection.excluded, mode: selection.mode, base: args.base,
@@ -809,7 +843,7 @@ async function runCli(argv, options = {}) {
         logsDir: options.logsDir, sharedDir: options.sharedDir, versions: options.versions, portOptions: options.portOptions,
         handleSignals: options.handleSignals,
       });
-    } finally { lock?.release(); }
+    } finally { fullLock?.release(); lock?.release(); }
   } catch (e) { writeErr(`gate: ${e.message || e}\n`); return { exitCode: 2 }; }
 }
 async function main() {
@@ -820,6 +854,6 @@ async function main() {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isMain) await main();
 export {
-  runGate, runCli, parseArgs, reservePorts, acquireSlot, acquireNamedLock, worktreeLock,
+  runGate, runCli, parseArgs, reservePorts, acquireSlot, acquireNamedLock, worktreeLock, fullGateLock,
   readLastResult, resultFile, git, gitStatus, waitForMemory, executeStep, probePort, tailLog,
 };
