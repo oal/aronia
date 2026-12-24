@@ -293,10 +293,7 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
         {
             return ([], false);
         }
-        // Stored documents are in the applied model's shape: read the applied redirect type and its from field's applied key.
-        var storedType = ctx.View.StoredSchema.Types.FirstOrDefault(t => t.IsRedirect) ?? redirect;
-        var fromField = redirect.FindField("from")?.AppliedKey ?? "from";
-        var found = await ctx.Content.FindRedirectsWithQueryOrFragmentAsync(storedType.Key, fromField, sites, SystemStatus.StoredRedirectLimit + 1, ct).ConfigureAwait(false);
+        var found = await ctx.Content.FindRedirectsWithQueryOrFragmentAsync(redirect.Key, sites, SystemStatus.StoredRedirectLimit + 1, ct).ConfigureAwait(false);
         return ([.. found.Take(SystemStatus.StoredRedirectLimit).Select(r => new StoredRedirect(r.Entry, r.Site, r.From))], found.Count > SystemStatus.StoredRedirectLimit);
     }
 }

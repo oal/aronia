@@ -278,8 +278,7 @@ internal static class RedirectReads
         VariantTypes = [.. ctx.Schema.Types.Where(t => t.HasVariants).Select(t => t.Key)],
         Sort = EntrySorts.Title,
         Descending = false,
-        // The documents' titles are read from stored values, under the applied keys.
-        TitleFields = layer is null ? [] : [.. type.TitleFields.Select(f => (type.Key, type.FindField(f)?.AppliedKey ?? f))],
+        TitleFields = layer is null ? [] : [.. type.TitleFields.Select(f => (type.Key, f))],
         DefaultLocales = ctx.Schema.Sites.ToDictionary(s => s.Id, s => s.DefaultLocale, StringComparer.Ordinal),
         SharedDefaultLocale = EntryLoader.DefaultLocale(ctx.Schema, null),
     };

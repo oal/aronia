@@ -997,10 +997,7 @@ internal sealed class FutureState
         if (!_stored.Values.TryGetValue((entryId, site.Id, locale, field), out var stored))
         {
             var rows = await _ctx.Content.GetReferencedAsync(site.Id, chain, [entryId], null, ct).ConfigureAwait(false);
-            var row = rows.FirstOrDefault();
-            // The document is in the applied model's shape: a field the model renamed is under its applied key.
-            var key = row is null ? field : _ctx.Schema.FindType(row.Type)?.FindField(field)?.AppliedKey ?? field;
-            stored = row?.DocumentJson is { } json ? JsonNode.Parse(json)?["fields"]?[key]?.DeepClone() : null;
+            stored = rows.FirstOrDefault()?.DocumentJson is { } json ? JsonNode.Parse(json)?["fields"]?[field]?.DeepClone() : null;
             _stored.Values[(entryId, site.Id, locale, field)] = stored;
         }
         return stored?.DeepClone();

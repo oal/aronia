@@ -195,7 +195,7 @@ public sealed class OlderHostDocumentTests
             Assert.Contains("Marmalade", read["story"]!.ToJsonString(), StringComparison.Ordinal);
         });
 
-        // The older host goes on reading and finding its own field, and its snippets read the applied document keys.
+        // The older host goes on reading and finding its own field.
         var oldRead = await FieldsAsync(host, page);
         Assert.Equal("Before", (string?)oldRead["summary"]);
         Assert.Equal("Tag", (string?)oldRead["tagline"]);
@@ -203,50 +203,29 @@ public sealed class OlderHostDocumentTests
         Assert.Equal(page, (string?)Assert.Single(oldFound)!["id"]);
         var oldCounts = (await host.Query.GetJson("entries/counts?site=main&type=landingPage&locale=en&by=status")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
         Assert.Contains(oldCounts, c => (string?)c!["value"] == "published" && (long?)c["count"] == 1);
-        var oldSearched = (await host.Query.GetJson("search?site=main&type=landingPage&locale=en&q=Marmalade&snippet=true&select=sys")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
-        Assert.Contains("Marmalade", (string?)Assert.Single(oldSearched)!["meta"]!["snippet"]!["text"], StringComparison.Ordinal);
-        var oldAuthored = (await host.Authoring.GetJson("entries/search?q=Marmalade")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
-        Assert.Contains("Marmalade", (string?)Assert.Single(oldAuthored)!["snippet"]!["text"], StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Routes_on_an_older_host_read_renamed_reference_and_mount_fields()
+    public async Task A_changeset_find_reads_titles_from_stored_values_after_a_field_rename()
     {
         await using var host = await Hosts.StartAsync();
-        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
-        var news = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("news", "News", site: "main", parent: root));
-        var bikes = await Entries.CreateAndPublishAsync(host, new JsonObject
-        {
-            ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" },
-        });
-        var product = await Entries.CreateAndPublishAsync(host, new JsonObject
-        {
-            ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "roadster", ["name"] = "Roadster", ["category"] = bikes },
-        });
-        await Routes.SettingsAsync(host, news);
-        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("hello"));
-        Assert.Equal(product, await Routes.EntryAtAsync(host, "/products/bikes/roadster"));
-        Assert.Equal(story, await Routes.EntryAtAsync(host, "/news/2027/hello"));
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var first = await Entries.CreateAsync(host, Entries.Article("first", "Original first", author, parent: root));
+        var second = await Entries.CreateAsync(host, Entries.Article("second", "Original second", author, parent: root));
+        var changeset = await Cs.CreateAsync(host, "Renamed title");
+        (await Cs.PatchAsync(host, first, changeset, new JsonObject { ["heading"] = "Bravo" }, "en")).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, second, changeset, new JsonObject { ["heading"] = "Alpha" }, "en")).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_documents WHERE layer_id = $1", Guid.Parse(changeset)));
 
-        await AppliedAsync(host, m =>
-        {
-            Rename(m, "category", "slug", "handle");
-            Rename(m, "settings", "newsPage", "storiesPage");
-        });
-        // The plan projected the renamed fields' stored values under the applied keys.
-        await RekeyTypeAsync(host, "category", "slug", "handle");
-        await RekeyTypeAsync(host, "settings", "newsPage", "storiesPage");
-
-        // An edit of the category gives the layer a draft document in the applied shape: the product's route reads its handle there.
-        (await host.Authoring.PatchJson($"entries/{bikes}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Books" } })).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PatchJson($"entries/{product}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Roadster Two" } })).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PostJson($"entries/{product}/publish")).Expect(HttpStatusCode.OK);
-        // The story's route reads the settings' mount page from its published document under the applied key.
-        (await host.Authoring.PatchJson($"entries/{story}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Story Two" } })).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PostJson($"entries/{story}/publish")).Expect(HttpStatusCode.OK);
-
-        Assert.Equal(product, await Routes.EntryAtAsync(host, "/products/bikes/roadster"));
-        Assert.Equal(story, await Routes.EntryAtAsync(host, "/news/2027/hello"));
+        // Drafts and versions keep the key they were written under; the applied model renamed the field.
+        await AppliedAsync(host, m => Rename(m, "article", "heading", "headline"));
+        var listed = (await host.Authoring.GetJson($"entries?type=article&changeset={changeset}&sort=title&limit=50")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var ids = listed.Select(i => (string)i!["id"]!).ToList();
+        Assert.True(ids.IndexOf(second) < ids.IndexOf(first), $"Expected '{second}' (Alpha) before '{first}' (Bravo): {string.Join(", ", ids)}");
+        var found = (await host.Authoring.GetJson($"entries?type=article&changeset={changeset}&q=brav&limit=50")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Equal(first, (string?)Assert.Single(found)!["id"]);
+        var foundSecond = (await host.Authoring.GetJson($"entries?type=article&changeset={changeset}&q=alph&limit=50")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Equal(second, (string?)Assert.Single(foundSecond)!["id"]);
     }
 
     [Fact]

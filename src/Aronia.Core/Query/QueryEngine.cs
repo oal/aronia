@@ -1807,8 +1807,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }
         var fingerprint = FingerprintOf(mode);
         var vector = mode == SearchMode.Fts ? null : new VectorQuery(embedding!, embedder!.ExtensionSchema, embedder.Candidates);
-        // Search documents and stored documents are in the applied model's shape (the indexer builds with it too).
-        var query = new SearchQuery(scope.Source, site.Id, locale, typeKeys, text, scope.Reader.Filter, limit, SearchFields(scope.View!.StoredSchema))
+        var query = new SearchQuery(scope.Source, site.Id, locale, typeKeys, text, scope.Reader.Filter, limit, SearchFields(schema))
         {
             Mode = mode,
             Vector = vector,

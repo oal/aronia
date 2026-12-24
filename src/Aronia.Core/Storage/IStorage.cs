@@ -707,7 +707,7 @@ public interface IContentStore
     /// <paramref name="limit"/>: each entry, its site and its <c>from</c> as published, by site and entry id. Sites outside the
     /// list are left out before the limit applies. Deleted entries have no published documents, so the query doesn't join entries.
     /// </summary>
-    ValueTask<IReadOnlyList<(Guid Entry, string Site, string From)>> FindRedirectsWithQueryOrFragmentAsync(string type, string field, IReadOnlyCollection<string> sites, int limit,
+    ValueTask<IReadOnlyList<(Guid Entry, string Site, string From)>> FindRedirectsWithQueryOrFragmentAsync(string type, IReadOnlyCollection<string> sites, int limit,
         CancellationToken cancellationToken);
 
     /// <summary>
