@@ -228,6 +228,13 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
     public bool IsLive(string locale) =>
         Invariant.Published is not null && (!Type.HasVariants || Variant(locale)?.Published is not null);
 
+    /// <summary>
+    /// Whether the entry may have been live somewhere, now or earlier: the parts a document needs were published. Its stored effective
+    /// visibility is then the one its readers last had (<see cref="EntryRow.EffectiveVisibility"/>).
+    /// </summary>
+    public bool WasEverLive =>
+        Invariant.Part?.FirstPublishedAt is not null && (!Type.HasVariants || Variants.Values.Any(v => v.Part?.FirstPublishedAt is not null));
+
     public LoadedEntry WithPart(PartState part) => part.IsInvariant
         ? this with { Invariant = part }
         : this with { Variants = new Dictionary<string, PartState>(Variants) { [part.Locale] = part } };

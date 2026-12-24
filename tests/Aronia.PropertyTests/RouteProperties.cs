@@ -359,6 +359,9 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     // Rounds run commands at once: a publish's siblings may move while it runs, so its place isn't compared there.
     private bool _concurrent;
 
+    // The effective visibility each entry had at the last check it was live at.
+    private readonly Dictionary<Guid, string> _lastVisibility = [];
+
     public async Task RunAsync(IReadOnlyList<RouteCommand> program)
     {
         await CreateReaderAsync();
@@ -1542,6 +1545,28 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     expected = expected.And(VisibilityRule.Parse(visibility[parent].Effective));
                 }
                 Expect(effective == expected.Encoded, $"{entry}'s effective visibility is '{effective}'; its own ('{own}') and its parent's give '{expected.Encoded}'.");
+            }
+        }
+
+        // An entry that went keeps the effective visibility it was last live with, whatever took it down or is done to it since.
+        var liveNow = new HashSet<Guid>();
+        await using (var command = connection.Command("SELECT DISTINCT entry_id FROM aronia.published_documents"))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                liveNow.Add(reader.GetGuid(0));
+            }
+        }
+        foreach (var (entry, (_, effective)) in visibility)
+        {
+            if (liveNow.Contains(entry))
+            {
+                _lastVisibility[entry] = effective;
+            }
+            else if (!_concurrent && _lastVisibility.TryGetValue(entry, out var last))
+            {
+                Expect(effective == last, $"{entry} was last live with the effective visibility '{last}', and has '{effective}' since it went.");
             }
         }
 

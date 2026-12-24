@@ -271,6 +271,29 @@ public sealed class McpStdioTests
     }
 
     [Fact]
+    public async Task A_host_that_opens_urls_but_shows_no_forms_gets_the_dry_run_and_its_token()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true);
+        var address = host.Address!.ToString().TrimEnd('/');
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        (await cli.RunAsync("login", "--env", address)).Ok();
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject { ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } } }.ToJsonString());
+        await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);
+        await mcp.RequestAsync("initialize", new JsonObject
+        {
+            ["protocolVersion"] = "2025-11-25",
+            ["capabilities"] = new JsonObject { ["elicitation"] = new JsonObject { ["url"] = new JsonObject() } },
+            ["clientInfo"] = new JsonObject { ["name"] = "t", ["version"] = "1" },
+        }, ct);
+        var created = await mcp.CallAsync("create_entry", new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Ada" } }, ct);
+        var asked = await mcp.CallAsync("publish_changeset", new JsonObject { ["changeset"] = (string)created["target"]!["changeset"]!["id"]! }, ct);
+        Assert.True((bool?)asked["needsConfirmation"], asked.ToJsonString());
+        Assert.NotNull(asked["confirmToken"]);
+        Assert.Equal(0, await mcp.CloseAsync(ct));
+    }
+
+    [Fact]
     public async Task A_host_without_the_statistics_module_has_none_of_its_tools()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -3328,8 +3328,8 @@
           {
             "code": "usage",
             "reason": "tooComplex",
-            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields, or the cost budget of what it asks for with its variables bound; a where with too many terms; a Query API request body that is too large; an answer whose references and shared components come to too much.",
-            "hint": "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."
+            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields; the cost budget of what a read, a batch or a GraphQL operation asks for; a where with too many terms; a request body that is too large; an answer whose references and shared components come to too much.",
+            "hint": "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:CostBudget, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."
           },
           {
             "code": "usage",

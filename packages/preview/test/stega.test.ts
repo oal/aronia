@@ -10,6 +10,7 @@ interface Fixtures {
   encode: { name: string; value: string; address: string; marked: string }[];
   encodeBefore: { name: string; value: string; address: string; marked: string }[];
   decode: { name: string; input: string; address: string | null; clean: string; split: { text: string; address: string | null }[] }[];
+  nested: Fixtures["decode"];
 }
 
 const file = join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/stega/cases.json");
@@ -32,7 +33,7 @@ describe("stegaEncodeBefore, as the engine marks a rich-text block's first text"
 });
 
 describe("stegaDecode, stegaClean and stegaSplit", () => {
-  it.each(fixtures.decode.map((c) => [c.name, c] as const))("%s", (_, c) => {
+  it.each([...fixtures.decode, ...fixtures.nested].map((c) => [c.name, c] as const))("%s", (_, c) => {
     expect(stegaDecode(c.input)).toBe(c.address);
     expect(stegaClean(c.input)).toBe(c.clean);
     expect(stegaSplit(c.input).map(({ text, address }) => ({ text, address }))).toEqual(c.split);
@@ -43,6 +44,18 @@ describe("stegaDecode, stegaClean and stegaSplit", () => {
       expect(stegaDecode(c.marked)).toBe(c.address);
       expect(stegaClean(c.marked)).toBe(c.value);
     }
+  });
+
+  it("leaves nothing of a mark to read once cleaned, and takes time in step with the length", () => {
+    for (const c of fixtures.nested) expect(hasStega(stegaClean(c.input))).toBe(false);
+    const mark = stegaEncodeBefore("x", "a:b:c").slice(0, -1);
+    const half = mark.length / 2;
+    const started = performance.now();
+    for (const input of [mark.slice(0, half).repeat(50_000) + mark.slice(half).repeat(50_000), "\u2064" + `${mark}\u200c`.repeat(50_000), "\u2064".repeat(1_000_000), "\u2064\u200c".repeat(500_000)]) {
+      expect(hasStega(stegaClean(input))).toBe(false);
+      stegaSplit(input);
+    }
+    expect(performance.now() - started).toBeLessThan(10_000);
   });
 
   it("gives each piece's offsets in the marked string", () => {

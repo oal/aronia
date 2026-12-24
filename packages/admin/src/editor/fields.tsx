@@ -5,9 +5,9 @@
 // hold) waits in the input, said so, and is sent once it is one.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
-import { RichText } from "@aronia-cms/react";
 import type { BlockNode, RichText as RichTextValue } from "@aronia-cms/richtext";
-import { ComponentBox, FieldValue, JsonView, reviewMarks } from "../components/FieldDiff.js";
+import { ComponentBox, FieldValue, JsonView } from "../components/FieldDiff.js";
+import { ReviewText } from "../components/ReviewText.js";
 import { useSite } from "../app.js";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -676,7 +676,7 @@ function richBlocks(value: RichTextValue, model: FormModel): ReactNode[] {
       );
     }
     const doc: RichTextValue = { type: "doc", attrs: { schemaVersion: 1 }, content: [node as unknown as BlockNode] };
-    return <RichText key={i} value={doc} marks={reviewMarks} />;
+    return <ReviewText key={i} value={doc} />;
   });
 }
 

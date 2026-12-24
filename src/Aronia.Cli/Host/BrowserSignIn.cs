@@ -557,9 +557,14 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
 
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    /// <summary>Opens a URL in the person's browser: <c>open</c> on macOS, the shell on Windows, <c>xdg-open</c> elsewhere.</summary>
+    /// <summary>Opens a URL in the person's browser: <c>open</c> on macOS, the shell on Windows, <c>xdg-open</c> elsewhere. Nothing but http and https is opened.</summary>
     public static bool OpenInBrowser(string url)
     {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var address) || !HostAddresses.IsWeb(address))
+        {
+            return false;
+        }
+        url = address.AbsoluteUri;
         try
         {
             var start = OperatingSystem.IsWindows() ? new ProcessStartInfo(url) { UseShellExecute = true }

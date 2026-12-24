@@ -16,7 +16,7 @@ import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
 import { fromEditorNode, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, toEditorNode } from "../src/editor/richtext/convert.js";
 import { allowedOf, MARKS, richTextExtensions } from "../src/editor/richtext/schema.js";
 import { valueAsText } from "../src/editor/leave.js";
-import { reviewMarks } from "../src/components/FieldDiff.js";
+import { ReviewLink } from "../src/components/ReviewText.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/richtext");
 
@@ -307,7 +307,7 @@ describe("pasted HTML", () => {
       content: [{ type: "paragraph", content: [{ type: "text", text: "Read", marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com" } }] }] }],
     };
     const Review = RichTextView as unknown as ComponentType<Pick<RichTextProps<never>, "value" | "marks">>;
-    const html = renderToStaticMarkup(createElement(Review, { value: doc, marks: reviewMarks }));
+    const html = renderToStaticMarkup(createElement(Review, { value: doc, marks: { link: ReviewLink } }));
     expect(html).toContain('target="_blank"');
     const pasted = load(html);
     expect((((first(pasted)["content"] as JsonObject[])[0]!["marks"] as JsonObject[])[0]!["attrs"])).toEqual({ kind: "external", href: "https://example.com" });

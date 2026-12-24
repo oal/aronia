@@ -54,7 +54,7 @@ internal static class SchemaCommands
         {
             var result = await Exec.RunAsync(connection, "schema.plan", [], new ExecOptions(), ct).ConfigureAwait(false);
             var path = (string?)result.Data?["approvalPath"] ?? "admin/schema/plans/" + Uri.EscapeDataString((string?)result.Data?["planHash"] ?? "");
-            var url = new Uri(connection.BaseUrl, path.TrimStart('/')).ToString();
+            var url = Host.HostAddresses.Page(connection.BaseUrl, path) ?? throw Host.HostAddresses.Elsewhere(connection.BaseUrl, "an approval page");
             var opened = !parse.GetValue(noBrowser) && context.OpenBrowser(url);
             var data = new JsonObject { ["planHash"] = result.Data?["planHash"]?.DeepClone(), ["approved"] = result.Data?["approved"]?.DeepClone(), ["approvalUrl"] = url, ["opened"] = opened };
             return Exec.Print(output(), data, text: (opened ? $"Opened {url}" : $"Approve the plan in a browser: {url}") + $"\nThen apply it: {Invocation.Prefix} schema apply --plan {result.Data?["planHash"]}");

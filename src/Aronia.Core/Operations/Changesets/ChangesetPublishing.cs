@@ -123,15 +123,18 @@ internal static class ChangesetPublishing
 
     /// <summary>
     /// Validates a changeset over a future state without writing anything: the state with the changeset applied, or the
-    /// problem publishing it there would raise.
+    /// problem publishing it there would raise. With <paramref name="deciding"/> the actor is who decides that publish (schedules
+    /// it), so what it makes more public there is asked of them, as the publish itself asks.
     /// </summary>
-    public static async ValueTask<(FutureState? State, Problem? Problem)> SimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct)
+    public static async ValueTask<(FutureState? State, Problem? Problem)> SimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct,
+        bool deciding = false)
     {
-        var (next, problem) = await TrySimulateAsync(ctx, changeset, state, ct).ConfigureAwait(false);
+        var (next, problem) = await TrySimulateAsync(ctx, changeset, state, ct, deciding).ConfigureAwait(false);
         return (next, problem?.Problem);
     }
 
-    private static async ValueTask<(FutureState? State, ProblemException? Problem)> TrySimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct)
+    private static async ValueTask<(FutureState? State, ProblemException? Problem)> TrySimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct,
+        bool deciding = false)
     {
         try
         {
@@ -139,6 +142,10 @@ internal static class ChangesetPublishing
             var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
             var next = state.Clone();
             await Publisher.ValidateAsync(ctx, next, outcomes, changeset.Id, ct).ConfigureAwait(false);
+            if (deciding)
+            {
+                await Publisher.CheckWideningAsync(ctx, next, outcomes, ct, state).ConfigureAwait(false);
+            }
             return (next, null);
         }
         catch (ProblemException ex)
@@ -340,12 +347,14 @@ internal static class ChangesetPublishing
     }
 
     /// <summary>
-    /// Grant limits for deciding a changeset's publish without publishing it now (scheduling it): the actor may publish every
-    /// entry where the publish leaves it (ADR 0033). Nothing is read for an actor without limited grants.
+    /// What a changeset's publish asks of whoever decides it without publishing it now: the actor may publish every entry where the
+    /// publish leaves it (ADR 0033). With <paramref name="scheduling"/> it will publish as them, so they may delete what it deletes too;
+    /// taking it off the schedule and rejecting it publish nothing, and ask that of a limited grant only. Nothing is read for an
+    /// actor who may do it everywhere.
     /// </summary>
-    public static async ValueTask RequireLimitsAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    public static async ValueTask RequireLimitsAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct, bool scheduling = false)
     {
-        if (EntryLimits.Unlimited(ctx))
+        if (scheduling ? EntryLimits.Unlimited(ctx, [.. ctx.LimitPermissions, Access.Permissions.ContentDelete]) : EntryLimits.Unlimited(ctx))
         {
             return;
         }

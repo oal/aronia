@@ -177,28 +177,42 @@ describe("the diff's labels", () => {
     expect(container.textContent).toContain("?tab=all");
   });
 
-  it("marks a rich-text link that opens in a new tab", () => {
-    const linkDoc = (newTab: boolean) => ({
+  it("says that a rich-text link opens in a new tab, and shows the change to it", () => {
+    const body = (text: string, newTab: boolean): JsonValue => ({
       type: "doc",
       attrs: { schemaVersion: 1 },
-      content: [
-        {
-          type: "paragraph",
-          content: [
-            {
-              type: "text",
-              text: "the guide",
-              marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com/guide", ...(newTab ? { newTab: true } : {}) } }],
-            },
-          ],
-        },
-      ],
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Sign up on " }, { type: "text", text, marks: [{ type: "link", attrs: { kind: "external", href: "https://example.com/talk", ...(newTab ? { newTab: true } : {}) } }] }, { type: "text", text: " before Friday." }] }],
     });
-    const { container } = show("en", [{ path: "body", before: linkDoc(false), after: linkDoc(true) }]);
-    const edited = container.querySelector(".block-edited") as HTMLElement;
-    expect(edited.querySelector("a")?.getAttribute("href")).toBe("https://example.com/guide");
-    expect(edited.querySelector(".new-tab-mark")?.textContent).toBe("↗");
-    expect(edited.textContent).toContain("opens in a new tab");
+    const { container } = show("en", [{ path: "body", before: body("the page", false), after: body("the page", true) }]);
+    const block = container.querySelector(".block-edited")!;
+    expect(block.querySelector("del")?.textContent).toBe("the page goes to (https://example.com/talk)");
+    expect(block.querySelector("ins")?.textContent).toBe("the page goes to (https://example.com/talk, opens in a new tab)");
+    cleanup();
+    // Its text is the address already: only the new tab is said.
+    const { container: added } = show("en", [{ path: "body", before: null, after: body("https://example.com/talk", true) }]);
+    expect(added.querySelector("[data-testid=link-note]")?.textContent).toBe("(opens in a new tab)");
+  });
+
+  it("shows a changed link's old and new address, and one address for a link with a word changed", () => {
+    const body = (text: string, href: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Sign up on " }, { type: "text", text, marks: [{ type: "link", attrs: { kind: "external", href } }] }, { type: "text", text: " before Friday." }] }],
+    });
+    const read = (before: JsonValue, after: JsonValue) => {
+      const { container } = show("en", [{ path: "body", before, after }]);
+      for (const hidden of container.querySelectorAll(".visually-hidden")) hidden.remove();
+      const block = container.querySelector(".block-edited")!;
+      const texts = (name: string) => [...block.querySelectorAll(name)].map((e) => e.textContent);
+      const out = { all: block.textContent, del: texts("del"), ins: texts("ins") };
+      cleanup();
+      return out;
+    };
+    const [one, two] = ["https://example.org/talk", "https://example.net/talk"];
+    expect(read(body("the page", one), body("the page", two))).toMatchObject({ del: [`the page (${one})`], ins: [`the page (${two})`] });
+    expect(read(body("the page", one), body("the new page", one))).toEqual({ all: `Sign up on the new page (${one}) before Friday.`, del: [], ins: ["new "] });
+    // The changed word is the link's last: the address isn't new.
+    expect(read(body("the page", one), body("the page here", one))).toEqual({ all: `Sign up on the page here (${one}) before Friday.`, del: [], ins: [" here"] });
   });
 
   it("uses the model's translations in Norwegian", () => {

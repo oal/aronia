@@ -337,10 +337,11 @@ public static class WebhookDocuments
 
     /// <summary>
     /// A stored delivery's payload as <paramref name="viewer"/> may see it: without the fields (and derived <c>sys</c>
-    /// values) it may not see, and without the document when it can't read content. Another host may have read the document by
+    /// values) and entries of other sites it may not see, and without the document when it can't read content or the entry's site
+    /// (<paramref name="heads"/>: what <see cref="EntriesOf"/> names, read for a viewer with a site limit). Another host may have read the document by
     /// the applied model, so on a host on an older one that model's fields count too.
     /// </summary>
-    internal static JsonObject ForViewer(JsonObject payload, SchemaView view, Actor viewer)
+    internal static JsonObject ForViewer(JsonObject payload, SchemaView view, Actor viewer, string type, IReadOnlyDictionary<Guid, EntryHead> heads)
     {
         var copy = (JsonObject)payload.DeepClone();
         WebhookPayloads.DropProblemText(copy);
@@ -348,7 +349,7 @@ public static class WebhookDocuments
         {
             return copy;
         }
-        if (!viewer.HasPermission(Permissions.ContentRead))
+        if (!viewer.HasPermission(Permissions.ContentRead) || !LeaveOutOtherSites(copy, type, viewer, heads))
         {
             data["document"] = null;
             data["documentReason"] = Withheld;
@@ -359,6 +360,37 @@ public static class WebhookDocuments
             Strip(data["document"]!["body"], gate);
         }
         return copy;
+    }
+
+    /// <summary>The entries a delivery's document is about and holds: what <see cref="LeaveOutOtherSites"/> has to know the sites of.</summary>
+    internal static void EntriesOf(JsonObject payload, string type, HashSet<Guid> ids)
+    {
+        if (payload["data"] is JsonObject data && data["document"] is JsonObject document)
+        {
+            if (WebhookDocumentReader.EntryOfPayload(type, payload) is { } entry)
+            {
+                ids.Add(entry);
+            }
+            WebhookDocumentReader.Entries(document["body"], ids);
+        }
+    }
+
+    /// <summary>
+    /// Takes the entries of sites the reader doesn't read out of a delivery's document, as a reference to one that isn't live
+    /// goes, and says whether the document is one the reader may have at all: its own entry known to be of a site they read.
+    /// </summary>
+    internal static bool LeaveOutOtherSites(JsonObject payload, string type, Actor reader, IReadOnlyDictionary<Guid, EntryHead> heads)
+    {
+        if (reader.ReadableSites is null)
+        {
+            return true;
+        }
+        if (WebhookDocumentReader.EntryOfPayload(type, payload) is not { } entry || !heads.TryGetValue(entry, out var head) || !reader.ReadsSite(head.SiteId))
+        {
+            return false;
+        }
+        WebhookDocumentReader.LeaveOut(payload["data"]!["document"]!["body"], id => heads.TryGetValue(id, out var held) && !reader.ReadsSite(held.SiteId));
+        return true;
     }
 
     /// <summary>
@@ -543,8 +575,9 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                         continue;
                     }
                     var reader = readers[webhook.Id];
-                    if (reader.Actor is null)
+                    if (reader.Actor is null || !reader.Actor.ReadsSite(head.SiteId))
                     {
+                        // Ids only for an entry the reader doesn't read, whatever the where says: it isn't asked of what they don't see.
                         empty.Add((webhook, logged, locale, source == DocumentSource.None ? "" : WebhookDocuments.Withheld));
                         continue;
                     }
@@ -563,6 +596,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         var together = events.Count > 1 ? new ExpansionBudget(engine.Options.MaxExpandedSize) : null;
         var read = new Dictionary<(Guid Webhook, Guid Entry, DocumentSource Source, Guid? Layer, string Locale), (bool Exists, (JsonObject Body, string? Version)? Match, string? LeftOut)>();
         long total = 0;
+        var sitesOf = heads.ToDictionary(h => h.Key, h => h.Value.SiteId);
         foreach (var group in items.GroupBy(i => (Webhook: i.Webhook.Id, i.Source, i.Layer, Site: i.Site.Id, i.Locale)))
         {
             var first = group.First();
@@ -599,6 +633,28 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                     read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] = (true, null, WebhookDocuments.TooLarge);
                 }
                 continue;
+            }
+            if (reader.Actor!.ReadableSites is not null)
+            {
+                // What its documents hold of sites the reader doesn't read goes, as a reference to an entry that isn't live does.
+                var held = new HashSet<Guid>();
+                foreach (var (body, _) in matching.Values)
+                {
+                    Entries(body, held);
+                }
+                held.ExceptWith(sitesOf.Keys);
+                if (held.Count > 0)
+                {
+                    await using var session = await storage.BeginReadAsync(ct).ConfigureAwait(false);
+                    foreach (var (id, head) in await session.Content.GetEntryHeadsAsync(held, ct).ConfigureAwait(false))
+                    {
+                        sitesOf[id] = head.SiteId;
+                    }
+                }
+                foreach (var (body, _) in matching.Values)
+                {
+                    LeaveOut(body, id => sitesOf.TryGetValue(id, out var site) && !reader.Actor.ReadsSite(site));
+                }
             }
             foreach (var id in ids)
             {
@@ -677,7 +733,8 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     /// included): a document goes without what its reader may not see any more, and without the document
     /// (<c>documentWithheld</c>) when the reader reads nothing, as at dispatch. A <c>visibility: public</c> webhook's delivery
     /// goes by what the public reads now, as at dispatch: ids only for an entry that isn't public any more, and a document
-    /// without the fields whose visibility leaves the public out and the entries in it the public doesn't read. The rights
+    /// without the fields whose visibility leaves the public out and the entries in it the public doesn't read. An entry of a site
+    /// the reader doesn't read goes with ids only, and out of the documents that hold it. The rights
     /// are read once per webhook, the visibilities once for the claim. The stored payload keeps what is left out when sent;
     /// a document withheld for its reader is gone from it.
     /// </summary>
@@ -702,7 +759,8 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         bool Hidden(Guid id) => visibilities.TryGetValue(id, out var stored) && !Content.VisibilityRule.Parse(stored).IsPublic;
         var publicGates = new[] { view.Schema, view.StoredSchema }.Distinct().Select(s => new DocumentGate(s, null, publicOnly: true)).Where(g => !g.IsOpen).ToList();
 
-        var readers = new Dictionary<Guid, (bool Reads, IReadOnlyList<DocumentGate> Gates)>();
+        var readers = new Dictionary<Guid, (Actor? Actor, IReadOnlyList<DocumentGate> Gates)>();
+        IReadOnlyDictionary<Guid, EntryHead>? heads = null;
         var warnings = new Dictionary<Guid, string?>();
         var result = new List<DeliveryRow>(claimed.Count);
         foreach (var claim in claimed)
@@ -748,13 +806,40 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 var state = await ReaderAsync(session, view.ReadSchema, webhook, ct).ConfigureAwait(false);
                 var actor = state.Actor;
                 warnings[webhook.Id] = state.Warning;
-                readers[webhook.Id] = reader = (actor is not null, actor is null ? [] : [.. WebhookDocuments.GatesOf(view, actor).Where(g => !g.IsOpen)]);
+                readers[webhook.Id] = reader = (actor, actor is null ? [] : [.. WebhookDocuments.GatesOf(view, actor).Where(g => !g.IsOpen)]);
             }
-            if (!reader.Reads)
+            if (reader.Actor is null)
             {
                 await session.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, null, ct).ConfigureAwait(false);
                 result.Add(await session.Platform.GetDeliveryAsync(delivery.Id, ct).ConfigureAwait(false) is { } stored ? stored with { Payload = Withheld(stored.Payload, delivery.Payload) } : delivery);
                 continue;
+            }
+            if (reader.Actor.ReadableSites is not null)
+            {
+                if (heads is null)
+                {
+                    // Once for the claim, and only when a reader of one of its deliveries has a site limit.
+                    var held = new HashSet<Guid>();
+                    foreach (var other in claimed)
+                    {
+                        WebhookDocuments.EntriesOf(other.Payload, other.Type, held);
+                    }
+                    heads = await session.Content.GetEntryHeadsAsync(held, ct).ConfigureAwait(false);
+                }
+                var payload = delivery == claim ? (JsonObject)delivery.Payload.DeepClone() : delivery.Payload;
+                var data = (JsonObject)payload["data"]!;
+                var reads = false;
+                if (!Shaped(data, () => reads = WebhookDocuments.LeaveOutOtherSites(payload, delivery.Type, reader.Actor, heads)) || !reads)
+                {
+                    data["document"] = null;
+                    data["documentReason"] = WebhookDocuments.Withheld;
+                }
+                delivery = delivery with { Payload = payload };
+                if (data["document"] is null)
+                {
+                    result.Add(delivery);
+                    continue;
+                }
             }
             if (reader.Gates.Count > 0)
             {
@@ -816,8 +901,10 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     }
 
     /// <summary>The entry an entry event's delivery is about.</summary>
-    private static Guid? EntryOfDelivery(DeliveryRow delivery) =>
-        EventCatalog.IsEntryEvent(delivery.Type) && delivery.Payload["data"] is JsonObject data &&
+    private static Guid? EntryOfDelivery(DeliveryRow delivery) => EntryOfPayload(delivery.Type, delivery.Payload);
+
+    internal static Guid? EntryOfPayload(string type, JsonObject payload) =>
+        EventCatalog.IsEntryEvent(type) && payload["data"] is JsonObject data &&
         (Id(data["entryId"]) ?? Id(At(data["payload"], "entry"))) is { } id ? id : null;
 
     /// <summary>A property of an object, and null for anything else (a value where an object was expected never throws).</summary>
@@ -857,7 +944,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
     }
 
     /// <summary>
-    /// Leaves out of a document what is about an entry the public doesn't read, as the shaper does for a reader who doesn't
+    /// Leaves out of a document what is about an entry its reader (the public, or one with a site limit) doesn't read, as the shaper does for a reader who doesn't
     /// see it: a stub, an expanded document, a field's internal link and a shared component go (null, or out of their list); a
     /// rich-text link keeps its target's id without its title, URL and resolved <c>url</c>. Returns whether
     /// <paramref name="node"/> itself goes. <paramref name="linkMarkAttrs"/> says the node is a link mark's attributes.

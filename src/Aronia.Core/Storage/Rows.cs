@@ -23,7 +23,8 @@ public sealed record EntryRow(Guid Id, string Type, string? SiteId, string Lifec
 
     /// <summary>
     /// The visibility its published documents carry: its own, its type's minimum and, for a placed tree page, its parent's
-    /// effective visibility (docs/spec/09-security.md#visibility). Written by publishing.
+    /// effective visibility (docs/spec/09-security.md#visibility). Written by publishing. An entry that was taken down keeps the one it
+    /// was last live with, so who could read it is known after it went.
     /// </summary>
     public string EffectiveVisibility { get; init; } = Content.VisibilityRule.PublicName;
 
@@ -35,8 +36,8 @@ public sealed record EntryRow(Guid Id, string Type, string? SiteId, string Lifec
     public DateTimeOffset? OriginalPublishedAt { get; init; }
 }
 
-/// <summary>A placed tree page as its effective visibility is computed: its parent, type, own and stored effective visibility.</summary>
-public sealed record VisibilityTreeRow(Guid EntryId, Guid? ParentId, string Type, string Visibility, string EffectiveVisibility);
+/// <summary>A placed tree page as its effective visibility is computed: its parent, type, own and stored effective visibility, whether it was ever published, and whether it is live (a placed page is both).</summary>
+public sealed record VisibilityTreeRow(Guid EntryId, Guid? ParentId, string Type, string Visibility, string EffectiveVisibility, bool EverPublished = true, bool Live = true);
 
 /// <summary>
 /// An invariant part or a variant. <see cref="Revision"/> is the revision of the part's authoring view (published

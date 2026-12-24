@@ -159,7 +159,7 @@ equivalence properties (6) are M9-B2 ([below](#as-built-m9-b2)). What was decide
   depth: it stops at the first cap, so a fragment bomb costs no more than the cap, and Hot Chocolate's merge-comparison
   and fragment-visit caps then bound its own quadratic rules), and after variables bind (root fields, the engine's page
   size and expansion depth, and the cost budget: entries a root may return times what each expands, a list of
-  references counting ten). A timed adversarial set holds them.
+  references counting ten; the engine's since, one for REST, a batch and GraphQL, [06](../spec/06-api.md#the-cost-budget)). A timed adversarial set holds them.
 - **Introspection** is answered from the generated schema's syntax tree (Hot Chocolate's mutable model has no
   introspection types, and its validator then rejects `__schema`), in a document of its own and in development only.
 - **Ad-hoc documents** run in development, and elsewhere only with a read or preview token on a site that enables them,

@@ -27,7 +27,7 @@ changes nothing. Times are p50. "Empty", "At most" and "After the work" are the 
 | [0.1.0-preview.17](releases/0.1.0-preview.17) `5cc3daef` | 8.4 s | 898 ms | 187 MB | 77.8 | 52.8 ms | 83.2 ms | 1 179 ms | 30.0 ms | 2 068 ms | 2.60 MB | 18.5 s | 66.2 MB | 220 MB | 197 MB |
 | [0.1.0-preview.18](releases/0.1.0-preview.18) `c43fdeef` | 8.5 s | 912 ms | 187 MB | 77.8 | 52.0 ms | 84.8 ms | 1 195 ms | 30.4 ms | 2 066 ms | 2.60 MB | 18.6 s | 66.6 MB | 221 MB | 198 MB |
 | [0.1.0-preview.19](releases/0.1.0-preview.19) `5b75a516` | 8.5 s | 892 ms | 184 MB | 77.4 | 50.8 ms | 83.2 ms | 806 ms | 14.0 ms | 2 098 ms | 2.25 MB | 10.8 s | 69.4 MB | 220 MB | 192 MB |
-| [0.1.0-preview.20](releases/0.1.0-preview.20) `19e9a8fd` | 8.6 s | 901 ms | 184 MB | 77.4 | 51.6 ms | 76.8 ms | 778 ms | 14.6 ms | 2 143 ms | 2.22 MB | 10.6 s | 71.7 MB | 226 MB | 205 MB |
+| [0.1.0-preview.20](releases/0.1.0-preview.20) `3f5b323f` | 8.6 s | 912 ms | 185 MB | 77.4 | 50.7 ms | 81.0 ms | 800 ms | 14.6 ms | 2 143 ms | 2.22 MB | 10.9 s | 70.8 MB | 225 MB | 196 MB |
 
 ## small, Intel(R) Core(TM) i5-6500T CPU @ 2.50GHz, 2 threads, 2 GB
 
@@ -44,4 +44,4 @@ changes nothing. Times are p50. "Empty", "At most" and "After the work" are the 
 | [0.1.0-preview.17](releases/0.1.0-preview.17) `5cc3daef` | 8.3 s | 1 151 ms | 188 MB | – | 26.2 ms | 29.6 ms | 1 073 ms | 8.90 ms | 1 650 ms | 2.80 MB | 12.1 s | 60.6 MB | 223 MB | 197 MB |
 | [0.1.0-preview.18](releases/0.1.0-preview.18) `c43fdeef` | 7.4 s | 1 209 ms | 189 MB | – | 31.0 ms | 33.7 ms | 983 ms | 9.25 ms | 1 641 ms | 2.81 MB | 12.3 s | 60.1 MB | 229 MB | 200 MB |
 | [0.1.0-preview.19](releases/0.1.0-preview.19) `5b75a516` | 7.2 s | 1 205 ms | 189 MB | – | 27.6 ms | 27.0 ms | 807 ms | 8.79 ms | 1 658 ms | 2.44 MB | 11.2 s | 60.5 MB | 211 MB | 196 MB |
-| [0.1.0-preview.20](releases/0.1.0-preview.20) `19e9a8fd` | 7.1 s | 1 211 ms | 189 MB | – | 25.9 ms | 32.5 ms | 813 ms | 8.41 ms | 1 689 ms | 2.45 MB | 12.8 s | 60.7 MB | 239 MB | 216 MB |
+| [0.1.0-preview.20](releases/0.1.0-preview.20) `3f5b323f` | 7.3 s | 1 167 ms | 189 MB | – | 29.7 ms | 33.4 ms | 836 ms | 8.77 ms | 1 664 ms | 2.46 MB | 11.9 s | 61.1 MB | 234 MB | 219 MB |

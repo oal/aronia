@@ -395,8 +395,11 @@ describe("the tag cache", () => {
     expect(sorted.headers.get("X-Aronia-Cache")).toBe("hit");
     await cache.handle(new Request("https://www.example.com/q?a=2"), page("e:2", "q2"));
     const third = await cache.handle(new Request("https://www.example.com/q?a=3"), page("e:2", "q3"));
-    expect(third.headers.get("X-Aronia-Cache")).toBeNull();
-    expect((await cache.handle(new Request("https://www.example.com/q?a=3"), page("e:2", "q3"))).headers.get("X-Aronia-Cache")).toBeNull();
+    expect(third.headers.get("X-Aronia-Cache")).toBe("miss");
+    // It took the place of the one used longest ago.
+    expect((await cache.handle(new Request("https://www.example.com/q?a=3"), page("e:2", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+    expect((await cache.handle(new Request("https://www.example.com/q?a=2"), page("e:2", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+    expect((await cache.handle(new Request("https://www.example.com/q?a=1&b=2"), page("e:2", "q"))).headers.get("X-Aronia-Cache")).toBe("miss");
 
     const varied = createTagCache();
     const render = (lang: string) => page("e:3", lang, { headers: { Vary: "Accept-Language" } });
@@ -407,6 +410,43 @@ describe("the tag cache", () => {
     expect(await en.text()).toBe("en");
     await varied.handle(new Request("https://www.example.com/star"), page("e:3", "s", { headers: { Vary: "*" } }));
     expect(varied.size).toBe(2);
+  });
+
+  it("keeps the address without a query, whatever queries were asked for before or after it", async () => {
+    const cache = createTagCache();
+    const ask = async (address: string) => (await cache.handle(new Request(`https://www.example.com${address}`), page("e:1", address))).headers.get("X-Aronia-Cache");
+    for (let i = 0; i < 12; i++) expect(await ask(`/p?q=${i}`)).toBe("miss");
+    expect(cache.size).toBe(8);
+    expect(await ask("/p")).toBe("miss");
+    expect(await ask("/p?utm_source=mail")).toBe("hit");
+    // The query used longest ago makes room, not the one kept first.
+    expect(await ask("/p?q=5")).toBe("hit");
+    for (let i = 20; i < 26; i++) await ask(`/p?q=${i}`);
+    expect(await ask("/p?q=5")).toBe("hit");
+    expect(await ask("/p")).toBe("hit");
+    expect(cache.size).toBe(8);
+    // Rendered at the same time, they still take no more than their room.
+    await Promise.all(Array.from({ length: 20 }, (_, i) => ask(`/together?q=${i}`)));
+    expect(cache.size).toBe(16);
+  });
+
+  it("drops a path's expired variants before one still fresh, and never an address without a query for one with", async () => {
+    let time = 0;
+    const cache = createTagCache({ ttlMs: 1000, maxVariantsPerPath: 2, now: () => time });
+    const ask = async (address: string, lang = "en") =>
+      (await cache.handle(new Request(`https://www.example.com${address}`, { headers: { "accept-language": lang } }), page("e:1", address, { headers: { Vary: "Accept-Language" } }))).headers.get("X-Aronia-Cache");
+    await ask("/p");
+    time = 600;
+    await ask("/p?q=1");
+    time = 1100;
+    expect(await ask("/p?q=2")).toBe("miss");
+    expect(await ask("/p?q=1")).toBe("hit");
+    await ask("/p");
+    await ask("/p", "nb");
+    expect(await ask("/p?q=3")).toBe("miss");
+    expect(await ask("/p?q=3")).toBe("miss");
+    expect([await ask("/p"), await ask("/p", "nb")]).toEqual(["hit", "hit"]);
+    expect(cache.size).toBe(2);
   });
 
   it("does not keep a page whose tag was purged while it rendered, and still sends its response", async () => {

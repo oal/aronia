@@ -223,13 +223,15 @@ internal static class DraftProjection
 
     /// <summary>
     /// A draft document's effective visibility (docs/spec/09-security.md#visibility): the entry's own as the layer has it,
-    /// its type's minimum and, for a tree page, its drafted parent's published effective visibility; what the layer's
-    /// documents would be published with, so a preview stack shows a visibility change.
+    /// its type's minimum and, for a tree page, its drafted parent's published effective visibility (for a parent that isn't live, the
+    /// one it was last live with, with its own and its type's minimum now); what the layer's documents would be published with, so a
+    /// preview stack shows a visibility change.
     /// </summary>
     private static async ValueTask<string> EffectiveAsync(OperationContext ctx, LoadedEntry loaded, CancellationToken ct)
     {
         var parent = loaded.Type.IsTreePage && loaded.CurrentParent is { } parentId
-            ? (await ctx.Content.GetEffectiveVisibilitiesAsync([parentId], ct).ConfigureAwait(false)).GetValueOrDefault(parentId)
+            && await ctx.Content.GetEntryAsync(parentId, ct).ConfigureAwait(false) is { } above
+            ? Visibilities.Effective(ctx.Schema, above.Type, above.Visibility, above.EffectiveVisibility).Encoded
             : null;
         return Visibilities.Effective(loaded.Type, loaded.Visibility, parent).Encoded;
     }

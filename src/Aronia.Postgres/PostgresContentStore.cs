@@ -493,8 +493,8 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     public async ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = $1 AND changeset_id IS NULL ORDER BY locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken ct) =>
-        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = $1 ORDER BY changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+    public async ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken ct, bool forUpdate = false) =>
+        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = $1 ORDER BY changeset_id NULLS FIRST, locale COLLATE \"C\"{(forUpdate ? " FOR UPDATE" : "")}", MapDraft, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
     /// <summary>A changeset's drafts are read with only the fields they change, for its content hash; the entry inputs have them whole.</summary>
     private static readonly string ChangedDraftColumns = DraftColumns.Replace("data", OnlyKeys("data", "changed_fields"), StringComparison.Ordinal);
