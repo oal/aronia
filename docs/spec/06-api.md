@@ -1267,7 +1267,8 @@ entry, `e:{id}`, so removing it purges the answer). A manual redirect with statu
 is served there, as for any manual redirect. A prefix redirect's location ends with what the visitor's URL
 has below the prefix, as it was written there: `/old/a%3Fb` leads to `/new/a%3Fb`, `%2541` stays `%2541`, and a stray `%` or a
 byte that isn't UTF-8 is left. When the path matched only by letter case and the target is on this site, the rest is
-instead lower-cased after decoding once and percent-encoded again (`/Y/%C3%85%41` leads to `/new/%C3%A5a`); when the target
+instead lower-cased after decoding once and percent-encoded again (`/Y/%C3%85%41` leads to `/new/%C3%A5a`, and a percent
+sign that is part of the address itself stays encoded: `/Y/%252Fx` leads to `/new/%252Fx`); when the target
 is another host, it stays as asked. A prefix redirect whose target is at or below its own prefix does not answer paths at
 or below that target: SQL leaves them out for exact lookups, and the engine applies the same rule to a retry and an
 own-origin absolute target. Publishing a manual prefix redirect like that (for example `/files/*` to `/Files/new`) is allowed and harmless: `/files/a`

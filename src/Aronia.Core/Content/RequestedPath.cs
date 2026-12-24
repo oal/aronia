@@ -87,12 +87,30 @@ public sealed partial class RequestedPath
     /// <summary>
     /// What was written below <paramref name="prefix"/>, decoded once, lower-cased with the invariant culture and encoded as
     /// a URL path: for a prefix redirect found by the letter-case retry whose target is on this site, so that one redirect
-    /// reaches the canonical address.
+    /// reaches the canonical address. A percent sign that is part of the path's own text is encoded again (<c>%252F</c> stays
+    /// that), so it is never taken for the start of an encoded character.
     /// </summary>
     internal string BelowLower(string prefix)
     {
         var rest = Below(prefix);
-        return rest.Length == 0 ? "" : Escape(RoutePaths.LowerInvariant(AsGiven("/" + rest).Path[1..]));
+        if (rest.Length == 0)
+        {
+            return "";
+        }
+        // Encoded once more, the text's own percent signs are the only %25 left when the rest is decoded.
+        const string percent = "%25";
+        var own = StrayPercent().Replace(rest, percent).Replace(percent, "%2525", StringComparison.Ordinal);
+        var texts = AsGiven("/" + own).Path[1..].Split(percent);
+        // Lower-cased as the path is looked up, with those signs as they are matched; the length stays the same.
+        var lower = RoutePaths.LowerInvariant(string.Join('%', texts));
+        var result = new StringBuilder(lower.Length + 2 * texts.Length);
+        var at = 0;
+        foreach (var text in texts)
+        {
+            result.Append(at == 0 ? "" : percent).Append(lower, at, text.Length);
+            at += text.Length + 1;
+        }
+        return Escape(result.ToString());
     }
 
     /// <summary>
