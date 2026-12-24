@@ -120,7 +120,11 @@ internal static class EntryWrites
             }
             if (HasRules(ctx, ctx.Schema, field, []))
             {
-                CheckSites(ctx, type, Sites(ctx.Schema, field, held?.Before ?? before), Sites(ctx.Schema, field, after), [.. (held is null ? [] : new[] { held.Shown, held.Shared }).Select(v => Sites(ctx.Schema, field, v))]);
+                var also = held is null ? null : new[] { held.Shown, held.Shared }.Select(v => Sites(ctx.Schema, field, v)).ToList();
+                foreach (var site in ChangedSites(ctx.Schema, field, held?.Before ?? before, after, also, f => Ruled(ctx, f), f => Narrowed(ctx, f)))
+                {
+                    Written(ctx, type, site);
+                }
             }
             if (ctx.Schema.Applied is { } applied)
             {
@@ -129,25 +133,72 @@ internal static class EntryWrites
         }
     }
 
-    private static void CheckSites(OperationContext ctx, ContentTypeSchema type, Dictionary<string, FieldSite> old, Dictionary<string, FieldSite> now,
-        IReadOnlyList<Dictionary<string, FieldSite>>? also = null)
+    /// <summary>
+    /// The storage-free part of a write's field rules: storage rules (retired and newer keys) on the fields a patch
+    /// changes, with the same walk through objects, items and components as <see cref="CheckFieldWrites"/>. A plan check
+    /// calls this so it refuses what applying refuses without reading stored values.
+    /// </summary>
+    internal static IReadOnlyList<ProblemException> ReadOnlyProblems(ContentSchema schema, ContentTypeSchema type, JsonObject before, JsonObject after, IEnumerable<string> changedFields)
     {
+        var problems = new List<ProblemException>();
+        foreach (var key in changedFields)
+        {
+            if (type.FindField(key) is not { } field || !HasReadOnly(schema, field, []))
+            {
+                continue;
+            }
+            foreach (var site in ChangedSites(schema, field, before, after, null, ReadOnly, _ => false))
+            {
+                if (ReadOnlyProblem(type, site) is { } problem)
+                {
+                    problems.Add(problem);
+                }
+            }
+        }
+        return problems;
+    }
+
+    private static bool HasReadOnly(ContentSchema schema, FieldSchema field, HashSet<string> seen)
+    {
+        if (ReadOnly(field))
+        {
+            return true;
+        }
+        IEnumerable<IFieldSet> inner = field.Kind switch
+        {
+            FieldKind.Object or FieldKind.Objects when field.Object is { } obj => [obj],
+            FieldKind.Component or FieldKind.Components or FieldKind.RichText =>
+                field.Components.Where(seen.Add).Select(schema.FindType).OfType<IFieldSet>(),
+            _ => [],
+        };
+        return inner.Any(set => set.Fields.Any(f => HasReadOnly(schema, f, seen)));
+    }
+
+    private static IEnumerable<FieldSite> ChangedSites(ContentSchema schema, FieldSchema field, JsonObject before, JsonObject after,
+        IReadOnlyList<Dictionary<string, FieldSite>>? also, Func<FieldSchema, bool> ruled, Func<FieldSchema, bool> narrowed) =>
+        ChangedSites(Sites(schema, field, before), Sites(schema, field, after), also, ruled, narrowed);
+
+    private static IEnumerable<FieldSite> ChangedSites(Dictionary<string, FieldSite> old, Dictionary<string, FieldSite> now,
+        IReadOnlyList<Dictionary<string, FieldSite>>? also, Func<FieldSchema, bool> ruled, Func<FieldSchema, bool> narrowed)
+    {
+        var changed = new List<FieldSite>();
         foreach (var (path, site) in now)
         {
-            if ((Ruled(ctx, site.Field) || Narrowed(ctx, site.Field)) && !Same(site.Field, old.TryGetValue(path, out var prior) ? prior.Value : null, site.Value) && !HeldElsewhere(site))
+            if ((ruled(site.Field) || narrowed(site.Field)) && !Same(site.Field, old.TryGetValue(path, out var prior) ? prior.Value : null, site.Value) && !HeldElsewhere(site))
             {
-                Written(ctx, type, site);
+                changed.Add(site);
             }
         }
         foreach (var (path, site) in old)
         {
             // Gone with plain objects set to null around it (not with a removed item or component): its value is
             // cleared, which is a write.
-            if ((Ruled(ctx, site.Field) || Narrowed(ctx, site.Field)) && !now.ContainsKey(path) && !Same(site.Field, site.Value, null) && ClearedByObject(path, old, now))
+            if ((ruled(site.Field) || narrowed(site.Field)) && !now.ContainsKey(path) && !Same(site.Field, site.Value, null) && ClearedByObject(path, old, now))
             {
-                Written(ctx, type, site);
+                changed.Add(site);
             }
         }
+        return changed;
 
         // The value a field nobody can change has in another view of the entry.
         bool HeldElsewhere(FieldSite site) =>
@@ -184,7 +235,10 @@ internal static class EntryWrites
                     // One this model has under an earlier key goes by both models' rules already.
                     if (!theirs.ReadKeys.Any(k => set.FindField(k) is not null) && HasRules(ctx, applied, theirs, []))
                     {
-                        CheckSites(ctx, type, Theirs(theirs, from), Theirs(theirs, to));
+                        foreach (var site in ChangedSites(Theirs(theirs, from), Theirs(theirs, to), null, f => Ruled(ctx, f), f => Narrowed(ctx, f)))
+                        {
+                            Written(ctx, type, site);
+                        }
                     }
                 }
             }
@@ -288,23 +342,34 @@ internal static class EntryWrites
 
     private static void Refuse(OperationContext ctx, ContentTypeSchema type, FieldSite site)
     {
+        if (ReadOnlyProblem(type, site) is { } readOnly)
+        {
+            throw readOnly;
+        }
+        var field = site.Field;
+        var permission = field.MissingPermission(ctx.Actor);
+        throw Fail.Refused(RefusedReason.MissingPermission,
+            $"Changing '{type.Key}.{site.Path}' needs the permission '{permission}', which {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have.",
+            "Leave the field out of the change, or ask for a role that has the permission.");
+    }
+
+    /// <summary>The storage-free refusal for a field nobody may change (retired or renamed by a newer model); null for any other field.</summary>
+    internal static ProblemException? ReadOnlyProblem(ContentTypeSchema type, FieldSite site)
+    {
         var field = site.Field;
         if (field.NewerKeys.Count > 0)
         {
-            throw Fail.Unavailable(UnavailableReason.SchemaAhead,
+            return Fail.Unavailable(UnavailableReason.SchemaAhead,
                 $"'{site.Path}' was renamed to '{field.NewerKeys[0]}' by a newer content model this database has applied, so this (older) host can't write it.",
                 "Retry on a host running the newer model; the rolling deploy is still in progress.");
         }
         if (field.Retired)
         {
-            throw Fail.Usage(UsageReason.ReadOnlyField, $"'{site.Path}' is retired: it is still served, read-only, until it is pruned.",
+            return Fail.Usage(UsageReason.ReadOnlyField, $"'{site.Path}' is retired: it is still served, read-only, until it is pruned.",
                 "Write the field that replaces it, or remove [Retired] to make it writable again.",
                 [new ProblemError(site.Pointer, "readOnlyField", "The field is retired")]);
         }
-        var permission = field.MissingPermission(ctx.Actor);
-        throw Fail.Refused(RefusedReason.MissingPermission,
-            $"Changing '{type.Key}.{site.Path}' needs the permission '{permission}', which {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have.",
-            "Leave the field out of the change, or ask for a role that has the permission.");
+        return null;
     }
 
     /// <summary>Every field under (and including) a top-level field, by path.</summary>

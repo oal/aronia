@@ -5204,6 +5204,67 @@ export interface PlansApplyResult {
   alreadyApplied?: boolean;
 }
 
+export interface PlansCheckInput {
+  plan: {
+    version?: number;
+    namespace?: string | null;
+    changeset?: {
+      title: string;
+      description?: string | null;
+      id?: string | null;
+    } | null;
+    steps?: ({
+      create?: string | null;
+      set?: JsonValue;
+      move?: JsonValue;
+      delete?: JsonValue;
+      unpublish?: JsonValue;
+      key?: string | null;
+      id?: string | null;
+      site?: string | null;
+      parent?: JsonValue;
+      after?: JsonValue;
+      before?: JsonValue;
+      locale?: string | null;
+      fields?: { [key: string]: JsonValue } | null;
+      mode?: string | null;
+      visibility?: string[] | null;
+      publishedAt?: string | null;
+    })[];
+    publish?: boolean;
+  };
+}
+
+export interface PlansCheckResult {
+  valid: boolean;
+  problems: ({
+    step: number | null;
+    path: string;
+    code: string;
+    reason: string;
+    message: string;
+    publishOnly: boolean;
+  })[];
+  problemCount: number;
+  notChecked?: string[];
+  warnings?: ({
+    step: number | null;
+    path: string;
+    code: string;
+    reason: string;
+    message: string;
+    publishOnly: boolean;
+  })[];
+  warningCount?: number;
+  unresolvedKeys?: ({
+    step: number | null;
+    path: string;
+    key: string;
+    id: string | null;
+  })[];
+  unresolvedKeyCount?: number;
+}
+
 export interface PreviewCreateTokenInput {
   site: string;
   changesets?: string[] | null;
@@ -7312,6 +7373,8 @@ export interface AuthoringOperations {
   "passkeys.register": { input: PasskeysRegisterInput; result: PasskeysRegisterResult };
   /** Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back. */
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
+  /** Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets. */
+  "plans.check": { input: PlansCheckInput; result: PlansCheckResult };
   /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), what is published only (published: true), or a published changeset's version overlay (versions: { changeset, side }), for one site, short-lived (default 1 hour, at most 24). url is the site's preview link with the token in it, when the site has a preview address (sites.list's preview). */
   "preview.createToken": { input: PreviewCreateTokenInput; result: PreviewCreateTokenResult };
   /** Where one address leads on the published site, by the same rules as resolve: each redirect a visitor is sent on by (a redirect entry, or what a moved page left), and how it ends: a page, another site, a loop, something gone or nothing. With each step, a redirect from there that is drafted and not published, as the shared drafts (or a changeset) have it. */
@@ -7496,6 +7559,7 @@ export const AUTHORING_ROUTES = {
   "passkeys.list": { method: "GET", path: "passkeys", params: [], status: 200, dryRun: false, file: false },
   "passkeys.register": { method: "POST", path: "passkeys", params: [], status: 201, dryRun: true, file: false },
   "plans.apply": { method: "POST", path: "plans/apply", params: [], status: 200, dryRun: true, file: false },
+  "plans.check": { method: "POST", path: "plans/check", params: [], status: 200, dryRun: false, file: false },
   "preview.createToken": { method: "POST", path: "preview-tokens", params: [], status: 201, dryRun: true, file: false },
   "redirects.check": { method: "GET", path: "redirects/check", params: [], status: 200, dryRun: false, file: false },
   "redirects.list": { method: "GET", path: "redirects", params: [], status: 200, dryRun: false, file: false },

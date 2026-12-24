@@ -368,6 +368,9 @@ public interface IContentStore
     /// <summary>Every draft in a changeset, by entry and locale. <c>Data</c> has only the fields it changes (<c>ChangedFields</c>).</summary>
     ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(Guid changesetId, CancellationToken cancellationToken);
 
+    /// <summary>The entry and locale of each draft in a changeset for these entries only, without its data.</summary>
+    ValueTask<IReadOnlyList<(Guid EntryId, string Locale)>> GetChangesetDraftPartsAsync(Guid changesetId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     ValueTask<IReadOnlyList<VersionRow>> GetVersionsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
@@ -832,6 +835,9 @@ public interface IContentStore
     ValueTask InsertChangesetAsync(ChangesetRow changeset, CancellationToken cancellationToken);
 
     ValueTask<ChangesetRow?> GetChangesetAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>Reads the changesets with these ids in one query, keyed by id; an id with no row is left out.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, ChangesetRow>> GetChangesetsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
     /// Reads a changeset with its row locked (<c>FOR NO KEY UPDATE</c>: the key share a draft's

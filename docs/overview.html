@@ -921,7 +921,7 @@ svg text { font-family: var(--font-body); }
       <ul>
         <li>Tables on a terminal; one JSON envelope when piped. Typed exit codes.</li>
         <li>Refs round-trip: an id, <code>id@version</code>, <code>id:nb</code>, a path or a URL.</li>
-        <li>Plans: one changeset, published in one transaction. Large plans apply in chunks as a resumable run. Deterministic ids, idempotent. Exports are plans too.</li>
+        <li>Plans: one changeset, published in one transaction. Large plans apply in chunks as a resumable run. Check any plan without applying it (<code>plans.check</code>, <code>aronia apply --check</code>), without a transaction or low dry-run limit (up to the configurable check step cap, 50,000 by default, and a work budget for walked and copied values). Deterministic ids, idempotent. Exports are plans too.</li>
         <li><code>aronia doctor</code>, <code>skill install</code>, <code>codegen</code>, and <code>mcp</code> (stdio).</li>
       </ul>
     </div>

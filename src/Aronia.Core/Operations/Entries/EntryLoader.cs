@@ -471,15 +471,21 @@ internal static partial class EntryLoader
     {
         if (requested is not null)
         {
-            var locales = EntryLocales(ctx.Schema, entry);
-            if (!locales.Contains(requested))
-            {
-                throw Fail.Usage(UsageReason.BadInput, $"The locale '{requested}' isn't one of the entry's site locales.",
-                    $"Use one of: {string.Join(", ", locales)}.");
-            }
-            return requested;
+            return CheckLocale(ctx.Schema, entry.SiteId, requested);
         }
         return type.HasVariants ? DefaultLocale(ctx.Schema, entry.SiteId) : null;
+    }
+
+    /// <summary>A requested locale must be one of the site's (or of the sites', for a shared entry).</summary>
+    internal static string CheckLocale(ContentSchema schema, string? siteId, string requested)
+    {
+        var locales = EntryLocales(schema, siteId);
+        if (!locales.Contains(requested))
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"The locale '{requested}' isn't one of the entry's site locales.",
+                $"Use one of: {string.Join(", ", locales)}.");
+        }
+        return requested;
     }
 
     /// <summary>

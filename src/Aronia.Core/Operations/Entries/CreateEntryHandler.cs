@@ -15,31 +15,8 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
     /// <summary>Creates an entry; <paramref name="stored"/> is the source's fields when it is a copy.</summary>
     internal static async ValueTask<EntryWriteResult> CreateAsync(CreateEntry op, OperationContext ctx, CancellationToken ct, JsonObject? stored = null)
     {
-        var type = ctx.Schema.FindTypeOrAlias(op.Type)
-            ?? throw Fail.Usage(UsageReason.UnknownType, $"There is no content type '{op.Type}'.",
-                $"The content types are: {string.Join(", ", ctx.Schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key))}.");
-        if (!type.CanBeEntry)
-        {
-            throw Fail.Usage(UsageReason.UnknownType, $"'{type.Key}' is a component type, so it lives inside entries rather than as one.",
-                "Add it to a component field of an entry, or mark the component type Standalone to share it as an entry.");
-        }
-
-        if (type.Retired)
-        {
-            throw Fail.Usage(UsageReason.UnknownType, $"'{type.Key}' is retired: its entries are still served, but no new ones are created.",
-                "Create an entry of the type that replaces it.");
-        }
-        var siteId = ResolveSite(ctx, op, type.SiteScoped);
-        if (siteId is null ? !type.MayBelongToNoSite : !type.AllowedIn(siteId))
-        {
-            // Pages, singletons and redirects have a site by now (ResolveSite), so this is the type's [AllowedIn].
-            var allowedSites = type.AllowedSites ?? [];
-            throw Fail.Usage(UsageReason.BadInput,
-                $"'{type.Key}' entries belong to {(allowedSites.Count == 1 ? "the site" : "one of the sites")} {string.Join(", ", allowedSites.Select(s => $"'{s}'"))}" +
-                    (siteId is null ? ", so they can't be shared." : $", not '{siteId}'."),
-                $"Create it with site set to {string.Join(" or ", allowedSites.Select(s => $"'{s}'"))}.",
-                [new ProblemError("/site", "badInput", "The type isn't allowed in this site")]);
-        }
+        var type = ResolveType(ctx.Schema, op.Type);
+        var siteId = CheckSite(ctx, type, op.Site);
         // A shared-draft tree page can re-key unplaced siblings (draft_places), which changesets publishing read: take
         // the publish lock before any entry, changeset or placement lock (ADR 0022).
         if (type.IsTreePage && !ChangeRecording.Recorded(ctx, op.Changeset, op.Target))
@@ -47,34 +24,15 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct).ConfigureAwait(false);
+        ValidatePlacement(type, op.Parent, op.After, op.Before);
         Guid? parentId = null;
         if (op.Parent is { } parentRef)
         {
-            if (!type.IsTreePage)
-            {
-                throw Fail.Usage(UsageReason.BadInput,
-                    type.IsPage ? $"'{type.Key}' pages aren't placed in the tree (their route pattern doesn't use .Parent()), so they have no parent."
-                        : $"'{type.Key}' isn't a page, so it has no tree parent.",
-                    "Leave out 'parent'.");
-            }
             // The placement lock under the parent before reading it: changesets.removeEntry takes it under a page the changeset
             // created before it purges the page, so a create that waited reads the parent as the removal left it (#204).
             // The lock taken below, before the siblings' keys are read, is then the same one.
             await MoveEntryHandler.LockPlacementAsync(ctx, siteId!, target.Changeset?.Id, parentRef.Id, ct).ConfigureAwait(false);
             parentId = await CheckParentAsync(ctx, type, parentRef, siteId!, target.Layer, ct).ConfigureAwait(false);
-        }
-        else if (type.IsTreePage && !type.AllowsRoot)
-        {
-            throw Fail.Validation(ValidationReason.NotAllowedChild, "The page needs a parent",
-                $"'{type.Key}' pages go under a page of type {string.Join(" or ", (type.Manifest.ParentTypes ?? []).Select(t => $"'{t}'"))}, so it can't be the site's root.",
-                "Name a parent of an allowed type.",
-                [new ProblemError("/parent", "notAllowedChild", "A parent of an allowed type is required")]);
-        }
-
-        if ((op.After ?? op.Before) is not null && !type.IsTreePage)
-        {
-            throw Fail.Usage(UsageReason.BadInput, $"'{type.Key}' entries aren't placed in a site's tree, so they have no siblings to go after or before.",
-                "Leave out 'after' and 'before'.", [new ProblemError(op.After is not null ? "/after" : "/before", "badInput", "Not available here")]);
         }
         if (type.IsTreePage)
         {
@@ -247,9 +205,69 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         return key;
     }
 
-    private static string? ResolveSite(OperationContext ctx, CreateEntry op, bool isPage)
+    /// <summary>The content type a create step names, with its entry/retired rules.</summary>
+    internal static global::Aronia.Schema.ContentTypeSchema ResolveType(global::Aronia.Schema.ContentSchema schema, string typeName)
     {
-        if (op.Site is { } site)
+        var type = schema.FindTypeOrAlias(typeName)
+            ?? throw Fail.Usage(UsageReason.UnknownType, $"There is no content type '{typeName}'.",
+                $"The content types are: {string.Join(", ", schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key))}.");
+        if (!type.CanBeEntry)
+        {
+            throw Fail.Usage(UsageReason.UnknownType, $"'{type.Key}' is a component type, so it lives inside entries rather than as one.",
+                "Add it to a component field of an entry, or mark the component type Standalone to share it as an entry.");
+        }
+        if (type.Retired)
+        {
+            throw Fail.Usage(UsageReason.UnknownType, $"'{type.Key}' is retired: its entries are still served, but no new ones are created.",
+                "Create an entry of the type that replaces it.");
+        }
+        return type;
+    }
+
+    /// <summary>The site a create step's entry belongs to, checked against what this host serves and the type's [AllowedIn].</summary>
+    internal static string? CheckSite(OperationContext ctx, global::Aronia.Schema.ContentTypeSchema type, string? named)
+    {
+        var siteId = ResolveSite(ctx, named, type.SiteScoped);
+        if (siteId is null ? !type.MayBelongToNoSite : !type.AllowedIn(siteId))
+        {
+            // Pages, singletons and redirects have a site by now (ResolveSite), so this is the type's [AllowedIn].
+            var allowedSites = type.AllowedSites ?? [];
+            throw Fail.Usage(UsageReason.BadInput,
+                $"'{type.Key}' entries belong to {(allowedSites.Count == 1 ? "the site" : "one of the sites")} {string.Join(", ", allowedSites.Select(s => $"'{s}'"))}" +
+                    (siteId is null ? ", so they can't be shared." : $", not '{siteId}'."),
+                $"Create it with site set to {string.Join(" or ", allowedSites.Select(s => $"'{s}'"))}.",
+                [new ProblemError("/site", "badInput", "The type isn't allowed in this site")]);
+        }
+        return siteId;
+    }
+
+    /// <summary>A tree page's parent and sibling rules that need no storage.</summary>
+    internal static void ValidatePlacement(global::Aronia.Schema.ContentTypeSchema type, EntryRef? parent, EntryRef? after, EntryRef? before)
+    {
+        if (parent is not null && !type.IsTreePage)
+        {
+            throw Fail.Usage(UsageReason.BadInput,
+                type.IsPage ? $"'{type.Key}' pages aren't placed in the tree (their route pattern doesn't use .Parent()), so they have no parent."
+                    : $"'{type.Key}' isn't a page, so it has no tree parent.",
+                "Leave out 'parent'.");
+        }
+        if (parent is null && type.IsTreePage && !type.AllowsRoot)
+        {
+            throw Fail.Validation(ValidationReason.NotAllowedChild, "The page needs a parent",
+                $"'{type.Key}' pages go under a page of type {string.Join(" or ", (type.Manifest.ParentTypes ?? []).Select(t => $"'{t}'"))}, so it can't be the site's root.",
+                "Name a parent of an allowed type.",
+                [new ProblemError("/parent", "notAllowedChild", "A parent of an allowed type is required")]);
+        }
+        if ((after ?? before) is not null && !type.IsTreePage)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"'{type.Key}' entries aren't placed in a site's tree, so they have no siblings to go after or before.",
+                "Leave out 'after' and 'before'.", [new ProblemError(after is not null ? "/after" : "/before", "badInput", "Not available here")]);
+        }
+    }
+
+    private static string? ResolveSite(OperationContext ctx, string? named, bool isPage)
+    {
+        if (named is { } site)
         {
             if (ctx.Registry.FindServedSite(site) is null)
             {

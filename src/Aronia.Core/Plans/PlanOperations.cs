@@ -546,7 +546,7 @@ internal static class PlanExecutor
                     throw Fail.Conflict(ConflictReason.EntryExists, $"The entry '{id}' is a '{existing.Type}', not a '{step.Create}'.", "Give the step another key.");
                 }
                 var outcome = await UpdateAsync(ctx, id, step.Locale, fields, changeset, Warn, ct).ConfigureAwait(false);
-                if (tracking is not null && mode != "update" && existing.CreatedIn == changeset)
+                if (tracking is not null && mode != "update" && existing.CreatedIn == changeset && outcome != "unchanged")
                 {
                     // An entry this plan created in an earlier chunk: its create step still owns its final state's warnings.
                     var locale = ctx.Schema.FindType(existing.Type) is { } madeType ? EntryLoader.ResolveLocale(ctx, existing, madeType, step.Locale) : step.Locale;
@@ -651,9 +651,9 @@ internal static class PlanExecutor
             hint, extensions: extensions);
     }
 
-    private static EntryRef? Neighbour(JsonNode? target, Func<string, Guid> idOf) => target is null ? null : new EntryRef(Target(target, idOf));
+    internal static EntryRef? Neighbour(JsonNode? target, Func<string, Guid> idOf) => target is null ? null : new EntryRef(Target(target, idOf));
 
-    private static string Mode(PlanStep step)
+    internal static string Mode(PlanStep step)
     {
         var mode = step.Mode ?? "upsert";
         return mode is "upsert" or "create" or "update" ? mode : throw Fail.Usage(UsageReason.BadInput, $"'mode' is '{mode}'; use upsert, create or update.");
@@ -904,7 +904,7 @@ internal static class PlanExecutor
         {
             switch (node)
             {
-                case JsonObject o when o.Count == 1 && (string?)o["$key"] is { } key:
+                case JsonObject o when o.Count == 1 && o["$key"] is { } keyNode && TryString(keyNode, out var key):
                     yield return idOf(key);
                     break;
                 case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
@@ -992,28 +992,62 @@ internal static class PlanExecutor
     }
 
     /// <summary>An asset a plan names with <c>$asset</c>: the blob, the file name, the asset type (null: by the blob's kind), and the asset's other fields.</summary>
-    private sealed record AssetValue(JsonObject Node, string Sha256, string? Name, string? Type, JsonObject Fields);
+    internal sealed record AssetValue(JsonObject Node, string Sha256, string? Name, string? Type, JsonObject Fields);
+
+    /// <summary>The asset type a <c>$asset</c> names, checked to be an asset type of the model.</summary>
+    internal static ContentTypeSchema CheckAssetType(ContentSchema schema, string type) =>
+        schema.FindType(type) is { Manifest.AssetKind: not null } found
+            ? found
+            : throw Fail.Usage(UsageReason.UnknownType, $"'$asset' needs an asset type; '{type}' isn't one in this model.", "Name it with \"type\": \"image\" (an [Asset] type key).");
 
     /// <summary>
     /// <c>{ "$asset": { "sha256": "…", "name": "hero.jpg" }, "alt": "…", "type"?: "image" }</c> (or <c>"$asset": "&lt;sha256&gt;"</c>)
     /// anywhere in field values (08 plans): the CLI uploads the file a plan names (<c>"$asset": "@files/hero.jpg"</c>)
     /// and sends its SHA-256 instead.
     /// </summary>
-    private static IEnumerable<AssetValue> AssetValues(JsonNode? node)
+    internal static IEnumerable<AssetValue> AssetValues(JsonNode? node)
     {
         switch (node)
         {
             case JsonObject o when o.ContainsKey("$asset"):
                 var spec = o["$asset"];
-                var (sha, name) = spec switch
+                string sha;
+                string? name = null;
+                if (spec is JsonValue v && TryString(v, out var text))
                 {
-                    JsonValue v when v.TryGetValue<string>(out var text) && text.StartsWith('@') => throw Fail.Usage(UsageReason.NotSupported,
-                        $"'$asset: {text}' names a file, which the CLI's plan apply uploads; the API takes the uploaded blob's sha256.",
-                        "Apply the plan with aronia apply, or upload the file (POST /uploads) and write { \"$asset\": { \"sha256\": \"…\" } }."),
-                    JsonValue v when v.TryGetValue<string>(out var text) => (text, null),
-                    JsonObject b when (string?)b["sha256"] is { } hash => (hash, (string?)b["name"]),
-                    _ => throw Fail.Usage(UsageReason.BadInput, "'$asset' is an uploaded blob: { \"sha256\": \"…\", \"name\": \"hero.jpg\" } (or the sha256 alone)."),
-                };
+                    if (text.StartsWith('@'))
+                    {
+                        throw Fail.Usage(UsageReason.NotSupported,
+                            $"'$asset: {text}' names a file, which the CLI's plan apply uploads; the API takes the uploaded blob's sha256.",
+                            "Apply the plan with aronia apply, or upload the file (POST /uploads) and write { \"$asset\": { \"sha256\": \"…\" } }.");
+                    }
+                    sha = text;
+                }
+                else if (spec is JsonObject b && b["sha256"] is { } shaNode && TryString(shaNode, out var hash))
+                {
+                    sha = hash;
+                    if (b["name"] is { } nameNode)
+                    {
+                        if (!TryString(nameNode, out var parsedName))
+                        {
+                            throw BadAsset();
+                        }
+                        name = parsedName;
+                    }
+                }
+                else
+                {
+                    throw BadAsset();
+                }
+                string? type = null;
+                if (o["type"] is { } typeNode)
+                {
+                    if (!TryString(typeNode, out var parsedType))
+                    {
+                        throw BadAsset();
+                    }
+                    type = parsedType;
+                }
                 sha = sha.ToLowerInvariant();
                 if (sha.Length != 64 || !sha.All(char.IsAsciiHexDigit))
                 {
@@ -1024,7 +1058,7 @@ internal static class PlanExecutor
                 {
                     fields[key] = value?.DeepClone();
                 }
-                yield return new AssetValue(o, sha, name, (string?)o["type"], fields);
+                yield return new AssetValue(o, sha, name, type, fields);
                 break;
             case JsonObject o:
                 foreach (var (_, value) in o)
@@ -1047,7 +1081,10 @@ internal static class PlanExecutor
         }
     }
 
-    private static Guid AssetId(string sha256, Func<string, Guid> idOf) => idOf("asset:" + sha256);
+    private static ProblemException BadAsset() =>
+        Fail.Usage(UsageReason.BadInput, "'$asset' is an uploaded blob: { \"sha256\": \"…\", \"name\": \"hero.jpg\" } (or the sha256 alone).");
+
+    internal static Guid AssetId(string sha256, Func<string, Guid> idOf) => idOf("asset:" + sha256);
 
     /// <summary>
     /// Upserts the asset entry of each <c>$asset</c> value (one per blob, with a deterministic id, so applying the plan
@@ -1068,10 +1105,7 @@ internal static class PlanExecutor
             var blob = await ctx.Platform.GetBlobAsync(asset.Sha256, ct).ConfigureAwait(false)
                 ?? throw Fail.NotFound(NotFoundReason.Blob, $"'$asset' names the blob {asset.Sha256[..12]}…, which isn't uploaded.", "Upload the file first (aronia apply uploads the files a plan names).");
             var type = asset.Type ?? Media.MediaTypes.Category(blob.MediaType);
-            if (ctx.Schema.FindType(type) is not { Manifest.AssetKind: not null })
-            {
-                throw Fail.Usage(UsageReason.UnknownType, $"'$asset' needs an asset type; '{type}' isn't one in this model.", "Name it with \"type\": \"image\" (an [Asset] type key).");
-            }
+            _ = CheckAssetType(ctx.Schema, type);
             var id = AssetId(asset.Sha256, idOf);
             var assetFields = (JsonObject)asset.Fields.DeepClone();
             assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = asset.Name };
@@ -1158,13 +1192,40 @@ internal static class PlanExecutor
         }
     }
 
-    /// <summary>A step's target: <c>{ "$key": "…" }</c>, <c>{ "id": "…" }</c> or an id.</summary>
-    private static Guid Target(JsonNode node, Func<string, Guid> idOf) => node switch
+    /// <summary>A JSON string, or false for any other shape (never throws on a value of another kind).</summary>
+    internal static bool TryString(JsonNode? node, out string value)
     {
-        JsonObject o when (string?)o["$key"] is { } key => idOf(key),
-        JsonObject o when Guid.TryParse((string?)o["id"], out var id) => id,
-        JsonValue v when Guid.TryParse((string?)v, out var id) => id,
-        _ => throw Fail.Usage(UsageReason.BadRef, $"'{node.ToJsonString()}' isn't a target: use {{ \"$key\": \"…\" }}, {{ \"id\": \"…\" }} or an id."),
+        if (node is JsonValue json && json.GetValueKind() == System.Text.Json.JsonValueKind.String && json.TryGetValue<string>(out var text))
+        {
+            value = text;
+            return true;
+        }
+        value = "";
+        return false;
+    }
+
+    internal static bool TryId(JsonNode? node, out Guid id)
+    {
+        if (TryString(node, out var text))
+        {
+            return Guid.TryParse(text, out id);
+        }
+        id = default;
+        return false;
+    }
+
+    private static ProblemException BadTarget(JsonNode node) =>
+        Fail.Usage(UsageReason.BadRef, $"'{node.ToJsonString()}' isn't a target: use {{ \"$key\": \"…\" }}, {{ \"id\": \"…\" }} or an id.");
+
+    /// <summary>A step's target: <c>{ "$key": "…" }</c>, <c>{ "id": "…" }</c> or an id.</summary>
+    internal static Guid Target(JsonNode node, Func<string, Guid> idOf) => node switch
+    {
+        JsonObject o when o["$key"] is { } keyNode && TryString(keyNode, out var key) => idOf(key),
+        JsonObject o when o["$key"] is { } => throw BadTarget(node),
+        JsonObject o when o["id"] is { } idNode && TryId(idNode, out var id) => id,
+        JsonObject o when o["id"] is { } => throw BadTarget(node),
+        JsonValue v when TryId(v, out var id) => id,
+        _ => throw BadTarget(node),
     };
 
     /// <summary>
@@ -1234,11 +1295,15 @@ internal static class PlanExecutor
     /// (inline Markdown) on to the rich-text field; files (<c>@path</c>, <c>$asset</c>) are the CLI's to read, and a file
     /// reference that leaves the plan's folder is refused.
     /// </summary>
-    private static JsonNode? ResolveKeys(JsonNode? node, Func<string, Guid> idOf, PlanNames names, string? field)
+    internal static JsonNode? ResolveKeys(JsonNode? node, Func<string, Guid> idOf, PlanNames names, string? field, ICollection<string>? linkKeys = null)
     {
         switch (node)
         {
-            case JsonObject o when o.Count == 1 && (string?)o["$key"] is { } key:
+            case JsonObject o when o.Count == 1 && o["$key"] is { } keyNode:
+                if (!TryString(keyNode, out var key))
+                {
+                    throw Fail.Usage(UsageReason.BadRef, $"'{o.ToJsonString()}' isn't a key reference: \"$key\" takes a plan key (a string).");
+                }
                 return JsonValue.Create(idOf(key).ToString());
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue escaping && escaping.TryGetValue<string>(out var path) && IsEscapingFileReference(path):
                 throw Fail.Usage(UsageReason.BadInput, $"The file reference '{path}' must be a relative path inside the plan's folder.",
@@ -1249,7 +1314,7 @@ internal static class PlanExecutor
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
                 // Markdown for a rich-text field: the field's normaliser converts it (Aronia.Content.Markdown), its key
                 // links (aronia:$routes) with the plan's keys (OperationContext.MarkdownKeys); one it can't resolve is refused here.
-                _ = names.KeyLinks(text, field ?? "");
+                _ = names.KeyLinks(text, field ?? "", linkKeys);
                 return o.DeepClone();
             case JsonObject o when o.Count == 1 && o["$html"] is JsonValue htmlText && htmlText.TryGetValue<string>(out var htmlSource) && !IsHtmlFileReference(htmlSource):
                 // HTML for a rich-text field: the field's normaliser converts it (Aronia.Content.Html); links stay external.
@@ -1262,11 +1327,11 @@ internal static class PlanExecutor
                 var copy = new JsonObject();
                 foreach (var (k, v) in o)
                 {
-                    copy[k] = ResolveKeys(v, idOf, names, field ?? k);
+                    copy[k] = ResolveKeys(v, idOf, names, field ?? k, linkKeys);
                 }
                 return copy;
             case JsonArray a:
-                return new JsonArray([.. a.Select(i => ResolveKeys(i, idOf, names, field))]);
+                return new JsonArray([.. a.Select(i => ResolveKeys(i, idOf, names, field, linkKeys))]);
             default:
                 return node?.DeepClone();
         }
@@ -1279,7 +1344,7 @@ internal static class PlanExecutor
 /// other. Register it with <c>AddContentMigration&lt;T&gt;()</c>; run it with <c>migrations.run</c>.
 /// </summary>
 /// <summary>A plan's ids by key (UUIDv5 in its namespace), and the other way, so problems name keys as the plan does.</summary>
-internal sealed class PlanNames
+internal sealed partial class PlanNames
 {
     private readonly PlanDocument _plan;
     private readonly Dictionary<Guid, string> _keys = [];
@@ -1287,24 +1352,44 @@ internal sealed class PlanNames
     /// <summary>Keys whose create step names its entry's id too (an entry made elsewhere, kept under a key: 08).</summary>
     private readonly Dictionary<string, Guid> _explicit = new(StringComparer.Ordinal);
 
-    public PlanNames(PlanDocument plan)
+    public PlanNames(PlanDocument plan, bool throwOnDuplicate = true)
     {
         _plan = plan;
-        foreach (var step in plan.Steps)
+        for (var index = 0; index < plan.Steps.Count; index++)
         {
+            var step = plan.Steps[index];
             if (step.Action == "create" && step is { Key: { } key, Id: { } id })
             {
                 if (_explicit.TryGetValue(key, out var other) && other != id)
                 {
-                    throw Fail.Usage(UsageReason.BadInput, $"The plan gives the key '{key}' two ids ({other} and {id}).", "Give each key one id, or none.");
+                    var ex = Fail.Usage(UsageReason.BadInput, $"The plan gives the key '{key}' two ids ({other} and {id}).", "Give each key one id, or none.");
+                    if (throwOnDuplicate)
+                    {
+                        throw ex;
+                    }
+                    Problem ??= ex;
+                    DuplicateStep ??= index;
+                    continue;
                 }
-                _explicit[key] = id;
+                _explicit.TryAdd(key, id);
             }
         }
     }
 
-    /// <summary>The entries each <c>$markdown</c> value's key links name, parsed once per apply (planning and the steps share it).</summary>
-    private readonly Dictionary<string, Guid[]> _keyLinks = new(StringComparer.Ordinal);
+    /// <summary>The duplicate-key refusal (<c>null</c> unless made with <c>throwOnDuplicate: false</c>).</summary>
+    public ProblemException? Problem { get; private set; }
+
+    /// <summary>The step of the duplicate key that was refused.</summary>
+    public int? DuplicateStep { get; private set; }
+
+    /// <summary>The entries and keys each <c>$markdown</c> value's key links name, parsed once per apply (planning and the steps share it).</summary>
+    private readonly Dictionary<string, (Guid[] Ids, string[] Keys)> _keyLinks = new(StringComparer.Ordinal);
+
+    [System.Text.RegularExpressions.GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex GuidPattern();
+
+    /// <summary>Characters scanned by <see cref="DescribeIds"/> (a plan check's cost test counts it).</summary>
+    internal long DescribeWork { get; private set; }
 
     /// <summary>
     /// The entries a <c>$markdown</c> value's key links (<c>[routes](aronia:$routes)</c>, with an optional anchor) name,
@@ -1314,7 +1399,7 @@ internal sealed class PlanNames
     /// the write refuses it unless that entry exists. Only Markdown with a <c>$</c> can hold one (escapes keep it; there
     /// are no entities).
     /// </summary>
-    public IReadOnlyList<Guid> KeyLinks(string text, string field)
+    public IReadOnlyList<Guid> KeyLinks(string text, string field, ICollection<string>? keys = null)
     {
         if (!text.Contains('$', StringComparison.Ordinal))
         {
@@ -1322,12 +1407,28 @@ internal sealed class PlanNames
         }
         if (_keyLinks.TryGetValue(text, out var known))
         {
-            return known;
+            if (keys is not null)
+            {
+                foreach (var key in known.Keys)
+                {
+                    keys.Add(key);
+                }
+            }
+            return known.Ids;
         }
+        var ids = new List<Guid>();
+        var found = new List<string>();
         MarkdownResult parsed;
         try
         {
-            parsed = Markdown.ToRichText(text, int.MaxValue, key => IdOf(key));
+            parsed = Markdown.ToRichText(text, int.MaxValue, key =>
+            {
+                var id = IdOf(key);
+                ids.Add(id);
+                found.Add(key);
+                keys?.Add(key);
+                return id;
+            });
         }
         catch (MarkdownTooLargeException)
         {
@@ -1340,7 +1441,9 @@ internal sealed class PlanNames
             throw Fail.Usage(UsageReason.BadInput, $"'{field}' has a key link{place} that can't name a key.",
                 $"A key link is {Markdown.KeyLinkPrefix}<key> (with an optional #anchor), and its key has no whitespace, control characters, or any of #<>\\()[]`|. Link to such an entry by {Markdown.InternalLinkScheme}<id>.");
         }
-        return _keyLinks[text] = [.. parsed.Links.Where(l => l.Key is not null).Select(l => Guid.Parse(l.Id))];
+        var cached = (ids.ToArray(), found.ToArray());
+        _keyLinks[text] = cached;
+        return cached.Item1;
     }
 
     public Guid IdOf(string key)
@@ -1352,14 +1455,26 @@ internal sealed class PlanNames
         return id;
     }
 
+    /// <summary>Replaces each id of the plan's keys in a message with <c>key (id)</c>, by looking up the ids in the text (never every key).</summary>
+    public string DescribeIds(string text)
+    {
+        if (text.Length == 0)
+        {
+            return text;
+        }
+        DescribeWork += text.Length;
+        return GuidPattern().Replace(text, match =>
+            Guid.TryParse(match.Value, out var id) && _keys.TryGetValue(id, out var key) ? $"{key} ({match.Value})" : match.Value);
+    }
+
     /// <summary>How a problem names the step: its action and its key or target (<c>set 'home'</c>).</summary>
     public string Describe(PlanStep step, int index)
     {
         var target = step.Key ?? (step.Set ?? step.Move ?? step.Delete ?? step.Unpublish) switch
         {
-            JsonObject o when (string?)o["$key"] is { } key => key,
-            JsonObject o when Guid.TryParse((string?)o["id"], out var id) => Name(id),
-            JsonValue v when Guid.TryParse((string?)v, out var id) => Name(id),
+            JsonObject o when o["$key"] is { } keyNode && PlanExecutor.TryString(keyNode, out var key) => key,
+            JsonObject o when PlanExecutor.TryId(o["id"], out var id) => Name(id),
+            JsonValue v when PlanExecutor.TryId(v, out var id) => Name(id),
             _ => step.Id is { } id ? Name(id) : null,
         };
         return $"Step {index} ({step.Action}{(target is null ? "" : $" '{target}'")})";
@@ -1368,11 +1483,7 @@ internal sealed class PlanNames
     /// <summary>The problem with the step named, and every id of the plan's keys in it shown with its key.</summary>
     public ProblemException Annotate(ProblemException ex, PlanStep step, int index)
     {
-        var detail = ex.Problem.Detail ?? "";
-        foreach (var (id, key) in _keys)
-        {
-            detail = detail.Replace(id.ToString(), $"{key} ({id})", StringComparison.OrdinalIgnoreCase);
-        }
+        var detail = DescribeIds(ex.Problem.Detail ?? "");
         return new ProblemException(ex.Problem with { Detail = $"{Describe(step, index)}: {detail}" });
     }
 
