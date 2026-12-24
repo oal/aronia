@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import { RichText, useEditable, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
+import { FieldHint, RichText, useEditable, usePreview, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
 import type { LandingPage as LandingPageEntry, Schema } from "../aronia.gen";
 import { ArticleCard } from "../components/ArticleCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
@@ -19,18 +19,22 @@ export const SectionNavContext = createContext<SectionNav | null>(null);
 export function LandingPage({ entry, page }: TemplateProps<Schema, "landingPage">) {
   const { heading, summary, body } = entry.fields;
   const editable = useEditable();
+  const preview = usePreview() !== null;
   const nav = useContext(SectionNavContext);
   if (page.breadcrumbs.length === 0) return <FrontPage entry={entry} />;
   return (
     <article className="text-page">
       <header className="page-header">
         <Breadcrumbs crumbs={page.breadcrumbs} locale={entry.locale} />
-        <h1 {...editable(entry, "heading")}>{heading}</h1>
-        {summary !== null && <p className="summary" {...editable(entry, "summary")}>{summary}</p>}
+        <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
+        {(summary !== null || preview) && (
+          <p className="summary" {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
+        )}
       </header>
       <div className={nav !== null ? "page-layout has-aside" : "page-layout"}>
         <div className="body prose" {...editable(entry, "body")}>
           <RichText value={body} />
+          <FieldHint of={entry} field="body" />
         </div>
         {nav !== null && <SectionNavigation nav={nav} current={entry.id} locale={entry.locale} />}
       </div>
@@ -65,6 +69,7 @@ function SectionNavigation({ nav, current, locale }: { nav: SectionNav; current:
 function FrontPage({ entry }: { entry: LandingPageEntry }) {
   const { heading, summary, body } = entry.fields;
   const editable = useEditable();
+  const preview = usePreview() !== null;
   const words = wordsOf(entry.locale);
   const articles = useContext(LatestArticles).slice(0, 3);
   const journal = useContext(SiteChromeContext)?.journal ?? null;
@@ -74,14 +79,17 @@ function FrontPage({ entry }: { entry: LandingPageEntry }) {
         <div className="front-intro-inner">
           <h1 className="front-name" {...editable(entry, "heading")}>
             {heading}
+            <FieldHint of={entry} field="heading" />
           </h1>
-          {summary !== null && (
+          {(summary !== null || preview) && (
             <p className="front-line" {...editable(entry, "summary")}>
               {summary}
+              <FieldHint of={entry} field="summary" />
             </p>
           )}
           <div className="body prose" {...editable(entry, "body")}>
             <RichText value={body} />
+            <FieldHint of={entry} field="body" />
           </div>
         </div>
       </section>

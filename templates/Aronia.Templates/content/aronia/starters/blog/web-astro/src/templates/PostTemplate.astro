@@ -1,6 +1,7 @@
 ---
 // A post.
 import { editableFor, stegaClean } from "@aronia-cms/astro";
+import FieldHint from "@aronia-cms/astro/FieldHint.astro";
 import Image from "@aronia-cms/astro/Image.astro";
 import RichText from "@aronia-cms/astro/RichText.astro";
 import { toPlainText } from "@aronia-cms/richtext";
@@ -35,8 +36,8 @@ const credit = photos?.items[0]?.fields.credit;
     <p class="meta">
       <a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} />{author !== null && <> · {author.fields.name}</>} · {minutes} min read
     </p>
-    <h1 {...editable(entry, "heading")}>{heading}</h1>
-    <p {...editable(entry, "summary")}>{summary}</p>
+    <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
+    <p {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
   </header>
   {hero !== null && (
     <figure class="wrap hero" {...editable(entry, "hero")}>
@@ -45,6 +46,7 @@ const credit = photos?.items[0]?.fields.credit;
     </figure>
   )}
   <RichText value={body} of={entry} field="body" class="text body" components={{ box: BoxView }} />
+  <FieldHint of={entry} field="body" />
   <footer class="text">
     {tags.length > 0 && <p class="row tags">Tagged {tags.map((tag) => <a href={tag.sys.url}>{tag.sys.title}</a>)}</p>}
     {author?.fields.bio && <p class="author">{author.fields.bio}</p>}

@@ -1,6 +1,7 @@
 ---
 // A page of text, such as About.
 import { editableFor } from "@aronia-cms/astro";
+import FieldHint from "@aronia-cms/astro/FieldHint.astro";
 import RichText from "@aronia-cms/astro/RichText.astro";
 import type { PageProps } from "../blog";
 
@@ -8,12 +9,16 @@ type Props = PageProps<"page">;
 
 const { entry } = Astro.props;
 const { heading, summary, body } = entry.fields;
-const editable = editableFor(Astro.locals.aronia.preview);
+const preview = Astro.locals.aronia.preview;
+const editable = editableFor(preview);
 ---
 <article>
   <header class="text intro">
-    <h1 {...editable(entry, "heading")}>{heading}</h1>
-    {summary !== null && <p {...editable(entry, "summary")}>{summary}</p>}
+    <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
+    {(summary !== null || preview !== null) && (
+      <p {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
+    )}
   </header>
   <RichText value={body} class="text body" />
+  <FieldHint of={entry} field="body" />
 </article>

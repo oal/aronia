@@ -5,10 +5,10 @@
 <div class="listing">
     <header class="page-header">
         <Breadcrumbs />
-        <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading</h1>
-        @if (Entry.Intro is not null)
+        <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading@Hint(p => p.Heading)</h1>
+        @if (Entry.Intro is not null || Request.Preview is not null)
         {
-            <p class="summary" @attributes="Edit(p => p.Intro)">@Entry.Intro</p>
+            <p class="summary" @attributes="Edit(p => p.Intro)">@Entry.Intro@Hint(p => p.Intro)</p>
         }
     </header>
     @if (_articles.Count > 0)

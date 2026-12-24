@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import type { JsonLdContext, JsonLdInput } from "@aronia-cms/client";
 import { toPlainText } from "@aronia-cms/richtext";
-import { ComponentItem, Image, RichText, stegaClean, useEditable, type ComponentViewProps, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
+import { ComponentItem, FieldHint, Image, RichText, stegaClean, useEditable, usePreview, type ComponentViewProps, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
 import type { Article, Quote, Schema } from "../aronia.gen";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { FactBox } from "../components/FactBox";
@@ -30,6 +30,7 @@ function PullQuote({ fields, edit }: ComponentViewProps<Quote>) {
 export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
   const { heading, summary, publishedOn, kind, body, author, hero, tags, factBox } = entry.fields;
   const editable = useEditable();
+  const preview = usePreview() !== null;
   const words = wordsOf(entry.locale);
   // From GraphQL: the author whole (the resolve's stub has only its title) and each tag's label.
   const details = useContext(ArticleDetailsContext)?.entry;
@@ -40,8 +41,10 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
       <header className="article-header">
         <Breadcrumbs crumbs={page.breadcrumbs} locale={entry.locale} />
         <p className={`eyebrow kind kind-${kind}`}>{words.kinds[kind]}</p>
-        <h1 {...editable(entry, "heading")}>{heading}</h1>
-        {summary !== null && <p className="summary" {...editable(entry, "summary")}>{summary}</p>}
+        <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
+        {(summary !== null || preview) && (
+          <p className="summary" {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
+        )}
         <p className="byline">
           {/* The author is a reference stub: its title is enough for a byline. */}
           {author !== null && <span className="author">{`${words.by} ${author.sys.title ?? ""}`}</span>}
@@ -57,6 +60,7 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
       <div className={factBox !== null ? "article-layout has-aside" : "article-layout"}>
         <div className="body prose" {...editable(entry, "body")}>
           <RichText value={body} of={entry} field="body" components={{ quote: PullQuote }} />
+          <FieldHint of={entry} field="body" />
         </div>
         <PageLocale value={entry.locale}>
           <ComponentItem value={factBox} of={entry} field="factBox" components={{ factBox: FactBox }} />

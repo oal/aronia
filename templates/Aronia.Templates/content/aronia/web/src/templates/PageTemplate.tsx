@@ -1,4 +1,4 @@
-import { RichText, useEditable, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
+import { FieldHint, RichText, useEditable, usePreview, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
 import type { Page, Schema } from "../aronia.gen";
 
 /**
@@ -9,15 +9,18 @@ import type { Page, Schema } from "../aronia.gen";
 export function PageTemplate({ entry }: TemplateProps<Schema, "page">) {
   const { heading, summary, body } = entry.fields;
   const editable = useEditable();
+  const preview = usePreview() !== null;
   return (
     <article>
-      <h1 {...editable(entry, "heading")}>{heading}</h1>
-      {summary !== null && (
+      <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
+      {(summary !== null || preview) && (
         <p className="summary" {...editable(entry, "summary")}>
           {summary}
+          <FieldHint of={entry} field="summary" />
         </p>
       )}
       <RichText value={body} className="body" />
+      <FieldHint of={entry} field="body" />
     </article>
   );
 }
