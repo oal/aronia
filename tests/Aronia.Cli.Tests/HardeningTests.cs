@@ -347,6 +347,69 @@ public sealed class HardeningTests : IDisposable
     }
 
     [Fact]
+    public async Task A_question_asked_after_stdin_ends_is_refused_and_the_server_exits()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _env["ARONIA_TOKEN"] = "aru_secret_token_value";
+        var catalog = Catalog("/api/authoring/v1/reviews");
+        var operation = catalog["items"]![0]!;
+        operation["effect"] = "write";
+        operation["http"]!["method"] = "POST";
+        operation["mcpTool"] = new JsonObject { ["name"] = "request_review", ["description"] = "Ask for a review." };
+        var answering = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _respond = async (request, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/meta", StringComparison.Ordinal)) return Json(Meta());
+            if (path.EndsWith("/operations", StringComparison.Ordinal)) return Json(catalog);
+            answering.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+            return Json(new JsonObject { ["id"] = "1", ["title"] = "Autumn", ["review"] = new JsonObject { ["approvalPath"] = "/admin/changesets/1" } });
+        };
+        var input = Channel.CreateUnbounded<string?>();
+        using var output = new StringWriter();
+        var written = TextWriter.Synchronized(output);
+        var context = Context(TextWriter.Null, TextWriter.Null);
+        using var connection = Connection.Open(context, new CliOutput(context, OutputFormat.Json), "http://localhost:5999", agent: true);
+        var server = new McpServer(connection, new ChannelReader(input.Reader), written, context, () => new System.CommandLine.RootCommand());
+        var run = server.RunAsync(ct);
+        string Written()
+        {
+            lock (written)
+            {
+                return output.ToString();
+            }
+        }
+        async Task SendAsync(string message, string until)
+        {
+            await input.Writer.WriteAsync(message, ct);
+            for (var i = 0; !Written().Contains(until, StringComparison.Ordinal); i++)
+            {
+                Assert.True(i < 500, $"no {until} in: {Written()}");
+                await Task.Delay(20, ct);
+            }
+        }
+        await SendAsync("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"url":{}}}}}""", "\"id\":1");
+        await input.Writer.WriteAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"request_review","arguments":{}}}""", ct);
+        await answering.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        input.Writer.Complete();
+        // The order that used to hang: the server has seen stdin end before the call gets to its question.
+        for (var i = 0; !server.InputEnded; i++)
+        {
+            Assert.True(i < 500, "the server never saw standard input end.");
+            await Task.Delay(20, ct);
+        }
+        release.TrySetResult();
+        Assert.Equal(0, await run.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        var responses = Written().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => JsonNode.Parse(l)!.AsObject()).ToList();
+        Assert.DoesNotContain(responses, r => (string?)r["method"] == "elicitation/create");
+        var result = JsonNode.Parse((string)responses.Single(r => (int?)r["id"] == 2)!["result"]!["content"]![0]!["text"]!)!;
+        Assert.Equal("http://localhost:5999/admin/changesets/1", (string?)result["approvalUrl"]);
+        Assert.False((bool?)result["approval"]!["elicited"]);
+    }
+
+    [Fact]
     public void Catalog_paths_on_the_host_pass_the_rule()
     {
         Assert.True(CatalogPaths.IsHostPath("/api/authoring/v1/entries/{entry}/publish"));

@@ -337,9 +337,12 @@ responses in every site (`purgeType`: `s:{site}`, `x:{site}` and the type's list
   label and description are the group's English texts, and `Labels.*.resx` translate them under `visibility:{key}` and
   `visibility:{key}:description`. An earlier name is on the group's own attribute (`[RenamedFrom]` takes types and
   members).
-- `ARN0036` refuses a group name that isn't lowercase letters, digits and hyphens starting with a letter, the reserved
-  names (`public`, `signedIn`, `nobody`), a group declared twice or renamed from one still declared, and on a type: a
-  name that isn't declared, `public`, `signedIn` beside groups, or the attribute on a component.
+- `ARN0036` refuses a group name that isn't 1 to 64 ASCII characters: a lowercase ASCII letter, then ASCII letters,
+  digits and hyphens; the reserved names (`public`, `signedIn`, `nobody`), a group declared twice or renamed from one still
+  declared, and on a type: a name that isn't declared, `public`, `signedIn` beside groups, or the attribute on a component.
+  Every group name an operation, a read token, a visitor header or content visibility takes is ASCII only too (1 to 64
+  ASCII characters without spaces, `|`, `&` or `,`; one outside is `usage`/`badInput` naming it), with or without declared
+  groups.
 
 #### Computed values' rules
 
@@ -369,7 +372,8 @@ private string? ComputeMemberTeaser() => MemberText?.Split('.')[0];
 - **`[PersonalData]`**: withheld from the assistant. Sync leaves computed values out and computes them again from the scrubbed fields, so a
   `Placeholder` is refused (`ARN0029`).
 - **`[RequiresPermission]`**: a webhook's documents leave it out for a reader without the permission ([10](10-platform.md#webhooks)). Nobody writes a computed value.
-- A computed value is never filtered, sorted or counted by, searched or taken as a title, with rules or without.
+- A computed value is never filtered, sorted or counted by, searched or taken as a title, with rules or without; `[Searchable]`,
+  `[Filterable]`, `[Sortable]`, `[Retired]` and `[RenamedFrom]` on one are `ARN0025`, naming the attribute.
 - The manifest has them on `types[].computed`. Changing one is planned as a field's is and builds no document again.
 
 ## The schema manifest
@@ -988,7 +992,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0022` | A plain object type can't be a field: it contains itself, can't be constructed, or shares its name with another plain object |
 | `ARN0023` | A field is a `JsonElement` (a warning: an escape hatch with no schema) |
 | `ARN0024` | An enum type can't be a field: `[Flags]`, two members with one value, no members, or its name is taken by another enum |
-| `ARN0025` | A `[Computed]` property isn't a public get-only primitive (or list of them) on an entry type, its key is taken, or it has a `[Visibility]` and isn't `partial` with a private `Compute…` method ([Computed values' rules](#computed-values-rules)) |
+| `ARN0025` | A `[Computed]` property isn't a public get-only primitive (or list of them) on an entry type, its key is taken, it has a `[Visibility]` and isn't `partial` with a private `Compute…` method, or it has `[Searchable]`, `[Filterable]`, `[Sortable]`, `[Retired]` or `[RenamedFrom]` ([Computed values' rules](#computed-values-rules)) |
 | `ARN0026` | `[Singleton]` is on a type that isn't an entry or page type, or its `Key` doesn't name a required, invariant text field |
 | `ARN0027` | *M9-B1*: a generated name is taken: two interfaces share a C# name, or a GraphQL name the schema derives (a type's `…Where`, `…Sort`, `…Connection` or `…CountBy`, a component field's union, a root field, a type that counts return) would name two things, or a field's key is one its GraphQL type uses itself (`id`, `locale`, `sys`, an asset's `url`…, a component's `key`). See [06](06-api.md#graphql)'s naming rule. |
 | `ARN0028` | *M10-B*: `[PersonalData]` is on a field inside a component or plain object; mark the entry type's own field |

@@ -293,7 +293,14 @@ As built (M6-B):
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
   and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
   host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
-  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
+  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume. Each child runs in a process
+  group of its own on Linux and macOS (through the CLI's hidden wrapper that calls `setpgid`): `aronia dev` gives the
+  wrapper a stdin pipe it keeps open, and the wrapper gives the real child another that stays open and empty, so a child in the
+  background group doesn't get SIGTTIN on the terminal, and a watcher that ends with its stdin (esbuild's, Tailwind's) keeps running. Stopping sends SIGTERM to each group (or to the wrapper before its group
+  exists), gives it two seconds, then SIGKILLs what is left, and waits until the groups have ended (bounded). If the
+  parent dies or its terminal closes, the wrapper reads end-of-file on its pipe, sends its group SIGTERM, waits, then
+  SIGKILLs it. `npm install` is tracked in the same list. Windows kills the tree and waits. Only the groups this run
+  started are signalled; a command missing from the `PATH` is `not_found`/`commandNotFound`.
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
   - A seed that fails is printed (`Seed: … failed: …`, with the problem's hint) and the rest keeps running, so the

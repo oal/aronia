@@ -91,7 +91,8 @@ public sealed partial class RemoteMcpTests
             Assert.Equal(0, (int)(await kari.GetJson("passkeys")).Expect(HttpStatusCode.OK).Json["signIn"]!["passkeys"]!);
             // No passkey of her own from this session: it would be a lasting second factor the provider never vouched for.
             var refused = (await kari.PostJson("passkeys/options")).Problem(HttpStatusCode.Forbidden, "refused", "stepUpRequired");
-            Assert.Contains("invitation or recovery link", (string?)refused["hint"], StringComparison.Ordinal);
+            Assert.Contains("recovery link", (string?)refused["hint"], StringComparison.Ordinal);
+            Assert.DoesNotContain("invitation", (string?)refused["hint"], StringComparison.OrdinalIgnoreCase);
             (await kari.PostJson("passkeys", new JsonObject { ["credential"] = "{}" })).Problem(HttpStatusCode.Forbidden, "refused", "stepUpRequired");
             (await kari.PostJson($"changesets/{changeset}/approve", new JsonObject { ["contentHash"] = hash })).Problem(HttpStatusCode.Forbidden, "refused", "stepUpRequired");
         }

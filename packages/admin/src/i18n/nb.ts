@@ -349,7 +349,7 @@ export const nb: Catalog = {
   "passkeys.confirm.here": "Du logget inn her med denne passnøkkelen, så du blir logget ut her også, og i alle andre nettlesere der du brukte den til å logge inn eller bekrefte at det var deg.",
   "passkeys.last.title": "Dette er din siste måte å logge inn på",
   "passkeys.last.text":
-    "Uten den kan du bare logge inn igjen via en gjenopprettingslenke på e-post (der denne tjenesten sender e-post og tillater gjenoppretting for deg) eller en ny invitasjon fra en administrator. Legg til en ny passnøkkel først hvis du kan.",
+    "Uten den kan du bare logge inn igjen via en gjenopprettingslenke: på e-post der denne tjenesten sender det, eller fra en administrator. Legg til en ny passnøkkel først hvis du kan.",
   "passkeys.last.remove": "Fjern den likevel",
   "passkeys.last.keep": "Behold den",
   "passkeys.add.title": "Legg til en passnøkkel",
