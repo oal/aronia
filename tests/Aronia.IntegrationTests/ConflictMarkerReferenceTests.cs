@@ -127,6 +127,9 @@ public sealed class ConflictMarkerReferenceTests
             ["resolutions"] = new JsonArray(new JsonObject { ["field"] = "related", ["take"] = "theirs" }),
         })).Expect(HttpStatusCode.OK).Json;
         Assert.DoesNotContain(resolved["draft"]!["conflicts"]!.AsArray(), m => (string?)m!["field"] == "related");
+        var author = resolved["draft"]!["conflicts"]!.AsArray().OfType<JsonObject>().Single(m => (string?)m["field"] == "author");
+        Stub(author["mine"], "Per Mine");
+        Stub(author["theirs"], "Ola Theirs");
         await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
         {
             var draft = (await session.Content.GetDraftsAsync(Guid.Parse(article), Ct))
@@ -137,6 +140,46 @@ public sealed class ConflictMarkerReferenceTests
         }
         var read = await Cs.EntryAsync(host, article, changeset);
         Stub(read["fields"]!["related"], "Their target", "/en/their-target");
+    }
+
+    [Fact]
+    public async Task Updating_another_field_keeps_markers_with_reference_titles()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (article, changeset, authors, _, targets) = await ConflictAsync(host);
+        var written = (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["memberNote"] = "A note" })).Expect(HttpStatusCode.OK).Json;
+        var markers = written["draft"]!["conflicts"]!.AsArray().OfType<JsonObject>().ToDictionary(m => (string)m["field"]!);
+        Assert.Equal(7, markers.Count);
+        Stub(markers["author"]!["mine"], "Per Mine");
+        Stub(markers["author"]!["theirs"], "Ola Theirs");
+        Assert.Equal(authors[2], (string?)markers["author"]!["mine"]!["id"]);
+        Stub(markers["related"]!["mine"], "Mine target", "/en/mine-target");
+        Stub(markers["sections"]!["theirs"]![0]!["fields"]!["callToAction"]!["ref"], "Their target", "/en/their-target");
+        await using var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct);
+        var drafts = await session.Content.GetDraftsAsync(Guid.Parse(article), Ct);
+        var stored = drafts.Where(d => d.ChangesetId == Guid.Parse(changeset)).SelectMany(d => d.Conflicts.OfType<JsonObject>())
+            .ToDictionary(m => (string)m["field"]!);
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["id"] = authors[2], ["type"] = "author" }, stored["author"]!["mine"]));
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["id"] = targets[1], ["type"] = "article" }, stored["related"]!["theirs"]));
+    }
+
+    [Fact]
+    public async Task Updating_another_field_expands_markers_with_the_same_statements_as_without_them()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Counts Postgres round trips; the core reads the same on both.");
+        await using var host = await Hosts.StartAsync();
+        var (article, changeset, _, _, _) = await ConflictAsync(host);
+        var withMarkers = await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+            (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["memberNote"] = "With markers" })).Expect(HttpStatusCode.OK));
+        (await host.Authoring.PostJson($"entries/{article}/conflicts", new JsonObject
+        {
+            ["changeset"] = changeset,
+            ["resolutions"] = new JsonArray([.. new[] { "heading", "summary", "author", "tags", "related", "callToAction", "sections" }
+                .Select(f => (JsonNode)new JsonObject { ["field"] = f, ["take"] = "mine" })]),
+        })).Expect(HttpStatusCode.OK);
+        var withoutMarkers = await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+            (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["memberNote"] = "Without markers" })).Expect(HttpStatusCode.OK));
+        Assert.Equal(withoutMarkers, withMarkers);
     }
 
     [Fact]

@@ -193,8 +193,8 @@ public static class ReferenceExpander
     /// </summary>
     internal const int MaxSharedSize = 4_000_000;
 
-    /// <summary>What is left of a value's shared components.</summary>
-    private struct Room
+    /// <summary>What is left of a value's (or a group of values') shared components.</summary>
+    private sealed class Room
     {
         public int Components;
         public long Size;
@@ -227,17 +227,47 @@ public static class ReferenceExpander
     /// each round loads what all of them still need in one call, so a page costs one lookup per level of shared
     /// components, not one per item.
     /// </summary>
-    public static async ValueTask ExpandAllAsync(ContentSchema schema, IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, Loader load, ExpandOptions options, CancellationToken ct)
+    public static ValueTask ExpandAllAsync(ContentSchema schema, IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, Loader load, ExpandOptions options, CancellationToken ct) =>
+        ExpandAllAsync(schema, targets, load, options, ct, null);
+
+    /// <param name="groups">
+    /// When set, each target's index names the allowance it uses: targets in one group share one room of shared
+    /// components and size. Null gives each target its own allowance.
+    /// </param>
+    internal static async ValueTask ExpandAllAsync(ContentSchema schema, IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, Loader load, ExpandOptions options,
+        CancellationToken ct, IReadOnlyList<int>? groups)
     {
         var known = new Dictionary<Guid, ReferencedEntry>();
         var left = new Room[targets.Count];
-        Array.Fill(left, new Room { Components = MaxShared, Size = MaxSharedSize });
+        if (groups is null)
+        {
+            for (var i = 0; i < left.Length; i++)
+            {
+                left[i] = new Room { Components = MaxShared, Size = MaxSharedSize };
+            }
+        }
+        else
+        {
+            var shared = new Dictionary<int, Room>();
+            for (var i = 0; i < left.Length; i++)
+            {
+                if (!shared.TryGetValue(groups[i], out var room))
+                {
+                    shared[groups[i]] = room = new Room { Components = MaxShared, Size = MaxSharedSize };
+                }
+                left[i] = room;
+            }
+        }
         for (var round = 0; round <= MaxDepth; round++)
         {
             if (round == MaxDepth)
             {
                 // The references and embedded components in the deepest level, without the shared components there.
-                Array.Clear(left);
+                foreach (var room in left)
+                {
+                    room.Components = 0;
+                    room.Size = 0;
+                }
             }
             var wanted = new HashSet<Guid>();
             var whole = new HashSet<Guid>();

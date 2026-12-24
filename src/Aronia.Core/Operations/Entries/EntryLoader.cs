@@ -596,6 +596,8 @@ internal static partial class EntryLoader
         // shared components, however many markers there are. Markers are copies (a view of what is stored), expanded for
         // the reader only.
         var targets = new List<(IFieldSet Set, JsonObject Values)> { (type, fields) };
+        // All the entry's markers together get one allowance of shared components and size (the fields get their own).
+        var groups = new List<int> { 0 };
         var expandedMarkers = new List<(JsonObject Marker, string Key, string Field, JsonObject Holder)>();
         foreach (var marker in conflicts?.OfType<JsonObject>() ?? [])
         {
@@ -611,11 +613,12 @@ internal static partial class EntryLoader
                 }
                 var holder = new JsonObject { [fieldKey] = marker[key]!.DeepClone() };
                 targets.Add((type, holder));
+                groups.Add(1);
                 expandedMarkers.Add((marker, key, fieldKey, holder));
             }
         }
         await ReferenceExpander.ExpandAllAsync(ctx.Schema, targets, StubLoader(ctx, entry.SiteId, readLocale),
-            new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct).ConfigureAwait(false);
+            new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct, groups).ConfigureAwait(false);
         foreach (var (marker, key, fieldKey, holder) in expandedMarkers)
         {
             marker[key] = holder[fieldKey]?.DeepClone();

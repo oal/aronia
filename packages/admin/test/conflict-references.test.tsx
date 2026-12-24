@@ -149,6 +149,55 @@ describe("a conflict on a reference", () => {
     expect(speaker.textContent).not.toContain(authors[2]!.id);
   });
 
+  it("keeps a marker's reference titles after saving another field", async () => {
+    const scratch = markerScratch(0, 1);
+    const conflicts = scratch.sys!["conflicts"] as Json[];
+    let fields = { ...scratch.values } as { [key: string]: Json };
+    let revision = 1;
+    let patches = 0;
+    const handler = formHost(scratch, (call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      const body = call.body as { set?: { [key: string]: Json } } | null;
+      if (path === `${BASE}/entries/${SAMPLE_ID}` && call.method === "PATCH") {
+        patches++;
+        fields = { ...fields, ...(body?.set ?? {}) };
+        revision++;
+        const entry = entryBody(fields) as { [key: string]: Json };
+        return {
+          status: 200,
+          body: {
+            entry: { ...entry, sys: { ...(entry["sys"] as { [key: string]: Json }), revision, conflicts } },
+            draft: { revision, changedFields: Object.keys(body?.set ?? {}), conflicts },
+            warnings: [],
+          },
+        };
+      }
+      if (path === `${BASE}/entries/${SAMPLE_ID}` && call.method === "GET") {
+        const entry = entryBody(fields) as { [key: string]: Json };
+        return { status: 200, body: { ...entry, sys: { ...(entry["sys"] as { [key: string]: Json }), revision, conflicts } } };
+      }
+      return undefined;
+    });
+    render(
+      <FakeAdmin services={servicesFor(fakeHost(handler))} queries={testQueryClient()}>
+        <StoryRouter path="/entries/sample">
+          <ScratchForm scratch={scratch} />
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    const title = await screen.findByRole("textbox", { name: /^Title/ });
+    fireEvent.change(title, { target: { value: "A new title" } });
+    fireEvent.blur(title);
+    await waitFor(() => expect(patches).toBe(1), { timeout: 3000 });
+    const speaker = await marker("speaker");
+    expect(speaker.textContent).toContain("Kari (/authors/kari-nordmann)");
+    expect(speaker.textContent).toContain("Kari (/authors/kari-hansen)");
+    expect(speaker.textContent).not.toContain(authors[1]!.id);
+    const hosts = await marker("hosts");
+    expect(hosts.textContent).toContain("Kari (/authors/kari-nordmann)");
+    expect(hosts.textContent).toContain("Kari (/authors/kari-hansen)");
+  });
+
   it("tells apart two entries with one title in an autosave conflict on a reference, where the saved side has its title", async () => {
     const scratch = scratchOf([{ key: "speaker", kind: "ref", targets: ["author"], label: "Speaker", nullable: true }], { speaker: null });
     showWithSavedConflict(scratch, { title: "Garden talk in April", speaker: ref(authors[0]!) });

@@ -548,9 +548,11 @@ comes due.
   records a `move` change (the new parent and sort key), applied when the changeset publishes.
 - **Conflict markers** live on the draft (`conflicts`: `field`, `base` (the version the draft's value was based on),
   `published` (the version that changed it), `theirs`, `mine`, `at`) and come back in write results as
-  `draft.conflicts`. What is stored in a marker is the plain field value; `entries.get` expands references in a marker's
-  `theirs` and `mine` to the same stubs as the entry's own fields, in the same reads (never stored, so resolving a marker
-  writes the plain reference), while write results' `draft.conflicts` keep the plain values. Every publish rebases the other drafts of each part it changes, in the same transaction: a field
+  `draft.conflicts`. What is stored in a marker is the plain field value; `entries.get`, write results' `draft.conflicts`
+  and (for a marker's `base` version) `entries.getVersion` expand references in a marker's sides to the same stubs as the
+  entry's own fields, with the lookup the read or write result makes anyway; all of an entry's markers share one allowance
+  of shared components and size. The expanded stubs are never stored, so resolving a marker writes the plain reference.
+  Every publish rebases the other drafts of each part it changes, in the same transaction: a field
   set to the draft's value leaves the draft, a field changed to something else gets a marker (`entry.draftRebased`).
   An entry publish or changeset publish with markers on its drafts fails with `conflict`/`fieldConflict`, naming the
   fields with both values. `drafts.resolveConflicts` resolves them: `mine` (keep the draft's value, now based on the
