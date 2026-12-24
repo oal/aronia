@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { JsonValue } from "@aronia-cms/client";
-import { FieldChanges } from "../src/components/FieldDiff.js";
+import { FieldChanges, type Titles } from "../src/components/FieldDiff.js";
 import { FakeAdmin, fakeHost, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { I18nProvider, type UiLanguage } from "../src/i18n/i18n.js";
 import { groupChanges, type Change } from "../src/model/diff.js";
@@ -25,8 +25,12 @@ const manifest: JsonValue = {
         { key: "seo", kind: "object", object: "Seo", label: "Search engines" },
         { key: "sections", kind: "components", components: ["hero", "faq"], label: "Sections" },
         { key: "file", kind: "blob", label: "File" },
+        { key: "more", kind: "link", label: "Read more" },
+        { key: "menu", kind: "object", object: "Menu", label: "Menu" },
+        { key: "cta", kind: "component", components: ["button"], label: "Button" },
       ],
     },
+    { key: "button", kind: "component", label: "Button", titleField: "label", fields: [{ key: "label", kind: "text", label: "Label" }, { key: "to", kind: "link", label: "Goes to" }] },
     { key: "hero", kind: "component", label: "Hero", titleField: "headline", fields: [{ key: "headline", kind: "text", label: "Headline" }, { key: "tone", kind: "enum", enum: "Tone", label: "Tone" }] },
     {
       key: "faq",
@@ -40,6 +44,7 @@ const manifest: JsonValue = {
     },
   ],
   objects: [
+    { name: "Menu", fields: [{ key: "first", kind: "link", label: "First link" }] },
     { name: "Seo", fields: [{ key: "metaTitle", kind: "text", label: "Meta title" }, { key: "noIndex", kind: "boolean", label: "Hide from search" }] },
     { name: "Question", fields: [{ key: "question", kind: "text", label: "Question" }, { key: "answer", kind: "text", label: "Answer" }] },
   ],
@@ -69,7 +74,7 @@ const changes: Change[] = [
   { path: "sections[k:f2].items#order", before: [{ key: "q8" }, { key: "q9" }], after: [{ key: "q9" }, { key: "q8" }], component: null },
 ];
 
-function show(lang: UiLanguage, list: Change[] = changes) {
+function show(lang: UiLanguage, list: Change[] = changes, titles: Titles = new Map()) {
   const model = readForm(manifest, lang);
   // A file's thumbnail, read through uploads.file.
   const host = fakeHost((call) => (call.path.startsWith("/api/authoring/v1/uploads/") && call.path.includes("/file") ? { status: 200, body: "image" } : undefined));
@@ -77,7 +82,7 @@ function show(lang: UiLanguage, list: Change[] = changes) {
     <FakeAdmin services={servicesFor(host)} queries={testQueryClient()}>
       <I18nProvider lang={lang}>
         {groupChanges(list).map((group) => (
-          <FieldChanges key={group.field} group={group} type="landing" model={model} titles={new Map()} />
+          <FieldChanges key={group.field} group={group} type="landing" model={model} titles={titles} />
         ))}
       </I18nProvider>
     </FakeAdmin>,
@@ -225,6 +230,64 @@ describe("the diff's labels", () => {
     expect(read(body("the page", one), body("the new page", one))).toEqual({ all: `Sign up on the new page (${one}) before Friday.`, del: [], ins: ["new "] });
     // The changed word is the link's last: the address isn't new.
     expect(read(body("the page", one), body("the page here", one))).toEqual({ all: `Sign up on the page here (${one}) before Friday.`, del: [], ins: [" here"] });
+  });
+
+  const [guide, other] = ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e02"];
+  const visible = (root: Element) => {
+    for (const hidden of root.querySelectorAll(".visually-hidden")) hidden.remove();
+    return root.textContent;
+  };
+
+  it("tells two entries with one title apart, by address or id", () => {
+    const body = (id: string): JsonValue => ({
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [{ type: "paragraph", content: [{ type: "text", text: "Read the " }, { type: "text", text: "Guide", marks: [{ type: "link", attrs: { kind: "internal", ref: { id, type: "landing" } } }] }, { type: "text", text: " before you come." }] }],
+    });
+    const read = (titles: Titles, lang: UiLanguage = "en") => {
+      const { container } = show(lang, [{ path: "body", before: body(guide), after: body(other) }], titles);
+      const out = [visible(container.querySelector("del")!), visible(container.querySelector("ins")!)];
+      cleanup();
+      return out;
+    };
+    const known = (title: string | null, one: string | null, two: string | null): Titles => new Map([[guide, { title, type: "landing", url: one }], [other, { title, type: "landing", url: two }]]);
+    expect(read(known("Guide", "/guide", "/en/guide"))).toEqual(["Guide (/guide)", "Guide (/en/guide)"]);
+    expect(read(known("Guide", null, null))).toEqual([`Guide (${guide})`, `Guide (${other})`]);
+    expect(read(known(null, null, null), "nb")).toEqual([`Guide (Uten tittel, ${guide})`, `Guide (Uten tittel, ${other})`]);
+    expect(read(new Map([[guide, null], [other, null]]), "nb")).toEqual([`Guide (en oppføring du ikke har tilgang til, ${guide})`, `Guide (en oppføring du ikke har tilgang til, ${other})`]);
+  });
+
+  it("shows a link's address when only its old and new text together spell it", () => {
+    const href = "https://example.org/a b";
+    const body = (text: string): JsonValue => ({ type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text: "Sign up here today: " }, { type: "text", text, marks: [{ type: "link", attrs: { kind: "external", href } }] }] }] });
+    const { container } = show("en", [{ path: "body", before: body("https://example.org/a"), after: body(" b") }]);
+    expect(container.querySelector("[data-testid=link-note]")?.textContent).toContain("https://example.org/a%20b");
+  });
+
+  it("shows where a link field goes, on its own and in a plain object and a component", () => {
+    const to = (id: string, anchor: string | null = null): JsonValue => ({ kind: "internal", ref: { id, type: "landing" }, anchor, query: null });
+    const titles: Titles = new Map([[guide, { title: "Guide", type: "landing", url: "/guide" }], [other, { title: "Guide", type: "landing", url: "/en/guide" }]]);
+    const sides = (path: string, wrap: (link: JsonValue) => JsonValue) => {
+      const { container } = show("en", [{ path, before: wrap(to(guide)), after: wrap(to(other, "easter")) }], titles);
+      const out = [...container.querySelectorAll(".link-note")].map((e) => e.textContent);
+      expect(container.textContent).toContain("Guide Landing page (/guide)");
+      cleanup();
+      return out;
+    };
+    const both = ["(/guide)", "(/en/guide#easter)"];
+    expect(sides("more", (link) => link)).toEqual(both);
+    expect(sides("menu", (first) => ({ first }))).toEqual(both);
+    expect(sides("cta", (link) => ({ key: "b1", type: "button", fields: { label: "Read", to: link } }))).toEqual(both);
+    // Without a title, or one the reviewer can't read.
+    const { container } = show("en", [{ path: "more", before: to(guide), after: to(other) }], new Map([[guide, { title: null, type: "landing", url: null }], [other, null]]));
+    expect(container.querySelector(".side-before")?.textContent).toContain(`Untitled Landing page (${guide})`);
+    expect(container.querySelector(".side-after")?.textContent).toContain(`(an entry you can't read) Landing page (${other})`);
+    cleanup();
+    // One that couldn't be loaded, and a title with a direction of its own, isolated from what follows it.
+    const failed = show("nb", [{ path: "more", before: to(guide), after: to(other) }], new Map([[guide, { title: null, type: null, url: null, failed: true }], [other, { title: "Guide \u202eediug", type: "landing", url: "/guide" }]])).container;
+    expect(failed.querySelector(".side-before")?.textContent).toContain("(en oppføring som ikke kunne lastes)");
+    expect(failed.querySelector(".side-before")?.textContent).toContain(`(${guide})`);
+    expect(failed.querySelector(".side-after .reference bdi")?.textContent).toBe("Guide \u202eediug");
   });
 
   it("uses the model's translations in Norwegian", () => {
