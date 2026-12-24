@@ -1779,7 +1779,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   small site always runs both statements), a second statement ranks the exact nearest chunks that match every filter
   instead; a full approximate scan keeps its rows and that statement is never run. The exact ranking gets at most
   `Aronia:Query:ExactSearchTimeout` (default 1 second) or what is left of the search's statement timeout, whichever is
-  less. When it runs out, the answer is what the approximate scan found (in hybrid mode, fused with its full-text
+  less (0 never ranks exactly). When it runs out, the answer is what the approximate scan found (in hybrid mode, fused with its full-text
   list), `no-store` with a `searchApproximate` warning in `meta.warnings` (a batch's sub-query's `meta`, GraphQL's
   `extensions.warnings`); hybrid fuses the two filtered lists. It is part of the cursor (another `where` refuses the cursor with `badCursor`), and a filter
   on a field with a visibility makes the answer private. A preview stack applies it to the stack's documents, as
