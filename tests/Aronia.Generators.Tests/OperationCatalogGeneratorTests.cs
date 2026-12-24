@@ -21,7 +21,7 @@ public sealed class OperationCatalogGeneratorTests
         var run = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(), Header + """
 
             [Operation("greetings.say", Effect = Effect.Write, Scope = "greetings:write", Summary = "Say hello.", Idempotent = true,
-                Permissions = ["greetings.say"], Destructive = true, LongRunning = true)]
+                Permissions = ["greetings.say"], Destructive = true, LongRunning = true, MaxInputBytes = InputSizes.Content, MaxInputBytesSetting = "Greetings:MaxRequestBytes")]
             [HttpEndpoint("POST", "greetings", SuccessStatus = 201)]
             [OperationExample("Greet Kari", "{ \"name\": \"Kari\" }")]
             [OperationReasons(Aronia.Problems.ConflictReason.RevisionMismatch, Aronia.Problems.NotFoundReason.Entry)]

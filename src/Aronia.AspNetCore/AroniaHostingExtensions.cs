@@ -81,6 +81,7 @@ public static class AroniaHostingExtensions
             return options.Access.ForEnvironment(options.EnvironmentKind.ToString().ToLowerInvariant());
         });
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<AroniaHostOptions>>().Value.Plans);
+        services.TryAddSingleton(_ => new Aronia.Operations.OperationLimits(name => AroniaHostOptionsValidator.InputSize(builder.Configuration, name)));
         services.TryAddSingleton(sp =>
         {
             var options = sp.GetRequiredService<IOptions<AroniaHostOptions>>().Value;

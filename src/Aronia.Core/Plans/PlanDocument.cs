@@ -36,8 +36,10 @@ public sealed record PlanDocument
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanChangeset
 {
+    [MaxLength(Operations.Changesets.CreateChangeset.MaxTitle)]
     public required string Title { get; init; }
 
+    [MaxLength(Operations.Changesets.CreateChangeset.MaxDescription)]
     public string? Description { get; init; }
 
     /// <summary>An open changeset to write into (to resume a plan); a new one when absent.</summary>
@@ -53,6 +55,9 @@ public sealed record PlanChangeset
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PlanStep
 {
+    /// <summary>The longest key a step names its entry by.</summary>
+    public const int MaxKey = 200;
+
     /// <summary>Create (or, with <c>mode: upsert</c>, the default, update) an entry of this type.</summary>
     public string? Create { get; init; }
 
@@ -68,6 +73,7 @@ public sealed record PlanStep
     public JsonNode? Unpublish { get; init; }
 
     /// <summary>The step's key within the plan: its entry's id is UUIDv5(namespace, key), or <see cref="Id"/> when the step gives both.</summary>
+    [MaxLength(MaxKey)]
     public string? Key { get; init; }
 
     /// <summary>An explicit id for a created entry (instead of a key, or with one: <c>$key</c> then names this id).</summary>

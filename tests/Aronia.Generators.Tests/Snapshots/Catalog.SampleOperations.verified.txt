@@ -24,6 +24,8 @@ partial class SampleOperations
                 Permissions = ["greetings.say"],
                 Destructive = true,
                 LongRunning = true,
+                MaxInputBytes = 16777216,
+                MaxInputBytesSetting = "Greetings:MaxRequestBytes",
                 Examples = [new global::Aronia.Operations.OperationExample("Greet Kari", "{ \"name\": \"Kari\" }")],
                 Reasons = [global::Aronia.Problems.ReasonRef.From(global::Aronia.Problems.ConflictReason.RevisionMismatch), global::Aronia.Problems.ReasonRef.From(global::Aronia.Problems.NotFoundReason.Entry)],
             },

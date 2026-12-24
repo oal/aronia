@@ -378,7 +378,9 @@ publish: true
     open transaction for minutes and stall every event consumer. The unpublished changeset is then the reviewable
     result: its diff, validation and preview show what publishing will do. A failed run leaves the changeset partly
     applied, never published, and applying the plan again resumes it
-    ([ADR 0020](../adr/0020-chunked-plan-application.md)).
+    ([ADR 0020](../adr/0020-chunked-plan-application.md)). A plan of 50,000 small entries is about 6 MB of
+    JSON, within the 30 MB a plan may have; larger entries need `Aronia:Plans:MaxRequestBytes` raised or several plans
+    ([06](06-api.md#input-limits)).
 - As built (M3): `plans.apply` over `Aronia:Plans:DryRunStepLimit` steps returns `202` with a run, applied by the
   worker in chunks of `Aronia:Plans:ChunkSize` steps with the checkpoint in each chunk's transaction; `runs.get` polls
   it, `runs.cancel` stops it, and applying the same plan again resumes it. Content migrations do the same.
@@ -436,6 +438,9 @@ publish: true
   their fields, before the first step runs (in step order, a parent before its children), and each create step then
   writes its fields, so a parent can link to its children and two entries can refer to each other. A plan applied as a
   run does this per chunk, along with the entries of later chunks that the chunk refers to.
+  Children may come before their parents (and an entry before the one its route hangs from) through at most 100 later
+  steps: a longer chain is `usage`/`tooComplex`, naming the step, before anything is written. A plan that lists parents
+  first, as an export does, has no such limit.
 - **Key links.** In a plan's `$markdown` (inline, or the file `@texts/hello.md` the CLI reads), `[the routes
   guide](aronia:$routes)` links to the entry the plan names `routes`, forward or backward, as `{ $key: routes }` does: the
   domain core's Markdown parser resolves it with the plan's keys while the plan applies, so the link is an internal
@@ -1014,7 +1019,7 @@ where this section was silent or differs:
   message as `<context>{json}</context>` (a `<` in the JSON written as `\u003c`, so no value in it can end the block), the
   request after it. Requests without `model` use the default: the model
   named `default`, else the first by name (configuration doesn't keep the order models were written in).
-- **The body limit** is `Aronia:Assistant:MaxRequestBytes` (4 MiB): the Authoring API has no setting of its own. `message`
+- **The body limit** is `Aronia:Assistant:MaxRequestBytes` (4 MiB): a turn isn't an operation, so [their limits](06-api.md#input-limits) don't hold for it. `message`
   is at most 20 000 characters and `context` 16 000.
 - **`messages`** carries the whole conversation as it stands after the turn (the one sent, byte for byte, then what the
   turn added; a confirmation's answer fills the pending tool message in place), with `changeset`: the admin replaces its

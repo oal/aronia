@@ -75,12 +75,13 @@ internal sealed class FieldRights
         {
             return carried;
         }
+        var positions = new ItemPositions();
         foreach (var change in changes)
         {
             if (!change.Unset && change.Value is JsonObject or JsonArray && change.Schema is { } field)
             {
                 var localized = Localized(change.Field);
-                RetiredFields.Beside(_ctx.Schema, field, change.Value, RetiredFields.At(held, change.Segments), change.Segments[^1].Key is not null,
+                RetiredFields.Beside(_ctx.Schema, field, change.Value, RetiredFields.At(held, change.Segments, positions), change.Segments[^1].Key is not null,
                     (set, w, h) => Into(set, w, h, localized));
             }
         }

@@ -3040,6 +3040,7 @@
               "ownUser",
               "parentNotLive",
               "passkey",
+              "pathTooLong",
               "personRequired",
               "previewOutdated",
               "queryTimeout",
@@ -3057,6 +3058,7 @@
               "routeTaken",
               "run",
               "runFinished",
+              "runInterrupted",
               "schemaAhead",
               "schemaMismatch",
               "schemaPending",
@@ -3076,8 +3078,10 @@
               "tooComplex",
               "tooManyEmails",
               "tooManyRequests",
+              "tooManyRuns",
               "tooManyStreams",
               "treeCycle",
+              "treeTooDeep",
               "trustedDocument",
               "turnRunning",
               "unknownField",
@@ -3279,7 +3283,7 @@
           {
             "code": "usage",
             "reason": "tooComplex",
-            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields; the cost budget of what a read, a batch or a GraphQL operation asks for; a where with too many terms; a request body that is too large; an answer whose references and shared components come to too much.",
+            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields; the cost budget of what a read, a batch or a GraphQL operation asks for; a where with too many terms; a request body that is too large; a plan whose steps come before too many of the parents they need; an answer whose references and shared components come to too much.",
             "hint": "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:CostBudget, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."
           },
           {
@@ -3728,6 +3732,12 @@
           },
           {
             "code": "conflict",
+            "reason": "tooManyRuns",
+            "description": "You have as many unfinished runs as one actor may have at once.",
+            "hint": "Wait until one of them ends (runs.list), or cancel one (runs.cancel), then start this one."
+          },
+          {
+            "code": "conflict",
             "reason": "schemaMismatch",
             "description": "The sync source runs another schema than this environment: sync moves content, not schema.",
             "hint": "Deploy the same content model to both environments (apply the schema plan on the older one), then sync again."
@@ -3890,6 +3900,18 @@
           },
           {
             "code": "validation",
+            "reason": "pathTooLong",
+            "description": "The change would put the page, or one below it, at a path of more than 2048 bytes (UTF-8), longer than the one it has. A draft of such a page has no URL.",
+            "hint": "Give the page, or one above it, a shorter slug, or move it up."
+          },
+          {
+            "code": "validation",
+            "reason": "treeTooDeep",
+            "description": "The change would put the page, or one below it, more than 64 levels below its site's root page, deeper than it is.",
+            "hint": "Put the page further up."
+          },
+          {
+            "code": "validation",
             "reason": "singleton",
             "description": "Singletons can't be deleted.",
             "hint": "Change its fields instead."
@@ -3977,6 +3999,12 @@
             "reason": "assistantOff",
             "description": "The admin assistant is off on this host: no model is configured (Aronia:Assistant:Models), the database was restored from another environment, or this is a site-only host.",
             "hint": "Configure a model, or adopt the database (aronia env adopt); aronia doctor says why it is off."
+          },
+          {
+            "code": "unavailable",
+            "reason": "runInterrupted",
+            "description": "A run was taken up several times and never finished its next steps: its worker stopped, or lost the database, each time. What it finished before is kept in its changeset, unpublished.",
+            "hint": "See the host's log for why it stopped, then apply the plan again, which resumes the run."
           },
           {
             "code": "unavailable",

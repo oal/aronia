@@ -162,6 +162,12 @@ public static class InputBinding
             errors.Add(new ProblemError("", "badInput", $"must be one of {string.Join(", ", allowed.EnumerateArray().Select(a => a.GetRawText()))}"));
             return;
         }
+        // A limit is checked before what is inside: a list that is too long says so once.
+        if (OverLimit(schema, value) is { } over)
+        {
+            errors.Add(new ProblemError("", "badInput", over));
+            return;
+        }
         foreach (var keyword in new[] { "anyOf", "oneOf" })
         {
             if (schema.TryGetProperty(keyword, out var options) && options.ValueKind == JsonValueKind.Array &&
@@ -224,6 +230,19 @@ public static class InputBinding
             }
         }
     }
+
+    private static string? OverLimit(JsonElement schema, JsonNode? value) => value switch
+    {
+        JsonArray array when Limit(schema, "maxItems") is { } max && array.Count > max => $"has {array.Count} items, and at most {max} are allowed",
+        JsonObject obj when Limit(schema, "maxProperties") is { } max && obj.Count > max => $"has {obj.Count} properties, and at most {max} are allowed",
+        // JSON Schema counts characters, of which a surrogate pair is one.
+        JsonValue v when Limit(schema, "maxLength") is { } max && v.TryGetValue<string>(out var text) && text.Length > max && text.EnumerateRunes().Skip(max).Any() =>
+            $"must be at most {max} characters",
+        _ => null,
+    };
+
+    private static int? Limit(JsonElement schema, string keyword) =>
+        schema.TryGetProperty(keyword, out var limit) && limit.TryGetInt32(out var max) ? max : null;
 
     private static int Validate(JsonElement root, JsonElement schema, JsonNode? value)
     {

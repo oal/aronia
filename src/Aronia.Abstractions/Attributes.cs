@@ -27,7 +27,10 @@ public sealed class EntryAttribute(string key) : Attribute
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class TitleAttribute : Attribute;
 
-/// <summary>The maximum length of a text value, enforced when a publish is validated (a draft only warns).</summary>
+/// <summary>
+/// The maximum length of a text value, enforced when a publish is validated (a draft only warns). On an operation's input it is the
+/// schema's <c>maxLength</c>, and a longer text is refused.
+/// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class MaxLengthAttribute(int length) : Attribute
 {
@@ -91,7 +94,10 @@ public sealed class LocalizedAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class InvariantAttribute : Attribute;
 
-/// <summary>The maximum number of items in a list field (references or components), enforced when a publish is validated.</summary>
+/// <summary>
+/// The maximum number of items in a list field (references or components), enforced when a publish is validated. On an operation's
+/// input it is the schema's <c>maxItems</c> (an object's <c>maxProperties</c>), and a longer list is refused.
+/// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class MaxItemsAttribute(int count) : Attribute
 {

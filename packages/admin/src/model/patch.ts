@@ -387,9 +387,13 @@ const placing = (change: Change) => change.kind === "op" && change.op.op !== "re
 export function rebase(changes: readonly Change[], now: JsonObject, shape?: Shape, adopt: (change: Change) => boolean = () => false): Rebased {
   const resend: Change[] = [];
   const conflicts: FieldConflict[] = [];
+  let view = now;
   for (const change of changes) {
-    const { keep, conflict } = rebaseOne(change, placing(change) ? applyChanges(now, resend, shape) : now, shape, adopt(change));
-    if (keep) resend.push(change.back ? { ...keep, back: true } : keep);
+    const { keep, conflict } = rebaseOne(change, placing(change) ? view : now, shape, adopt(change));
+    if (keep) {
+      resend.push(change.back ? { ...keep, back: true } : keep);
+      view = applyChange(view, keep, shape);
+    }
     if (conflict && !change.back) conflicts.push(conflict);
   }
   return { resend, conflicts };
@@ -401,6 +405,19 @@ export function rebase(changes: readonly Change[], now: JsonObject, shape?: Shap
  */
 function covers(outer: Change, inner: Change): boolean {
   return (outer.kind !== "op" || outer.op.op === "remove") && isInside(pathOf(inner), pathOf(outer));
+}
+
+/**
+ * The most a batch holds: what `entries.update` takes in one call (docs/spec/06-api.md#input-limits). More goes in the
+ * batches after it, in order, each written over the one before.
+ */
+export const BATCH_LIMITS = { ops: 1000, values: 2000 } as const;
+
+/** How many of the changes, from the first, one batch takes. */
+function batchLength(changes: readonly Change[], limits: { ops: number; values: number }): number {
+  let [ops, values] = [0, 0];
+  const over = changes.findIndex((c) => (c.kind === "op" ? ++ops > limits.ops : ++values > limits.values));
+  return over < 0 ? changes.length : over;
 }
 
 /** A batch on its way: the changes, the revision they are based on and the idempotency key a retry sends again. */
@@ -578,6 +595,8 @@ export class EditBuffer {
   private undone: { sent: ReadonlySet<Change>; paths: readonly string[]; shown: JsonObject } | null = null;
   readonly shape: Shape | undefined;
   private readonly newKey: () => string;
+  /** The most of each a batch takes (a test makes them small). */
+  limits: { ops: number; values: number } = BATCH_LIMITS;
   /**
    * A newer state of the draft read while a batch was on its way. The batch's answer is taken instead when it is newer;
    * when it is older (a retry answered from the idempotency record, written before the read), this one is the base.
@@ -752,11 +771,15 @@ export class EditBuffer {
     this.push({ kind: "op", op, ...(op.op === "remove" ? { base: getAt(this.sentView(), item, this.shape) } : {}), ...(back ? { back } : {}) });
   }
 
-  /** Starts sending: the unsent changes become the batch on its way (null when there is nothing, or a batch is out). */
+  /**
+   * Starts sending: the unsent changes, the first ones up to the core's limits, become the batch on its way (null when
+   * there is nothing, or a batch is out). What is left was made after them, so it stands as typed while they were out.
+   */
   take(): Batch | null {
     if (this.inflight !== null || this.pending.length === 0) return null;
-    this.inflight = { changes: this.pending, idempotencyKey: this.newKey(), baseRevision: this.revision };
-    this.pending = [];
+    const length = batchLength(this.pending, this.limits);
+    this.inflight = { changes: this.pending.slice(0, length), idempotencyKey: this.newKey(), baseRevision: this.revision };
+    this.pending = this.pending.slice(length);
     return this.inflight;
   }
 

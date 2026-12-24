@@ -44,6 +44,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             var moved = loaded with { Placement = new PlacementRow(loaded.Entry.Id, parent, sortKey, loaded.Entry.SiteId!) };
             await EntryLimits.RequireMoveAsync(ctx, loaded, parent, ct).ConfigureAwait(false);
             await CheckAsync(ctx, moved, ct).ConfigureAwait(false);
+            await CheckDepthAsync(ctx, loaded, parent, null, ct).ConfigureAwait(false);
             await ApplyReKeysAsync(ctx, null, reKeys, ct).ConfigureAwait(false);
             await ctx.Content.SetDraftPlaceAsync(loaded.Entry.Id, parent, sortKey, ct).ConfigureAwait(false);
             ctx.RecordSharedStateChange(loaded.Entry.Id);
@@ -58,6 +59,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             return Unpublishing.Result(ctx, await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct).ConfigureAwait(false), unchanged: true,
                 [new WriteWarning("nothingToMove", null, "The page is already there.")]);
         }
+        await CheckDepthAsync(ctx, loaded, parent, null, ct).ConfigureAwait(false);
         // The page and its subtree's canonical routes before and after: what the dry run shows and the call confirms.
         var subtree = new List<Guid> { loaded.Entry.Id };
         subtree.AddRange(await ctx.Content.GetSubtreeAsync(loaded.Entry.Id, ct).ConfigureAwait(false));
@@ -150,6 +152,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
         }
         await CheckAsync(ctx, moved, ct, changeset.Id).ConfigureAwait(false);
+        await CheckDepthAsync(ctx, loaded, parent, changeset.Id, ct).ConfigureAwait(false);
         // A published page under another parent: the pages whose effective visibility it changes when the changeset
         // publishes (from what readers have now). Making them more public needs content.visibility and confirming.
         VisibilityInfo? visibility = null;
@@ -416,16 +419,8 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
     internal static async ValueTask<string?> LastKeyAsync(OperationContext ctx, Guid changeset, string siteId, Guid? parent, Guid excluding, CancellationToken ct)
     {
         var last = await ctx.Content.GetLastChildKeyAsync(siteId, parent, ct).ConfigureAwait(false);
-        foreach (var change in await ctx.Content.GetChangesAsync(changeset, ct).ConfigureAwait(false))
-        {
-            if (change.EntryId != excluding && change.Kind is ChangeKinds.Create or ChangeKinds.Move &&
-                (string?)change.Payload["parent"] == parent?.ToString() && (string?)change.Payload["sortKey"] is { Length: > 0 } key &&
-                (last is null || string.CompareOrdinal(key, last) > 0))
-            {
-                last = key;
-            }
-        }
-        return last;
+        var changed = await ctx.Content.GetLastChangedChildKeyAsync(changeset, parent, excluding, ct).ConfigureAwait(false);
+        return last is null || string.CompareOrdinal(changed, last) > 0 ? changed : last;
     }
 
     /// <summary>
@@ -500,6 +495,34 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         var outcomes = Publisher.Prepare(ctx, [plan], null);
         var layerParents = changeset is { } layer ? await LayerParentsAsync(ctx, layer, ct).ConfigureAwait(false) : null;
         await Publisher.CheckMoveAsync(ctx, new FutureState(ctx), outcomes[0].After, ct, drafted: true, layerParents, changeset).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Refuses a move that puts the page, or one below it as the layer has the tree, more than <see cref="RoutePaths.MaxDepth"/> levels
+    /// below the root and deeper than it is there, or is published: a page past the limit that the layer moved up can go back. (Publishing
+    /// checks again, the pages the layer put below it meanwhile too.)
+    /// </summary>
+    private static async ValueTask CheckDepthAsync(OperationContext ctx, LoadedEntry loaded, Guid? parent, Guid? changeset, CancellationToken ct)
+    {
+        if (ctx.DepthCheckedByPublish || parent is not { } above || above == loaded.CurrentParent)
+        {
+            return;
+        }
+        var id = loaded.Entry.Id;
+        var depth = await ctx.Content.GetTreeDepthAsync(above, changeset, ct).ConfigureAwait(false) + 1;
+        if (depth <= await ctx.Content.GetTreeDepthAsync(id, changeset, ct).ConfigureAwait(false) ||
+            (changeset is not null && depth <= await ctx.Content.GetTreeDepthAsync(id, null, ct).ConfigureAwait(false)))
+        {
+            return;
+        }
+        if (depth > RoutePaths.MaxDepth)
+        {
+            throw Routing.TooDeep(id, id, "/parent");
+        }
+        if (await ctx.Content.IsTreeDeeperAsync(loaded.Entry.SiteId!, id, changeset, RoutePaths.MaxDepth - depth, ct).ConfigureAwait(false))
+        {
+            throw Routing.TooDeep(id, null, "/parent");
+        }
     }
 
     /// <summary>Where a changeset's moves and creates put pages (a move over a create), as its tree has them (<c>sites.tree</c>).</summary>

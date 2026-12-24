@@ -106,7 +106,7 @@ public sealed class StartupReportTests
                 ["Aronia:Plans:ChunkSize"] = "0",
             }));
         Assert.Contains("Failed to convert configuration value 'bad' at 'Aronia:Worker:RunInterval'", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Aronia:Plans:DryRunStepLimit and Aronia:Plans:ChunkSize must be at least 1.", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Aronia:Plans:DryRunStepLimit, Aronia:Plans:ChunkSize and Aronia:Plans:MaxUnfinishedRuns must be at least 1.", refused.Message, StringComparison.Ordinal);
         Assert.Null(refused.InnerException);
     }
 

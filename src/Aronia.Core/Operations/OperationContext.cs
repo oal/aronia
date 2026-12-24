@@ -107,10 +107,17 @@ public sealed class OperationContext
                 entries.Forget(update.Entry.Id);
                 return;
             case ({ } entries, _, _):
-                entries.Clear();
+                entries.Clear(created: input is Entries.CreateEntry);
                 return;
         }
     }
+
+    /// <summary>
+    /// Environment sync applies its page: how deep a page may be isn't asked of its steps, only by the sync's publish, which sets aside the pages it refuses.
+    /// The source can have pages past the limit, and a page's steps go through trees that neither environment ever had. No input sets it, and it
+    /// ends with the page's steps: anyone else's write into the same changeset is checked.
+    /// </summary>
+    internal bool DepthCheckedByPublish { get; set; }
 
     /// <summary>
     /// Whether another operation's handler is running as a step of this one (<see cref="StepAsync"/>): whoever runs it reads
@@ -332,6 +339,9 @@ public sealed class OperationContext
 
     /// <summary>Drafted children a parent's projection has projected again in this operation (each once, so a cycle of moves ends).</summary>
     internal HashSet<(Guid Layer, Guid Entry)> ReprojectedChildren { get; } = [];
+
+    /// <summary>Entries whose drafts wait to be projected again in a layer, while a projection goes on (<see cref="Entries.DraftProjection"/>).</summary>
+    internal Queue<(Guid Layer, IReadOnlyCollection<Guid> Entries)>? Reprojecting { get; set; }
 
     /// <summary>The content schema the code declares. A schema apply works with a copy of its own, which it sets here.</summary>
     public ContentSchema Schema { get; internal set; }

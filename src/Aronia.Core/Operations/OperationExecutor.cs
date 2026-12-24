@@ -186,15 +186,27 @@ public sealed partial class OperationExecutor(
     /// </summary>
     public async ValueTask<object> BindInputAsync(OperationDescriptor operation, JsonObject input, Actor actor, CancellationToken cancellationToken)
     {
-        if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, cancellationToken).ConfigureAwait(false) is { } refusal)
-        {
-            await RecordRefusalAsync(operation, actor, refusal, null, () => input).ConfigureAwait(false);
-            throw new ProblemException(refusal);
-        }
+        await EnsureMayAsync(operation, input, actor, cancellationToken).ConfigureAwait(false);
         RefuseNul(operation, input); // before the aliases, which look paths up
         await Content.EntryAliases.ResolveAsync(storage, registry, actor, services.GetService(typeof(Content.IUrlSites)) as Content.IUrlSites,
             catalog.InputSchema(operation), input, cancellationToken).ConfigureAwait(false);
         return BindInput(operation, input);
+    }
+
+    /// <summary>How large each operation's input may be here.</summary>
+    public OperationLimits Limits { get; } = services.GetService(typeof(OperationLimits)) as OperationLimits ?? new();
+
+    /// <summary>
+    /// Refuses an actor who may not run the operation whatever its input: what a surface asks before it reads a body, whose size is then
+    /// that of what the actor may do. <paramref name="known"/> is what the surface has of the input already (a route's values).
+    /// </summary>
+    public async Task EnsureMayAsync(OperationDescriptor operation, JsonObject known, Actor actor, CancellationToken cancellationToken)
+    {
+        if (await policy.AuthorizeAsync(actor, operation, IOperationPolicy.NoInput, cancellationToken).ConfigureAwait(false) is { } refusal)
+        {
+            await RecordRefusalAsync(operation, actor, refusal, null, () => known).ConfigureAwait(false);
+            throw new ProblemException(refusal);
+        }
     }
 
     /// <summary>

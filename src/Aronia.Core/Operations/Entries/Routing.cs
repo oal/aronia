@@ -45,9 +45,26 @@ internal static class Routing
         await state.PrefetchRoutesAsync(outcomes.Where(o => o.After.Type.IsPage).Select(o => o.After.Entry.Id), ct).ConfigureAwait(false);
         var follow = state.Entries.Count == outcomes.Count ? [] : Followers(state, outcomes);
         var depths = new Dictionary<Guid, int>();
-        foreach (var page in outcomes.Select(o => o.After).Concat(follow).Where(e => e.Type.IsTreePage))
+        var trees = outcomes.Select(o => o.After).Concat(follow).Where(e => e.Type.IsTreePage).ToList();
+        foreach (var page in trees)
         {
-            depths[page.Entry.Id] = await DepthAsync(state, page.Entry.Id, ct).ConfigureAwait(false);
+            await state.DepthAsync(page.Entry.Id, depths, ct).ConfigureAwait(false);
+        }
+        // From the top: the page named is the first that is too deep, not one below it.
+        foreach (var page in trees.OrderBy(e => depths[e.Entry.Id]))
+        {
+            var depth = depths[page.Entry.Id];
+            if (depth > RoutePaths.MaxDepth && !state.Reroutes && !(depth <= await state.WasDepthAsync(page, ct).ConfigureAwait(false)))
+            {
+                // Before any path is worked out from those above it, and the end of the phase as a path that can't be is.
+                var refusal = TooDeep(page.Entry.Id, page.Entry.Id);
+                if (problems is null)
+                {
+                    throw refusal;
+                }
+                problems.Add(new ChangesetProblem(refusal.Entry, refusal.Problem));
+                return;
+            }
         }
         var ordered = outcomes
             .OrderBy(o => o.After.Type.IsTreePage ? 0 : o.After.Type.IsPage ? 1 : 2)
@@ -187,6 +204,7 @@ internal static class Routing
     {
         foreach (var route in moved)
         {
+            await EnsureLengthAsync(state, route, entry, "/sys/url", ct).ConfigureAwait(false);
             if (ReservedAddresses.Check(ctx, route, entry, "/sys/url", $"The change moves entry '{entry}' to") is { } reserved)
             {
                 throw new ProblemException(reserved.Problem) { Entry = entry };
@@ -263,18 +281,6 @@ internal static class Routing
         {
             throw Name(outcome, ex);
         }
-    }
-
-    /// <summary>How deep a page will sit in its tree (0 for a root), following overlaid after-states and stored placements.</summary>
-    private static async ValueTask<int> DepthAsync(FutureState state, Guid entryId, CancellationToken ct)
-    {
-        var depth = 0;
-        var seen = new HashSet<Guid> { entryId };
-        for (var (_, parent) = await state.ParentAsync(entryId, ct).ConfigureAwait(false); parent is { } id && seen.Add(id); (_, parent) = await state.ParentAsync(id, ct).ConfigureAwait(false))
-        {
-            depth++;
-        }
-        return depth;
     }
 
     /// <summary>
@@ -535,6 +541,7 @@ internal static class Routing
         var entry = outcome.After.Entry.Id;
         foreach (var route in outcome.Routes)
         {
+            await EnsureLengthAsync(state, route, entry, outcome.After.Type.IsTreePage && outcome.After.CurrentParent is null ? "/sys/url" : "/fields/slug", ct).ConfigureAwait(false);
             if (ReservedAddresses.Check(ctx, route, entry, outcome.After.Type.IsTreePage && outcome.After.CurrentParent is null ? "/sys/url" : "/fields/slug") is not { } refusal)
             {
                 continue;
@@ -603,6 +610,28 @@ internal static class Routing
                 ["conflictingEntry"] = holder.ToString(),
             }));
 
+    /// <summary>Refuses a route whose path is longer than one may be and than the one the page had (<see cref="RoutePaths.IsTooLong(string, string)"/>).</summary>
+    private static async ValueTask EnsureLengthAsync(FutureState state, RouteRow route, Guid entry, string pointer, CancellationToken ct)
+    {
+        if (!state.Reroutes && RoutePaths.IsTooLong(route.Path) && RoutePaths.IsTooLong(route.Path, await state.WasPathAsync(route, ct).ConfigureAwait(false)))
+        {
+            throw PathTooLong(route.SiteId, route.Locale, $"The change puts entry '{entry}' at", entry, pointer);
+        }
+    }
+
+    private static ProblemException PathTooLong(string site, string locale, string cause, Guid? entry, string pointer) =>
+        InSite(site, new ProblemException(Fail.Validation(ValidationReason.PathTooLong, "The path is too long",
+            $"{cause} a path of more than {RoutePaths.MaxBytes} bytes in '{site}' ({locale}).",
+            "Give the page, or one above it, a shorter slug, or move it up.",
+            [new ProblemError(pointer, "pathTooLong", $"A path has at most {RoutePaths.MaxBytes} bytes")]).Problem) { Entry = entry });
+
+    /// <summary>The refusal of a change to <paramref name="entry"/> that puts <paramref name="page"/> (itself, or one below it) too deep in its tree; <c>null</c> for one that isn't there yet.</summary>
+    internal static ProblemException TooDeep(Guid? entry, Guid? page, string pointer = "/sys/parent") =>
+        new(Fail.Validation(ValidationReason.TreeTooDeep, "The page is too deep in its tree",
+            $"{(page is { } id ? $"The entry '{id}'" : page == entry ? "The page" : "A page below it")} would be more than {RoutePaths.MaxDepth} levels below its site's root page.",
+            "Put the page further up.",
+            [new ProblemError(pointer, "treeTooDeep", $"A change can put a page at most {RoutePaths.MaxDepth} levels below the root")]).Problem) { Entry = entry };
+
     /// <summary>A problem about an address in a site (<see cref="Problem.EntrySite"/>), whichever entry it is about.</summary>
     internal static ProblemException InSite(string site, ProblemException ex) => new(ex.Problem with { EntrySite = site }) { Entry = ex.Entry };
 
@@ -629,11 +658,16 @@ internal static class Routing
             {
                 var stored = await state.StoredCanonicalRouteAsync(planned.SiteId, planned.Locale, entry.Id, ct).ConfigureAwait(false);
                 // Where the page was already, so are the pages below it: those an earlier change moved there were checked with it, and stay in Sections.
-                if (stored is null || await state.WasAtAsync(stored, ct).ConfigureAwait(false) == planned.Path)
+                var was = stored is null ? null : await state.WasAtAsync(stored, ct).ConfigureAwait(false);
+                if (stored is null || was == planned.Path)
                 {
                     continue;
                 }
                 var pages = new List<(Guid Entry, string Path)>();
+                // The pages below it go as much deeper as it does, and their paths become as much longer as its own: only then can that be refused.
+                var depth = await state.DepthAsync(entry.Id, [], ct).ConfigureAwait(false);
+                var deeper = !state.Reroutes && !(depth <= await state.WasDepthAsync(state.Get(entry.Id)!, ct).ConfigureAwait(false));
+                var longer = !state.Reroutes && (was is null || Encoding.UTF8.GetByteCount(planned.Path) > Encoding.UTF8.GetByteCount(was));
                 foreach (var descendant in await ctx.Content.GetMovedDescendantsAsync(entry.Id, planned.SiteId, planned.Locale, stored.Path, planned.Path, ct).ConfigureAwait(false))
                 {
                     if (state.Entries.ContainsKey(descendant.EntryId) || MovesWithNearerAncestor(state, descendant, entry.Id))
@@ -641,6 +675,14 @@ internal static class Routing
                         continue;
                     }
                     var moved = new RouteRow(planned.SiteId, planned.Locale, descendant.NewPath, descendant.EntryId, RouteRow.Canonical, ctx.Now);
+                    if (deeper && depth + LevelsBelow(descendant, entry.Id) > RoutePaths.MaxDepth)
+                    {
+                        throw TooDeep(entry.Id, descendant.EntryId);
+                    }
+                    if (longer && RoutePaths.IsTooLong(moved.Path))
+                    {
+                        throw PathTooLong(moved.SiteId, moved.Locale, $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to", entry.Id, "/sys/url");
+                    }
                     if (ReservedAddresses.Check(ctx, moved, descendant.EntryId, "/sys/url", $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to") is { } reserved)
                     {
                         throw new ProblemException(reserved.Problem) { Entry = entry.Id };
@@ -782,6 +824,13 @@ internal static class Routing
         await anchors.CheckAsync(state, subtrees, ct).ConfigureAwait(false);
     }
 
+    /// <summary>How many levels a stored descendant is below a page: its tree path is the ids above it and its own.</summary>
+    private static int LevelsBelow(MovedDescendant descendant, Guid page)
+    {
+        var ids = descendant.TreePath.Split('/');
+        return ids.Length - 1 - Array.IndexOf(ids, page.ToString());
+    }
+
     /// <summary>Whether a stored descendant's path is decided by an ancestor nearer than <paramref name="movedEntry"/> that the publish also routes.</summary>
     private static bool MovesWithNearerAncestor(FutureState state, MovedDescendant descendant, Guid movedEntry)
     {
@@ -860,6 +909,13 @@ internal static class Routing
                     throw reserved;
                 }
             }
+        }
+        // The rest of a page's path stays as it is, so only a longer anchor can make one too long.
+        var room = RoutePaths.MaxBytes - Encoding.UTF8.GetByteCount(newPath) - (newPath == "/" ? 0 : 1);
+        if (!state.Reroutes && Encoding.UTF8.GetByteCount(newPath) > Encoding.UTF8.GetByteCount(anchor.Path) && anchor.Id is { } longer &&
+            await ctx.Content.FindLongAnchoredAsync(longer, room, [.. state.Entries.Keys], ct).ConfigureAwait(false) is { } tooLong)
+        {
+            throw PathTooLong(anchor.SiteId, anchor.Locale, $"Moving '{anchor.Path}' moves entry '{tooLong}' to", null, "/sys/url");
         }
         await CheckAsync(newPath, "", path => path).ConfigureAwait(false);
         foreach (var section in earlier.Where(s => s.SiteId == anchor.SiteId && s.Locale == anchor.Locale))
@@ -1125,7 +1181,7 @@ internal static class Routing
         var from = ((string?)values["from"] ?? "").Trim();
         var prefix = from.EndsWith("/*", StringComparison.Ordinal);
         var path = from is "" or "/*" ? null : RequestedPath.AsGiven(prefix ? from[..^2] : from).Normalized;
-        if (path is null || !from.StartsWith('/'))
+        if (path is null || RoutePaths.IsTooLong(path) || !from.StartsWith('/'))
         {
             return new RedirectSource(from, prefix, null, null, null);
         }

@@ -59,6 +59,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    writing commits first and the reset then clears what it wrote, or waits and reads the source from the start. No
    transaction waiting for the reset's tables holds a sync source's lock (a sync holding one makes the reset wait before
    it takes them), and the reset takes no advisory lock after them.
+   Then the lock of an actor's runs (advisory, `runs:{actor}`): `plans.apply` and `migrations.run` take it where they start or resume a
+   run, before they count the actor's unfinished ones and before any write, and hold it until the run is stored. Nothing that holds it takes a sync source's.
 2. The publish lock (advisory), then the changeset lock (advisory; shared for a write into it, exclusive to publish,
    schedule or review it), then entry locks in id order (advisory, before the first write), and after them, in the same
    statement, a share of the **covering lock** (advisory, `entries`), which it only tries for. A transaction over very many entries takes the covering

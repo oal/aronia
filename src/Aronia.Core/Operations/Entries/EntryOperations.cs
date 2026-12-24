@@ -9,14 +9,14 @@ using Aronia.Problems;
 namespace Aronia.Operations.Entries;
 
 [McpTool("create_entry", Assistant = true, Title = "Create an entry", Description = "Create an entry of a content type with its fields. It lands in your per-client changeset unless you name a changeset or target shared. Rich-text fields take { \"$markdown\": \"…\" }.")]
-[Operation("entries.create", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+[Operation("entries.create", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
     Summary = "Create an entry, with an optional first set of field values in its shared draft. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out).")]
 [HttpEndpoint("POST", "entries", SuccessStatus = 201)]
 [OperationExample("An article in the main site", """{ "type": "article", "site": "main", "locale": "en", "fields": { "slug": "hello", "heading": "Hello", "publishedOn": "2027-03-01", "author": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" } }""")]
 [OperationExample("An author, into a changeset", """{ "type": "author", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "fields": { "name": "Kari Nordmann" } }""")]
 [OperationExample("An imported article that keeps its original publish time", """{ "type": "article", "site": "main", "locale": "en", "publishedAt": "2019-05-14T08:00:00Z", "fields": { "slug": "an-old-post", "heading": "An old post", "publishedOn": "2019-05-14", "author": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" } }""")]
 [OperationExample("A page right after a sibling", """{ "type": "landingPage", "site": "main", "parent": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "after": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "fields": { "slug": "pricing", "heading": "Pricing" } }""")]
-[OperationReasons(UsageReason.UnknownType, UsageReason.UnknownField, UsageReason.ReadOnlyField, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.SingletonExists, ConflictReason.ChangesetNotOpen, ConflictReason.NoRoomBetween, NotFoundReason.Entry, NotFoundReason.Site, NotFoundReason.Changeset, RefusedReason.MissingPermission)]
+[OperationReasons(UsageReason.UnknownType, UsageReason.UnknownField, UsageReason.ReadOnlyField, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.TreeTooDeep, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.SingletonExists, ConflictReason.ChangesetNotOpen, ConflictReason.NoRoomBetween, NotFoundReason.Entry, NotFoundReason.Site, NotFoundReason.Changeset, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOperation, IRequiresPermissions
 {
@@ -81,7 +81,7 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
 }
 
 [McpTool("update_entry", Assistant = true, Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which. A baseRevision is the sys.revision of a get_entry where the change goes: with that changeset, or without one for shared.")]
-[Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+[Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
     Summary = "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since.")]
 [HttpEndpoint("PATCH", "entries/{entry}")]
 [OperationExample("Set a field and a component's field by key", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "set": { "heading": "Hello, world", "sections[k:7Hq2].headline": "Welcome!" }, "baseRevision": 7 }""")]
@@ -90,6 +90,12 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOperation
 {
+    /// <summary>The most paths one patch sets and unsets, together.</summary>
+    public const int MaxPaths = 2000;
+
+    /// <summary>The most list operations one patch has.</summary>
+    public const int MaxOps = 1000;
+
     public required EntryRef Entry { get; init; }
 
     /// <summary>
@@ -100,10 +106,12 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
 
     /// <summary>Values to set, keyed by path: a field (<c>heading</c>), an object field (<c>seo.title</c>) or a component's field by key (<c>sections[k:7Hq2].headline</c>).</summary>
     [Description(UpdateEntryDocs.Set)]
+    [MaxItems(MaxPaths)]
     public JsonObject? Set { get; init; }
 
     /// <summary>Paths to restore to their default.</summary>
     [Description("Paths to restore to their default, written as in set.")]
+    [MaxItems(MaxPaths)]
     public IReadOnlyList<string>? Unset { get; init; }
 
     /// <summary>
@@ -111,6 +119,7 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     /// move one by key, remove one by key. A list counts as one field for merging and conflicts.
     /// </summary>
     [Description(UpdateEntryDocs.Ops)]
+    [MaxItems(MaxOps)]
     public IReadOnlyList<FieldOp>? Ops { get; init; }
 
     /// <summary>The draft revision the caller last saw.</summary>
@@ -129,6 +138,10 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
         {
             yield return error;
         }
+        if ((Set?.Count ?? 0) + (Unset?.Count ?? 0) is > MaxPaths and var paths)
+        {
+            yield return new ProblemError("/set", "badInput", $"set and unset name {paths} paths, and at most {MaxPaths} are allowed");
+        }
         foreach (var (fieldOp, index) in (Ops ?? []).Select((o, i) => (o, i)))
         {
             foreach (var error in fieldOp.Validate($"/ops/{index}"))
@@ -143,7 +156,7 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     }
 }
 
-[Operation("entries.replacePart", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+[Operation("entries.replacePart", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
     Summary = "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing.")]
 [HttpEndpoint("PUT", "entries/{entry}/parts/{locale}")]
 [OperationExample("Replace the en variant's fields", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "baseRevision": 7, "fields": { "heading": "Hello", "summary": null } }""")]
@@ -196,7 +209,7 @@ public sealed record GetEntry : IOperation<EntryView>
 [HttpEndpoint("POST", "entries/{entry}/publish")]
 [OperationExample("Publish the shared drafts", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationExample("Publish one locale", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locales": ["nb"] }""")]
-[OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, NotFoundReason.Entry)]
+[OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, NotFoundReason.Entry)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishEntry : IOperation<EntryWriteResult>
 {
@@ -213,7 +226,7 @@ public sealed record PublishEntry : IOperation<EntryWriteResult>
 }
 
 [McpTool("add_locale", Assistant = true, Title = "Add a locale", Description = "Add a variant of an entry in another locale, optionally starting from an existing locale's values.")]
-[Operation("entries.addLocale", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+[Operation("entries.addLocale", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
     Summary = "Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values.")]
 [HttpEndpoint("POST", "entries/{entry}/locales", SuccessStatus = 201)]
 [OperationExample("Add an nb variant copied from en", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "nb", "from": "en", "fields": { "heading": "Hei" } }""")]
@@ -303,7 +316,7 @@ public sealed record DeleteEntry : IOperation<EntryWriteResult>, IValidatableOpe
     Summary = "Restore a deleted entry, with its drafts. It stays unpublished until it is published again.")]
 [HttpEndpoint("POST", "entries/{entry}/restore")]
 [OperationExample("Restore a deleted entry", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
-[OperationReasons(NotFoundReason.Entry, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ConflictReason.ChangesetNotOpen)]
+[OperationReasons(NotFoundReason.Entry, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ConflictReason.ChangesetNotOpen)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RestoreEntry : IOperation<EntryWriteResult>, IValidatableOperation
 {
@@ -365,7 +378,7 @@ public sealed record WhereUsed : IOperation<ReferenceList>, IValidatableOperatio
     }
 }
 
-[Operation("drafts.resolveConflicts", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+[Operation("drafts.resolveConflicts", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
     Summary = "Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the published value (theirs), or set a new value.")]
 [HttpEndpoint("POST", "entries/{entry}/conflicts")]
 [OperationExample("Keep mine for one field, theirs for another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "resolutions": [ { "field": "heading", "take": "mine" }, { "field": "summary", "take": "theirs" } ] }""")]
@@ -528,7 +541,7 @@ public sealed record SetEntryVisibility : IOperation<EntryWriteResult>, IValidat
 [HttpEndpoint("POST", "entries/{entry}/move")]
 [OperationExample("Move a page under another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Move it to the top of its siblings", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "before": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
-[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ConflictReason.NoRoomBetween, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired,
+[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ConflictReason.NoRoomBetween, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired,
     RefusedReason.MissingPermission, ValidationReason.ReferenceRestricted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MoveEntry : IOperation<EntryWriteResult>, IValidatableOperation

@@ -217,6 +217,14 @@ internal sealed class McpEndpoints : IAroniaEndpoints
         context.Items[McpBuilderExtensions.ActorItem] = actor;
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, $"{actor.Kind}:{actor.Id}|{actor.Client}"), new Claim(ClaimTypes.Name, actor.Name ?? actor.Id)], "aronia"));
+        // A message is a call's arguments and little else, so it may be as large as the largest a tool takes; the tool's own limit is checked with it.
+        var most = context.RequestServices.GetRequiredService<McpToolset>().MaxMessageBytes;
+        if (context.Request.ContentLength > most)
+        {
+            await ProblemWriter.WriteAsync(context, OperationLimits.TooLarge(most, null).Problem).ConfigureAwait(false);
+            return;
+        }
+        AuthoringEndpoints.LetServerRead(context, most);
         await inner(context).ConfigureAwait(false);
     }
 

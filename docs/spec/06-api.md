@@ -85,7 +85,7 @@ OpenAPI document and the MCP tools' annotations (M5-B and M7):
 
 ```csharp
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, Summary = "…",
-    Permissions = [/* beyond the scope's */], Destructive = false, LongRunning = false)]
+    Permissions = [/* beyond the scope's */], Destructive = false, LongRunning = false, MaxInputBytes = InputSizes.Content)]
 [HttpEndpoint("PATCH", "entries/{entry}")]
 [OperationExample("Set a field", """{ "entry": "0195…", "set": { "heading": "Hello" } }""")]
 [OperationReasons(ConflictReason.FieldConflict, UsageReason.BadPath /* the typed reasons it can return */)]
@@ -533,11 +533,11 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 | `unauthenticated` | 401 | 8 | `missingToken`, `invalidToken`, `tokenExpired`, `tokenRevoked` |
 | `refused` | 403 | 3 | `missingPermission`, `missingScope`, `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking), `outsideChangeset` (M22-B: the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user` (M8-A), `endpoint` (content the actor can't read is also `not_found`) |
-| `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween`, `turnRunning` (M22-B: the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)) |
-| `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `treeCycle` (a move under the page itself or one of its descendants, as the target layer has the tree, [03](03-content-model.md#entries)), `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages created under it, [03](03-content-model.md#as-built-m2-b)), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
+| `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween`, `turnRunning` (M22-B: the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)), `tooManyRuns` ([runs](#long-running-operations)) |
+| `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `treeCycle` (a move under the page itself or one of its descendants, as the target layer has the tree, [03](03-content-model.md#entries)), `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages created under it, [03](03-content-model.md#as-built-m2-b)), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)), `pathTooLong` and `treeTooDeep` ([03](03-content-model.md#routes)) |
 | `needs_confirmation` | 428 | 6 | `confirmTokenRequired`, `referencesWillBreak`, `destructiveSteps` |
 | `rate_limited` | 429 | 4 | `tooManyStreams`, `tooManyEmails` (M8-A), `tooManyRequests` (M10-A, [rate limits](#rate-limits)) |
-| `unavailable` | 503 | 4 | `maintenance`, `schemaPending`, `schemaAhead`, `queryTimeout`, `emailUnavailable` (M8-A), `embeddingsUnavailable` (M10-A), `databaseUnavailable`, `lockTableFull` (Postgres had no room for another lock, [02](02-architecture.md#very-many-entries-at-once)), `entriesBusy` (a write waited too long for an operation over very many entries, with `Retry-After`; [02](02-architecture.md#very-many-entries-at-once)), `blobStoreUnavailable` |
+| `unavailable` | 503 | 4 | `maintenance`, `schemaPending`, `schemaAhead`, `queryTimeout`, `emailUnavailable` (M8-A), `embeddingsUnavailable` (M10-A), `databaseUnavailable`, `lockTableFull` (Postgres had no room for another lock, [02](02-architecture.md#very-many-entries-at-once)), `entriesBusy` (a write waited too long for an operation over very many entries, with `Retry-After`; [02](02-architecture.md#very-many-entries-at-once)), `blobStoreUnavailable`, `runInterrupted` ([runs](#long-running-operations)) |
 | `internal` | 500 | 1 | – |
 
 Problem-specific values go in extension members at the top level. A `fieldConflict` carries
@@ -710,7 +710,13 @@ claimed with a lease (`FOR UPDATE SKIP LOCKED`), so a crashed worker's run conti
 lasts 30 s from the claim, each checkpoint and each heartbeat, which the worker sends a third of the way through it
 while it works on the run (a long chunk or the final publish can outlast one lease), so another worker, or the same
 host restarted, takes a crashed worker's run over within about half a minute. A chunk the database broke off (a restart or a failover
-while it ran) leaves the run running from its last checkpoint, for its lease to hand on, rather than failing it. The publish
+while it ran) leaves the run running from its last checkpoint, for its lease to hand on, rather than failing it.
+A run that five workers took up since its last checkpoint, none of them getting any further, fails with `unavailable`/`runInterrupted`
+instead of being taken up again, so work that stops its host doesn't stop the next one too; applying the plan again resumes it, with
+five new tries. Only claims since the checkpoint that counts them are counted (its `claims`), so a run of an older version starts afresh. An actor has at most `Aronia:Plans:MaxUnfinishedRuns` runs (default 5) queued or running: starting or resuming one more is
+`conflict`/`tooManyRuns`, however many starts come at once. Actors take turns: a free worker takes the queued run of the actor with the fewest runs being worked on, then of the one whose
+last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. The plan is stored beside its run (`run_plans`), so listing, claiming and checkpointing runs never read it, and
+a run takes time with its steps, however many there are. The publish
 the plan asks for is the last, atomic step. `runs.cancel` stops a run after its current chunk; applying the same plan
 again (same input, same actor) resumes a failed or cancelled run, or starts a fresh one when that run's changeset was
 published or abandoned since. A worker writes a run's checkpoint with a fenced update (the run must still be running
@@ -821,10 +827,26 @@ The resources and operations below are an outline; the catalog is the authority.
 | GraphQL | `POST /graphql/documents`, `GET /graphql/documents` | As built (M9-B2): `graphql.registerDocuments` (`POST /graphql/documents`: trusted documents, each checked against the read schema as a request's document is, stored by the SHA-256 of its text; idempotent; one that doesn't check refuses the whole call, `usage`/`badDocument` with a pointer per document) and `graphql.listDocuments` (`GET /graphql/documents`: newest first, each checked against the schema served now, `valid` and `problem`; `text` for their texts), both needing `graphql.register` with the `admin` scope ([GraphQL](#graphql)) |
 | Platform | `webhooks`, `jobs`, `runs` | As built (M6-A): `webhooks.create` (`POST /webhooks`), `webhooks.list`, `webhooks.get`, `webhooks.update` (`PATCH /webhooks/{id}`), `webhooks.delete`, `webhooks.test`, `webhooks.deliveries`, `webhooks.redeliver` (`POST /webhooks/deliveries/{id}/redeliver`); `jobs.list`, `jobs.get`, `jobs.run` (`POST /jobs/{name}/run`, 202), `jobs.getRun` (`GET /jobs/runs/{id}`) ([10](10-platform.md)) |
 
-Request bodies (JSON) are read up to the server's request limit, Kestrel's `MaxRequestBodySize` (30 000 000 bytes by
-default; `Kestrel:Limits:MaxRequestBodySize`), which bounds a rich-text document's size too: rich text has no byte
-limit of its own, but a node limit per part ([Field patches](#field-patches)). A larger body is `usage`/`tooComplex` and a body the server can't read (shorter than its
-`Content-Length`) `usage`/`badInput`, never a 500 (found by the large-content harness). JSON that isn't
+### Input limits
+
+How large an operation's input may be is part of its definition (`MaxInputBytes`), so it is the same over HTTP and for the remote MCP server's tools, and `GET /operations`
+(`maxInputBytes`) and OpenAPI (`x-aronia-max-input-bytes`) say it:
+
+| Operations | Bytes of JSON |
+|---|---|
+| `plans.apply`, `sync.push` | 30 000 000, or `Aronia:Plans:MaxRequestBytes` and `Aronia:Sync:MaxRequestBytes` |
+| `entries.create`, `entries.update`, `entries.replacePart`, `entries.addLocale`, `drafts.resolveConflicts`, `graphql.registerDocuments` | 16 MiB |
+| Every other | 1 MiB |
+
+- A larger body is `usage`/`tooComplex`. An actor who may not run the operation whatever its input is refused before the body is read.
+- The web server's own limit (Kestrel's `MaxRequestBodySize`) follows the operation's on each request, so a raised setting is enough. A proxy in front has its own.
+- A refusal of an input lists its first 50 errors, and says so in its `detail` when it has that many.
+- A list's and a text's limits are in the input schema (`maxItems`, `maxProperties`, `maxLength`, from `[MaxItems]` and `[MaxLength]` on the input's property) and are checked before what is inside: a
+  patch has at most 1 000 `ops`, and 2 000 paths in `set` and `unset` together; a token, a client or a user at most 100 scopes, roles, grants or groups; a
+  changeset's title 500 characters and its description 10 000, a review's comment 2 000; a plan step's key 200.
+
+Rich text has no byte limit of its own, but a node limit per part ([Field patches](#field-patches)). A body the server can't read (shorter than its
+`Content-Length`) is `usage`/`badInput`, never a 500 (found by the large-content harness). JSON that isn't
 well formed is `usage`/`badInput` too, for the whole request (a batch's or a GraphQL request's included), and so are bytes that aren't
 UTF-8, half a surrogate pair (`"\ud800"`) in a string or a name, and a property given twice in one object. A tool call's
 arguments are held to these rules by the MCP servers too ([08](08-agents.md#tools)). Uploads stream past it to their kind's own limit.

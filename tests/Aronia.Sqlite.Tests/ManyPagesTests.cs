@@ -1,16 +1,19 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
+using Aronia.Plans;
 using Aronia.Storage;
 using SQLitePCL;
 
 namespace Aronia.Sqlite.Tests;
 
 /// <summary>
-/// Moving a page or a mount takes work in proportion to the pages below it (#279), and publishing many pages of one parent in proportion to them (#319), counted in the steps of SQLite's virtual machine,
+/// Moving a page or a mount takes work in proportion to the pages below it (#279), and publishing many pages of one parent, or creating many pages in a changeset, in proportion to them (#319), counted in the steps of SQLite's virtual machine,
 /// which are the same on every machine and every run: with four times the pages no statement takes more than about four times the
 /// steps, where one that reads all the pages again for each of them takes sixteen.
 /// </summary>
@@ -160,6 +163,15 @@ public sealed class ManyPagesTests(ITestOutputHelper output)
             await host.RunAsync(new UpdateEntry { Entry = page, Changeset = edits, Set = new JsonObject { ["heading"] = "Edited" } });
         }
         await MeasureAsync("a changeset that edits many pages of one parent is published", () => host.RunAsync(new PublishChangeset { Changeset = edits }));
+        var plan = JsonSerializer.Deserialize(new JsonObject
+        {
+            ["version"] = 1, ["namespace"] = Guid.NewGuid().ToString(), ["changeset"] = new JsonObject { ["title"] = "Creates" },
+            ["steps"] = new JsonArray([.. siblings.Select((page, i) => (JsonNode)new JsonObject
+            {
+                ["create"] = "landingPage", ["key"] = $"below-{i}", ["site"] = "main", ["parent"] = page.ToString(), ["fields"] = new JsonObject { ["slug"] = "below", ["heading"] = "Below" },
+            })]),
+        }.ToJsonString(), AroniaJson.Context.PlanDocument)!;
+        await MeasureAsync("a plan creates a page below each of many", () => host.RunAsync(new ApplyPlan { Plan = plan }));
         return steps;
 
         async Task ApprovedAsync(string title, IEnumerable<Guid> entries, Func<Guid, Task>? more = null)

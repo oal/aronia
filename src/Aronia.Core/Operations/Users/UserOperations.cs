@@ -286,12 +286,14 @@ public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation
     public string? Name { get; init; }
 
     /// <summary>Roles to grant (assigned; replacing those of an earlier invitation): needs <c>roles.manage</c>, and each role's permissions must be the inviter's own.</summary>
+    [MaxItems(100)]
     public IReadOnlyList<string>? Roles { get; init; }
 
     /// <summary>
     /// Roles to grant with limits (docs/spec/09-security.md#grant-limits-m21), assigned with <see cref="Roles"/>: needs
     /// <c>roles.manage</c>, and a grant of the inviter's own that gives each permission with limits no narrower.
     /// </summary>
+    [MaxItems(100)]
     public IReadOnlyList<GrantInput>? Grants { get; init; }
 
     /// <summary>The invitation's language, which becomes the person's (<c>en</c> or <c>nb</c>); null leaves it unset.</summary>
@@ -361,6 +363,7 @@ public sealed record SetUserRoles : IOperation<UserView>
     public required string User { get; init; }
 
     /// <summary>The roles assigned without limits (everywhere).</summary>
+    [MaxItems(100)]
     public required IReadOnlyList<string> Roles { get; init; }
 
     /// <summary>
@@ -368,6 +371,7 @@ public sealed record SetUserRoles : IOperation<UserView>
     /// own entries. With <see cref="Roles"/> they replace the assigned grants; the same role can be granted more than once with
     /// different limits.
     /// </summary>
+    [MaxItems(100)]
     public IReadOnlyList<GrantInput>? Grants { get; init; }
 }
 

@@ -131,9 +131,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         if (target.Changeset is { } changeset)
         {
             touched = TouchedParts(loaded, locale, op);
-            var changes = ctx.PlanEntries is { } planned
-                ? await planned.ChangesAsync(ctx, changeset.Id, ct).ConfigureAwait(false)
-                : await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+            // The entry's own: a changeset has as many as an import has entries.
+            var changes = (await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false)).Where(c => c.ChangesetId == changeset.Id).ToList();
             if (NewVariant(loaded, locale, op))
             {
                 // A variant the write creates is drafted too: not in a changeset that deletes or unpublishes the entry.

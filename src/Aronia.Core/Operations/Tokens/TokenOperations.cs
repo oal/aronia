@@ -63,9 +63,11 @@ public sealed record CreateToken : IOperation<CreatedToken>, IValidatableOperati
     public required string Name { get; init; }
 
     /// <summary>The scopes (personal and service tokens). Left out: the creating token's own.</summary>
+    [MaxItems(100)]
     public IReadOnlyList<string>? Scopes { get; init; }
 
     /// <summary>A service token's roles (its grants).</summary>
+    [MaxItems(100)]
     public IReadOnlyList<string>? Roles { get; init; }
 
     /// <summary>The client the token signs in as (its name, shown in the audit and on per-client changesets).</summary>
@@ -78,6 +80,7 @@ public sealed record CreateToken : IOperation<CreatedToken>, IValidatableOperati
     public string? Site { get; init; }
 
     /// <summary>The visibility groups a read token unlocks (besides <c>public</c> and <c>signedIn</c>, which every read token sees).</summary>
+    [MaxItems(100)]
     public IReadOnlyList<string>? Groups { get; init; }
 
     /// <summary>When it stops working. Personal tokens default to 90 days and last at most a year.</summary>

@@ -183,7 +183,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (its dry run must equal its real call). Then regenerate the OpenAPI document (`ARONIA_UPDATE_SNAPSHOTS=1` on
   `OpenApiTests`) and commit `docs/openapi/authoring.v1.json`. The generator does the binding; the HTTP route appears
   on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
-  contract sets every init-only property. A new typed reason needs an entry in `ReasonCatalog`.
+  contract sets every init-only property. An input that takes more than 1 MiB says so (`MaxInputBytes`), and a list or text that work grows with has
+  `[MaxItems]` or `[MaxLength]` ([06](docs/spec/06-api.md#input-limits)). A new typed reason needs an entry in `ReasonCatalog`.
 - Authorization lives in the executor's policy (scopes, then permissions: the operation's, its `Permissions`, and
   `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`, and `FieldRights`
   keeps the nested values a write leaves out and its actor can't change (every caller of `EntryWrites.PatchAsync` passes it;
@@ -462,6 +463,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish. On Postgres, what asks for a list of
   entries' draft routes in a layer, site or locale goes through `DraftRoutesOf` or `DeleteDraftRoutesOf` (`PostgresContentStore.Routes.cs`), never a join with a list of keys: a move has
   often just written them all, so the statistics are from before (`StaleStatisticsTests`).
+- A path and a page's depth have limits (`RoutePaths.MaxBytes`, `MaxDepth`), since both are indexed: publishing refuses what goes beyond them (`Routing`), a draft route is written
+  as none (`DraftProjection.Bounded`), and creates and moves ask the layer's depth (`GetTreeDepthAsync`, `IsTreeDeeperAsync`). What stores a path in a new way goes through one of these (`PathLimitTests`).
+  What is beyond a limit already is refused only when a change takes it further (`FutureState.WasPathAsync`, `WasDepthAsync`), and a schema plan never refuses (`FutureState.Reroutes`): `DeepTreeTests`
+  put such a tree in the database and predict each random move and rename. The property suites' trees and paths stay far below both limits.
+- Never recurse over parents, children, references or terms: content decides how many levels there are, and a stack overflow ends the host. Climb with a loop (and one read for the whole way
+  up, not one per level), then work back down.
 - Every change to published state goes through `Publisher` (prepare after-states, validate against a `FutureState`,
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk
@@ -579,7 +586,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `aronia.graphql` files would not change.
 - Query API caps live in the engine and the endpoints, shared by REST, batch and GraphQL: `QueryOptions.MaxWhereTerms`
   (counted in `QueryParser.ParseWhere`) and `MaxRequestBytes` (POST bodies, `AuthoringEndpoints.ReadBodyAsync(context,
-  maxBytes)`).
+  limit)`).
 - A regex that validates a whole value ends in `\z`, never `$`, which in .NET also matches before a final newline (`"main\n"`). A pattern written with `$` by
   others or for JavaScript too (`[Pattern]`, an input schema's `pattern`) is matched through `PatternEnd` (a text that ends with a newline must match with another after it too). `TrailingNewlineTests` check the surfaces.
 - JSON from a request is parsed with `RequestJson.Parse` (`src/Aronia.Core/Json`), never `JsonNode.Parse`, which takes bytes that aren't UTF-8, half a surrogate

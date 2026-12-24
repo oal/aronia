@@ -14,8 +14,14 @@ namespace Aronia.Operations.Changesets;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateChangeset : IOperation<ChangesetView>, IValidatableOperation
 {
+    public const int MaxTitle = 500;
+
+    public const int MaxDescription = 10_000;
+
+    [MaxLength(MaxTitle)]
     public required string Title { get; init; }
 
+    [MaxLength(MaxDescription)]
     public string? Description { get; init; }
 
     /// <summary><c>named</c> (the default) or <c>migration</c>. Agents' per-client changesets are created on their first write.</summary>
@@ -190,8 +196,10 @@ public sealed record UpdateChangeset : IOperation<ChangesetView>, IValidatableOp
 {
     public required Guid Changeset { get; init; }
 
+    [MaxLength(CreateChangeset.MaxTitle)]
     public string? Title { get; init; }
 
+    [MaxLength(CreateChangeset.MaxDescription)]
     public string? Description { get; init; }
 
     /// <summary>The row version the caller last saw.</summary>
@@ -306,7 +314,7 @@ public sealed record ValidateChangeset : IOperation<ChangesetValidation>
     Summary = "Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since.")]
 [HttpEndpoint("POST", "changesets/{changeset}/publish")]
 [OperationExample("Publish what was reviewed", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "contentHash": "sha256:0f1e2d", "version": 4 }""")]
-[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.EntryDeleted, ValidationReason.TreeCycle,
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.PathTooLong, ValidationReason.TreeTooDeep, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.EntryDeleted, ValidationReason.TreeCycle,
     RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishChangeset : IOperation<ChangesetPublishResult>
