@@ -323,8 +323,9 @@ public sealed class WebhookConnectionTests
                     _connections.Add(ServeAsync(await _listener.AcceptTcpClientAsync(_stop.Token), number));
                 }
             }
-            catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+            catch (Exception) when (_stop.IsCancellationRequested)
             {
+                // Stopped while it was accepting: the listener is disposed and the socket ends with whatever exception that gives.
             }
         }
 
