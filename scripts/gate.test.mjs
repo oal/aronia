@@ -1026,6 +1026,48 @@ test("plan and reuse work in another checkout with the same tree, and a lock err
   assert.ok(!res.aborted, "a lock error must not be treated as skipped/aborted");
 });
 
+test("e2e-template refuses an existing volume before setting its cleanup trap and touches nothing before that", async (t) => {
+  const aux = tempDir(t), bin = path.join(aux, "bin"), log = path.join(aux, "podman.log");
+  fs.mkdirSync(bin);
+  const fake = path.join(bin, "podman");
+  fs.writeFileSync(fake, `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$PODMAN_LOG"
+if [[ "$1" == ps ]]; then exit 0; fi
+if [[ "$1" == volume && "$2" == exists ]]; then
+  [[ "$3" == "$EXISTING_VOLUME" ]] && exit 0
+  exit 1
+fi
+exit 1
+`);
+  fs.chmodSync(fake, 0o755);
+  const stop = { stopped: false, onStop: () => () => {} };
+  const ports = await reservePorts(path.join(aux, "shared"), [
+    { env: "ARONIA_E2E_TPL_CMS_PORT" }, { env: "ARONIA_E2E_TPL_WEB_PORT" },
+    { env: "ARONIA_E2E_TPL_ASTRO_PORT" }, { env: "ARONIA_E2E_TPL_DASHBOARD_PORT", offsets: [0, 4000, 5000] },
+  ], stop, { range: [10000, 30000] });
+  const names = {
+    ARONIA_E2E_TPL_VOLUME: "gate-test-apphost-volume",
+    ARONIA_E2E_TPL_ASTRO_VOLUME: "gate-test-astro-volume",
+    ARONIA_E2E_TPL_RAZOR_VOLUME: "gate-test-razor-volume",
+    ARONIA_E2E_TPL_DEV_CONTAINER: "gate-test-dev-container",
+    ARONIA_E2E_TPL_ASTRO_CONTAINER: "gate-test-astro-container",
+    ARONIA_E2E_TPL_RAZOR_CONTAINER: "gate-test-razor-container",
+    ARONIA_E2E_TPL_BLOG_CONTAINER: "gate-test-blog-container",
+  };
+  const r = spawnSync("bash", [path.join(repoRoot, "scripts/e2e-template.sh")], {
+    cwd: repoRoot, encoding: "utf8", timeout: 30000,
+    env: {
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, EXISTING_VOLUME: names.ARONIA_E2E_TPL_VOLUME,
+      ARONIA_E2E_TPL_ONLY: "razor", ...names, ...ports.env,
+    },
+  });
+  ports.release();
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.match(r.stderr, /the volume gate-test-apphost-volume exists already/);
+  const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+  assert.ok(!/volume rm|rm -f/.test(calls), `cleanup touched resources before the checks: ${calls}`);
+});
+
 test("the shared shell build helper retries only the runtime's own crash, and every script that builds uses it", async (t) => {
   const aux = tempDir(t), helper = path.join(repoRoot, "scripts/build-retry.sh");
   const fake = path.join(aux, "fake-build.mjs"), count = path.join(aux, "count.txt");

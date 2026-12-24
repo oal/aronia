@@ -39,7 +39,8 @@
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. The ports the template uses (5180, 5181, 15180, 19180,
 # 20180), the production servers' (5182, and 5183 for a stand-in CMS) and aronia dev's Postgres servers' (25432 to 25435, the dashboard's port
-# and 10252 to 10255: below 32768, where Linux takes the ports of outgoing connections from) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them. ARONIA_E2E_SKIP_TESTS=1 skips the project's
+# and 10252 to 10255: below 32768, where Linux takes the ports of outgoing connections from) must be free; ARONIA_E2E_TPL_{CMS,WEB,DASHBOARD,ASTRO}_PORT move them, and
+# ARONIA_E2E_TPL_{VOLUME,ASTRO_VOLUME,RAZOR_VOLUME,DEV_CONTAINER,ASTRO_CONTAINER,RAZOR_CONTAINER,BLOG_CONTAINER} name its volumes and containers. ARONIA_E2E_SKIP_TESTS=1 skips the project's
 # tests. ARONIA_E2E_TPL_PLAYWRIGHT is the folder playwright-core and headless Chromium are installed into once (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright, shared with the other scripts). ARONIA_E2E_STORAGE=sqlite makes the projects with `--storage sqlite` and lets nothing start a container (podman and
 # docker on the PATH are stand-ins that refuse). ARONIA_E2E_UPDATE=1 writes the starters' skills, and the blog's manifest, back into the template when they changed. ARONIA_E2E_ASPIRE names
@@ -61,7 +62,7 @@ CMS="http://localhost:$CMS_PORT"
 WEB="http://localhost:$WEB_PORT"
 PROJECT="$WORK/Example"
 SECRETS_ID="aronia-e2e-$$-$(date +%s)"
-VOLUME="example-apphost-cms-pgdata"
+VOLUME="${ARONIA_E2E_TPL_VOLUME:-example-apphost-cms-pgdata}"
 STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
 no_containers() { [[ "$1" == rm || "${2:-}" == rm ]]; }
 if [[ "$STORAGE" == sqlite ]]; then CONTAINER_CLI=no_containers; else CONTAINER_CLI="$(command -v podman || command -v docker)"; fi
@@ -72,10 +73,13 @@ export NUGET_PACKAGES="$WORK/nuget-packages" ARONIA_CONFIG_DIR="$WORK/aronia-con
 APPHOST_PID=""
 ASPIRE="${ARONIA_E2E_ASPIRE:-}"
 DEV_PID=""
-DEV_CONTAINER="aronia-dev-example"
-ASTRO_CONTAINER="aronia-dev-astrosite"
-RAZOR_CONTAINER="aronia-dev-acme-web"
-BLOG_CONTAINER="aronia-dev-acme-blog" # one for each front end, after the other
+DEV_CONTAINER="${ARONIA_E2E_TPL_DEV_CONTAINER:-aronia-dev-example}"
+ASTRO_CONTAINER="${ARONIA_E2E_TPL_ASTRO_CONTAINER:-aronia-dev-astrosite}"
+RAZOR_CONTAINER="${ARONIA_E2E_TPL_RAZOR_CONTAINER:-aronia-dev-acme-web}"
+BLOG_CONTAINER="${ARONIA_E2E_TPL_BLOG_CONTAINER:-aronia-dev-acme-blog}" # one for each front end, after the other
+VOLUME_MADE=0 ASTRO_VOLUME_MADE=0 RAZOR_VOLUME_MADE=0
+DEV_CONTAINER_MADE=0 ASTRO_CONTAINER_MADE=0 RAZOR_CONTAINER_MADE=0 BLOG_CONTAINER_MADE=0
+APPHOST_STARTED=0
 PUBLISHED_PID=""
 ASTRO_PROD_PID=""
 ONLY="${ARONIA_E2E_TPL_ONLY:-}"
@@ -149,8 +153,8 @@ TANSTACK_SERVER=(node ./node_modules/srvx/bin/srvx.mjs serve --prod --entry ./di
 # The AppHost running now: the project's folder and the AppHost's name (the TanStack project's, then the Astro one's).
 APPHOST_PROJECT="$PROJECT"
 APPHOST_NAME="Example.AppHost"
-ASTRO_VOLUME="astrosite-apphost-cms-pgdata"
-RAZOR_VOLUME="acme-web-apphost-cms-pgdata"
+ASTRO_VOLUME="${ARONIA_E2E_TPL_ASTRO_VOLUME:-astrosite-apphost-cms-pgdata}"
+RAZOR_VOLUME="${ARONIA_E2E_TPL_RAZOR_VOLUME:-acme-web-apphost-cms-pgdata}"
 
 # start_apphost: what `aspire run` starts (aspire run --detach with ARONIA_E2E_ASPIRE, else the built AppHost directly).
 start_apphost() {
@@ -158,6 +162,7 @@ start_apphost() {
     (cd "$APPHOST_PROJECT" && "$ASPIRE" run --apphost "$APPHOST_NAME" --non-interactive --detach --format Json --nologo) >"$WORK/aspire-$APPHOST_NAME.log" 2>&1 \
       || { cat "$WORK/aspire-$APPHOST_NAME.log" >&2; fail "aspire run failed ($APPHOST_NAME)"; }
     APPHOST_PID="$(sed -n '/^{/,$p' "$WORK/aspire-$APPHOST_NAME.log" | json '$.appHostPid')"
+    APPHOST_STARTED=1
     ok "aspire run --detach started the AppHost $APPHOST_NAME (pid $APPHOST_PID)"
   else
     (
@@ -168,6 +173,7 @@ start_apphost() {
       exec dotnet "bin/Debug/net10.0/$APPHOST_NAME.dll"
     ) >"$WORK/apphost-$APPHOST_NAME.log" 2>&1 &
     APPHOST_PID=$!
+    APPHOST_STARTED=1
   fi
 }
 
@@ -205,10 +211,22 @@ cleanup() {
   fi
   [[ -n "$PUBLISHED_PID" ]] && kill "$PUBLISHED_PID" 2>/dev/null && wait "$PUBLISHED_PID" 2>/dev/null
   [[ -n "$ASTRO_PROD_PID" ]] && kill "$ASTRO_PROD_PID" 2>/dev/null && wait "$ASTRO_PROD_PID" 2>/dev/null
-  for c in "$DEV_CONTAINER" "$ASTRO_CONTAINER" "$RAZOR_CONTAINER" "$BLOG_CONTAINER"; do
-    "$CONTAINER_CLI" rm -f "$c" >/dev/null 2>&1
-    "$CONTAINER_CLI" volume rm -f "$c-pgdata" >/dev/null 2>&1
-  done
+  if [[ $DEV_CONTAINER_MADE == 1 ]]; then
+    "$CONTAINER_CLI" rm -f "$DEV_CONTAINER" >/dev/null 2>&1
+    "$CONTAINER_CLI" volume rm -f "$DEV_CONTAINER-pgdata" >/dev/null 2>&1
+  fi
+  if [[ $ASTRO_CONTAINER_MADE == 1 ]]; then
+    "$CONTAINER_CLI" rm -f "$ASTRO_CONTAINER" >/dev/null 2>&1
+    "$CONTAINER_CLI" volume rm -f "$ASTRO_CONTAINER-pgdata" >/dev/null 2>&1
+  fi
+  if [[ $RAZOR_CONTAINER_MADE == 1 ]]; then
+    "$CONTAINER_CLI" rm -f "$RAZOR_CONTAINER" >/dev/null 2>&1
+    "$CONTAINER_CLI" volume rm -f "$RAZOR_CONTAINER-pgdata" >/dev/null 2>&1
+  fi
+  if [[ $BLOG_CONTAINER_MADE == 1 ]]; then
+    "$CONTAINER_CLI" rm -f "$BLOG_CONTAINER" >/dev/null 2>&1
+    "$CONTAINER_CLI" volume rm -f "$BLOG_CONTAINER-pgdata" >/dev/null 2>&1
+  fi
   if [[ -n "$APPHOST_PID" ]] && kill -0 "$APPHOST_PID" 2>/dev/null; then
     # A graceful stop: the AppHost tells DCP to stop every resource it started (containers and processes).
     stop_apphost
@@ -216,21 +234,22 @@ cleanup() {
     kill -0 "$APPHOST_PID" 2>/dev/null && kill -KILL "$APPHOST_PID"
     wait "$APPHOST_PID" 2>/dev/null
   fi
-  for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
-  # DCP and the processes it ran finish on their own once the AppHost is gone; anything still running is stopped.
-  for _ in $(seq 1 30); do pgrep -f "$WORK/nuget-packages/aspire" >/dev/null || break; sleep 1; done
-  for pid in $(pgrep -f "$WORK/nuget-packages/aspire"); do kill "$pid" 2>/dev/null; done
-  for c in $(containers); do "$CONTAINER_CLI" rm -f "$c" >/dev/null 2>&1; done
-  "$CONTAINER_CLI" volume rm -f "$VOLUME" >/dev/null 2>&1
-  "$CONTAINER_CLI" volume rm -f "$ASTRO_VOLUME" >/dev/null 2>&1
-  "$CONTAINER_CLI" volume rm -f "$RAZOR_VOLUME" >/dev/null 2>&1
+  if [[ $APPHOST_STARTED == 1 ]]; then
+    for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
+    # DCP and the processes it ran finish on their own once the AppHost is gone; anything still running is stopped.
+    for _ in $(seq 1 30); do pgrep -f "$WORK/nuget-packages/aspire" >/dev/null || break; sleep 1; done
+    for pid in $(pgrep -f "$WORK/nuget-packages/aspire"); do kill "$pid" 2>/dev/null; done
+    for c in $(containers); do "$CONTAINER_CLI" rm -f "$c" >/dev/null 2>&1; done
+  fi
+  [[ $VOLUME_MADE == 1 ]] && "$CONTAINER_CLI" volume rm -f "$VOLUME" >/dev/null 2>&1
+  [[ $ASTRO_VOLUME_MADE == 1 ]] && "$CONTAINER_CLI" volume rm -f "$ASTRO_VOLUME" >/dev/null 2>&1
+  [[ $RAZOR_VOLUME_MADE == 1 ]] && "$CONTAINER_CLI" volume rm -f "$RAZOR_VOLUME" >/dev/null 2>&1
   rm -rf "$HOME/.microsoft/usersecrets/$SECRETS_ID" "$HOME/.microsoft/usersecrets/$SECRETS_ID-astro" "$HOME/.microsoft/usersecrets/$SECRETS_ID-razor"
-  [[ -n "$(containers)" ]] && echo "warning: containers left: $(containers)" >&2
-  "$CONTAINER_CLI" volume exists "$VOLUME" 2>/dev/null && echo "warning: volume $VOLUME left" >&2
+  [[ $APPHOST_STARTED == 1 && -n "$(containers)" ]] && echo "warning: containers left: $(containers)" >&2
+  [[ $VOLUME_MADE == 1 ]] && "$CONTAINER_CLI" volume exists "$VOLUME" 2>/dev/null && echo "warning: volume $VOLUME left" >&2
   if [[ $status -ne 0 ]]; then echo "Logs are in $WORK (apphost-*.log, aspire-*.log, build.log, …)." >&2; fi
   exit $status
 }
-trap cleanup EXIT INT TERM
 
 for port in "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" $((DASHBOARD_PORT + 4000)) $((DASHBOARD_PORT + 5000)); do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_TPL_*_PORT)"; fi
@@ -244,6 +263,7 @@ done
 "$CONTAINER_CLI" container exists "$RAZOR_CONTAINER" 2>/dev/null && fail "the container $RAZOR_CONTAINER exists already"
 "$CONTAINER_CLI" volume exists "$BLOG_CONTAINER-pgdata" 2>/dev/null && fail "the volume $BLOG_CONTAINER-pgdata exists already"
 "$CONTAINER_CLI" container exists "$BLOG_CONTAINER" 2>/dev/null && fail "the container $BLOG_CONTAINER exists already"
+trap cleanup EXIT INT TERM
 
 rm -rf "$WORK"
 mkdir -p "$WORK/feed" "$WORK/npm" "$WORK/hive"
@@ -375,6 +395,7 @@ razor_pass() {
   fi
 
   step "The Razor starter under aronia dev, without Node: the seeded page, 404, preview and a publish"
+  RAZOR_CONTAINER_MADE=1
   (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --text) >"$WORK/dev-razor.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
@@ -466,10 +487,12 @@ razor_pass() {
   free_after "the published Razor host" "$CMS_PORT"
   "$CONTAINER_CLI" rm -f "$RAZOR_CONTAINER" >/dev/null 2>&1
   "$CONTAINER_CLI" volume rm -f "$RAZOR_CONTAINER-pgdata" >/dev/null 2>&1
+  RAZOR_CONTAINER_MADE=0
 
   step "The Razor starter under its AppHost: the host and the seed"
   APPHOST_PROJECT="$project"
   APPHOST_NAME="Acme.Web.AppHost"
+  RAZOR_VOLUME_MADE=1
   start_apphost
   for _ in $(seq 1 240); do
     curl -fsS -o "$WORK/razor-apphost.html" "$CMS/" 2>/dev/null && grep -q "<h1>Welcome</h1>" "$WORK/razor-apphost.html" && break
@@ -482,6 +505,8 @@ razor_pass() {
   [[ -z "$(containers)" ]] || fail "the Razor AppHost left containers: $(containers)"
   free_after "the Razor AppHost" "$CMS_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
   "$CONTAINER_CLI" volume rm -f "$RAZOR_VOLUME" >/dev/null 2>&1
+  RAZOR_VOLUME_MADE=0
+  APPHOST_STARTED=0
   ok "the AppHost stopped its containers and processes"
 
   step "The Razor starter after renaming its site: aronia dev --reset"
@@ -490,6 +515,7 @@ razor_pass() {
   sed -i 's|sites/main/resolve|sites/shop/resolve|g' "$project/Acme.Web.Tests/SiteTests.cs"
   reset_token="$( (cd "$project" && export PATH="$nodeless" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --dry-run --json) | json '$.meta.confirmToken')"
   [[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token (Razor project)"
+  RAZOR_CONTAINER_MADE=1
   (export PATH="$nodeless"; cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --confirm "$reset_token" --text) >"$WORK/dev-razor-reset.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
@@ -516,6 +542,7 @@ razor_pass() {
   free_after "the Razor dev server (reset)" "$CMS_PORT"
   "$CONTAINER_CLI" rm -f "$RAZOR_CONTAINER" >/dev/null 2>&1
   "$CONTAINER_CLI" volume rm -f "$RAZOR_CONTAINER-pgdata" >/dev/null 2>&1
+  RAZOR_CONTAINER_MADE=0
 }
 
 # The front end on the npm tarballs.
@@ -691,6 +718,7 @@ blog_pass() {
   [[ "$frontend" != none ]] || return 0
 
   step "The blog ($frontend) under aronia dev: lists, a post, search, the feed"
+  BLOG_CONTAINER_MADE=1
   (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog.log" 2>&1 &
   DEV_PID=$!
   for _ in $(seq 1 300); do
@@ -805,6 +833,7 @@ blog_pass() {
   only_a_file "$project/Acme.Blog.Cms"
   "$CONTAINER_CLI" rm -f "$BLOG_CONTAINER" >/dev/null 2>&1
   "$CONTAINER_CLI" volume rm -f "$BLOG_CONTAINER-pgdata" >/dev/null 2>&1 || true
+  BLOG_CONTAINER_MADE=0
 }
 
 if [[ "$ONLY" == blog || "$ONLY" == blog-* ]]; then
@@ -875,6 +904,7 @@ grep -q " 0 Warning(s)" "$WORK/build-dotted.log" || { grep -i "warning" "$WORK/b
 ok "Acme.Site builds with zero warnings, with no front end and no dangling codegen, preview or dev.web settings"
 
 step "Starting the AppHost ($STORAGE): the host, the seed, codegen and the front end"
+VOLUME_MADE=1
 start_apphost
 for _ in $(seq 1 180); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the AppHost exited"; sleep 1; done
 curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready"
@@ -981,6 +1011,7 @@ stop_apphost_and_wait "the AppHost"
 for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
 [[ -z "$(containers)" ]] || fail "the AppHost left containers: $(containers)"
 free_after "the AppHost" "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
+APPHOST_STARTED=0
 ok "the AppHost stopped its containers and processes"
 if [[ "$STORAGE" == sqlite ]]; then
   only_a_file "$PROJECT/Example.Cms"
@@ -992,6 +1023,7 @@ fi
 step "aronia dev: the same loop without Aspire"
 # The AppHost's Vite can outlive it by a moment, and Vite refuses to start beside another one of the same project.
 for _ in $(seq 1 30); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 1; done
+DEV_CONTAINER_MADE=1
 (cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --text) >"$WORK/dev.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
@@ -1034,6 +1066,7 @@ DEV_PID=""
 free_after "aronia dev --reset" "$CMS_PORT" "$WEB_PORT"
 "$CONTAINER_CLI" rm -f "$DEV_CONTAINER" >/dev/null 2>&1
 "$CONTAINER_CLI" volume rm -f "$DEV_CONTAINER-pgdata" >/dev/null 2>&1
+DEV_CONTAINER_MADE=0
 
 step "dotnet new aronia -n AstroSite --frontend astro: the Astro starter"
 ASTRO_PROJECT="$WORK/AstroSite"
@@ -1063,6 +1096,7 @@ ok "astro check passes and astro build builds the server (the Node adapter)"
 step "The Astro starter under aronia dev: the seeded page, preview and revalidation"
 # A host name the host knows as an alias of main, to check a production build's redirect by the request's Host header.
 ASTRO_ALIAS="alias.example.test"
+ASTRO_CONTAINER_MADE=1
 (cd "$ASTRO_PROJECT" && exec env "Aronia__Sites__main__Aliases__0=$ASTRO_ALIAS" dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10253)) --text) >"$WORK/dev-astro.log" 2>&1 &
 DEV_PID=$!
 for _ in $(seq 1 300); do
@@ -1157,10 +1191,12 @@ free_after "the Astro dev server" "$CMS_PORT" "$WEB_PORT"
 ok "aronia dev stops the Astro dev server with the rest"
 "$CONTAINER_CLI" rm -f "$ASTRO_CONTAINER" >/dev/null 2>&1
 "$CONTAINER_CLI" volume rm -f "$ASTRO_CONTAINER-pgdata" >/dev/null 2>&1
+ASTRO_CONTAINER_MADE=0
 
 step "The Astro starter under its AppHost (what aspire run starts): the host, the seed and the Astro front end"
 APPHOST_PROJECT="$ASTRO_PROJECT"
 APPHOST_NAME="AstroSite.AppHost"
+ASTRO_VOLUME_MADE=1
 start_apphost
 for _ in $(seq 1 180); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$APPHOST_PID" || fail "the Astro AppHost exited"; sleep 1; done
 curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready (Astro AppHost)"
@@ -1176,6 +1212,8 @@ for _ in $(seq 1 30); do [[ -z "$(containers)" ]] && break; sleep 1; done
 [[ -z "$(containers)" ]] || fail "the Astro AppHost left containers: $(containers)"
 free_after "the Astro AppHost" "$CMS_PORT" "$WEB_PORT" "$DASHBOARD_PORT" "$((DASHBOARD_PORT + 4000))" "$((DASHBOARD_PORT + 5000))"
 "$CONTAINER_CLI" volume rm -f "$ASTRO_VOLUME" >/dev/null 2>&1
+ASTRO_VOLUME_MADE=0
+APPHOST_STARTED=0
 ok "the Astro AppHost stopped its containers and processes"
 
 razor_pass
