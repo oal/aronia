@@ -363,7 +363,7 @@ public sealed partial class OperationExecutor(
             var row = await CheckConfirmTokenAsync(call, token, cancellationToken).ConfigureAwait(false);
             if (row.UsedAt is not null)
             {
-                return new OperationOutcome(Deserialize(operation, row.ResultJson!), false) { Repeated = true };
+                return Repeated(operation, row);
             }
             call.Confirm = row;
         }
@@ -373,6 +373,16 @@ public sealed partial class OperationExecutor(
             throw Fail.NeedsConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "The operation needs confirming",
                 $"'{operation.Name}' acts outside Aronia, and this client confirms that with the token from its dry run.", OperationContext.ConfirmHint(operation));
         }
+        if (!isRead && !options.DryRun && operation.Metadata.Effect == Effect.External && call.Confirm is not null)
+        {
+            // What reaches outside can't be rolled back once it has acted: claim the token durably and check the state
+            // before the preparation or handler runs. A call that fails after this needs a new dry run.
+            if (await ClaimExternalTokenAsync(call, cancellationToken).ConfigureAwait(false) is { } repeat)
+            {
+                return repeat;
+            }
+            await CheckExternalStateAsync(call, cancellationToken).ConfigureAwait(false);
+        }
 
         var preparer = isRead ? null : Preparer(operation.Name);
         var preparations = 0;
@@ -380,6 +390,10 @@ public sealed partial class OperationExecutor(
         {
             // Before the transaction, and once: a retry below runs the handler again on what it prepared, unless the handler says it is out of date.
             await PrepareAsync(preparer).ConfigureAwait(false);
+            if (!options.DryRun && operation.Metadata.Effect == Effect.External)
+            {
+                call.ExternalMayHaveActed = true;
+            }
         }
 
         // Deadlocks and serialization failures roll the transaction back; the operation runs again from the start,
@@ -393,15 +407,21 @@ public sealed partial class OperationExecutor(
             }
             catch (Exception ex) when (attempt < MaxAttempts && RunsAgain(ex))
             {
+                if (operation.Metadata.Effect == Effect.External && call.RealHandlerEntered && preparer is null)
+                {
+                    // A handler that sends may already have acted: it is never run again under the same claim.
+                    throw ExternalFailure(call, ex);
+                }
                 LogRetrying(logger, operation.Name, attempt);
                 // Not on the TimeProvider: a test's fake clock would never let the retry run.
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
             }
             catch (StalePreparationException ex)
             {
-                if (preparer is null || preparations >= MaxAttempts)
+                if (preparer is null || preparations >= MaxAttempts || operation.Metadata.Effect == Effect.External)
                 {
-                    throw ex.Problem;
+                    // A preparer already ran; preparing again could send outside a second time.
+                    throw call.ExternalMayHaveActed ? ExternalFailure(call, ex.Problem) : ex.Problem;
                 }
                 // Rolled back, so nothing is held while it prepares again. Not a deadlock, so not an attempt.
                 attempt--;
@@ -409,6 +429,10 @@ public sealed partial class OperationExecutor(
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
             {
+                if (operation.Metadata.Effect == Effect.External && call.RealHandlerEntered && preparer is null)
+                {
+                    throw ExternalFailure(call, ex);
+                }
                 // Not a deadlock, so not an attempt.
                 attempt--;
                 call.Turn = await busy.WaitAsync(ex, operation.Name, cancellationToken).ConfigureAwait(false);
@@ -416,14 +440,18 @@ public sealed partial class OperationExecutor(
             catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
             {
                 LogOutOfLocks(logger, ex, operation.Name);
-                throw Fail.LockTableFull();
+                throw call.ExternalMayHaveActed ? ExternalFailure(call, ex) : Fail.LockTableFull();
+            }
+            catch (Exception ex) when (call.ExternalMayHaveActed && ex is not OperationCanceledException)
+            {
+                throw ExternalFailure(call, ex);
             }
         }
 
         async ValueTask PrepareAsync(IOperationPreparer by)
         {
             preparations++;
-            call.Prepared = await by.PrepareAsync(input, new PreparationContext(caller.Actor, options.DryRun, storage, clock), cancellationToken).ConfigureAwait(false);
+            call.Prepared = await by.PrepareAsync(input, new PreparationContext(caller.Actor, options.DryRun, storage, clock, call.Confirm?.StateHash), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -481,6 +509,15 @@ public sealed partial class OperationExecutor(
 
         public ConfirmTokenRow? Confirm { get; set; }
 
+        /// <summary>This call claimed its confirm token durably before acting (an external operation).</summary>
+        public bool ExternalClaimed { get; set; }
+
+        /// <summary>The real handler of an external operation has been entered.</summary>
+        public bool RealHandlerEntered { get; set; }
+
+        /// <summary>An external operation has reached the point where it may have acted outside Aronia.</summary>
+        public bool ExternalMayHaveActed { get; set; }
+
         /// <summary>The turn the next attempt waits for every entry's lock in (<see cref="IStorage.WaitForEntriesAsync"/>).</summary>
         public EntriesTurn? Turn { get; set; }
 
@@ -521,6 +558,14 @@ public sealed partial class OperationExecutor(
                 Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
                 Prepared = call.Prepared,
             };
+            if (!options.DryRun && operation.Metadata.Effect == Effect.External)
+            {
+                call.RealHandlerEntered = true;
+                if (call.ExternalClaimed)
+                {
+                    call.ExternalMayHaveActed = true;
+                }
+            }
             var result = await operation.Invoke(services, call.Input, context, cancellationToken).ConfigureAwait(false);
             result = Entries.WarningResults.Attach(result, context.Warnings);
             result = Entries.EntryLoader.Withhold(call.Actor, context.Schema, result);
@@ -567,22 +612,30 @@ public sealed partial class OperationExecutor(
             var resultJson = JsonSerializer.Serialize(result is IShownOnceResult once ? once.WithoutSecret() : result, catalog.ResultInfo(operation));
             if (call.Confirm is { } confirm)
             {
-                if (confirm.StateHash != context.StateHash)
+                if (call.ExternalClaimed)
                 {
-                    throw Fail.Conflict(ConflictReason.ApprovalStale,
-                        $"What the dry run of '{operation.Name}' showed has changed since it issued the confirm token.",
-                        "Run the dry run again, review what it shows now, and confirm with its new token.");
+                    // The token was claimed and its state checked before acting; keep its result for repeats in this transaction.
+                    await session.Operations.RecordConfirmTokenResultAsync(confirm.TokenHash, resultJson, cancellationToken).ConfigureAwait(false);
                 }
-                if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, context.Now, resultJson, cancellationToken).ConfigureAwait(false))
+                else
                 {
-                    // Another call claimed it first (a retry against another replica): its result is the answer.
-                    await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                    var claimed = await ReadConfirmTokenAsync(confirm.TokenHash, cancellationToken).ConfigureAwait(false);
-                    if (claimed?.ResultJson is { } first)
+                    if (confirm.StateHash != context.StateHash)
                     {
-                        return new OperationOutcome(Deserialize(operation, first), false) { Repeated = true };
+                        throw Fail.Conflict(ConflictReason.ApprovalStale,
+                            $"What the dry run of '{operation.Name}' showed has changed since it issued the confirm token.",
+                            "Run the dry run again, review what it shows now, and confirm with its new token.");
                     }
-                    throw Fail.Usage(UsageReason.BadConfirmToken, "The confirm token has expired.", "Run the dry run again and confirm with its new token.");
+                    if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, context.Now, resultJson, cancellationToken).ConfigureAwait(false))
+                    {
+                        // Another call claimed it first (a retry against another replica): its result is the answer.
+                        await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                        var claimed = await ReadConfirmTokenAsync(confirm.TokenHash, cancellationToken).ConfigureAwait(false);
+                        if (claimed?.UsedAt is not null)
+                        {
+                            return Repeated(operation, claimed);
+                        }
+                        throw Fail.Usage(UsageReason.BadConfirmToken, "The confirm token has expired.", "Run the dry run again and confirm with its new token.");
+                    }
                 }
             }
             if (options.IdempotencyKey is { } key)
@@ -640,6 +693,162 @@ public sealed partial class OperationExecutor(
         if (key.Length is 0 or > 255 || key.Any(char.IsControl))
         {
             throw Fail.Usage(UsageReason.BadInput, "The idempotency key must be 1 to 255 printable characters.", "Use a UUID per request.");
+        }
+    }
+
+    private const string ExternalActedWarning =
+        "It may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before confirming again.";
+
+    private static Problem WithExternalWarning(Problem problem) =>
+        problem with { Hint = problem.Hint is { Length: > 0 } hint ? hint + " " + ExternalActedWarning : ExternalActedWarning };
+
+    /// <summary>
+    /// An external operation that may already have acted answers with a typed problem saying so; an error it threw keeps
+    /// its code and reason with the warning added to its hint.
+    /// </summary>
+    private ProblemException ExternalFailure(Call call, Exception ex)
+    {
+        if (ex is ProblemException problem)
+        {
+            return new ProblemException(WithExternalWarning(problem.Problem)) { Entry = problem.Entry };
+        }
+        // The caller gets a typed problem instead of the error, so the log is the only place its cause is kept.
+        LogExternalFailed(logger, ex, call.Operation.Name);
+        return Fail.Conflict(ConflictReason.ConcurrentChange,
+            $"The external operation '{call.Operation.Name}' failed before it finished, and it may already have acted outside Aronia (for a webhook, its message was sent or may have been).",
+            "Check outside Aronia (for a webhook, at its receiver) before confirming again; the confirm token is spent and needs a new dry run.");
+    }
+
+    private OperationOutcome Repeated(OperationDescriptor operation, ConfirmTokenRow row)
+    {
+        if (row.ResultJson is { } first)
+        {
+            return new OperationOutcome(Deserialize(operation, first), false) { Repeated = true };
+        }
+        throw Fail.Conflict(ConflictReason.ConcurrentChange,
+            $"A call with the confirm token for '{operation.Name}' claimed it and hasn't stored a result: it is still running, or it failed after it may have acted outside Aronia.",
+            "If it is still running, retry with the same token when it is done. Otherwise it may already have acted outside Aronia (for a webhook, its message was sent or may have been); check there (for a webhook, at its receiver) before confirming again with a new dry run.");
+    }
+
+    /// <summary>
+    /// Takes an external operation's confirm token durably in a short transaction of its own, so a parallel call sees the
+    /// claim before anything is sent outside. Returns the first call's result if another completed the token meanwhile.
+    /// </summary>
+    private async Task<OperationOutcome?> ClaimExternalTokenAsync(Call call, CancellationToken cancellationToken)
+    {
+        var confirm = call.Confirm!;
+        var now = clock.GetUtcNow();
+        now = now.AddTicks(-(now.Ticks % 10));
+        bool claimed;
+        await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+        {
+            claimed = await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, now, null, cancellationToken).ConfigureAwait(false);
+            if (claimed)
+            {
+                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        if (claimed)
+        {
+            call.ExternalClaimed = true;
+            return null;
+        }
+        var row = await ReadConfirmTokenAsync(confirm.TokenHash, cancellationToken).ConfigureAwait(false);
+        if (row is null || row.Actor != call.Options.Actor.Id || row.Operation != call.Operation.Name || row.InputHash != call.InputHash)
+        {
+            throw Fail.Usage(UsageReason.BadConfirmToken,
+                $"The confirm token wasn't issued for this call of '{call.Operation.Name}' (by this actor, with this input).",
+                "Run the same call with dryRun=true and confirm with the token it returns.");
+        }
+        if (row.UsedAt is not null)
+        {
+            return Repeated(call.Operation, row);
+        }
+        if (row.ExpiresAt <= clock.GetUtcNow())
+        {
+            throw Fail.Usage(UsageReason.BadConfirmToken, "The confirm token has expired (they last 10 minutes).", "Run the dry run again and confirm with its new token.");
+        }
+        throw Fail.Conflict(ConflictReason.ConcurrentChange,
+            $"Another call with the confirm token for '{call.Operation.Name}' is claiming it.",
+            "Retry with the same token in a moment. If it fails, check outside Aronia (for a webhook, at its receiver) before confirming again with a new dry run.");
+    }
+
+    /// <summary>
+    /// Checks that the state an external operation's dry run observed is still the state now, before its preparation or
+    /// handler sends anything: the handler runs once in a rolled-back transaction, as a dry run does, and the hash is compared.
+    /// </summary>
+    private async Task CheckExternalStateAsync(Call call, CancellationToken cancellationToken)
+    {
+        var confirm = call.Confirm!;
+        var state = await ObserveExternalStateAsync(call, cancellationToken).ConfigureAwait(false);
+        if (confirm.StateHash != state)
+        {
+            throw Fail.Conflict(ConflictReason.ApprovalStale,
+                $"What the dry run of '{call.Operation.Name}' showed has changed since it issued the confirm token.",
+                "Run the dry run again, review what it shows now, and confirm with its new token.");
+        }
+    }
+
+    private async Task<string> ObserveExternalStateAsync(Call call, CancellationToken cancellationToken)
+    {
+        var busy = new EntriesBusy(logger, storage, (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
+        EntriesTurn? turn = null;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var given = turn;
+                turn = null;
+                return await ObserveExternalOnceAsync(call, given, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (attempt < MaxAttempts && RunsAgain(ex))
+            {
+                LogRetrying(logger, call.Operation.Name, attempt);
+                await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
+            {
+                attempt--;
+                turn = await busy.WaitAsync(ex, call.Operation.Name, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
+            {
+                LogOutOfLocks(logger, ex, call.Operation.Name);
+                throw Fail.LockTableFull();
+            }
+        }
+    }
+
+    private async Task<string> ObserveExternalOnceAsync(Call call, EntriesTurn? turn, CancellationToken cancellationToken)
+    {
+        var operation = call.Operation;
+        await using var session = await storage.BeginAsync(turn, cancellationToken).ConfigureAwait(false);
+        var view = registry.View;
+        EnsureSchema(operation, view);
+        try
+        {
+            await EnsureStillSignedInAsync(session, call, cancellationToken).ConfigureAwait(false);
+            var context = new OperationContext(operation, call.Actor, dryRun: true, clock, session, registry, changesetPolicy, services, confirmed: false, view)
+            {
+                Policy = policy,
+                LimitPermissions = OperationContext.LimitPermissionsOf(operation, call.Input),
+                ConfirmsPublishedChanges = confirmationPolicy.RequiresConfirmation(call.Actor, operation),
+                Approvals = Approvals,
+                Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
+            };
+            _ = await operation.Invoke(services, call.Input, context, cancellationToken).ConfigureAwait(false);
+            var state = context.StateHash;
+            await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return state;
+        }
+        catch
+        {
+            await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
         }
     }
 
@@ -788,6 +997,9 @@ public sealed partial class OperationExecutor(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} was rolled back: the database has no room for more locks (max_locks_per_transaction on the Postgres server)")]
     private static partial void LogOutOfLocks(ILogger logger, Exception exception, string operation);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Operation} failed after it may have acted outside Aronia; it isn't run again")]
+    private static partial void LogExternalFailed(ILogger logger, Exception exception, string operation);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Executed {Operation} for {Actor} (dry run: {DryRun})")]
     private static partial void LogExecuted(ILogger logger, string operation, string actor, bool dryRun);

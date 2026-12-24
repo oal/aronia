@@ -361,6 +361,20 @@ public sealed class SiteOnlyDatabaseTests
     }
 
     [Fact]
+    public async Task Startup_warmup_reads_with_a_user_that_may_only_read()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");
+        await using var host = await SiteHost.StartAsync(configuration: Cms).SeededAsync();
+        var before = await CountsAsync(host);
+        var logs = new Warnings();
+        await using var app = await StartAsync(host, await ReadOnlyUserAsync(host), logs: logs);
+        Assert.Equal("Healthy", (await OkAsync(app, "/__aronia/health/ready")).Text);
+        Assert.DoesNotContain(logs.Messages, m => m.Contains("startup read warm-up", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(before, await CountsAsync(host));
+        Assert.Contains("Jam", (await OkAsync(app, "/en/jam")).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Development_and_a_correct_production_site_only_host_log_no_new_warnings()
     {
         Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests.A_site_only_host_is_refused_everywhere).");

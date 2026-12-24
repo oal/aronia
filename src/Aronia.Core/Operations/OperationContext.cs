@@ -424,9 +424,12 @@ public sealed class OperationContext
     public void ObserveAs(Guid generated, string alias) => _aliases[generated.ToString()] = alias;
 
     /// <summary>The hash of the state the operation read (<see cref="Observe"/>).</summary>
-    public string StateHash =>
+    public string StateHash => StateHashOf(_observed);
+
+    /// <summary>The hash of a set of observed states, as <see cref="StateHash"/> makes it.</summary>
+    internal static string StateHashOf(IEnumerable<KeyValuePair<string, string>> observed) =>
         "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(string.Join("\n", _observed.Select(p => p.Key + "=" + p.Value)))));
+            System.Text.Encoding.UTF8.GetBytes(string.Join("\n", observed.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value)))));
 
     /// <summary>The real call carries a valid confirm token from a dry run (checked again against the state at the end).</summary>
     public bool Confirmed { get; }

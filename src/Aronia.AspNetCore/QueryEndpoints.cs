@@ -381,6 +381,7 @@ internal static class QueryEndpoints
         var meta = new JsonObject { ["cacheTags"] = new JsonArray([.. tags.Select(t => (JsonNode)t)]) };
         AddOverlayWarning(context, meta, scope.Cache.OverlayLeftOut);
         AddSearchFallbackWarning(context, meta, result.SearchFallback);
+        AddSearchApproximateWarning(meta, result.SearchApproximate);
         AddMeta(meta, result.Meta);
         body["meta"] = meta;
         await WriteBodyAsync(context, options, body, tags, cacheControl, stega: scope.Stega).ConfigureAwait(false);
@@ -418,6 +419,21 @@ internal static class QueryEndpoints
         warnings.Add((JsonNode)new JsonObject { ["code"] = SearchFallbackWarning.Code, ["message"] = SearchFallbackWarning.Message });
         meta["warnings"] = warnings;
         context.Response.Headers["Aronia-Search-Fallback"] = "fts";
+    }
+
+    /// <summary>
+    /// A vector search that returned its approximate index scan because ranking every matching chunk ran out of time:
+    /// a warning in <c>meta</c>; the response isn't stored by caches.
+    /// </summary>
+    internal static void AddSearchApproximateWarning(JsonObject meta, bool approximate)
+    {
+        if (!approximate)
+        {
+            return;
+        }
+        var warnings = meta["warnings"] as JsonArray ?? [];
+        warnings.Add((JsonNode)new JsonObject { ["code"] = SearchApproximateWarning.Code, ["message"] = SearchApproximateWarning.Message });
+        meta["warnings"] = warnings;
     }
 
     /// <summary>What the engine adds to a response's <c>meta</c> (a tree page's <c>treeVersion</c>).</summary>
@@ -675,6 +691,7 @@ internal static class BatchEndpoint
                 var subMeta = new JsonObject { ["cacheTags"] = new JsonArray([.. own.Select(t => (JsonNode)t)]) };
                 QueryEndpoints.AddOverlayWarning(context, subMeta, item.Scope?.Cache.OverlayLeftOut ?? 0);
                 QueryEndpoints.AddSearchFallbackWarning(context, subMeta, result.SearchFallback);
+                QueryEndpoints.AddSearchApproximateWarning(subMeta, result.SearchApproximate);
                 QueryEndpoints.AddMeta(subMeta, result.Meta);
                 sub["meta"] = subMeta;
                 body[item.Name] = sub;

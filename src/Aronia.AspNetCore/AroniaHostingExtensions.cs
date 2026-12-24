@@ -218,6 +218,8 @@ public static class AroniaHostingExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, DataProtectionWarmup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, SiteOriginsWarning>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, UnencryptedConnectionsWarning>());
+        services.TryAddSingleton<StartupReadWarmup>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, StartupReadWarmup>(sp => sp.GetRequiredService<StartupReadWarmup>()));
         services.TryAddSingleton<PreviewStreamLimits>();
         services.AddHostedService<AroniaStartupService>();
         services.AddHostedService<SchemaFollowService>();
@@ -242,6 +244,7 @@ public static class AroniaHostingExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
         AroniaStartupValidation.Validate(endpoints);
         var services = endpoints.ServiceProvider;
+        services.GetRequiredService<StartupReadWarmup>().Enable();
         var surfaces = services.GetServices<IAroniaEndpoints>().ToList();
         var siteOnly = services.GetRequiredService<IOptions<AroniaHostOptions>>().Value.SiteOnly;
         if (services.GetService<RenderedSite>() is not null)
@@ -301,6 +304,7 @@ public static class AroniaHostingExtensions
     public static RouteGroupBuilder MapAroniaQuery(this IEndpointRouteBuilder endpoints)
     {
         AroniaStartupValidation.Validate(endpoints);
+        endpoints.ServiceProvider.GetRequiredService<StartupReadWarmup>().Enable();
         return QueryEndpoints.Map(endpoints);
     }
 

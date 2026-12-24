@@ -102,6 +102,21 @@ internal sealed class RememberHandler(IServiceProvider services) : IOperationHan
 public sealed record Announce : IOperation<RememberResult>
 {
     public required string Word { get; init; }
+
+    /// <summary>Acts, then breaks with something that isn't a problem (after the claim).</summary>
+    public bool? Fail { get; init; }
+
+    /// <summary>Acts, then breaks the first time with something that isn't a problem (after the claim).</summary>
+    public bool? FailOnce { get; init; }
+
+    /// <summary>Decides by what it read to run again from the start this many times, as the executor's own retry.</summary>
+    public int? RunAgain { get; init; }
+
+    /// <summary>Meets the database's transient failure (a deadlock on Postgres, a locked database on SQLite) after announcing.</summary>
+    public bool? Transient { get; init; }
+
+    /// <summary>Waits for the call's cancellation before acting.</summary>
+    public bool? Wait { get; init; }
 }
 
 internal sealed class AnnounceHandler : IOperationHandler<Announce, RememberResult>
@@ -109,13 +124,36 @@ internal sealed class AnnounceHandler : IOperationHandler<Announce, RememberResu
     /// <summary>What was announced, for tests: words are unique per test.</summary>
     public static System.Collections.Concurrent.ConcurrentQueue<string> Announced { get; } = new();
 
-    public ValueTask<RememberResult> Handle(Announce op, OperationContext ctx, CancellationToken ct)
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Runs = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Failures = new();
+
+    /// <summary>Completed when a waiting call has reached its wait.</summary>
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource> Waiters { get; } = new();
+
+    public async ValueTask<RememberResult> Handle(Announce op, OperationContext ctx, CancellationToken ct)
     {
         if (!ctx.DryRun)
         {
+            if (op.Wait == true)
+            {
+                Waiters.GetOrAdd(op.Word, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
             Announced.Enqueue(op.Word);
+            if (op.RunAgain is { } times && Runs.AddOrUpdate(op.Word, 1, (_, n) => n + 1) <= times)
+            {
+                throw new ProblemException(Fail.Usage(UsageReason.BadInput, "Asking to run again, as asked.").Problem) { RunAgain = true };
+            }
+            if (op.Transient == true)
+            {
+                throw Aronia.TestStorage.TestDb.TransientFailure();
+            }
+            if (op.Fail == true || (op.FailOnce == true && Failures.AddOrUpdate(op.Word, 1, (_, n) => n + 1) == 1))
+            {
+                throw new InvalidOperationException("Failed after announcing, as asked.");
+            }
         }
-        return ValueTask.FromResult(new RememberResult(op.Word));
+        return new RememberResult(op.Word);
     }
 }
 

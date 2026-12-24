@@ -3,6 +3,7 @@ using Aronia.Operations;
 using Aronia.Operations.Schema;
 using Aronia.Problems;
 using Aronia.Storage;
+using Aronia.Webhooks;
 
 namespace Aronia.Hosting;
 
@@ -49,7 +50,7 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
                 LogConnections(logger, budget.Operations, budget.Reads, budget.Other, budget.ServerMax, budget.Reserved);
             }
         }
-        foreach (var task in tasks?.Where(t => t is not SortKeysStartup) ?? [])
+        foreach (var task in tasks?.Where(t => t is not SortKeysStartup and not IStartupAfterSchema) ?? [])
         {
             await task.RunAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -57,6 +58,10 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
         if (tasks?.OfType<SortKeysStartup>().FirstOrDefault() is { } sortKeys)
         {
             await sortKeys.RunAsync(cancellationToken).ConfigureAwait(false);
+        }
+        foreach (var task in tasks?.OfType<IStartupAfterSchema>() ?? [])
+        {
+            await task.RunAsync(cancellationToken).ConfigureAwait(false);
         }
         _completed = true;
     }

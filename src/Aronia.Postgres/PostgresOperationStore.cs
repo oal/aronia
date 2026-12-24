@@ -184,9 +184,13 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
                 r.GetTimeOrNull(7), r.GetText(8)),
             ct, Bytes(tokenHash));
 
-    public async ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string resultJson, CancellationToken ct) =>
+    public async ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string? resultJson, CancellationToken ct) =>
         await ExecuteAsync("UPDATE confirm_tokens SET used_at = $2, result = $3 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2",
-            ct, Bytes(tokenHash), Sql.Time(now), Sql.Jsonb(resultJson)).ConfigureAwait(false) == 1;
+            ct, Bytes(tokenHash), Sql.Time(now), Sql.NullableJsonbText(resultJson)).ConfigureAwait(false) == 1;
+
+    public async ValueTask RecordConfirmTokenResultAsync(byte[] tokenHash, string resultJson, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE confirm_tokens SET result = $2 WHERE token_hash = $1 AND used_at IS NOT NULL AND result IS NULL",
+            ct, Bytes(tokenHash), Sql.Jsonb(resultJson)).ConfigureAwait(false);
 
     private const string RunColumns =
         "id, operation, actor::text, state, input::text, checkpoint::text, progress::text, result::text, problem::text, cancel_requested, attempts, lease_until, created_at, updated_at, finished_at";
