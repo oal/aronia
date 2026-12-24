@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
 using Aronia.Schema;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 
@@ -27,8 +29,25 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
 
     private sealed class Visitor(AroniaOptionsExtension bridge) : ExpressionVisitor
     {
+        private static readonly MethodInfo SortKeyMethod = typeof(AroniaFunctions).GetMethod(nameof(AroniaFunctions.SortKey))!;
+        private static readonly ConcurrentDictionary<Type, PropertyInfo> SortKeysProperties = new();
+
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            // A direct OrderBy/ThenBy on a [Sortable] text field orders by the stored language key (and index), as
+            // the Query API's sort= does. Every other shape keeps reading the field's value.
+            if (IsOrdering(node) && node.Arguments.Count >= 2
+                && TryDirectSortField(node.Arguments[1], out var fieldCall, out var sortField))
+            {
+                var arguments = new Expression[node.Arguments.Count];
+                arguments[0] = Visit(node.Arguments[0]);
+                arguments[1] = RewriteOrderingSelector(node.Arguments[1], fieldCall, sortField);
+                for (var i = 2; i < arguments.Length; i++)
+                {
+                    arguments[i] = Visit(node.Arguments[i]);
+                }
+                return node.Update(node.Object, arguments);
+            }
             if (Resolve(node) is not { } resolved)
             {
                 CheckUse(node);
@@ -57,6 +76,47 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
             }
             var json = Expression.Property(Visit(node.Object!), nameof(PublishedDocument<>.Document));
             return Expression.Call(method.MakeGenericMethod(valueType), json, Expression.Constant(key));
+        }
+
+        private static bool IsOrdering(MethodCallExpression node) =>
+            node.Method.DeclaringType == typeof(Queryable)
+            && node.Method.Name is nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending)
+                or nameof(Queryable.ThenBy) or nameof(Queryable.ThenByDescending);
+
+        /// <summary>Whether an ordering's key selector is directly <c>d.Field(x =&gt; x.SomeText)</c> of a sortable text field.</summary>
+        private bool TryDirectSortField(Expression selector, out MethodCallExpression fieldCall, out ResolvedField resolved)
+        {
+            fieldCall = null!;
+            resolved = null!;
+            if (Lambda(selector) is not { Body: var body, Parameters: [_] }
+                || StripConvert(body) != body
+                || body is not MethodCallExpression call
+                || Resolve(call) is not { } field
+                || !field.Field.SortsByKey)
+            {
+                return false;
+            }
+            fieldCall = call;
+            resolved = field;
+            return true;
+        }
+
+        private Expression RewriteOrderingSelector(Expression selector, MethodCallExpression fieldCall, ResolvedField resolved) =>
+            selector switch
+            {
+                UnaryExpression { NodeType: ExpressionType.Quote } quote =>
+                    quote.Update(RewriteOrderingSelector(quote.Operand, fieldCall, resolved)),
+                LambdaExpression lambda => Expression.Lambda(lambda.Type, SortKeyCall(fieldCall, resolved), lambda.Parameters),
+                _ => Visit(selector),
+            };
+
+        private Expression SortKeyCall(MethodCallExpression fieldCall, ResolvedField resolved)
+        {
+            var document = Visit(fieldCall.Object!);
+            var sortKeys = Expression.Property(document, SortKeysProperties.GetOrAdd(document.Type,
+                static type => type.GetProperty("SortKeys", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!));
+            var valueType = fieldCall.Method.GetGenericArguments()[0];
+            return Expression.Call(SortKeyMethod.MakeGenericMethod(valueType), sortKeys, Expression.Constant(resolved.Key));
         }
 
         /// <summary>Refuses a text field in string functions.</summary>

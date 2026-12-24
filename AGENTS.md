@@ -596,7 +596,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - The EF Core bridge (`src/Aronia.EntityFrameworkCore`, [10](docs/spec/10-platform.md#ef-core-beside-aronia)) reads the
   read model and never writes Aronia's tables. Field expressions are defined by `Aronia.Postgres.DocumentSql` (the
   schema plan's indexes and `QuerySql` use it); `FieldTranslatorPlugin` builds the same SQL as an EF Core expression tree
-  (it can't call `DocumentSql`), so a change to `DocumentSql.Scalar` is a change to the plugin too. Decimal fields are
+  (it can't call `DocumentSql`), so a change to `DocumentSql.Scalar` or `DocumentSql.SortKey` is a change to the plugin too.
+  A direct `OrderBy`/`ThenBy` (and descending forms) on `d.Field(x => x.SomeText)` of a `[Sortable]` text field is
+  rewritten before translation (`FieldRewriter`) to `AroniaFunctions.SortKey`, the stored key column
+  `nullif(sort_keys ->> 'key', '!!') COLLATE "C"` (`Published<T>` selects `sort_keys` internally); every other shape
+  reads the value and the database's collation. Decimal fields are
   refused in ordering comparisons, sorts and `MIN`/`MAX` on the translated SQL (`DecimalGuardFactory`, which wraps
   Npgsql's postprocessor), not on LINQ shapes. `Published<T>` mirrors
   `QuerySql.From` (site or shared, the fallback chain's `DISTINCT ON`, visibility after it); a change to how listings
@@ -884,7 +888,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   of two sites; the host with `ShopDb` and a pooled `ReadDb`; the app's endpoints; the seed), then `dotnet ef migrations
   add` and `database update` (the migration holds the app's table only; the snapshot lists the published-document types
   mapped to no table), seeds with the CLI, and checks the app's endpoints over HTTP: joins, the fallback chain, fields,
-  JSON nulls, `Entry` after its context, decimals, `[AllowedIn]`, the refusals, an edit, a changeset and an unpublish
+  JSON nulls, `Entry` after its context, decimals, `[AllowedIn]`, a sorted `[Sortable]` text field, the refusals, an edit, a changeset and an unpublish
   under the running app, a field rename plus a new content type (no pending EF model changes), and `dotnet ef dbcontext
   optimize`. It needs nuget.org (dotnet-ef, EF Core's design package) and ports 55496 and 5260 (`ARONIA_E2E_EF_*`). A
   change to the bridge's surface changes the app's endpoints there.

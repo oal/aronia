@@ -48,6 +48,13 @@ public sealed class PublishedDocument<T> where T : class, IEntry
     public string Document { get; private set; } = "";
 
     /// <summary>
+    /// The stored sort keys of the document's title and <c>[Sortable]</c> text fields, read only by a direct
+    /// <c>OrderBy</c> on them (never exposed as a column to the app's queries).
+    /// </summary>
+    [Column("sort_keys", TypeName = "jsonb")]
+    internal string? SortKeys { get; private set; }
+
+    /// <summary>
     /// The entry as its C# type, read from <see cref="Document"/> with the model's generated reader after bringing the
     /// stored fields to the current manifest's shape (renamed fields, defaults), as the Query API does. Materialized in
     /// memory: selecting it reads the whole document, so select <see cref="Field{TValue}"/>s for lists that need a few.
