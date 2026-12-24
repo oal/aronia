@@ -20,6 +20,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 BENCHY="${BENCHY:-192.168.50.21}" DIR="${BENCHY_DIR:-aronia-perf}" NODE_VERSION=v26.7.0
 OUT="$ROOT/artifacts/perf/releases" ASPNET=mcr.microsoft.com/dotnet/aspnet:10.0 POSTGRES=docker.io/library/postgres:18
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0
@@ -79,7 +80,8 @@ EOF
 
 publish() { # <source> <project> <folder>
   # Without the audit: an old release's packages may have known vulnerabilities by now, and it is only measured.
-  dotnet publish "$1/$2" -c Release -o "$3" -p:NuGetLockFilePath=obj/perf.packages.lock.json -p:NuGetAudit=false -nologo -v q -clp:ErrorsOnly || stop "$2 didn't build."
+  build_retry "$1" "$(dirname "$3")/build-$(basename "$2").log" dotnet publish "$2" -c Release -o "$3" -p:NuGetLockFilePath=obj/perf.packages.lock.json -p:NuGetAudit=false -nologo -v q -clp:ErrorsOnly \
+    || { tail -30 "$(dirname "$3")/build-$(basename "$2").log" >&2; stop "$2 didn't build."; }
 }
 
 build() { # <commit>

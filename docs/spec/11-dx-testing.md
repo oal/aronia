@@ -540,7 +540,9 @@ makes its own gate script or lock.
   attributes only in preview, `private, no-store`, the event stream, exit), checks the published page is served from
   the front end's cache, publishes and waits for the new content (purged by the signed revalidate webhook, not
   expired: the cache keeps pages an hour), then stops the AppHost (no containers left; the volume persisted) and runs
-  `aronia dev` the same way. `CodegenTests` checks the starter's committed `aronia.gen.ts` against its manifest.
+  `aronia dev` the same way. `CodegenTests` checks the starter's committed `aronia.gen.ts` against its manifest. The E2E
+  scripts and harnesses build through `scripts/build-retry.sh`, which tries a build again only when the runtime itself
+  crashed ("Internal CLR error"), at most three retries; any other failure fails at once with its output.
 - **Both storages under the same suites.** `ARONIA_TEST_STORAGE=sqlite` runs the integration, property, Razor and CLI suites on `Aronia.Sqlite`. A
   test about Postgres itself is skipped there with the reason and its counterpart in `tests/Aronia.Sqlite.Tests`. `scripts/e2e-sqlite.sh` runs the sample in
   Production on a file (seed, front end, publish, backup, a kill, a restore, a move to Postgres and back), `ARONIA_E2E_STORAGE=sqlite` runs the template's, the

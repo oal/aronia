@@ -158,6 +158,8 @@ export const SELECTION_ROWS = [
   [/^scripts\/pack-cli-npm\.mjs$/, ["e2e-cli-dist"], "CLI packaging helper"],
   [/^scripts\/pack-npm\.mjs$/, ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"], "npm packaging helper"],
   [/^scripts\/packaging\.mjs$/, ["e2e-cli-dist"], "packaging helper"],
+  [/^scripts\/build-retry\.sh$/, ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
+    "e2e-sqlite", "e2e-efcore", "e2e-template", "e2e-template-sqlite", "e2e-aot"], "build retry helper"],
   [/^scripts\/admin-demo-shots\.(sh|mjs)$/, ["admin-demo-shots"], "demo shots helper"],
 ];
 export const isEverythingPath = (p) => /^(Directory\.[^/]+|global\.json|nuget\.config|[^/]+\.slnx|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|tsconfig\.base\.json|src\/EmbeddedUi\.targets|scripts\/build-embedded-ui\.mjs|scripts\/gate.*)$/i.test(p);

@@ -265,6 +265,8 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("scripts/razor-e2e.mjs", ["e2e-razor"]);
   expect("scripts/site-browser.mjs", ["e2e-razor", "e2e-template", "e2e-template-sqlite"]);
   expect("scripts/pack-npm.mjs", ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"]);
+  expect("scripts/build-retry.sh", ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
+    "e2e-sqlite", "e2e-efcore", "e2e-template", "e2e-template-sqlite", "e2e-aot"]);
   expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore"]);
   expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);
   for (const file of ["Directory.Build.props", "global.json", "nuget.config", "Aronia.slnx", "pnpm-lock.yaml", "pnpm-workspace.yaml",
@@ -1022,6 +1024,54 @@ test("plan and reuse work in another checkout with the same tree, and a lock err
   assert.ok(res.row, "a lock error must produce a row");
   assert.equal(res.row.result, "failed");
   assert.ok(!res.aborted, "a lock error must not be treated as skipped/aborted");
+});
+
+test("the shared shell build helper retries only the runtime's own crash, and every script that builds uses it", async (t) => {
+  const aux = tempDir(t), helper = path.join(repoRoot, "scripts/build-retry.sh");
+  const fake = path.join(aux, "fake-build.mjs"), count = path.join(aux, "count.txt");
+  fs.writeFileSync(fake, `import fs from "node:fs";
+const [file, mode] = process.argv.slice(2);
+const n = fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) : 0;
+fs.writeFileSync(file, String(n + 1));
+if (mode === "always" || (mode === "once" && n === 0)) { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(134); }
+if (mode === "message-only") { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(1); }
+if (mode === "real-fail") { console.error("ordinary build failure"); process.exit(1); }
+console.log("build ok"); process.exit(0);
+`);
+  const run = (mode) => {
+    const log = path.join(aux, `${mode}.log`);
+    fs.writeFileSync(count, "0");
+    const r = spawnSync("bash", ["-c", 'set -euo pipefail; source "$1"; build_retry "$2" "$3" node "$4" "$5" "$6"',
+      "bash", helper, aux, log, fake, count, mode], { encoding: "utf8", timeout: 5000 });
+    return { ...r, calls: Number(fs.readFileSync(count, "utf8")), log: fs.readFileSync(log, "utf8") };
+  };
+  const once = run("once");
+  assert.equal(once.status, 0, once.stderr);
+  assert.equal(once.calls, 2);
+  assert.match(once.stderr, /internal CLR error/i);
+  const always = run("always");
+  assert.equal(always.status, 134);
+  assert.equal(always.calls, 4, "initial attempt plus at most 3 retries");
+  assert.match(always.log, /Internal CLR error/);
+  const real = run("real-fail");
+  assert.equal(real.status, 1);
+  assert.equal(real.calls, 1, "a real failure is not retried");
+  assert.match(real.log, /ordinary build failure/);
+  const messageOnly = run("message-only");
+  assert.equal(messageOnly.status, 1);
+  assert.equal(messageOnly.calls, 1, "a non-crash exit is not retried for the message");
+  const e2e = fs.readdirSync(path.join(repoRoot, "scripts")).filter((n) => /^e2e-.*\.sh$/.test(n));
+  assert.ok(e2e.length >= 10);
+  for (const name of e2e) {
+    const text = fs.readFileSync(path.join(repoRoot, "scripts", name), "utf8");
+    assert.match(text, /source "\$ROOT\/scripts\/build-retry\.sh"/, `${name} doesn't source the build helper`);
+    assert.ok(!text.includes('grep -q "Internal CLR error"'), `${name} still has its own retry loop`);
+  }
+  for (const file of fs.globSync("scripts/**/*.sh", { cwd: repoRoot })) {
+    const text = fs.readFileSync(path.join(repoRoot, file), "utf8");
+    if (!/^\s*dotnet (build|publish|pack)\b/m.test(text)) continue;
+    assert.match(text, /source "\$ROOT\/scripts\/build-retry\.sh"/, `${file} builds without the shared helper`);
+  }
 });
 
 test("CLR retries look only at that attempt, require the crash itself, stop after 3 retries and note them", async (t) => {

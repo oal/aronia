@@ -902,7 +902,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the handshake's form post, no page cache under the dev server, a publish seen on the next request). Its AppHost is built, not run. Astro 7
   starts `astro dev` in the background when it detects a coding agent (`CLAUDECODE` and friends), which looks like a
   crash to Aspire and `aronia dev`: the starter's `dev` script is `astro dev --ignore-lock`, which stays in the
-  foreground. Under load a source-built SDK sometimes crashes a build ("Internal CLR error"); the script retries those.
+  foreground. Under load a source-built SDK sometimes crashes a build ("Internal CLR error"); the scripts that build source
+  `scripts/build-retry.sh`, which runs a build again only for that crash, at most three retries.
 - The Razor front end (`src/Aronia.Razor`, M19-B, [07](docs/spec/07-frontend.md#the-razor-front-end-m19)): a site in static
   Razor components in the host. It only renders: reading is `Aronia.Reading` in the core, and what a template needs and the
   engine can't do is added to the engine for every API. `TemplateMap` finds templates and views by what they inherit,

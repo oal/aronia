@@ -48,6 +48,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 WORK="$ROOT/artifacts/e2e-template"
 PLAYWRIGHT="${ARONIA_E2E_TPL_PLAYWRIGHT:-${XDG_CACHE_HOME:-$HOME/.cache}/aronia/playwright}"
 PLAYWRIGHT_VERSION="1.65.0"
@@ -91,16 +92,10 @@ expect_contains() {
   ok "$3"
 }
 aronia() { (cd "$PROJECT" && dotnet aronia "$@"); }
-# build_in DIR LOG ARGS…: dotnet build, once more (five times at most) when the runtime itself crashed ("Internal CLR error",
-# which this machine's SDK hits under load); any other failure fails at once.
+# build_in DIR LOG ARGS…: dotnet build through the shared retry helper (only an Internal CLR error is tried again).
 build_in() {
   local dir="$1" log="$2"; shift 2
-  for attempt in 1 2 3 4 5 6; do
-    (cd "$dir" && dotnet build "$@") >"$log" 2>&1 && return 0
-    grep -q "Internal CLR error" "$log" || return 1
-    echo "  (the build crashed with an internal CLR error; attempt $attempt, retrying)"
-  done
-  return 1
+  build_retry "$dir" "$log" dotnet build "$@"
 }
 
 # in_browser JSON: what the site answers in headless Chromium (scripts/site-browser.mjs has the options).
@@ -234,7 +229,8 @@ ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 step "Packing the NuGet packages ($VERSION) and the npm packages"
 for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.Sqlite src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity src/Aronia.Mcp src/Aronia.Admin src/Aronia.Media.NetVips src/Aronia.Blobs.S3 src/Aronia.Blobs.Azure src/Aronia.Search.Vector src/Aronia.Assistant src/Aronia.Statistics src/Aronia.Razor src/Aronia.Testing \
   src/Aronia.Aspire.Hosting src/Aronia.Cli templates/Aronia.Templates; do
-  env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" >>"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
+  build_retry "$ROOT" "$WORK/pack.log" env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" \
+    || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
 done
 [[ "$ONLY" == razor || "$ONLY" == blog-razor ]] || {
 pnpm install --frozen-lockfile --silent
@@ -324,7 +320,8 @@ razor_pass() {
   grep -q "ARN0034" "$WORK/build-razor-missing.log" || { tail -20 "$WORK/build-razor-missing.log" >&2; fail "the build doesn't report ARN0034"; }
   ok "a content type without a template is ARN0034 (the analyzer in the package, an error under the template's warnings as errors)"
   if [[ "${ARONIA_E2E_SKIP_TESTS:-}" != "1" ]]; then
-    (cd "$project" && PATH="$nodeless" dotnet test Acme.Web.Tests) >"$WORK/test-razor.log" 2>&1 || { tail -40 "$WORK/test-razor.log" >&2; fail "the Razor project's tests failed"; }
+    build_retry "$project" "$WORK/test-razor.log" env PATH="$nodeless" dotnet test Acme.Web.Tests \
+      || { tail -40 "$WORK/test-razor.log" >&2; fail "the Razor project's tests failed"; }
     ok "Acme.Web.Tests passes (the page through its template among them)"
   fi
 
@@ -390,7 +387,8 @@ razor_pass() {
   DEV_PID=""
 
   step "The Razor starter's dotnet publish output in Production"
-  (cd "$project" && PATH="$nodeless" dotnet publish Acme.Web.Cms -c Release -o "$WORK/razor-publish" -nologo) >"$WORK/publish-razor.log" 2>&1 || { tail -40 "$WORK/publish-razor.log" >&2; fail "dotnet publish failed (Razor project)"; }
+  build_retry "$project" "$WORK/publish-razor.log" env PATH="$nodeless" dotnet publish Acme.Web.Cms -c Release -o "$WORK/razor-publish" -nologo \
+    || { tail -40 "$WORK/publish-razor.log" >&2; fail "dotnet publish failed (Razor project)"; }
   local -a database=("ConnectionStrings__aronia=Host=127.0.0.1;Port=$((DASHBOARD_PORT + 10254));Username=postgres;Password=postgres;Database=aronia" "Blobs__Root=$WORK/razor-blobs")
   if [[ "$STORAGE" == sqlite ]]; then
     only_a_file "$project/Acme.Web.Cms"
@@ -626,7 +624,8 @@ blog_pass() {
   if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
     build_in "$project" "$WORK/build-blog-model.log" Acme.Blog.Model -nologo || { tail -40 "$WORK/build-blog-model.log" >&2; fail "the blog's model didn't build"; }
     for file in aronia.schema.json aronia.graphql; do sed 's/Acme\.Blog/AroniaStarter/g' "$project/Acme.Blog.Model/$file" >"$blog/AroniaStarter.Model/$file"; done
-    dotnet run --project src/Aronia.Cli -- codegen --manifest "$blog/AroniaStarter.Model/aronia.schema.json" --out "$blog/web-shared/src/aronia.gen.ts" >/dev/null || fail "codegen failed (blog)"
+    build_retry "$ROOT" "$WORK/codegen-blog-update.log" dotnet run --project src/Aronia.Cli -- codegen --manifest "$blog/AroniaStarter.Model/aronia.schema.json" --out "$blog/web-shared/src/aronia.gen.ts" \
+      || { tail -40 "$WORK/codegen-blog-update.log" >&2; fail "codegen failed (blog)"; }
     ok "wrote the blog's aronia.schema.json, aronia.graphql and aronia.gen.ts into the template"
   fi
   build_in "$project" "$WORK/build-blog.log" Acme.Blog.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-blog.log" >&2; fail "the blog didn't build"; }
@@ -639,7 +638,8 @@ blog_pass() {
     ok "the $frontend front end typechecks and builds, with current types"
   fi
   if [[ "${ARONIA_E2E_SKIP_TESTS:-}" != "1" ]]; then
-    (cd "$project" && dotnet test Acme.Blog.Tests) >"$WORK/test-blog.log" 2>&1 || { tail -40 "$WORK/test-blog.log" >&2; fail "the blog's tests failed"; }
+    build_retry "$project" "$WORK/test-blog.log" dotnet test Acme.Blog.Tests \
+      || { tail -40 "$WORK/test-blog.log" >&2; fail "the blog's tests failed"; }
     ok "Acme.Blog.Tests passes"
   fi
   [[ "$frontend" != none ]] || return 0
