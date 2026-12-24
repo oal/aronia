@@ -268,8 +268,11 @@ internal sealed partial class PostgresContentStore
     private async ValueTask<string> ReadTitleKeysAsync(EntryFindQuery query, CancellationToken ct)
     {
         var changeset = query.Changeset!.Value;
-        var rows = await ListAsync(
-            $"""
+        var keys = new System.Text.Json.Nodes.JsonArray();
+        // As a batch without JIT, like the page statement: its estimate over the changeset's members can reach jit_above_cost.
+        await using var batch = await BatchAsync(ct).ConfigureAwait(false);
+        batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
+        var read = new NpgsqlBatchCommand($"""
             WITH members AS MATERIALIZED (
                 SELECT d.entry_id FROM drafts d WHERE d.changeset_id = $1
                 UNION SELECT ch.entry_id FROM changes ch WHERE ch.changeset_id = $1
@@ -295,13 +298,21 @@ internal sealed partial class PostgresContentStore
                 SELECT e.id AS entry_id, l.locale, ({FindUnprojectedTitle("l.locale", "$1", "$3", "$4")}) AS title
                 FROM targets e CROSS JOIN locales l
                 WHERE EXISTS (SELECT 1 FROM drafts td WHERE td.entry_id = e.id AND td.changeset_id = $1)
+                  AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $1 AND dd.entry_id = e.id AND (l.locale = '' OR dd.locale = l.locale))
             ) x WHERE x.title IS NOT NULL
-            """,
-            r => (Id: r.GetGuid(0), Locale: r.GetString(1), Title: r.GetText(2)), ct,
-            Sql.Uuid(changeset), Sql.Text(query.TitleLocale), Sql.TextArray([.. query.TitleFields.Select(f => f.Type)]), Sql.TextArray([.. query.TitleFields.Select(f => f.Field)])).ConfigureAwait(false);
-        var keys = new System.Text.Json.Nodes.JsonArray();
-        foreach (var (id, locale, title) in rows)
+            """);
+        read.Parameters.Add(Sql.Uuid(changeset));
+        read.Parameters.Add(Sql.Text(query.TitleLocale));
+        read.Parameters.Add(Sql.TextArray([.. query.TitleFields.Select(f => f.Type)]));
+        read.Parameters.Add(Sql.TextArray([.. query.TitleFields.Select(f => f.Field)]));
+        batch.BatchCommands.Add(read);
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (reader.FieldCount == 0 && await reader.NextResultAsync(ct).ConfigureAwait(false))
         {
+        }
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var (id, locale, title) = (reader.GetGuid(0), reader.GetString(1), reader.GetText(2));
             if (title is not null && DocumentSortKeys.TitleKey(title, locale) is { } key)
             {
                 keys.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject

@@ -56,6 +56,7 @@ internal sealed partial class SqliteContentStore
                 SELECT e.id AS entry_id, l.locale, {UnprojectedTitle("l.locale", "$1", "$3")} AS title
                 FROM targets e CROSS JOIN locales l
                 WHERE EXISTS (SELECT 1 FROM drafts td WHERE td.entry_id = e.id AND td.changeset_id = $1)
+                  AND NOT EXISTS (SELECT 1 FROM draft_documents dd WHERE dd.layer_id = $1 AND dd.entry_id = e.id AND (l.locale = '' OR dd.locale = l.locale))
             ) x WHERE x.title IS NOT NULL
             """,
             r => (Id: r.GetGuid(0), Locale: r.GetString(1), Title: r.GetText(2)), ct,
