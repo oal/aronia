@@ -205,6 +205,243 @@ public sealed class VectorSearchTests
         return ids;
     }
 
+    /// <summary>
+    /// The issue's case in a small form: <paramref name="crowd"/> documents with <paramref name="crowdChunks"/> near
+    /// chunks each and <paramref name="far"/> documents with one far chunk each. Every ID is deterministic, crowding
+    /// documents rank first in order, then far documents.
+    /// </summary>
+    private static async Task<(List<string> Crowd, List<string> Far)> SeedCrowdedAsync(AroniaTestHost host, int crowd = 11, int crowdChunks = 64, int far = 180,
+        Func<int, string>? farDate = null, Func<int, bool>? crowdMembers = null)
+    {
+        var extension = (string)(await Database.ScalarTextAsync(host, "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'"))!;
+        string Id(int n) => $"00000000-0000-7000-8000-{n:D12}";
+        const string seed = """'{"kind":"system","id":"seed","client":null}'""";
+        var crowdIds = Enumerable.Range(0, crowd).Select(i => Id(i + 1)).ToList();
+        var farIds = Enumerable.Range(0, far).Select(j => Id(1000 + j)).ToList();
+        var entries = new List<string>();
+        var docs = new List<string>();
+        var chunks = new List<string>();
+        for (var i = 0; i < crowd; i++)
+        {
+            var id = crowdIds[i];
+            var visibility = crowdMembers?.Invoke(i) == true ? "members" : "public";
+            entries.Add($"('{id}', 'article', 'docs', 'active', '2026-01-01T00:00:00Z', {seed}::jsonb, '{visibility}', '{visibility}')");
+            docs.Add($"('docs', '{id}', 'en', 'article', '{Doc(id, "article", "en", $"Crowd {i}", "2027-01-01")}'::jsonb, 'seed', '2026-01-01T00:00:00Z', 'crowd-{i}', '{visibility}')");
+            for (var c = 0; c < crowdChunks; c++)
+            {
+                var embedding = new float[32];
+                embedding[0] = (i + 1) * 0.01f;
+                embedding[1] = 1f;
+                embedding[2] = c * 0.00001f;
+                chunks.Add($"('docs', '{id}', 'en', {c}, 'article', '{visibility}', 'x'::bytea, '{SearchVectors.Literal(embedding)}'::vector)");
+            }
+        }
+        for (var j = 0; j < far; j++)
+        {
+            var id = farIds[j];
+            entries.Add($"('{id}', 'article', 'docs', 'active', '2026-01-01T00:00:00Z', {seed}::jsonb, 'public', 'public')");
+            docs.Add($"('docs', '{id}', 'en', 'article', '{Doc(id, "article", "en", $"Far {j}", farDate?.Invoke(j) ?? "2027-01-01")}'::jsonb, 'seed', '2026-01-01T00:00:00Z', 'far-{j}', 'public')");
+            var embedding = new float[32];
+            embedding[0] = 1f;
+            embedding[1] = 0.95f - j * 0.0005f;
+            chunks.Add($"('docs', '{id}', 'en', 0, 'article', 'public', 'x'::bytea, '{SearchVectors.Literal(embedding)}'::vector)");
+        }
+        await Database.ExecuteAsync(host, $"""
+            {ExtensionSql(extension)}
+            INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by, visibility, effective_visibility) VALUES
+            {string.Join(",\n", entries)};
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, visibility) VALUES
+            {string.Join(",\n", docs)};
+            INSERT INTO aronia.vector_chunks (site_id, entry_id, locale, chunk, type, visibility, text_hash, embedding) VALUES
+            {string.Join(",\n", chunks)};
+            ANALYZE vector_chunks;
+            ANALYZE published_documents;
+            """);
+        return (crowdIds, farIds);
+    }
+
+    private static async Task<List<string>> AllPagesAsync(AroniaTestHost host, string mode, int limit, string extra = "")
+    {
+        var ids = new List<string>();
+        string? cursor = null;
+        do
+        {
+            var url = $"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit={limit}{extra}"
+                + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor));
+            var page = await host.Query.GetJson(url);
+            page.Expect(HttpStatusCode.OK);
+            ids.AddRange(Ids(page.Json));
+            cursor = (string?)page.Json["next"];
+        }
+        while (cursor is not null);
+        return ids;
+    }
+
+    [Fact]
+    public async Task Semantic_and_hybrid_rank_documents_when_many_chunks_crowd_the_first_chunks()
+    {
+        // Eleven documents with 64 near chunks each fill the 800-chunk limit and group to 11 documents; 180 documents
+        // with one far chunk each hold the rest. The crowded list must rank every document by its nearest chunk (up to
+        // Candidates) semantic and hybrid alike, and paging must walk it once in order.
+        var (host, _) = await StartAsync();
+        await using var keep = host;
+        var (crowd, far) = await SeedCrowdedAsync(host);
+        var expected = crowd.Concat(far).ToList();
+        foreach (var mode in new[] { "semantic", "hybrid" })
+        {
+            var reply = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit=500");
+            reply.Expect(HttpStatusCode.OK);
+            Assert.Equal(expected, Ids(reply.Json));
+            Assert.Null(reply.Json["meta"]!["warnings"]);
+            Assert.True(reply.Response.Headers.CacheControl!.Public);
+
+            var paged = await AllPagesAsync(host, mode, 17);
+            Assert.Equal(expected, paged);
+            Assert.Equal(paged.Count, paged.Distinct(StringComparer.Ordinal).Count());
+        }
+    }
+
+    [Fact]
+    public async Task A_filtered_crowded_vector_search_ranks_every_matching_document()
+    {
+        var (host, _) = await StartAsync();
+        await using var keep = host;
+        var (crowd, far) = await SeedCrowdedAsync(host, farDate: j => j < 160 ? "2027-01-01" : "2020-01-01");
+        var expected = crowd.Concat(far.Take(160)).ToList();
+        foreach (var mode in new[] { "semantic", "hybrid" })
+        {
+            var reply = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&where[publishedOn][gte]=2027-01-01&limit=500");
+            reply.Expect(HttpStatusCode.OK);
+            Assert.Equal(expected, Ids(reply.Json));
+        }
+    }
+
+    [Fact]
+    public async Task A_preview_stack_keeps_a_crowded_vector_search_and_its_replaced_document_out()
+    {
+        var (host, _) = await StartAsync();
+        await using var keep = host;
+        var (crowd, far) = await SeedCrowdedAsync(host);
+        // One more document made through the Authoring API so the changeset can patch it; its chunk is farthest.
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var extra = await Entries.CreateAndPublishAsync(host, Entries.Article("extra", "Far extra", author));
+        var extension = (string)(await Database.ScalarTextAsync(host, "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'"))!;
+        var embedding = new float[32];
+        embedding[0] = 1f;
+        embedding[1] = 0.5f;
+        await Database.ExecuteAsync(host, $"""
+            {ExtensionSql(extension)}
+            INSERT INTO vector_chunks (site_id, entry_id, locale, chunk, type, visibility, text_hash, embedding)
+            VALUES ('docs', '{extra}', 'en', 0, 'article', 'public', 'x'::bytea, '{SearchVectors.Literal(embedding)}'::vector);
+            ANALYZE vector_chunks;
+            """);
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, extra, changeset, new JsonObject { ["summary"] = "Changed far." })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: false, changeset);
+        var expected = crowd.Concat(far).ToList();
+        foreach (var mode in new[] { "semantic", "hybrid" })
+        {
+            var preview = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit=500", PreviewTests.With(token));
+            preview.Expect(HttpStatusCode.OK);
+            Assert.Equal(expected, Ids(preview.Json));
+            Assert.Equal([.. expected, extra], Ids((await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit=500")).Expect(HttpStatusCode.OK).Json));
+        }
+    }
+
+    [Fact]
+    public async Task A_reader_who_may_not_see_the_crowding_documents_still_finds_every_visible_match()
+    {
+        var (host, _) = await StartAsync();
+        await using var keep = host;
+        var (crowd, far) = await SeedCrowdedAsync(host, crowd: 18, crowdMembers: i => i >= 13);
+        var visible = crowd.Take(13).Concat(far).ToList();
+        var member = (string)(await host.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "read", ["name"] = "Members", ["site"] = "docs", ["groups"] = new JsonArray("members"),
+        })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        foreach (var mode in new[] { "semantic", "hybrid" })
+        {
+            var anonymous = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit=500");
+            anonymous.Expect(HttpStatusCode.OK);
+            Assert.Equal(visible, Ids(anonymous.Json));
+            var admitted = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit=500", PreviewTests.With(member));
+            admitted.Expect(HttpStatusCode.OK);
+            Assert.Equal(crowd.Concat(far), Ids(admitted.Json));
+        }
+    }
+
+    [Fact]
+    public async Task A_crowded_vector_search_whose_exact_ranking_times_out_keeps_the_approximate_rows()
+    {
+        // 20 crowding documents with 64 near chunks each and 5,000 with one far chunk: the first 800 chunks group
+        // into about 14 documents while more matching chunks exist, so the exact statement runs, and its 1 ms deadline
+        // cancels it on 6,280 chunks.
+        var (host, _) = await StartAsync(configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Query:ExactSearchTimeout"] = "00:00:00.001",
+        });
+        await using var keep = host;
+        var (crowd, far) = await SeedCrowdedAsync(host, crowd: 20, far: 5000);
+
+        async Task<Reply> TimedOutAsync(int limit)
+        {
+            var reply = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode=semantic&limit={limit}");
+            reply.Expect(HttpStatusCode.OK);
+            Assert.True(reply.Response.Headers.CacheControl!.NoStore);
+            var warnings = reply.Json["meta"]!["warnings"] as JsonArray;
+            Assert.NotNull(warnings);
+            Assert.Contains(warnings!, w => (string?)w!["code"] == SearchApproximateWarning.Code);
+            return reply;
+        }
+
+        var reply = await TimedOutAsync(500);
+        var ids = Ids(reply.Json);
+        Assert.NotEmpty(ids);
+        Assert.True(ids.Count < 200, $"The exact ranking should have been cancelled; {ids.Count} documents came back.");
+        Assert.All(ids, id => Assert.Contains(id, crowd.Concat(far)));
+
+        // The timed-out transaction rolled back to its savepoint; the host answers the next search with the same
+        // approximate rows.
+        var later = await TimedOutAsync(5);
+        Assert.Equal(ids.Take(5).ToList(), Ids(later.Json));
+    }
+
+    [Fact]
+    public async Task The_ordinary_vector_search_and_one_with_no_more_chunks_still_send_one_statement()
+    {
+        // 1 000 one-chunk documents fill the first 800 chunks with at least 200 documents: no exact statement.
+        {
+            var (host, _) = await StartAsync(configuration: new Dictionary<string, string?> { ["Aronia:Query:ExactSearchTimeout"] = "00:00:00" });
+            await using var keep = host;
+            await SeedCrowdedAsync(host, crowd: 0, far: 1000);
+            var trips = await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+            {
+                var reply = await host.Query.GetJson("search?site=docs&type=article&locale=en&q=automobile&mode=semantic&limit=500");
+                reply.Expect(HttpStatusCode.OK);
+                Assert.Null(reply.Json["meta"]!["warnings"]);
+                Assert.True(reply.Response.Headers.CacheControl!.Public);
+                Assert.Equal(200, Ids(reply.Json).Count);
+            });
+            // Npgsql counts the transaction's BEGIN, the search batch and COMMIT: one statement.
+            Assert.Equal(3, trips);
+        }
+        // Exactly 800 chunks across 44 documents (fewer than Candidates): there are no more chunks to find.
+        {
+            var (host, _) = await StartAsync(configuration: new Dictionary<string, string?> { ["Aronia:Query:ExactSearchTimeout"] = "00:00:00" });
+            await using var keep = host;
+            var (crowd, far) = await SeedCrowdedAsync(host, crowd: 12, far: 32);
+            var trips = await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+            {
+                var reply = await host.Query.GetJson("search?site=docs&type=article&locale=en&q=automobile&mode=semantic&limit=500");
+                reply.Expect(HttpStatusCode.OK);
+                Assert.Null(reply.Json["meta"]!["warnings"]);
+                Assert.True(reply.Response.Headers.CacheControl!.Public);
+                Assert.Equal(crowd.Concat(far), Ids(reply.Json));
+            });
+            Assert.Equal(3, trips);
+        }
+    }
+
     private static List<string> Ids(JsonNode json) => [.. json["items"]!.AsArray().Select(i => (string)i!["id"]!)];
 
     private static JsonObject Paragraphs(params string[] texts) => new()
