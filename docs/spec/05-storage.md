@@ -351,7 +351,10 @@ the longer the documents are. Per row, in microseconds, before → after (SQLite
 - `published_documents (site_id, type, locale, published_at desc, entry_id)` for default listings; generated
   expression indexes for `[Filterable]`/`[Sortable]` fields, named after the manifest field so plans can manage
   them (`aronia_f_{type}_{field}`: btree on `(site_id, locale, doc->'fields'->field)` for scalars, GIN for references
-  and lists, partial on the type).
+  and lists, partial on the type). An entry of a btree index in Postgres has at most 2 704 bytes, and compresses only some texts, so an indexed
+  text has at most 2 048 (`FieldValues.MaxIndexedBytes`, as a path has), on SQLite too: publishing and schema plans see to it
+  ([04](04-schema.md#editor-and-query-metadata)). The GIN indexes hold hashes, and `entry_find_keys` a title's first 200 characters. A new index over
+  text someone writes needs a bound too.
 - `draft_documents (layer_id, entry_id)`, and `draft_routes (layer_id, site_id, locale, path)`. Layers are small, so
   preview filters and sorts them without expression indexes. A layer that renames a page or a mount has a route for every page
   below it, though, so its own mounts have an index too: `(layer_id, site_id, locale, anchor_key) WHERE kind = 'mount'`.

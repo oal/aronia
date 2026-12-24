@@ -387,6 +387,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`SchemaAnalysis.HoldsRemovedAsync`), never for a step that only reshapes: a host that goes on making entries would use up the four attempts.
   Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
   transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
+- A text an index holds needs a bound, which Postgres' btree indexes have (2 704 bytes an entry) and SQLite's don't (#582): a field's is `FieldValues.MaxIndexedBytes`
+  (`FieldSchema.IndexesText`; `FieldValues.Check`, and `SchemaAnalysis` for a step that makes an index), a path's `RoutePaths.MaxBytes`. A new index over text someone
+  writes, a second one on the same field included, goes by one of them or cuts it, and joins `IndexedTextTests`, whose texts are random: what compresses fits by luck.
 - A stored key can have changed hands (#345, [04](docs/spec/04-schema.md#reading-old-versions)): whatever reads a version's stored `Data` runs `SchemaHistory.Rekey`
   with its schema hash first (`EntryLoader` does for what it loads), and stamps new versions with `ctx.VersionHash`. What finds stored values by key in SQL or
   in versions as written asks `FieldSchema.VersionKeys`, what reads rekeyed values, drafts or documents `ReadKeys`, and names in input `GoesBy`. Drafts and documents carry no
