@@ -949,6 +949,9 @@ public sealed class SchemaRenameTests
         var mainOne = await Entries.CreateAndPublishAsync(first, WithLabelValue("main", "one"));
         var mainTwo = await Entries.CreateAndPublishAsync(first, WithLabelValue("main", "two"));
         var docsThree = await Entries.CreateAndPublishAsync(first, WithLabelValue("docs", "three"));
+        var drafted = await Entries.CreateAsync(first, WithLabelValue("docs", "drafted"));
+        var changed = await Entries.CreateAndPublishAsync(first, WithLabelValue("docs", "changed"));
+        (await Cs.PatchAsync(first, changed, null, new JsonObject { ["heading"] = "Heading changed again" })).Expect(HttpStatusCode.OK);
 
         EditedModel.Use(Renamed);
         await using var second = await first.RestartAsync();
@@ -958,7 +961,7 @@ public sealed class SchemaRenameTests
         // 'label' was another field's key before, and holds the same value in both entries of the site: it must not count as the key.
         EditedModel.Use(Again);
         await using var third = await second.RestartAsync();
-        foreach (var (site, key, id) in new[] { ("main", "one", mainOne), ("main", "two", mainTwo), ("docs", "three", docsThree) })
+        foreach (var (site, key, id) in new[] { ("main", "one", mainOne), ("main", "two", mainTwo), ("docs", "three", docsThree), ("docs", "drafted", drafted), ("docs", "changed", changed) })
         {
             var found = (await SingletonAsync(third, site, key)).Expect(HttpStatusCode.OK).Json;
             Assert.Equal(id, (string?)found["id"]);
