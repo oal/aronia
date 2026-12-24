@@ -932,6 +932,12 @@ same source generator) and the source-generated JSON contract of its inputs and 
 the executor with Aronia's own (authorization, validation, dry runs, idempotency, confirm tokens, events), and appear
 on HTTP, in `GET /operations` and in OpenAPI.
 
+Every operation names its `Effect` and its `Scope` (`ARN0105`). **What it asks of its caller** beyond being signed in is
+that scope and its `Permissions`. `content:read`, `content:write`, `content:publish` and `schema:apply` ask for the permission of
+the same name too, so a person needs a role that gives it. `admin`, a scope of the module's own and `Scopes.None` ask for no
+permission: someone signed in to the admin has every scope, so without `Permissions` such an operation is open to everyone who
+can sign in, whatever their role. Name the `Permissions` there unless that is what you mean.
+
 Not built yet ([12](12-roadmap.md#after-v1)): `IAroniaModule`, `AddModule` and the module builder (`AddContentTypes`,
 `AddMigrations`, `ConfigureModel`); content types and field types from a module (a host has one content model,
 `AddContentModel`, and the field kinds of [04](04-schema.md#field-types)); and the validation and save hooks
@@ -942,7 +948,8 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
   ([08](08-agents.md#module-tools));
 - jobs with `cms.AddJob<T>()` ([Jobs](#jobs));
 - endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
-  admin, identity and MCP packages do);
+  admin, identity and MCP packages do). They get no sign-in and no rate limit unless the module adds them
+  (`RequireRateLimit(policy)`, [06](06-api.md#rate-limits)): what should have the rules above is an operation;
 - its own tables, made by a startup task (an `IAroniaStartupTask` registered in `cms.Services`, as
   `Aronia.Search.Vector`, `Aronia.Assistant` and `Aronia.Statistics` make theirs) rather than migrations Aronia runs;
 - services through `cms.Services`, and an extension method on the builder to bundle all of this

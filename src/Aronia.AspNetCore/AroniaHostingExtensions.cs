@@ -13,7 +13,8 @@ namespace Aronia.AspNetCore;
 /// <summary>
 /// A surface an add-on package maps with <c>MapAronia()</c> (the OAuth endpoints of <c>Aronia.Identity</c>, the remote
 /// MCP server of <c>Aronia.Mcp</c>): registered in DI by the package's builder extension (<c>AddIdentity()</c>,
-/// <c>AddMcp()</c>), so one <c>MapAronia()</c> maps every surface the host added.
+/// <c>AddMcp()</c>), so one <c>MapAronia()</c> maps every surface the host added. Its endpoints get no sign-in and no rate limit
+/// unless it adds them (docs/spec/10-platform.md#modules).
 /// </summary>
 public interface IAroniaEndpoints
 {
