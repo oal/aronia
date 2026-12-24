@@ -283,8 +283,10 @@ internal sealed class QuerySql
         SystemField.UpdatedAt => new("((d.head -> 'sys' ->> 'updatedAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.CreatedAt => new("((d.head -> 'sys' ->> 'createdAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.FirstPublishedAt => new("((d.head -> 'sys' ->> 'firstPublishedAt')::timestamptz)", "timestamptz", key.Descending),
-        SystemField.Title => new("(nullif(d.sort_keys ->> 'sys.title', '!!') COLLATE \"C\")", "text", key.Descending),
-        null => new(DocumentSql.Scalar(key.Field.Content!.Key), "jsonb", key.Descending),
+        SystemField.Title => new(DocumentSql.SortKey("sys.title", "d"), "text", key.Descending),
+        null => key.Field.Content is { SortsByKey: true } field
+            ? new(DocumentSql.SortKey(field.Key, "d"), "text", key.Descending)
+            : new(DocumentSql.Scalar(key.Field.Content!.Key), "jsonb", key.Descending),
         _ => throw new InvalidOperationException($"'{key.Field.Name}' isn't sortable."),
     };
 

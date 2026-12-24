@@ -243,7 +243,7 @@ public sealed record PublishedDocumentRow(
     /// <summary>The entries the document references (kept as ids, expanded when read).</summary>
     public IReadOnlyList<Guid> RefIds { get; init; } = [];
 
-    /// <summary>The document's <c>sort_keys</c> JSON (docs/spec/05-storage.md#document-heads): its title key, or null for a tombstone.</summary>
+    /// <summary>The document's <c>sort_keys</c> JSON (docs/spec/05-storage.md#document-heads): its title key and one key per sortable text field, or null for a tombstone.</summary>
     public string? SortKeysJson { get; init; }
 }
 
@@ -605,7 +605,7 @@ public sealed record DraftDocumentRow(
     /// <summary>The visibility the layer gives the document: its own as the layer has it, with its type's minimum and its parent's effective visibility.</summary>
     public string Visibility { get; init; } = Content.VisibilityRule.PublicName;
 
-    /// <summary>The document's <c>sort_keys</c> JSON: its title key, or null for a tombstone.</summary>
+    /// <summary>The document's <c>sort_keys</c> JSON: its title key and one key per sortable text field, or null for a tombstone.</summary>
     public string? SortKeysJson { get; init; }
 }
 

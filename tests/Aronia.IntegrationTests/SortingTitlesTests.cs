@@ -415,6 +415,8 @@ public sealed class SortingTitlesTests
             cms.AddSite<Aronia.TestModel.MainSite>().AddSite<Aronia.TestModel.DocsSite>().Services.AddSingleton(new Aronia.AspNetCore.RenderedSite("main")));
         var (author, root) = await Entries.DocsRootAsync(host);
         await Entries.CreateAndPublishAsync(host, Entries.Article("page", "Zebra", author, parent: root));
+        var schema = host.Services.GetRequiredService<SchemaRegistry>().Schema;
+        var marker = DocumentSortKeys.MarkerFor(schema);
         await using (var db = await TestDb.OpenAsync(host))
         {
             await db.ExecuteAsync("SET search_path = aronia");
@@ -426,7 +428,7 @@ public sealed class SortingTitlesTests
         var storage = host.Services.GetRequiredService<IStorage>();
         await using (var rebuilding = await storage.BeginAsync(Ct))
         {
-            await rebuilding.Content.RebuildSortKeysAsync(DocumentSortKeys.CurrentMarker, Ct);
+            await rebuilding.Content.RebuildSortKeysAsync(marker, schema, Ct);
             await using var site = await host.StartReplicaAsync(new Dictionary<string, string?> { ["Aronia:Roles"] = "site" });
             var follower = site.Services.GetRequiredService<SchemaFollower>();
             Assert.False(follower.Ready);
@@ -493,6 +495,8 @@ public sealed class SortingTitlesTests
     public async Task Startup_rebuilds_missing_keys_and_an_interrupted_rebuild_leaves_the_marker_undone()
     {
         await using var host = await Hosts.StartAsync();
+        var schema = host.Services.GetRequiredService<SchemaRegistry>().Schema;
+        var marker = DocumentSortKeys.MarkerFor(schema);
         var (author, root) = await Entries.DocsRootAsync(host);
         var published = await Entries.CreateAndPublishAsync(host, Entries.Article("page", "Zebra", author, parent: root));
         var draft = await Entries.CreateAsync(host, Entries.Article("draft", "Ålesund", author, parent: root, locale: "nb"));
@@ -515,7 +519,7 @@ public sealed class SortingTitlesTests
         var storage = host.Services.GetRequiredService<IStorage>();
         await using (var session = await storage.BeginAsync(Ct))
         {
-            await session.Content.RebuildSortKeysAsync(DocumentSortKeys.CurrentMarker, Ct);
+            await session.Content.RebuildSortKeysAsync(marker, schema, Ct);
             // no commit: disposing rolls back
         }
         await using (var db = await TestDb.OpenAsync(host))
@@ -610,11 +614,12 @@ public sealed class SortingTitlesTests
             await transaction.DisposeAsync();
         }
 
+        var batchSchema = host.Services.GetRequiredService<SchemaRegistry>().Schema;
         var storage = host.Services.GetRequiredService<IStorage>();
         await using (var session = await storage.BeginAsync(Ct))
         {
             var content = session.Content;
-            await content.RebuildSortKeysAsync(DocumentSortKeys.CurrentMarker, Ct);
+            await content.RebuildSortKeysAsync(DocumentSortKeys.MarkerFor(batchSchema), batchSchema, Ct);
             var batches = content switch
             {
                 PostgresContentStore pg => pg.RefreshBatches,

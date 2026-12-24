@@ -446,7 +446,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         CheckCost(scope, selection, types, limit, request.Count ? QueryCost.Count : 0);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
         var fingerprintParts = new List<string?> { site.Id, locale, string.Join(",", typeKeys ?? []), QueryCursor.CanonicalWhere(request.Where), string.Join(",", sort) };
-        if (sort.Any(k => k.Field.System == SystemField.Title))
+        if (sort.Any(QueryParser.UsesSortKeys))
         {
             fingerprintParts.Add("keys:" + SortKeys.Version.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }

@@ -128,7 +128,7 @@ internal sealed partial class Migrator(string path, IReadOnlyList<Migration> mig
     }
 
     private static List<(string Name, string Create)> FieldIndexes(SqliteDb db) =>
-        db.List("SELECT name, sql FROM sqlite_schema WHERE type = 'index' AND name LIKE 'aronia\\_f\\_%' ESCAPE '\\'", r => (r.GetString(0), r.GetString(1)));
+        db.List("SELECT name, sql FROM sqlite_schema WHERE type = 'index' AND (name LIKE 'aronia\\_f\\_%' ESCAPE '\\' OR name LIKE 'aronia\\_s\\_%' ESCAPE '\\')", r => (r.GetString(0), r.GetString(1)));
 
     private void CopyBefore(SqliteDb db, long version, CancellationToken cancellationToken)
     {

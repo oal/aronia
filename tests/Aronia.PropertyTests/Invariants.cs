@@ -343,8 +343,8 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         """;
 
     /// <summary>
-    /// Every stored sort key is the key its document's title and locale make, in each table that has the column;
-    /// tombstones have none. entry_find_keys' keys are checked against these by FindKeysSql.
+    /// Every stored sort key is the key its document's title, sortable text fields and locale make, in each table that
+    /// has the column; tombstones have none. entry_find_keys' keys are checked against these by FindKeysSql.
     /// </summary>
     internal static async Task CheckSortKeysAsync(string connectionString)
     {
@@ -354,22 +354,24 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
 
     internal static async Task CheckSortKeysAsync(TestDb connection)
     {
+        var schema = Aronia.Schema.ContentSchema.From(TestModel.TestModel.Model);
         await using var command = connection.Command(connection.Of(
             """
-            SELECT 'published' AS t, locale, doc -> 'sys' ->> 'title' AS title, sort_keys::text, false AS tombstone FROM aronia.published_documents
-            UNION ALL SELECT 'draft', locale, doc -> 'sys' ->> 'title', sort_keys::text, tombstone FROM aronia.draft_documents
-            UNION ALL SELECT 'overlay', locale, doc -> 'sys' ->> 'title', sort_keys::text, tombstone FROM aronia.overlay_documents
+            SELECT 'published' AS t, type, locale, doc -> 'sys' ->> 'title' AS title, doc -> 'fields' AS fields, sort_keys::text, false AS tombstone FROM aronia.published_documents
+            UNION ALL SELECT 'draft', type, locale, doc -> 'sys' ->> 'title', doc -> 'fields', sort_keys::text, tombstone FROM aronia.draft_documents
+            UNION ALL SELECT 'overlay', type, locale, doc -> 'sys' ->> 'title', doc -> 'fields', sort_keys::text, tombstone FROM aronia.overlay_documents
             """,
             """
-            SELECT 'published' AS t, locale, doc ->> '$.sys.title' AS title, sort_keys, 0 AS tombstone FROM published_documents
-            UNION ALL SELECT 'draft', locale, doc ->> '$.sys.title', sort_keys, tombstone FROM draft_documents
-            UNION ALL SELECT 'overlay', locale, doc ->> '$.sys.title', sort_keys, tombstone FROM overlay_documents
+            SELECT 'published' AS t, type, locale, doc ->> '$.sys.title' AS title, doc -> '$.fields' AS fields, sort_keys, 0 AS tombstone FROM published_documents
+            UNION ALL SELECT 'draft', type, locale, doc ->> '$.sys.title', doc -> '$.fields', sort_keys, tombstone FROM draft_documents
+            UNION ALL SELECT 'overlay', type, locale, doc ->> '$.sys.title', doc -> '$.fields', sort_keys, tombstone FROM overlay_documents
             """));
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
-            var (table, locale, title, stored, tombstone) = (reader.GetString(0), reader.GetString(1),
-                reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetBoolean(4));
+            var (table, type, locale, title, fieldsJson, stored, tombstone) = (reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetBoolean(6));
             if (tombstone)
             {
                 if (stored is not null)
@@ -382,9 +384,15 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             {
                 throw new PropertyFailure($"A {table} document in '{locale}' has no sort_keys.");
             }
-            if (JsonNode.Parse(stored) is not JsonObject keys || keys.Count != 1 || (string?)keys["sys.title"] != SortKeys.Of(title, locale))
+            if (schema.FindType(type) is not { CanBeEntry: true } typeSchema)
             {
-                throw new PropertyFailure($"A {table} document's sort_keys {stored} isn't the key of its title '{title}' in '{locale}' (expected {SortKeys.Of(title, locale)}).");
+                throw new PropertyFailure($"A {table} document names the type '{type}', which the test model doesn't have.");
+            }
+            var fields = fieldsJson is null ? new JsonObject() : JsonNode.Parse(fieldsJson)?.AsObject() ?? new JsonObject();
+            var expected = DocumentSortKeys.Of(typeSchema, fields, title, locale);
+            if (JsonNode.Parse(stored) is not JsonObject keys || !JsonNode.DeepEquals(keys, expected))
+            {
+                throw new PropertyFailure($"A {table} {type} document's sort_keys {stored} isn't the key set of '{title}' and its sortable fields in '{locale}' (expected {expected.ToJsonString()}).");
             }
         }
     }
