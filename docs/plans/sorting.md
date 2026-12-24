@@ -139,7 +139,8 @@ for old keys or old cursors: they are rebuilt at startup, and old cursors fail.
   time/allocation bound on worst inputs; the table-current check; a fixture-key SHA-256 digest beside the version; and the
   packed package carrying `UNICODE-LICENSE.txt`.
 - Part 2 (`tests/Aronia.IntegrationTests/SortingTitlesTests.cs`): the word fixtures through a published listing, a preview stack
-  and `entries.find` (ascending and descending, with and without a locale, and a changeset's view); paging in both directions
+  and `entries.find` (ascending and descending, with and without a locale, and a changeset's view, whose unprojected
+  titles take one statement whether the changeset has 1 or 20 of them); paging in both directions
   returns every row once with mixed languages, ties, long titles and untitled entries; cursor tags and key validation; the startup
   rebuild from a database without keys, an interrupted rebuild and one host rebuilding with a site-only host waiting; and
   `EXPLAIN` plans using `published_documents_title` and `entry_find_keys_title` on Postgres and SQLite's planning test.

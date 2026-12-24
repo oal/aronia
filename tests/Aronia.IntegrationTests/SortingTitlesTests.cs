@@ -198,6 +198,32 @@ public sealed class SortingTitlesTests
     }
 
     [Fact]
+    public async Task A_changeset_title_sort_with_unprojected_titles_reads_them_in_one_statement_whatever_its_size()
+    {
+        Assert.SkipWhen(TestStorage.SqliteTestStorage.Selected, "Counts Postgres round trips.");
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var drafts = new List<string>();
+        for (var i = 0; i < 20; i++)
+        {
+            drafts.Add(await Entries.CreateAsync(host, Entries.Article($"draft-{i}", $"Title {i}", author, parent: root)));
+        }
+        async Task<long> TripsAsync(string changeset, int count)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                (await Cs.PatchAsync(host, drafts[i], changeset, new JsonObject { ["heading"] = $"Alpha {i}" }, "en")).Expect(HttpStatusCode.OK);
+            }
+            Assert.Equal(0L, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_documents WHERE layer_id = $1::uuid", Guid.Parse(changeset)));
+            return await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
+                (await host.Authoring.GetJson($"entries?site=docs&type=article&changeset={changeset}&sort=title&limit=1")).Expect(HttpStatusCode.OK));
+        }
+        var one = await Cs.CreateAsync(host, "One");
+        var many = await Cs.CreateAsync(host, "Many");
+        Assert.Equal(await TripsAsync(one, 1), await TripsAsync(many, 20));
+    }
+
+    [Fact]
     public async Task Paging_returns_every_row_once_in_both_directions_with_mixed_languages_ties_long_titles_and_untitled_entries()
     {
         await using var host = await Hosts.StartAsync();
