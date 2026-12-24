@@ -40,6 +40,7 @@ set -euo pipefail
 MODE="${1:-load}"
 [[ "$MODE" == "load" || "$MODE" == "soak" ]] || { echo "usage: $0 load|soak" >&2; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 PG_PORT="${STRESS_PG_PORT:-55450}"
 CMS_PORT="${STRESS_CMS_PORT:-5200}"
 RECEIVER_PORT="${STRESS_RECEIVER_PORT:-5201}"
@@ -75,7 +76,8 @@ cd "$ROOT"
 
 if [[ "${STRESS_SKIP_BUILD:-0}" != "1" ]]; then
   step "Building samples/Example.Cms (Release)"
-  dotnet build samples/Example.Cms -c Release -nologo -v q -clp:ErrorsOnly
+  build_retry "$ROOT" "$WORK/build.log" dotnet build samples/Example.Cms -c Release -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
   dotnet build-server shutdown >/dev/null 2>&1 || true
 fi
 [[ -f "$DLL" ]] || fail "$DLL is missing (build samples/Example.Cms -c Release)"

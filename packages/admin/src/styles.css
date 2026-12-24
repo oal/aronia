@@ -2360,6 +2360,13 @@ table.list tbody tr:hover td {
 .reference .muted {
   font-size: var(--text-sm);
 }
+.reference-address {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  direction: ltr;
+}
 .json {
   margin: 0;
   font-family: var(--font-mono);

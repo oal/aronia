@@ -293,7 +293,14 @@ As built (M6-B):
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
   and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
   host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
-  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
+  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume. Each child runs in a process
+  group of its own on Linux and macOS (through the CLI's hidden wrapper that calls `setpgid`): `aronia dev` gives the
+  wrapper a stdin pipe it keeps open, and the wrapper gives the real child another that stays open and empty, so a child in the
+  background group doesn't get SIGTTIN on the terminal, and a watcher that ends with its stdin (esbuild's, Tailwind's) keeps running. Stopping sends SIGTERM to each group (or to the wrapper before its group
+  exists), gives it two seconds, then SIGKILLs what is left, and waits until the groups have ended (bounded). If the
+  parent dies or its terminal closes, the wrapper reads end-of-file on its pipe, sends its group SIGTERM, waits, then
+  SIGKILLs it. `npm install` is tracked in the same list. Windows kills the tree and waits. Only the groups this run
+  started are signalled; a command missing from the `PATH` is `not_found`/`commandNotFound`.
   - It is a log whoever runs it, an agent included: its notes, the seed's outcome and codegen's lines are text on
     stderr, and stdout carries only its result when it stops (the output contract's envelope when piped).
   - A seed that fails is printed (`Seed: … failed: …`, with the problem's hint) and the rest keeps running, so the
@@ -389,12 +396,15 @@ group (TERM, grace, KILL) when the gate dies in any way (SIGKILL or SIGHUP inclu
 worktree cannot start until it is gone; lock descriptors never leak into children. Build and `pnpm install`/`pnpm
 build` are worktree-local and always rerun; each other result is recorded atomically as the step finishes, with its
 finish time and after checking HEAD/tree/clean, keyed by tree, exact command/environment and dotnet/node versions;
+the current-document checks only compare their generated files and never rewrite the worktree, so a check can't
+see another step's own write;
 if a later check finds a change, what the run recorded is removed. Only clean passes are reused. Native AOT steps
 delete that project and RID's `native` intermediate before every attempt. A `.NET` test step passes only with a
 completed TRX with at least one executed test and no crash, abort or run-level error; `*-current` steps require every
 named test to have run, and a rerun must execute every named test (another case the filter finds with it must pass too). At most three clean individual example-test
 failures retry alone three times and pass as `flaky` (named in the summary and JSON, never reused, exit 0 unless
-another step failed); property or seed-based tests, E2E scripts, `pnpm test` and builds are never retried. The SDK's
+another step failed); `timing-npm` retries a failed run once and passes as `flaky` the same way; property or seed-based
+tests, E2E scripts, `pnpm test` and builds are never retried. The SDK's
 Internal CLR error during build/AOT publish is retried at most 3 times, only when that attempt died from the crash
 itself, and the retries are noted in the summary. Caller environment is an allow-list: tools (`PATH`, `HOME`, user,
 locale, terminal, temp, XDG/DBus), proxies, `DOTNET_ROOT`, `NUGET_PACKAGES`, Docker/container settings, Playwright
@@ -459,7 +469,7 @@ makes its own gate script or lock.
   decides instead), for the reason `aronia dev` does; a server whose port another process took before it could bind it starts again
   on another one. It learns that from the container's log, so test containers log with the `json-file` driver (which Docker always has, and Podman takes
   for its `k8s-file`): Podman's default is often journald, which drops lines on a busy machine. Testcontainers starts Ryuk itself, with the machine's default
-  driver, and waits for a line in its log: where that times out, set `log_driver = "k8s-file"` under `[containers]` in `containers.conf` and restart Podman's service. `ARONIA_TEST_POSTGRES` (a superuser connection
+  driver, and waits for a line in its log; a start that loses Ryuk this way is tried again (three times) by `Aronia.Testing`, and where that still times out, set `log_driver = "k8s-file"` under `[containers]` in `containers.conf` and restart Podman's service. `ARONIA_TEST_POSTGRES` (a superuser connection
   string) uses an existing server instead of a container, and `ARONIA_TEST_POSTGRES_IMAGE` overrides `docker.io/library/postgres:18`.
   The template database is built by the same startup code a host runs (migrations, then the schema plan), once per
   manifest hash. Since M10-A a second shared server has pgvector, for vector search tests only (the shared server stays
@@ -537,7 +547,9 @@ makes its own gate script or lock.
   attributes only in preview, `private, no-store`, the event stream, exit), checks the published page is served from
   the front end's cache, publishes and waits for the new content (purged by the signed revalidate webhook, not
   expired: the cache keeps pages an hour), then stops the AppHost (no containers left; the volume persisted) and runs
-  `aronia dev` the same way. `CodegenTests` checks the starter's committed `aronia.gen.ts` against its manifest.
+  `aronia dev` the same way. `CodegenTests` checks the starter's committed `aronia.gen.ts` against its manifest. The E2E
+  scripts and harnesses build through `scripts/build-retry.sh`, which tries a build again only when the runtime itself
+  crashed ("Internal CLR error"), at most three retries; any other failure fails at once with its output.
 - **Both storages under the same suites.** `ARONIA_TEST_STORAGE=sqlite` runs the integration, property, Razor and CLI suites on `Aronia.Sqlite`. A
   test about Postgres itself is skipped there with the reason and its counterpart in `tests/Aronia.Sqlite.Tests`. `scripts/e2e-sqlite.sh` runs the sample in
   Production on a file (seed, front end, publish, backup, a kill, a restore, a move to Postgres and back), `ARONIA_E2E_STORAGE=sqlite` runs the template's, the

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
@@ -13,7 +13,8 @@ import {
   testArguments, mayRunFullGate, TIMING_PACKAGES,
 } from "./gate-lib.mjs";
 import {
-  runGate, runCli, reservePorts, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
+  runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
+  groupAlive, signalGroup,
 } from "./gate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -25,6 +26,26 @@ function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aronia-gate-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+// The template script's functions and setup, without its checks or main passes, for stub proofs.
+function templatePrefix(aux) {
+  const source = fs.readFileSync(path.join(repoRoot, "scripts/e2e-template.sh"), "utf8");
+  const cut = source.indexOf('\nfor port in "$CMS_PORT"');
+  assert.ok(cut > 0, "e2e-template.sh start checks not found");
+  const root = path.join(aux, "root");
+  fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+  fs.mkdirSync(path.join(aux, "home"), { recursive: true });
+  fs.copyFileSync(path.join(repoRoot, "scripts/build-retry.sh"), path.join(root, "scripts/build-retry.sh"));
+  const file = path.join(root, "scripts/prefix.sh");
+  fs.writeFileSync(file, source.slice(0, cut));
+  return { file, root, home: path.join(aux, "home") };
+}
+function fakePodman(aux, body) {
+  const bin = path.join(aux, "bin"), fake = path.join(bin, "podman"), log = path.join(aux, "podman.log");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(fake, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "$PODMAN_LOG"\n${body}\n`);
+  fs.chmodSync(fake, 0o755);
+  return { bin, fake, log };
 }
 function makeRepo(t, name = "repo") {
   const base = tempDir(t);
@@ -137,6 +158,27 @@ async function waitFile(file, ms = 5000) {
     await new Promise((r) => setTimeout(r, 20));
   }
 }
+function positivePid(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+function readPid(file) {
+  try { return positivePid(fs.readFileSync(file, "utf8").trim()); } catch { return null; }
+}
+function killIfPositive(pid, signal) {
+  const n = positivePid(pid);
+  if (n === null) return false;
+  try { process.kill(n, signal); return true; } catch { return false; }
+}
+async function waitPidFile(file, ms = 5000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const pid = readPid(file);
+    if (pid !== null) return pid;
+    if (Date.now() > end) throw new Error(`timed out waiting for a pid in ${file}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
 function parseIntervals(text) {
   const starts = new Map(), intervals = [];
   for (const line of text.trim().split("\n").filter(Boolean)) {
@@ -243,6 +285,8 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("scripts/razor-e2e.mjs", ["e2e-razor"]);
   expect("scripts/site-browser.mjs", ["e2e-razor", "e2e-template", "e2e-template-sqlite"]);
   expect("scripts/pack-npm.mjs", ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"]);
+  expect("scripts/build-retry.sh", ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
+    "e2e-sqlite", "e2e-efcore", "e2e-template", "e2e-template-sqlite", "e2e-aot"]);
   expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore"]);
   expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);
   for (const file of ["Directory.Build.props", "global.json", "nuget.config", "Aronia.slnx", "pnpm-lock.yaml", "pnpm-workspace.yaml",
@@ -273,6 +317,14 @@ test("selection: --all, --nightly, --only, dependency closure and refused combin
   assert.throws(() => selectSteps({ only: "x,y" }), /unknown step 'x'/);
   assert.throws(() => selectSteps({ all: true, only: "gate-tests" }), /cannot be combined/);
   assert.throws(() => selectSteps({ nightly: true, only: "gate-tests" }), /cannot be combined/);
+});
+
+test("the current-document checks only compare snapshots and never rewrite the worktree", () => {
+  for (const name of ["openapi-current", "cli-reference-current"]) {
+    const s = STEPS.find((x) => x.name === name);
+    assert.ok(!s.command.includes("ARONIA_UPDATE_SNAPSHOTS"), `${name} rewrites snapshots during the run`);
+    assert.match(s.after, /^git diff --exit-code -- /, `${name} keeps its diff check`);
+  }
 });
 
 test("keys: tree, name, definition (command, after, environment) and tool versions matter; allowed env is in the key", () => {
@@ -403,6 +455,63 @@ test("flaky: <=3 clean individual failures retried alone 3 times, named loudly, 
   const again = await runFake(repo, [flaky], { t, aux, shared });
   assert.equal(again.result.rows[0].reused, false, "a flaky result is never reused");
   assert.equal(Number(fs.readFileSync(count, "utf8")), 8);
+});
+
+test("timing-npm retries a missed bound once and passes as flaky; a real failure is not retried forever", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), count = path.join(aux, "count.txt");
+  const script = path.join(aux, "npm-timing.mjs");
+  fs.writeFileSync(script, `import fs from "node:fs";
+const [file, mode] = process.argv.slice(2);
+const n = fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) : 0;
+fs.writeFileSync(file, String(n + 1));
+if (mode === "once" && n % 2 === 0) { console.error("AssertionError: a timing bound was missed"); process.exit(1); }
+if (mode === "always") { console.error("AssertionError: a timing bound was missed"); process.exit(1); }
+console.log("timing passed"); process.exit(0);
+`);
+  assert.equal(STEPS.find((s) => s.name === "timing-npm").retryFlaky, true);
+  const s = (name, mode) => step(name, `node '${script}' '${count}' ${mode}`, { timing: true, exclusive: true, retryFlaky: true });
+  fs.writeFileSync(count, "0");
+  const once = await runFake(repo, [s("timing-npm", "once")], { t, aux, shared });
+  assert.equal(once.result.exitCode, 0, once.out);
+  assert.equal(once.result.rows[0].result, "flaky");
+  assert.deepEqual(once.result.rows[0].flakyTests, ["timing-npm"]);
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 2);
+  assert.match(once.out, /FLAKY .*timing-npm.*passed=1\/2-attempts/);
+  assert.match(once.out, /PASSED with 1 flaky test\s*$/);
+  const again = await runFake(repo, [s("timing-npm", "once")], { t, aux, shared });
+  assert.equal(again.result.rows[0].reused, false, "a flaky timing step is never reused");
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 4);
+  fs.writeFileSync(count, "0");
+  const always = await runFake(repo, [s("timing-npm", "always")], { t, aux, shared });
+  assert.equal(always.result.exitCode, 1);
+  assert.equal(always.result.rows[0].result, "failed");
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 2, "only one retry");
+  fs.writeFileSync(count, "0");
+  const plain = await runFake(repo, [step("plain-fail", `node '${script}' '${count}' always`)], { t, aux, shared });
+  assert.equal(plain.result.exitCode, 1);
+  assert.equal(Number(fs.readFileSync(count, "utf8")), 1, "an ordinary step is never retried");
+});
+
+test("acquireSlot cancels all its waiters and closes their lock files when a later slot can't be opened (3 slots)", async (t) => {
+  const aux = tempDir(t), shared = path.join(aux, "shared"), slots = path.join(shared, "slots");
+  fs.mkdirSync(slots, { recursive: true });
+  const stop = { stopped: false, onStop: () => () => {} };
+  const held0 = await acquireSlot(shared, 1, stop);
+  const held1 = await acquireSlot(shared, 2, stop);
+  fs.mkdirSync(path.join(slots, "slot-2.lock"));
+  await assert.rejects(() => acquireSlot(shared, 3, stop), /EISDIR|directory|illegal/i);
+  held0.release();
+  held1.release();
+  const leaked = fs.readdirSync("/proc/self/fd").filter((fd) => {
+    try {
+      const target = fs.readlinkSync(`/proc/self/fd/${fd}`);
+      return target.includes(path.join(slots, "slot-0.lock")) || target.includes(path.join(slots, "slot-1.lock"));
+    } catch { return false; }
+  });
+  assert.deepEqual(leaked, [], "a slot waiter or fd was leaked");
+  const next = await acquireSlot(shared, 1, stop);
+  assert.ok(next, "slot 0 is still available after the failed acquisition");
+  next.release();
 });
 
 test("strict TRX: crash, abort, run-level error, missing TRX, zero tests, missing reruns and seed failures are failures, never flaky", async (t) => {
@@ -707,17 +816,17 @@ setTimeout(() => fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: pr
   const detach = path.join(aux, "detach.mjs"), pidFile = path.join(aux, "grandchild.pid");
   fs.writeFileSync(detach, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000);\n`);
   const shared2 = path.join(aux, "shared2");
-  const spawn = step("spawns-grandchild", `(node '${detach}' >/dev/null 2>&1 & echo $! > '${pidFile}')`);
+  const spawn = step("spawns-grandchild", `(node '${detach}' >/dev/null 2>&1 &)`);
   await runFake(repo, [spawn], { t, aux, shared: shared2, slots: 1 });
-  const pid = Number(fs.readFileSync(pidFile, "utf8"));
-  assert.doesNotThrow(() => process.kill(pid, 0));
+  const pid = await waitPidFile(pidFile);
+  assert.equal(killIfPositive(pid, 0), true);
   const started = Date.now();
   const quick = await runFake(repo, [step("quick", "true")], { t, aux, shared: shared2, slots: 1, fresh: true });
   assert.equal(quick.result.exitCode, 0);
   assert.ok(Date.now() - started < 4000, "slot lock leaked to grandchild");
   const fds = fs.readdirSync(`/proc/${pid}/fd`).map((fd) => { try { return fs.readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { return ""; } });
   assert.ok(fds.every((target) => !target.includes(shared2)), "grandchild holds a gate lock");
-  try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  killIfPositive(pid, "SIGKILL");
 });
 
 test("SIGKILL frees the slot; a name lock serializes template-like steps; the worktree/template locks wait", async (t) => {
@@ -736,8 +845,8 @@ test("SIGKILL frees the slot; a name lock serializes template-like steps; the wo
   const quick = await runFake(repo, [step("quick", "true")], { t, aux, shared, slots: 1, fresh: true });
   assert.equal(quick.result.exitCode, 0);
   assert.ok(Date.now() - started < 4000, "slot not freed after SIGKILL");
-  const pid = Number(fs.readFileSync(pidFile, "utf8"));
-  try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  const pid = await waitPidFile(pidFile);
+  killIfPositive(pid, "SIGKILL");
 
   // Name lock: two gates on different roots, slots=2, both require the same named lock.
   const repo2 = makeRepo(t), shared2 = path.join(aux, "shared2");
@@ -754,6 +863,19 @@ setTimeout(() => fs.appendFileSync(process.env.EVENTS, JSON.stringify({ gate: pr
   const [na, nb] = await Promise.all([spawnGateChild(mk("A"), aux).done, spawnGateChild(mk("B"), aux).done]);
   assert.equal(na.code, 0, na.err); assert.equal(nb.code, 0, nb.err);
   assert.equal(maxOverlap(parseIntervals(fs.readFileSync(events, "utf8").trim().split("\n").map((l) => l).join("\n"))), 1);
+});
+
+test("a pid that isn't above 0 is never signalled", (t) => {
+  for (const pid of [0, -1, 1, null, undefined, NaN]) assert.equal(groupAlive(pid), false, String(pid));
+  const dir = tempDir(t), script = path.join(dir, "zero.mjs");
+  fs.writeFileSync(script, `import { signalGroup, groupAlive } from ${JSON.stringify(gateUrl)};
+for (const pid of [0, null, undefined, NaN]) {
+  signalGroup(pid, "SIGTERM");
+  if (groupAlive(pid)) process.exit(2);
+}
+`);
+  const r = spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 5000, detached: true });
+  assert.equal(r.status, 0, r.stderr);
 });
 
 test("memory is awaited before a slot and rechecked after winning it (releasing the slot while waiting)", async (t) => {
@@ -833,16 +955,14 @@ setInterval(() => {}, 1000);
     selected: selectedOf([step("trap-step", `node '${trap}' && true`)]),
   }, aux);
   await waitFile(started);
-  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  const pid = await waitPidFile(pidFile);
   const signalAt = Date.now();
   gate.child.kill("SIGTERM");
   const done = await gate.done;
   assert.notEqual(done.code, 0);
   assert.ok(fs.existsSync(cleaned), "cleanup trap did not finish");
   assert.ok(Date.now() - signalAt >= 200, "gate returned before the cleanup trap finished");
-  let alive = true;
-  try { process.kill(pid, 0); } catch { alive = false; }
-  assert.equal(alive, false, "trap process survives the gate");
+  assert.equal(killIfPositive(pid, 0), false, "trap process survives the gate");
   assert.match(done.out, /INTERRUPTED/);
 });
 
@@ -863,7 +983,7 @@ setInterval(() => {}, 1000);
   const below = (pid) => { for (let p = pid; p > 1; p = parents.get(p) ?? 0) if (p === gate.child.pid) return true; return false; };
   const tree = [...parents.keys()].filter(below);
   assert.ok(tree.length >= 4, `gate, supervisor, shell and step: ${tree}`);
-  for (const pid of tree) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
+  for (const pid of tree) killIfPositive(pid, "SIGTERM");
   const done = await gate.done;
   assert.notEqual(done.code, 0);
   assert.ok(fs.existsSync(cleaned), "the gate let go of its locks while the step was still cleaning up");
@@ -878,7 +998,7 @@ test("a step stopped through its supervisor alone fails, even when it answers wi
   await waitFile(started);
   const children = execFileSync("ps", ["-o", "pid=", "--ppid", String(gate.child.pid)], { encoding: "utf8" }).trim().split("\n").map(Number);
   assert.equal(children.length, 1, "the gate's only child is the supervisor");
-  process.kill(children[0], "SIGTERM");
+  assert.equal(killIfPositive(children[0], "SIGTERM"), true);
   const done = await gate.done;
   assert.notEqual(done.code, 0);
   assert.match(done.out, /FAIL +step=trap-step/);
@@ -929,6 +1049,300 @@ test("plan and reuse work in another checkout with the same tree, and a lock err
   assert.ok(res.row, "a lock error must produce a row");
   assert.equal(res.row.result, "failed");
   assert.ok(!res.aborted, "a lock error must not be treated as skipped/aborted");
+});
+
+test("e2e-template refuses every existing container and -pgdata volume before setting its cleanup trap and checks again before each flag", async (t) => {
+  const aux = tempDir(t);
+  const { bin, log } = fakePodman(aux, `if [[ "$1" == ps ]]; then exit 0; fi
+if [[ "$1" == volume && "$2" == exists && "$EXISTING_KIND" == volume && "$3" == "$EXISTING_NAME" ]]; then exit 0; fi
+if [[ "$1" == container && "$2" == exists && "$EXISTING_KIND" == container && "$3" == "$EXISTING_NAME" ]]; then exit 0; fi
+exit 1`);
+  const stop = { stopped: false, onStop: () => () => {} };
+  const ports = await reservePorts(path.join(aux, "shared"), [
+    { env: "ARONIA_E2E_TPL_CMS_PORT" }, { env: "ARONIA_E2E_TPL_WEB_PORT" },
+    { env: "ARONIA_E2E_TPL_ASTRO_PORT" }, { env: "ARONIA_E2E_TPL_DASHBOARD_PORT", offsets: [0, 4000, 5000] },
+  ], stop, { range: [10000, 30000] });
+  const names = {
+    ARONIA_E2E_TPL_VOLUME: "gate-test-apphost-volume",
+    ARONIA_E2E_TPL_ASTRO_VOLUME: "gate-test-astro-volume",
+    ARONIA_E2E_TPL_RAZOR_VOLUME: "gate-test-razor-volume",
+    ARONIA_E2E_TPL_DEV_CONTAINER: "gate-test-dev-container",
+    ARONIA_E2E_TPL_ASTRO_CONTAINER: "gate-test-astro-container",
+    ARONIA_E2E_TPL_RAZOR_CONTAINER: "gate-test-razor-container",
+    ARONIA_E2E_TPL_BLOG_CONTAINER: "gate-test-blog-container",
+  };
+  const script = path.join(repoRoot, "scripts/e2e-template.sh");
+  const run = (kind, name) => {
+    fs.writeFileSync(log, "");
+    const r = spawnSync("bash", [script], {
+      cwd: repoRoot, encoding: "utf8", timeout: 30000,
+      env: {
+        ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, EXISTING_KIND: kind, EXISTING_NAME: name,
+        ARONIA_E2E_TPL_ONLY: "razor", ...names, ...ports.env,
+      },
+    });
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+    return { ...r, calls };
+  };
+  const volumes = [...new Set([names.ARONIA_E2E_TPL_VOLUME, names.ARONIA_E2E_TPL_ASTRO_VOLUME, names.ARONIA_E2E_TPL_RAZOR_VOLUME,
+    `${names.ARONIA_E2E_TPL_DEV_CONTAINER}-pgdata`, `${names.ARONIA_E2E_TPL_ASTRO_CONTAINER}-pgdata`,
+    `${names.ARONIA_E2E_TPL_RAZOR_CONTAINER}-pgdata`, `${names.ARONIA_E2E_TPL_BLOG_CONTAINER}-pgdata`])];
+  for (const volume of volumes) {
+    const r = run("volume", volume);
+    assert.notEqual(r.status, 0, r.stdout);
+    assert.ok(r.stderr.includes(`the volume ${volume} exists already`), `${volume}: ${r.stderr}`);
+    assert.ok(!/volume rm|rm -f/.test(r.calls), `cleanup touched ${volume} before the checks: ${r.calls}`);
+  }
+  for (const container of [names.ARONIA_E2E_TPL_DEV_CONTAINER, names.ARONIA_E2E_TPL_ASTRO_CONTAINER,
+    names.ARONIA_E2E_TPL_RAZOR_CONTAINER, names.ARONIA_E2E_TPL_BLOG_CONTAINER]) {
+    const r = run("container", container);
+    assert.notEqual(r.status, 0, r.stdout);
+    assert.ok(r.stderr.includes(`the container ${container} exists already`), `${container}: ${r.stderr}`);
+    assert.ok(!/volume rm|rm -f/.test(r.calls), `cleanup touched ${container} before the checks: ${r.calls}`);
+  }
+  ports.release();
+  const text = fs.readFileSync(script, "utf8");
+  const occurrences = (needle) => text.split(needle).length - 1;
+  assert.equal(occurrences('require_free_container "$RAZOR_CONTAINER"\n  RAZOR_CONTAINER_MADE=1'), 2);
+  assert.equal(occurrences('require_free_container "$BLOG_CONTAINER"\n  BLOG_CONTAINER_MADE=1'), 1);
+  assert.match(text, /require_free_container "\$DEV_CONTAINER"\n\s*DEV_CONTAINER_MADE=1/);
+  assert.match(text, /require_free_container "\$ASTRO_CONTAINER"\n\s*ASTRO_CONTAINER_MADE=1/);
+  assert.match(text, /require_free_volume "\$VOLUME"\n\s*APPHOST_VOLUME="\$VOLUME"\n\s*VOLUME_MADE=1/);
+  assert.match(text, /require_free_volume "\$ASTRO_VOLUME"\n\s*APPHOST_VOLUME="\$ASTRO_VOLUME"\n\s*ASTRO_VOLUME_MADE=1/);
+  assert.match(text, /require_free_volume "\$RAZOR_VOLUME"\n\s*APPHOST_VOLUME="\$RAZOR_VOLUME"\n\s*RAZOR_VOLUME_MADE=1/);
+  assert.ok(!/\ncontainers\(\) \{/.test(text), "AppHost containers are still selected by name");
+  // The free checks return success when nothing exists (they are called as commands under set -e).
+  const prefix = templatePrefix(aux), freeBin = fakePodman(path.join(aux, "free"), "exit 1");
+  const free = spawnSync("bash", ["-c", `set -euo pipefail\nsource "$PREFIX"\nCONTAINER_CLI="$FAKE"\nrequire_free_container "$DEV_CONTAINER"\nrequire_free_volume "$VOLUME"\necho free-ok\n`],
+    { env: { ...process.env, PATH: `${freeBin.bin}:${process.env.PATH}`, PODMAN_LOG: freeBin.log, PREFIX: prefix.file, FAKE: freeBin.fake,
+      HOME: prefix.home }, encoding: "utf8", timeout: 10000 });
+  assert.equal(free.status, 0, free.stderr);
+  assert.match(free.stdout, /free-ok/);
+});
+
+test("e2e-template refuses an existing production port on ::1 before touching anything", async (t) => {
+  const aux = tempDir(t), { bin, log } = fakePodman(aux, `if [[ "$1" == ps ]]; then exit 0; fi
+if [[ "$1" == volume && "$2" == exists ]]; then exit 0; fi
+exit 1`);
+  const server = net.createServer();
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen({ port: 0, host: "::1", exclusive: true }, resolve); });
+  const prodPort = server.address().port;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const stop = { stopped: false, onStop: () => () => {} };
+  const ports = await reservePorts(path.join(aux, "shared"), [
+    { env: "ARONIA_E2E_TPL_CMS_PORT" }, { env: "ARONIA_E2E_TPL_WEB_PORT" },
+    { env: "ARONIA_E2E_TPL_DASHBOARD_PORT", offsets: [0, 4000, 5000] },
+  ], stop, { range: [10000, 30000] });
+  const r = spawnSync("bash", [path.join(repoRoot, "scripts/e2e-template.sh")], {
+    cwd: repoRoot, encoding: "utf8", timeout: 30000,
+    env: {
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log,
+      ARONIA_E2E_TPL_ONLY: "razor", ARONIA_E2E_TPL_ASTRO_PORT: String(prodPort), ...ports.env,
+    },
+  });
+  ports.release();
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.match(r.stderr, new RegExp(`port ${prodPort} is in use`));
+  const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+  assert.ok(!/volume rm|rm -f/.test(calls), `touched resources before the port check: ${calls}`);
+});
+
+test("e2e-template cleanup removes only AppHost containers on its volume and marks a failed aspire start as owned", (t) => {
+  const aux = tempDir(t), { bin, fake, log } = fakePodman(aux, `if [[ "$1" == ps ]]; then
+  if [[ "$*" == *"--filter volume=$OWNED_VOLUME"* ]]; then
+    n="$(cat "$COUNT_FILE" 2>/dev/null || echo 0)"
+    echo $((n + 1)) > "$COUNT_FILE"
+    if (( n >= 1 )); then echo "$OWNED_CONTAINER"; fi
+  else
+    echo cms-postgres-developer
+  fi
+  exit 0
+fi
+exit 0`);
+  const prefix = templatePrefix(aux);
+  const count = path.join(aux, "count.txt"), podmanLog = path.join(aux, "podman.log");
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, COUNT_FILE: count,
+    OWNED_VOLUME: "our-volume", OWNED_CONTAINER: "cms-postgres-own", HOME: prefix.home };
+  const cleanupScript = `set -euo pipefail
+source "$PREFIX"
+CONTAINER_CLI="$FAKE"
+APPHOST_STARTED=1
+APPHOST_VOLUME=our-volume
+true
+cleanup
+`;
+  const r1 = spawnSync("bash", ["-c", cleanupScript], { env: { ...env, PREFIX: prefix.file, FAKE: fake }, encoding: "utf8", timeout: 10000 });
+  assert.equal(r1.status, 0, r1.stderr);
+  const calls1 = fs.readFileSync(podmanLog, "utf8");
+  assert.match(calls1, /ps -a --filter volume=our-volume --format \{\{\.Names\}\}/);
+  assert.match(calls1, /rm -f cms-postgres-own\n/);
+  assert.ok(!calls1.includes("cms-postgres-developer"), `cleanup touched a developer's container: ${calls1}`);
+  // A failed `aspire run --detach` still owns the container it may have started.
+  const aspire = path.join(aux, "aspire");
+  fs.writeFileSync(aspire, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "$ASPIRE_LOG"\nexit 1\n`);
+  fs.chmodSync(aspire, 0o755);
+  fs.writeFileSync(count, "0");
+  fs.writeFileSync(podmanLog, "");
+  env.PODMAN_LOG = podmanLog; env.OWNED_VOLUME = "test-volume"; env.OWNED_CONTAINER = "cms-postgres-failed";
+  const failedStart = `set -euo pipefail
+source "$PREFIX"
+CONTAINER_CLI="$FAKE"
+ASPIRE="$FAKE_ASPIRE"
+APPHOST_PROJECT="$ROOT/project"
+APPHOST_NAME=Example.AppHost
+APPHOST_VOLUME=test-volume
+mkdir -p "$WORK" "$APPHOST_PROJECT"
+trap cleanup EXIT INT TERM
+start_apphost
+`;
+  const r2 = spawnSync("bash", ["-c", failedStart], { env: { ...env, PREFIX: prefix.file, FAKE: fake, FAKE_ASPIRE: aspire,
+    ASPIRE_LOG: path.join(aux, "aspire.log") }, encoding: "utf8", timeout: 10000 });
+  assert.notEqual(r2.status, 0, r2.stdout);
+  assert.match(r2.stderr, /aspire run failed \(Example\.AppHost\)/);
+  const calls2 = fs.readFileSync(podmanLog, "utf8");
+  assert.match(calls2, /ps -a --filter volume=test-volume/);
+  assert.match(calls2, /rm -f cms-postgres-failed/);
+});
+
+test("e2e-template's stop helpers fail after killing a server that ignores SIGTERM, and cleanup still runs; free_after polls", (t) => {
+  const aux = tempDir(t), { bin, fake, log } = fakePodman(aux, "exit 0");
+  const prefix = templatePrefix(aux), podmanLog = path.join(aux, "podman.log");
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, HOME: prefix.home };
+  const spawnStubborn = (script) => {
+    const pidFile = path.join(aux, `pid-${Math.random().toString(16).slice(2)}`), mark = path.join(aux, `mark-${Math.random().toString(16).slice(2)}`);
+    const full = `set -euo pipefail
+source "$PREFIX"
+CONTAINER_CLI="$FAKE"
+${script}`;
+    const r = spawnSync("bash", ["-c", full], { env: { ...env, PREFIX: prefix.file, FAKE: fake, PID_FILE: pidFile, MARK: mark },
+      encoding: "utf8", timeout: 10000 });
+    const pid = readPid(pidFile);
+    t.after(() => killIfPositive(pid, "SIGKILL"));
+    return { ...r, pid, marked: fs.existsSync(mark) };
+  };
+  const startStubborn = `bash -c 'trap "" TERM; echo $$ > "$PID_FILE"; while :; do sleep 0.1; done' &
+PID=$!
+while [[ ! -s "$PID_FILE" ]]; do :; done
+seq() { echo 1; }
+sleep() { :; }
+trap 'touch "$MARK"' EXIT
+`;
+  const stop = spawnStubborn(`${startStubborn}stop_pid "the test server" "$PID"
+`);
+  assert.notEqual(stop.status, 0, stop.stdout);
+  assert.match(stop.stderr, /the test server didn't stop \(pid [1-9][0-9]*\)/);
+  assert.equal(stop.marked, true, "the exit trap did not run after stop_pid failed");
+  assert.equal(stop.pid === null ? true : killIfPositive(stop.pid, 0), false, "stop_pid left its stubborn server");
+  const apphost = spawnStubborn(`${startStubborn}ASPIRE=""
+APPHOST_PID="$PID"
+stop_apphost_and_wait "the test AppHost"
+`);
+  assert.notEqual(apphost.status, 0, apphost.stdout);
+  assert.match(apphost.stderr, /the test AppHost didn't stop/);
+  assert.equal(apphost.marked, true, "the exit trap did not run after stop_apphost_and_wait failed");
+  assert.equal(apphost.pid === null ? true : killIfPositive(apphost.pid, 0), false, "stop_apphost_and_wait left its stubborn AppHost");
+
+  const pollScript = `set -euo pipefail
+source "$PREFIX"
+calls=0
+listens() { calls=$((calls + 1)); [[ $calls -lt 3 ]]; }
+sleep() { :; }
+free_after "the polled server" 12345
+echo "$calls" > "$COUNT_FILE"
+`;
+  const poll = spawnSync("bash", ["-c", pollScript], { env: { ...env, PREFIX: prefix.file, COUNT_FILE: path.join(aux, "calls.txt") },
+    encoding: "utf8", timeout: 10000 });
+  assert.equal(poll.status, 0, poll.stderr);
+  assert.ok(Number(fs.readFileSync(path.join(aux, "calls.txt"), "utf8")) >= 3, "free_after checked the port only once");
+  const busy = spawnSync("bash", ["-c", `set -euo pipefail
+source "$PREFIX"
+listens() { return 0; }
+seq() { echo 1; }
+sleep() { :; }
+free_after "the busy server" 12345
+`],
+    { env: { ...env, PREFIX: prefix.file }, encoding: "utf8", timeout: 10000 });
+  assert.notEqual(busy.status, 0);
+  assert.match(busy.stderr, /the busy server still listens on port 12345 after it stopped/);
+});
+
+test("the shared shell build helper retries only the runtime's own crash, and every script that builds uses it", async (t) => {
+  const aux = tempDir(t), helper = path.join(repoRoot, "scripts/build-retry.sh");
+  const fake = path.join(aux, "fake-build.mjs"), count = path.join(aux, "count.txt");
+  fs.writeFileSync(fake, `import fs from "node:fs";
+const [file, mode] = process.argv.slice(2);
+const n = fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) : 0;
+fs.writeFileSync(file, String(n + 1));
+if (mode === "always" || (mode === "once" && n === 0)) { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(134); }
+if (mode === "message-only") { console.error("Fatal error. Internal CLR error. (0x80131506)"); process.exit(1); }
+if (mode === "real-fail") { console.error("ordinary build failure"); process.exit(1); }
+console.log("build ok"); process.exit(0);
+`);
+  const run = (mode) => {
+    const log = path.join(aux, `${mode}.log`);
+    fs.writeFileSync(count, "0");
+    const r = spawnSync("bash", ["-c", 'set -euo pipefail; source "$1"; build_retry "$2" "$3" node "$4" "$5" "$6"',
+      "bash", helper, aux, log, fake, count, mode], { encoding: "utf8", timeout: 5000 });
+    return { ...r, calls: Number(fs.readFileSync(count, "utf8")), log: fs.readFileSync(log, "utf8") };
+  };
+  const once = run("once");
+  assert.equal(once.status, 0, once.stderr);
+  assert.equal(once.calls, 2);
+  assert.match(once.stderr, /internal CLR error/i);
+  const always = run("always");
+  assert.equal(always.status, 134);
+  assert.equal(always.calls, 4, "initial attempt plus at most 3 retries");
+  assert.match(always.log, /Internal CLR error/);
+  const real = run("real-fail");
+  assert.equal(real.status, 1);
+  assert.equal(real.calls, 1, "a real failure is not retried");
+  assert.match(real.log, /ordinary build failure/);
+  const messageOnly = run("message-only");
+  assert.equal(messageOnly.status, 1);
+  assert.equal(messageOnly.calls, 1, "a non-crash exit is not retried for the message");
+  const e2e = fs.readdirSync(path.join(repoRoot, "scripts")).filter((n) => /^e2e-.*\.sh$/.test(n));
+  assert.ok(e2e.length >= 10);
+  for (const name of e2e) {
+    const text = fs.readFileSync(path.join(repoRoot, "scripts", name), "utf8");
+    assert.match(text, /source "\$ROOT\/scripts\/build-retry\.sh"/, `${name} doesn't source the build helper`);
+    assert.ok(!text.includes('grep -q "Internal CLR error"'), `${name} still has its own retry loop`);
+  }
+  for (const file of fs.globSync("scripts/**/*.sh", { cwd: repoRoot })) {
+    const text = fs.readFileSync(path.join(repoRoot, file), "utf8");
+    if (!/^\s*dotnet (build|publish|pack)\b/m.test(text)) continue;
+    assert.match(text, /source "\$ROOT\/scripts\/build-retry\.sh"/, `${file} builds without the shared helper`);
+  }
+});
+
+test("perf.sh starts in the benchy layout release.sh copies, with build-retry.sh beside scripts/perf", (t) => {
+  const aux = tempDir(t), run = path.join(aux, "run"), bin = path.join(aux, "bin"), log = path.join(aux, "podman.log");
+  fs.mkdirSync(path.join(run, "scripts"), { recursive: true });
+  fs.mkdirSync(bin);
+  // What release.sh rsyncs to benchy.
+  fs.cpSync(path.join(repoRoot, "scripts/perf"), path.join(run, "scripts/perf"), { recursive: true });
+  fs.copyFileSync(path.join(repoRoot, "scripts/build-retry.sh"), path.join(run, "scripts/build-retry.sh"));
+  const marker = path.join(aux, "args.txt");
+  fs.writeFileSync(path.join(run, "scripts/perf/perf.mjs"),
+    `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(" "));\n`);
+  for (const d of ["probe", "cli", "host", "bootstrap"]) fs.mkdirSync(path.join(run, "artifacts/perf", d), { recursive: true });
+  fs.writeFileSync(path.join(bin, "podman"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "$PODMAN_LOG"\n`);
+  fs.chmodSync(path.join(bin, "podman"), 0o755);
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, PODMAN_LOG: log, PERF_SKIP_BUILD: "1", PERF_KEEP: "1" };
+  const perf = path.join(run, "scripts/perf/perf.sh");
+  const ok = spawnSync("bash", [perf, "run", "small", "--rounds", "1"], { cwd: run, env, encoding: "utf8", timeout: 10000 });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(fs.readFileSync(marker, "utf8"), "small --rounds 1");
+  // PERF_SKIP_BUILD=1 still starts where benchy has no helper; a build without it says what is missing.
+  fs.rmSync(path.join(run, "scripts/build-retry.sh"));
+  fs.rmSync(marker);
+  const skip = spawnSync("bash", [perf, "run", "small"], { cwd: run, env, encoding: "utf8", timeout: 10000 });
+  assert.equal(skip.status, 0, skip.stderr);
+  assert.equal(fs.readFileSync(marker, "utf8"), "small");
+  const build = spawnSync("bash", [perf, "run", "small"], { cwd: run, env: { ...env, PERF_SKIP_BUILD: "0" }, encoding: "utf8", timeout: 10000 });
+  assert.equal(build.status, 2);
+  assert.match(build.stderr, /needs .*build-retry\.sh/);
+  const release = fs.readFileSync(path.join(repoRoot, "scripts/perf/release.sh"), "utf8");
+  assert.match(release, /rsync -a "\$ROOT\/scripts\/build-retry\.sh"/);
 });
 
 test("CLR retries look only at that attempt, require the crash itself, stop after 3 retries and note them", async (t) => {
@@ -1005,7 +1419,7 @@ process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
       selected: selectedOf([step("long-step", `node '${script}'`)]),
     }, aux);
     await waitFile(started);
-    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    const pid = await waitPidFile(pidFile);
     const at = Date.now();
     gate1.child.kill(signal);
     const killed = await gate1.done;
@@ -1019,9 +1433,7 @@ process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
     assert.equal(done2.code, 0, done2.err);
     assert.ok(Date.now() - at >= 250, `${signal}: second gate started before the previous steps were killed`);
     if (signal === "SIGKILL") assert.match(done2.out, /Waiting for steps from a previous gate in this worktree/);
-    let alive = true;
-    try { process.kill(pid, 0); } catch { alive = false; }
-    assert.equal(alive, false, `${signal}: step process survived`);
+    assert.equal(killIfPositive(pid, 0), false, `${signal}: step process survived`);
   }
 });
 
@@ -1041,12 +1453,10 @@ test("passes are recorded as each step finishes, survive interruption, and are r
   gate.child.kill("SIGKILL");
   await gate.done;
   assert.ok(readLastResult(shared, tree, "early-pass"), "interrupted run keeps its completed pass");
-  const longPid = Number(fs.readFileSync(pidFile, "utf8"));
+  const longPid = await waitPidFile(pidFile);
   const endWait = Date.now() + 3000;
-  while (Date.now() < endWait) { try { process.kill(longPid, 0); await new Promise((r) => setTimeout(r, 20)); } catch { break; } }
-  let alive = true;
-  try { process.kill(longPid, 0); } catch { alive = false; }
-  assert.equal(alive, false, "supervisor kills the step after gate SIGKILL");
+  while (Date.now() < endWait && killIfPositive(longPid, 0)) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(killIfPositive(longPid, 0), false, "supervisor kills the step after gate SIGKILL");
 
   const repo2 = makeRepo(t), aux2 = tempDir(t), shared2 = path.join(aux2, "shared");
   const tree2 = git(repo2, ["rev-parse", "HEAD^{tree}"]).trim();

@@ -24,6 +24,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/build-retry.sh"
 WORK="$ROOT/artifacts/e2e-efcore"
 VERSION="0.1.0-e2e.$(date +%s)"
 EF_VERSION="10.0.15"
@@ -90,11 +91,8 @@ stop_host() {
   CMS_PID=""
 }
 build() {
-  for attempt in 1 2 3; do
-    (cd "$PROJECT" && dotnet build Shop.Cms -nologo) >"$WORK/build.log" 2>&1 && break
-    grep -q "Internal CLR error" "$WORK/build.log" || { tail -40 "$WORK/build.log" >&2; fail "the app didn't build"; }
-    echo "  (the build crashed with an internal CLR error; attempt $attempt, retrying)"
-  done
+  build_retry "$PROJECT" "$WORK/build.log" dotnet build Shop.Cms -nologo \
+    || { tail -40 "$WORK/build.log" >&2; fail "the app didn't build"; }
   grep -q " 0 Warning(s)" "$WORK/build.log" || { grep -i "warning" "$WORK/build.log" | sort -u >&2; fail "the build has warnings"; }
 }
 
@@ -116,7 +114,8 @@ cd "$ROOT"
 step "Packing the NuGet packages ($VERSION)"
 for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.Sqlite src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity \
   src/Aronia.Mcp src/Aronia.Admin src/Aronia.Statistics src/Aronia.EntityFrameworkCore src/Aronia.Cli templates/Aronia.Templates; do
-  env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" >>"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
+  build_retry "$ROOT" "$WORK/pack.log" env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" \
+    || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
 done
 [[ -f "$WORK/feed/Aronia.EntityFrameworkCore.$VERSION.nupkg" ]] || fail "no Aronia.EntityFrameworkCore package"
 ok "$(ls "$WORK/feed" | wc -l) packages"

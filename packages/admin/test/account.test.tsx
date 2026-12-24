@@ -19,10 +19,23 @@ describe("the passkeys page", () => {
     renderAt("/admin/settings/passkeys", fake);
     fireEvent.click(await screen.findByRole("button", { name: "Remove Laptop" }));
     expect(screen.getByText("This is your last way to sign in")).toBeTruthy();
-    expect(screen.getByText(/recovery link by email/)).toBeTruthy();
+    expect(screen.getByText(/recovery link: by email where this host sends it, or from an administrator/)).toBeTruthy();
+    expect(screen.getByText(/Add another passkey first if you can/)).toBeTruthy();
+    expect(screen.queryByText(/users\.recover/)).toBeNull();
+    expect(screen.queryByText(/invitation/)).toBeNull();
     expect(fake.calls.some((c) => c.path.endsWith("/delete"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Remove it anyway" }));
     await waitFor(() => expect(fake.calls.find((c) => c.path.endsWith("/delete"))?.body).toEqual({ allowLastSignInMethod: true }));
+  });
+
+  it("explains the last way to sign in in Norwegian too, without suggesting an invitation", async () => {
+    const fake = host({ passkeys: 1, password: false, providers: [] });
+    renderAt("/admin/settings/passkeys", fake, { browserLanguages: ["nb-NO"] });
+    fireEvent.click(await screen.findByRole("button", { name: "Fjern Laptop" }));
+    expect(screen.getByText("Dette er din siste måte å logge inn på")).toBeTruthy();
+    expect(screen.getByText(/gjenopprettingslenke: på e-post der denne tjenesten sender det, eller fra en administrator/)).toBeTruthy();
+    expect(screen.queryByText(/users\.recover/)).toBeNull();
+    expect(screen.queryByText(/invitasjon/)).toBeNull();
   });
 
   it("says who is signed out, and goes to the sign-in page when this session began with the passkey", async () => {

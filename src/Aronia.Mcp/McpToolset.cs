@@ -287,14 +287,29 @@ public sealed partial class McpToolset
     /// host opens the page, where the person approves with their passkey. Returns what happened, for the tool's result
     /// (the URL is in the result either way, for a host that can't elicit).
     /// </summary>
-    private static async Task<JsonObject> AskForApprovalAsync(McpServer server, string url, string message, CancellationToken ct)
+    private async Task<JsonObject> AskForApprovalAsync(McpServer server, string url, string message, CancellationToken ct)
     {
         if (server.ClientCapabilities?.Elicitation?.Url is null)
         {
             return new JsonObject { ["url"] = url, ["elicited"] = false, ["message"] = "Give the user this link: a person approves there (agents can't approve)." };
         }
-        var answer = await server.ElicitAsync(new ElicitRequestParams { Mode = "url", Url = url, Message = message, ElicitationId = Guid.NewGuid().ToString("N") }, ct)
-            .ConfigureAwait(false);
+        ElicitResult answer;
+        try
+        {
+            answer = await ElicitAsync(server, new ElicitRequestParams { Mode = "url", Url = url, Message = message, ElicitationId = Guid.NewGuid().ToString("N") }, ct)
+                .ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Problem.Reason == "confirmationTimeout")
+        {
+            return new JsonObject
+            {
+                ["url"] = url,
+                ["elicited"] = false,
+                ["action"] = "timeout",
+                ["timedOut"] = true,
+                ["message"] = $"Nobody answered whether the approval page opened within {OperationExecutor.ConfirmTokenLifetime.TotalMinutes:0} minutes. Give the user this link: a person approves there (agents can't approve).",
+            };
+        }
         return new JsonObject
         {
             ["url"] = url,
@@ -368,7 +383,7 @@ public sealed partial class McpToolset
         if (server.ClientCapabilities?.Elicitation?.Form is not null)
         {
             var summary = dryData.ToJsonString();
-            var answer = await server.ElicitAsync(new ElicitRequestParams
+            var answer = await ElicitAsync(server, new ElicitRequestParams
             {
                 Message = $"{operation.Name} in {_host.Environment}: confirm?\n{(summary.Length > 1500 ? summary[..1500] + "…" : summary)}",
                 RequestedSchema = new ElicitRequestParams.RequestSchema
@@ -396,6 +411,26 @@ public sealed partial class McpToolset
             ["confirmToken"] = dry.ConfirmToken,
             ["dryRun"] = dryData,
         };
+    }
+
+    /// <summary>
+    /// Asks the MCP host's user and ends the question after the confirm token's lifetime: a token that stops working while
+    /// the question is open must not leave the call waiting forever (the host's timer is the host's clock).
+    /// </summary>
+    private async Task<ElicitResult> ElicitAsync(McpServer server, ElicitRequestParams request, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var timer = _clock.CreateTimer(static state => ((CancellationTokenSource)state!).Cancel(), deadline, OperationExecutor.ConfirmTokenLifetime, Timeout.InfiniteTimeSpan);
+        try
+        {
+            return await server.ElicitAsync(request, deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw Fail.Unavailable(UnavailableReason.ConfirmationTimeout,
+                $"The person didn't answer within {OperationExecutor.ConfirmTokenLifetime.TotalMinutes:0} minutes, so the question ended. Nothing changed.",
+                "Ask again: the answer came too late, and the confirm token expired with the question.");
+        }
     }
 
     /// <summary>

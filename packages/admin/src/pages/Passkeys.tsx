@@ -36,7 +36,7 @@ export function Passkeys() {
   const failed = (error: unknown) => {
     const view = describeProblem(error, i18n);
     // The step-up page can confirm it's you only with a passkey or an identity provider; with neither, it can't, so the
-    // problem (how to get a first passkey: an invitation or recovery link) is shown instead.
+    // problem (how to get a first passkey: a recovery link) is shown instead.
     const canStepUp = list.data === undefined || list.data.signIn.passkeys > 0 || list.data.signIn.providers.length > 0;
     if (isAroniaError(error, "refused") && error.reason === "stepUpRequired" && view.stepUp && canStepUp) {
       go(view.stepUp);
