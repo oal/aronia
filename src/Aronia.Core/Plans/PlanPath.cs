@@ -83,6 +83,7 @@ internal sealed class PlanPath
     }
 
     // FNV-1a over UTF-16 units, 128 bits wide, from a start of the process's own.
+    // Names can be chosen so that two places get the same hash. That only makes the counts of the caller's own check too low: applying a plan never goes by it.
     private static UInt128 Add(UInt128 hash, char c) => (hash ^ c) * new UInt128(0x0000000001000000, 0x000000000000013B);
 
     private static UInt128 Seed() => MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray());
