@@ -561,7 +561,7 @@ one process and nobody else to apply a model, so nothing looks.
   (`SchemaFollower` checks every ten seconds), a renamed field reads as null.
 - **A field's rules are both models'.** A reader gets a field when both admit them ([09](09-security.md#visibility-m20)). Changing it takes the
   permission of each (`[RequiresPermission]`), at any depth. It is personal data when either says so (`[PersonalData]`): withheld from the
-  assistant and scrubbed by sync, with the newer model's placeholder where it has one. A webhook's stored deliveries are shown by the fields of both models, and
+  assistant and scrubbed by sync, with the newer model's placeholder where it has one. A field removed by the applied model whose key another field was then renamed into reads as missing (its default in the older shape), and a removed entry or page type whose key another type took lists and resolves nothing; none of the other field's or type's values are served. A webhook's stored deliveries are shown by the fields of both models, and
   a page of a type only the newer model has keeps that type's minimum visibility when a publish here recomputes it. Adding `[PersonalData]` has no step in the schema
   plan: the manifest is applied and recorded all the same, which is what the other hosts look at, and they go on as beside any compatible change.
 - **A read goes by one model from start to end**, a batch, a GraphQL request and a page with all of its reads included, also when another model is applied meanwhile.

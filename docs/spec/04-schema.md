@@ -735,6 +735,8 @@ same in components, plain objects, lists and rich text, and for a component type
 model they are from, so the plan that gives the key away rewrites them. `[RenamedFrom]` may stay on the renamed field or go: once the
 key is another field's (or was one's that is pruned) the attribute doesn't claim it.
 
+When a key that was pruned is then renamed into by another field (or a removed entry or page type's key by another type), the history marks that reading as another's now. A host on an older model gives the pruned field (or removed type's entries) nothing there — its default, or missing, and `where`, `sort` and counts treat the field as having no value — instead of reading the renamed field's or type's value; `[PersonalData]` and visibility rules are no help, since it is the other field's value. This applies to a type's fields, a component's and a plain object's; a component type keeps its existing removed record, and an entry or page type that goes records its key in `typesTaken`. A key pruned and added back under its own key (not renamed into) is the older model's field or type again, as before. Histories stored before this mark keep their earlier reads. Enum members aren't covered by this mark: a member key another member was renamed into still reads as that member on an older host as its enum history says.
+
 A **component type** that is removed leaves its record in the history, since components of it can still be stored (#419). They keep the key it had last, with their fields under the keys they were stored with, while the model lacks the
 type. When it comes back they are its own again, read by the keys it had when it went, except that a field it comes back without is pruned (a destructive step where a value is stored). They become another type's when that one names the last key with `[RenamedFrom]`, or is renamed to it.
 
@@ -857,7 +859,9 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
     or not, and a listing of every type has it with empty `fields`. A field goes to the readers **both** models admit
     ([09](09-security.md#visibility-m20)), matched by key or through a rename; one that only the applied model restricts
     counts as a field with a visibility here too (`where`, `sort` and counts, search, caching; the site's own queries by it are
-    `schemaAhead`). A field's permission and whether it is personal data are both models' too
+    `schemaAhead`). A field the applied model removed whose key another field was renamed into reads as missing (its default in
+    the older model's shape), and a removed entry or page type whose key another type took lists nothing and isn't found; a
+    `[PersonalData]` or members-only value written under the key doesn't reach an anonymous older reader through either. A field's permission and whether it is personal data are both models' too
     ([02](02-architecture.md#hosts-on-an-older-model)). The Authoring API still
     shows the nested values it doesn't know, as writes carry them through. This ends when the replica's own model is the
     applied one, and is worked out anew when the applied model changes again.

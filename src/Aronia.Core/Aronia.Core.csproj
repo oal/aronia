@@ -23,5 +23,7 @@
     <InternalsVisibleTo Include="Aronia.IntegrationTests" />
     <!-- Its fixture tests make a resolved page from JSON. -->
     <InternalsVisibleTo Include="Aronia.Razor.Tests" />
+    <InternalsVisibleTo Include="Aronia.Postgres" />
+    <InternalsVisibleTo Include="Aronia.Sqlite" />
   </ItemGroup>
 </Project>

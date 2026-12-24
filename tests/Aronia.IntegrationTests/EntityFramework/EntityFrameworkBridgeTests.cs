@@ -496,6 +496,9 @@ public sealed class EntityFrameworkBridgeTests
         var refused = Assert.Throws<InvalidOperationException>(() => pages.Where(d => d.Field(p => p.Tagline) == "Short").ToQueryString());
         Assert.Contains("Tagline", refused.Message, StringComparison.Ordinal);
         Assert.Contains("older model", refused.Message, StringComparison.Ordinal);
+        // The entry as the code's shape doesn't take the renamed field's value as the removed one's.
+        var entry = await pages.Select(d => d.Entry).SingleAsync(Ct);
+        Assert.Equal(("Welcome", (string?)null), (entry.Tagline, entry.Summary));
     }
 
     [Fact]

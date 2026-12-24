@@ -59,7 +59,11 @@ public sealed record SchemaHistoryData
 
 /// <summary>What a stored key means in versions written before revision <paramref name="Until"/>, when the key changed hands.</summary>
 /// <param name="Fields">The current keys of the fields (or the component type, or the enum member) values under it are of; none when they are dropped.</param>
-public sealed record KeyReading(int Until, IReadOnlyList<string> Fields)
+/// <param name="Another">
+/// Whether a removed field or type's key was renamed into by another field or type (rather than the removed one added back):
+/// an older host gives the removed one nothing rather than another's value.
+/// </param>
+public sealed record KeyReading(int Until, IReadOnlyList<string> Fields, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Another = false)
 {
     /// <summary>The same reading with the fields renamed, or left out where <paramref name="now"/> gives null.</summary>
     internal KeyReading With(Func<string, string?> now) => this with { Fields = [.. Fields.Select(now).OfType<string>().Distinct(StringComparer.Ordinal)] };
@@ -351,6 +355,14 @@ public sealed class SchemaHistory
         return TakenIn(set)?.GetValueOrDefault(key)?.FirstOrDefault(r => revision < r.Until) is { Fields.Count: 0 };
     }
 
+    /// <summary>Whether the history says the set's key changed hands to another field (a removed one's renamed into, or another's) after <paramref name="revision"/>.</summary>
+    internal bool TakenByAnother(IFieldSet set, string key, int revision) =>
+        TakenIn(set)?.GetValueOrDefault(key)?.Any(r => revision < r.Until && r.Another) == true;
+
+    /// <summary>Whether the history says a type's key was removed and another type renamed into it after <paramref name="revision"/>.</summary>
+    internal bool TypeTakenByAnother(string key, int revision) =>
+        Data.TypesTaken?.GetValueOrDefault(key)?.Any(r => revision < r.Until && r.Another) == true;
+
     /// <summary>The keys under which older versions hold a field's values though they are another field's now.</summary>
     internal IReadOnlyList<string> MovedKeys(IFieldSet set, string field) =>
         [.. (TakenIn(set) ?? []).Where(t => t.Key != field && t.Value.Any(r => r.Fields.Contains(field))).Select(t => t.Key)];
@@ -378,7 +390,7 @@ public sealed class SchemaHistory
     internal IReadOnlyList<string> ReusedSince(ContentSchema older)
     {
         var revision = RevisionOf(older.Hash);
-        bool Another(List<KeyReading>? readings) => readings?.FirstOrDefault(r => revision < r.Until) is { Fields.Count: > 0 };
+        bool Another(List<KeyReading>? readings) => readings?.FirstOrDefault(r => revision < r.Until) is { Fields.Count: > 0 } or { Another: true };
         return
         [
             .. older.Types.Where(t => Another(Data.TypesTaken?.GetValueOrDefault(t.Key)?.Where(r => !r.Fields.Contains(t.Key)).ToList())).Select(t => $"'{t.Key}'"),
@@ -429,6 +441,11 @@ public sealed class SchemaHistory
                     {
                         Get(typesTaken, earlier).Add(new KeyReading(revision, [type.Key]));
                     }
+                    else
+                    {
+                        // An entry or page type that goes: its key is no type's from here on, so one renamed into it later isn't the removed type.
+                        Get(typesTaken, earlier).Add(new KeyReading(revision, []));
+                    }
                 }
                 if (type.IsComponent)
                 {
@@ -442,6 +459,17 @@ public sealed class SchemaHistory
             foreach (var type in code.Types.Where(t => applied.FindType(t.Key) is null))
             {
                 var renamed = code.EarlierType(type, applied);
+                if (renamed is not null && typesTaken.TryGetValue(type.Key, out var readings))
+                {
+                    // Another type renamed into a removed type's key: the removed type doesn't read its components or entries.
+                    for (var i = 0; i < readings.Count; i++)
+                    {
+                        if (readings[i].Fields.Count == 0 || readings[i].Fields.Contains(type.Key))
+                        {
+                            readings[i] = readings[i] with { Another = true };
+                        }
+                    }
+                }
                 TakeKey(types, null, typesTaken, type.Key, renamed?.Key, revision);
                 if (renamed is not null)
                 {
@@ -664,7 +692,7 @@ public sealed class SchemaHistory
     }
 
     private static bool Alike(List<KeyReading> a, List<KeyReading> b) =>
-        a.Count == b.Count && a.Zip(b).All(p => p.First.Until == p.Second.Until && p.First.Fields.SequenceEqual(p.Second.Fields));
+        a.Count == b.Count && a.Zip(b).All(p => p.First.Until == p.Second.Until && p.First.Fields.SequenceEqual(p.Second.Fields) && p.First.Another == p.Second.Another);
 
     /// <summary>
     /// A key goes to a field (or type) that is new to it from this revision on: what older versions hold under it is that of the one it was an
@@ -679,7 +707,7 @@ public sealed class SchemaHistory
         {
             return false;
         }
-        Get(taken, key).Add(new KeyReading(revision, owner is null ? [] : [owner]));
+        Get(taken, key).Add(new KeyReading(revision, owner is null ? [] : [owner], Another: owner is not null || renamed is not null));
         renames.Remove(key);
         return true;
     }

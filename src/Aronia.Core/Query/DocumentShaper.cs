@@ -101,7 +101,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         // A selection per entry type (a listing, tree or search over several types) is picked by each entry's type.
         var nodes = requests.Select(r =>
         {
-            var type = Schema.FindType(r.Hit.Type);
+            var type = Schema.FindType(r.Hit.Type) is { Gone: false } found ? found : null;
             var selection = r.Selection.ForEntryType(r.Hit.Type);
             return new Node(r.Hit, type, ParseDocument(r.Hit.DocumentJson, type, selection, out _), selection, r.RequestedLocale);
         }).ToList();
@@ -414,7 +414,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 {
                     throw new InvalidOperationException($"'{item.Slot}' is expanded from a document that was loaded for a stub.");
                 }
-                if (row is { DocumentJson: { } json, Locale: { } locale } && scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is { } type)
+                if (row is { DocumentJson: { } json, Locale: { } locale } && scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is { Gone: false } type)
                 {
                     // An entry of a type only the applied model has stays the stub it is by now.
                     var hit = new DocumentHit(row.Id, row.SiteId, locale, row.Type, row.Visibility, json);
@@ -477,7 +477,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     {
                         // A stub's values (an asset's alt) follow the target's field visibility too.
                         var restricted = Restricted;
-                        HideFields(Schema.FindType(row.Type), targetFields);
+                        HideFields(Schema.FindType(row.Type) is { Gone: false } found ? found : null, targetFields);
                         if (!markRestricted)
                         {
                             Restricted = restricted;
@@ -500,7 +500,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                         // routing purges the entry's tag when it does.
                         _tags.Add($"e:{row.Id}");
                     }
-                    if (Schema.FindType(row.Type) is { IsComponent: true })
+                    if (Schema.FindType(row.Type) is { Gone: false, IsComponent: true })
                     {
                         // A shared component's fields are part of the response, so its changes must purge it.
                         _tags.Add($"e:{row.Id}");
@@ -733,7 +733,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     /// <summary>A component in a field (its type in <c>type</c>), or the attrs of one in rich text (<c>componentType</c>).</summary>
     private void WalkComponent(JsonObject component, Selection? selection, string locale, List<Pending> pending, int depth)
     {
-        if (selection is null || (string?)(component["componentType"] ?? component["type"]) is not { } typeKey || Schema.FindType(typeKey) is not { } type || component["fields"] is not JsonObject fields)
+        if (selection is null || (string?)(component["componentType"] ?? component["type"]) is not { } typeKey || Schema.FindType(typeKey) is not { Gone: false } type || component["fields"] is not JsonObject fields)
         {
             return;
         }

@@ -108,6 +108,19 @@ public sealed class OlderModelTests
         Assert.Empty(followed.FindType("card")!.FindField("strap")!.NewerKeys);
     }
 
+
+    [Fact]
+    public void A_newer_component_type_under_an_earlier_key_is_not_an_alias_of_the_older_type()
+    {
+        var field = Field("block", "\"kind\": \"component\", \"components\": [\"teaser\"]");
+        var older = Model("sha256:older", [field], Card(Field("label", Text), key: "teaser", from: "promo"), Members);
+        var newer = Model("sha256:newer", [field], Card(Field("label", Text), key: "teaser", from: "promo") + ", " + Card(Admitting(Field("secret", Text), "members"), key: "promo"), Members);
+
+        var followed = Followed(older, newer);
+
+        Assert.Null(followed.FindTypeOrAlias("promo"));
+    }
+
     [Fact]
     public void A_later_newer_model_replaces_what_an_earlier_one_renamed()
     {

@@ -325,7 +325,10 @@ public sealed class FieldSchema
         {
             if (set.FindField(key) is { } field)
             {
-                result[key] = field.UpgradeValue(value?.DeepClone());
+                if (!field.Gone)
+                {
+                    result[key] = field.UpgradeValue(value?.DeepClone());
+                }
             }
             else if (set.Fields.FirstOrDefault(f => f.ReadKeys.Contains(key)) is { } renamed)
             {
@@ -398,6 +401,9 @@ public sealed class FieldSchema
     /// <summary>A retired field: still read and served, but read-only.</summary>
     public bool Retired => Manifest.Retired;
 
+    /// <summary>On a host following a newer model: the field is gone there (removed, or its key is another field's now).</summary>
+    internal bool Gone { get; set; }
+
     /// <summary>
     /// The earlier keys what is stored under isn't this field's: those of a field pruned since, though <see cref="RenamedFrom"/> still names them, and
     /// on a host running an older model than the applied one those that are another field's in that model.
@@ -421,6 +427,10 @@ public sealed class FieldSchema
     {
         get
         {
+            if (Gone)
+            {
+                yield break;
+            }
             yield return Key;
             foreach (var key in NewerKeys)
             {
@@ -701,6 +711,9 @@ public sealed class ContentTypeSchema : IFieldSet
 
     /// <summary>A retired type: its entries are served, but no new ones are created.</summary>
     public bool Retired => Manifest.Retired;
+
+    /// <summary>On a host following a newer model: the type is gone there, or its key is another type's now.</summary>
+    internal bool Gone { get; set; }
 
     /// <summary>
     /// The type's minimum visibility (<c>[Visibility]</c>), a level above each of its entries: an entry narrows it, never
@@ -1153,6 +1166,7 @@ public sealed class ContentSchema
     /// </summary>
     internal void AttachHistory(SchemaHistory history)
     {
+        var revision = history.RevisionOf(Hash);
         foreach (var type in Types)
         {
             var renames = history.Data.Fields?.GetValueOrDefault(type.Key);
@@ -1160,7 +1174,7 @@ public sealed class ContentSchema
             {
                 field.EarlierKeys = Earlier(field, type, renames);
                 field.MovedKeys = history.MovedKeys(type, field.Key);
-                field.TakenKeys = Gone(field, history.Data.Pruned?.GetValueOrDefault(type.Key));
+                field.TakenKeys = Gone(field, history.Data.Pruned?.GetValueOrDefault(type.Key), history, type, revision);
             }
             type.PrunedKeys = new HashSet<string>(((IEnumerable<string>?)history.Data.Pruned?.GetValueOrDefault(type.Key)?.Keys ?? []).Where(k => type.FindField(k) is null), StringComparer.Ordinal);
         }
@@ -1171,7 +1185,7 @@ public sealed class ContentSchema
             {
                 field.EarlierKeys = Earlier(field, obj, renames);
                 field.MovedKeys = history.MovedKeys(obj, field.Key);
-                field.TakenKeys = Gone(field, history.Data.ObjectPruned?.GetValueOrDefault(obj.Name));
+                field.TakenKeys = Gone(field, history.Data.ObjectPruned?.GetValueOrDefault(obj.Name), history, obj, revision);
             }
             obj.PrunedKeys = new HashSet<string>(((IEnumerable<string>?)history.Data.ObjectPruned?.GetValueOrDefault(obj.Name)?.Keys ?? []).Where(k => obj.FindField(k) is null), StringComparer.Ordinal);
         }
@@ -1203,14 +1217,32 @@ public sealed class ContentSchema
             newer[(rename.Type!, rename.From!)] = rename.Field!;
         }
         _applied = applied;
+        var revision = History.RevisionOf(Hash);
         // A type the newer model added under an earlier key of one of this model's: components that name it are of that one, which this model doesn't know.
         _typeAliases = _typeAliases.Where(a => applied.FindType(a.Key) is null).ToDictionary(StringComparer.Ordinal);
         // The fields' rules first, then the keys a field is read from.
         foreach (var type in Types)
         {
+            if (History.TypeTakenByAnother(type.Key, revision))
+            {
+                // The type was removed and another type renamed into its key: its entries and components aren't that type's.
+                type.Gone = true;
+                foreach (var field in type.DocumentFields)
+                {
+                    field.Gone = true;
+                }
+                continue;
+            }
             var theirs = applied.FindTypeOrAlias(type.Key);
             Leave(type, theirs is null ? [] : [theirs]);
             type.FollowRules(theirs);
+            if (theirs is not null)
+            {
+                foreach (var field in type.Fields.Where(f => History.TakenByAnother(theirs, f.Key, revision)))
+                {
+                    field.Gone = true;
+                }
+            }
         }
         MatchObjects(applied);
         foreach (var obj in Objects)
@@ -1218,12 +1250,18 @@ public sealed class ContentSchema
             Leave(obj, obj.Applied);
             // Also where no plan step says so: a permission on a field of an object inside another object has none.
             FieldSchema.FollowRules(obj.Fields, [.. obj.Applied.SelectMany(o => o.Fields)]);
+            foreach (var field in obj.Fields.Where(f => obj.Applied.Any(a => History.TakenByAnother(a, f.Key, revision))))
+            {
+                field.Gone = true;
+            }
         }
         foreach (var type in Types)
         {
+            var theirs = applied.FindTypeOrAlias(type.Key);
             foreach (var field in type.Fields)
             {
-                field.NewerKeys = newer.TryGetValue((type.Key, field.Key), out var key) ? [key] : [];
+                field.NewerKeys = newer.TryGetValue((type.Key, field.Key), out var key) && theirs is not null && !History.TakenByAnother(theirs, key, revision)
+                    ? [key] : [];
             }
         }
 
@@ -1319,7 +1357,8 @@ public sealed class ContentSchema
     public Content.VisibilityRule MinimumVisibilityOf(string type) =>
         (FindType(type) ?? _applied?.FindType(type))?.MinimumVisibility ?? Content.VisibilityRule.Public;
 
-    private static HashSet<string> Gone(FieldSchema field, Dictionary<string, int>? pruned) => field.EarlierKeys.Where(k => pruned?.ContainsKey(k) == true).ToHashSet(StringComparer.Ordinal);
+    private static HashSet<string> Gone(FieldSchema field, Dictionary<string, int>? pruned, SchemaHistory history, IFieldSet set, int revision) =>
+        field.EarlierKeys.Where(k => pruned?.ContainsKey(k) == true || history.TakenByAnother(set, k, revision)).ToHashSet(StringComparer.Ordinal);
 
     private static IReadOnlyList<string> Earlier(FieldSchema field, IFieldSet set, Dictionary<string, string>? renames) =>
         [.. field.RenamedFrom

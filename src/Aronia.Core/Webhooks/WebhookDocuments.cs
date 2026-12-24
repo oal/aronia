@@ -449,7 +449,7 @@ internal sealed class DocumentGate
 
     /// <summary>A field the reader may not see; for what the public reads (a <c>visibility: public</c> webhook), one whose visibility leaves it out.</summary>
     public bool Hides(FieldSchema field) =>
-        (_reader is not null && (field.MissingPermission(_reader) is not null || Withholds(field))) || (_publicOnly && !field.Admits(Reader.Anonymous));
+        field.Gone || (_reader is not null && (field.MissingPermission(_reader) is not null || Withholds(field))) || (_publicOnly && !field.Admits(Reader.Anonymous));
 
     /// <summary>Whether the field is left out as personal data.</summary>
     public bool Withholds(FieldSchema field) => _reader is { WithholdsPersonalData: true } && field.PersonalData;

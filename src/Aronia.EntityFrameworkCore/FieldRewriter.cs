@@ -167,7 +167,7 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
                 var revision = history.RevisionOf(_view.Schema.Hash);
                 var reading = history.Data.Taken?.GetValueOrDefault(schema.Key)?.GetValueOrDefault(codeField.Key)
                     ?.FirstOrDefault(r => revision < r.Until);
-                if (own is not null && (reading is null || (reading.Fields.Count == 0 && !KeyHistory.AnotherRenamedInto(history.Data.Fields?.GetValueOrDefault(schema.Key), codeField.Key, codeField.RenamedFrom)) || reading.Fields.Contains(codeField.Key)))
+                if (own is not null && (reading is null || (reading.Fields.Count == 0 && !reading.Another && !KeyHistory.AnotherRenamedInto(history.Data.Fields?.GetValueOrDefault(schema.Key), codeField.Key, codeField.RenamedFrom)) || reading.Fields.Contains(codeField.Key)))
                 {
                     // The field's own key in the applied model wins while the key hasn't gone to another field; a key
                     // removed and added back (the empty reading) is the older model's field again, unless the history

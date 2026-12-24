@@ -106,11 +106,13 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         var documents = PreviewStack.Documents(query.Source);
         var (sites, rest) = Conditions();
         var field = counts.Field;
-        var json = DocumentSql.Field(field.Key);
-        var items = counts.IsList ? $" JOIN json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.Key)))}) i ON json_type({json}) = 'array'" : "";
-        var value = counts.IsReference ? counts.IsList ? "(i.value ->> 'id')" : $"({json} ->> 'id')" : counts.IsList ? "i.value" : DocumentSql.Scalar(field.Key);
+        var json = FieldExpression(field);
+        var items = counts.IsList && !field.Gone ? $" JOIN json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.Key)))}) i ON json_type({json}) = 'array'" : "";
+        var value = field.Gone ? "NULL"
+            : counts.IsReference ? counts.IsList ? "(i.value ->> 'id')" : $"({json} ->> 'id')"
+            : counts.IsList ? "i.value" : Scalar(field);
         // The value as JSON: grouped ones are equal, so any of them says it. An item is an SQL value, where a boolean is a number.
-        var text = counts.IsReference ? $"json_quote({value})"
+        var text = field.Gone ? "NULL" : counts.IsReference ? $"json_quote({value})"
             : counts.IsList ? "CASE i.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE json_quote(i.value) END" : json;
         var groups = $"SELECT {value} AS value, min({text}) AS text, count({(counts.IsList ? "DISTINCT d.entry_id" : "*")}) AS n"
             + $" FROM {From(documents, $"({string.Join(" OR ", sites)}){rest}")}{items} WHERE {Filter()} AND {value} IS NOT NULL GROUP BY 1";
@@ -209,6 +211,10 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             var expression = System(system);
             return new(expression, expression, false, key.Descending);
         }
+        if (key.Field.Content is { Gone: true } gone)
+        {
+            return new("NULL", "NULL", !gone.SortsByKey, key.Descending);
+        }
         if (key.Field.Content is { SortsByKey: true } field)
         {
             var keyExpression = DocumentSql.SortKey(field.Key, "d");
@@ -270,7 +276,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
     private string ContentComparison(Comparison c)
     {
         var field = c.Field.Content!;
-        var json = DocumentSql.Field(field.Key);
+        var json = FieldExpression(field);
         if (field.Kind is FieldKind.Refs or FieldKind.List)
         {
             if (c.Operator == "exists")
@@ -278,11 +284,15 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
                 var present = $"coalesce({json} NOT IN ('null', '[]'), false)";
                 return (bool)c.Values[0]! ? present : $"NOT {present}";
             }
+            if (field.Gone)
+            {
+                return "0";
+            }
             // Contains every value. Nothing indexes the items of a JSON array in SQLite: this reads the type's documents.
             var item = field.Kind == FieldKind.Refs ? "i.value ->> 'id'" : "i.value";
             return Joined(" AND ", [.. c.Values.Select(v => $"EXISTS (SELECT 1 FROM json_each(d.doc, '$.fields.' || {Param(Sql.Text(Quote(field.Key)))}) i WHERE {item} = {Json(v)})")]);
         }
-        var e = field.Kind is FieldKind.Ref or FieldKind.Asset ? $"({json} ->> 'id')" : DocumentSql.Scalar(field.Key);
+        var e = field.Kind is FieldKind.Ref or FieldKind.Asset ? $"({json} ->> 'id')" : Scalar(field);
         return c.Operator switch
         {
             "in" => In(e, Sql.Jsonb(Array(c.Values))),
@@ -299,6 +309,10 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
     }
 
     private static string Quote(string key) => "\"" + key + "\"";
+
+    private static string FieldExpression(FieldSchema field) => field.Gone ? "NULL" : DocumentSql.Field(field.Key);
+
+    private static string Scalar(FieldSchema field) => field.Gone ? "NULL" : DocumentSql.Scalar(field.Key);
 
     private static JsonArray Array(IReadOnlyList<JsonNode?> values) => new([.. values.Select(v => v?.DeepClone())]);
 

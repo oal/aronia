@@ -1089,10 +1089,10 @@ var rows = await (
   defaults: `ContentTypeSchema.Upgrade`), then the generated reader (`FromFields`). The code's shape even while a plan
   is pending, when queries read with the applied manifest: the generated reader reads the code's. It is read in
   memory, so a list that needs a few fields selects them with `Field`. `d.Entry` and `d.Field` can differ once a stored
-  key has gone to another field: `Field` resolves the field by key history and reads that field's value, while `Entry`
-  reads what is stored under the key now (through the code manifest's upgrade), so on a host running an older model it
-  can show another field's value. A document keeps no reference to its DbContext and reads `Entry` after the context is
-  disposed.
+  key has gone to another field: `Field` resolves the field by key history and reads that field's value (refusing a removed
+  field whose key another field was renamed into), while `Entry` brings stored fields to the code's shape — a removed
+  field whose key another field took reads as missing or its default, never the other field's value. A document keeps no
+  reference to its DbContext and reads `Entry` after the context is disposed.
 - **Not with native AOT** ([02](02-architecture.md#native-aot)): the bridge builds types and queries at runtime.
 - **Not in the bridge:** previews, routes and URLs, reference expansion, field fallback and cache tags are the Query
   API's (`QueryEngine` in process, or HTTP). A page rendered from a bridge query has no cache tags to revalidate by,

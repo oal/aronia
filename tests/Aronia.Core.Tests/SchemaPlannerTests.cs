@@ -410,6 +410,76 @@ public sealed class SchemaPlannerTests
         return history;
     }
 
+    /// <summary>The model at an earlier revision as a host that followed the applied model, with the history of all revisions.</summary>
+    private static ContentSchema OlderHost(ContentSchema older, ContentSchema applied, SchemaHistoryData data)
+    {
+        var history = new SchemaHistory(data, new Dictionary<string, int>());
+        var code = older.With(history);
+        var their = applied.With(history);
+        code.Follow(their, SchemaPlanner.Plan(code, their));
+        return code;
+    }
+
+    [Fact]
+    public void An_older_host_reads_a_removed_fields_key_taken_by_a_rename_as_nothing()
+    {
+        var older = Holding("p q", "Link label");
+        var removed = Holding("p", "Link label");
+        var renamed = Holding("q<p", "Link label");
+        var host = OlderHost(older, renamed, History(older, removed, renamed));
+        var article = host.FindType("article")!;
+
+        var fields = article.Upgrade(JsonNode.Parse("""{ "q": "Short" }""")!.AsObject());
+        Assert.Null((string?)fields["p"]);
+        Assert.Null((string?)fields["q"]);
+    }
+
+    [Fact]
+    public void A_history_stored_before_keys_said_another_field_took_them_reads_an_older_host_as_it_did()
+    {
+        var older = Holding("p q", "Link label");
+        var removed = Holding("p", "Link label");
+        var renamed = Holding("q<p", "Link label");
+        var data = History(older, removed, renamed);
+        var stored = new SchemaHistory(data, new Dictionary<string, int>()).Serialize();
+        Assert.Contains("\"another\":true", stored, StringComparison.Ordinal);
+        var old = SchemaHistory.Parse(stored.Replace("\"another\":true", "\"another\":false", StringComparison.Ordinal));
+        Assert.DoesNotContain(old.Taken!.Values.SelectMany(t => t.Values).SelectMany(r => r), r => r.Another);
+
+        var host = OlderHost(older, renamed, old);
+        var article = host.FindType("article")!;
+        var fields = article.Upgrade(JsonNode.Parse("""{ "q": "Short" }""")!.AsObject());
+        Assert.Null((string?)fields["p"]);
+        Assert.Equal("Short", (string?)fields["q"]);
+    }
+
+    [Fact]
+    public void An_older_host_reads_a_plain_objects_removed_field_key_taken_by_a_rename_as_nothing()
+    {
+        var older = Holding("a:Link", "Link p q");
+        var removed = Holding("a:Link", "Link p");
+        var renamed = Holding("a:Link", "Link q<p");
+        var host = OlderHost(older, renamed, History(older, removed, renamed));
+        var article = host.FindType("article")!;
+
+        var fields = article.FindField("a")!.UpgradeValue(JsonNode.Parse("""{ "q": "N" }"""))!.AsObject();
+        Assert.Null((string?)fields["p"]);
+        Assert.Null((string?)fields["q"]);
+    }
+
+    [Fact]
+    public void An_older_host_reads_a_component_types_removed_field_key_taken_by_a_rename_as_nothing()
+    {
+        var (models, _) = Deploy("hero:a,b", "hero:a", "hero:b<a");
+        var host = OlderHost(models[0], models[2], models[2].History.Data);
+        var article = host.FindType("article")!;
+
+        var fields = article.Upgrade(JsonNode.Parse("""{ "sections": [ { "key": "x", "type": "hero", "fields": { "b": "B" } } ] }""")!.AsObject());
+        var hero = fields["sections"]![0]!["fields"]!.AsObject();
+        Assert.Null((string?)hero["a"]);
+        Assert.Null((string?)hero["b"]);
+    }
+
     [Theory]
     // On a field of the type, and inside another object, whose class is renamed or not.
     [InlineData("a:Link", "Link label note", "a:Nav", "Nav caption<label")]
@@ -478,6 +548,7 @@ public sealed class SchemaPlannerTests
             var next = 2;
             var (models, revisions, versions, log) = (new List<ContentSchema>(), new Dictionary<string, int>(), new List<(JsonObject Data, int[] Ids)>(), new List<string>());
             var (drafts, documents) = (new List<JsonObject>(), new List<JsonObject>());
+            var snapshots = new List<List<(int Id, string Key, string[] From)>>();
             var history = new SchemaHistoryData();
             for (var revision = 1; revision <= 7; revision++)
             {
@@ -519,6 +590,7 @@ public sealed class SchemaPlannerTests
                 revisions[model.Hash] = revision;
                 model.AttachHistory(new SchemaHistory(history, revisions));
                 models.Add(model);
+                snapshots.Add([.. fields]);
                 JsonObject Values(int number) => new(fields.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)$"{f.Id}@{number}")));
                 var data = Values(revision);
                 data["o"] = Values(revision);
@@ -541,6 +613,68 @@ public sealed class SchemaPlannerTests
                         string?[] found = [.. reads.SelectMany(r => new[] { (string?)r[field.Key], (string?)r["o"]![field.Key] })];
                         Assert.True(found.All(f => f == expected),
                             $"Seed {seed}: '{field.Key}' of version {i + 1} should be {expected ?? "empty"}, not {string.Join(", ", found.Select(f => f ?? "empty"))} (version, draft, document; its object's beside each). Models: {string.Join(" / ", log)}");
+                    }
+                }
+            }
+            // Every earlier model, as a host that followed the last one, reads each stored value as its own or nothing, never another's.
+            for (var hostRevision = 0; hostRevision < models.Count - 1; hostRevision++)
+            {
+                var historyObject = new SchemaHistory(models[^1].History.Data, revisions);
+                var host = models[hostRevision].With(historyObject);
+                var applied = models[^1].With(historyObject);
+                host.Follow(applied, SchemaPlanner.Plan(host, applied));
+                var hostType = host.FindType("article")!;
+                var allowedAt = new Dictionary<int, HashSet<int>>();
+                foreach (var field in snapshots[hostRevision])
+                {
+                    var live = new HashSet<int> { field.Id };
+                    var held = new HashSet<string>(field.From.Append(field.Key), StringComparer.Ordinal);
+                    var open = new HashSet<string>(StringComparer.Ordinal);
+                    allowedAt[field.Id] = [.. live];
+                    for (var r = hostRevision + 1; r < snapshots.Count; r++)
+                    {
+                        var curr = snapshots[r];
+                        foreach (var id in live.ToList())
+                        {
+                            var found = curr.Where(f => f.Id == id).ToList();
+                            if (found.Count > 0)
+                            {
+                                held.Add(found[0].Key);
+                                held.UnionWith(found[0].From);
+                            }
+                            else
+                            {
+                                live.Remove(id);
+                                open.UnionWith(held);
+                            }
+                        }
+                        foreach (var key in open.ToList())
+                        {
+                            var found = curr.Where(f => f.Key == key).ToList();
+                            if (found.Count > 0)
+                            {
+                                var now = found[0];
+                                if (now.From.Length == 0 && !live.Contains(now.Id))
+                                {
+                                    // A key removed and added back fresh is the older model's field again, as on main.
+                                    live.Add(now.Id);
+                                    held.Add(key);
+                                }
+                                open.Remove(key);
+                            }
+                        }
+                        allowedAt[field.Id].UnionWith(live);
+                    }
+                }
+                foreach (var (version, i) in versions.Select((v, i) => (v, i)))
+                {
+                    var reads = new[] { historyObject.Rekey(hostType, version.Data, $"sha256:{i + 1}"), drafts[i], documents[i] }.Select(hostType.Upgrade).ToList();
+                    foreach (var field in snapshots[hostRevision])
+                    {
+                        var allowed = allowedAt[field.Id].Where(version.Ids.Contains).Select(id => $"{id}@{i + 1}").ToHashSet(StringComparer.Ordinal);
+                        string?[] found = [.. reads.SelectMany(r => new[] { (string?)r[field.Key], (string?)(r["o"] as JsonObject)?[field.Key] })];
+                        Assert.True(found.All(f => f is null || allowed.Contains(f)),
+                            $"Seed {seed}, host at revision {hostRevision + 1}: '{field.Key}' of version {i + 1} may only be {string.Join("/", allowed.DefaultIfEmpty("empty"))} or nothing, not {string.Join(", ", found.Select(f => f ?? "empty"))}. Models: {string.Join(" / ", log)}");
                     }
                 }
             }

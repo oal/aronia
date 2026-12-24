@@ -117,9 +117,9 @@ internal sealed class ContentTypes(SchemaRegistry registry)
                     $"The content type '{code.Key}' isn't in the applied content model: its key was removed and then given to another type, and this host runs an older model than the database's. Deploy the newer model to this host.");
             }
             var reading = history.Data.TypesTaken?.GetValueOrDefault(code.Key)?.FirstOrDefault(r => revision < r.Until);
-            if (reading is not null && !(reading.Fields.Count == 1 && reading.Fields[0] == code.Key))
+            if (reading is not null && (reading.Another || (reading.Fields.Count > 0 && !(reading.Fields.Count == 1 && reading.Fields[0] == code.Key))))
             {
-                var owner = reading.Fields.Count > 0 ? $"now belongs to {string.Join(", ", reading.Fields.Select(k => $"'{k}'"))}" : "was removed";
+                var owner = reading.Another || reading.Fields.Count > 0 ? $"now belongs to {string.Join(", ", reading.Fields.Select(k => $"'{k}'"))}" : "was removed";
                 throw new InvalidOperationException(
                     $"The content type '{code.Key}' isn't in the applied content model: its key {owner}, and this host runs an older model than the database's. Deploy the newer model to this host.");
             }

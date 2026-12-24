@@ -455,7 +455,17 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
         CheckCost(scope, selection, types, limit, request.Count ? QueryCost.Count : 0);
-        var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
+        List<string>? typeKeys;
+        if (request.Type is null)
+        {
+            List<string> live = [.. schema.Types.Where(t => t.CanBeEntry && !t.Gone).Select(t => t.Key)];
+            typeKeys = schema.Types.Any(t => t.CanBeEntry && t.Gone) ? live.Count > 0 ? live : [""] : null;
+        }
+        else
+        {
+            typeKeys = [.. types.Select(t => t.Gone ? "" : t.Key)];
+        }
+        List<string> tagTypes = request.Type is null ? [.. schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key)] : [.. types.Select(t => t.Key)];
         var fingerprintParts = new List<string?> { site.Id, locale, string.Join(",", typeKeys ?? []), QueryCursor.CanonicalWhere(request.Where), string.Join(",", sort) };
         if (sort.Any(QueryParser.UsesSortKeys))
         {
@@ -479,7 +489,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var shaper = new DocumentShaper(this, scope, ct);
         var items = await shaper.ShapeAsync([.. hits.Select(h => new ShapeRequest(h, selection, locale))]).ConfigureAwait(false);
         var tags = new List<string>(shaper.Tags);
-        foreach (var type in typeKeys ?? [.. schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key)])
+        foreach (var type in tagTypes)
         {
             tags.Add($"l:{site.Id}:{type}:{locale}");
         }
@@ -517,7 +527,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var limit = Limit(request.Limit);
         var field = by.Content!;
         var rows = await Store.CountValuesAsync(new ValueCountQuery(
-            new DocumentQuery(scope.Source, site.Id, site.FallbackChain(locale), [.. types.Select(t => t.Key)], where, [], scope.Reader.Filter, limit)
+            new DocumentQuery(scope.Source, site.Id, site.FallbackChain(locale), [.. types.Select(t => t.Gone ? "" : t.Key)], where, [], scope.Reader.Filter, limit)
             {
                 SiteScopedOnly = types.All(t => t.SiteScoped),
             }, field)
@@ -569,12 +579,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var fields = StoredFields(select, AllEntryTypes(scope.Schema), scope.Schema, scope.Reader);
         var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], null, null, ct, fields).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
-        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is not null)
+        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is { Gone: false })
         {
             // Live, but not for this reader: a direct read says so (docs/spec/09-security.md#visibility).
             return QueryResult.RestrictedRead(scope.Reader, row.Visibility, $"Entry '{id}' in '{site.Id}' ({row.Locale}) is restricted.", [$"e:{id}"]);
         }
-        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || scope.Schema.FindType(row.Type) is not { } type)
+        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || scope.Schema.FindType(row.Type) is not { Gone: false } type)
         {
             // Content that doesn't exist is not found.
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Entry, $"No entry '{id}' is published in '{site.Id}' ({requested}).").Problem, [$"e:{id}"]);
@@ -617,7 +627,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var selection = CheckSelection(select, scope.Schema, [type]);
         CheckCost(scope, selection, [type], 1);
         var fields = StoredFields(selection, [type], scope.Schema, scope.Reader);
-        var hit = await Store.GetSingletonAsync(scope.Source, site.Id, type.Key, key ?? "", site.FallbackChain(requested), ct, fields).ConfigureAwait(false);
+        var hit = await Store.GetSingletonAsync(scope.Source, site.Id, type.Gone ? "" : type.Key, key ?? "", site.FallbackChain(requested), ct, fields).ConfigureAwait(false);
         // A miss when the singleton is first published is purged by the publish's listing tag for the type.
         var tags = new List<string> { $"s:{site.Id}", $"l:{site.Id}:{type.Key}:{requested}" };
         if (hit is null || !scope.Reader.Sees(hit.Visibility))
@@ -666,7 +676,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var fingerprint = TreeCursor.Fingerprint(site.Id, locale, request.Root, depth);
         var after = request.Cursor is { Length: > 0 } cursor ? TreeCursor.Decode(cursor, fingerprint, key, depth) : null;
         var page = await Store.GetTreePageAsync(new TreeQuery(scope.Source, site.Id, locale, request.Root, depth, limit, Math.Max(1, options.TreeBudget), scope.Reader.Filter,
-            [.. treeTypes.Select(t => t.Key)]) { After = after, Fields = StoredFields(selection, treeTypes, scope.Schema, scope.Reader) }, ct).ConfigureAwait(false);
+            [.. treeTypes.Select(t => t.Gone ? "" : t.Key)]) { After = after, Fields = StoredFields(selection, treeTypes, scope.Schema, scope.Reader) }, ct).ConfigureAwait(false);
         var tags = new List<string> { $"r:{site.Id}:{locale}" };
         if (after is null && page.Items.Count == 0 && page.Next is null)
         {
@@ -1634,12 +1644,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             // A cache would keep a 404 past the deploy that brings the type.
             throw Fail.Unavailable(UnavailableReason.SchemaAhead, $"What is at '{path}' is a '{row.Type}', a type the database's newer model has and this host's doesn't.", "Deploy the newer model to this host.");
         }
-        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is not null)
+        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && scope.Schema.FindType(row.Type) is { Gone: false })
         {
             // Live at the path, but not for this reader: the visitor had the URL, so it says so (and what it needs).
             return QueryResult.RestrictedRead(scope.Reader, row.Visibility, $"What is at '{path}' in '{site.Id}' is restricted.", [.. tags, $"e:{route.EntryId}", .. miss]);
         }
-        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || scope.Schema.FindType(row.Type) is not { } type)
+        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || scope.Schema.FindType(row.Type) is not { Gone: false } type)
         {
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
         }
@@ -1761,7 +1771,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
         CheckCost(scope, selection, types, limit, QueryCost.Search);
-        var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
+        var typeKeys = request.Type is null ? null : types.Select(t => t.Gone ? "" : t.Key).ToList();
         var fields = StoredFields(selection, types.Count > 0 ? types : AllEntryTypes(schema), schema, scope.Reader);
         // The query text's embedding (vector modes): from this replica's cache, else from the provider within the budgets
         // (the request's own search policy, then the replica's query-embedding rate and concurrency). Without room the
