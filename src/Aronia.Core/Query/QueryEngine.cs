@@ -1210,7 +1210,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// </summary>
     internal static RouteRow? RedirectTarget(SiteDefinition site, RouteRow redirect, IReadOnlyCollection<RouteRow> routes) => redirect.SourceEntryId is null
         ? routes.FirstOrDefault(r => r.Locale == redirect.Locale)
-        : site.FallbackChain(redirect.Locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
+        : site.FallbackChain(redirect.Locale).Select(l => routes.FirstOrDefault(r => r.Kind == RouteRow.Canonical && r.Locale == l)).FirstOrDefault(r => r is not null);
 
     /// <summary>
     /// Whether each of many addresses leads somewhere for the reader, by the rules of <see cref="ResolveAsync(ReadScope, string, string?, Selection, DateTimeOffset, CancellationToken)"/>
@@ -1301,7 +1301,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         static bool ByEntry(RouteMatch match) => match.Route is { Kind: RouteRow.Fallback }
             || match is { TargetPrefix: null, Route: { Kind: not RouteRow.Canonical, Location: null } route } && route.EntryId != route.SourceEntryId;
         var entries = matches.Select(m => m.Match).Where(ByEntry).Select(m => m.Route.EntryId).Distinct().ToList();
-        var routes = (entries.Count == 0 ? [] : await Store.GetCanonicalRoutesAsync(scope.Source, site.Id, entries, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        var routes = (entries.Count == 0 ? [] : await Store.GetRoutesAsync(scope.Source, site.Id, entries, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
         var pages = new List<(int Index, string Locale, Guid Entry)>();
         foreach (var (index, locale, match, wasCase, written, askedLocale) in matches)
         {
@@ -1526,7 +1526,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// the page, which then answers <c>restricted</c> to a reader it doesn't admit, as at its own path.
     /// </summary>
     private async ValueTask<List<RouteRow>> LiveRoutesAsync(ReadScope scope, Guid entryId, CancellationToken ct) =>
-        [.. await Store.GetCanonicalRoutesAsync(scope.Source, scope.Site.Id, [entryId], ct).ConfigureAwait(false)];
+        [.. await Store.GetRoutesAsync(scope.Source, scope.Site.Id, [entryId], ct).ConfigureAwait(false)];
 
     /// <summary>
     /// What a path matches in the scope. Published reads match the routes table. A stack first looks for draft routes

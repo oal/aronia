@@ -391,6 +391,9 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     // The effective visibility each entry had at the last check it was live at.
     private readonly Dictionary<Guid, string> _lastVisibility = [];
 
+    // The page served at each locale's fallback route at the last check: an address that stops being its fallback path leads to the page now.
+    private readonly Dictionary<(string Locale, string Path), Guid> _fallbackBefore = [];
+
     public async Task RunAsync(IReadOnlyList<RouteCommand> program)
     {
         await CreateReaderAsync();
@@ -1822,8 +1825,25 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                     fallbacks.Add((reader.GetGuid(0), reader.GetString(1)));
                 }
             }
+            foreach (var ((oldLocale, oldPath), entry) in _fallbackBefore.Where(f => f.Key.Locale == locale).ToList())
+            {
+                if (paths.ContainsValue(oldPath) || fallbacks.Any(f => f.Path == oldPath))
+                {
+                    continue;
+                }
+                var nowPath = paths.TryGetValue(entry, out var canonical) ? canonical : fallbacks.Where(f => f.Entry == entry).Select(f => f.Path).Order(StringComparer.Ordinal).FirstOrDefault();
+                if (nowPath is null)
+                {
+                    continue;
+                }
+                var moved = await ResolveAsync(oldPath, locale);
+                Expect(moved.Status == HttpStatusCode.OK && (string?)moved.Json?["kind"] == "redirect" && (string?)moved.Json?["location"] == nowPath
+                        && (int?)moved.Json?["status"] == 301,
+                    $"The old fallback address '{oldPath}' of {entry} in {locale} answered {(int)moved.Status} {moved.Json?.ToJsonString()}, not a redirect to its current address '{nowPath}'.");
+            }
             foreach (var (entry, path) in fallbacks)
             {
+                _fallbackBefore[(locale, path)] = entry;
                 Expect(!live.ContainsKey(entry), $"The page {entry}, live in {locale}, also has a fallback route there ('{path}').");
                 foreach (var address in new[] { path, path.ToUpperInvariant(), path.ToLowerInvariant() }.Distinct(StringComparer.Ordinal))
                 {

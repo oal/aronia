@@ -1338,7 +1338,13 @@ internal static class Routing
             var now = planned.Where(r => r.SiteId == key.SiteId && r.Locale == key.Locale).ToList();
             var oldCanonical = before.FirstOrDefault(r => r.Kind == RouteRow.Canonical);
             var newCanonical = now.FirstOrDefault(r => r.Kind == RouteRow.Canonical);
-            var left = oldCanonical is not null && oldCanonical.Path != newCanonical?.Path ? oldCanonical.Path : null;
+            var oldPath = (oldCanonical ?? before.FirstOrDefault())?.Path;
+            var newPath = (newCanonical ?? now.FirstOrDefault())?.Path;
+            // A path the page leaves keeps working: its canonical path, or its fallback path when it becomes its own there;
+            // another route (canonical or fallback) at the same path still serves the page.
+            var left = oldPath is not null && before.Any(r => (r.Kind is RouteRow.Canonical or RouteRow.Fallback) && r.Path == oldPath)
+                && !now.Any(r => (r.Kind is RouteRow.Canonical or RouteRow.Fallback) && r.Path == oldPath)
+                ? oldPath : null;
             if (earlier is not null && earlier.TryGetValue(key, out var was) && (left is not null || was.PrefixTaken))
             {
                 left = was.Path == newCanonical?.Path ? null : was.Path;
@@ -1352,8 +1358,6 @@ internal static class Routing
                     ExpiresAt = expiry,
                 }, ct).ConfigureAwait(false);
             }
-            var oldPath = (oldCanonical ?? before.FirstOrDefault())?.Path;
-            var newPath = (newCanonical ?? now.FirstOrDefault())?.Path;
             if (oldPath != newPath)
             {
                 tags.Add($"r:{key.SiteId}:{key.Locale}");

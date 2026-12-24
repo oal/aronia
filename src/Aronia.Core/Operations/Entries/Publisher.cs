@@ -854,11 +854,14 @@ internal static class Publisher
                         movedBy[entry.Id] = ids = [];
                     }
                     ids.UnionWith(moved);
+                }
+                if (routes.Count > 0)
+                {
                     if (!movedIn.TryGetValue(key, out var all))
                     {
                         movedIn[key] = all = [];
                     }
-                    all.AddRange(moved);
+                    all.AddRange(routes.Select(r => r.Entry));
                 }
             }
         }

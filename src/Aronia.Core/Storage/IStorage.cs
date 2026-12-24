@@ -1385,6 +1385,12 @@ public interface IStackReads
     /// </summary>
     ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The canonical routes as <see cref="GetCanonicalRoutesAsync"/> reads them, and the published fallback routes of the
+    /// entries in the site (preview stacks serve those too), with their full paths.
+    /// </summary>
+    ValueTask<IReadOnlyList<RouteRow>> GetRoutesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>Every document of the entries in the given locales, in the site or shared (field fallback reads the chain's other locales), cut by <paramref name="fields"/> when given.</summary>
     ValueTask<IReadOnlyList<Query.DocumentHit>> GetDocumentsInLocalesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
         CancellationToken cancellationToken, Query.DocumentFieldCut? fields = null);

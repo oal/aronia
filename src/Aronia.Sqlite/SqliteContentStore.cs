@@ -1171,7 +1171,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 anchorId = await InsertAnchorRowAsync(RouteRow.Anchor, route.SiteId, route.Locale, route.AnchorPath, anchorEntry, key, anchorEntry, route.CreatedAt, ct).ConfigureAwait(false);
             }
         }
-        if (route.Kind == RouteRow.Canonical)
+        if (route.Kind is RouteRow.Canonical or RouteRow.Fallback)
         {
             // A redirect from route history at this path is superseded by the page now there.
             await WriteAsync("DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'redirect' AND source_entry_id IS NULL",
@@ -1276,6 +1276,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             var path = newPrefix + row.Path[oldPrefix.Length..];
             await WriteAsync("UPDATE routes SET path = $2 WHERE id = $1", ct, Sql.Uuid(row.Id), Sql.Text(path)).ConfigureAwait(false);
             moved.Add((row.Entry, row.Kind == RouteRow.Canonical));
+            // A moved page keeps one redirect at each old path it leaves: the latest replaces any from before.
+            await WriteAsync("DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'redirect' AND source_entry_id IS NULL",
+                ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(row.Path)).ConfigureAwait(false);
+            await WriteAsync(
+                "INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at) VALUES ($1, $2, $3, $4, 'redirect', 301, $5, $6)",
+                ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(row.Path), Sql.Uuid(row.Entry), Sql.Time(redirectExpiry), Sql.Time(now)).ConfigureAwait(false);
             if (row.Kind != RouteRow.Canonical)
             {
                 continue;
@@ -1287,9 +1293,6 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
                 WHERE d.entry_id = $1 AND d.site_id = $2 AND d.locale = $3 AND s.entry_id = $1 AND s.site_id = $2 AND s.locale = $3 AND s.snippet_etag = d.etag
                 """,
                 ct, Sql.Uuid(row.Entry), Sql.Text(siteId), Sql.Text(locale), Sql.Text(path)).ConfigureAwait(false);
-            await WriteAsync(
-                "INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at) VALUES ($1, $2, $3, $4, 'redirect', 301, $5, $6)",
-                ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(row.Path), Sql.Uuid(row.Entry), Sql.Time(redirectExpiry), Sql.Time(now)).ConfigureAwait(false);
             await WriteAsync(
                 """
                 UPDATE published_documents SET doc = json_set(doc, '$.sys.url', $4), etag = etag(json_set(doc, '$.sys.url', $4))
@@ -1304,7 +1307,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await WriteAsync(
             """
             DELETE FROM routes WHERE kind = 'redirect' AND source_entry_id IS NULL AND site_id = $2 AND locale = $3 AND path IN (
-                SELECT c.path FROM routes c WHERE c.kind = 'canonical' AND c.anchor_route_id IS NULL AND c.site_id = $2 AND c.locale = $3
+                SELECT c.path FROM routes c WHERE c.kind IN ('canonical', 'fallback') AND c.anchor_route_id IS NULL AND c.site_id = $2 AND c.locale = $3
                                               AND c.entry_id IN (SELECT value FROM json_each($1)))
             """,
             ct, Sql.UuidArray(entryIds), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);

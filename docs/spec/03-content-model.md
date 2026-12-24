@@ -1149,10 +1149,13 @@ locale's document and `route.canonical` (that URL); `route.locale` is the reques
   later one moves above it. The pages below a section are read when its own changeset is checked, not again for what is checked after it.
   A manual redirect is held against the pages that come along with a scheduled prefix or mount, or with anything its own changeset moves,
   in the same way (#344), once those moves are checked.
-- **Route history.** When a canonical path changes or goes away, the old path becomes a redirect to the entry for three
-  years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
-  `gone` while the entry isn't live there. A page published at a path supersedes the redirect there, and so
-  does one that comes to it because its mount or reference prefix moves. A page that leaves its path below a mount or a
+- **Route history.** When a canonical path changes or goes away, or a page's fallback path in a locale where it isn't
+  live changes or goes away, the old path becomes a redirect to the entry for three years (05). Resolve follows it to
+  the entry's current URL in the same locale with a 301 (its canonical path, else its fallback route there), or answers
+  404 with reason `gone` while the entry isn't live there. A page published at a path supersedes the redirect there,
+  and so does one that comes to it because its mount or reference prefix moves, or a fallback route that lands there; a
+  page that later gets a variant of its own in that locale keeps the redirect from its old fallback path, and moving
+  back takes it again and keeps one redirect at the path it left. A page that leaves its path below a mount or a
   reference prefix that has moved since the page got that path leaves a redirect below each of the prefix's earlier paths
   too, unless another page is there or was there later, or a manual prefix redirect covers it from that prefix's path or
   below (one row per move, dated and expiring as that move's prefix

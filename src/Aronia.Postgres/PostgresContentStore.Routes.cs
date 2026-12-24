@@ -986,7 +986,7 @@ internal sealed partial class PostgresContentStore
                 anchorId = await InsertAnchorRowAsync(RouteRow.Anchor, route.SiteId, route.Locale, route.AnchorPath, anchorEntry, key, anchorEntry, route.CreatedAt, ct).ConfigureAwait(false);
             }
         }
-        if (route.Kind == RouteRow.Canonical)
+        if (route.Kind is RouteRow.Canonical or RouteRow.Fallback)
         {
             // A redirect from route history at this path is superseded by the page now there.
             await WriteAsync("DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'redirect' AND source_entry_id IS NULL",
@@ -1094,13 +1094,19 @@ internal sealed partial class PostgresContentStore
                 WHERE r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
                   AND r.entry_id IN (SELECT entry_id FROM descendants)
                   AND left(r.path, length($4) + 1) = $4 || '/'
+            ), removed AS (
+                -- A moved page keeps one redirect at each old path it leaves: the latest replaces any from before.
+                DELETE FROM routes r
+                WHERE r.site_id = $1 AND r.locale = $2 AND r.kind = 'redirect' AND r.source_entry_id IS NULL
+                  AND EXISTS (SELECT 1 FROM old o WHERE o.path = r.path)
+                RETURNING 1
             ), moved AS (
                 UPDATE routes r SET path = $5 || substr(r.path, length($4) + 1)
                 FROM old WHERE r.id = old.id
                 RETURNING r.entry_id, r.path, r.kind, old.path AS old_path
             ), history AS (
                 INSERT INTO routes (site_id, locale, path, entry_id, kind, status, expires_at, created_at)
-                SELECT $1, $2, m.old_path, m.entry_id, 'redirect', 301, $6, $7 FROM moved m WHERE m.kind = 'canonical'
+                SELECT $1, $2, m.old_path, m.entry_id, 'redirect', 301, $6, $7 FROM moved m
                 RETURNING 1
             ), rewritten AS (
                 SELECT d.site_id, d.entry_id, d.locale, jsonb_set(d.doc, '{sys,url}', to_jsonb(m.path)) AS doc, d.etag
@@ -1133,7 +1139,7 @@ internal sealed partial class PostgresContentStore
         await WriteAsync(
             """
             DELETE FROM routes x USING routes c
-            WHERE x.kind = 'redirect' AND x.source_entry_id IS NULL AND c.kind = 'canonical' AND c.anchor_route_id IS NULL
+            WHERE x.kind = 'redirect' AND x.source_entry_id IS NULL AND c.kind IN ('canonical', 'fallback') AND c.anchor_route_id IS NULL
               AND c.site_id = x.site_id AND c.locale = x.locale AND c.path = x.path AND c.entry_id = ANY($1) AND c.site_id = $2 AND c.locale = $3
             """,
             ct, Sql.UuidArray([.. entryIds]), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
