@@ -500,7 +500,28 @@ internal static partial class EntryLoader
 
     /// <summary>Loads what reference stubs show, for a read in a site and locale.</summary>
     public static ReferenceExpander.Loader StubLoader(OperationContext ctx, string? siteId, string locale) =>
-        async (ids, whole, ct) => ToReferenced(await ctx.Content.GetReferencedAsync(siteId, ctx.Schema.ReadingChain(siteId, locale), ids, whole, ct).ConfigureAwait(false));
+        async (ids, whole, ct) =>
+        {
+            var rows = await ctx.Content.GetReferencedAsync(siteId, ctx.Schema.ReadingChain(siteId, locale), ids, whole, ct).ConfigureAwait(false);
+            var referenced = new Dictionary<Guid, ReferencedEntry>();
+            foreach (var row in rows)
+            {
+                // An entry of a site the actor doesn't read isn't its to see: it stays an unresolved reference.
+                if (!(ctx.ReadsEverySite || ctx.Actor.ReadsSite(row.EntrySiteId)))
+                {
+                    referenced[row.Id] = new ReferencedEntry(row.Id, row.Type, null, null, false, null);
+                    continue;
+                }
+                var entry = ToReferenced([row])[row.Id];
+                if ((ctx.Actor.WithholdsPersonalData || !ctx.Actor.ReadsContent)
+                    && ctx.Schema.FindTypeOrAlias(row.Type) is { } type && type.TitleFields.Any(type.IsPersonal))
+                {
+                    entry = entry with { Title = null };
+                }
+                referenced[row.Id] = entry;
+            }
+            return referenced;
+        };
 
     public static IReadOnlyDictionary<Guid, ReferencedEntry> ToReferenced(IReadOnlyList<ReferencedRow> rows)
     {
@@ -525,7 +546,7 @@ internal static partial class EntryLoader
     /// its state. In a step of another operation (<see cref="OperationContext.InStep"/>) nobody reads the view, and a plan
     /// has a thousand of them: it only names the entry, and reads nothing.
     /// </summary>
-    public static async ValueTask<EntryView> BuildViewAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct)
+    public static async ValueTask<EntryView> BuildViewAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct, JsonArray? conflicts = null)
     {
         var type = loaded.Type;
         var entry = loaded.Entry;
@@ -571,8 +592,34 @@ internal static partial class EntryLoader
         }
         // An authoring reader sees every asset, so a restricted one's stub carries a signed URL (M20-C).
         var restricted = ctx.AssetUrls is not null && ctx.AssetServer is { } server ? await server.RestrictedSignerAsync(ct).ConfigureAwait(false) : null;
-        await ReferenceExpander.ExpandAsync(ctx.Schema, type, fields, StubLoader(ctx, entry.SiteId, readLocale), new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct)
-            .ConfigureAwait(false);
+        // The entry's own references and those in its conflict markers are expanded together: one lookup per level of
+        // shared components, however many markers there are. Markers are copies (a view of what is stored), expanded for
+        // the reader only.
+        var targets = new List<(IFieldSet Set, JsonObject Values)> { (type, fields) };
+        var expandedMarkers = new List<(JsonObject Marker, string Key, string Field, JsonObject Holder)>();
+        foreach (var marker in conflicts?.OfType<JsonObject>() ?? [])
+        {
+            if ((string?)marker["field"] is not { } fieldKey || type.FindField(fieldKey) is null)
+            {
+                continue;
+            }
+            foreach (var key in new[] { "base", "published", "theirs", "mine" })
+            {
+                if (marker[key] is not (JsonObject or JsonArray))
+                {
+                    continue;
+                }
+                var holder = new JsonObject { [fieldKey] = marker[key]!.DeepClone() };
+                targets.Add((type, holder));
+                expandedMarkers.Add((marker, key, fieldKey, holder));
+            }
+        }
+        await ReferenceExpander.ExpandAllAsync(ctx.Schema, targets, StubLoader(ctx, entry.SiteId, readLocale),
+            new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct).ConfigureAwait(false);
+        foreach (var (marker, key, fieldKey, holder) in expandedMarkers)
+        {
+            marker[key] = holder[fieldKey]?.DeepClone();
+        }
         foreach (var (key, value) in computed)
         {
             fields[key] = value?.DeepClone();

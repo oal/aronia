@@ -548,7 +548,9 @@ comes due.
   records a `move` change (the new parent and sort key), applied when the changeset publishes.
 - **Conflict markers** live on the draft (`conflicts`: `field`, `base` (the version the draft's value was based on),
   `published` (the version that changed it), `theirs`, `mine`, `at`) and come back in write results as
-  `draft.conflicts`. Every publish rebases the other drafts of each part it changes, in the same transaction: a field
+  `draft.conflicts`. What is stored in a marker is the plain field value; `entries.get` expands references in a marker's
+  `theirs` and `mine` to the same stubs as the entry's own fields, in the same reads (never stored, so resolving a marker
+  writes the plain reference), while write results' `draft.conflicts` keep the plain values. Every publish rebases the other drafts of each part it changes, in the same transaction: a field
   set to the draft's value leaves the draft, a field changed to something else gets a marker (`entry.draftRebased`).
   An entry publish or changeset publish with markers on its drafts fails with `conflict`/`fieldConflict`, naming the
   fields with both values. `drafts.resolveConflicts` resolves them: `mine` (keep the draft's value, now based on the
@@ -651,7 +653,8 @@ comes due.
     entry's versions newest first (by time, then number), each with its part (`locale`, null for the invariant part;
     `locale=invariant` filters to it), kind, reason, note, layer, actor, time, parents and whether it is what the part
     publishes now. `entries.getVersion` (`GET /entries/{id}/versions/{version}`) returns one with the part's fields
-    read through the key history into the current shape. `entries.get` with `id@version` still reads published
+    read through the key history into the current shape, references expanded to stubs as `entries.get`'s fields are
+    (a conflict marker's base side reads this way). `entries.get` with `id@version` still reads published
     versions only, as the whole entry at the time.
   - **Restore:** `entries.restoreVersion` (`POST /entries/{id}/versions/{version}/restore`, optional `fields`,
     `baseRevision`, `changeset`/`target`) writes the version's values for its part as one patch through

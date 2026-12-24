@@ -234,6 +234,38 @@ public sealed class WithheldResultTests
         Assert.Equal(["email"], result.Undo!.Withheld);
     }
 
+    [Fact]
+    public async Task A_conflict_markers_reference_stubs_keep_no_title_where_the_reader_may_not_see_it()
+    {
+        // The referenced entry's title is personal data in the model.
+        EditedModel.Use(m => EditedModel.Field(m, "author", "name")["personalData"] = true);
+        await using var host = await EditedModel.StartAsync();
+        var mine = await Entries.CreateAndPublishAsync(host, Entries.Author("Mine author"));
+        var theirs = await Entries.CreateAndPublishAsync(host, Entries.Author("Their author"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("conflicted", "Conflicted", mine));
+        var changeset = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, article, changeset, new JsonObject { ["author"] = theirs })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["author"] = mine })).Expect(HttpStatusCode.OK);
+        // Publish a new value from the shared draft so the changeset gets a marker on the reference.
+        var third = await Entries.CreateAndPublishAsync(host, Entries.Author("Third author"));
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["author"] = third })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+
+        var writer = await host.Executor.ExecuteAsync(new GetEntry { Entry = new EntryRef(Guid.Parse(article)), Changeset = Guid.Parse(changeset), Locale = "en" },
+            new ExecutionOptions(Withholding), Ct);
+        var marker = Assert.Single(writer.Sys.Conflicts!.OfType<JsonObject>());
+        Assert.False((bool?)marker["withheld"] ?? false);
+        foreach (var side in new[] { "mine", "theirs" })
+        {
+            var stub = Assert.IsType<JsonObject>(marker[side]);
+            Assert.Equal((null, null), ((string?)stub["sys"]!["title"], (string?)stub["sys"]!["url"]));
+        }
+        var own = await host.Executor.ExecuteAsync(new GetEntry { Entry = new EntryRef(Guid.Parse(article)), Changeset = Guid.Parse(changeset), Locale = "en" },
+            new ExecutionOptions(Person), Ct);
+        var visible = Assert.Single(own.Sys.Conflicts!.OfType<JsonObject>());
+        Assert.Equal(("Their author", "Third author"), ((string?)visible["mine"]!["sys"]!["title"], (string?)visible["theirs"]!["sys"]!["title"]));
+    }
+
     /// <summary>The result types with field values, or with words about them, that <c>EntryLoader.Withhold</c> has a case for.</summary>
     private static readonly HashSet<string> Withheld = new(StringComparer.Ordinal)
     {
