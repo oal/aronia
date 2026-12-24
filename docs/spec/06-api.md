@@ -587,14 +587,22 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   hash of the input and of the state the dry run read, and it expires after 10 minutes. The policy can require it
   (it does by default for MCP and for agent clients). A real call with a token whose state no longer matches fails
   with `conflict`/`approvalStale`. A person or agent therefore confirms exactly what they were shown. The same pattern covers plan tokens, seals and drift fingerprints.
-- **Confirm tokens are single use.** The real call claims the token atomically in Postgres, so it runs exactly once
-  even when retried against several replicas. A repeated call with the same token returns the first result with
+- **Confirm tokens are single use.** The real call claims the token atomically, so it runs exactly once even when
+  retried against several replicas. A repeated call with the same token returns the first result with `repeated: true`.
+  An operation with effect `External` claims its token durably and checks the state its dry run observed before its
+  preparation or handler sends anything, in short transactions of its own (no transaction or connection is held while it
+  acts outside). A call whose state changed so fails `conflict`/`approvalStale` without acting. A call that fails after
+  the claim (a handler error, cancellation or crash) leaves the token claimed with no result: the same token never acts
+  again and needs a new dry run. A call that finds the token claimed by another that hasn't stored a result answers
+  `conflict`/`concurrentChange` without acting; once the first stored its result, a repeat answers it with
   `repeated: true`.
 - As built (M3): the dry run returns the token in the `Aronia-Confirm-Token` header (with
   `Aronia-Confirm-Token-Expires`), and the real call sends it back in the same header (or `?confirmToken=`). The
   state the token binds to is what the operation observed while it ran: each entry's lifecycle, parts and drafts as
   loaded, each changeset's state and row version, a schema apply's plan. A token for another actor, operation or input,
-  or an expired one, is `usage`/`badConfirmToken`; a repeat carries `Aronia-Repeated: true`. The default policy asks
+  or an expired one, is `usage`/`badConfirmToken`; a repeat carries `Aronia-Repeated: true`. For an external operation
+  (`webhooks.test`, `webhooks.redeliver`) that is the webhook or delivery it read; the check happens before it sends.
+  The default policy asks
   agent clients to confirm operations that change published content, scheduling included, whatever the operation's
   declared effect (checked after the handler, from what it did: an agent's unpublish recorded in its changeset needs no
   token, a `plans.apply` or `migrations.run` with `publish: true` does), and every destructive or external one whatever it changes: an external one is refused without

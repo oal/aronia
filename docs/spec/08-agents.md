@@ -1006,9 +1006,11 @@ Description = …)]` on an operation record puts `mcpTool: { name, title, descri
 - **External actions** (`Effect.External`, such as "send newsletter" or "purge CDN") use the action-tool
   pattern:
   1. a preview returns a `confirmToken` bound to exactly what will happen;
-  2. the run requires that token of an agent, on every surface, before the handler runs;
+  2. the run requires that token of an agent, on every surface, before the handler runs; it claims the token durably and
+     checks the state the preview observed before anything is sent;
   3. an idempotency key is passed on to the external system;
-  4. a repeated token returns the first result.
+  4. a repeated token returns the first result; while the first call is still running, or after one failed before
+     storing a result, the others answer `conflict`/`concurrentChange` without acting and a failed call needs a new dry run.
 
 ### Stdio MCP for coding agents
 

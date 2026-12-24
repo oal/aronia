@@ -51039,8 +51039,8 @@
           {
             "code": "conflict",
             "reason": "concurrentChange",
-            "description": "A concurrent change got there first (or the same idempotency key is still running).",
-            "hint": "Retry; read the current state first."
+            "description": "A concurrent change got there first (or the same idempotency key or confirm token is still claimed).",
+            "hint": "Retry; read the current state first. If a confirm token was claimed by a call that failed before storing a result, run the dry run again."
           },
           {
             "code": "conflict",

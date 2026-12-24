@@ -265,6 +265,27 @@ internal static partial class WebhookHandlers
     [GeneratedRegex(@"^[A-Za-z0-9-]{1,64}\z")]
     private static partial Regex HeaderName();
 
+    public static void Observe(OperationContext ctx, WebhookRow webhook)
+    {
+        var headers = string.Join("\u001f", webhook.Headers.OrderBy(p => p.Key, StringComparer.Ordinal)
+            .Select(p => p.Key + "=" + (p.Value?.ToJsonString() ?? "null")));
+        ctx.Observe($"webhook:{webhook.Id}", string.Join("\n",
+            webhook.Name, webhook.Kind, webhook.Source, webhook.Url, webhook.Secret, headers,
+            string.Join(",", webhook.Events), string.Join(",", webhook.Sites), string.Join(",", webhook.Types), string.Join(",", webhook.Locales),
+            webhook.Enabled ? "enabled" : "disabled", webhook.Include ?? "", webhook.Where?.ToJsonString() ?? "", webhook.Select ?? "", webhook.Visibility ?? "",
+            webhook.Reader is null ? "" : System.Text.Json.JsonSerializer.Serialize(webhook.Reader, Json.AroniaJson.Context.Actor)));
+    }
+
+    public static void Observe(OperationContext ctx, DeliveryRow delivery) =>
+        ctx.Observe($"delivery:{delivery.Id}", string.Join("\n",
+            delivery.WebhookId, delivery.MessageId, delivery.EventId?.ToString() ?? "", delivery.Type, delivery.State,
+            delivery.Attempts.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            delivery.NextAttemptAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            delivery.LeaseUntil?.ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? "",
+            delivery.LastStatus?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", delivery.LastResponse ?? "", delivery.LastError ?? "",
+            delivery.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            delivery.DeliveredAt?.ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? "", delivery.Reader ?? ""));
+
     public static async ValueTask<WebhookRow> FindAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
         await ctx.Platform.GetWebhookAsync(id, ct).ConfigureAwait(false)
             ?? throw Fail.NotFound(NotFoundReason.Webhook, $"There is no webhook {id}.", "List the webhooks with webhooks.list.");
@@ -511,6 +532,7 @@ internal sealed class TestWebhookHandler : IOperationHandler<TestWebhook, Delive
     public async ValueTask<DeliveryView> Handle(TestWebhook op, OperationContext ctx, CancellationToken ct)
     {
         var webhook = await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
+        WebhookHandlers.Observe(ctx, webhook);
         if (ctx.DryRun)
         {
             var payload = new JsonObject
@@ -570,11 +592,17 @@ internal sealed class RedeliverWebhookHandler : IOperationHandler<RedeliverWebho
     {
         var delivery = await ctx.Platform.GetDeliveryAsync(op.Delivery, ct).ConfigureAwait(false)
             ?? throw Fail.NotFound(NotFoundReason.Delivery, $"There is no delivery {op.Delivery}.", "List a webhook's deliveries with webhooks.deliveries.");
+        WebhookHandlers.Observe(ctx, delivery);
         // Sent again to the webhook as it is now: a document read with the rights of someone other than its reader now
         // (who may have moved the URL) goes without it.
         if (await ctx.Platform.GetWebhookAsync(delivery.WebhookId, ct).ConfigureAwait(false) is { } webhook)
         {
+            WebhookHandlers.Observe(ctx, webhook);
             await ctx.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, WebhookDocuments.CurrentReaderKey(webhook), ct).ConfigureAwait(false);
+        }
+        else
+        {
+            ctx.Observe($"webhook:{delivery.WebhookId}", "missing");
         }
         await ctx.Platform.RequeueDeliveryAsync(op.Delivery, ctx.Now, ct).ConfigureAwait(false);
         return DeliveryView.From(await ctx.Platform.GetDeliveryAsync(op.Delivery, ct).ConfigureAwait(false) ?? delivery, payload: false);

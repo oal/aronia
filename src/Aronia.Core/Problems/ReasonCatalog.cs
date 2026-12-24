@@ -163,7 +163,7 @@ public static class ReasonCatalog
         Info(ConflictReason.EntryExists, "An entry with the id exists already.", "Update it instead, or use another key."),
         Info(ConflictReason.EntryInAnotherChangeset, "The entry exists only in another changeset that isn't finished, so the plan can't create or update it in its own.",
             "Publish or abandon that changeset (named in 'changeset'; abandoning removes the entries created in it; unschedule a scheduled one first), then apply the plan again; an open one can also take the plan (changeset.id)."),
-        Info(ConflictReason.ConcurrentChange, "A concurrent change got there first (or the same idempotency key is still running).", "Retry; read the current state first."),
+        Info(ConflictReason.ConcurrentChange, "A concurrent change got there first (or the same idempotency key or confirm token is still claimed).", "Retry; read the current state first. If a confirm token was claimed by a call that failed before storing a result, run the dry run again."),
         Info(ConflictReason.VariantExists, "The entry already has a variant in the locale.", "Update that variant instead."),
         Info(ConflictReason.ChangesetNotOpen, "The changeset is scheduled, published, failed or abandoned, so it takes no writes.", "Unschedule it, or write into another changeset."),
         Info(ConflictReason.ContentChanged, "The changeset's content changed since the content hash sent.", "Review the changeset again (changesets.diff) and send its new contentHash."),
