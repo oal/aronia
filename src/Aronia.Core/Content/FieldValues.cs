@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -20,6 +21,16 @@ public static partial class FieldValues
 {
     [GeneratedRegex(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SlugPattern();
+
+    /// <summary>
+    /// The longest text a field with an index may hold (<see cref="FieldSchema.IndexesText"/>), in UTF-8: what every storage can index, as for
+    /// a path (<see cref="RoutePaths.MaxBytes"/>). An entry of a btree index in Postgres has at most 2 704 bytes, with the site and the locale beside the value.
+    /// </summary>
+    public const int MaxIndexedBytes = 2048;
+
+    /// <summary>Whether a text is longer than an index holds (<see cref="MaxIndexedBytes"/>).</summary>
+    internal static bool IsTooLongToIndex(string? text) =>
+        text is not null && (text.Length > MaxIndexedBytes || (text.Length > MaxIndexedBytes / 3 && Encoding.UTF8.GetByteCount(text) > MaxIndexedBytes));
 
     private const double MaxSafeInteger = 9007199254740991d;
 
@@ -176,7 +187,7 @@ public static partial class FieldValues
     /// rich text and references are ones the field allows, inside components and plain objects too. The same checks
     /// produce the warnings a draft write returns, and find what a schema plan's new rules refuse. Pointers start at
     /// <paramref name="pointer"/> (<c>/fields</c> for an entry's own fields). A retired field, and everything in it, isn't checked:
-    /// its value can't be written, so nobody could mend it.
+    /// its value can't be written, so nobody could mend it. Only a text its index can't hold is refused there too, as it can't be stored.
     /// </summary>
     /// <param name="targetType">
     /// The type a reference's target has now, for the references <see cref="DoubtfulTargets"/> finds; null for a target that doesn't
@@ -230,6 +241,13 @@ public static partial class FieldValues
 
     private static string? TextOf(JsonNode? node) => node is JsonValue text && text.GetValueKind() == JsonValueKind.String ? text.GetValue<string>() : null;
 
+    /// <summary>What is wrong with a text the field's index can't hold, retired or not; else null.</summary>
+    internal static FieldIssue? TooLongToIndex(FieldSchema field, JsonNode? value, string path) =>
+        field.IndexesText && TextOf(value) is { } text && IsTooLongToIndex(text)
+            ? new FieldIssue(path, "fieldInvalid",
+                $"'{field.Key}' is {Encoding.UTF8.GetByteCount(text)} bytes; a text that entries are filtered, sorted or named by holds at most {MaxIndexedBytes}")
+            : null;
+
     private static void Check(IFieldSet set, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
         foreach (var field in set.Fields)
@@ -240,12 +258,16 @@ public static partial class FieldValues
 
     private static void Check(FieldSchema field, JsonObject fields, ContentSchema? schema, string pointer, List<FieldIssue> issues, AllowedCheck allowed, PatternCheck? patterns)
     {
+        var value = fields[field.Key];
+        var path = pointer + "/" + field.Key;
         if (field.Retired)
         {
             return;
         }
-        var value = fields[field.Key];
-        var path = pointer + "/" + field.Key;
+        if (TooLongToIndex(field, value, path) is { } tooLong)
+        {
+            issues.Add(tooLong);
+        }
         if (IsEmpty(field, value))
         {
             if (field.Required)

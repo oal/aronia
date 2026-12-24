@@ -376,7 +376,7 @@ public sealed class RetiredAttribute : Attribute;
 
 /// <summary>
 /// Queries may filter on the field: the schema plan creates an expression index on the read model for it, named after
-/// the manifest field, while the plan is applied.
+/// the manifest field, while the plan is applied. A text or slug with an index holds at most 2 048 bytes (UTF-8): publishing refuses a longer one.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class FilterableAttribute : Attribute;

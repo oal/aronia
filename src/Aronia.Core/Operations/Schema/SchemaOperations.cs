@@ -106,8 +106,8 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
             code = code.With(new SchemaHistory(SchemaHistory.Fold(history, applied, code, latest!.Number + 1), revisions));
         }
         var plan = SchemaPlanner.Plan(applied, bare);
-        plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
+        plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         var hash = SchemaRules.PlanHash(plan);
         return new SchemaPlanResult(plan, plan.IsEmpty)
         {
@@ -174,6 +174,12 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         {
             // Indexes that went missing (or are left over) are repaired; nothing else changes.
             var repair = await SchemaAnalysis.RepairIndexesAsync(ctx, plan with { Steps = [] }, code, ct).ConfigureAwait(false);
+            if (!repair.IsEmpty)
+            {
+                await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+                repair = await SchemaAnalysis.AnalyzeAsync(ctx, repair, applied, code, ct).ConfigureAwait(false);
+                CheckSupported(repair);
+            }
             await SchemaApplication.ApplyAsync(ctx, repair, ct).ConfigureAwait(false);
             await SyncSitesAsync(ctx, code, ct).ConfigureAwait(false);
             ctx.OnCommitted(() => ctx.Registry.Set(new SchemaView(code) { IsApplied = true, Latest = code.Hash }));
@@ -206,12 +212,25 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         return await ApplyPlanAsync(ctx, op, code, applied, plan, new SchemaHistory(folded, nextRevisions), number, ct).ConfigureAwait(false);
     }
 
+    private static void CheckSupported(SchemaPlan plan)
+    {
+        var blocked = plan.Steps.Where(s => !s.Supported).ToList();
+        if (blocked.Count > 0)
+        {
+            throw Fail.Usage(UsageReason.NotSupported,
+                "The schema plan has steps that can't be applied: " + string.Join("; ", blocked.Select(s => s.Description)) + ".",
+                "Revert those model changes, or follow expand/contract: add the new field or type, migrate the content with a content migration, then retire the old one.",
+                [.. blocked.Select(s => new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "notSupported", s.Description))]);
+        }
+    }
+
     private async ValueTask<SchemaApplyResult> ApplyPlanAsync(OperationContext ctx, ApplySchema op, ContentSchema code, ContentSchema? applied,
         SchemaPlan plan, SchemaHistory history, int number, CancellationToken ct)
     {
         // The analysis reads stored content, and the actions write it: both hold the publish lock, so no publish can
-        // make a check stale between them (a type being retired gaining a live entry, a duplicate appearing).
-        if (plan.Steps.Any(s => s.Check != SchemaCheck.None || s.Actions.Any(a => a.Kind is not (SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex))))
+        // make a check stale between them (a type being retired gaining a live entry, a duplicate appearing, a text too long for a new index).
+        plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
+        if (plan.Steps.Any(s => s.Check != SchemaCheck.None || s.Actions.Any(a => a.Kind is not SchemaActionKind.DropIndex)))
         {
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
@@ -222,15 +241,7 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         var locked = await SchemaApplication.LockAsync(ctx, plan, ct).ConfigureAwait(false);
         var planned = plan;
         plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
-        plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
-        var blocked = plan.Steps.Where(s => !s.Supported).ToList();
-        if (blocked.Count > 0)
-        {
-            throw Fail.Usage(UsageReason.NotSupported,
-                "The schema plan has steps that can't be applied: " + string.Join("; ", blocked.Select(s => s.Description)) + ".",
-                "Revert those model changes, or follow expand/contract: add the new field or type, migrate the content with a content migration, then retire the old one.",
-                [.. blocked.Select(s => new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "notSupported", s.Description))]);
-        }
+        CheckSupported(plan);
         // A confirm token binds to the plan the dry run showed.
         ctx.Observe("schema.plan", JsonSerializer.Serialize(SchemaRules.Bound(plan), AroniaJson.Context.SchemaPlan));
         await SchemaRules.CheckDestructiveAsync(ctx, policy, plan, op.AllowDestructive, op.Plan, ct).ConfigureAwait(false);
