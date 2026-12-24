@@ -68,22 +68,24 @@ public sealed class VectorStore : IAsyncDisposable
         }
         await ExecuteAsync(connection, transaction, """
             CREATE TABLE IF NOT EXISTS vector_meta (
-                id          int PRIMARY KEY CHECK (id = 1),
-                model       text NOT NULL,
-                dimensions  int NOT NULL,
-                built_at    timestamptz NULL,
-                fields      text NULL
+                id           int PRIMARY KEY CHECK (id = 1),
+                model        text NOT NULL,
+                dimensions   int NOT NULL,
+                text_version text NOT NULL DEFAULT '',
+                built_at     timestamptz NULL,
+                fields       text NULL
             );
-            ALTER TABLE vector_meta ADD COLUMN IF NOT EXISTS fields text NULL
+            ALTER TABLE vector_meta ADD COLUMN IF NOT EXISTS text_version text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS fields text NULL
             """, ct).ConfigureAwait(false);
         string? storedModel = null;
         int? storedDimensions = null;
-        await using (var read = new NpgsqlCommand("SELECT model, dimensions FROM vector_meta WHERE id = 1", connection, transaction))
+        string? storedTextVersion = null;
+        await using (var read = new NpgsqlCommand("SELECT model, dimensions, text_version FROM vector_meta WHERE id = 1", connection, transaction))
         await using (var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             if (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                (storedModel, storedDimensions) = (reader.GetString(0), reader.GetInt32(1));
+                (storedModel, storedDimensions, storedTextVersion) = (reader.GetString(0), reader.GetInt32(1), reader.GetString(2));
             }
         }
         bool exists;
@@ -91,7 +93,7 @@ public sealed class VectorStore : IAsyncDisposable
         {
             exists = (bool)(await check.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
         }
-        var rebuilt = !exists || storedModel != model || storedDimensions != dimensions;
+        var rebuilt = !exists || storedModel != model || storedDimensions != dimensions || storedTextVersion != DocumentText.Version;
         if (rebuilt)
         {
             var vector = $"{Ident(ns)}.vector({dimensions.ToString(CultureInfo.InvariantCulture)})";
@@ -110,9 +112,9 @@ public sealed class VectorStore : IAsyncDisposable
                 CREATE UNIQUE INDEX vector_chunks_key ON vector_chunks (entry_id, locale, coalesce(site_id, ''), chunk);
                 CREATE INDEX vector_chunks_hash ON vector_chunks (text_hash);
                 CREATE INDEX vector_chunks_embedding ON vector_chunks USING hnsw (embedding {Ident(ns)}.vector_cosine_ops);
-                INSERT INTO vector_meta (id, model, dimensions, built_at) VALUES (1, @model, @dimensions, NULL)
-                ON CONFLICT (id) DO UPDATE SET model = EXCLUDED.model, dimensions = EXCLUDED.dimensions, built_at = NULL, fields = NULL
-                """, ct, ("model", model), ("dimensions", dimensions)).ConfigureAwait(false);
+                INSERT INTO vector_meta (id, model, dimensions, text_version, built_at) VALUES (1, @model, @dimensions, @text_version, NULL)
+                ON CONFLICT (id) DO UPDATE SET model = EXCLUDED.model, dimensions = EXCLUDED.dimensions, text_version = EXCLUDED.text_version, built_at = NULL, fields = NULL
+                """, ct, ("model", model), ("dimensions", dimensions), ("text_version", DocumentText.Version)).ConfigureAwait(false);
         }
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return (ns, rebuilt);
@@ -129,9 +131,10 @@ public sealed class VectorStore : IAsyncDisposable
             }
         }
         await using var command = _dataSource.CreateCommand(
-            "SELECT (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector') FROM vector_meta WHERE id = 1 AND model = $1 AND dimensions = $2");
+            "SELECT (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector') FROM vector_meta WHERE id = 1 AND model = $1 AND dimensions = $2 AND text_version = $3");
         command.Parameters.Add(new NpgsqlParameter { Value = model });
         command.Parameters.Add(new NpgsqlParameter { Value = dimensions });
+        command.Parameters.Add(new NpgsqlParameter { Value = DocumentText.Version });
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
     }
 

@@ -115,7 +115,7 @@ partial class SampleModel
     private static global::Aronia.Navigation.Redirect RedirectFromFields(global::System.Text.Json.Nodes.JsonObject fields) => new()
     {
         From = global::Aronia.Serialization.FieldJson.ToRequiredString(fields, "from"),
-        To = global::Aronia.Serialization.FieldJson.RequiredReference(global::Aronia.Serialization.FieldJson.ToLink(fields, "to"), "to"),
+        To = global::Aronia.Serialization.FieldJson.ToLink(fields, "to"),
         Status = global::Aronia.Serialization.FieldJson.ToInt32(fields, "status"),
         FromLocale = global::Aronia.Serialization.FieldJson.ToString(fields, "fromLocale"),
     };

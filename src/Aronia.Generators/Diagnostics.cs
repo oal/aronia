@@ -52,7 +52,7 @@ internal static class Diagnostics
         Model, DiagnosticSeverity.Error, true);
 
     public static readonly DiagnosticDescriptor NotIndexable = new(
-        "ARN0007", "Field kind can't be indexed", "'{0}' can't be [{1}]: a {2} field has no index",
+        "ARN0007", "Field kind can't be indexed", "'{0}' can't be [{1}]: {2}",
         Model, DiagnosticSeverity.Error, true);
 
     public static readonly DiagnosticDescriptor InvalidKey = new(

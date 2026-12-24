@@ -335,7 +335,9 @@ JSON body otherwise; failures throw `AroniaError`, whose `extensions` carry a pr
 Every framework gets the same pattern:
 
 1. A catch-all route calls `cms.resolve(path)`.
-2. On `kind: "redirect"` it returns a redirect. On a 404 it renders the site's not-found page.
+2. On `kind: "redirect"` it returns a redirect. On `kind: "gone"` it answers HTTP 410 with the site's not-found page (or
+   a short plain HTML body where the framework can't render a prerendered not-found page at an on-demand path). On a
+   404 it renders the site's not-found page.
 3. On `kind: "entry"` it picks the template for `entry.type` from a **template registry** and renders it with the
    typed entry.
 
@@ -380,7 +382,7 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
 
 - `loadPage(cms, path)` resolves for the catch-all route inside a `createServerFn` handler: it reads the preview cookie
   (checked with the CMS, `GET /preview`), resolves with the preview token in preview, throws the router's `redirect`
-  and `notFound()`, and sets `Cache-Tag` from a tag collector (misses included) and `Cache-Control` (`private,
+  and `notFound()` (with status 410 for a gone path), and sets `Cache-Tag` from a tag collector (misses included) and `Cache-Control` (`private,
   no-store` in preview; `no-store` when the server function fails with anything but a redirect or a not-found (M10-C2:
   an error is never cached for a year) or the answer is an error, whatever was set before it failed; otherwise `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`,
   since a publish purges). `withRequest(cms, run)` does the same for any other server-side read (a listing beside the page); every
@@ -472,7 +474,10 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
 - `resolvePage(Astro, { select? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
   as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
   { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
-  404, which Astro renders with `src/pages/404.astro`). On a page it also sets `Astro.locals.aronia.page`; a redirect
+  404, which Astro renders with `src/pages/404.astro`; an empty 410 for a gone path, marked in `Astro.locals.aronia` so
+  the middleware renders it with status 410 and the cache tags and headers kept: `src/pages/404.astro` when that page is
+  on-demand, or a short plain HTML body when it is prerendered, since Astro has no supported way to rewrite an on-demand
+  route to a prerendered one; a `404.astro` that fails is logged, and that answer is never cached). On a page it also sets `Astro.locals.aronia.page`; a redirect
   and a 404 leave it null, and `pageOf(Astro.locals)` reads it (null where the middleware didn't run). `PageTemplate.astro`
   sets it from its `page` prop too, so a prerendered page built by the content layer has it. `defineTemplates<Schema>()({ page: { component, head } })` (one
   per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof
@@ -683,7 +688,7 @@ app.Run();
   focal point as `object-position`, the asset's text alternative unless `Alt` says another, `Priority`). A preset the model
   doesn't have throws and lists those it has. There is no placeholder: no host makes one and no adapter shows one.
 - **`RichTextView`** writes what `toHtml` does. `<Node>` and `<Mark>` render a kind of block or mark another way, with
-  `Default` for the rest. Components in the text are rendered by their views; `Field` names the rich-text field, so that their
+  `Default` for the rest; a link mark has `NewTab`. Components in the text are rendered by their views; `Field` names the rich-text field, so that their
   fields can be edited on the page. There is no raw HTML: all text and attributes are encoded, and a link with an unsafe URL is its text.
 - **Encoding.** Letters outside ASCII are written as they are (å, not a character reference). Characters outside Unicode's
   first plane, emoji among them, are written as references, which browsers show the same.
@@ -747,7 +752,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   the site, the locale, the visitor's groups and a preview token. Groups are trusted as given (the caller has checked the
   visitor); a preview token is checked as the Query API checks it. `ReadScopes` makes the scope for the Query API's endpoints
   too, so there is one definition of what a token or a group may read.
-- **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect` or a `ResolvedNothing` (with `Gone`). A path that
+- **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect`, a `ResolvedGone` (410, with its locale) or a `ResolvedNothing` (with `Gone` for route history's 404). A path that
   is already decoded goes in as a `RequestedPath`, so that a prefix redirect keeps the rest as the visitor wrote it.
   `EntryAsync<T>(id, include: ["Author.Company"])`, `EntriesAsync<T>(ids, include)`, `SingletonAsync<T>(key)` and `Query<T>()` read
   the rest. `T` is a content type or an interface; an entry of another type is `null`. `EntriesAsync` reads entries by id, a query
@@ -889,7 +894,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   indexable, and a page with `noindex` and `no-store` where it isn't; an IP address or `localhost` always gets such a page, for
   health checks. A path that
   isn't found is still in its path's locale, so the 404 page speaks it.
-- **404 and error pages** are components with `@inherits NotFoundTemplate` (`Gone` says something was there once) and
+- **404 and error pages** are components with `@inherits NotFoundTemplate` (`Gone` says something was there once; a
+  manual redirect's 410 renders it with status 410) and
   `@inherits ErrorTemplate` (`TraceId`), in the site's document and layout. `NavigationManager.NotFound()` in a template gives
   the 404 page, and so does a list's cursor that no longer works. In development an exception goes to ASP.NET Core's exception
   page; elsewhere the error page is a 500 with `no-store`, or a 503 with `Retry-After` while the database is out of reach. It is in
@@ -902,8 +908,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
   failure halfway is an error page.
 - **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is
-  `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects
-  and 404s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
+  `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects,
+  404s and 410s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
   and host names that aren't the site's, and for a page where a template caught a read that threw anything but a `badCursor`
   refusal (the page is never kept then and has no `ETag`). What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
   with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` when the host name
@@ -1152,7 +1158,7 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
 
 - **What is kept:** the pages of entries that the site tells every shared cache it may keep, for as long as `s-maxage` (else `max-age`) of their `Cache-Control`
   says and at most an hour. So a page read with a visitor's groups, one the template or the app's middleware makes `private` or `no-store` or gives a cookie, a preview, and a host name that isn't the
-  site's configured origin are rendered each time; so are redirects, 404s, page endpoints, `sitemap.xml` and the app's own pages. A page with a `nonce`, one that
+  site's configured origin are rendered each time; so are redirects, 404s, 410s, page endpoints, `sitemap.xml` and the app's own pages. A page with a `nonce`, one that
   varies by a header other than `Host` and `Accept-Encoding` (and `Origin`, where the app's middleware says so), one that shows search results (the search index
   follows a publish later than its purge), one where a template caught a read that threw anything but a `badCursor` refusal, and requests of a user ASP.NET Core has signed in are too.
 - **Before turning it on,** check that no template shows one visitor something of their own (a name or a basket from a cookie), the app's own data, or the time, unless it
@@ -1940,18 +1946,31 @@ the hover rules say (its outline was transparent before), and with `open: "tap"`
 [plan](../plans/m24-compare.md)). Like M23's `open`, it is a feature of protocol version 2, not a new version: an overlay that does
 this names `compare` in `aronia:ready`'s `features`, and without it each side sends exactly what it sends today.
 
-- **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths? }], style, labels }`: the regions of
-  each entry at those paths (the admin names the changed paths only; without `paths`, all of the entry's) are outlined, `solid` or
-  `dashed`, with one label per entry (`labels` maps an entry's id to its label; an entry without one gets none), above the right end
-  of the entry's first region, clear of the text a region usually starts with, and inside it only at the page's top edge. A region
-  found twice (an attribute and the mark in its own text) is drawn once. A path with no
-  region of its own outlines the closest region around it, as a highlight does. The overlay finds regions from `data-aronia` and
-  stega marks, so an entry is outlined where it renders on another entry's page too (an author card on an article, article cards on
-  a listing), and leaves out a region inside one of the entry's it already outlines. The outlines are a set of their own, apart from
-  the highlight, drawn again after each render, on a resize and on scrolling inside the page. An empty `entries` clears them. It is
-  accepted only from the admin origin, as a highlight is, and it is the admin's cue: the page sends no `aronia:scroll` before one
-  came. A reference shown only through a stub's title (a byline) has no mark and isn't outlined. A site can recolour them with
-  `--aronia-compare-after-color` and `--aronia-compare-before-color`.
+- **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths?, blocks?, current?, currentPath? }],
+  style, labels }`: the regions of each entry at those paths (the admin names the changed paths only; without `paths`, all of
+  the entry's) are outlined, `solid` or `dashed`, with one label per entry (`labels` maps an entry's id to its label; an entry
+  without one gets none), above the right end of the entry's first region, clear of the text a region usually starts with, and
+  inside it only at the page's top edge. A region found twice (an attribute and the mark in its own text) is drawn once. A path
+  with no region of its own outlines the closest region around it, as a highlight does. The overlay finds regions from
+  `data-aronia` and stega marks, so an entry is outlined where it renders on another entry's page too (an author card on an
+  article, article cards on a listing), and leaves out a region inside one of the entry's it already outlines. `blocks` (at most
+  64, read strictly) names changed blocks inside a field's region as `{ path, text, occurrence }` — `text` a fingerprint of the
+  block's, list's or table row's text without stega marks, whitespace collapsed, at most 64 characters, `occurrence` the match
+  among the field's same-text blocks — and `current` indexes the one being reviewed on this side; the admin sends each side
+  only the blocks it has (a one-sided block marks nothing on the other side) and past 64 sends a window around the current one.
+  `currentPath` names a changed field or rich-text component (`body[k:q]`) whose own regions are the current one when it has no
+  block fingerprint: the admin adds it to `paths` beside the field's other changed paths instead of the field's whole path, so
+  a changed component beside another changed block still outlines its own region. The overlay finds the block-level elements
+  inside that field's region whose text matches, and outlines them faintly, the current one stronger; a block not found falls
+  back to the field's region outline only (never filled, even when current). The outlines are a set of their own, apart from
+  the highlight, drawn again after each render and on a resize, and on any scrolling — the page's own too, so an outline in a
+  sticky or fixed element follows it, at most once per animation frame and re-measuring only the regions already found. An
+  empty `entries` clears them. It is accepted only from the admin origin, as a highlight is, and it is the admin's cue: the
+  page sends no `aronia:scroll` before one came. A reference shown only through a stub's title (a byline) has no mark and
+  isn't outlined. A site can recolour them with `--aronia-compare-after-color` and `--aronia-compare-before-color`. An overlay
+  that names only `compare` (not the additive feature `blocks`) gets the outline without blocks, `current` or `currentPath`,
+  and the old scroll target, keeping the field's whole outline, so older packages keep working beside a new admin; a new
+  overlay keeps reading an older admin's messages.
 - **The page says where it is** with `{ type: "aronia:scroll", version, anchors, ratio }`, at most once per animation frame and only
   within about 600 ms of the person's own wheel, touch, key or pointer gesture in that frame, so two frames never echo each other.
   Only the page's own scrolling is said, not an element's inside it. `anchors` (at most 24) are
@@ -1961,7 +1980,8 @@ this names `compare` in `aronia:ready`'s `features`, and without it each side se
   that address on the page in document order, with where the line is from its top (`offset`, signed CSS pixels: negative while
   the region is below the line) and its `height` in CSS pixels. A whole rich-text field is one region, and every block's mark has
   its path, so a block also carries `text`, a short fingerprint of its text (without marks, whitespace collapsed, at most 64
-  characters), to be told apart; a region holding others carries `text: null`. `ratio` is how far down the page is, from 0 to 1.
+  characters), to be told apart; a region holding others carries `text: null`. A region inside a sticky or fixed element
+  isn't an anchor, since it doesn't scroll with the page. `ratio` is how far down the page is, from 0 to 1.
 - **The admin moves the other frame** with `{ type: "aronia:scrollTo", version, anchors, ratio }`: the overlay finds each anchor on
   its page (the same address and text, nearest in occurrence, else the same address and occurrence) and maps the other page onto
   its own through the tops and bottoms found, as a diff viewer does: the line goes between the nearest point found at or above it
@@ -1970,9 +1990,12 @@ this names `compare` in `aronia:ready`'s `features`, and without it each side se
   is sure when its text matched, or when its address is the only one of its kind (a changed heading); others count only where a
   side has no sure one. With no anchor found it goes to the ratio. It scrolls at once rather than smoothly (`behavior:
   "instant"`, whatever the site's `scroll-behavior`), applies it again while the body resizes for about a second (images that load
-  late), and sends no `aronia:scroll` for a scroll it made itself. With `entry` (`{ …, anchors: [], ratio: 0, entry }`) it brings
-  that entry's first outlined region (else its first region) into view instead, its top 15 % down the viewport, and stays put on a
-  page without one: the admin's way to show what a pick in its rail is about.
+  late), and sends no `aronia:scroll` for a scroll it made itself. With `entry` (`{ …, anchors: [], ratio: 0, entry, path?,
+  block? }`) it brings that entry's field (`path`, else its first outlined region, else its first region) into view instead, its
+  top 15 % down the viewport, and stays put on a page without one: the admin's way to show what a pick in its rail or a step
+  through its changes is about. `block` (the same `{ path, text, occurrence }` as in an outline, only to an overlay naming
+  `blocks`) names a changed block to bring into view; when it isn't found, or the block exists on one side only, the admin names
+  the nearest kept block before it on the other side and the overlay falls back to the field's region.
 - **Without `compare`** the admin posts `aronia:highlight` of the selected entry to that frame and doesn't sync its scrolling.
 - **Two sessions in one tab.** Each frame has a slot of its own, the tab's slot with `a` or `b` after it, so the two frames'
   cookies never overwrite each other ([The admin preview pane](#the-admin-preview-pane)). Two frames of one site in one tab also
@@ -2007,8 +2030,9 @@ M24-B1 (`PreviewSession.versions` in `@aronia-cms/preview`'s `server.ts`, `{ cha
 `@aronia-cms/preview`, and the admin's `editor/preview/link.ts` (`PreviewChannel.outline` and `scrollTo`, `readPreviewMessage`'s
 `scroll`, `previewLink`'s `static`), which change together with this page. The bootstrap's script is written twice, in
 `server.ts` and `Aronia.Razor`'s `PreviewRules`, and pinned by `tests/fixtures/preview/cases.json`. The tests are
-`test/compare.test.ts` and `test/slots.test.ts` in the preview package and `test/compare-link.test.ts` in the admin. The Razor
-overlay has it once `packages/razor` is built again, and the React and Astro adapters re-export the overlay.
+`test/compare.test.ts` and `test/slots.test.ts` in the preview package and `test/compare-link.test.ts` in the admin (including
+changed blocks, their cap and the older/newer pairing both ways). The Razor overlay has it once `packages/razor` is built
+again, and the React and Astro adapters re-export the overlay.
 
 ## Rich text
 
@@ -2037,14 +2061,17 @@ against it. TipTap's own export format is not the contract.
   language), `table` (`tableRow`, `tableHeader`, `tableCell`), `horizontalRule`, `hardBreak`, `text`, and Aronia's
   own `component` node for embedded components.
 - **Marks:** `bold`, `italic`, `underline`, `strike`, `code`, `subscript`, `superscript`, `link`.
-  - Links carry either an internal reference or an external URL with a safe scheme. An internal link's optional
+  - Links carry either an internal reference or an external URL with a safe scheme, and an optional boolean
+    `newTab`. `newTab: true` renders `target="_blank" rel="noopener"`; absent and `false` mean the same, and a stored
+    link never has `newTab: false`. There is no free `target` or `rel`. React's `RichText` (`marks.link`) and Razor's
+    `RichTextView` (`<Mark>`, with `RichTextMark.NewTab`) let a site replace the link mark to add an icon or a note for
+    screen readers; `toHtml` and Astro's `RichText.astro` render the fixed markup, where a site can style
+    `a[target="_blank"]` or add a note with CSS. An internal link's optional
     `anchor` and `query` hold no `#`, whitespace, control characters, `(`, `)`, `<` or `>` (a leading `#` or `?` is
-    stripped), and are omitted when empty, never `null`; external links carry query and anchor in `href`. There is no
-    `target` or `rel`: opening another window is the front end's choice, and every renderer lets a site replace the link
-    mark.
+    stripped), and are omitted when empty, never `null`; external links carry query and anchor in `href`.
   - Optional attributes are omitted when unset. Only `heading.id`, `codeBlock.language` and a cell's `colwidth` may
-    be `null` (TipTap writes those defaults); `orderedList.start`, `colspan`, `rowspan` and a link's `title`, `anchor`
-    and `query` are never `null`. The validator, the TS types and the renderers share the fixtures in
+    be `null` (TipTap writes those defaults); `orderedList.start`, `colspan`, `rowspan` and a link's `title`, `anchor`,
+    `query` and `newTab` are never `null`. The validator, the TS types and the renderers share the fixtures in
     `tests/fixtures/richtext` (`valid/` with the expected HTML and text, `invalid/` with the rejected pointer), so they
     can't drift apart.
   - A field can restrict which nodes, marks and components it allows (`[RichText(Allow = …)]`).
@@ -2077,19 +2104,21 @@ against it. TipTap's own export format is not the contract.
     (`isLinkableKey`); `#` starts an anchor, and because a key may hold `?` a key link is split at `#` only (a query
     belongs to the `aronia:<id>` form).
     `fromMarkdown(md)` returns `{ doc, unsupported }`: raw HTML and images stay as text, unsafe links lose the link,
-    table alignment is dropped, and each kind is named in `unsupported`. `toMarkdown(doc, { component, internalLinks })`
-    writes what reads back as the same document; underline, sub- and superscript marks, heading ids and cell spans have
-    no Markdown and are left out (their text stays), a component is a directive when one can say it (its key, fields
+    table alignment is dropped, and each kind is named in `unsupported`; Markdown has no syntax for a link's `newTab`,
+    so it never sets it. `toMarkdown(doc, { component, internalLinks })`
+    writes what reads back as the same document; underline, sub- and superscript marks, a link's `newTab`, heading ids
+    and cell spans have no Markdown and are left out (their text stays), a component is a directive when one can say it (its key, fields
     that are one-line strings, numbers or booleans, and a body: `attrs.body` or its one field holding a document) and
     is otherwise left out unless a `component` renderer writes it (a shared one, list and object fields), and internal links are written as
     their resolved URL (`url` beside `ref`, or `ref.sys.url` from an older host), or as `aronia:` refs with `internalLinks: "ref"` for
     agents that edit and send back (with `keyOf`, a function from id to key, an entry that has a key is written as a key link with
-    its anchor; a link with a query stays an `aronia:<id>?<query>#<anchor>` link). The
-    shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`, and `keys`
+    its anchor; a link with a query stays an `aronia:<id>?<query>#<anchor>` link), and a link's `newTab` is left out
+    (`warnings: string[]` receives `newTab` when it was dropped). The shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`, and `keys`
     for the key links' ids) are run by
     the TS tests (parse, Markdown → AST → Markdown, and AST → Markdown → AST) and by the domain core's own parser, and
     the valid AST fixtures carry their expected Markdown too. `toHtml` renders components through `components`
-    renderers and internal links by their resolved URL; `toPlainText` takes a `component` hook.
+    renderers, internal links by their resolved URL, and a link's `newTab` as `target="_blank" rel="noopener"`;
+    `toPlainText` takes a `component` hook.
     **Directives (since v1).** A component at the top level of a document is written as a container directive:
 
     ```markdown
@@ -2136,8 +2165,9 @@ against it. TipTap's own export format is not the contract.
   As built (M6-B), `@aronia-cms/react`'s `<RichText value components marks nodes className>` renders React elements, the
   same markup as `toHtml` (checked against the shared fixtures): `components` maps each component type the field allows
   to a React component (what a [component view](#component-views) gets, and `node`), required exactly when the field allows any, so a missing one is a type
-  error; `marks` and `nodes` override single marks and block nodes; internal links render by their resolved URL and
-  unsafe links as text. `of` and `field` say where the text is, so its components' fields can be edited on the page.
+  error; `marks` and `nodes` override single marks and block nodes (a link override gets its `newTab`); internal links
+  render by their resolved URL and unsafe links as text. `of` and `field` say where the text is, so its components'
+  fields can be edited on the page.
 
   A renderer that sanitizes at render time pulls jsdom into server bundles through DOMPurify. Sanitizing happens on save here, so renderers
   only escape.
@@ -2303,7 +2333,8 @@ What a front end does for the optional [statistics module](10-platform.md#statis
 [plan](../plans/statistics.md)). The same in TanStack Start, Astro and Razor:
 
 - **In the browser**, for people. A component on the page (`<AroniaStatistics page={page} />`, `AroniaStatistics.astro`, `<SiteStatistics />`) says which entry
-  and locale is shown, also after navigation in the browser, and on the not-found page that the address is missing. A search box uses
+  and locale is shown, also after navigation in the browser, and on the not-found page that the address is missing (not on a
+  gone answer, 410, which uses the same page: it isn't a missing address to fix). A search box uses
   `countSearches()` from `@aronia-cms/client/statistics`, a rendered page of results `SearchStatistics`: a search counts once it settles or a result is
   opened, and not again when somebody goes back to the results. All of it posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites.
   The Razor components ask for their script with a low priority, after the page's stylesheets and fonts.
@@ -2313,7 +2344,8 @@ What a front end does for the optional [statistics module](10-platform.md#statis
 - **To the CMS** in batches, every ten seconds or hundred events, with `ARONIA_STATISTICS_TOKEN` ([09](09-security.md#statistics)). A page never waits for
   it: a batch that fails is dropped, and counting stops for a while when the token is refused. Without a token nothing is sent. A Razor site in the CMS's
   host hands its counts over in process, with no token; one in a host of its own sends them with `Aronia:Statistics:Forward:Url` and `:Token`.
-- **Left out**: previews, prefetches and prerendering, known bots among the browser's counts, pages refused with 401 or 403.
+- **Left out**: previews, prefetches and prerendering, known bots among the browser's counts, pages refused with 401 or 403,
+  redirects and gone answers (410).
 
 A site behind a CDN that caches pages still counts people, not the bots the CDN answers. A site with no server at all can't collect.
 

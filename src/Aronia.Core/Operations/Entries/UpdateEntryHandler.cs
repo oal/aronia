@@ -192,7 +192,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 Target = target.ToResult(),
                 Draft = drafts.Count == 0 ? null : DraftInfo(drafts, drafts.Max(d => d.Draft!.Revision)),
                 Changes = [],
-                Warnings = await EntryLoader.WarningsAsync(ctx, type, current, ct).ConfigureAwait(false),
+                Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, current, ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
                 Links = new WriteLinks(null, null, null),
                 Undo = null,
                 Unchanged = true,

@@ -37,6 +37,7 @@ import {
   lineTarget,
   readOutline,
   readScrollTo,
+  type OutlineBlock,
   type OutlineMessage,
   type PlacedRegion,
   type ScrollAnchor,
@@ -311,7 +312,7 @@ const PRESSES = ["pointerdown", "mousedown", "pointerup", "mouseup"] as const;
  * opened over the page (`open` in `aronia:fields`, `aronia:opened`, `aronia:region`, M23), compares two frames
  * (`aronia:outline`, `aronia:scroll`, `aronia:scrollTo`, M24).
  */
-export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare"];
+export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks"];
 
 /**
  * What a static frame (a picture of the page, M24) says in its one `aronia:ready`: that it is static, and that it keeps its
@@ -474,6 +475,10 @@ html[data-aronia-overlay] [data-aronia-editing],html[data-aronia-overlay] [data-
 #aronia-regions>.aronia-link-hint[data-on]{opacity:1;transition:opacity var(--aronia-region-fade-in,.12s) var(--aronia-region-delay,80ms)}
 #aronia-regions>.aronia-compare-outline{outline:2px solid var(--aronia-compare-after-color,#0f766e);outline-offset:3px;border-radius:2px}
 #aronia-regions>.aronia-compare-outline[data-style=dashed]{outline-style:dashed;outline-color:var(--aronia-compare-before-color,#b45309)}
+#aronia-regions>.aronia-compare-outline[data-block]{outline-width:1.5px;opacity:.55}
+#aronia-regions>.aronia-compare-outline[data-current]{outline-width:3px;opacity:1;background-color:color-mix(in srgb,var(--aronia-compare-after-color,#0f766e) 12%,transparent)}
+#aronia-regions>.aronia-compare-outline[data-style=dashed][data-current]{background-color:color-mix(in srgb,var(--aronia-compare-before-color,#b45309) 12%,transparent)}
+#aronia-regions>.aronia-compare-outline[data-fallback][data-current]{background-color:transparent}
 #aronia-regions>.aronia-compare-label{outline:none;padding:.1em .45em;border-radius:3px;background:var(--aronia-compare-after-color,#0f766e);color:#fff;font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap}
 #aronia-regions>.aronia-compare-label[data-style=dashed]{background:var(--aronia-compare-before-color,#b45309)}
 #aronia-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
@@ -1155,30 +1160,162 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       return true;
     });
   };
+  /**
+   * What each outline box covers, kept from the last full draw: scrolling only re-measures the regions already found
+   * (the page is searched again on an outline change, a mutation and a resize), so a page with many regions stays cheap.
+   */
+  let outlineTargets: { entry: string; region: Element | MarkRegion; box: HTMLElement }[] = [];
+  let outlineLabels: { entry: string; label: HTMLElement }[] = [];
+  const rectsOfRegion = (region: Element | MarkRegion): DOMRect[] => {
+    if (isMark(region)) return marks.boxes(region).filter((x) => x.width > 0 && x.height > 0);
+    return region.isConnected ? [region.getBoundingClientRect()].filter((x) => x.width > 0 && x.height > 0) : [];
+  };
+  /** Places the boxes and labels found by the last full draw where their regions are now (a sticky element moves with a page scroll). */
+  const placeOutlines = () => {
+    if (outline === null || outlineTargets.length === 0) return;
+    const topOf = new Map<string, DOMRect[]>();
+    for (const target of outlineTargets) {
+      const rects = rectsOfRegion(target.region);
+      if (rects.length === 0) {
+        target.box.style.display = "none";
+        continue;
+      }
+      if (target.box.style.display === "none") target.box.style.removeProperty("display");
+      place(target.box, rects);
+      const top = Math.min(...rects.map((x) => x.top));
+      const first = topOf.get(target.entry);
+      if (first === undefined || top < Math.min(...first.map((x) => x.top))) topOf.set(target.entry, rects);
+    }
+    for (const { entry, label } of outlineLabels) {
+      const first = topOf.get(entry);
+      if (first === undefined) {
+        label.style.display = "none";
+        continue;
+      }
+      if (label.style.display === "none") label.style.removeProperty("display");
+      const top = Math.min(...first.map((x) => x.top)) + win.scrollY;
+      const right = Math.max(...first.map((x) => x.right)) + win.scrollX;
+      const left = Math.min(...first.map((x) => x.left)) + win.scrollX;
+      const above = top - label.offsetHeight - 6;
+      label.toggleAttribute("data-inside", above < 0);
+      label.style.left = `${Math.max(left, right - label.offsetWidth)}px`;
+      label.style.top = `${above < 0 ? top + 4 : above}px`;
+    }
+  };
+  /** Block-level elements whose text a changed block or table row can name, inside a field's region (one scan of it). */
+  const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "PRE", "BLOCKQUOTE", "UL", "OL", "TABLE"]);
+  const blockElements = (entry: string, path: string, regions: readonly Placed[]): Element[] => {
+    const mine = [...new Set(regions.filter((r) => r.entry === entry && r.path === path).map((r) => r.element))].filter((el) => el.isConnected);
+    // The field's own region(s) hold the blocks: keep those that no other region of the field holds (linear in the page).
+    const own = new Set(mine);
+    const top = mine.filter((el) => {
+      for (let up = el.parentElement; up !== null; up = up.parentElement) if (own.has(up)) return false;
+      return true;
+    });
+    const out: Element[] = [];
+    const seen = new Set<Element>();
+    const add = (el: Element) => {
+      if (seen.has(el)) return;
+      seen.add(el);
+      out.push(el);
+      if (el.tagName === "TABLE") for (const row of el.querySelectorAll("tr")) if (!seen.has(row)) (seen.add(row), out.push(row));
+    };
+    const selector = "p,h1,h2,h3,h4,h5,h6,pre,blockquote,ul,ol,table";
+    for (const host of top) {
+      if (BLOCK_TAGS.has(host.tagName)) {
+        add(host);
+        continue;
+      }
+      for (const el of host.querySelectorAll(selector)) {
+        let topLevel = true;
+        for (let up = el.parentElement; up !== null && up !== host; up = up.parentElement) {
+          if (BLOCK_TAGS.has(up.tagName)) {
+            topLevel = false;
+            break;
+          }
+        }
+        if (topLevel) add(el);
+      }
+    }
+    return out;
+  };
+  /** A field's block elements by their text's fingerprint, in document order (linear in the field's size). */
+  const blockIndex = (entry: string, path: string, regions: readonly Placed[]): Map<string, Element[]> => {
+    const index = new Map<string, Element[]>();
+    for (const el of blockElements(entry, path, regions)) {
+      const text = fingerprint(el.textContent ?? "");
+      if (text.length === 0) continue;
+      const list = index.get(text);
+      if (list) list.push(el);
+      else index.set(text, [el]);
+    }
+    return index;
+  };
+  const findBlock = (entry: string | undefined, block: OutlineBlock, regions: readonly Placed[]): Element | null => {
+    const entries = entry !== undefined ? [entry] : [...new Set(regions.filter((r) => r.path === block.path).map((r) => r.entry))];
+    for (const at of entries) {
+      const el = blockIndex(at, block.path, regions).get(block.text)?.[block.occurrence];
+      if (el) return el;
+    }
+    return null;
+  };
   const drawOutlines = () => {
     for (const box of [...layer.querySelectorAll(".aronia-compare-outline,.aronia-compare-label")]) box.remove();
+    outlineTargets = [];
+    outlineLabels = [];
     if (outline === null || outline.entries.length === 0) return;
     const regions = allRegions();
     for (const want of outline.entries) {
-      let first: DOMRect[] | null = null;
       // A region found twice (an attribute and the mark in its own text, two changed paths of one component) is drawn once.
       const drawn = new Set<string>();
-      for (const r of outlinedRegions(want, regions)) {
-        const rects = (isMark(r.region) ? marks.boxes(r.region) : [r.region.getBoundingClientRect()]).filter((x) => x.width > 0 && x.height > 0);
-        if (rects.length === 0) continue;
+      const before = outlineTargets.length;
+      const addTarget = (entry: string, region: Element | MarkRegion, style: { block?: boolean; current?: boolean; fallback?: boolean } = {}) => {
+        const rects = rectsOfRegion(region);
+        if (rects.length === 0) return;
         const key = rects.map((x) => `${Math.round(x.left)},${Math.round(x.top)},${Math.round(x.width)},${Math.round(x.height)}`).join(";");
-        if (drawn.has(key)) continue;
+        if (drawn.has(key)) return;
         drawn.add(key);
         const box = doc.createElement("div");
         box.className = "aronia-compare-outline";
-        box.setAttribute("data-style", outline.style);
-        box.setAttribute("data-entry", want.entry);
+        box.setAttribute("data-style", outline!.style);
+        box.setAttribute("data-entry", entry);
+        if (style.block === true) box.setAttribute("data-block", "");
+        if (style.current === true) box.setAttribute("data-current", "");
+        if (style.fallback === true) box.setAttribute("data-fallback", "");
         layer.appendChild(box);
         place(box, rects);
-        if (first === null || Math.min(...rects.map((x) => x.top)) < Math.min(...first.map((x) => x.top))) first = rects;
+        outlineTargets.push({ entry, region, box });
+      };
+      const blocks = want.blocks ?? [];
+      const blockPaths = new Set(blocks.map((b) => b.path));
+      const pathFilter = want.paths === undefined ? (blocks.length > 0 ? [] : undefined) : want.paths.filter((p) => !blockPaths.has(p));
+      const normal = pathFilter === undefined ? outlinedRegions(want, regions) : pathFilter.length > 0 ? outlinedRegions({ entry: want.entry, paths: pathFilter }, regions) : [];
+      for (const r of normal) {
+        const current = want.currentPath !== undefined && pathWithin(r.path, want.currentPath);
+        addTarget(want.entry, r.region, { current });
+      }
+      if (blocks.length > 0) {
+        const indexes = new Map<string, Map<string, Element[]>>();
+        const indexOf = (path: string) => {
+          let index = indexes.get(path);
+          if (!index) {
+            index = blockIndex(want.entry, path, regions);
+            indexes.set(path, index);
+          }
+          return index;
+        };
+        const missing = new Map<string, boolean>();
+        blocks.forEach((block, i) => {
+          const el = indexOf(block.path).get(block.text)?.[block.occurrence];
+          if (el) addTarget(want.entry, el, { block: true, current: want.current === i });
+          else missing.set(block.path, (missing.get(block.path) ?? false) || want.current === i);
+        });
+        for (const [path, current] of missing) {
+          for (const r of outlinedRegions({ entry: want.entry, paths: [path] }, regions)) addTarget(want.entry, r.region, { current, fallback: true });
+        }
       }
       const text = outline.labels[want.entry];
-      if (first !== null && text !== undefined && text.length > 0) {
+      if (text !== undefined && text.length > 0 && outlineTargets.length > before) {
         // One label per entry, above its first region's right end (clear of the text a region usually starts with, as a
         // name above a bio), inside it only where there is no room above (the page's top edge).
         const label = doc.createElement("div");
@@ -1187,23 +1324,35 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
         label.setAttribute("data-entry", want.entry);
         label.textContent = text;
         layer.appendChild(label);
-        const top = Math.min(...first.map((x) => x.top)) + win.scrollY;
-        const right = Math.max(...first.map((x) => x.right)) + win.scrollX;
-        const left = Math.min(...first.map((x) => x.left)) + win.scrollX;
-        const above = top - label.offsetHeight - 6;
-        label.toggleAttribute("data-inside", above < 0);
-        label.style.left = `${Math.max(left, right - label.offsetWidth)}px`;
-        label.style.top = `${above < 0 ? top + 4 : above}px`;
+        outlineLabels.push({ entry: want.entry, label });
       }
     }
+    placeOutlines();
   };
   const line = () => win.innerHeight * REFERENCE_LINE;
   const scrollRange = () => Math.max(1, root.scrollHeight - win.innerHeight);
+  // A region in a sticky or fixed element doesn't scroll with the page, so it can't anchor what two pages share.
+  const stickyCache = new WeakMap<Element, boolean>();
+  const isStickyOrFixed = (element: Element): boolean => {
+    const known = stickyCache.get(element);
+    if (known !== undefined) return known;
+    let found = false;
+    for (let at: Element | null = element; at !== null && at !== doc.documentElement; at = at.parentElement) {
+      const position = win.getComputedStyle(at).position;
+      if (position === "sticky" || position === "fixed") {
+        found = true;
+        break;
+      }
+    }
+    stickyCache.set(element, found);
+    return found;
+  };
   /** Every region on the page as anchors measure it: the viewport's coordinates, with its text's fingerprint. */
   const placed = (): PlacedRegion[] => {
     const regions = allRegions();
     const held = holders(regions);
     return regions.flatMap((r) => {
+      if (isStickyOrFixed(r.element)) return [];
       const rect = rectOf(r.region);
       return rect ? [{ entry: r.entry, path: r.path, occurrence: r.occurrence, text: textOf(r, held), top: rect.y, height: rect.height }] : [];
     });
@@ -1241,15 +1390,34 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
    */
   const scrollToPosition = (target: ScrollToMessage) => {
     let top: number | null = null;
-    if (target.entry !== undefined) {
+    if (target.entry !== undefined || target.block !== undefined) {
       const regions = allRegions();
-      const want = outline?.entries.find((e) => e.entry === target.entry);
-      const found = [...(want ? outlinedRegions(want, regions) : []), ...regions.filter((r) => r.entry === target.entry)];
-      for (const r of found) {
-        const rect = rectOf(r.region);
-        if (rect === null) continue;
-        top = win.scrollY + rect.y - win.innerHeight * REVEAL_LINE;
-        break;
+      if (target.block !== undefined) {
+        const el = findBlock(target.entry, target.block, regions);
+        const rect = el ? rectOf(el) : null;
+        if (el && rect !== null) top = win.scrollY + rect.y - win.innerHeight * REVEAL_LINE;
+        else if (target.entry !== undefined && target.block.path.length > 0) {
+          const field = outlinedRegions({ entry: target.entry, paths: [target.block.path] }, regions);
+          const at = field.map((r) => rectOf(r.region)).find((r) => r !== null) ?? null;
+          if (at !== null) top = win.scrollY + at.y - win.innerHeight * REVEAL_LINE;
+        }
+      }
+      if (top === null && target.entry !== undefined) {
+        const want = outline?.entries.find((e) => e.entry === target.entry);
+        if (target.path !== undefined && target.path.length > 0) {
+          const field = [...(want ? outlinedRegions({ entry: target.entry, paths: [target.path] }, regions) : []), ...regions.filter((r) => r.entry === target.entry && r.path === target.path)];
+          const at = field.map((r) => rectOf(r.region)).find((r) => r !== null) ?? null;
+          if (at !== null) top = win.scrollY + at.y - win.innerHeight * REVEAL_LINE;
+        }
+        if (top === null) {
+          const found = [...(want ? outlinedRegions(want, regions) : []), ...regions.filter((r) => r.entry === target.entry)];
+          for (const r of found) {
+            const rect = rectOf(r.region);
+            if (rect === null) continue;
+            top = win.scrollY + rect.y - win.innerHeight * REVEAL_LINE;
+            break;
+          }
+        }
       }
       if (top === null) return;
     } else {
@@ -1358,6 +1526,16 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       : null;
   // Watched only where marks matter: in the admin's pane (where the reads carry them), or a page that had some at mount.
   if (linked || marks.found) observer?.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [...MARKED_ATTRIBUTES] });
+  // The compare outlines are placed again at most once per animation frame, whether the page itself scrolled (a sticky
+  // or fixed element's region moves with it) or an element inside it did.
+  let outlineFrame: number | null = null;
+  const placeOutlinesSoon = () => {
+    if (outline === null || outlineFrame !== null) return;
+    outlineFrame = win.requestAnimationFrame(() => {
+      outlineFrame = null;
+      placeOutlines();
+    });
+  };
   // Boxes are in page coordinates: a scroll inside the page (or of a fixed element) or a resize moves what they cover.
   const onScroll = (event?: Event) => {
     postRegion();
@@ -1370,8 +1548,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       drawLit();
       drawHover();
       drawLinkHint();
-      if (outline !== null && inner) drawOutlines();
     });
+    placeOutlinesSoon();
   };
   // The page got another size while a field is open over it (a drawer, the keyboard): its region stays in view.
   const onResize = () => {
@@ -1470,6 +1648,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     win.removeEventListener("blur", onBlur);
     root.removeAttribute("data-aronia-overlay");
     win.cancelAnimationFrame(settle);
+    if (outlineFrame !== null) win.cancelAnimationFrame(outlineFrame);
     root.removeAttribute("data-aronia-settled");
     for (const type of ["pointerdown", "keydown"] as const) doc.removeEventListener(type, claim, true);
     win.removeEventListener("focus", claim);

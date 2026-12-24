@@ -6,7 +6,7 @@ namespace Aronia.Cli.Plans;
 
 /// <summary>
 /// A plan file (docs/spec/08-agents.md#plans), YAML or JSON, read into the plan document <c>plans.apply</c> takes:
-/// <c>{ "$markdown": "@texts/hello.md" }</c> becomes the file's Markdown, and <c>{ "$asset": "@files/hero.jpg" }</c> a local
+/// <c>{ "$markdown": "@texts/hello.md" }</c> becomes the file's Markdown, <c>{ "$html": "@texts/page.html" }</c> the file's HTML, and <c>{ "$asset": "@files/hero.jpg" }</c> a local
 /// file that applying the plan uploads (<see cref="PlanAssets"/>), as does a blob field's <c>{ "$blob": "@files/hero.jpg" }</c>. File references are relative to the plan's
 /// folder (or, for <c>$asset</c> and <c>$blob</c> when <c>--files</c> is given, that folder) and never leave it: no absolute path, drive or <c>..</c> (the domain core refuses those too), and no symbolic
 /// link that resolves outside the folder.
@@ -75,6 +75,8 @@ internal static class PlanFile
                     Hint: "Name a file with { $asset: \"@files/hero.jpg\" } or { $blob: \"@files/hero.jpg\" }, relative to the plan's folder or the folder --files names."));
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue value && value.TryGetValue<string>(out var text) && IsFileReference(text):
                 return new JsonObject { ["$markdown"] = ReadReference(text, planFolder, display) };
+            case JsonObject o when o.Count == 1 && o["$html"] is JsonValue htmlValue && htmlValue.TryGetValue<string>(out var htmlText) && IsHtmlFileReference(htmlText):
+                return new JsonObject { ["$html"] = ReadReference(htmlText, planFolder, display) };
             case JsonObject o when o["$blob"] is JsonValue blobFile && blobFile.TryGetValue<string>(out var local) && local.Length > 1 && local[0] == '@':
             {
                 // A blob field's value from a file (what export writes): uploaded when the plan is applied.
@@ -104,6 +106,11 @@ internal static class PlanFile
     public static bool IsFileReference(string value) =>
         value.Length > 1 && value[0] == '@' && !value.Any(char.IsWhiteSpace)
         && (value.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? value.Length > 4 : value.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase) && value.Length > 10);
+
+    /// <summary>The core's rule (Aronia.Plans.PlanOperations.IsHtmlFileReference): <c>@</c> and a path without whitespace ending in .html or .htm.</summary>
+    public static bool IsHtmlFileReference(string value) =>
+        value.Length > 1 && value[0] == '@' && !value.Any(char.IsWhiteSpace)
+        && (value.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ? value.Length > 5 : value.EndsWith(".htm", StringComparison.OrdinalIgnoreCase) && value.Length > 4);
 
     /// <summary>Reads a file reference's Markdown, refusing paths that aren't relative or that leave the plan's folder.</summary>
     public static string ReadReference(string reference, string folder, string display) => File.ReadAllText(ResolveReference(reference, folder, display), Encoding.UTF8);

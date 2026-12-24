@@ -230,7 +230,7 @@ public sealed partial record ChainCard : IPart
 [Component("byline", Standalone = true)]
 public sealed partial record Byline : IPart
 {
-    [Title]
+    [Title, Searchable(SearchWeight.B)]
     public string? Text { get; init; }
 
     [RenamedFrom("who")]

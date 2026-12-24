@@ -424,11 +424,17 @@ describe("the picker's Create new", () => {
     fireEvent.click(await within(picker).findByRole("button", { name: "Create new…" }));
     const step = await within(picker).findByTestId("create-step");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "About us" } });
-    expect(within(step).getByRole("textbox", { name: "Slug" })).toHaveProperty("value", "about-us");
+    const slug = within(step).getByRole("textbox", { name: "Slug" });
+    expect(slug).toHaveProperty("value", "about-us");
+    fireEvent.change(slug, { target: { value: "About.us" } });
+    expect(within(step).getByText(/Use lowercase letters, digits, hyphens \(-\) and underscores \(_\), starting and ending with a letter or digit\./)).toBeTruthy();
+    expect(within(step).getByRole<HTMLButtonElement>("button", { name: "Create" }).disabled).toBe(true);
+    fireEvent.change(slug, { target: { value: "about_us--2" } });
+    expect(within(step).queryByText(/Use lowercase letters/)).toBeNull();
     await waitFor(() => expect(step.textContent).toContain("Home"));
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(calls(h, "POST", `${BASE}/entries`)).toHaveLength(1));
-    expect(calls(h, "POST", `${BASE}/entries`)[0]!.body).toMatchObject({ type: "page", site: "main", parent: HOME, fields: { title: "About us", slug: "about-us" } });
+    expect(calls(h, "POST", `${BASE}/entries`)[0]!.body).toMatchObject({ type: "page", site: "main", parent: HOME, fields: { title: "About us", slug: "about_us--2" } });
     // A refusal shows as it comes, in the dialog.
     expect(await within(picker).findByText(/Stopped here\./)).toBeTruthy();
   });

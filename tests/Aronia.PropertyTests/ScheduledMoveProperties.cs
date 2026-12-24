@@ -31,8 +31,8 @@ public sealed record Edit(int Entry) : MoveChange;
 /// <summary>Takes a product, the story or a page with nothing below it down for good.</summary>
 public sealed record TakeForGood(int Entry) : MoveChange;
 
-/// <summary>A new manual redirect, from where a page will be after everything scheduled, or from a path of its own; or from everything below that.</summary>
-public sealed record RedirectFrom(int Page, int[]? Path, bool Below = false) : MoveChange;
+/// <summary>A new manual redirect, from where a page will be after everything scheduled, or from a path of its own; or from everything below that. A gone one answers 410 with no target.</summary>
+public sealed record RedirectFrom(int Page, int[]? Path, bool Below = false, bool Gone = false) : MoveChange;
 
 /// <summary>Takes a published redirect down for good.</summary>
 public sealed record TakeRedirect(int Redirect) : MoveChange;
@@ -89,7 +89,7 @@ public sealed class ScheduledMoveProperties
         (4, Gen.Select(Gen.Int[0, 5], Gen.Int[0, 6], (s, p) => (MoveChange)new MoveBelow(s, p))),
         (2, Gen.Int[0, 12].Select(e => (MoveChange)new Edit(e))),
         (1, Gen.Int[0, 5].Select(e => (MoveChange)new TakeForGood(e))),
-        (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 3].Array[1, 3], Gen.Int[0, 7], (e, path, how) => (MoveChange)new RedirectFrom(e, how % 2 == 0 ? path : null, how > 5))),
+        (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 3].Array[1, 3], Gen.Int[0, 7], Gen.Bool, (e, path, how, gone) => (MoveChange)new RedirectFrom(e, how % 2 == 0 ? path : null, how > 5, gone))),
         (1, Gen.Int[0, 3].Select(r => (MoveChange)new TakeRedirect(r))),
         (1, Gen.Select(Gen.Int[0, 3], Gen.Int[0, 2], (p, c) => (MoveChange)new MoveProduct(p, c))),
         (1, Gen.Select(Gen.Int[0, 2], Gen.Int[0, 3], (c, s) => (MoveChange)new AddProduct(c, s))),
@@ -200,7 +200,9 @@ public sealed class ScheduledMoveProperties
         _ => step.ToString(),
     };
 
-    private static string Print(MoveChange change) => change is RedirectFrom(var page, var path, var below) ? $"RedirectFrom {(path is null ? $"page {page}'s" : string.Join('/', path))}{(below ? "/*" : "")}" : change.ToString();
+    private static string Print(MoveChange change) => change is RedirectFrom(var page, var path, var below, var gone)
+        ? $"{(gone ? "Retire" : "RedirectFrom")} {(path is null ? $"page {page}'s" : string.Join('/', path))}{(below ? "/*" : "")}"
+        : change.ToString();
 
     /// <summary>The test model with products right below their category and stories right below their mount, so that both can meet pages of the tree.</summary>
     private sealed class ShortPaths : IContentModel
@@ -431,16 +433,15 @@ public sealed class ScheduledMoveProperties
                         var product = await CreateAsync(Product(Slugs[its], _categories[below]), id);
                         changes.AddRange([new(product, What.Slug, Slugs[its]), new(product, What.Place, _categories[below])]);
                         continue;
-                    case RedirectFrom(var which, var path, var all):
+                    case RedirectFrom(var which, var path, var all, var gone):
                         var last = _scheduled.Aggregate(_now, (world, s) => world.With(s.Changes));
                         var urls = Urls(last).Select(u => u.Url).Order(StringComparer.Ordinal).ToList();
                         var from = path is null ? urls[which % urls.Count] : "/" + string.Join('/', path.Select(n => Slugs[n]));
                         from += all && from != "/" ? "/*" : "";
-                        changes.Add(new(await CreateAsync(new JsonObject
-                        {
-                            ["type"] = "redirect", ["site"] = "main",
-                            ["fields"] = new JsonObject { ["from"] = from, ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/" } },
-                        }, id), What.Redirect, from));
+                        var fields = gone
+                            ? new JsonObject { ["from"] = from, ["status"] = 410 }
+                            : new JsonObject { ["from"] = from, ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.com/" } };
+                        changes.Add(new(await CreateAsync(new JsonObject { ["type"] = "redirect", ["site"] = "main", ["fields"] = fields }, id), What.Redirect, from));
                         continue;
                     case TakeRedirect(var n):
                         var live = _now.Redirects.Keys.Where(r => !changes.Concat(_scheduled.SelectMany(s => s.Changes)).Any(c => c.Entry == r)).Order(StringComparer.Ordinal).ToList();

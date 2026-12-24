@@ -44,8 +44,20 @@ internal static class Publishing
         docs?.Any(d => (siteId is null || d.SiteId is null || d.SiteId == siteId) && chain.Contains(d.Locale)) == true;
 
     /// <summary>The required references of the content an entry will be live with, by where it will be. They take a walk of all its content.</summary>
-    public static IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> RequiredReferences(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live) =>
-        [.. live.SelectMany(key => ValueWalker.References(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(after, key.Locale))).Where(r => r.Required).Select(r => (key, r)))];
+    public static IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> RequiredReferences(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live)
+    {
+        var required = new List<(DocumentKey Key, ReferenceOccurrence Ref)>();
+        foreach (var key in live)
+        {
+            var values = after.Type.Upgrade(PublishedValues(after, key.Locale));
+            // A manual redirect's target is a reference like a required field's while it isn't gone (410 has no target).
+            var redirectTarget = after.Type.IsRedirect && RedirectRules.TargetRequired(values);
+            required.AddRange(ValueWalker.References(ctx.Schema, after.Type, values)
+                .Where(r => r.Required || (redirectTarget && RedirectRules.IsTargetReference(r)))
+                .Select(r => (key, r)));
+        }
+        return required;
+    }
 
     /// <summary>
     /// Required means required in published content too: in every locale where the entry will be live, each required

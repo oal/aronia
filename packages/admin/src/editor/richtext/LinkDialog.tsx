@@ -1,7 +1,7 @@
 // A link in rich text (docs/spec/13-admin.md#rich-text): internal (an entry through the entry picker, with Create new)
-// or external (an address, checked with `isSafeHref`, as the core checks it), with an optional title. Opened from the
-// toolbar, Mod-K or the link bar under the toolbar; edits or removes the link around the cursor, or adds one to the
-// selected text (or to text typed here when nothing is selected).
+// or external (an address, checked with `isSafeHref`, as the core checks it), with an optional title and the choice of
+// a new tab. Opened from the toolbar, Mod-K or the link bar under the toolbar; edits or removes the link around the
+// cursor, or adds one to the selected text (or to text typed here when nothing is selected).
 import { useId, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isSafeHref } from "@aronia-cms/richtext";
@@ -14,8 +14,8 @@ import type { LinkRef } from "./schema.js";
 
 /** A link mark's attributes, as the format has them. */
 export type LinkAttrs =
-  | { kind: "external"; href: string; title?: string | undefined; ref?: undefined; anchor?: undefined; query?: undefined }
-  | { kind: "internal"; ref: LinkRef; title?: string | undefined; anchor?: string | undefined; query?: string | undefined; href?: undefined };
+  | { kind: "external"; href: string; title?: string | undefined; newTab?: boolean | undefined; ref?: undefined; anchor?: undefined; query?: undefined }
+  | { kind: "internal"; ref: LinkRef; title?: string | undefined; newTab?: boolean | undefined; anchor?: string | undefined; query?: string | undefined; href?: undefined };
 
 export function linkName(link: LinkAttrs, untitled: string): string {
   if (link.kind === "external") return link.href;
@@ -93,6 +93,7 @@ function LinkForm({
   const [title, setTitle] = useState(current?.title ?? "");
   const [anchor, setAnchor] = useState(current?.kind === "internal" ? (current.anchor ?? "") : "");
   const [query, setQuery] = useState(current?.kind === "internal" ? (current.query ?? "") : "");
+  const [newTab, setNewTab] = useState(current?.newTab === true);
   const [text, setText] = useState("");
   const [picking, setPicking] = useState(false);
   const name = useId();
@@ -109,10 +110,11 @@ function LinkForm({
     if (!valid) return;
     // Attributes the other kind or an earlier value had are cleared with undefined: TipTap's setMark keeps old attrs.
     const titleValue = title.trim().length > 0 ? title.trim() : undefined;
+    const newTabValue = newTab ? true : undefined;
     const link: LinkAttrs =
       kind === "internal"
-        ? { kind: "internal", ref: ref!, title: titleValue, anchor: anchor.length > 0 ? anchor : undefined, query: query.length > 0 ? query : undefined, href: undefined }
-        : { kind: "external", href: trimmed, title: titleValue, ref: undefined, anchor: undefined, query: undefined };
+        ? { kind: "internal", ref: ref!, title: titleValue, newTab: newTabValue, anchor: anchor.length > 0 ? anchor : undefined, query: query.length > 0 ? query : undefined, href: undefined }
+        : { kind: "external", href: trimmed, title: titleValue, newTab: newTabValue, ref: undefined, anchor: undefined, query: undefined };
     onApply(link, needsText ? text.trim() : null);
   };
   return (
@@ -195,6 +197,10 @@ function LinkForm({
         </label>
         <input id={titleId} className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
       </div>
+      <label className="radio">
+        <input type="checkbox" checked={newTab} onChange={(e) => setNewTab(e.target.checked)} />
+        <span>{t("rt.link.newTab")}</span>
+      </label>
       <div className="dialog-actions">
         {current ? (
           <Button variant="danger" onPress={onRemove} className="rt-link-remove">

@@ -31,7 +31,7 @@ export function ReviewLink({ mark, children }: { mark: LinkMark; children: React
 
 /**
  * Where a link goes, after its text: an external one's whole address (or its host, `show="host"`), an internal one's entry
- * with the query and anchor, and the link's title. Nothing when the text says it already.
+ * with the query and anchor, and the link's title; then that it opens in a new tab. Nothing when the text says it already.
  */
 export function LinkNote({ run, titles, show = "address" }: { run: LinkRun; titles?: EntryTitles | undefined; show?: "address" | "host" }) {
   const { t } = useI18n();
@@ -48,12 +48,14 @@ export function LinkNote({ run, titles, show = "address" }: { run: LinkRun; titl
     if (where) said.push(where);
   }
   if (show === "address" && attrs.title) said.push(t("diff.linkTitle", { title: attrs.title }));
+  const goes = said.length > 0;
+  if (show === "address" && attrs.newTab === true) said.push(t("diff.newTab"));
   if (said.length === 0) return null;
   return (
     <>
       {" "}
       <span className="link-note" data-testid="link-note">
-        <span className="visually-hidden">{t("diff.goesTo")} </span>({said.join(", ")})
+        {goes ? <span className="visually-hidden">{t("diff.goesTo")} </span> : null}({said.join(", ")})
       </span>
     </>
   );

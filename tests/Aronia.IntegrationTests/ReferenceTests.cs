@@ -12,9 +12,9 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class ReferenceTests
 {
-    private static JsonObject InternalLink(string target, string text = "the guide", string? anchor = null, string? query = null) => JsonNode.Parse($$"""
+    private static JsonObject InternalLink(string target, string text = "the guide", string? anchor = null, string? query = null, bool newTab = false) => JsonNode.Parse($$"""
         { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [
-          { "type": "text", "text": "{{text}}", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{target}}" }{{(anchor is null ? "" : $", \"anchor\": \"{anchor}\"")}}{{(query is null ? "" : $", \"query\": \"{query}\"")}} } } ] } ] } ] }
+          { "type": "text", "text": "{{text}}", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{target}}" }{{(anchor is null ? "" : $", \"anchor\": \"{anchor}\"")}}{{(query is null ? "" : $", \"query\": \"{query}\"")}}{{(newTab ? ", \"newTab\": true" : "")}} } } ] } ] } ] }
         """)!.AsObject();
 
     private static JsonObject LinkAttrs(JsonNode? body) => (JsonObject)body!["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!;
@@ -112,7 +112,7 @@ public sealed class ReferenceTests
         {
             ["tags"] = new JsonArray(draftTag, new JsonObject { ["id"] = liveTag }),
             ["related"] = draftPage,
-            ["body"] = InternalLink(root, "home"),
+            ["body"] = InternalLink(root, "home", newTab: true),
             ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = root, ["anchor"] = "#top", ["query"] = "a=1" },
         }));
 
@@ -126,6 +126,7 @@ public sealed class ReferenceTests
         Assert.Equal("article", (string?)fields["related"]!["type"]);
         Assert.Equal("/en?a=1#top", (string?)fields["callToAction"]!["url"]);
         Assert.Equal("/en", (string?)fields["body"]!["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!["ref"]!["sys"]!["url"]);
+        Assert.True((bool)fields["body"]!["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!["newTab"]!);
 
         var same = (await host.Authoring.PatchJson($"entries/{child}", new JsonObject { ["set"] = fields.DeepClone(), ["baseRevision"] = read["sys"]!["revision"]!.DeepClone() })).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)same["unchanged"]!, same.ToJsonString());
@@ -138,6 +139,7 @@ public sealed class ReferenceTests
         Assert.Equal("Live", (string?)published["tags"]![0]!["sys"]!["title"]);
         Assert.Equal("/en?a=1#top", (string?)published["callToAction"]!["url"]);
         Assert.Equal("/en", (string?)published["body"]!["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!["ref"]!["sys"]!["url"]);
+        Assert.True((bool)published["body"]!["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!["newTab"]!);
     }
 
     [Fact]

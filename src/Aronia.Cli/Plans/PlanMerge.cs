@@ -463,6 +463,16 @@ internal static class PlanMerge
                     return File.Exists(path) && ReadsAs(File.ReadAllText(path), doc, schema, links);
                 }
                 return ReadsAs(source, doc, schema, links);
+            case (JsonObject value, JsonObject { Count: 1 } html) when Text(html["$html"]) is { } htmlSource
+                && (Text(value["$markdown"]) is not null || (string?)value["type"] == "doc"):
+            {
+                if (PlanFile.IsHtmlFileReference(htmlSource))
+                {
+                    var path = PlanFile.ResolveReference(htmlSource, folder, display);
+                    return File.Exists(path) && ReadsHtmlAs(File.ReadAllText(path), value, schema, links);
+                }
+                return ReadsHtmlAs(htmlSource, value, schema, links);
+            }
             case (JsonObject a, JsonObject b):
                 return a.Select(p => p.Key).Union(b.Select(p => p.Key)).All(key => Equivalent(a[key], b[key], schema, folder, display, links));
             case (JsonArray a, JsonArray b):
@@ -567,6 +577,43 @@ internal static class PlanMerge
             }
         }
         return JsonNode.DeepEquals(Canonical(doc), Canonical(parsed.Document));
+    }
+
+    /// <summary>Whether HTML (or the written Markdown of the same document) reads back as the document (no unsupported constructs, the same nodes).</summary>
+    internal static bool ReadsHtmlAs(string html, JsonObject written, SchemaManifest schema, PlanLinks? links = null)
+    {
+        HtmlResult parsed;
+        try
+        {
+            parsed = Html.ToRichText(html);
+        }
+        catch (HtmlTooLargeException)
+        {
+            return false;
+        }
+        if (parsed.Unsupported.Count > 0)
+        {
+            return false;
+        }
+        var writtenDoc = written;
+        if (Text(written["$markdown"]) is { } markdown)
+        {
+            MarkdownResult md;
+            try
+            {
+                md = Markdown.ToRichText(markdown, keys: links is null ? null : key => links.IdOf(key));
+            }
+            catch (MarkdownTooLargeException)
+            {
+                return false;
+            }
+            if (md.Unsupported.Count > 0)
+            {
+                return false;
+            }
+            writtenDoc = md.Document;
+        }
+        return JsonNode.DeepEquals(Canonical(writtenDoc), Canonical(parsed.Document));
     }
 
     /// <summary>A document with each internal link's reference as its id, for comparing a read document with a parsed one.</summary>

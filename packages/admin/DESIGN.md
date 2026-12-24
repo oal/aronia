@@ -512,14 +512,24 @@ outlines the site's overlay draws, so the pair reads the same in the frame and a
 - **The bar** (`.compare-bar`): `--surface` along the top, back to the changeset (`.compare-back`, quiet, `arrowLeft`), the title
   at `--text-lg` with the changeset page's badges, and Reject… then Approve… (primary) at its end; each opens a dialog.
 - **The rail** (`.compare-rail`): 288 px of `--surface` on the left; *Reviewed n of m* over a 6 px `--cs` bar; each entry a
-  row with its tick and a button (title `--weight-semibold`, type and change in `--text-3`); the selected one on
-  `--accent-soft`, its pages under it in `--font-mono`, the current one with a `--border-strong` box. Under 760 px it isn't
-  drawn: two `SelectField`s (entry, page) and the progress line sit above the controls on `--surface` (`.compare-picker`), so
-  the frame starts near the top.
-- **The controls** (`.compare-toolbar`): `--surface-2`, the preview pane's segmented groups (`.preview-devices`) for layout, side
-  and width, then the two checkboxes; in flip mode *F flips* beside the side toggle in `--text-3`, the key a `<kbd>` with a
-  `--border-strong` edge, 2 px at the bottom; the unsynced note in `--attn` on a line of its own. A skip to the drawer
-  (`.compare-skip`, `--accent-solid`) shows only while focused, before the frames.
+  row with its tick and a button (title `--weight-semibold`, only standout badges — new, taken down, moved, changed again;
+  its type stays for assistive tech and where titles collide); the selected one on `--accent-soft`, its own address and one
+  collapsed "Used on N other pages" disclosure whose items lead with the page title and its path second. Under 760 px it
+  isn't drawn: two labelled `SelectField`s (entry, page) and the progress line sit above the controls on `--surface`
+  (`.compare-picker`), with the labels visually hidden to keep the phone's header compact, so the frame starts near the top.
+- **The controls** (`.compare-toolbar`): `--surface-2`. Its `.compare-toolbar-row` is one line from 1280 px (English and
+  Norwegian): previous / *Change n of m* / next; the view segment (`.compare-views`, hidden for an entry without a page);
+  Side by side / Flip or the Before/After toggle (`.preview-devices`); then, pushed right in `.compare-toolbar-end`, a
+  **Display** button opening a `.menu-popover` with Desktop/Phone (a single-choice section) and Outline changes / Scroll
+  together (a multiple-choice section), and the outlined **Reviewed, next entry** / **Checked, next entry** button (marked
+  `aria-disabled`, still focusable and inert, and explaining through `aria-describedby` when every entry is ticked). Key hints are not text in the bar: they are the buttons' native `title`
+  tooltips and `aria-keyshortcuts` (`K`, `J`, `F`), set on the elements through a ref because React Aria filters them, and
+  left out on touch. The unsynced note in `--attn` takes a line of its own. A skip to the drawer (`.compare-skip`,
+  `--accent-solid`) shows only while focused, before the frames.
+- **Change by change**: the text column or drawer marks the current change at `[data-change-key]`; in the text view every
+  field has padding (`.compare-diff-body .field-diff`, no shift as the mark moves) so the 2 px `--accent` ring clears its
+  label and text. A current table row is outlined (`tr[data-change-current]`), never filled, so the removed/added red/green
+  stays; the removed/added blocks keep their bars and background.
 - **The frames** (`.compare-frame`): `--radius-lg` cards with their label and address in a head; the site on `--canvas`, flush at
   Desktop, a shadowed card at Phone. In flip mode both share one grid cell and the hidden one is `visibility: hidden`, so it
   keeps its layout and scroll. A missing side is a dashed `--surface-2` placeholder (`.compare-placeholder`).
@@ -559,9 +569,18 @@ close button. It never leaves by itself and there is one at a time; use it only 
   `--added-line`; deleted words `<del>` on `--removed` in `--text-2`, struck through in `--removed-line`; each announces
   "inserted:"/"deleted:" from `data-mark` out of sight. A block added or removed whole keeps the diff's 3 px edge
   (`.block-added`, `.block-removed`); an edited block shows its words in its own element (`.block-edited`); runs of unchanged
-  blocks fold into a quiet `<details>` (`.block-same`).
+  blocks fold into a quiet `<details>` (`.block-same`). An inserted or deleted hard break shows `↵` in its inset box and
+  names "line break" for assistive technology; newlines inside changed code show the same `↵` and hidden words while keeping
+  the newline, and an edited code block is one `<pre><code>` without inline-code chips on its lines. Laid-out tables and
+  lists pair changed cells/items: tables use auto layout with a 9 rem minimum column width inside a keyboard-reachable
+  `.diff-table-scroll` region (a 2 px `--focus` ring on focus), so words aren't broken and the box scrolls instead of the
+  page at 320 px; cells have symmetric inline padding aligned with the header, and paired lists are `.block-list` with
+  removed/added item rows in `--removed`/`--added` padded inline by the same inset. Kept words whose formatting changed get
+  `.diff-mark-change` (dotted underline and 1 px amber box, in shape as well as colour) and a `.diff-change-note` label in
+  `--text-2` ("Formatting changed").
 - **Where a link goes** (`.link-note`, `ReviewText`): in parentheses after the link's text, `--text-sm` in `--text-2`, upright and
-  regular whatever the text's marks; inside `<ins>` or `<del>` when the link went or came whole.
+  regular whatever the text's marks; inside `<ins>` or `<del>` when the link went or came whole (a changed link target is
+  deleted and inserted with both addresses), and shown in paired cells and list items and on whole blocks, rows and items too.
 - **Thumbnails** (`.diff-thumb`): 96 px beside a file's facts (`.diff-file`) or an asset's title, file name and size
   (`.diff-asset`).
 - **Home's Recently published** (`#home-published`): a panel like Scheduled, each row ending in a quiet Compare link

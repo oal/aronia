@@ -332,6 +332,7 @@ describe("a static Astro build over the loader", () => {
     const search = `<aronia-search term="a <b>" locale="en" results="2">${result}</aronia-search>`;
     expect(elements("statistics/page")).toBe(`<aronia-statistics entry="0195-home" locale="en"></aronia-statistics><aronia-statistics missing="true"></aronia-statistics>${search}`);
     expect(elements("statistics/none")).toBe(`<aronia-statistics missing="true"></aronia-statistics>${search}`);
+    expect(elements("statistics/gone")).toBe(search);
     expect(elements("statistics/preview")).toBe(result);
     const statistics = scriptsOf(html("statistics/page"));
     expect(statistics).toContain("/__aronia/collect");

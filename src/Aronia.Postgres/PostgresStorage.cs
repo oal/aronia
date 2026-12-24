@@ -182,7 +182,8 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         // (ReadConnectionTests). Without it, closing a connection still rolls back a transaction left open.
         reads.ConnectionStringBuilder.NoResetOnClose = true;
         reads.ConnectionStringBuilder.MinPoolSize = Math.Min(reads.ConnectionStringBuilder.MinPoolSize, _readConnections);
-        var timeout = (int)(query?.StatementTimeout ?? Aronia.Query.QueryOptions.DefaultStatementTimeout).TotalMilliseconds;
+        var statementTimeout = query?.StatementTimeout ?? Aronia.Query.QueryOptions.DefaultStatementTimeout;
+        var timeout = (int)statementTimeout.TotalMilliseconds;
         if (timeout > 0)
         {
             var existing = reads.ConnectionStringBuilder.Options;
@@ -191,7 +192,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         }
         var plans = options.PlansOf(reads);
         _queryDataSource = reads.Build();
-        Query = new PostgresQueryStore(_queryDataSource, _dataSource, plans);
+        Query = new PostgresQueryStore(_queryDataSource, _dataSource, plans, statementTimeout);
         var claims = new NpgsqlDataSourceBuilder(options.ConnectionString);
         claims.ConnectionStringBuilder.SearchPath = options.Schema;
         claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;

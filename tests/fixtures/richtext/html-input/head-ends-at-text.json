@@ -1,0 +1,24 @@
+{
+  "description": "An optional </head> ends at bare text.",
+  "html": "<head><title>No</title>Body text",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Body text"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "element"
+  ]
+}

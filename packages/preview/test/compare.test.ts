@@ -261,3 +261,174 @@ describe("comparing two frames (M24)", () => {
     expect(fingerprint(`  ${stegaEncode("Hello", "a:en:p")}\n  world `)).toBe("Hello world");
   });
 });
+
+describe("changed blocks and sticky outlines (M24)", () => {
+  it("follows a sticky element when the page itself scrolls, once per frame and without searching the page again", () => {
+    page(`<nav id="sticky" data-aronia="a1:en:menu">Contents</nav>`);
+    const sticky = document.querySelector<HTMLElement>("#sticky")!;
+    at(sticky, 1200, 40);
+    vi.spyOn(sticky, "getBoundingClientRect").mockImplementation(() => {
+      const y = window.scrollY > 400 ? 20 : 1200 - window.scrollY;
+      return { x: 0, y, left: 0, top: y, width: 200, height: 40, right: 200, bottom: y + 40, toJSON: () => ({}) } as DOMRect;
+    });
+    send({ type: "aronia:outline", entries: [{ entry: "a1", paths: ["menu"] }], style: "solid", labels: {} });
+    const box = document.querySelector<HTMLElement>(".aronia-compare-outline")!;
+    expect(box.style.top).toBe("1200px");
+    (sticky.getBoundingClientRect as ReturnType<typeof vi.fn>).mockClear();
+    const queries = vi.spyOn(document, "querySelectorAll");
+    scrolled(500);
+    window.dispatchEvent(new Event("scroll"));
+    window.dispatchEvent(new Event("scroll"));
+    flush();
+    // Sticky at 20 px in the viewport, 500 px down the page.
+    expect(box.style.top).toBe("520px");
+    expect(sticky.getBoundingClientRect).toHaveBeenCalledTimes(1);
+    expect(queries.mock.calls.some(([selector]) => selector === "[data-aronia]")).toBe(false);
+  });
+
+  it("outlines the changed blocks inside a rich text field's region, the current one stronger, falling back to the field when one isn't found", () => {
+    const by = page(`<div id="rich" data-aronia="a2:en:body"><p id="b1">First changed paragraph</p><p id="b2">Second changed paragraph</p><h2 id="b3">A changed heading</h2></div>`);
+    at(by("#rich"), 100, 800);
+    at(by("#b1"), 110, 40);
+    at(by("#b2"), 160, 40);
+    at(by("#b3"), 210, 40);
+    send({
+      type: "aronia:outline",
+      entries: [
+        {
+          entry: "a2",
+          paths: ["body"],
+          blocks: [
+            { path: "body", text: "First changed paragraph", occurrence: 0 },
+            { path: "body", text: "Second changed paragraph", occurrence: 0 },
+          ],
+          current: 1,
+        },
+      ],
+      style: "solid",
+      labels: { a2: "Article" },
+    });
+    const boxes = [...document.querySelectorAll<HTMLElement>(".aronia-compare-outline")];
+    expect(boxes).toHaveLength(2);
+    expect(boxes.every((b) => b.hasAttribute("data-block"))).toBe(true);
+    expect(boxes.map((b) => b.style.top)).toEqual(["110px", "160px"]);
+    expect(boxes.map((b) => b.hasAttribute("data-current"))).toEqual([false, true]);
+    expect(document.querySelector(".aronia-compare-label")?.textContent).toBe("Article");
+    // A block that isn't found falls back to the field's region outline, marked current if it was the current block.
+    send({
+      type: "aronia:outline",
+      entries: [{ entry: "a2", paths: ["body"], blocks: [{ path: "body", text: "Gone from this page", occurrence: 0 }], current: 0 }],
+      style: "dashed",
+      labels: {},
+    });
+    const fallback = [...document.querySelectorAll<HTMLElement>(".aronia-compare-outline")];
+    expect(fallback).toHaveLength(1);
+    expect(fallback[0]!.hasAttribute("data-block")).toBe(false);
+    expect(fallback[0]!.hasAttribute("data-current")).toBe(true);
+    expect(fallback[0]!.hasAttribute("data-fallback")).toBe(true);
+    expect(fallback[0]!.style.top).toBe("100px");
+    expect(fallback[0]!.getAttribute("data-style")).toBe("dashed");
+    // The fallback is only outlined, never filled, even when it is the current change.
+    expect(document.head.querySelector("style")?.textContent).toContain("[data-fallback][data-current]{background-color:transparent}");
+    // A side with no blocks (a one-sided change's other side) outlines nothing of the field.
+    send({ type: "aronia:outline", entries: [{ entry: "a2", paths: [], blocks: [] }], style: "dashed", labels: {} });
+    expect(document.querySelectorAll(".aronia-compare-outline")).toHaveLength(0);
+  });
+
+  it("outlines a changed component's own field regions by its address, marked current, without outlining the whole rich text", () => {
+    const by = page(`<div id="rich2" data-aronia="a2:en:body"><p id="b1">A paragraph</p></div><div id="comp" data-aronia="a2:en:body[k:q1].text"><p id="ct">Quoted text</p></div>`);
+    at(by("#rich2"), 100, 500);
+    at(by("#b1"), 110, 40);
+    at(by("#comp"), 700, 120);
+    at(by("#ct"), 710, 60);
+    send({ type: "aronia:outline", entries: [{ entry: "a2", paths: ["body[k:q1]"], currentPath: "body[k:q1]" }], style: "solid", labels: {} });
+    const boxes = [...document.querySelectorAll<HTMLElement>(".aronia-compare-outline")];
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]!.style.top).toBe("700px");
+    expect(boxes[0]!.hasAttribute("data-current")).toBe(true);
+    // With a changed block in the same field too, the component path and the block both outline.
+    send({
+      type: "aronia:outline",
+      entries: [{ entry: "a2", paths: ["body[k:q1]"], blocks: [{ path: "body", text: "A paragraph", occurrence: 0 }], current: 0 }],
+      style: "solid",
+      labels: {},
+    });
+    expect([...document.querySelectorAll<HTMLElement>(".aronia-compare-outline")].map((b) => b.style.top).sort((a, b) => parseFloat(a) - parseFloat(b))).toEqual(["110px", "700px"]);
+  });
+
+  it("finds a changed table row by its text and scrolls to a named block (falling back to its field)", () => {
+    const by = page(`<div id="rich" data-aronia="a2:en:body"><table id="t"><tr id="h"><th>Heading</th></tr><tr id="r1"><td>One</td><td>Two</td></tr><tr id="r2"><td>Three</td><td>Four</td></tr></table></div>`);
+    at(by("#rich"), 100, 600);
+    at(by("#t"), 100, 200);
+    at(by("#h"), 100, 40);
+    at(by("#r1"), 140, 40);
+    at(by("#r2"), 180, 40);
+    send({
+      type: "aronia:outline",
+      entries: [{ entry: "a2", paths: ["body"], blocks: [{ path: "body", text: "OneTwo", occurrence: 0 }], current: 0 }],
+      style: "solid",
+      labels: {},
+    });
+    const box = document.querySelector<HTMLElement>(".aronia-compare-outline")!;
+    expect(box.hasAttribute("data-block")).toBe(true);
+    expect(box.style.top).toBe("140px");
+    // Scroll to the second row by its text.
+    send({ type: "aronia:scrollTo", anchors: [], ratio: 0, entry: "a2", block: { path: "body", text: "ThreeFour", occurrence: 0 } });
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 180 - 150, left: 0, behavior: "instant" });
+    // A block that isn't on this side falls back to the field's region.
+    send({ type: "aronia:scrollTo", anchors: [], ratio: 0, entry: "a2", block: { path: "body", text: "Not here", occurrence: 0 } });
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 100 - 150 < 0 ? 0 : 100 - 150, left: 0, behavior: "instant" });
+    // Scrolling to a field by its path.
+    send({ type: "aronia:scrollTo", anchors: [], ratio: 0, entry: "a2", path: "body" });
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 100 - 150 < 0 ? 0 : 100 - 150, left: 0, behavior: "instant" });
+  });
+
+  it("keeps a region in a sticky element from anchoring what two pages share", () => {
+    page(`<nav id="sticky" data-aronia="s1:en:menu" style="position:sticky;top:0">Contents</nav>`);
+    const sticky = document.querySelector<HTMLElement>("#sticky")!;
+    at(sticky, 200, 40);
+    send({ type: "aronia:outline", entries: [{ entry: "s1", paths: ["menu"] }], style: "solid", labels: {} });
+    scrolled(100);
+    window.dispatchEvent(new Event("wheel"));
+    window.dispatchEvent(new Event("scroll"));
+    flush();
+    const anchors = of("aronia:scroll")[0]!.anchors ?? [];
+    expect(anchors.some((a) => a.entry === "s1")).toBe(false);
+    expect(anchors.some((a) => a.entry === "a1")).toBe(true);
+  });
+
+  it("reads blocks strictly, caps their number, and ignores them from an older admin", () => {
+    const blocks = Array.from({ length: 100 }, (_, i) => ({ path: "body", text: `text ${i}`, occurrence: i }));
+    const outline = readOutline({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", blocks, current: 3 }], style: "solid", labels: {} }, 2)!;
+    expect(outline.entries[0]!.blocks).toHaveLength(64);
+    expect(outline.entries[0]!.current).toBe(3);
+    expect(readOutline({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", blocks: [{ path: "body", text: "x", occurrence: -1 }] }], style: "solid", labels: {} }, 2)).toBeNull();
+    expect(readOutline({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", blocks: [{ path: "", text: "x", occurrence: 0 }] }], style: "solid", labels: {} }, 2)).toBeNull();
+    expect(readOutline({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", blocks: [], current: 0 }], style: "solid", labels: {} }, 2)).toEqual({
+      type: "aronia:outline",
+      version: 2,
+      entries: [{ entry: "a1", blocks: [] }],
+      style: "solid",
+      labels: {},
+    });
+    expect(readOutline({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", paths: ["body[k:q]"], currentPath: "body[k:q]" }], style: "solid", labels: {} }, 2)?.entries[0]).toEqual({
+      entry: "a1",
+      paths: ["body[k:q]"],
+      currentPath: "body[k:q]",
+    });
+    expect(readOutline({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", currentPath: "" }], style: "solid", labels: {} }, 2)).toBeNull();
+    expect(readScrollTo({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, entry: "a1", path: "body", block: { path: "body", text: "x", occurrence: 0 } }, 2)).toEqual({
+      type: "aronia:scrollTo",
+      version: 2,
+      anchors: [],
+      ratio: 0,
+      entry: "a1",
+      path: "body",
+      block: { path: "body", text: "x", occurrence: 0 },
+    });
+    expect(readScrollTo({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, block: { path: "body", text: "", occurrence: 0 } }, 2)).toBeNull();
+    expect(readScrollTo({ type: "aronia:scrollTo", version: 2, anchors: [], ratio: 0, path: "" }, 2)).toBeNull();
+    // An older admin's message (no blocks, no current) still reads and outlines as before.
+    expect(readOutline({ type: "aronia:outline", version: 2, entries: [{ entry: "a1", paths: ["body"] }], style: "solid", labels: {} }, 2)?.entries[0]).toEqual({ entry: "a1", paths: ["body"] });
+  });
+});

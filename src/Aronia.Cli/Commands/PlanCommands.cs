@@ -26,15 +26,43 @@ internal static class PlanCommands
         var skipRefused = SkipRefusedFiles();
         var noWait = Common.NoWait();
         var noPublish = NoPublish();
+        var check = new Option<bool>("--check") { Description = "Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published; there is no transaction or dry-run limit (the host's Aronia:Plans:CheckStepLimit caps steps, 50,000 by default). Exits 5 when it finds problems." };
         var command = new Command("apply",
-            "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end.")
+            "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction or dry-run limit; the host's check step cap applies, no uploads).")
         {
-            plan, files, skipRefused, noWait, noPublish,
+            plan, files, skipRefused, noWait, noPublish, check,
         };
         var write = Common.WriteOptions.Add(command);
+        command.Validators.Add(result =>
+        {
+            if (result.GetValue(check) && result.GetValue(write.DryRun))
+            {
+                result.AddError("--check can't be combined with --dry-run: --check checks the plan without applying it, and needs no dry run.");
+            }
+            if (result.GetValue(check) && result.GetValue(write.Confirm) is not null)
+            {
+                result.AddError("--check can't be combined with --confirm: --check changes nothing, so it needs no confirmation.");
+            }
+            if (result.GetValue(check) && result.GetValue(write.IdempotencyKey) is not null)
+            {
+                result.AddError("--check can't be combined with --idempotency-key: --check is a read, so there is nothing to repeat.");
+            }
+            if (result.GetValue(check) && result.GetValue(noWait))
+            {
+                result.AddError("--check can't be combined with --no-wait: --check starts no run to wait for.");
+            }
+            if (result.GetValue(check) && result.GetValue(skipRefused))
+            {
+                result.AddError("--check can't be combined with --skip-refused-files: --check uploads no files, so none can be refused.");
+            }
+        });
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
             var document = WithoutPublish(PlanFile.Read(context, parse.GetValue(plan)!, parse.GetValue(files)), parse.GetValue(noPublish));
+            if (parse.GetValue(check))
+            {
+                return await CheckAsync(connection, document, ct).ConfigureAwait(false);
+            }
             return await ApplyAsync(connection, document, write.From(parse) with { Wait = !parse.GetValue(noWait) }, parse.GetValue(skipRefused), ct).ConfigureAwait(false);
         });
         return command;
@@ -91,6 +119,97 @@ internal static class PlanCommands
         return Exec.Print(connection.Output, result.Data, text: PlanText(result.Data));
     }
 
+    /// <summary><c>aronia apply --check</c>: checks the plan (plans.check) and exits 5 when it has problems.</summary>
+    private static async Task<int> CheckAsync(Connection connection, JsonObject document, CancellationToken ct)
+    {
+        // Files are not uploaded: their SHA-256 goes into the plan so plans.check can check everything else.
+        await PlanAssets.FillHashesAsync(document, ct).ConfigureAwait(false);
+        var result = await Exec.RunAsync(connection, "plans.check", new JsonObject { ["plan"] = document }, new ExecOptions(), ct).ConfigureAwait(false);
+        var text = PlanCheckText(result.Data);
+        Exec.Print(connection.Output, result.Data, text: text);
+        return (bool?)result.Data?["valid"] == true ? ExitCodes.Ok : ExitCodes.Conflict;
+    }
+
+    private static string PlanCheckText(JsonNode? data)
+    {
+        var text = new StringBuilder();
+        var valid = (bool?)data?["valid"] == true;
+        var count = (int?)data?["problemCount"] ?? 0;
+        var problems = data?["problems"]?.AsArray() ?? [];
+        if (valid)
+        {
+            text.Append("valid");
+        }
+        else
+        {
+            text.Append($"{count} {(count == 1 ? "problem" : "problems")}");
+            foreach (var problem in problems)
+            {
+                if (problem is not JsonObject p)
+                {
+                    continue;
+                }
+                var step = (int?)p["step"];
+                var path = (string?)p["path"] ?? "";
+                var message = (string?)p["message"] ?? "";
+                var stage = (bool?)p["publishOnly"] == true ? " (refused when publishing)" : "";
+                text.Append($"\n  {(step is { } s ? $"step {s}" : "plan")} {path}: {message}{stage}");
+            }
+            if (count > problems.Count)
+            {
+                text.Append($"\n  ({count} in all; showing the first {problems.Count})");
+            }
+        }
+        var warnings = data?["warnings"]?.AsArray() ?? [];
+        var warningCount = (int?)data?["warningCount"] ?? 0;
+        if (warningCount > 0)
+        {
+            text.Append($"\n{warningCount} publishing {(warningCount == 1 ? "warning" : "warnings")} (applying accepts the plan; publishing refuses it):");
+            foreach (var warning in warnings)
+            {
+                if (warning is not JsonObject w)
+                {
+                    continue;
+                }
+                var step = (int?)w["step"];
+                var path = (string?)w["path"] ?? "";
+                var message = (string?)w["message"] ?? "";
+                text.Append($"\n  {(step is { } s ? $"step {s}" : "plan")} {path}: {message}");
+            }
+            if (warningCount > warnings.Count)
+            {
+                text.Append($"\n  ({warningCount} in all; showing the first {warnings.Count})");
+            }
+        }
+        var keys = data?["unresolvedKeys"]?.AsArray() ?? [];
+        if (keys.Count > 0)
+        {
+            text.Append("\nkeys no step defines (applying looks them up in stored entries; not checked):");
+            foreach (var key in keys)
+            {
+                if (key is JsonObject k)
+                {
+                    text.Append($"\n  step {k["step"]} {k["path"]}: {k["key"]}");
+                }
+            }
+            var keyCount = (int?)data?["unresolvedKeyCount"] ?? keys.Count;
+            if (keyCount > keys.Count)
+            {
+                text.Append($"\n  ({keyCount} in all; showing the first {keys.Count})");
+            }
+        }
+        var notChecked = data?["notChecked"]?.AsArray() ?? [];
+        if (notChecked.Count > 0)
+        {
+            text.Append("\nnot checked:");
+            foreach (var item in notChecked)
+            {
+                text.Append($"\n  - {item}");
+            }
+        }
+        return text.ToString();
+    }
+
     /// <summary>A plan's dry run that leaves nothing behind: no changeset, nothing published, every step unchanged, nothing it couldn't dry-run.</summary>
     private static bool ChangesNothing(JsonNode? data) =>
         data?["steps"] is JsonArray steps && data["changeset"] is null && (bool?)data["published"] != true && data["run"] is null
@@ -141,7 +260,7 @@ internal static class PlanCommands
 
     private static Option<string?> Files() => new("--files")
     {
-        Description = "Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown files stay relative to the plan's folder.",
+        Description = "Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown and $html files stay relative to the plan's folder.",
         HelpName = "dir",
     };
 

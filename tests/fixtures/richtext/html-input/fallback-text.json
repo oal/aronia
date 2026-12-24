@@ -1,0 +1,69 @@
+{
+  "description": "noscript, textarea, select/option, object and video keep their fallback text.",
+  "html": "<noscript><p>ns</p></noscript>\n<textarea>ta &amp; text</textarea>\n<select><option>op1</option>\n<option>op2</option></select>\n<object>obj fallback</object>\n<video><p>vid fallback</p></video>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "ns"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "ta & text"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "op1"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "op2"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "obj fallback"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "vid fallback"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "element"
+  ]
+}

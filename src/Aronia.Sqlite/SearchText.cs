@@ -22,7 +22,7 @@ internal static class SearchText
     /// What is indexed for a text, with the stemmers it was made with: when either changes, the indexer builds every search
     /// document again. Count the number up for a change here, or to <see cref="SearchSections"/>' text.
     /// </summary>
-    public static string Version { get; } = "4/" + WordForms.Version;
+    public static string Version { get; } = "5/" + WordForms.Version;
 
     private const string English = "english";
     public const string Simple = "simple";
@@ -107,23 +107,23 @@ internal static class SearchText
 
     /// <summary>
     /// A document's words as they are indexed (<c>search_documents.tsv</c>; in the simple configuration, its
-    /// <c>words</c>): each searchable text on a line of its own, title first, which begins with its weight as a character the
-    /// index passes over (<see cref="Weights"/>).
+    /// <c>words</c>): each weight's text on a line of its own, title first, which begins with its weight as a character
+    /// the index passes over (<see cref="Weights"/>).
     /// </summary>
-    public static string Vector(JsonObject document, IReadOnlyList<SearchField> fields, string config)
+    public static string Vector(SearchDocumentText text, string config)
     {
         var vector = new StringBuilder();
         var terms = new Dictionary<string, string>(StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<char>>();
-        void Add(string? text, string weight)
+        void Add(string? body, string weight)
         {
-            if (text is null)
+            if (body is null)
             {
                 return;
             }
             vector.Append(Weights[weight[0] - 'A']);
-            foreach (var (start, end) in Words(text))
+            foreach (var (start, end) in Words(body))
             {
-                var word = text.AsSpan(start, end - start);
+                var word = body.AsSpan(start, end - start);
                 if (!terms.TryGetValue(word, out var term))
                 {
                     terms[word] = term = Term(config, word.ToString());
@@ -132,61 +132,21 @@ internal static class SearchText
             }
             vector.Append('\n');
         }
-        Add(Title(document), "A");
-        foreach (var field in fields)
+        foreach (var (weight, body) in text.Weighted)
         {
-            Add(Text(document, field), field.Weight);
+            Add(body, weight);
         }
         return vector.ToString();
     }
 
+    /// <summary>A document read with the schema's rules, as index words in <paramref name="config"/>.</summary>
+    public static string Vector(JsonObject document, SearchRules rules, string type, string config) =>
+        Vector(SearchTexts.Collect(document, rules, type), config);
+
+    /// <summary>Compatibility for top-level searchable fields: a document read with rules for <paramref name="fields"/>.</summary>
+    public static string Vector(JsonObject document, IReadOnlyList<SearchField> fields, string config) =>
+        Vector(document, SearchRules.Of("document", [.. fields]), "document", config);
+
     /// <summary>How a line of a vector begins, by weight (A, B, C, D).</summary>
     public const string Weights = "*+-.";
-
-    private static string? Title(JsonObject document) => TextOf((document["sys"] as JsonObject)?["title"]);
-
-    /// <summary>A field's text: a rich text's blocks, each with its text as it reads, joined by spaces.</summary>
-    private static string? Text(JsonObject document, SearchField field)
-    {
-        var value = (document["fields"] as JsonObject)?[field.Key];
-        if (!field.RichText)
-        {
-            return TextOf(value);
-        }
-        var blocks = new List<string>();
-        Collect(value, blocks);
-        return blocks.Count == 0 ? null : string.Join(' ', blocks);
-    }
-
-    private static void Collect(JsonNode? node, List<string> blocks)
-    {
-        switch (node)
-        {
-            case JsonObject parent:
-                if (parent["content"] is JsonArray children && children.Any(c => TypeOf(c) == "text"))
-                {
-                    blocks.Add(string.Concat(children.Select(c => TypeOf(c) switch { "text" => TextOf(c!["text"]), "hardBreak" => " ", _ => null })));
-                }
-                foreach (var (_, value) in parent)
-                {
-                    Collect(value, blocks);
-                }
-                break;
-            case JsonArray items:
-                foreach (var item in items)
-                {
-                    Collect(item, blocks);
-                }
-                break;
-        }
-    }
-
-    private static string? TypeOf(JsonNode? node) => node is JsonObject o && o["type"] is JsonValue type && type.TryGetValue<string>(out var name) ? name : null;
-
-    private static string? TextOf(JsonNode? value) => value switch
-    {
-        null => null,
-        JsonValue text when text.GetValueKind() == JsonValueKind.String => text.GetValue<string>(),
-        _ => value.ToJsonString(),
-    };
 }

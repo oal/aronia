@@ -486,12 +486,12 @@ public sealed class DocumentCutTests
         // When the selection keeps every searchable field, the returned document already holds the body and summary,
         // so no extra snippet document is read, nor for a text that isn't the document's as it is now.
         await Database.ExecuteAsync(host, "UPDATE aronia.search_documents SET snippet_etag = ''");
-        var allSearchable = await SearchAsync("heading,summary,body");
+        var allSearchable = await SearchAsync("heading,summary,body,sections,social,feature");
         Assert.Null(allSearchable.SnippetDocumentJson);
         Assert.Contains("zebralookup", allSearchable.Snippet!);
         Assert.Equal("How searching works.", (string?)Document(allSearchable.DocumentJson)["fields"]!["summary"]);
         // Keeping the body but omitting the summary still needs the searchable-fields document for the snippet source/section.
-        var bodyOnly = await SearchAsync("heading,body");
+        var bodyOnly = await SearchAsync("heading,body,sections,social,feature");
         Assert.Contains("zebralookup", bodyOnly.SnippetDocumentJson ?? bodyOnly.SnippetSource!.Text, StringComparison.Ordinal);
         Assert.Contains("zebralookup", bodyOnly.Snippet!);
 
@@ -504,7 +504,7 @@ public sealed class DocumentCutTests
         Assert.Equal("""{"field":"body","index":0,"heading":"The section","level":2}""", snippet["section"]!.ToJsonString());
 
         // Rich text included (all searchable fields selected): the snippet section comes from the returned document.
-        foreach (var select in new[] { "heading,summary,body", "heading,body" })
+        foreach (var select in new[] { "heading,summary,body,sections,social,feature", "heading,body,sections,social,feature" })
         {
             var body = (await host.Query.GetJson($"search?site=docs&q=zebralookup&select={select}&snippet=true")).Expect(HttpStatusCode.OK).Json;
             var withBody = Assert.Single(body["items"]!.AsArray(), i => (string?)i!["id"] == article)!;

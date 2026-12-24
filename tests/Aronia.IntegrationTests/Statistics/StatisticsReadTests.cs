@@ -201,6 +201,23 @@ public sealed class StatisticsReadTests
     }
 
     [Fact]
+    public async Task A_missing_address_with_an_underscore_is_not_its_twin_with_an_x()
+    {
+        await using var host = await StartAsync();
+        var home = await PageAsync(host, "home");
+        await CountAsync(host, [.. Missing("/a_b/child").Times(3), .. Missing("/axb/child").Times(3)]);
+        Assert.Equal(["/a_b/child:3", "/axb/child:3"], await PathsAsync(host, "site=main"));
+        var under = await PageAsync(host, "a_b", home);
+        await PageAsync(host, "child", under);
+        Assert.Equal(["/axb/child:3"], await PathsAsync(host, "site=main"));
+        Assert.Equal(["/a_b/child:True", "/axb/child:False"],
+            (await ReadAsync(host, "missing", "site=main&includeResolved=true"))["items"]!.AsArray().Select(m => $"{m!["path"]}:{(bool)m["resolves"]!}"));
+        await RedirectAsync(host, "/axb/child", home);
+        await FlushAsync(host);
+        Assert.Empty(await PathsAsync(host, "site=main"));
+    }
+
+    [Fact]
     public async Task A_missing_address_is_looked_up_as_the_visitor_s_url_had_it()
     {
         await using var host = await StartAsync();

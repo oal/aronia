@@ -297,6 +297,41 @@ describe("autosave", () => {
     expect(updates(fake)[0]!.body).toMatchObject({ set: { heading: "Blåbær på søndag", slug: "blab-r-pa-s-ndag" } });
   });
 
+  it("accepts underscores and repeated hyphens in a slug, and tells the author about a dot or upper case before saving it", async () => {
+    const fake = host();
+    await open(fake);
+    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Slug" });
+    fireEvent.change(slug, { target: { value: "Spring.garden" } });
+    expect(screen.getByRole("alert").textContent).toContain("Use lowercase letters, digits, hyphens (-) and underscores (_), starting and ending with a letter or digit. Changes save once valid.");
+    fireEvent.blur(slug);
+    expect(updates(fake)).toHaveLength(0);
+    fireEvent.change(slug, { target: { value: "reports_2023--q4" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.blur(slug);
+    await waitFor(() => expect(updates(fake)).toHaveLength(1));
+    expect(updates(fake)[0]!.body).toMatchObject({ set: { slug: "reports_2023--q4" } });
+  });
+
+  it("says nothing about a slug that is only half typed until the author leaves it", async () => {
+    const fake = host();
+    await open(fake);
+    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Slug" });
+    fireEvent.focus(slug);
+    fireEvent.change(slug, { target: { value: "hello-" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.blur(slug);
+    expect(screen.getByRole("alert").textContent).toContain("Use lowercase letters");
+    expect(updates(fake)).toHaveLength(0);
+  });
+
+  it("says a bad slug in Norwegian too", async () => {
+    const fake = host();
+    await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
+    const slug = await screen.findByRole("textbox", { name: "Adressenavn" });
+    fireEvent.change(slug, { target: { value: "Spring.garden" } });
+    expect(screen.getByRole("alert").textContent).toContain("Bruk små bokstaver, tall, bindestreker (-) og understreker (_), og start og slutt med en bokstav eller et tall. Endringer lagres når verdien er gyldig.");
+  });
+
   it("says Not saved when the connection fails, and Try again sends the same batch with the same key", async () => {
     const fake = host({ update: (_call, n) => (n === 1 ? { status: 503, body: { code: "unavailable", title: "Unavailable", status: 503 } } : undefined) });
     const heading = await open(fake);

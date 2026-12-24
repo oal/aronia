@@ -79,6 +79,54 @@ public sealed class ValueTests
         Assert.Contains(nested.Notes, w => w.Code == "markdownUnsupported" && w.Message.Contains("directive, at line 1, column 3", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Html_in_a_list_only_rich_text_field_is_refused_with_a_typed_problem_not_a_crash()
+    {
+        const string manifest = """
+            {
+              "formatVersion": 1, "hash": "sha256:listonly",
+              "sites": [ { "id": "main", "locales": ["en"], "defaultLocale": "en", "urlStrategy": "localePrefix" } ],
+              "types": [
+                { "key": "page", "name": "Page", "kind": "page", "localized": false, "titleField": "heading",
+                  "route": { "tokens": ["parent", "slug"], "tree": true },
+                  "fields": [
+                    { "key": "slug", "kind": "slug", "required": true, "builtIn": true },
+                    { "key": "heading", "kind": "text", "required": true },
+                    { "key": "body", "kind": "richText", "allow": { "nodes": ["bulletList"], "marks": [] } }
+                  ] }
+              ]
+            }
+            """;
+        var schema = ContentSchema.Parse(manifest);
+        var page = schema.FindType("page")!;
+        var normalizer = new ValueNormalizer(schema);
+        var ex = Assert.Throws<ProblemException>(() => normalizer.Normalize(page.FindField("body")!, new JsonObject { ["$html"] = "<ul><li>text</li></ul>" }, "/fields/body"));
+        Assert.Equal("fieldInvalid", ex.Problem.Reason);
+        Assert.Contains("body", ex.Problem.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Html_issues_after_the_limit_are_counted_and_lost_content_is_not_crowded_out()
+    {
+        var attrs = string.Concat(Enumerable.Range(0, 105).Select(i => $"on{i}=\"x\" "));
+        var (content, normalizer) = Normalize("content", new JsonObject { ["$html"] = $"<p {attrs}>text <img src=\"x\"></p>" }.ToJsonString());
+        Assert.Equal("text", (string?)content!["content"]![0]!["content"]![0]!["text"]);
+        Assert.Contains(normalizer.Notes, w => w.Code == "htmlUnsupported" && w.Message.Contains("image img", StringComparison.Ordinal));
+        Assert.Contains(normalizer.Notes, w => w.Code == "htmlUnsupported" && w.Message.Contains("more HTML construct", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Html_in_a_rich_text_field_converts_and_notes_what_it_dropped()
+    {
+        var (content, normalizer) = Normalize("content", """{ "$html": "<h2>Title</h2><p onclick=\"x\">Hi <span>there</span> <img src=\"x.png\" alt=\"Pic\"></p>" }""");
+        Assert.Equal("heading", (string?)content!["content"]![0]!["type"]);
+        Assert.Equal("paragraph", (string?)content["content"]![1]!["type"]);
+        Assert.Equal("Hi there", (string?)content["content"]![1]!["content"]![0]!["text"]);
+        Assert.Contains(normalizer.Notes, w => w.Code == "htmlUnsupported" && w.Message.Contains("attribute onclick", StringComparison.Ordinal));
+        Assert.Contains(normalizer.Notes, w => w.Code == "htmlUnsupported" && w.Message.Contains("element span", StringComparison.Ordinal));
+        Assert.Contains(normalizer.Notes, w => w.Code == "htmlUnsupported" && w.Message.Contains("image img", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("\"{0}\"")]
     [InlineData("{{ \"id\": \"{0}\" }}")]
@@ -178,6 +226,51 @@ public sealed class ValueTests
         // Replacing a component by its path keeps its key.
         var replaced = Drafts.Apply(current, Drafts.Prepare(Page, current, new JsonObject { ["sections[k:a1]"] = JsonNode.Parse("""{ "type": "hero", "fields": { "headline": "New" } }""") }, null, new ValueNormalizer(Schema)));
         Assert.Equal("a1", (string?)replaced.Snapshot["sections"]![0]!["key"]);
+    }
+
+    [Fact]
+    public void Component_keys_are_collected_and_checked_as_the_walker_finds_the_components()
+    {
+        var random = new Random(507);
+        for (var round = 0; round < 500; round++)
+        {
+            var values = Page.CreateDefaults();
+            values["sections"] = Sections(random, 0);
+            var walked = ValueWalker.Components(Schema, Page, values).ToList();
+            var keys = walked.Select(c => c.Key).OfType<string>().ToList();
+            Assert.True(ComponentKeys.Collect(Schema, Page, values).SetEquals(keys), values.ToJsonString());
+            Assert.Equal(walked.Select(c => c.Pointer), ComponentKeys.ByPointer(Schema, Page, values).Keys);
+
+            var seen = new HashSet<string>();
+            if (walked.FirstOrDefault(c => c.Key is { } key && !seen.Add(key)) is { } second)
+            {
+                var e = Assert.Throws<ProblemException>(() => ComponentKeys.CheckUnique(Schema, Page, values));
+                Assert.Equal(second.Pointer + "/key", e.Problem.Errors[0].Pointer);
+            }
+            else
+            {
+                ComponentKeys.CheckUnique(Schema, Page, values);
+            }
+        }
+
+        static JsonArray Sections(Random random, int depth)
+        {
+            var list = new JsonArray();
+            for (var i = random.Next(0, 4); i > 0; i--)
+            {
+                var item = new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "x" } };
+                if (depth < 3 && random.Next(2) == 0)
+                {
+                    item = new JsonObject { ["type"] = "faq", ["fields"] = new JsonObject { ["items"] = Sections(random, depth + 1) } };
+                }
+                if (random.Next(4) > 0)
+                {
+                    item["key"] = "k" + random.Next(30);
+                }
+                list.Add((JsonNode)item);
+            }
+            return list;
+        }
     }
 
     [Fact]

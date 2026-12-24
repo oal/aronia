@@ -25,7 +25,7 @@ import {
 } from "@aronia-cms/client";
 import { createCollector } from "@aronia-cms/client/collector";
 import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega, siteOfRequest, withMarksInTextOnly } from "@aronia-cms/preview";
-import { setAronia } from "./locals.js";
+import { isGone, setAronia } from "./locals.js";
 
 export interface AroniaMiddlewareOptions {
   /** The CMS's base URL, for the preview check and the preview stream. Default `ARONIA_URL`. */
@@ -152,6 +152,14 @@ function matchesProbeOrigin(origin: string, host: string): boolean {
 }
 
 /**
+ * Whether an error is Astro refusing to rewrite an on-demand route to a prerendered page: a named one with output "server",
+ * a plain Error with output "static" (test/gone.test.ts runs a real build, and fails if Astro changes it).
+ */
+function isPrerenderedRefusal(error: unknown): boolean {
+  return error instanceof Error && (error.name === "ForbiddenRewrite" || error.message.startsWith("Unexpectedly unable to find a component instance"));
+}
+
+/**
  * The Aronia middleware: export it from `src/middleware.ts` (`export const onRequest = aroniaMiddleware(cms);`, or in a
  * `sequence`). For a prerendered page (a static build) it only binds the client, since there is no request to read.
  *
@@ -164,7 +172,9 @@ function matchesProbeOrigin(origin: string, host: string): boolean {
  * - Everything else: `Astro.locals.aronia` gets the client bound to the request's preview token (checked with the CMS)
  *   and a tag collector; a response that read from the CMS gets `Cache-Tag` (failed reads included, so a 404 is purged
  *   when the page appears) and `Cache-Control` (`private, no-store` in preview, which is set on every response then;
- *   a `private` or `no-store` the page set itself wins); a response that read nothing is left as it is.
+ *   a `private` or `no-store` the page set itself wins); a path gone for good (410) that `resolvePage` marked is rendered
+ *   with `404.astro` and status 410, or with a short plain HTML body when `404.astro` is prerendered (Astro can't
+ *   rewrite an on-demand route to it); a response that read nothing is left as it is.
  * - Outside preview, GET responses go through the page cache: kept while they are 200, tagged, public and set no cookie,
  *   and purged by tag on publish (`s:{site}` the whole site); `X-Aronia-Cache` says hit or miss.
  */
@@ -384,7 +394,32 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       }
       const client = (session ? bound.withToken(session.token).withStega(stega) : bound.withVisitor(visitor)).withTags(tags);
       setAronia(context.locals, { client, preview: session?.session ?? null, page: null, tags, url, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
-      const response = await next();
+      let response = await next();
+      // A path gone for good (410), marked by resolvePage: the site's not-found page (404.astro), with status 410,
+      // and not counted as missing. Astro refuses to rewrite an on-demand page to a prerendered 404 page, so then
+      // the answer is a short plain HTML body (with status 410 and the cache headers and tags kept).
+      if (isGone(context.locals) && response.status === 410 && response.body === null) {
+        let page: Response | null = null;
+        try {
+          page = await next("/404");
+        } catch (error) {
+          // A prerendered 404 page: Astro has no supported way to render it from an on-demand route. Anything else is the
+          // site's own page failing: said in the log, and the short answer isn't kept.
+          if (!isPrerenderedRefusal(error)) {
+            console.error("Aronia: the 404 page failed for a path that is gone (410):", error);
+            added.set("Cache-Control", "no-store");
+          }
+        }
+        if (page !== null && page.status >= 500) response = page;
+        else if (page?.body != null) response = new Response(page.body, { status: 410, statusText: "Gone", headers: page.headers });
+        else {
+          response = new Response("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>410 Gone</title></head><body><h1>Gone</h1></body></html>", {
+            status: 410,
+            statusText: "Gone",
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
+        }
+      }
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
       const html = !options.stream && (response.headers.get("content-type") ?? "").startsWith("text/html") && response.body !== null;
       let body: ArrayBuffer | string | ReadableStream<Uint8Array> | null = html ? await response.arrayBuffer() : response.body;
@@ -419,7 +454,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const merged = [...new Set([...tagsOf(headers.get(tagHeader)), ...tags.tags])];
       if (merged.length > 0) headers.set(tagHeader, merged.join(","));
       const previous = headers.get("Cache-Control");
-      // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is.
+      // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect, a not-found or gone is.
       // A page read for a signed-in visitor is theirs alone; a restricted page's 401 or 403 is never kept.
       const mine = session
         ? "private, no-store"

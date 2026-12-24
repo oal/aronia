@@ -1,0 +1,25 @@
+{
+  "description": "An optional </head> ends at <body>, and head metadata is not content.",
+  "html": "<head><title>No</title><style>p{}</style><meta charset=\"utf-8\"><body><p>Body</p></body>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Body"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "element",
+    "style"
+  ]
+}

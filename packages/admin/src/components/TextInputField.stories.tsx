@@ -19,5 +19,5 @@ export const Default: Story = {};
 export const WithDescription: Story = { args: { label: "Slug", value: "spring-garden", description: "The last part of the page's address." } };
 export const Placeholder: Story = { args: { label: "Search", value: "", placeholder: "Title or address" } };
 /** Refused: the core's reason under the field. */
-export const Invalid: Story = { args: { label: "Slug", value: "Spring garden!", errorMessage: "Use lowercase letters, digits and hyphens." } };
+export const Invalid: Story = { args: { label: "Slug", value: "Spring garden!", errorMessage: "Use lowercase letters, digits, hyphens (-) and underscores (_), starting and ending with a letter or digit." } };
 export const Disabled: Story = { args: { isDisabled: true } };

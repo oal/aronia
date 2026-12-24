@@ -42,9 +42,15 @@ export function RedirectForm({
   const [picking, setPicking] = useState(false);
   const { create, error, busy, changeset } = useCreateRedirect(type, site);
   const pages = [...model.types.values()].filter((ty) => (ty.kind === "page" || ty.hasRoute) && allowedIn(ty, site)).map((ty) => ty.key);
-  const ready = from.trim().length > 0 && (page !== null || href.trim().length > 0);
+  const gone = status === "410";
+  const ready = from.trim().length > 0 && (gone || page !== null || href.trim().length > 0);
   const submit = async () => {
-    const made = await create({ from, to: page ? { id: page.id, type: page.type } : { href: href.trim() }, status: Number(status), fromLocale: locales.length > 0 ? locale : null });
+    const made = await create({
+      from,
+      to: gone ? undefined : page ? { id: page.id, type: page.type } : { href: href.trim() },
+      status: Number(status),
+      fromLocale: locales.length > 0 ? locale : null,
+    });
     if (made) onCreated(made, pathOfAddress(from));
   };
   return (
@@ -69,23 +75,32 @@ export function RedirectForm({
         {locales.length > 0 && locale !== null ? (
           <SelectField label={t("content.filter.locale")} value={locale} onChange={setLocale} options={locales.map((l) => ({ id: l, label: i18n.languageName(l) }))} />
         ) : null}
-        <div className="redirect-target">
-          {page ? (
+        {gone ? (
+          <div className="redirect-target">
             <div className="field">
               <span className="field-label">{t("redirects.col.to")}</span>
-              <span className="redirect-page" data-testid="redirect-page">
-                <strong>{page.title ?? t("entry.untitled")}</strong>
-                <Button size="sm" variant="quiet" icon="close" aria-label={t("redirects.page.clear")} onPress={() => setPage(null)} />
-              </span>
-              <span className="field-description">{t("redirects.page.hint")}</span>
+              <span className="field-description" data-testid="redirect-gone">{t("redirects.to.goneHint")}</span>
             </div>
-          ) : (
-            <TextInputField label={t("redirects.col.to")} value={href} onChange={setHref} placeholder="https://" description={t("redirects.to.hint")} autoFocus={given !== ""} />
-          )}
-          <Button onPress={() => setPicking(true)} data-testid="redirect-pick">
-            {t(page ? "stats.redirect.change" : "stats.redirect.choose")}
-          </Button>
-        </div>
+          </div>
+        ) : (
+          <div className="redirect-target">
+            {page ? (
+              <div className="field">
+                <span className="field-label">{t("redirects.col.to")}</span>
+                <span className="redirect-page" data-testid="redirect-page">
+                  <strong>{page.title ?? t("entry.untitled")}</strong>
+                  <Button size="sm" variant="quiet" icon="close" aria-label={t("redirects.page.clear")} onPress={() => setPage(null)} />
+                </span>
+                <span className="field-description">{t("redirects.page.hint")}</span>
+              </div>
+            ) : (
+              <TextInputField label={t("redirects.col.to")} value={href} onChange={setHref} placeholder="https://" description={t("redirects.to.hint")} autoFocus={given !== ""} />
+            )}
+            <Button onPress={() => setPicking(true)} data-testid="redirect-pick">
+              {t(page ? "stats.redirect.change" : "stats.redirect.choose")}
+            </Button>
+          </div>
+        )}
         <SelectField label={t("redirects.col.kind")} value={status} onChange={setStatus} options={REDIRECT_STATUSES.map((s) => ({ id: s, label: t(`redirects.status.${s}`) }))} />
       </div>
       {error ? <ProblemNotice error={error} changeset={changeset} /> : null}

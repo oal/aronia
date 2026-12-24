@@ -134,6 +134,8 @@ public sealed class SkillValueTests
                 [("list", "list")] = ("about", "keywords"),
                 [("richText", "inline")] = ("about", "body"),
                 [("richText", "file")] = ("about", "teaser"),
+                [("richText", "html")] = ("about", "body"),
+                [("richText", "htmlFile")] = ("about", "body"),
                 [("richText", "document")] = ("article", "body"),
                 [("link", "internal")] = ("article", "callToAction"),
                 [("link", "external")] = ("article2", "callToAction"),
@@ -291,6 +293,7 @@ public sealed class SkillValueTests
         Directory.CreateDirectory(Path.Combine(folder, "texts"));
         Directory.CreateDirectory(Path.Combine(folder, "files"));
         File.WriteAllText(Path.Combine(folder, "texts", "a.md"), "Hello from a file.");
+        File.WriteAllText(Path.Combine(folder, "texts", "page.html"), "<p>Hello from HTML.</p>");
         var jpeg = Path.Combine(folder, "files", "hero.jpg");
         File.Copy(Repo.PathOf("samples", "seed", "files", "autumn-fjord.jpg"), jpeg);
         sha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(jpeg)));

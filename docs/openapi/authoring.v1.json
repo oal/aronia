@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:c3bc73f008247878977b9c288651f5232145468ebb92ce77625d19991a966c8e"
+    "x-aronia-catalog-hash": "sha256:1c65431280007eefa6be79d982b661eb38e7746e893245b29c8936c23a361056"
   },
   "servers": [
     {
@@ -7628,6 +7628,85 @@
           "refused/missingPermission",
           "refused/approvalRequired",
           "refused/draftLeased"
+        ]
+      }
+    },
+    "/plans/check": {
+      "post": {
+        "operationId": "plans.check",
+        "summary": "Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets.",
+        "tags": [
+          "plans"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlansCheckInput"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Check a plan before applying it",
+                  "value": {
+                    "plan": {
+                      "version": 1,
+                      "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c",
+                      "changeset": {
+                        "title": "Seed"
+                      },
+                      "steps": [
+                        {
+                          "create": "author",
+                          "key": "kari",
+                          "fields": {
+                            "name": "Kari Nordmann"
+                          }
+                        }
+                      ],
+                      "publish": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlansCheckResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-max-input-bytes": 30000000,
+        "x-aronia-reasons": [
+          "usage/tooComplex"
         ]
       }
     },
@@ -26392,7 +26471,7 @@
               "object",
               "null"
             ],
-            "description": "First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }]."
+            "description": "First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document, { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }]."
           },
           "locale": {
             "type": [
@@ -35931,7 +36010,7 @@
               "object",
               "null"
             ],
-            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a list is replaced whole (use ops to change one item).",
+            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a list is replaced whole (use ops to change one item).",
             "maxProperties": 2000
           },
           "unset": {
@@ -36735,7 +36814,7 @@
               "object",
               "null"
             ],
-            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a list is replaced whole (use ops to change one item).",
+            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a list is replaced whole (use ops to change one item).",
             "maxProperties": 2000
           },
           "unset": {
@@ -39883,6 +39962,244 @@
           "dryRun"
         ]
       },
+      "PlansCheckInput": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer"
+              },
+              "namespace": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "changeset": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 10000
+                  },
+                  "id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "title"
+                ],
+                "additionalProperties": false
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "create": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "set": true,
+                    "move": true,
+                    "delete": true,
+                    "unpublish": true,
+                    "key": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 200
+                    },
+                    "id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "site": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "parent": true,
+                    "after": true,
+                    "before": true,
+                    "locale": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "fields": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "mode": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "publishedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "publish": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "plan"
+        ],
+        "additionalProperties": false
+      },
+      "PlansCheckResult": {
+        "type": "object",
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "publishOnly": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "step",
+                "path",
+                "code",
+                "reason",
+                "message",
+                "publishOnly"
+              ]
+            }
+          },
+          "problemCount": {
+            "type": "integer"
+          },
+          "notChecked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlansCheckResult/properties/problems/items"
+            }
+          },
+          "warningCount": {
+            "type": "integer"
+          },
+          "unresolvedKeys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "step",
+                "path",
+                "key",
+                "id"
+              ]
+            }
+          },
+          "unresolvedKeyCount": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "valid",
+          "problems",
+          "problemCount"
+        ]
+      },
       "PreviewCreateTokenInput": {
         "type": "object",
         "properties": {
@@ -40127,7 +40444,8 @@
                         "manual",
                         "moved",
                         "fallback",
-                        "alias"
+                        "alias",
+                        "letterCase"
                       ]
                     },
                     "from": {
@@ -40571,7 +40889,10 @@
                       "type": "integer"
                     },
                     "to": {
-                      "type": "object",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
                       "properties": {
                         "entry": {
                           "type": [
@@ -40907,7 +41228,10 @@
                   "type": "integer"
                 },
                 "to": {
-                  "type": "object",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
                   "properties": {
                     "entry": {
                       "type": [

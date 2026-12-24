@@ -375,6 +375,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
 function Destination({ item }: { item: RedirectItem }) {
   const { t } = useI18n();
   const { to } = item;
+  if (to === null) return <span className="cell-detail">{t("redirects.to.gone")}</span>;
   if (to.live === null) {
     return (
       <>

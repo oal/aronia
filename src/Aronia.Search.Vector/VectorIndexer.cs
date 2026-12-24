@@ -166,7 +166,7 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
         var pending = new List<(PublishedText Row, int Chunk, string Text, byte[] Hash)>();
         foreach (var row in rows)
         {
-            var paragraphs = DocumentText.Paragraphs(row.Document, EmbeddedFields.Title(schema.FindTypeOrAlias(row.Type), row.Document), fields.GetValueOrDefault(row.Type) ?? []);
+            var paragraphs = DocumentText.Paragraphs(row.Document, EmbeddedFields.Title(schema.FindTypeOrAlias(row.Type), row.Document), fields, row.Type);
             var chunks = DocumentText.Chunks(paragraphs, options.ChunkCharacters, options.ChunkOverlap, options.MaxChunksPerDocument);
             for (var i = 0; i < chunks.Count; i++)
             {
@@ -190,8 +190,8 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
         await store.ReplaceAsync(state.ExtensionSchema, entries, chunksToStore, sweep, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>A chunk's text hash: the model and the text, so another model's embedding is never taken for this one's.</summary>
-    private byte[] Hash(string text) => SHA256.HashData(Encoding.UTF8.GetBytes(options.Model + "\n" + text));
+    /// <summary>A chunk's text hash: the model, the text rule's version and the text, so another model's or an earlier rule's embedding is never taken for this one's.</summary>
+    private byte[] Hash(string text) => SHA256.HashData(Encoding.UTF8.GetBytes(options.Model + "\n" + DocumentText.Version + "\n" + text));
 
     internal static float[] Checked(float[] embedding, int dimensions) =>
         embedding.Length == dimensions && embedding.All(float.IsFinite) ? embedding

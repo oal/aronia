@@ -163,7 +163,8 @@ public static partial class Drafts
             }
             // A whole field sent again without keys (a Markdown body's directives, a seed's list) keeps the keys its
             // components have, place by place, so applying the same input twice changes nothing.
-            var previous = ComponentKeys.ByPointer(normalizer.Schema, type, snapshot);
+            var whole = changes.Where(c => c.Segments.Count == 1).Select(c => c.Segments[0].Field!).ToHashSet(StringComparer.Ordinal);
+            var previous = whole.Count == 0 ? [] : ComponentKeys.ByPointer(normalizer.Schema, type, snapshot, whole);
             foreach (var change in changes.Where(c => c.Segments.Count == 1))
             {
                 Walk(change, (set, values) => ComponentKeys.Inherit(normalizer.Schema, set, values, previous, used));

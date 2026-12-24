@@ -38,7 +38,8 @@
                 "attrs": {
                   "kind": "external",
                   "href": "https://docs.example.org/guide",
-                  "title": "The guide"
+                  "title": "The guide",
+                  "newTab": true
                 }
               }
             ]
@@ -260,7 +261,7 @@
       }
     ]
   },
-  "html": "<h2 id=\"intro\">Intro</h2><p>Read <strong><a href=\"https://docs.example.org/guide\" title=\"The guide\">the guide</a></strong><br><em>a &lt; b &amp; c</em> <u>u</u><s>s</s><code>c</code><sub>2</sub><sup>3</sup></p><ul><li><p>One</p></li><li><p>Two</p></li></ul><ol start=\"3\"><li><p>Three</p></li></ol><blockquote><p>Quoted</p></blockquote><pre><code class=\"language-ts\">const a = '&lt;b&gt;';</code></pre><hr><table><tbody><tr><th colspan=\"2\"><p>Name</p></th></tr><tr><td><p>a</p></td><td rowspan=\"2\"><p>1</p></td></tr></tbody></table>",
+  "html": "<h2 id=\"intro\">Intro</h2><p>Read <strong><a href=\"https://docs.example.org/guide\" target=\"_blank\" rel=\"noopener\" title=\"The guide\">the guide</a></strong><br><em>a &lt; b &amp; c</em> <u>u</u><s>s</s><code>c</code><sub>2</sub><sup>3</sup></p><ul><li><p>One</p></li><li><p>Two</p></li></ul><ol start=\"3\"><li><p>Three</p></li></ol><blockquote><p>Quoted</p></blockquote><pre><code class=\"language-ts\">const a = '&lt;b&gt;';</code></pre><hr><table><tbody><tr><th colspan=\"2\"><p>Name</p></th></tr><tr><td><p>a</p></td><td rowspan=\"2\"><p>1</p></td></tr></tbody></table>",
   "text": "Intro\n\nRead the guide\na < b & c usc23\n\nOne\nTwo\n\nThree\n\nQuoted\n\nconst a = '<b>';\n\nName\na\t1",
   "markdown": "## Intro\n\nRead **[the guide](https://docs.example.org/guide \"The guide\")**\\\n*a \\< b & c* u~~s~~`c`23\n\n- One\n- Two\n\n3. Three\n\n> Quoted\n\n```ts\nconst a = '<b>';\n```\n\n---\n\n| Name |  |\n| --- | --- |\n| a | 1 |"
 }

@@ -181,8 +181,10 @@ function linkRefFrom(el: HTMLElement): LinkRef | null {
 }
 
 /**
- * The format's link: `{ kind: "external", href, title? }` (a safe scheme or a relative path, `isSafeHref`) or
- * `{ kind: "internal", ref, title? }` (a reference to an entry). Pasted HTML links with an unsafe scheme lose the mark.
+ * The format's link: `{ kind: "external", href, title?, newTab? }` (a safe scheme or a relative path, `isSafeHref`) or
+ * `{ kind: "internal", ref, title?, newTab? }` (a reference to an entry). `newTab: true` opens in a new tab; false is
+ * left out. Only the editor's own `data-aronia-new-tab` marker sets it, never a foreign `target`; pasted HTML links
+ * with an unsafe scheme lose the mark.
  */
 const AroniaLink = Mark.create({
   name: "link",
@@ -197,9 +199,11 @@ const AroniaLink = Mark.create({
       title: hidden<string | undefined>(undefined),
       anchor: hidden<string | undefined>(undefined),
       query: hidden<string | undefined>(undefined),
+      newTab: hidden<boolean>(false),
     };
   },
   parseHTML() {
+    const newTabOf = (el: HTMLElement) => (el.hasAttribute("data-aronia-new-tab") ? { newTab: true } : {});
     return [
       {
         tag: "a[data-aronia-ref]",
@@ -216,6 +220,7 @@ const AroniaLink = Mark.create({
             ...(title ? { title } : {}),
             ...(anchor ? { anchor } : {}),
             ...(query ? { query } : {}),
+            ...newTabOf(el),
           };
         },
       },
@@ -225,14 +230,15 @@ const AroniaLink = Mark.create({
           const href = el.getAttribute("href")?.trim() ?? "";
           if (href.length === 0 || !isSafeHref(href)) return false;
           const title = el.getAttribute("title");
-          return { kind: "external", href, ...(title ? { title } : {}) };
+          return { kind: "external", href, ...(title ? { title } : {}), ...newTabOf(el) };
         },
       },
     ];
   },
   renderHTML({ mark }) {
-    const a = mark.attrs as { kind: string; href?: string; ref?: LinkRef; title?: string; anchor?: string; query?: string };
+    const a = mark.attrs as { kind: string; href?: string; ref?: LinkRef; title?: string; anchor?: string; query?: string; newTab?: boolean };
     const title = a.title ? { title: a.title } : {};
+    const newTab = a.newTab ? { target: "_blank", rel: "noopener", "data-aronia-new-tab": "" } : {};
     if (a.kind === "internal" && a.ref) {
       return [
         "a",
@@ -244,12 +250,23 @@ const AroniaLink = Mark.create({
           ...(a.ref.sys?.url ? { "data-aronia-url": a.ref.sys.url } : {}),
           ...(a.anchor ? { "data-aronia-anchor": a.anchor } : {}),
           ...(a.query ? { "data-aronia-query": a.query } : {}),
+          ...newTab,
           ...title,
         },
         0,
       ];
     }
-    return ["a", { class: "rt-link", href: a.href ?? "", rel: "noopener noreferrer nofollow", ...title }, 0];
+    return [
+      "a",
+      {
+        class: "rt-link",
+        href: a.href ?? "",
+        rel: "noopener noreferrer nofollow",
+        ...(a.newTab ? { target: "_blank", "data-aronia-new-tab": "" } : {}),
+        ...title,
+      },
+      0,
+    ];
   },
 });
 

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:ce120082874196d816317ae438949daaa3cda523eaf2b7bce21ad34dbf612a5c",
+  "hash": "sha256:3201faff1e4804dc12b49df5657e308c9feecc8b7a650a2b0bd8c7de644435e9",
   "sites": [
     {
       "id": "main",
@@ -179,18 +179,22 @@
           "constraints": {
             "maxLength": 2048
           },
-          "builtIn": false
+          "builtIn": false,
+          "label": "From",
+          "description": "The path to redirect, or a prefix ending in /*."
         },
         {
           "key": "to",
           "kind": "link",
           "format": null,
-          "required": true,
-          "nullable": false,
+          "required": false,
+          "nullable": true,
           "localized": false,
           "default": null,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "label": "To",
+          "description": "Where it goes. Leave empty for 410 Gone."
         },
         {
           "key": "status",
@@ -200,11 +204,10 @@
           "nullable": true,
           "localized": false,
           "default": null,
-          "constraints": {
-            "min": 301,
-            "max": 308
-          },
-          "builtIn": false
+          "constraints": {},
+          "builtIn": false,
+          "label": "Status",
+          "description": "301, 302, 307, 308, or 410 (Gone, with no target)."
         },
         {
           "key": "fromLocale",
@@ -217,7 +220,9 @@
           "constraints": {
             "maxLength": 35
           },
-          "builtIn": false
+          "builtIn": false,
+          "label": "From locale",
+          "description": "The locale whose URLs the path is among, on a site with a host per locale."
         }
       ]
     }

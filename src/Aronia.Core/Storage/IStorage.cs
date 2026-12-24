@@ -368,6 +368,9 @@ public interface IContentStore
     /// <summary>Every draft in a changeset, by entry and locale. <c>Data</c> has only the fields it changes (<c>ChangedFields</c>).</summary>
     ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(Guid changesetId, CancellationToken cancellationToken);
 
+    /// <summary>The entry and locale of each draft in a changeset for these entries only, without its data.</summary>
+    ValueTask<IReadOnlyList<(Guid EntryId, string Locale)>> GetChangesetDraftPartsAsync(Guid changesetId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     ValueTask<IReadOnlyList<VersionRow>> GetVersionsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
@@ -853,6 +856,9 @@ public interface IContentStore
     ValueTask InsertChangesetAsync(ChangesetRow changeset, CancellationToken cancellationToken);
 
     ValueTask<ChangesetRow?> GetChangesetAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>Reads the changesets with these ids in one query, keyed by id; an id with no row is left out.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, ChangesetRow>> GetChangesetsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
     /// Reads a changeset with its row locked (<c>FOR NO KEY UPDATE</c>: the key share a draft's
@@ -1388,7 +1394,7 @@ public interface IQueryStore : IStackReads
     /// route history, then the longest prefix redirect. Expired redirects don't match. A preview stack's own routes come
     /// from <see cref="FindDraftRouteHoldersAsync"/> first; the query engine combines the two.
     /// </summary>
-    ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken cancellationToken);
+    ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken cancellationToken, bool together = false);
 
     /// <summary>
     /// The redirects other locales of a site have at a full path, by <see cref="FindRouteAsync"/>'s rules for redirects within
@@ -1500,7 +1506,7 @@ public interface IQueryStore : IStackReads
     /// are excerpted from is kept with it (<see cref="Query.SearchSections"/>), and search documents without a published document any more are removed. The same for their draft documents in every layer
     /// (<c>draft_search_documents</c>, entries.search; a tombstone has none). Idempotent.
     /// </summary>
-    ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<Query.SearchField>> fields, DateTimeOffset now,
+    ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, Query.SearchRules fields, DateTimeOffset now,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -1517,7 +1523,7 @@ public interface IQueryStore : IStackReads
     /// <summary>Removes the draft search documents of these layers (changesets) whose draft documents are gone (a changeset published or abandoned).</summary>
     ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken cancellationToken);
 
-    ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<Query.SearchField>> fields, DateTimeOffset now,
+    ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(Query.SearchRules fields, DateTimeOffset now,
         CancellationToken cancellationToken);
 
     /// <summary>A secret the system keeps for itself (32 random bytes made on first use), the same for every replica.</summary>

@@ -177,6 +177,46 @@ public sealed class StatisticsFixTests
     }
 
     [Fact]
+    public async Task A_gone_address_is_not_a_missing_page_and_the_two_ways_of_asking_agree()
+    {
+        await using var host = await StartAsync();
+        await PageAsync(host, "home");
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = "/old/*", ["status"] = 410 },
+        });
+        await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main", ["fields"] = new JsonObject { ["from"] = "/retired", ["status"] = 410 },
+        });
+        await CountAsync(host,
+        [
+            .. Missing("/old/a").Times(4), .. FetchMissing("/old/b").Times(4),
+            .. Missing("/retired").Times(4),
+            .. Missing("/never").Times(4), .. FetchMissing("/never-ai").Times(4),
+        ]);
+        Assert.Equal(["missingPage::/never", "missingForAi::/never-ai"], await FindingsAsync(host));
+        var (_, _, differences) = await LeadsSomewhere.CompareAsync(host, "main", "/old/a", "/retired", "/never");
+        Assert.True(differences.Count == 0, string.Join('\n', differences));
+    }
+
+    [Fact]
+    public async Task A_wrong_case_missing_address_is_off_the_list_once_it_leads_somewhere()
+    {
+        await using var host = await StartAsync();
+        var home = await PageAsync(host, "home");
+        await CountAsync(host, [.. Missing("/OLD").Times(4), .. Missing("/ABOUT").Times(3), .. Missing("/Never").Times(2)]);
+        async Task<IReadOnlyList<string>> MissingPathsAsync() =>
+            [.. (await ReadAsync(host, "missing", "site=main"))["items"]!.AsArray().Select(m => $"{m!["path"]}:{m["requests"]}")];
+        Assert.Equal(["/OLD:4", "/ABOUT:3", "/Never:2"], await MissingPathsAsync());
+        await PageAsync(host, "about", home);
+        await RedirectAsync(host, "/old", home);
+        Assert.Equal(["/Never:2"], await MissingPathsAsync());
+        var (_, _, differences) = await LeadsSomewhere.CompareAsync(host, "main", "/ABOUT", "/OLD", "/Never");
+        Assert.True(differences.Count == 0, string.Join('\n', differences));
+    }
+
+    [Fact]
     public async Task Many_addresses_get_the_answer_each_gets_alone()
     {
         await using var host = await StartAsync(configure: cms => cms.AddSite<RedirectingSite>().AddSite<CanonicalSite>());

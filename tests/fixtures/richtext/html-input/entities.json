@@ -1,0 +1,22 @@
+{
+  "description": "Named and numeric entities decode in text; an unknown named entity stays literal.",
+  "html": "<p>Tom &amp; Jerry &lt;3 &quot;quoted&quot; &apos;x&apos; &#65;&#x42; &nbsp; &unknown; &copy;</p>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Tom & Jerry <3 \"quoted\" 'x' AB   &unknown; ©"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": []
+}

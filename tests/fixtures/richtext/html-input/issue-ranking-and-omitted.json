@@ -1,0 +1,26 @@
+{
+  "description": "Lost content is ranked above dropped attributes, and the count of issues not shown is reported.",
+  "html": "<p on1=\"x\" on2=\"x\" on3=\"x\" on4=\"x\" on5=\"x\" on6=\"x\" on7=\"x\" on8=\"x\" on9=\"x\" on10=\"x\" on11=\"x\" on12=\"x\" on13=\"x\" on14=\"x\" on15=\"x\" on16=\"x\" on17=\"x\" on18=\"x\" on19=\"x\" on20=\"x\" on21=\"x\" on22=\"x\" on23=\"x\" on24=\"x\" on25=\"x\" on26=\"x\" on27=\"x\" on28=\"x\" on29=\"x\" on30=\"x\" on31=\"x\" on32=\"x\" on33=\"x\" on34=\"x\" on35=\"x\" on36=\"x\" on37=\"x\" on38=\"x\" on39=\"x\" on40=\"x\" on41=\"x\" on42=\"x\" on43=\"x\" on44=\"x\" on45=\"x\" on46=\"x\" on47=\"x\" on48=\"x\" on49=\"x\" on50=\"x\" on51=\"x\" on52=\"x\" on53=\"x\" on54=\"x\" on55=\"x\" on56=\"x\" on57=\"x\" on58=\"x\" on59=\"x\" on60=\"x\" on61=\"x\" on62=\"x\" on63=\"x\" on64=\"x\" on65=\"x\" on66=\"x\" on67=\"x\" on68=\"x\" on69=\"x\" on70=\"x\" on71=\"x\" on72=\"x\" on73=\"x\" on74=\"x\" on75=\"x\" on76=\"x\" on77=\"x\" on78=\"x\" on79=\"x\" on80=\"x\" on81=\"x\" on82=\"x\" on83=\"x\" on84=\"x\" on85=\"x\" on86=\"x\" on87=\"x\" on88=\"x\" on89=\"x\" on90=\"x\" on91=\"x\" on92=\"x\" on93=\"x\" on94=\"x\" on95=\"x\" on96=\"x\" on97=\"x\" on98=\"x\" on99=\"x\" on100=\"x\" on101=\"x\" on102=\"x\" on103=\"x\" on104=\"x\" on105=\"x\" on106=\"x\" on107=\"x\" on108=\"x\" on109=\"x\" on110=\"x\" on111=\"x\" on112=\"x\" on113=\"x\" on114=\"x\" on115=\"x\" on116=\"x\" on117=\"x\" on118=\"x\" on119=\"x\" on120=\"x\">text<img src=\"x\"></p>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "text"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "attribute",
+    "image"
+  ],
+  "omittedIssues": 21
+}

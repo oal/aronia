@@ -572,12 +572,42 @@ public sealed class NotifySlack : IEventHandler
   `SearchIndexService`, every `Aronia:Worker:SearchIndexInterval`, default 2 s) claims the events after its cursor (in
   transaction order, so a late-committing publish is still indexed), recomputes the search documents of every entry
   they name (a changeset's publish names its entries) from the published documents, removes those no longer published,
-  and rebuilds everything after `schema.applied` and whenever a locale's `locales.fts_config` differs from the
-  configurations the search documents were built with (recorded in `system_keys` as `search.fts`, checked at the start
-  of every pass). Indexing is idempotent, so a batch processed twice after a crash does
-  no harm. The vector is computed in SQL from the document: the title at weight A, each `[Searchable]` field at its
-  weight (rich text by its text nodes), in `locales.fts_config` of the document's locale. The same expression gives a
-  preview stack's drafted documents their vectors when searched. Since v1 a search can return snippets (`snippet=true`,
+  and rebuilds everything after `schema.applied` and whenever a locale's `locales.fts_config` or the search rules'
+  stamp differs from the configurations the search documents were built with (recorded in `system_keys` as
+  `search.fts`, checked at the start of every pass; in a rolling deploy an old host disagrees with the new fingerprint,
+  so both rebuild until the old host stops — stop old hosts first). Indexing is idempotent, so a batch processed twice after a crash does
+  no harm. The indexer writes a document's text only beside the document at the etag it read; an entry whose document
+  changes meanwhile is read again a bounded number of times, and one that keeps changing keeps its existing row's `tsv`
+  and `words` with only its snippet columns cleared (its own event follows), while an entry without a row gets a
+  title-only row from `head` until its event indexes the whole document. A document too deep to parse is still indexed
+  by its title from `head`, without a kept snippet text. On Postgres the draft search documents have the same etag guard
+  and bounded reread; SQLite reads and writes a batch in one single-writer transaction, so no gap exists there. A
+  preview stack's search reads its admitted drafts newest first in bounded batches, cut to their searchable roots and
+  matched in Postgres, instead of every drafted document whole; the 1 000 cap is on matches, not on drafts read. The
+  whole search shares one deadline (`Aronia:Query:StatementTimeout`): every statement, from the first to the snippet's
+  headline in the same transaction, gets the time left as `SET LOCAL statement_timeout`, so a stack's batches cannot run
+  past it. The search text is read once in C# (`SearchTexts`) from the document: the title at weight A, each
+  `[Searchable]` field at its weight (rich text by its text blocks), and the weighted texts are sent to Postgres per
+  weight, where `to_tsvector` in `locales.fts_config` of the document's locale turns them into the search vector and
+  words; SQLite runs the same C# definition. Rules are keyed by component/object type and field, never by whole path, so
+  a document is read once in document order whatever combinations of component types its type allows. A `[Searchable]`
+  field inside an embedded component or plain object (any depth, also a component embedded in rich text) contributes its
+  occurrences at its own weight; a shared component is not followed. Rich text stops at embedded components, so a
+  component's rich text is searched only through the component's own `[Searchable]` fields. A field with a visibility, a
+  nested field that asks for a permission, or the applied model's restriction takes its branch out (an entry's own
+  searchable field that asks for an edit permission is indexed). Personal data is indexed: an entry is still found by a
+  searchable personal field; only a snippet read as an actor that withholds personal data is cut from the other
+  searchable fields ([08](08-agents.md#personal-data)). Nested components and plain objects contribute at most 100 000
+  characters per entry, cut in document order (`SearchTexts.NestedTextLimit`), so a page of many components stays bounded.
+  Rich-text text nodes within a block are joined as written: a word split by a mark (`Half**word**`) is indexed as
+  `Halfword`, not `Half` and `word`, on both storages and also in models without components (Postgres used to join a
+  block's text nodes with spaces; SQLite already joined them as written). There is no separate SQL path walk: a document
+  without a kept snippet text, and a preview stack's drafted documents, have their text read by the same C# definition
+  (the stack's drafted documents are filtered by the reader's visibility, types and `where`, read newest first in bounded
+  batches, cut to their searchable roots, and each batch matched in Postgres with its vectors built once; the walk stops
+  at the 1,000 candidate matches or when the admitted drafts run out, and published documents match together with them so
+  the newest 1,000 matches are ranked—a draft whose text wasn't read is never matched as empty text); Postgres only runs
+  `ts_headline` over the text, in one statement after the search when no kept text is available. Since v1 a search can return snippets (`snippet=true`,
   [06](06-api.md#query-api)): `ts_headline` over the hits' searchable text, computed when read for the page's hits
   only, from the text kept with the search document (below), each with the heading above its first match when it has one (`section`), and
   with `prefix=true` the last word of the query also finds the words it begins, for search as you type (both since
@@ -592,11 +622,17 @@ public sealed class NotifySlack : IEventHandler
     section, and `snippet_words` its words as written, where `prefix=true` finds the words to mark (at most 32): reading the text for either
     took as long as excerpting from it. `words` can't stand in for them: it has the whole document's words, and one split by formatting in pieces.
   - It is used only while it is the text of the document as published now: `snippet_etag` is the etag of the document it was made
-    from, and `snippet_fields` stands for the searchable fields it was made by. After a publish the indexer hasn't reached, or a model
-    that searches other fields (one given a visibility, say), the snippet is made from the document instead. So it never shows what the
-    entry no longer says, or a field that isn't searched. A move changes only the URLs of the pages below, which keep their texts
-    (one the indexer is writing as the page moves is indexed again after it, from the event's `moved`).
-  - A preview stack's drafts, and drafts in `entries.search`, have no kept text: they are few and rewritten at every autosave.
+    from, and `snippet_fields` is the stamp of the search rules it was made by (`SearchSections.Stamp`, which includes
+    the rules of nested components and objects). The `search.fts` fingerprint also includes that stamp, so a deploy that
+    adds or changes a nested searchable field rebuilds the search documents even without a new migration. After a publish
+    the indexer hasn't reached, or a model that searches other fields (one given a visibility, say), the snippet is made
+    from the document instead. So it never shows what the entry no longer says, or a field that isn't searched. A move
+    changes only the URLs of the pages below, which keep their texts (one the indexer is writing as the page moves is
+    indexed again after it, from the event's `moved`).
+  - A preview stack's drafts, and drafts in `entries.search`, have no kept text: they are few and rewritten at every autosave,
+    and their text is read in process by `SearchTexts` (and headlined by Postgres for the page's rows).
+  - `SearchSections.Version` and SQLite's `SearchText.Version` were raised when rich text stopped at embedded components;
+    Postgres migration `0024` deletes the `search.fts` fingerprint so the index is built again.
 - As built (M10-A), **vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
   `Aronia:Search:Vector`; [ADR 0026](../adr/0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
   - **Embeddings** come from a Microsoft.Extensions.AI `IEmbeddingGenerator<string, Embedding<float>>` (what the spec
@@ -614,19 +650,23 @@ public sealed class NotifySlack : IEventHandler
     `vector_chunks` (`site_id`, `entry_id`, `locale`, `chunk`, `type`, `visibility`, `text_hash`, `embedding
     vector(Dimensions)`, an HNSW index with `vector_cosine_ops`). Another model or dimensions at startup drop and make
     `vector_chunks` again (under an advisory lock), and the indexer builds it from the published documents.
-  - **Chunks.** A published document's text is its title and its `[Searchable]` fields without personal data (rich text block by block),
-    as paragraphs packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with
-    `ChunkOverlap` (200) repeated, at most `MaxChunksPerDocument` (64); one row per (entry, locale, site) chunk.
+  - **Chunks.** A published document's text is its title and its `[Searchable]` fields without personal data (rich text block by block, stopping
+    at embedded components; the same nested components and plain objects, skipping shared components and inherited
+    restrictions, and the same 100 000-character limit on nested text per entry, cut in document order), as paragraphs
+    packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with `ChunkOverlap` (200)
+    repeated, at most `MaxChunksPerDocument` (64); one row per (entry, locale, site) chunk. `DocumentText.Version` is
+    part of what a chunk is made by (`vector_meta.text_version` and each chunk's text hash), so a change to the rule
+    drops the chunks at startup and has them embedded again.
   - **What the provider gets.** Those chunks, for every published entry, the ones only members may read included: a
     search finds them for the readers they admit, which takes an embedding. And what visitors search for, in the
     vector modes. Never a field with a visibility, and never a `[PersonalData]` field: neither goes in a chunk, though full-text search, which
     stays in the database, has personal data where the field is `[Searchable]`. A title that is a personal field's text is
-    left out too. A component's or plain object's values aren't in any chunk (rich text gives its blocks' text only), so there are no nested
-    ones to leave out. Whether the site's text may go to the provider at all is the operator's decision; one on the
+    left out too. Inside components and plain objects no field
+    that asks for a permission goes in either; personal data can't be marked there (`ARN0028`). Whether the site's text may go to the provider at all is the operator's decision; one on the
     host's own network (Ollama) keeps it there.
   - **When a field becomes personal data** (or gets a visibility), the index holds text it shouldn't. The indexer compares `vector_meta.fields`
     with the applied model on every pass; when they differ it first removes the chunks of the types that had such a
-    field, whether or not the provider answers, then builds the index again. An index from before it kept `fields`
+    field (or one inside a component or plain object that isn't taken any more, there or through one of the fields that hold it), whether or not the provider answers, then builds the index again. An index from before it kept `fields`
     is treated as one that held personal data, so upgrading rebuilds it only where the model has some. What a provider already received is
     beyond the host's reach.
   - **After a rolling deploy with such a change**, have the index built once more. A worker still on the previous version of Aronia (the one

@@ -34,7 +34,18 @@ public sealed class SearchAsYouTypeTests
     [InlineData("")]
     public void A_query_whose_last_word_isnt_unfinished_has_no_prefix(string text) => Assert.Null(SearchPrefix.Of(text));
 
-    private static readonly SearchField[] Fields = [new("summary", "B", false), new("body", "C", true)];
+    private static readonly SearchRules Fields = new(
+        new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal)
+        {
+            ["article"] = new("article", [
+                new SearchRule("summary", new SearchField("summary", "B", false), null),
+                new SearchRule("body", new SearchField("body", "C", true), new SearchChild("body", SearchChildKind.RichText, ["callout"])),
+            ]),
+        },
+        new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal)
+        {
+            ["callout"] = new("callout", [new SearchRule("text", new SearchField("text", "C", true), null)]),
+        });
 
     private static JsonObject Text(string text) => new() { ["type"] = "text", ["text"] = text };
 
@@ -77,9 +88,9 @@ public sealed class SearchAsYouTypeTests
     }
 
     /// <summary>The section found from the document, which must be the one found from its text as the index keeps it.</summary>
-    private static JsonObject? Section(JsonObject document, IReadOnlyList<SearchField> fields, JsonObject snippet, IReadOnlyList<string> tags)
+    private static JsonObject? Section(JsonObject document, SearchRules fields, JsonObject snippet, IReadOnlyList<string> tags)
     {
-        var source = SearchSections.SourceOf(document.ToJsonString(), fields);
+        var source = SearchSections.SourceOf(document.ToJsonString(), fields, "article");
         var found = SearchSections.Find(source, snippet, tags);
         Assert.Equal(found?.ToJsonString(), SearchSections.Find(SnippetSource.Stored(source.Text, source.OutlineJson()), snippet, tags)?.ToJsonString());
         return found;
@@ -179,7 +190,7 @@ public sealed class SearchAsYouTypeTests
         var heading = Heading(2, new string('a', SearchSections.HeadingLength - 1) + "\U0001F992" + new string('b', 100_000));
         ((JsonObject)heading["attrs"]!)["id"] = new string('c', SearchSections.HeadingLength + 1);
         var document = Document("The pages move.", heading);
-        var source = SearchSections.SourceOf(document.ToJsonString(), Fields);
+        var source = SearchSections.SourceOf(document.ToJsonString(), Fields, "article");
         var section = Assert.Single(source.Outline).Section!;
         Assert.Equal(new string('a', SearchSections.HeadingLength - 1), section.Heading);
         Assert.Null(section.Id);
@@ -191,7 +202,7 @@ public sealed class SearchAsYouTypeTests
     {
         var document = Document(null, Heading(2, "\uE000\uE001"));
         document["sys"] = new JsonObject { ["title"] = "Moving pages" };
-        var source = SearchSections.SourceOf(document.ToJsonString(), Fields);
+        var source = SearchSections.SourceOf(document.ToJsonString(), Fields, "article");
         Assert.Equal("Moving pages", source.Text);
         Assert.Empty(source.Outline);
         Assert.Null(Section(document, Fields, Snippet("[Moving] pages"), []));
@@ -205,7 +216,7 @@ public sealed class SearchAsYouTypeTests
         {
             node = new JsonObject { ["type"] = "blockquote", ["content"] = new JsonArray(node) };
         }
-        Assert.Equal("Far down.", SearchSections.SourceOf(Document(null, (JsonObject)node).ToJsonString(), Fields).Text);
+        Assert.Equal("Far down.", SearchSections.SourceOf(Document(null, (JsonObject)node).ToJsonString(), Fields, "article").Text);
     }
 
     [Fact]
@@ -217,21 +228,39 @@ public sealed class SearchAsYouTypeTests
     }
 
     [Fact]
-    public void Blocks_are_read_in_the_order_jsonb_keeps_keys_whatever_order_the_text_has()
+    public void Rich_text_stops_at_embedded_components_and_a_nested_field_uses_the_heading_above_its_component()
     {
-        // A node with text in its attrs (a component's) and in its content: jsonb keeps "attrs" before "content".
-        JsonObject Mixed(bool attrsFirst)
+        var document = new JsonObject
         {
-            var attrs = new JsonObject { ["componentType"] = "callout", ["fields"] = new JsonObject { ["text"] = new JsonObject { ["type"] = "doc", ["content"] = new JsonArray(Paragraph("Shared words here.")) } } };
-            var content = new JsonArray(Text("Shared words here."));
-            return attrsFirst
-                ? new JsonObject { ["type"] = "paragraph", ["attrs"] = attrs, ["content"] = content }
-                : new JsonObject { ["content"] = content, ["type"] = "paragraph", ["attrs"] = attrs };
-        }
-        var sorted = Section(Document(null, Heading(2, "Before"), Mixed(true)), Fields, Snippet("Shared [words] here. Shared words"), []);
-        var unsorted = Section(Document(null, Heading(2, "Before"), Mixed(false)), Fields, Snippet("Shared [words] here. Shared words"), []);
-        Assert.Equal("Before", (string?)sorted!["heading"]);
-        Assert.Equal(sorted.ToJsonString(), unsorted!.ToJsonString());
+            ["sys"] = new JsonObject { ["title"] = "Routes" },
+            ["fields"] = new JsonObject
+            {
+                ["body"] = new JsonObject
+                {
+                    ["type"] = "doc",
+                    ["content"] = new JsonArray(
+                        Heading(2, "Before"),
+                        Paragraph("Outer words."),
+                        new JsonObject
+                        {
+                            ["type"] = "component",
+                            ["attrs"] = new JsonObject
+                            {
+                                ["componentType"] = "callout",
+                                ["fields"] = new JsonObject { ["text"] = new JsonObject { ["type"] = "doc", ["content"] = new JsonArray(Paragraph("Inner words.")) } },
+                            },
+                        }),
+                },
+            },
+        };
+        var outerOnly = SearchSections.SourceOf(document.ToJsonString(), SearchRules.Of("article", new SearchField("body", "C", true)), "article");
+        Assert.Equal("Before Outer words.", outerOnly.Text);
+        // With the component's own field searchable, its text is read where the component sits, under the heading above it.
+        var withComponent = SearchSections.SourceOf(document.ToJsonString(), Fields, "article");
+        Assert.Equal("Before Outer words. Inner words.", withComponent.Text);
+        var section = Section(document, Fields, Snippet("Inner [words]."), []);
+        Assert.Equal("Before", (string?)section!["heading"]);
+        Assert.Equal("body", (string?)section["field"]);
     }
 
     [Fact]
@@ -248,7 +277,7 @@ public sealed class SearchAsYouTypeTests
     public void The_text_has_every_searchable_field_and_its_title_when_they_are_empty()
     {
         JsonObject Of(JsonObject fields) => new() { ["sys"] = new JsonObject { ["title"] = "The title" }, ["fields"] = fields };
-        string Text(JsonObject fields) => SearchSections.SourceOf(Of(fields).ToJsonString(), Fields).Text;
+        string Text(JsonObject fields) => SearchSections.SourceOf(Of(fields).ToJsonString(), Fields, "article").Text;
         var body = new JsonObject { ["type"] = "doc", ["content"] = new JsonArray(Paragraph("One."), Paragraph("Two.")) };
         Assert.Equal("Summary One. Two.", Text(new JsonObject { ["summary"] = "Summary", ["body"] = body.DeepClone() }));
         // An empty field keeps its space, as Postgres' concat_ws has it; one that isn't there has none.
@@ -262,7 +291,7 @@ public sealed class SearchAsYouTypeTests
     [Fact]
     public void A_stamp_changes_with_what_is_searched()
     {
-        string Stamp(params SearchField[] fields) => SearchSections.Stamp(new Dictionary<string, IReadOnlyList<SearchField>> { ["article"] = fields });
+        string Stamp(params SearchField[] fields) => SearchSections.Stamp(SearchRules.Of("article", fields));
         var one = Stamp(new SearchField("summary", "B", false), new SearchField("body", "C", true));
         Assert.Equal(one, Stamp(new SearchField("summary", "A", false), new SearchField("body", "C", true)));
         Assert.NotEqual(one, Stamp(new SearchField("body", "C", true)));

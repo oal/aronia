@@ -132,6 +132,10 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
         {
             failures.Add("Aronia:Plans:DryRunStepLimit, Aronia:Plans:ChunkSize and Aronia:Plans:MaxUnfinishedRuns must be at least 1.");
         }
+        if (options.Plans.CheckStepLimit < 1)
+        {
+            failures.Add("Aronia:Plans:CheckStepLimit must be at least 1.");
+        }
         if (configuration is not null)
         {
             foreach (var setting in Aronia.Operations.CoreOperations.Descriptors.Select(o => o.Metadata.MaxInputBytesSetting).OfType<string>().Distinct())

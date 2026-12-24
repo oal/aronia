@@ -184,6 +184,10 @@ function HeldEntry({
   // A new entry's "Created" says what its New entry badge says already; a visibility change is a row of its own below.
   const changes = (held?.changes ?? diff?.changes ?? []).filter((c) => !(created && c.kind === "create") && !(diff?.visibility && c.kind === "visibility"));
   const fingerprint = held ? entryFingerprint(held) : null;
+  const ticked = fingerprint !== null && isReviewed(ticks, id, fingerprint);
+  const [unfolded, setUnfolded] = useState(false);
+  const bodyId = useId();
+  const folded = ticked && !unfolded;
   return (
     <li className="cs-entry" data-entry={id}>
       <section className="card entry" aria-labelledby={heading}>
@@ -217,11 +221,22 @@ function HeldEntry({
             ) : null}
             {fingerprint !== null ? (
               <span className="entry-tick">
-                <CheckboxField isSelected={isReviewed(ticks, id, fingerprint)} onChange={(ticked) => onTick(id, fingerprint, ticked)}>
+                <CheckboxField
+                  isSelected={ticked}
+                  onChange={(next) => {
+                    onTick(id, fingerprint, next);
+                    setUnfolded(false);
+                  }}
+                >
                   <span aria-hidden="true">{t("compare.reviewed")}</span>
                   <span className="visually-hidden">{t("compare.reviewedEntry", { title })}</span>
                 </CheckboxField>
               </span>
+            ) : null}
+            {ticked ? (
+              <Button size="sm" variant="quiet" className="cs-entry-fold" aria-expanded={unfolded} {...(unfolded ? { "aria-controls": bodyId } : {})} onPress={() => setUnfolded((v) => !v)} data-testid="entry-fold">
+                {unfolded ? t("csEntries.hideChanges") : t("csEntries.showChanges")}
+              </Button>
             ) : null}
             {onRemove ? (
               <Button size="sm" variant="quiet" className="cs-entry-remove" onPress={onRemove} aria-label={t("csEntries.removeNamed", { title })}>
@@ -230,6 +245,7 @@ function HeldEntry({
             ) : null}
           </span>
         </header>
+        {/* What needs attention (a conflict link) stays visible when the card folds. */}
         {held ? (
           <p className="cs-entry-summary">
             {summaryOf(held, model, builtIn, i18n)}
@@ -243,18 +259,22 @@ function HeldEntry({
             ) : null}
           </p>
         ) : null}
-        {compare ? (
-          <PagePictures
-            changeset={changeset}
-            entry={id}
-            title={title}
-            published={false}
-            created={created}
-            takenDown={(held?.changes ?? diff?.changes ?? []).some((c) => c.kind === "delete" || c.kind === "unpublish")}
-            shownOn={shownOn}
-          />
-        ) : null}
-        {diff ? <EntryChanges entry={diff} changeset={changeset} model={model} titles={titles} level={4} structural={false} /> : <p className="muted">{t(complete ? "review.noFieldChanges" : "review.entryLoading")}</p>}
+        {folded ? null : (
+          <div id={bodyId} className="cs-entry-body">
+            {compare ? (
+              <PagePictures
+                changeset={changeset}
+                entry={id}
+                title={title}
+                published={false}
+                created={created}
+                takenDown={(held?.changes ?? diff?.changes ?? []).some((c) => c.kind === "delete" || c.kind === "unpublish")}
+                shownOn={shownOn}
+              />
+            ) : null}
+            {diff ? <EntryChanges entry={diff} changeset={changeset} model={model} titles={titles} level={4} structural={false} /> : <p className="muted">{t(complete ? "review.noFieldChanges" : "review.entryLoading")}</p>}
+          </div>
+        )}
       </section>
     </li>
   );

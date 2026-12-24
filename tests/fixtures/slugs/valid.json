@@ -1,0 +1,31 @@
+{
+  "description": "Valid slugs: the core's rule (Aronia.Slug and FieldValues) and the admin's isValidSlug (packages/admin/src/model/slug.ts) agree. Both test suites run these.",
+  "cases": [
+    { "slug": "a", "valid": true },
+    { "slug": "0", "valid": true },
+    { "slug": "hello", "valid": true },
+    { "slug": "hello-world", "valid": true },
+    { "slug": "hello_world", "valid": true },
+    { "slug": "2023_q4", "valid": true },
+    { "slug": "a--b", "valid": true },
+    { "slug": "a__b", "valid": true },
+    { "slug": "a-_-b", "valid": true },
+    { "slug": "reports_2023--q4", "valid": true },
+    { "slug": "a1_b2--c3", "valid": true },
+    { "slug": "", "valid": false },
+    { "slug": "Hello", "valid": false },
+    { "slug": "v1.2", "valid": false },
+    { "slug": "a.b", "valid": false },
+    { "slug": "a b", "valid": false },
+    { "slug": "-a", "valid": false },
+    { "slug": "a-", "valid": false },
+    { "slug": "_a", "valid": false },
+    { "slug": "a_", "valid": false },
+    { "slug": "--a", "valid": false },
+    { "slug": "a--", "valid": false },
+    { "slug": "a\n", "valid": false },
+    { "slug": "a/b", "valid": false },
+    { "slug": "a_b\n", "valid": false },
+    { "slug": "café", "valid": false }
+  ]
+}

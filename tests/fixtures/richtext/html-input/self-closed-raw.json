@@ -1,0 +1,42 @@
+{
+  "description": "Self-closed svg and math end there; the following content stays, while their content is excluded when they have a closing tag.",
+  "html": "<p>before</p><svg/><math/><p>after</p><svg><p>gone</p></svg><math><p>also gone</p></math><p>end</p>",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "before"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "after"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "end"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "element"
+  ]
+}

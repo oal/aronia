@@ -361,6 +361,40 @@ public sealed class VectorSearchTests
     }
 
     [Fact]
+    public async Task Vector_search_embeds_the_text_of_components_and_plain_objects()
+    {
+        var (host, _) = await StartAsync();
+        await using var _ = host;
+        var (root, _, _, _) = await SeedAsync(host);
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
+        // Nothing here says "flowers": only by meaning (garden, soil) does it match.
+        var nested = await Entries.CreateAndPublishAsync(host, Entries.Article("nested", "Notes", author, parent: root, extra: new JsonObject
+        {
+            ["summary"] = "Short notes.",
+            ["sections"] = new JsonArray(new JsonObject
+            {
+                ["key"] = "f", ["type"] = "faq",
+                ["fields"] = new JsonObject
+                {
+                    ["items"] = new JsonArray(new JsonObject
+                    {
+                        ["key"] = "i", ["type"] = "faqItem",
+                        ["fields"] = new JsonObject { ["question"] = "Soil for the garden.", ["answer"] = Paragraphs("Nothing else.") },
+                    }),
+                },
+            }),
+            ["social"] = new JsonObject { ["title"] = "Garden notes" },
+        }));
+        await IndexUntilAsync(host, async () =>
+            await Database.ScalarAsync(host, "SELECT count(DISTINCT entry_id) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", nested) == 1
+            && await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1::uuid", nested) == 1);
+
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=flowers&type=article")).Expect(HttpStatusCode.OK).Json));
+        Assert.Contains(nested, Ids((await host.Query.GetJson("search?site=docs&q=flowers&type=article&mode=semantic")).Expect(HttpStatusCode.OK).Json));
+        Assert.Contains(nested, Ids((await host.Query.GetJson("search?site=docs&q=Garden+notes&type=article")).Expect(HttpStatusCode.OK).Json));
+    }
+
+    [Fact]
     public async Task A_vector_search_where_reads_the_previews_stack()
     {
         var (host, _) = await StartAsync();
@@ -514,6 +548,110 @@ public sealed class VectorSearchTests
         Assert.False(await store.IsBuiltAsync(Ct));
         var (_, unchanged) = await store.EnsureAsync("concepts-v3", 8, Ct);
         Assert.False(unchanged);
+        // A change of the text rule's version (what chunks are made of) drops the chunks too, so they are embedded again by the new rule.
+        await Database.ExecuteAsync(again, "UPDATE aronia.vector_meta SET text_version = 'old', built_at = now()");
+        var (_, rebuiltText) = await store.EnsureAsync("concepts-v3", 8, Ct);
+        Assert.True(rebuiltText);
+        Assert.Equal(0, await store.CountAsync(Ct));
+        Assert.False(await store.IsBuiltAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Hiding_a_field_that_holds_searchable_components_drops_the_chunks_before_the_vector_indexer_runs()
+    {
+        EditedModel.Use(_ => { });
+        var provider = new ConceptEmbeddings();
+        await using var old = await EditedModel.StartAsync(configure: cms =>
+        {
+            cms.AddVectorSearch(o =>
+            {
+                o.Model = "concepts-v1";
+                o.Dimensions = 32;
+                o.MaxRequestsPerMinute = 0;
+            });
+            cms.Services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(provider);
+        }, server: await AroniaPostgres.GetVectorAsync());
+        var (author, root) = await Entries.DocsRootAsync(old);
+        var article = await Entries.CreateAndPublishAsync(old, Entries.Article("vector-sections", "Vector sections", author, parent: root, extra: new JsonObject
+        {
+            ["sections"] = new JsonArray(new JsonObject
+            {
+                ["key"] = "f",
+                ["type"] = "faq",
+                ["fields"] = new JsonObject
+                {
+                    ["items"] = new JsonArray(new JsonObject
+                    {
+                        ["key"] = "i",
+                        ["type"] = "faqItem",
+                        ["fields"] = new JsonObject
+                        {
+                            ["question"] = "Cycling every day",
+                            ["answer"] = new JsonObject { ["$markdown"] = "Bicycle rides." },
+                        },
+                    }),
+                },
+            }),
+        }));
+        await IndexUntilAsync(old, async () =>
+            await Database.ScalarAsync(old, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", article) > 0
+            && await Database.ScalarAsync(old, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1::uuid", article) > 0);
+        Assert.Contains(article, Ids((await old.Query.GetJson("search?site=docs&q=bicycle&mode=semantic")).Expect(HttpStatusCode.OK).Json));
+        Assert.Contains(article, Ids((await old.Query.GetJson("search?site=docs&q=cycling")).Expect(HttpStatusCode.OK).Json));
+
+        EditedModel.Use(m => EditedModel.Field(m, "article", "sections")["visibility"] = new JsonArray("members"));
+        await using var newer = await old.RestartAsync();
+        // Before either indexer runs, the schema plan has dropped the search documents and the chunks: neither search finds it.
+        Assert.Equal(0, await Database.ScalarAsync(newer, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", article));
+        Assert.Equal(0, await Database.ScalarAsync(newer, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1::uuid", article));
+        Assert.DoesNotContain(article, Ids((await newer.Query.GetJson("search?site=docs&q=bicycle&mode=semantic")).Expect(HttpStatusCode.OK).Json));
+        Assert.DoesNotContain(article, Ids((await newer.Query.GetJson("search?site=docs&q=cycling")).Expect(HttpStatusCode.OK).Json));
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
+    public void Chunks_follow_the_same_rules_as_full_text_and_stop_at_embedded_components()
+    {
+        var callout = new Query.SearchRuleSet("callout", [new Query.SearchRule("text", new Query.SearchField("text", "C", true), null)]);
+        var rules = new Query.SearchRules(
+            new Dictionary<string, Query.SearchRuleSet>(StringComparer.Ordinal)
+            {
+                ["article"] = new("article", [
+                    new Query.SearchRule("body", new Query.SearchField("body", "C", true), new Query.SearchChild("body", Query.SearchChildKind.RichText, ["callout"])),
+                ]),
+            },
+            new Dictionary<string, Query.SearchRuleSet>(StringComparer.Ordinal) { ["callout"] = callout });
+        var document = new JsonObject
+        {
+            ["sys"] = new JsonObject { ["title"] = "Title" },
+            ["fields"] = new JsonObject
+            {
+                ["body"] = new JsonObject
+                {
+                    ["type"] = "doc",
+                    ["content"] = new JsonArray(
+                        new JsonObject { ["type"] = "paragraph", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Outer words." }) },
+                        new JsonObject
+                        {
+                            ["type"] = "component",
+                            ["attrs"] = new JsonObject
+                            {
+                                ["componentType"] = "callout",
+                                ["fields"] = new JsonObject { ["text"] = new JsonObject { ["type"] = "doc", ["content"] = new JsonArray(new JsonObject { ["type"] = "paragraph", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Inner words." }) }) } },
+                            },
+                        }),
+                },
+            },
+        };
+        // The component's rich text is read only through its own searchable field, and in document order.
+        Assert.Equal(["Title", "Outer words.", "Inner words."], DocumentText.Paragraphs(document, "Title", rules, "article"));
+        var withoutComponent = new Query.SearchRules(
+            new Dictionary<string, Query.SearchRuleSet>(StringComparer.Ordinal)
+            {
+                ["article"] = new("article", [new Query.SearchRule("body", new Query.SearchField("body", "C", true), null)]),
+            });
+        Assert.Equal(["Title", "Outer words."], DocumentText.Paragraphs(document, "Title", withoutComponent, "article"));
+        Assert.Equal("2", DocumentText.Version);
     }
 
     private static async Task<AroniaTestHost> StartVersionedAsync(ConceptEmbeddings provider) => await AroniaTestHost.StartAsync<Versioned>(cms =>
@@ -580,6 +718,71 @@ public sealed class VectorSearchTests
         await Database.ExecuteAsync(newer, "UPDATE aronia.vector_meta SET fields = NULL, built_at = NULL WHERE id = 1");
         await IndexUntilAsync(newer, async () => await Database.ScalarAsync(newer, Late) == 0 && await newer.Services.GetRequiredService<VectorStore>().IsBuiltAsync(Ct));
         Assert.Equal((0, 3), (await Database.ScalarAsync(newer, Late), await Database.ScalarAsync(newer, OfThem, bikes, cars, cakes)));
+    }
+
+    [Fact]
+    public async Task Text_in_a_component_leaves_the_index_when_its_field_starts_to_ask_for_a_permission()
+    {
+        var provider = new ConceptEmbeddings();
+        await using var host = await StartVersionedAsync(provider);
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("nested-vector", "Nested vector", author, parent: root, extra: new JsonObject
+        {
+            ["sections"] = JsonNode.Parse("""[ { "key": "f", "type": "faq", "fields": { "items": [ { "key": "i", "type": "faqItem", "fields": { "question": "Cycling every day", "answer": { "$markdown": "Bicycle rides." } } } ] } } ]"""),
+        }));
+        const string OfIt = "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid";
+        await IndexUntilAsync(host, async () => await Database.ScalarAsync(host, OfIt, article) > 0);
+        Assert.Contains(provider.Sent, t => t.Contains("Cycling every day", StringComparison.Ordinal));
+
+        await using var newer = await Versioned.StartAsync(host, "sha256:asks", m => Field(m, "faqItem", "question")["requiresPermission"] = "faq.edit");
+        provider.Failing = true;
+        provider.Sent.Clear();
+        await Assert.ThrowsAsync<HttpRequestException>(() => newer.Services.GetRequiredService<VectorIndexer>().RunAsync(Ct));
+        Assert.Equal(0, await Database.ScalarAsync(newer, OfIt, article));
+
+        provider.Failing = false;
+        await IndexUntilAsync(newer, async () => await Database.ScalarAsync(newer, OfIt, article) > 0);
+        Assert.Contains(provider.Sent, t => t.Contains("Bicycle rides.", StringComparison.Ordinal));
+        Assert.DoesNotContain(provider.Sent, t => t.Contains("Cycling every day", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("feature")]
+    [InlineData("sections")]
+    public async Task Text_in_a_component_leaves_the_index_when_one_of_the_fields_that_hold_it_stops_giving_it(string holder)
+    {
+        var provider = new ConceptEmbeddings();
+        await using var host = await StartVersionedAsync(provider);
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var hero = JsonNode.Parse("""{ "key": "h", "type": "hero", "fields": { "headline": "Cycling every day" } }""")!;
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("held-vector", "Held vector", author, parent: root, extra: new JsonObject
+        {
+            [holder] = holder == "feature" ? hero : new JsonArray(hero),
+        }));
+        const string OfIt = "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid";
+        await IndexUntilAsync(host, async () => await Database.ScalarAsync(host, OfIt, article) > 0);
+        Assert.Contains(provider.Sent, t => t.Contains("Cycling every day", StringComparison.Ordinal));
+
+        // The other field still holds heroes, so the hero's own field stays among those taken.
+        await using var newer = await Versioned.StartAsync(host, "sha256:held", m =>
+        {
+            if (holder == "feature")
+            {
+                Field(m, "article", "feature")["requiresPermission"] = "article.feature";
+            }
+            else
+            {
+                Field(m, "article", "sections")["components"] = new JsonArray("faq");
+            }
+        });
+        provider.Failing = true;
+        provider.Sent.Clear();
+        await Assert.ThrowsAsync<HttpRequestException>(() => newer.Services.GetRequiredService<VectorIndexer>().RunAsync(Ct));
+        Assert.Equal(0, await Database.ScalarAsync(newer, OfIt, article));
+
+        provider.Failing = false;
+        await IndexUntilAsync(newer, async () => await Database.ScalarAsync(newer, OfIt, article) > 0);
+        Assert.DoesNotContain(provider.Sent, t => t.Contains("Cycling every day", StringComparison.Ordinal));
     }
 
     [Fact]

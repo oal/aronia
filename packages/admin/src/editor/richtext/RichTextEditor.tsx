@@ -377,6 +377,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
             <span className="rt-linkbar-target">
               {linkState.kind === "internal" ? <InternalTarget link={linkState} untitled={untitled} /> : t("rt.link.toAddress", { href: linkName(linkState, untitled) })}
             </span>
+            {linkState.newTab === true ? <span className="rt-linkbar-note muted">{t("rt.link.opensInNewTab")}</span> : null}
             <button type="button" className="button button-quiet button-sm" onClick={() => openLinkRef.current()}>
               {t("rt.link.edit")}
             </button>

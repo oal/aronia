@@ -251,9 +251,14 @@ public sealed class RichTextView : ComponentBase
         if (name == "a")
         {
             builder.AddAttribute(1, "href", mark.Href);
-            builder.AddAttribute(2, "title", string.IsNullOrEmpty(mark.Title) ? null : mark.Title);
+            if (mark.NewTab)
+            {
+                builder.AddAttribute(2, "target", "_blank");
+                builder.AddAttribute(3, "rel", "noopener");
+            }
+            builder.AddAttribute(4, "title", string.IsNullOrEmpty(mark.Title) ? null : mark.Title);
         }
-        builder.AddContent(3, mark.Content);
+        builder.AddContent(5, mark.Content);
         builder.CloseElement();
     }
 
@@ -331,6 +336,7 @@ public sealed class RichTextMark
     {
         Type = (string?)json["type"] ?? "";
         Title = (json["attrs"] as JsonObject)?["title"] is JsonValue value && value.TryGetValue<string>(out var title) ? title : null;
+        NewTab = (json["attrs"] as JsonObject)?["newTab"] is JsonValue flag && flag.TryGetValue<bool>(out var newTab) && newTab;
         Href = href;
         Content = content;
     }
@@ -343,6 +349,9 @@ public sealed class RichTextMark
 
     /// <summary>A link's title.</summary>
     public string? Title { get; }
+
+    /// <summary>Whether a link opens in a new tab (<c>target="_blank" rel="noopener"</c>).</summary>
+    public bool NewTab { get; }
 
     /// <summary>What the mark is on, rendered.</summary>
     public RenderFragment Content { get; }

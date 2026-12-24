@@ -89,7 +89,8 @@ const txt = (value: string, marks?: Json[]): Json => (marks ? { type: "text", te
 
 export const authorRef: Json = { id: ids.ingrid, type: "author", sys: { title: "Ingrid Berg" } };
 
-const walk = para(txt("Bergen is a city you walk. Start at Bryggen early, before the cruise ships, and follow the wharf round to the fish market."));
+const bryggenLink: Json = { type: "link", attrs: { kind: "external", href: "https://example.org/bryggen", title: "Bryggen", newTab: true } };
+const walk = para(txt("Bergen is a city you walk. Start at "), txt("Bryggen", [bryggenLink]), txt(" early, before the cruise ships, and follow the wharf round to the fish market."));
 const floyen = para(
   txt("Take the funicular up Fløyen, then walk down through the woods. On a clear day you see the whole harbour; on a wet one, the café at the top is "),
   txt("warm", [{ type: "italic" }]),
@@ -120,7 +121,7 @@ export const claudeNb: Fields = {
   summary: "Tre dager, to fjell og Fisketorget, i all slags vær.",
   author: authorRef,
   body: doc(
-    para(txt("Bergen er en by du går i. Start på Bryggen tidlig, før cruiseskipene, og følg kaia rundt til Fisketorget.")),
+    para(txt("Bergen er en by du går i. Start på "), txt("Bryggen", [bryggenLink]), txt(" tidlig, før cruiseskipene, og følg kaia rundt til Fisketorget.")),
     heading("Dag én: Fløyen"),
     para(txt("Ta Fløibanen opp, og gå ned gjennom skogen. En klar dag ser du hele havnen; en våt dag er kafeen på toppen varm.")),
   ),

@@ -1,24 +1,20 @@
-using System.Text.RegularExpressions;
-
 namespace Aronia;
 
 /// <summary>
-/// A URL segment: lowercase letters and digits separated by single hyphens (<c>hello-world</c>). The format is checked
-/// when a publish is validated, so a draft may hold anything.
+/// A URL segment: lowercase letters and digits, with hyphens and underscores inside, starting and ending with a
+/// lowercase letter or digit (<c>hello-world</c>, <c>reports_2023_q4</c>, <c>v2--draft</c>). The format is checked when
+/// a publish is validated, so a draft may hold anything.
 /// </summary>
-public readonly partial record struct Slug(string Value)
+public readonly record struct Slug(string Value)
 {
     public static implicit operator string(Slug slug) => slug.Value;
 
     public static implicit operator Slug(string value) => new(value);
 
     /// <summary>Whether the value is a valid slug.</summary>
-    public bool IsValid => Value is not null && Pattern().IsMatch(Value);
+    public bool IsValid => SlugRule.IsValid(Value);
 
     public override string ToString() => Value;
-
-    [GeneratedRegex(@"^[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant)]
-    private static partial Regex Pattern();
 }
 
 /// <summary>A point on the earth: latitude (−90 to 90) and longitude (−180 to 180), in degrees.</summary>

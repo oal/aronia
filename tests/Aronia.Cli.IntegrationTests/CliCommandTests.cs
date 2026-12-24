@@ -27,6 +27,19 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task A_slug_with_an_underscore_and_repeated_hyphens_is_created_and_published()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var home = (string)(await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", home, "--confirm", await ConfirmTokenAsync(cli, "publish", home))).Ok();
+        var id = (string)(await cli.RunAsync("create", "landingPage", "slug=reports_2023--q4", "heading=Reports", "--parent", "/", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", id, "--confirm", await ConfirmTokenAsync(cli, "publish", id))).Ok();
+        Assert.Equal(id, (string?)(await cli.RunAsync("get", "/reports_2023--q4")).Ok().Data!["id"]);
+    }
+
+    [Fact]
     public async Task Login_stores_a_token_readable_by_the_user_only_and_logout_revokes_it()
     {
         await using var host = await SampleHost.StartAsync();
@@ -77,6 +90,26 @@ public sealed class CliCommandTests
         Assert.Contains("/about-us  301 (manual, ", text, StringComparison.Ordinal);
         Assert.EndsWith("Ends at a page.", text.TrimEnd(), StringComparison.Ordinal);
         Assert.Contains("/about-us → ", (await cli.RunAsync("redirects", "ls", "--site", "main", "--text")).Out, StringComparison.Ordinal);
+
+        // Another letter case says so, and which address it found.
+        var caseCheck = (await cli.RunAsync("redirects", "check", "/ABOUT-US", "--site", "main")).Ok().Data!;
+        Assert.Equal(("page", "letterCase", "/about-us", "/about"), ((string?)caseCheck["outcome"], (string?)caseCheck["steps"]![0]!["redirect"]!["origin"],
+            (string?)caseCheck["steps"]![0]!["redirect"]!["from"], (string?)caseCheck["steps"]![0]!["redirect"]!["location"]));
+        var caseText = (await cli.RunAsync("redirects", "check", "/ABOUT-US", "--site", "main", "--text")).Out;
+        Assert.Contains("/ABOUT-US  301 (letterCase, from /about-us, ", caseText, StringComparison.Ordinal);
+        Assert.EndsWith("Ends at a page.", caseText.TrimEnd(), StringComparison.Ordinal);
+
+        // A 410 (gone) has no target: listed without one, and followed to a gone answer.
+        var goneId = (string)(await cli.RunAsync("create", "redirect", "from=/gone-forever", "status=410", "--site", "main", "--shared")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", goneId, "--confirm", await ConfirmTokenAsync(cli, "publish", goneId))).Ok();
+        var goneList = (await cli.RunAsync("redirects", "ls", "--site", "main", "--q", "/gone-forever", "--text")).Ok();
+        Assert.Contains($"/gone-forever → gone (410), no target  410  published  {goneId}", goneList.Out, StringComparison.Ordinal);
+        var goneCheck = (await cli.RunAsync("redirects", "check", "/gone-forever", "--site", "main")).Ok();
+        Assert.Equal("gone", (string?)goneCheck.Data!["outcome"]);
+        Assert.Null(goneCheck.Data!["steps"]![0]!["redirect"]!["location"]);
+        var goneText = (await cli.RunAsync("redirects", "check", "/gone-forever", "--site", "main", "--text")).Out;
+        Assert.Contains($"/gone-forever  410 (manual, {goneId})", goneText, StringComparison.Ordinal);
+        Assert.EndsWith("Gone for good: it answers 410 Gone, and nothing is served there.", goneText.TrimEnd(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -130,6 +163,26 @@ public sealed class CliCommandTests
         var published = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;
         Assert.Equal("Hello from an agent", (string?)published["entry"]!["fields"]!["heading"]);
         Assert.Equal("Changed from the CLI", (string?)published["entry"]!["fields"]!["summary"]);
+    }
+
+    [Fact]
+    public async Task Html_rich_text_comes_from_a_file_or_the_flag()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var file = Path.Combine(cli.Home, "page.html");
+        File.WriteAllText(file, "<p>Hello <strong>HTML</strong> and <a href=\"javascript:alert(1)\">bad</a>.</p>");
+        var created = (await cli.RunAsync("create", "landingPage", "slug=from-file", "heading=From file", $"body=@{file}", "--site", "main", "--shared")).Ok();
+        var body = created.Data!["entry"]!["fields"]!["body"]!;
+        Assert.Equal("Hello ", (string?)body["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("bold", (string?)body["content"]![0]!["content"]![1]!["marks"]![0]!["type"]);
+        Assert.Contains(created.Data["warnings"]!.AsArray(), w => (string?)w!["code"] == "htmlUnsupported");
+
+        var flagged = (await cli.RunAsync("create", "landingPage", "slug=from-flag", "heading=From flag", "body=<p>Flag <em>too</em>.</p>", "--html", "--site", "main", "--shared")).Ok();
+        var flagBody = flagged.Data!["entry"]!["fields"]!["body"]!;
+        Assert.Equal("Flag ", (string?)flagBody["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("italic", (string?)flagBody["content"]![0]!["content"]![1]!["marks"]![0]!["type"]);
     }
 
     [Fact]

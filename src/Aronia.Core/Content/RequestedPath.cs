@@ -85,6 +85,17 @@ public sealed partial class RequestedPath
     }
 
     /// <summary>
+    /// What was written below <paramref name="prefix"/>, decoded once, lower-cased with the invariant culture and encoded as
+    /// a URL path: for a prefix redirect found by the letter-case retry whose target is on this site, so that one redirect
+    /// reaches the canonical address.
+    /// </summary>
+    internal string BelowLower(string prefix)
+    {
+        var rest = Below(prefix);
+        return rest.Length == 0 ? "" : Escape(RoutePaths.LowerInvariant(AsGiven("/" + rest).Path[1..]));
+    }
+
+    /// <summary>
     /// A URL's path and query as .NET writes them, but for a <c>%</c> that starts no percent-encoded character: .NET encodes it, and
     /// browsers leave it.
     /// </summary>

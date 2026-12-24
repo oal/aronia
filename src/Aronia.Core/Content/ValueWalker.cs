@@ -469,17 +469,112 @@ public static class ComponentKeys
 {
     private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
+    /// <summary>
+    /// Visits every component or keyed list item in a part's values, outermost first, without building the walker's
+    /// field sites or paths: the keys themselves are all most callers need, and a large list is walked on every patch.
+    /// </summary>
+    private static void Visit(ContentSchema schema, IFieldSet set, JsonObject values, string pointer, bool pointers, Action<JsonObject, string, bool> visit,
+        IReadOnlySet<string>? onlyFields = null)
+    {
+        foreach (var field in set.Fields)
+        {
+            if (onlyFields is not null && !onlyFields.Contains(field.Key))
+            {
+                continue;
+            }
+            switch (field.Kind)
+            {
+                case FieldKind.Objects when values[field.Key] is JsonArray objects && field.Object is { } itemSchema:
+                {
+                    var fieldPointer = pointers ? pointer + "/" + field.Key : "";
+                    for (var i = 0; i < objects.Count; i++)
+                    {
+                        if (objects[i] is JsonObject item)
+                        {
+                            visit(item, pointers ? fieldPointer + "/" + i : "", true);
+                        }
+                    }
+                    for (var i = 0; i < objects.Count; i++)
+                    {
+                        if (objects[i] is JsonObject { } item && item["fields"] is JsonObject itemFields)
+                        {
+                            Visit(schema, itemSchema, itemFields, pointers ? fieldPointer + "/" + i + "/fields" : "", pointers, visit);
+                        }
+                    }
+                    break;
+                }
+                case FieldKind.Object when values[field.Key] is JsonObject obj && field.Object is { } objectSchema:
+                    Visit(schema, objectSchema, obj, pointers ? pointer + "/" + field.Key : "", pointers, visit);
+                    break;
+                case FieldKind.Component when values[field.Key] is JsonObject item:
+                {
+                    var itemPointer = pointers ? pointer + "/" + field.Key : "";
+                    visit(item, itemPointer, false);
+                    VisitComponent(schema, item, pointers ? itemPointer + "/fields" : "", pointers, visit);
+                    break;
+                }
+                case FieldKind.Components when values[field.Key] is JsonArray items:
+                {
+                    var fieldPointer = pointers ? pointer + "/" + field.Key : "";
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (items[i] is JsonObject item)
+                        {
+                            visit(item, pointers ? fieldPointer + "/" + i : "", false);
+                        }
+                    }
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (items[i] is JsonObject item)
+                        {
+                            VisitComponent(schema, item, pointers ? fieldPointer + "/" + i + "/fields" : "", pointers, visit);
+                        }
+                    }
+                    break;
+                }
+                case FieldKind.RichText when field.Components.Count > 0 && values[field.Key] is JsonObject doc && doc["content"] is JsonArray blocks:
+                {
+                    var fieldPointer = pointers ? pointer + "/" + field.Key : "";
+                    for (var i = 0; i < blocks.Count; i++)
+                    {
+                        if (blocks[i] is JsonObject node && (string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
+                        {
+                            visit(attrs, pointers ? fieldPointer + "/content/" + i + "/attrs" : "", false);
+                        }
+                    }
+                    for (var i = 0; i < blocks.Count; i++)
+                    {
+                        if (blocks[i] is JsonObject node && (string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
+                        {
+                            VisitComponent(schema, attrs, pointers ? fieldPointer + "/content/" + i + "/attrs/fields" : "", pointers, visit);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void VisitComponent(ContentSchema schema, JsonObject item, string fieldsPointer, bool pointers, Action<JsonObject, string, bool> visit)
+    {
+        if (item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey &&
+            schema.FindType(typeKey) is { } type)
+        {
+            Visit(schema, type, fields, fieldsPointer, pointers, visit);
+        }
+    }
+
     /// <summary>The keys used anywhere in a part's values.</summary>
     public static HashSet<string> Collect(ContentSchema schema, IFieldSet set, JsonObject values)
     {
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var component in ValueWalker.Components(schema, set, values))
+        Visit(schema, set, values, "/fields", pointers: false, (item, _, _) =>
         {
-            if (component.Key is { } key)
+            if (item["key"] is JsonValue value && value.GetValueKind() == JsonValueKind.String && value.TryGetValue<string>(out var key))
             {
                 keys.Add(key);
             }
-        }
+        });
         return keys;
     }
 
@@ -501,13 +596,14 @@ public static class ComponentKeys
     }
 
     /// <summary>The components in a part's values by their JSON pointer.</summary>
-    public static Dictionary<string, JsonObject> ByPointer(ContentSchema schema, IFieldSet set, JsonObject values)
+    public static Dictionary<string, JsonObject> ByPointer(ContentSchema schema, IFieldSet set, JsonObject values, IReadOnlySet<string>? onlyFields = null)
     {
         var sites = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        foreach (var component in ValueWalker.Components(schema, set, values))
+        if (onlyFields is { Count: 0 })
         {
-            sites[component.Pointer] = component.Item;
+            return sites;
         }
+        Visit(schema, set, values, "/fields", pointers: true, (item, pointer, _) => sites[pointer] = item, onlyFields);
         return sites;
     }
 
@@ -531,22 +627,37 @@ public static class ComponentKeys
         }
     }
 
+
     /// <summary>Refuses a part whose components or list items share a key (keys are unique across every list and component in the part).</summary>
     /// <exception cref="ProblemException"><c>validation</c>/<c>fieldInvalid</c> pointing at the second holder of the key.</exception>
     public static void CheckUnique(ContentSchema schema, IFieldSet set, JsonObject values)
     {
-        // Each key's first holder: whether it is an item of a list of plain objects (else a component).
+        // Each key's first holder: whether it is an item of a list of plain objects (else a component). The first pass
+        // needs no pointers and allocates no paths; only a duplicate walks again to point at the second holder.
         var seen = new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (var component in ValueWalker.Components(schema, set, values))
+        var duplicate = false;
+        Visit(schema, set, values, "/fields", pointers: false, (item, _, isItem) =>
         {
-            if (component.Key is not { } key)
+            if (!duplicate && item["key"] is JsonValue value && value.GetValueKind() == JsonValueKind.String &&
+                value.TryGetValue<string>(out var key) && !seen.TryAdd(key, isItem))
             {
-                continue;
+                duplicate = true;
             }
-            var isItem = component.Field.Kind == FieldKind.Objects;
-            if (!seen.TryAdd(key, isItem))
+        });
+        if (!duplicate)
+        {
+            return;
+        }
+        var pointed = new Dictionary<string, bool>(StringComparer.Ordinal);
+        Visit(schema, set, values, "/fields", pointers: true, (item, pointer, isItem) =>
+        {
+            if (item["key"] is not JsonValue value || value.GetValueKind() != JsonValueKind.String || !value.TryGetValue<string>(out var key))
             {
-                var holders = (seen[key], isItem) switch
+                return;
+            }
+            if (!pointed.TryAdd(key, isItem))
+            {
+                var holders = (pointed[key], isItem) switch
                 {
                     (false, false) => ("component key", "component"),
                     (true, true) => ("item key", "item"),
@@ -555,8 +666,8 @@ public static class ComponentKeys
                 throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
                     $"The {holders.Item1} '{key}' is used more than once in this part of the entry: keys are unique across every list and component in the part, not only within one list.",
                     $"Give each {holders.Item2} its own key, or leave out 'key' on new ones to have one generated; keys stay with what holds them.",
-                    [new ProblemError(component.Pointer + "/key", "fieldInvalid", $"The key '{key}' is already used")]);
+                    [new ProblemError(pointer + "/key", "fieldInvalid", $"The key '{key}' is already used")]);
             }
-        }
+        });
     }
 }

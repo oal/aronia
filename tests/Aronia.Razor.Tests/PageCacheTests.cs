@@ -66,6 +66,19 @@ public sealed class PageCacheTests
     }
 
     [Fact]
+    public async Task A_wrong_case_redirect_is_not_a_cached_page_and_follows_a_move()
+    {
+        await using var host = await StartAsync();
+        var wrong = await host.GetAsync("/EN/JAM");
+        Assert.Equal((HttpStatusCode.MovedPermanently, "/en/jam"), (wrong.Status, wrong.Header("Location")));
+        Assert.Contains("r:main:en", wrong.Tags);
+        await PublishAsync(host, "jam", new JsonObject { ["slug"] = "jelly" });
+        await FollowAsync(host);
+        var moved = await host.GetAsync("/EN/JAM");
+        Assert.Equal((HttpStatusCode.MovedPermanently, "/en/jelly"), (moved.Status, moved.Header("Location")));
+    }
+
+    [Fact]
     public async Task A_computed_value_for_signed_in_visitors_is_on_their_page_only_and_no_cache_keeps_it()
     {
         await using var host = await StartAsync(o => o.VisitorGroups = context =>

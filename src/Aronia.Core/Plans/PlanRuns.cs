@@ -25,6 +25,12 @@ public sealed class PlanOptions
     /// <summary>Steps per transaction when a plan applies as a run. Default 100.</summary>
     public int ChunkSize { get; set; } = 100;
 
+    /// <summary>
+    /// The most steps <c>plans.check</c> accepts in one plan (docs/spec/08-agents.md#plans): a read-only check still has
+    /// to hold the plan and its problems in memory. Default 50,000.
+    /// </summary>
+    public int CheckStepLimit { get; set; } = 50_000;
+
     /// <summary>How many unfinished runs (waiting or running) one actor may have; another is refused (<c>tooManyRuns</c>). Default 5.</summary>
     public int MaxUnfinishedRuns { get; set; } = 5;
 }
@@ -46,7 +52,9 @@ internal static class PlanRuns
         new("notDryRun", null,
             (migration is null ? $"The plan has {steps} steps" : $"The content migration '{migration}' has {steps} steps") +
             $", more than the dry-run limit ({limit}), so it applies in chunks and can't be dry-run: this dry run applied nothing and only returns the confirm token. " +
-            $"To check it first, {(migration is null ? "apply it" : "run it")} with publish: false and validate its changeset (changesets.validate, or cs validate in the CLI), then publish the changeset.")
+            (migration is null
+                ? "To check it first, run aronia apply --check (plans.check: no transaction or dry-run limit (the host's check step cap applies)); then apply it with publish: false and validate its changeset (changesets.validate, or cs validate in the CLI), then publish the changeset."
+                : "To check it first, apply the equivalent plan with aronia apply --check (plans.check: no transaction or dry-run limit (the host's check step cap applies)), or run it with publish: false and validate its changeset (changesets.validate, or cs validate in the CLI), then publish the changeset."))
         {
             Count = steps,
         };
@@ -90,7 +98,7 @@ internal static class PlanRuns
         {
             throw Fail.Usage(UsageReason.NotSupported,
                 $"The plan has {plan.Steps.Count} steps, more than the dry-run limit ({options.DryRunStepLimit}), so it applies in chunks and can't be dry-run.",
-                "Apply it with publish: false: its unpublished changeset is the reviewable result (diff, validate, preview), and publishing it is one step.");
+                "Check it first with aronia apply --check (plans.check: no transaction or dry-run limit (the host's check step cap applies)), or apply it with publish: false: its unpublished changeset is the reviewable result (diff, validate, preview), and publishing it is one step.");
         }
 
         // One start at a time for an actor, so the runs counted below are all there are.

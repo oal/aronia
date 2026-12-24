@@ -562,8 +562,10 @@ internal sealed class FutureState
                 [.. from part in after.AllParts
                     let version = part.Published
                     where version is not null
-                    from reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(version.Data))
-                    where reference.Required
+                    let values = part.Schema.Upgrade(version.Data)
+                    let redirectTarget = after.Type.IsRedirect && RedirectRules.TargetRequired(values)
+                    from reference in ValueWalker.References(_ctx.Schema, part.Schema, values)
+                    where reference.Required || (redirectTarget && RedirectRules.IsTargetReference(reference))
                     select new ReferenceRow(id, part.Locale, version.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true)];
         }
         return rows;

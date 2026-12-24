@@ -1181,7 +1181,8 @@ blockquote {
 .button[data-pressed] {
   background: var(--surface-3);
 }
-.button[data-disabled] {
+.button[data-disabled],
+.button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -2146,9 +2147,6 @@ table.list tbody tr:hover td {
 .block-removed {
   background: var(--removed);
   border-left-color: var(--removed-line);
-  text-decoration: line-through;
-  text-decoration-thickness: 1px;
-  text-decoration-color: var(--removed-line);
 }
 .block p {
   margin: 2px 0;
@@ -2165,6 +2163,19 @@ table.list tbody tr:hover td {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A code block's lines stay one block: the inline-code chip border must not wrap each line. */
+.field-diff pre code,
+.rich-diff pre code,
+.rich-text pre code {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+  overflow-wrap: inherit;
+  white-space: inherit;
+}
 .rich-diff ins {
   background: var(--added);
   text-decoration: underline;
@@ -2176,6 +2187,33 @@ table.list tbody tr:hover td {
   color: var(--text-2);
   text-decoration: line-through;
   text-decoration-color: var(--removed-line);
+}
+.rich-diff :is(ins, del).diff-break {
+  padding: 0 2px;
+  text-decoration: none;
+}
+.rich-diff .diff-break-marker {
+  padding: 0 2px;
+}
+/* Kept words whose formatting changed: marked in shape (a dotted underline and box) and named in words. */
+.diff-mark-change {
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--attn);
+  text-decoration: underline dotted var(--attn);
+  text-underline-offset: 2px;
+}
+.diff-change-note {
+  display: inline-block;
+  margin-inline-start: var(--space-2);
+  padding: 0 4px;
+  border: 1px dashed var(--attn);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: var(--text-xs);
+  font-style: normal;
+  font-weight: var(--weight-medium);
+  vertical-align: baseline;
 }
 /* What a screen reader announces before a change (inserted:, deleted:), kept out of sight. */
 .rich-diff :is(ins, del)::before {
@@ -2191,6 +2229,85 @@ table.list tbody tr:hover td {
   border-left: 3px solid var(--border-strong);
   padding-left: var(--space-2);
 }
+/* Lists paired item by item: changed items diffed in their paragraph, added/removed items keep the diff's inks. */
+.block-list :is(ul, ol) {
+  margin: 2px 0;
+  padding-left: 1.4em;
+}
+.block-list li.list-item-removed,
+.block-list li.list-item-added {
+  padding-inline: var(--space-2);
+}
+.block-list li.list-item-removed {
+  background: var(--removed);
+  border-left: 3px solid var(--removed-line);
+}
+.block-list li.list-item-added {
+  background: var(--added);
+  border-left: 3px solid var(--added-line);
+}
+/* Tables in a diff: auto layout with a minimum column width so words aren't broken ("connection/s" stays one word)
+   and the table scrolls inside its own keyboard-reachable box rather than widening a narrow page; unchanged rows fold
+   into one line. */
+.rich-diff table,
+.diff-table {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  border-collapse: collapse;
+  table-layout: auto;
+  font-size: var(--text-sm);
+}
+.rich-diff :where(th, td),
+.diff-table :where(th, td) {
+  min-width: 9rem;
+  max-width: 26rem;
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.rich-diff :where(th, td) > :first-child,
+.diff-table :where(th, td) > :first-child {
+  margin-top: 0;
+}
+.rich-diff :where(th, td) > :last-child,
+.diff-table :where(th, td) > :last-child {
+  margin-bottom: 0;
+}
+.diff-table {
+  margin: var(--space-2) 0;
+}
+.diff-table-scroll {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.diff-table-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.diff-table-removed > * {
+  background: var(--removed);
+}
+.diff-table-removed > :first-child {
+  box-shadow: inset 3px 0 0 var(--removed-line);
+}
+.diff-table-added > * {
+  background: var(--added);
+}
+.diff-table-added > :first-child {
+  box-shadow: inset 3px 0 0 var(--added-line);
+}
+.diff-table-fold td {
+  padding: 3px 0;
+  border-bottom: 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
 .block-same {
   margin: var(--space-1) 0;
   color: var(--text-2);
@@ -4284,6 +4401,9 @@ img.ProseMirror-separator {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.rt-linkbar-note {
+  white-space: nowrap;
+}
 .rt-content {
   min-width: 0;
 }
@@ -6063,9 +6183,10 @@ a.button:hover {
   font-weight: var(--weight-semibold);
   overflow-wrap: anywhere;
 }
-.compare-entry-meta {
+.compare-entry-type {
   color: var(--text-3);
   font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
 }
 .compare-entry-badges {
   display: flex;
@@ -6077,6 +6198,45 @@ a.button:hover {
   display: grid;
   gap: var(--space-1);
   padding: 0 var(--space-3) var(--space-3) calc(var(--space-4) + 28px);
+}
+.compare-uses {
+  display: grid;
+  gap: var(--space-1);
+}
+.compare-uses-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  justify-self: start;
+  min-height: 28px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.compare-uses-toggle:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.compare-uses-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.compare-uses-toggle .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.compare-uses-body {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--border);
 }
 .compare-page {
   display: grid;
@@ -6098,10 +6258,20 @@ a.button:hover {
   border-color: var(--border-strong);
   background: var(--surface);
 }
+.compare-page-title {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
 .compare-page-path {
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  color: var(--text-3);
   overflow-wrap: anywhere;
+}
+.compare-page-own .compare-page-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text);
 }
 .compare-page-via,
 .compare-pages-note {
@@ -6160,6 +6330,7 @@ a.button:hover {
 }
 .compare-picker .select-button {
   width: 100%;
+  min-width: 0;
 }
 .compare-picker-progress {
   flex-basis: 100%;
@@ -6182,25 +6353,111 @@ a.button:hover {
 }
 .compare-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
 }
-.compare-hint {
-  color: var(--text-3);
-  font-size: var(--text-sm);
+.compare-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
 }
-.compare-hint kbd {
-  padding: 0 5px;
-  border: 1px solid var(--border-strong);
-  border-bottom-width: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+/* One row from 1280 px: the full set of controls fits in English and Norwegian beside the rail. */
+@media (min-width: 1280px) {
+  .compare-toolbar-row {
+    flex-wrap: nowrap;
+  }
+}
+.compare-toolbar-end {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.compare-display-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+.compare-display-button .icon {
+  width: 14px;
+  height: 14px;
+}
+.compare-menu-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--text-3);
+}
+.compare-menu-check .icon {
+  width: 16px;
+  height: 16px;
+}
+.compare-display-menu .menu-item[data-selected] .compare-menu-check {
+  color: var(--accent);
+}
+.compare-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.compare-step-text {
   color: var(--text-2);
-  font: var(--text-xs) / 1.5 var(--font-mono);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.compare-step-button {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+.button.compare-next-reviewed {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  white-space: nowrap;
+}
+.button.compare-next-reviewed[data-hovered],
+.button.compare-next-reviewed[data-pressed] {
+  background: var(--hover);
+}
+.button.compare-next-reviewed[aria-disabled="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text-3);
+}
+/* The change being reviewed in the diff (the text column or the drawer), marked and scrolled to. A table row keeps its
+   red/green cells: the current row is outlined rather than filled. */
+.compare [data-change-key] {
+  scroll-margin-top: 16px;
+}
+.compare [data-change-current] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.compare tr[data-change-current] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* The text view's fields always have padding, so the ring has room around its label and text without a shift. */
+.compare-diff-body .field-diff {
+  padding: var(--space-2) var(--space-3);
+}
+.compare-diff-body .component-row {
+  padding-inline: var(--space-1);
 }
 .compare-unsynced {
   display: flex;
@@ -6216,18 +6473,55 @@ a.button:hover {
   height: 16px;
   flex: none;
 }
+.compare-workspace {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.compare-workspace[data-loading] {
+  place-items: center;
+}
+.compare-workspace[data-view="both"] {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+.compare-diff-pane {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface);
+}
+.compare-diff-body {
+  max-width: 88ch;
+  padding: var(--space-4) var(--space-5) 120px;
+}
+.compare-workspace[data-view="both"] .compare-diff-pane {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.compare-workspace[data-view="both"] .compare-frames {
+  padding: 0;
+}
 .compare-frames {
   display: grid;
   flex: 1 1 auto;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
   min-height: 240px;
+  height: 100%;
   padding: var(--space-3);
 }
-.compare-frames[data-flip] {
+.compare-frames[data-flip],
+.compare-frames[data-single] {
   grid-template-columns: minmax(0, 1fr);
 }
-.compare-frames[data-flip] > .compare-frame {
+.compare-frames[data-flip] > .compare-frame,
+.compare-frames[data-single] > .compare-frame {
   grid-area: 1 / 1;
 }
 .compare-frames-empty {
@@ -6455,11 +6749,94 @@ a.published-entry-title:hover {
   .compare {
     overflow: auto;
   }
+  /* A phone's header is kept compact: the back link is its arrow (its name stays for assistive tech), the title one
+     line, the decision buttons smaller, and the picker's labels visually hidden. */
   .compare-bar {
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
     padding: var(--space-2) var(--space-3);
   }
+  .compare-back {
+    flex: none;
+    padding: 0 var(--space-1);
+  }
+  .compare-back-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .compare-heading {
+    flex: 1 1 6rem;
+    gap: 0;
+  }
+  .compare-title {
+    font-size: var(--text-md);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .compare-kind {
+    display: none;
+  }
   .compare-decide {
-    margin-left: 0;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+    margin-left: auto;
+  }
+  .compare-meta {
+    flex-basis: 100%;
+    max-width: 100%;
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  .compare-decide .button {
+    min-height: 32px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-sm);
+  }
+  .compare-picker {
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-1) var(--space-2);
+  }
+  .compare-picker .select-button {
+    min-height: 36px;
+    padding: 0 var(--space-2);
+  }
+  .compare-picker-progress {
+    font-size: var(--text-xs);
+  }
+  .compare-toolbar {
+    gap: var(--space-1);
+    padding: var(--space-2);
+  }
+  .compare-toolbar-row {
+    gap: var(--space-1) var(--space-2);
+  }
+  .compare-toolbar .button-sm,
+  .compare-toolbar .preview-device {
+    min-height: 32px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-xs);
+  }
+  .compare-toolbar-end {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .compare-toolbar-end .button {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .button.compare-next-reviewed {
+    white-space: normal;
   }
   .compare-body {
     grid-template-columns: minmax(0, 1fr);
@@ -6471,8 +6848,14 @@ a.published-entry-title:hover {
     min-height: 70vh;
     padding: var(--space-2);
   }
+  .compare-diff-body {
+    padding: var(--space-3) var(--space-3) 90px;
+  }
   .compare-drawer[data-open] {
     height: auto;
+  }
+  .compare-workspace[data-view="both"] {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .fs-missing {
@@ -8472,6 +8855,7 @@ a.asset-card:focus-visible {
 }
 /* A changeset's entries (its page, open): one card each, with what publishing it changes. */
 .changeset-entries .section-head-row {
+  flex-wrap: wrap;
   align-items: center;
 }
 .changeset-entries .section-head-row .section-title {
@@ -8501,6 +8885,18 @@ a.asset-card:focus-visible {
 }
 .published-entry-head > .entry-tick {
   margin-left: var(--space-2);
+}
+.cs-entry-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.published-entry .cs-entry-body {
+  gap: var(--space-2);
+}
+.cs-entry-fold {
+  color: var(--text-2);
+  font-size: var(--text-sm);
 }
 .cs-entry-summary {
   margin: calc(-1 * var(--space-2)) 0 0;
