@@ -32,6 +32,9 @@ public sealed record ReadRequest
     /// <summary>Whether a preview's texts carry stega marks (for the admin's preview pane); nothing outside a preview.</summary>
     public bool Stega { get; init; }
 
+    /// <summary>Whether a preview's documents carry <c>sys.hints</c> (for the admin's preview pane); nothing outside a preview.</summary>
+    public bool Hints { get; init; }
+
     /// <summary>The asset URLs to give, where a front end serves assets at addresses of its own; null for the host's.</summary>
     public IAssetUrls? AssetUrls { get; init; }
 }
@@ -70,7 +73,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
             {
                 throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, "The token isn't a preview token.", "Create a preview link (preview.createToken, aronia cs preview).");
             }
-            return await CreateAsync(site, AccessOf(row, site.Id), request.Stega, cancellationToken, request.AssetUrls).ConfigureAwait(false);
+            return await CreateAsync(site, AccessOf(row, site.Id), request.Stega, cancellationToken, request.AssetUrls, request.Hints).ConfigureAwait(false);
         }
         if (request.VisitorGroups is { } visitorGroups)
         {
@@ -80,7 +83,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
             ? new QueryAccess(Reader.WithGroups(groups), ReadSource.Published, Personal: true)
             // A private site's pages are never stored by shared caches, whoever reads them.
             : new QueryAccess(Reader.Anonymous, ReadSource.Published, Personal: options.PrivateSites.Contains(site.Id, StringComparer.Ordinal));
-        return await CreateAsync(site, access, stega: false, cancellationToken, request.AssetUrls).ConfigureAwait(false);
+        return await CreateAsync(site, access, stega: false, cancellationToken, request.AssetUrls, hints: false).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -111,7 +114,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
     }
 
     /// <summary>The scope of what <paramref name="access"/> allows on a site. A preview's asset URLs are bound to its token, so assets that aren't published show.</summary>
-    public async ValueTask<ReadScope> CreateAsync(SiteDefinition site, QueryAccess access, bool stega, CancellationToken cancellationToken, IAssetUrls? urls = null)
+    public async ValueTask<ReadScope> CreateAsync(SiteDefinition site, QueryAccess access, bool stega, CancellationToken cancellationToken, IAssetUrls? urls = null, bool hints = false)
     {
         ArgumentNullException.ThrowIfNull(access);
         var view = registry.View;
@@ -131,6 +134,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         return new ReadScope(access.Source, site, access.Reader)
         {
             View = view, Preview = access.Preview, Personal = access.Personal, AssetUrls = bound, RestrictedAssets = restricted, Stega = stega && preview?.Stega != false,
+            Hints = hints, PreviewLanguage = access.PreviewLanguage,
         };
     }
 
@@ -149,18 +153,19 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         if (token.Kind == TokenKinds.Preview)
         {
             var grant = token.ExpiresAt is { } expires ? new PreviewTokenGrant(token.Id, expires) : null;
+            var language = token.Details["language"] is JsonValue chosen && chosen.TryGetValue<string>(out var tag) && Operations.Users.UiLanguages.All.Contains(tag) ? tag : null;
             if ((bool?)token.Details["published"] == true)
             {
                 // What is published now, read as a preview (M24): the published source itself, not a stack with no layers,
                 // which reads the same but costs a stack's statement (docs/plans/m24-compare.md).
-                return new QueryAccess(Reader.Preview, ReadSource.Published, Personal: true) { Preview = true, PreviewToken = grant };
+                return new QueryAccess(Reader.Preview, ReadSource.Published, Personal: true) { Preview = true, PreviewToken = grant, PreviewLanguage = language };
             }
             if (token.Details["versions"] is JsonObject versions)
             {
                 // A published changeset's version overlay (M24-B, ADR 0037): no layers, the stored overlay the token was made with.
                 var pin = new VersionPin(Guid.Parse((string)versions["changeset"]!), (string)versions["side"]!, Guid.Parse((string)versions["overlay"]!),
                     (string)versions["schemaHash"]!);
-                return new QueryAccess(Reader.Preview, new StackSource([]) { Versions = pin }, Personal: true) { Preview = true, PreviewToken = grant };
+                return new QueryAccess(Reader.Preview, new StackSource([]) { Versions = pin }, Personal: true) { Preview = true, PreviewToken = grant, PreviewLanguage = language };
             }
             var layers = new List<Guid>();
             if ((bool?)token.Details["shared"] == true)
@@ -168,7 +173,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
                 layers.Add(StackSource.SharedLayer);
             }
             layers.AddRange(token.Details["changesets"]?.AsArray().Select(c => Guid.TryParse((string?)c, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty) ?? []);
-            return new QueryAccess(Reader.Preview, new StackSource(layers), Personal: true) { Preview = true, PreviewToken = grant };
+            return new QueryAccess(Reader.Preview, new StackSource(layers), Personal: true) { Preview = true, PreviewToken = grant, PreviewLanguage = language };
         }
         var groups = token.Details["groups"]?.AsArray().Select(g => (string?)g).OfType<string>() ?? [];
         return new QueryAccess(Reader.WithGroups(groups), ReadSource.Published, Personal: true);

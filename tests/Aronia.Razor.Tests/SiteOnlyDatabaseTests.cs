@@ -185,6 +185,14 @@ public sealed class SiteOnlyDatabaseTests
         var edited = await host.SendAsync($"entries/{Id("jam")}", new JsonObject { ["set"] = new JsonObject { ["intro"] = "Labelled" }, ["locale"] = "en", ["changeset"] = changeset }, HttpMethod.Patch);
         Assert.True(edited.Status == HttpStatusCode.OK, edited.Text);
         var token = (string)(await host.SendAsync("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true, ["changesets"] = new JsonArray(changeset) })).Json["secret"]!;
+        // Field hints write nothing and work on a read-only user: the preview's hints for an empty field come with the read.
+        var hints = await SendAsync(app, $"/__aronia/api/query/v1/entries/{Id("chutney")}?site=main&locale=en&select=intro", headers: [("Authorization", "Bearer " + token), ("Aronia-Hints", "1")]);
+        Assert.True(hints.Status == HttpStatusCode.OK, hints.Text);
+        var hint = hints.Json["sys"]!["hints"]!["intro"]!;
+        Assert.Equal(("Intro", "What the story is about", "text"), ((string?)hint["label"], (string?)hint["placeholder"], (string?)hint["kind"]));
+        var noHints = await SendAsync(app, $"/__aronia/api/query/v1/entries/{Id("chutney")}?site=main&locale=en&select=intro", headers: [("Authorization", "Bearer " + token)]);
+        Assert.Equal(HttpStatusCode.OK, noHints.Status);
+        Assert.Null(noHints.Json["sys"]!["hints"]);
         Assert.Contains("<html", (await OkAsync(app, "/__aronia/preview?path=/en/jam")).Text, StringComparison.Ordinal);
         var entered = await SendAsync(app, "/__aronia/preview", HttpMethod.Post, new FormUrlEncodedContent([new("token", token), new("path", "/en/jam")]), ("Sec-Fetch-Site", "same-origin"));
         var cookies = string.Join("; ", entered.Cookies.Select(c => c.Split(';')[0]).Where(c => !c.EndsWith('=')));

@@ -740,6 +740,12 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
    */
   withStega(on: boolean): AroniaClient<S, TLocale>;
   /**
+   * A client that asks for field hints (`Aronia-Hints: 1`, docs/spec/06-api.md#field-hints) when `on`: a preview read's
+   * documents carry `sys.hints` (the names and placeholders of their empty fields) for the admin's preview pane. The
+   * preview adapters turn it on in preview; a published read ignores it.
+   */
+  withHints(on: boolean): AroniaClient<S, TLocale>;
+  /**
    * A client that reads for a visitor (sent as `Aronia-Visitor-Groups`): a signed-in one's groups, `null` for one who
    * isn't signed in (public content only), or `undefined` for nobody in particular (the token reads with all its groups).
    * The engine filters what the read token's groups unlock down to the visitor's. A group that can't be one
@@ -770,7 +776,7 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
 export function createClient<S extends SchemaShape, const TSite extends SiteOf<S> = SiteOf<S>>(
   options: ClientOptions<S, TSite>,
 ): AroniaClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>> {
-  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, visitor: visitorScope(options.visitor) }, new Map());
+  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, hints: false, visitor: visitorScope(options.visitor) }, new Map());
 }
 
 /**
@@ -821,6 +827,8 @@ interface Scope {
   token: string | null;
   /** Whether requests ask for stega marks. */
   stega: boolean;
+  /** Whether requests ask for field hints. */
+  hints: boolean;
   /** The visitor requests read for. */
   visitor: VisitorScope;
 }
@@ -1026,7 +1034,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       body = canonicalJson(query.kind === "batch" ? query.args.queries : { [LONG_QUERY]: toBatchEntry(query) });
     }
     const token = options?.token ?? scope.token;
-    const fetched = await send(config, inFlight, url, body, token, options?.signal, "application/json", scope.stega, visitorOf(options));
+    const fetched = await send(config, inFlight, url, body, token, options?.signal, "application/json", scope.stega, scope.hints, visitorOf(options));
     if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
 
     if (!fetched.ok) {
@@ -1176,7 +1184,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       });
     }
     const token = options?.token ?? scope.token;
-    let fetched = await send(config, inFlight, url, body, token, options?.signal, GRAPHQL_ACCEPT, scope.stega, visitorOf(options));
+    let fetched = await send(config, inFlight, url, body, token, options?.signal, GRAPHQL_ACCEPT, scope.stega, scope.hints, visitorOf(options));
     if (fetched.status === 404 && byId !== null && resolved.query !== null && isUnknownDocument(fetched.body)) {
       // The host doesn't know the id (the documents weren't registered with it): send the text once instead, as automatic
       // persisted queries do. A development host runs it; elsewhere the host refuses ad-hoc documents, and that is the error.
@@ -1186,8 +1194,8 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       const retryUrl = `${endpoint}?${retry.toString()}`;
       fetched =
         retryUrl.length > config.batchGetLimit
-          ? await send(config, inFlight, endpoint, JSON.stringify({ query: resolved.query, operationName: resolved.operationName, variables }), token, options?.signal, GRAPHQL_ACCEPT, scope.stega, visitorOf(options))
-          : await send(config, inFlight, retryUrl, undefined, token, options?.signal, GRAPHQL_ACCEPT, scope.stega, visitorOf(options));
+          ? await send(config, inFlight, endpoint, JSON.stringify({ query: resolved.query, operationName: resolved.operationName, variables }), token, options?.signal, GRAPHQL_ACCEPT, scope.stega, scope.hints, visitorOf(options))
+          : await send(config, inFlight, retryUrl, undefined, token, options?.signal, GRAPHQL_ACCEPT, scope.stega, scope.hints, visitorOf(options));
     }
     if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
     if (!fetched.ok || fetched.parseError !== null || typeof fetched.body !== "object" || fetched.body === null) {
@@ -1267,6 +1275,9 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     withStega(on) {
       return makeClient<S, TLocale>(config, inFlight, { ...scope, stega: on }, sitesKept);
     },
+    withHints(on) {
+      return makeClient<S, TLocale>(config, inFlight, { ...scope, hints: on }, sitesKept);
+    },
     withVisitor(visitor) {
       return makeClient<S, TLocale>(config, inFlight, { ...scope, visitor: visitorScope(visitor) }, sitesKept);
     },
@@ -1303,17 +1314,18 @@ async function send(
   signal: AbortSignal | undefined,
   accept = "application/json",
   stega = false,
+  hints = false,
   visitor: string | null = null,
 ): Promise<Fetched> {
   // Identical GETs in flight at the same time share one request. A caller's own signal opts out, so aborting one
   // caller never fails another; a POST is never shared.
   if (signal || body !== undefined) {
-    return read(config, await fetchWithRetries(config, url, body, token, signal, accept, stega, visitor));
+    return read(config, await fetchWithRetries(config, url, body, token, signal, accept, stega, hints, visitor));
   }
-  const key = `${token ?? ""} ${stega ? "stega " : ""}${visitor === null ? "" : `visitor:${visitor} `}${url}`;
+  const key = `${token ?? ""} ${stega ? "stega " : ""}${hints ? "hints " : ""}${visitor === null ? "" : `visitor:${visitor} `}${url}`;
   let shared = inFlight.get(key);
   if (!shared) {
-    shared = fetchWithRetries(config, url, undefined, token, undefined, accept, stega, visitor)
+    shared = fetchWithRetries(config, url, undefined, token, undefined, accept, stega, hints, visitor)
       .then((response) => read(config, response))
       .finally(() => inFlight.delete(key));
     inFlight.set(key, shared);
@@ -1352,6 +1364,7 @@ async function fetchWithRetries(
   signal: AbortSignal | undefined,
   accept = "application/json",
   stega = false,
+  hints = false,
   visitor: string | null = null,
 ): Promise<Response> {
   // By lowercase name, so what the client sets takes the place of a configured header instead of joining it.
@@ -1360,6 +1373,7 @@ async function fetchWithRetries(
   if (token) headers["authorization"] = `Bearer ${token}`;
   // Only a preview token's read is marked; the header means nothing without one, so it goes only with a token.
   if (stega && token) headers["aronia-stega"] = "1";
+  if (hints && token) headers["aronia-hints"] = "1";
   // A visitor's groups narrow a read token's; without a token the header means nothing, so it goes only with one, given
   // as the token or as a configured `Authorization` header.
   if (visitor !== null && headers["authorization"]) headers["aronia-visitor-groups"] = visitor;

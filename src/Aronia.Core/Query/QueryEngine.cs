@@ -171,6 +171,21 @@ public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Re
         get => _stega && Preview;
         init => _stega = value;
     }
+
+    private readonly bool _hints;
+
+    /// <summary>
+    /// Whether the shaped documents carry <c>sys.hints</c> (docs/spec/06-api.md#field-hints): asked for with
+    /// <c>Aronia-Hints: 1</c>, and only ever for a preview (set on a read that isn't one, it stays off).
+    /// </summary>
+    public bool Hints
+    {
+        get => _hints && Preview;
+        init => _hints = value;
+    }
+
+    /// <summary>The language preview hints use (the preview token creator's, else the model's own), or null.</summary>
+    public string? PreviewLanguage { get; init; }
 }
 
 /// <summary>What a request may read: who reads, from which source, and whether the response is personal (never in shared caches).</summary>
@@ -181,6 +196,9 @@ public sealed record QueryAccess(Reader Reader, ReadSource Source, bool Personal
 
     /// <summary>The preview token the request reads through (its stack's asset URLs are bound to it), else null.</summary>
     public Media.PreviewTokenGrant? PreviewToken { get; init; }
+
+    /// <summary>The language a preview token's hints and labels use, when its creator's is known; null for the model's own.</summary>
+    public string? PreviewLanguage { get; init; }
 }
 
 /// <summary>Referenced documents loaded during one request (keyed by source, site, locale chain and id), so a batch's sub-queries load each once.</summary>

@@ -62,7 +62,7 @@ public sealed partial record Story : IPage<Story>
     [Title]
     public required string Heading { get; init; }
 
-    [Searchable, Filterable, Sortable]
+    [Searchable, Filterable, Sortable, Display(Placeholder = "What the story is about")]
     public string? Intro { get; init; }
 
     [Invariant, Filterable, Sortable]

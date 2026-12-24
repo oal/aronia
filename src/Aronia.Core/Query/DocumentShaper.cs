@@ -448,6 +448,10 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             if (node.Document["sys"] is JsonObject sys)
             {
                 sys["requestedLocale"] = node.RequestedLocale;
+                if (scope.Hints && node.Type is { } hintType)
+                {
+                    sys["hints"] = HintMarker.Hints(Schema, hintType, node.Fields, scope.Reader, scope.PreviewLanguage);
+                }
             }
         }
     }

@@ -5292,6 +5292,7 @@ export interface PreviewCreateTokenInput {
     side: string;
   } | null;
   expiresAt?: string | null;
+  language?: string | null;
 }
 
 export interface PreviewCreateTokenResult {

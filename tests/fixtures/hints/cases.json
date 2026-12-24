@@ -1,0 +1,80 @@
+{
+  "$comment": "A field's name and placeholder in the editor, run by Aronia.Core.Tests (HintFixtureTests: FieldHints.Resolve) and the admin's tests (packages/admin/test/hints.test.ts: fieldLabel/fieldPlaceholder): the language's label files first, then the model's [Display] text, then the key made readable, per key not per file (docs/spec/06-api.md#field-hints).",
+  "manifest": {
+    "formatVersion": 1,
+    "hash": "sha256:hints-fixture",
+    "sites": [{ "id": "main", "locales": ["en", "nb"], "defaultLocale": "en", "urlStrategy": "localePrefix" }],
+    "types": [
+      {
+        "key": "article",
+        "name": "Article",
+        "kind": "page",
+        "localized": true,
+        "fields": [
+          { "key": "heading", "kind": "text", "required": true, "localized": true, "label": "Heading", "placeholder": "Give it a heading" },
+          { "key": "summary", "kind": "text", "nullable": true, "localized": true, "placeholder": "Say what it's about" },
+          { "key": "intro", "kind": "text", "nullable": true, "localized": true },
+          { "key": "seo", "kind": "object", "nullable": true, "object": "SeoMeta" },
+          { "key": "readOnlyNote", "kind": "text", "nullable": true, "readOnly": true },
+          { "key": "hero", "kind": "asset", "nullable": true, "targets": ["image"], "placeholder": "Lead image" }
+        ]
+      },
+      {
+        "key": "hero",
+        "name": "Hero",
+        "kind": "component",
+        "standalone": true,
+        "fields": [
+          { "key": "headline", "kind": "text", "required": true, "label": "Headline", "placeholder": "Hero headline" }
+        ]
+      },
+      { "key": "image", "name": "Image", "kind": "asset", "assetKind": "image", "fields": [] }
+    ],
+    "objects": [
+      {
+        "name": "SeoMeta",
+        "fields": [
+          { "key": "title", "kind": "text", "nullable": true, "label": "Title", "placeholder": "As the heading" },
+          { "key": "noLabel", "kind": "text", "nullable": true, "placeholder": "No label hint" },
+          { "key": "inner", "kind": "object", "nullable": true, "object": "InnerMeta" }
+        ]
+      },
+      {
+        "name": "InnerMeta",
+        "fields": [
+          { "key": "tag", "kind": "text", "nullable": true, "placeholder": "Inner tag" }
+        ]
+      }
+    ],
+    "labels": {
+      "nb": {
+        "article.heading": "Overskrift",
+        "article.heading:placeholder": "Gi den en overskrift",
+        "article.summary:placeholder": "Si hva den handler om",
+        "article.intro:placeholder": "En kort innledning",
+        "article.seo.title": "Sidetittel",
+        "article.seo.title:placeholder": "Sidetittel for søk",
+        "article.seo.inner.tag:placeholder": "Indre etikett",
+        "SeoMeta.noLabel:placeholder": "Norsk hint uten etikett",
+        "hero.headline": "Banneroverskrift",
+        "hero.headline:placeholder": "Si det i en overskrift"
+      }
+    }
+  },
+  "cases": [
+    { "name": "the model's own language takes [Display] text", "owner": { "type": "article" }, "field": "heading", "language": null, "label": "Heading", "placeholder": "Give it a heading" },
+    { "name": "a translation replaces both", "owner": { "type": "article" }, "field": "heading", "language": "nb", "label": "Overskrift", "placeholder": "Gi den en overskrift" },
+    { "name": "a placeholder translates per key while the label falls back to the readable key", "owner": { "type": "article" }, "field": "summary", "language": "nb", "label": "Summary", "placeholder": "Si hva den handler om" },
+    { "name": "the same in the model's own language", "owner": { "type": "article" }, "field": "summary", "language": "en", "label": "Summary", "placeholder": "Say what it's about" },
+    { "name": "a translation may give a placeholder the model doesn't declare", "owner": { "type": "article" }, "field": "intro", "language": "nb", "label": "Intro", "placeholder": "En kort innledning" },
+    { "name": "and none without one", "owner": { "type": "article" }, "field": "intro", "language": "en", "label": "Intro", "placeholder": null },
+    { "name": "a plain object field translates under its use in the type first", "owner": { "object": "SeoMeta", "usedIn": "article.seo" }, "field": "title", "language": "nb", "label": "Sidetittel", "placeholder": "Sidetittel for søk" },
+    { "name": "then under its own object", "owner": { "object": "SeoMeta", "usedIn": "article.seo" }, "field": "noLabel", "language": "nb", "label": "No label", "placeholder": "Norsk hint uten etikett" },
+    { "name": "a declared placeholder shows when no translation has one", "owner": { "object": "SeoMeta", "usedIn": "article.seo" }, "field": "title", "language": "en", "label": "Title", "placeholder": "As the heading" },
+    { "name": "a nested object keys its use through the outer object", "owner": { "object": "InnerMeta", "usedIn": "article.seo.inner" }, "field": "tag", "language": "nb", "label": "Tag", "placeholder": "Indre etikett" },
+    { "name": "a component type translates under its own key", "owner": { "type": "hero" }, "field": "headline", "language": "nb", "label": "Banneroverskrift", "placeholder": "Si det i en overskrift" },
+    { "name": "an unknown language uses the model's own", "owner": { "type": "article" }, "field": "heading", "language": "de", "label": "Heading", "placeholder": "Give it a heading" },
+    { "name": "a field without a placeholder has none", "owner": { "type": "article" }, "field": "readOnlyNote", "language": "nb", "label": "Read only note", "placeholder": null },
+    { "name": "an asset field's declared placeholder", "owner": { "type": "article" }, "field": "hero", "language": null, "label": "Hero", "placeholder": "Lead image" }
+  ]
+}
