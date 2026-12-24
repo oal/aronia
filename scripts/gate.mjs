@@ -262,9 +262,10 @@ async function supervise(cfg) {
   const stop = createStop();
   let gateGone = false, child = null, pgid = null, childResult = null, finished = false;
   process.stdin.resume();
-  process.stdin.on("end", () => { gateGone = true; stop.stop(); });
-  process.stdin.on("close", () => { gateGone = true; stop.stop(); });
-  process.stdin.on("error", () => { gateGone = true; stop.stop(); });
+  const halt = () => { gateGone = true; stop.stop(); };
+  for (const event of ["end", "close", "error"]) process.stdin.on(event, halt);
+  // Whoever stops a gate may signal its whole process tree. Dying here would free the locks while the step still cleans up.
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, halt);
   const finish = (code, signal) => {
     if (finished) return;
     finished = true;
@@ -305,6 +306,7 @@ async function supervise(cfg) {
   child.on("error", () => { childResult = { code: null, signal: null }; if (!gateGone) finish(null, null); });
   child.on("close", (code, signal) => {
     childResult = { code, signal };
+    if (signal) halt(); // The shell is gone, but what it ran may still be cleaning up.
     if (!gateGone) finish(code, signal);
   });
   if (gateGone) { await killGroup(); if (childResult) finish(childResult.code, childResult.signal); }

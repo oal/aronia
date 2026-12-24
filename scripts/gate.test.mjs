@@ -845,6 +845,29 @@ setInterval(() => {}, 1000);
   assert.match(done.out, /INTERRUPTED/);
 });
 
+test("SIGTERM to the whole process tree, the supervisor too, frees no lock before the step's cleanup is done", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const script = path.join(aux, "trap.mjs"), started = path.join(aux, "started"), cleaned = path.join(aux, "cleaned");
+  fs.writeFileSync(script, `import fs from "node:fs";
+process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(cleaned)}, "1"); process.exit(0); }, 500));
+fs.writeFileSync(${JSON.stringify(started)}, "1");
+setInterval(() => {}, 1000);
+`);
+  const gate = spawnGateChild({
+    root: repo, sharedDir: shared, logsDir: path.join(aux, "logs"), minMemoryBytes: 0, slots: 1, versions, fresh: true,
+    selected: selectedOf([step("trap-step", `node '${script}' && true`, { nameLocks: ["e2e-template"] })]),
+  }, aux);
+  await waitFile(started);
+  const parents = new Map(execFileSync("ps", ["-eo", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number)));
+  const below = (pid) => { for (let p = pid; p > 1; p = parents.get(p) ?? 0) if (p === gate.child.pid) return true; return false; };
+  const tree = [...parents.keys()].filter(below);
+  assert.ok(tree.length >= 4, `gate, supervisor, shell and step: ${tree}`);
+  for (const pid of tree) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
+  const done = await gate.done;
+  assert.notEqual(done.code, 0);
+  assert.ok(fs.existsSync(cleaned), "the gate let go of its locks while the step was still cleaning up");
+});
+
 test("summary helpers and trx parser classify failures, flaky, skipped and malformed runs", () => {
   const xml = `<TestRun><Results><UnitTestResult testId="a" testName="Ns.A" outcome="Failed"><Output><ErrorInfo><Message>seed 5</Message></ErrorInfo></Output></UnitTestResult><UnitTestResult testId="b" testName="Ns.B" outcome="Passed"/></Results><TestDefinitions><UnitTest id="a" name="A"><TestMethod className="Ns" name="A" /></UnitTest><UnitTest id="b" name="B"><TestMethod className="Ns" name="B" /></UnitTest></TestDefinitions><ResultSummary outcome="Failed"><Counters total="2" executed="2" passed="1" failed="1" /></ResultSummary></TestRun>`;
   const t = parseTrx(xml);
