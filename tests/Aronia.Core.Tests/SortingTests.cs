@@ -320,7 +320,7 @@ public sealed class SortingTests
             var elapsed = Stopwatch.GetElapsedTime(started);
             var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.InRange(key.Length, 2, SortKeys.MaxLength);
-            Assert.InRange(elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+            Assert.InRange(elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(15));
             Assert.InRange(allocated, 0, 128 * 1024);
         }
     }

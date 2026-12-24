@@ -23,6 +23,30 @@ public sealed class LocationTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    /// <summary>Fails once it has written a part of the image without its metadata, as a full disk does.</summary>
+    private sealed class FailingProcessor : IImageProcessor
+    {
+        public ImageInfo Probe(string path) => new NetVipsImageProcessor().Probe(path) with { HasLocation = true };
+
+        public void StripMetadata(string path, string mediaType, string outputPath)
+        {
+            File.WriteAllBytes(outputPath, [1, 2, 3]);
+            throw new IOException("No space left on device");
+        }
+
+        public byte[] Render(string path, RenderRequest request) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task Nothing_is_left_of_an_image_whose_location_could_not_be_removed()
+    {
+        var staging = Path.Combine(_folder, "staging");
+        var uploads = new BlobUploads(new MediaOptions { StagingDirectory = staging }, new FileSystemBlobStore(Path.Combine(_folder, "blobs")), new FailingProcessor());
+        using var picture = Picture();
+        await Assert.ThrowsAsync<Aronia.Problems.ProblemException>(() => uploads.StageAsync(new MemoryStream(Save(picture, "jpeg")), "a.jpg", Ct));
+        Assert.Empty(Directory.EnumerateFiles(staging));
+    }
+
     /// <summary>Places by name, and coordinates a template left empty.</summary>
     private const string Named = """
         <rdf:Description xmp:Rating="5" photoshop:City="Oslo" exif:GPSLongitude="" exif:GPSDestLatitude=' '><photoshop:Country>Norway</photoshop:Country>

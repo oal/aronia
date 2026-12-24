@@ -17,7 +17,7 @@ namespace Aronia.Plans;
 /// It reads nothing else and writes nothing; it takes no locks and emits no events. The result lists what it did not
 /// check (routes, uniqueness, plan-wide permissions, stored fields the plan leaves alone, blobs, changesets).
 /// </summary>
-[Operation("plans.check", Effect = Effect.Read, Scope = Scopes.ContentRead,
+[Operation("plans.check", Effect = Effect.Read, Scope = Scopes.ContentRead, MaxInputBytes = InputSizes.Bulk, MaxInputBytesSetting = "Aronia:Plans:MaxRequestBytes",
     Summary = "Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets.")]
 [HttpEndpoint("POST", "plans/check")]
 [OperationReasons(UsageReason.TooComplex)]
@@ -1572,7 +1572,7 @@ internal sealed class PlanChecker
             {
                 snapshotNodes ??= NodeCount(snapshot);
                 ChargeNodes(snapshotNodes.Value * 3);
-                if (Drafts.Nesting(entries.Select(e => e.Key)).Inner.Count > 0)
+                if (entries.Select(e => e.Key).ToHashSet(StringComparer.Ordinal) is { Count: > 1 } paths && paths.Any(p => Drafts.Outers(p, paths).Count > 0))
                 {
                     ChargeNodes(snapshotNodes.Value);
                 }

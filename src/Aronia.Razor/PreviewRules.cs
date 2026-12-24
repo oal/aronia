@@ -62,14 +62,24 @@ internal static partial class PreviewRules
         return uri.IsDefaultPort ? $"{uri.Scheme}://{host}" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{uri.Scheme}://{host}:{uri.Port}");
     }
 
-    /// <summary>A same-origin relative path to redirect to: one leading <c>/</c>, no scheme, host, backslash or control character; else <c>/</c>.</summary>
-    public static string SafeRedirectPath(string? value) =>
-        value is not { Length: > 0 and <= 2048 } || value[0] != '/' || value.StartsWith("//", StringComparison.Ordinal) ||
-        value.Any(c => c is '\\' or < ' ' or '\u007f') ? "/" : value;
+    /// <summary>
+    /// A same-origin relative path to redirect to: one leading <c>/</c>, no scheme, host, backslash, control character or dot segment
+    /// (<see cref="IsLocalPath"/>); else <c>/</c>.
+    /// </summary>
+    public static string SafeRedirectPath(string? value) => value is { Length: <= 2048 } && IsLocalPath(value) ? value : "/";
 
-    /// <summary>A path with a query parameter set (and any it had by that name removed).</summary>
+    /// <summary>
+    /// Whether a text is a path on whatever origin it is read against, and stays one when a URL parser normalizes it: a dot segment
+    /// (<c>.</c>, <c>..</c>, their <c>%2e</c> forms) is taken out there, which leaves <c>//host</c> of <c>/.//host</c>. No page has one.
+    /// </summary>
+    private static bool IsLocalPath(string value) =>
+        value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal) && !value.Any(c => c is '\\' or < ' ' or '\u007f') &&
+        !value.Split('?', '#')[0].Split('/').Any(s => s.Replace("%2e", ".", StringComparison.OrdinalIgnoreCase) is "." or "..");
+
+    /// <summary>A same-origin path (else <c>/</c>) with a query parameter set (and any it had by that name removed).</summary>
     public static string WithParameter(string path, string name, string value)
     {
+        path = IsLocalPath(path) ? path : "/";
         var hash = path.IndexOf('#', StringComparison.Ordinal);
         var fragment = hash < 0 ? "" : path[hash..];
         var rest = hash < 0 ? path : path[..hash];

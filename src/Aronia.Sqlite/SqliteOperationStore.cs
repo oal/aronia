@@ -33,6 +33,25 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
     public ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {TokenColumns} FROM api_tokens WHERE id = $1", MapToken, ct, Sql.Uuid(id));
 
+    /// <summary>The columns of the token, the user and the grant, in their mappers' order, each named by its table's alias.</summary>
+    private static readonly string SignInSql =
+        $"SELECT {Of("t", TokenColumns)}, {Of("u", SqliteIdentityStore.UserColumns)}, {Of("g", SqliteIdentityStore.RoleGrantColumns)} " +
+        "FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id LEFT JOIN grants g ON g.user_id = u.id WHERE t.id = $1 ORDER BY g.role, g.source, g.limits_key";
+
+    private static string Of(string alias, string columns) => string.Join(", ", columns.Split(", ").Select(c => alias + "." + c));
+
+    private static readonly int UserAt = TokenColumns.Split(", ").Length;
+
+    private static readonly int GrantAt = UserAt + SqliteIdentityStore.UserColumns.Split(", ").Length;
+
+    public async ValueTask<SignInRows?> GetSignInAsync(Guid tokenId, CancellationToken ct)
+    {
+        // A row per grant, and one for a token without any.
+        var rows = await ListAsync(SignInSql, r => (Token: MapToken(r), User: r.IsDBNull(UserAt) ? null : SqliteIdentityStore.MapUser(r, UserAt),
+            Grant: r.IsDBNull(GrantAt) ? null : SqliteIdentityStore.MapRoleGrant(r, GrantAt)), ct, Sql.Uuid(tokenId)).ConfigureAwait(false);
+        return rows.Count == 0 ? null : new SignInRows(rows[0].Token, rows[0].User, [.. rows.Select(r => r.Grant).OfType<UserGrantRow>()]);
+    }
+
     public ValueTask LockTokensAsync(CancellationToken ct) => Session.BecomeWriterAsync(ct);
 
     /// <summary>What a revoke changes and <see cref="RelyOnTokenAsync"/> counts on: any token's revocation, since they are few.</summary>
@@ -95,8 +114,15 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
         var now = clock.GetUtcNow();
         return (await WriteListAsync(
             $"""
-            UPDATE runs SET state = 'running', lease_until = $2, attempts = attempts + 1, updated_at = $3
-            WHERE id = (SELECT id FROM runs WHERE {due} ORDER BY created_at, id LIMIT 1)
+            UPDATE runs SET state = 'running', lease_until = $2, attempts = attempts + 1, updated_at = $3,
+                checkpoint = CASE WHEN checkpoint -> '$.claims' IS NULL THEN json_set(checkpoint, '$.claims', attempts) ELSE checkpoint END
+            WHERE id = (
+                SELECT r.id FROM runs r WHERE {due}
+                ORDER BY
+                    (SELECT count(*) FROM runs o WHERE o.actor ->> 'id' = r.actor ->> 'id' AND o.state = 'running' AND o.lease_until > $1),
+                    (SELECT max(o.ended_at) FROM runs o WHERE o.actor ->> 'id' = r.actor ->> 'id') NULLS FIRST,
+                    r.created_at, r.id
+                LIMIT 1)
             RETURNING {RunColumns}
             """,
             MapRun, ct, Sql.Time(asked), Sql.Time(now + lease), Sql.Time(now)).ConfigureAwait(false)).FirstOrDefault();
@@ -181,8 +207,26 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
         Sql.Time(run.UpdatedAt), Sql.Time(run.FinishedAt),
     ];
 
-    public async ValueTask InsertRunAsync(RunRow run, CancellationToken ct) =>
-        await ExecuteAsync($"INSERT INTO runs ({RunColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)", ct, RunParameters(run)).ConfigureAwait(false);
+    public async ValueTask InsertRunAsync(RunRow run, string? plan, CancellationToken ct)
+    {
+        await ExecuteAsync($"INSERT INTO runs ({RunColumns}, ended_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)", ct, RunParameters(run)).ConfigureAwait(false);
+        if (plan is not null)
+        {
+            await ExecuteAsync("INSERT INTO run_plans (run_id, plan) VALUES ($1, $2)", ct, Sql.Uuid(run.Id), Sql.Jsonb(plan)).ConfigureAwait(false);
+        }
+    }
+
+    public ValueTask<string?> GetRunPlanAsync(Guid id, CancellationToken ct) =>
+        SingleAsync("SELECT plan FROM run_plans WHERE run_id = $1", r => r.GetString(0), ct, Sql.Uuid(id));
+
+    public ValueTask LockRunsOfAsync(string actorId, CancellationToken ct) => Session.BecomeWriterAsync(ct);
+
+    public async ValueTask<int> CountUnfinishedRunsAsync(string actorId, CancellationToken ct) =>
+        (await ListAsync("SELECT count(*) FROM runs WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')", r => r.GetInt32(0), ct, Sql.Text(actorId)).ConfigureAwait(false))[0];
+
+    public async ValueTask<IReadOnlyList<RunRow>> FindRunsOfPlanAsync(string actorId, string planHash, CancellationToken ct) =>
+        await ListAsync($"SELECT {RunColumns} FROM runs WHERE actor ->> 'id' = $1 AND input ->> 'planHash' = $2 AND state <> 'succeeded' ORDER BY created_at DESC, id DESC LIMIT 10",
+            MapRun, ct, Sql.Text(actorId), Sql.Text(planHash)).ConfigureAwait(false);
 
     public ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {RunColumns} FROM runs WHERE id = $1", MapRun, ct, Sql.Uuid(id));
@@ -197,7 +241,7 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
         await ExecuteAsync(
             """
             UPDATE runs SET operation = $2, actor = $3, state = $4, input = $5, checkpoint = $6, progress = $7, result = $8, problem = $9,
-                cancel_requested = $10, attempts = $11, lease_until = $12, created_at = $13, updated_at = $14, finished_at = $15
+                cancel_requested = $10, attempts = $11, lease_until = $12, created_at = $13, updated_at = $14, finished_at = $15, ended_at = coalesce($15, ended_at)
             WHERE id = $1
             """,
             ct, RunParameters(run)).ConfigureAwait(false);
@@ -205,7 +249,7 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
     public async ValueTask<bool> UpdateOwnedRunAsync(RunRow run, int attempts, CancellationToken ct) =>
         await ExecuteAsync(
             """
-            UPDATE runs SET state = $2, checkpoint = $3, progress = $4, result = $5, problem = $6, lease_until = $7, updated_at = $8, finished_at = $9
+            UPDATE runs SET state = $2, checkpoint = $3, progress = $4, result = $5, problem = $6, lease_until = $7, updated_at = $8, finished_at = $9, ended_at = coalesce($9, ended_at)
             WHERE id = $1 AND state = 'running' AND attempts = $10
             """,
             ct, Sql.Uuid(run.Id), Sql.Text(run.State), Sql.Jsonb(run.Checkpoint), Sql.Jsonb(run.Progress), Sql.NullableJsonb(run.Result),
@@ -223,6 +267,7 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
             UPDATE runs SET cancel_requested = true, updated_at = $2,
                 state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
                 finished_at = CASE WHEN state = 'queued' THEN $2 ELSE finished_at END,
+                ended_at = CASE WHEN state = 'queued' THEN $2 ELSE ended_at END,
                 lease_until = CASE WHEN state = 'queued' THEN NULL ELSE lease_until END
             WHERE actor ->> 'id' = $1 AND state IN ('queued', 'running')
             """, ct, Sql.Text(actorId), Sql.Time(now)).ConfigureAwait(false);

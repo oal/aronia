@@ -18,18 +18,19 @@ public static class RetiredFields
     /// </summary>
     public static void Carry(ContentSchema schema, JsonObject current, IEnumerable<PreparedChange> changes)
     {
+        var positions = new ItemPositions();
         foreach (var change in changes)
         {
             if (change.Unset || change.Value is not (JsonObject or JsonArray) || change.Schema is not { } field || !HoldsRetired(schema, field, []))
             {
                 continue;
             }
-            Beside(schema, field, change.Value, At(current, change.Segments), change.Segments[^1].Key is not null, (set, written, held) => CarryInto(schema, set, written, held));
+            Beside(schema, field, change.Value, At(current, change.Segments, positions), change.Segments[^1].Key is not null, (set, written, held) => CarryInto(schema, set, written, held));
         }
     }
 
     /// <summary>The value a path's segments reach in <paramref name="root"/>, or null where nothing matches (a new item).</summary>
-    internal static JsonNode? At(JsonObject root, IReadOnlyList<PathSegment> segments)
+    internal static JsonNode? At(JsonObject root, IReadOnlyList<PathSegment> segments, ItemPositions positions)
     {
         JsonNode? node = root;
         for (var i = 0; i < segments.Count && node is not null; i++)
@@ -37,7 +38,7 @@ public static class RetiredFields
             var segment = segments[i];
             if (segment.Key is { } key)
             {
-                node = (node as JsonArray)?.OfType<JsonObject>().FirstOrDefault(item => (string?)item["key"] == key);
+                node = node is JsonArray list ? positions.Item(list, key) : null;
                 continue;
             }
             if (i > 0 && segments[i - 1].HasFields)

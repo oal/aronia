@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EditBuffer, formatPath, getAt, identityOf, parsePath, pathOf, rebase, setAt, toPatch, type Change, type FieldShape, type Shape } from "../src/model/patch.js";
+import { applyAsPatch, EditBuffer, formatPath, getAt, identityOf, parsePath, pathOf, rebase, setAt, toPatch, type Change, type FieldShape, type Shape } from "../src/model/patch.js";
 import { merge } from "../src/model/undo.js";
 
 const fields = () => ({
@@ -41,6 +41,22 @@ describe("the edit buffer", () => {
     expect(batch.changes.find((c) => c.kind === "set" && c.path === "heading")).toMatchObject({ base: "Hello" });
     expect(buffer.retry()).toBe(batch);
     expect(buffer.take()).toBeNull();
+  });
+
+  it("sends at most what one call takes, the rest in the batches after it, in order", () => {
+    const buffer = new EditBuffer({ sections: [] }, 1, keys);
+    const names = Array.from({ length: 1100 }, (_, i) => `n${i}`);
+    buffer.pending = names.map((key, i): Change => ({ kind: "op", op: { op: "insert", path: "sections", value: { key, type: "hero", fields: {} }, ...(i > 0 ? { after: names[i - 1]! } : {}) } }));
+    buffer.set("sections[k:n1099].headline", "Last");
+    const shown = buffer.local();
+    const sizes: number[] = [];
+    for (let batch = buffer.take(); batch !== null; batch = buffer.take()) {
+      sizes.push(batch.changes.length);
+      buffer.succeeded(applyAsPatch(buffer.server, batch.changes), buffer.revision + 1);
+      expect(buffer.local()).toEqual(shown);
+    }
+    expect(sizes).toEqual([1000, 100]);
+    expect(buffer.server).toEqual(shown);
   });
 
   it("folds values set inside an unsent insert into the insert, and drops changes inside a removed item", () => {

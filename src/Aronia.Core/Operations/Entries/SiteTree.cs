@@ -306,36 +306,44 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
         var parents = unprobed.Count == 0 ? new HashSet<Guid>() : await ctx.Content.GetTreeParentsAsync(site.Id, unprobed, excluded, ct).ConfigureAwait(false);
         var leases = await EditLeases.LoadAsync(ctx, ids, ct).ConfigureAwait(false);
         // Each page's effective visibility in the view: its parent's first (the walk emits parents before children); a
-        // parent above the page (a root, a cursor's path) is read with its own ancestors, a statement per level at most.
+        // parent above the page (a root, a cursor's path) is read with its own ancestors: those of its placement together,
+        // drafted ones a statement each.
         var viewVisibility = new Dictionary<Guid, string>();
-        // The pages being worked out, below the one asked: a loop of parents the view has (a changeset's move against a later
-        // publish) ends where it meets itself, as if the page had nothing above it.
-        var resolving = new HashSet<Guid>();
-        async ValueTask<string?> ViewVisibilityAsync(Guid id, LoadedEntry? known)
+        var readAbove = new Dictionary<Guid, EntryInputs>();
+        async ValueTask<string?> ViewVisibilityAsync(Guid id)
         {
-            if (viewVisibility.TryGetValue(id, out var cached))
+            var climbed = new List<(Guid Id, LoadedEntry Entry)>();
+            // A loop of parents the view has (a changeset's move against a later publish) ends where it meets itself, as if
+            // the page had nothing above it.
+            var met = new HashSet<Guid>();
+            string? above = null;
+            Guid? next = id;
+            while (next is { } at && !viewVisibility.TryGetValue(at, out above) && met.Add(at))
             {
-                return cached;
-            }
-            if (!resolving.Add(id))
-            {
-                return null;
-            }
-            LoadedEntry? entry = known;
-            if (entry is null)
-            {
-                var read = await EntryLoader.SummaryInputsAsync(ctx, [id], ct).ConfigureAwait(false);
-                if (!read.TryGetValue(id, out var input))
+                if (!readAbove.TryGetValue(at, out var input))
                 {
-                    resolving.Remove(id);
-                    return null;
+                    if (!(await EntryLoader.SummaryInputsAsync(ctx, [at], ct).ConfigureAwait(false)).TryGetValue(at, out input))
+                    {
+                        break;
+                    }
                 }
-                entry = FindEntriesHandler.LoadForSummaryWithLayer(ctx, input, layer).Layer;
+                var entry = FindEntriesHandler.LoadForSummaryWithLayer(ctx, input, layer).Layer;
+                climbed.Add((at, entry));
+                next = !entry.Type.IsTreePage ? null : overrides.TryGetValue(at, out var moved) ? moved.Parent : entry.CurrentParent;
+                if (next is { } parentId && !readAbove.ContainsKey(parentId) && entry.Placement?.Ancestors is { Count: > 1 } ancestors && ancestors.Contains(parentId))
+                {
+                    foreach (var (ancestor, read) in await EntryLoader.SummaryInputsAsync(ctx,
+                        [.. ancestors.Where(a => !viewVisibility.ContainsKey(a) && !readAbove.ContainsKey(a))], ct).ConfigureAwait(false))
+                    {
+                        readAbove[ancestor] = read;
+                    }
+                }
             }
-            var parentId = overrides.TryGetValue(id, out var moved) ? moved.Parent : entry.CurrentParent;
-            var above = entry.Type.IsTreePage && parentId is { } p ? await ViewVisibilityAsync(p, null).ConfigureAwait(false) : null;
-            resolving.Remove(id);
-            return viewVisibility[id] = Visibilities.Effective(entry.Type, entry.Visibility, above).Encoded;
+            for (var i = climbed.Count - 1; i >= 0; i--)
+            {
+                viewVisibility[climbed[i].Id] = above = Visibilities.Effective(climbed[i].Entry.Type, climbed[i].Entry.Visibility, above).Encoded;
+            }
+            return above;
         }
         var items = new List<SiteTreeNode>();
         var chains = new Dictionary<Guid, IReadOnlyList<Guid>>();
@@ -353,11 +361,11 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
             if (parent is { } placedUnder && !viewVisibility.ContainsKey(row.EntryId))
             {
                 // The walk's parent is the view's: say so before the page's own is computed.
-                await ViewVisibilityAsync(placedUnder, null).ConfigureAwait(false);
+                await ViewVisibilityAsync(placedUnder).ConfigureAwait(false);
             }
             var effective = viewVisibility.TryGetValue(row.EntryId, out var known) ? known
                 : Visibilities.Effective(loaded.Type, loaded.Visibility, parent is { } up ? viewVisibility.GetValueOrDefault(up)
-                    : depth == 0 && op.Root is not null && loaded.CurrentParent is { } rootParent ? await ViewVisibilityAsync(rootParent, null).ConfigureAwait(false) : null).Encoded;
+                    : depth == 0 && op.Root is not null && loaded.CurrentParent is { } rootParent ? await ViewVisibilityAsync(rootParent).ConfigureAwait(false) : null).Encoded;
             viewVisibility[row.EntryId] = effective;
             items.Add(new SiteTreeNode(summary.Id, summary.Type, summary.Locale, summary.Title, summary.Status, summary.Statuses, summary.Locales,
                 depth == 0 && op.Root is not null ? loaded.CurrentParent : parent, summary.Url, summary.UpdatedAt, depth, hasChildren, overrides.ContainsKey(row.EntryId))

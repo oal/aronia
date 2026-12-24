@@ -46,12 +46,13 @@ internal static partial class AuthoringEndpoints
         // hardening). Set before the handler writes, on every answer (problems and rate-limit refusals too).
         HardenJson(group);
         var catalog = endpoints.ServiceProvider.GetRequiredService<OperationCatalog>();
+        var limits = endpoints.ServiceProvider.GetRequiredService<OperationLimits>();
 
         var openApi = new Lazy<byte[]>(() => DocumentBytes(OpenApiDocument.Build(catalog)));
 
         group.MapGet("meta", (HttpContext context) => Run(context, () => MetaAsync(context)));
-        group.MapGet("operations", (HttpContext context) => Run(context, () => DescribeAllAsync(context, catalog)));
-        group.MapGet("operations/{name}", (HttpContext context) => Run(context, () => DescribeAsync(context, catalog, (string)context.Request.RouteValues["name"]!)));
+        group.MapGet("operations", (HttpContext context) => Run(context, () => DescribeAllAsync(context, catalog, limits)));
+        group.MapGet("operations/{name}", (HttpContext context) => Run(context, () => DescribeAsync(context, catalog, limits, (string)context.Request.RouteValues["name"]!)));
         group.MapGet("openapi.json", (HttpContext context) => Run(context, () => WriteDocumentAsync(context, openApi.Value)));
         group.MapPost("auth/local", (HttpContext context) => Run(context, () => LocalLoginAsync(context)));
 
@@ -61,7 +62,8 @@ internal static partial class AuthoringEndpoints
             {
                 continue;
             }
-            group.MapMethods(http.Path, [http.Method], (HttpContext context) => Run(context, () => ExecuteAsync(context, operation)))
+            var limit = new BodyLimit(limits.MaxInputBytes(operation), operation.Metadata.MaxInputBytesSetting);
+            group.MapMethods(http.Path, [http.Method], (HttpContext context) => Run(context, () => ExecuteAsync(context, operation, limit)))
                 .WithName(operation.Name)
                 .WithMetadata(operation);
         }
@@ -71,7 +73,7 @@ internal static partial class AuthoringEndpoints
     /// <summary>Query parameters the binder reads itself rather than binding to the input.</summary>
     private static readonly HashSet<string> Reserved = new(StringComparer.Ordinal) { "dryRun", "confirmToken" };
 
-    private static async Task ExecuteAsync(HttpContext context, OperationDescriptor operation)
+    private static async Task ExecuteAsync(HttpContext context, OperationDescriptor operation, BodyLimit limit)
     {
         if (context.Request.Headers.ContainsKey("webhook-id") && context.Request.Headers.ContainsKey("webhook-signature"))
         {
@@ -87,16 +89,16 @@ internal static partial class AuthoringEndpoints
         var dryRun = IsDryRun(context);
 
         var multipart = IsMultipart(context.Request);
-        var input = multipart ? [] : await ReadBodyAsync(context).ConfigureAwait(false);
+        // Who may not run the operation is refused before its body is read.
+        await executor.EnsureMayAsync(operation, Routed(context, schema), actor, context.RequestAborted).ConfigureAwait(false);
+        var input = multipart ? [] : await ReadBodyAsync(context, limit).ConfigureAwait(false);
         foreach (var (name, routeValue) in context.Request.RouteValues)
         {
-            if (routeValue is not string text)
+            if (routeValue is not string)
             {
                 continue;
             }
-            // A path given where the route names an entry arrives with its slashes escaped (Kestrel leaves %2F alone).
-            text = text.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
-            var routed = InputBinding.Coerce(InputBinding.PropertySchema(schema, name), [text]);
+            var (text, routed) = RouteValue(schema, name, routeValue);
             if (input.TryGetPropertyValue(name, out var inBody) && !JsonNode.DeepEquals(inBody, routed) && inBody?.ToString() != text)
             {
                 throw Fail.Usage(UsageReason.BadInput, $"'{name}' is '{text}' in the path but '{inBody?.ToJsonString()}' in the body.",
@@ -231,11 +233,8 @@ internal static partial class AuthoringEndpoints
     {
         var uploads = context.RequestServices.GetRequiredService<Aronia.Media.BlobUploads>();
         var media = context.RequestServices.GetRequiredService<Aronia.Media.MediaOptions>();
-        if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-        {
-            // The type's own limit applies as the bytes arrive; this only lifts the server's default cap.
-            limit.MaxRequestBodySize = media.MaxAnyBytes + (1024 * 1024);
-        }
+        // The type's own limit applies as the bytes arrive; this only lifts the server's default cap.
+        LetServerRead(context, media.MaxAnyBytes + (1024 * 1024));
         var boundary = Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParse(context.Request.ContentType, out var type) ? type.Boundary.ToString().Trim('"') : "";
         if (boundary.Length == 0)
         {
@@ -274,46 +273,70 @@ internal static partial class AuthoringEndpoints
         return staged ?? throw Fail.Usage(UsageReason.BadUpload, "The multipart body has no part named 'file'.", "Send the file as the 'file' part (curl -F file=@hero.jpg).");
     }
 
+    /// <summary>The route's values alone, as the operation's input has them.</summary>
+    private static JsonObject Routed(HttpContext context, JsonElement schema)
+    {
+        var input = new JsonObject();
+        foreach (var (name, value) in context.Request.RouteValues.Where(v => v.Value is string))
+        {
+            input[name] = RouteValue(schema, name, value!).Value;
+        }
+        return input;
+    }
+
+    private static (string Text, JsonNode? Value) RouteValue(JsonElement schema, string name, object value)
+    {
+        // A path given where the route names an entry arrives with its slashes escaped (Kestrel leaves %2F alone).
+        var text = ((string)value).Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
+        return (text, InputBinding.Coerce(InputBinding.PropertySchema(schema, name), [text]));
+    }
+
     /// <summary>The most bytes a JSON body may have, and the setting that says so, if one does.</summary>
     internal readonly record struct BodyLimit(int Bytes, string? Setting)
     {
         public static BodyLimit Query(Aronia.Query.QueryOptions options) => new(options.MaxRequestBytes, "Aronia:Query:MaxRequestBytes");
 
-        public ProblemException Exceeded() => Fail.Usage(UsageReason.TooComplex, $"The request body is larger than {Bytes} bytes{(Setting is null ? "" : $" ({Setting})")}.", "Send a smaller request.");
+        public ProblemException Exceeded() => OperationLimits.TooLarge(Bytes, Setting);
     }
 
     /// <summary>What <c>auth/local</c> reads: it answers without a token, and its body is a name and a flag.</summary>
     private static readonly BodyLimit LocalLoginBody = new(64 * 1024, null);
 
-    internal static async Task<JsonObject> ReadBodyAsync(HttpContext context, BodyLimit? limit = null)
+    /// <summary>
+    /// Has the server take bodies of this size on the request, whatever its own limit for every request is: the endpoint's is the one
+    /// that says why. A proxy in front has a limit of its own.
+    /// </summary>
+    internal static void LetServerRead(HttpContext context, long bytes)
+    {
+        if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } server)
+        {
+            server.MaxRequestBodySize = bytes;
+        }
+    }
+
+    internal static async Task<JsonObject> ReadBodyAsync(HttpContext context, BodyLimit limit)
     {
         var request = context.Request;
         if (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method) || request.ContentLength == 0)
         {
             return [];
         }
-        if (limit is { } declared && request.ContentLength > declared.Bytes)
+        if (request.ContentLength > limit.Bytes)
         {
-            throw declared.Exceeded();
+            throw limit.Exceeded();
         }
+        // Read at most a chunk past the cap, so a body without a Content-Length can't make us buffer more.
+        var chunk = new byte[8192];
+        LetServerRead(context, (long)limit.Bytes + chunk.Length);
         using var buffer = new MemoryStream();
-        if (limit is { } max)
+        int read;
+        while ((read = await request.Body.ReadAsync(chunk, context.RequestAborted).ConfigureAwait(false)) > 0)
         {
-            // Read at most one byte past the cap, so a body without a Content-Length can't make us buffer more.
-            var chunk = new byte[8192];
-            int read;
-            while ((read = await request.Body.ReadAsync(chunk, context.RequestAborted).ConfigureAwait(false)) > 0)
+            buffer.Write(chunk, 0, read);
+            if (buffer.Length > limit.Bytes)
             {
-                buffer.Write(chunk, 0, read);
-                if (buffer.Length > max.Bytes)
-                {
-                    throw max.Exceeded();
-                }
+                throw limit.Exceeded();
             }
-        }
-        else
-        {
-            await request.Body.CopyToAsync(buffer, context.RequestAborted).ConfigureAwait(false);
         }
         var bytes = buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
         // An empty (or whitespace-only) body is no input at all: `{}`.
@@ -442,22 +465,22 @@ internal static partial class AuthoringEndpoints
         await context.Response.WriteAsJsonAsync(meta, AroniaHttpJsonContext.Wire.MetaResponse, cancellationToken: context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static async Task DescribeAllAsync(HttpContext context, OperationCatalog catalog)
+    private static async Task DescribeAllAsync(HttpContext context, OperationCatalog catalog, OperationLimits limits)
     {
         await context.RequestServices.GetRequiredService<IAuthoringAuthenticator>().AuthenticateAsync(context).ConfigureAwait(false);
-        var list = new OperationList([.. catalog.Operations.Select(o => Describe(catalog, o))], null);
+        var list = new OperationList([.. catalog.Operations.Select(o => Describe(catalog, limits, o))], null);
         await context.Response.WriteAsJsonAsync(list, AroniaHttpJsonContext.Wire.OperationList, cancellationToken: context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static async Task DescribeAsync(HttpContext context, OperationCatalog catalog, string name)
+    private static async Task DescribeAsync(HttpContext context, OperationCatalog catalog, OperationLimits limits, string name)
     {
         await context.RequestServices.GetRequiredService<IAuthoringAuthenticator>().AuthenticateAsync(context).ConfigureAwait(false);
         var operation = catalog.Find(name)
             ?? throw Fail.NotFound(NotFoundReason.Operation, $"There is no operation '{name}'.", $"See GET {BasePath}/operations for the catalog.");
-        await context.Response.WriteAsJsonAsync(Describe(catalog, operation), AroniaHttpJsonContext.Wire.OperationDescription, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+        await context.Response.WriteAsJsonAsync(Describe(catalog, limits, operation), AroniaHttpJsonContext.Wire.OperationDescription, cancellationToken: context.RequestAborted).ConfigureAwait(false);
     }
 
-    private static OperationDescription Describe(OperationCatalog catalog, OperationDescriptor operation)
+    private static OperationDescription Describe(OperationCatalog catalog, OperationLimits limits, OperationDescriptor operation)
     {
         var m = operation.Metadata;
         return new OperationDescription(
@@ -474,6 +497,7 @@ internal static partial class AuthoringEndpoints
             Permissions = m.RequiredPermissions,
             Destructive = m.Destructive,
             LongRunning = m.LongRunning,
+            MaxInputBytes = limits.MaxInputBytes(operation),
             Examples = [.. m.Examples.Select(e => new OperationExampleView(e.Summary, JsonNode.Parse(e.Input)!.AsObject()))],
             Reasons = [.. m.Reasons.Concat(ReasonCatalog.Common).Distinct().Select(Reason)],
             McpTool = m.McpTool is { } tool ? new OperationMcpTool(tool.Name, McpToolRules.Title(tool), tool.Description ?? m.Summary, McpToolRules.Annotations(m), tool.Assistant) : null,
@@ -501,8 +525,7 @@ internal static partial class AuthoringEndpoints
         }
         catch (BadHttpRequestException ex) when (!context.Response.HasStarted)
         {
-            // The server refused to read the body: over its own request limit (Kestrel's MaxRequestBodySize, 30 MB by
-            // default), or malformed. The input's fault, not a 500.
+            // The server refused to read the body: over its own request limit, or malformed. The input's fault, not a 500.
             await ProblemWriter.WriteAsync(context, (ex.StatusCode == StatusCodes.Status413PayloadTooLarge
                 ? Fail.Usage(UsageReason.TooComplex, $"The request body is too large: {ex.Message}", "Send a smaller request (a smaller rich-text document or fewer values), or raise the server's request limit (Kestrel:Limits:MaxRequestBodySize).")
                 : Fail.Usage(UsageReason.BadInput, $"The request body couldn't be read: {ex.Message}", "Send the whole body, as its Content-Length says.")).Problem).ConfigureAwait(false);

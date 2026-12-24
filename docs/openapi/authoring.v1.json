@@ -3,8 +3,8 @@
   "info": {
     "title": "Aronia Authoring API",
     "version": "v1",
-    "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:339bb25cebae883e07c846f0350f53c29db56119a910f25c14a3eb49e89f1e47"
+    "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
+    "x-aronia-catalog-hash": "sha256:1c65431280007eefa6be79d982b661eb38e7746e893245b29c8936c23a361056"
   },
   "servers": [
     {
@@ -1319,6 +1319,8 @@
           "conflict/fieldConflict",
           "conflict/routeTaken",
           "validation/addressReserved",
+          "validation/pathTooLong",
+          "validation/treeTooDeep",
           "validation/requiredMissing",
           "validation/fieldInvalid",
           "validation/invariantNotPublished",
@@ -2566,12 +2568,14 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "usage/unknownType",
           "usage/unknownField",
           "usage/readOnlyField",
           "validation/fieldInvalid",
           "validation/notAllowedChild",
+          "validation/treeTooDeep",
           "validation/crossSite",
           "conflict/entryExists",
           "conflict/singletonExists",
@@ -3221,6 +3225,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "usage/unknownField",
           "usage/badPath",
@@ -3713,6 +3718,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "not_found/entry",
           "conflict/revisionMismatch",
@@ -4711,6 +4717,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "conflict/variantExists",
           "validation/fieldInvalid",
@@ -4834,6 +4841,8 @@
           "validation/parentNotLive",
           "conflict/routeTaken",
           "validation/addressReserved",
+          "validation/pathTooLong",
+          "validation/treeTooDeep",
           "conflict/noRoomBetween",
           "not_found/entry",
           "conflict/changesetNotOpen",
@@ -4965,6 +4974,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "usage/unknownField",
           "validation/fieldInvalid",
@@ -5096,6 +5106,8 @@
           "conflict/fieldConflict",
           "conflict/routeTaken",
           "validation/addressReserved",
+          "validation/pathTooLong",
+          "validation/treeTooDeep",
           "not_found/entry"
         ]
       }
@@ -5360,6 +5372,8 @@
           "not_found/entry",
           "conflict/routeTaken",
           "validation/addressReserved",
+          "validation/pathTooLong",
+          "validation/treeTooDeep",
           "conflict/changesetNotOpen"
         ]
       }
@@ -6303,6 +6317,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "usage/badDocument",
           "usage/notSupported"
@@ -7148,6 +7163,7 @@
         "x-aronia-long-running": true,
         "x-aronia-reasons": [
           "not_found/migration",
+          "conflict/tooManyRuns",
           "validation/fieldInvalid",
           "refused/missingPermission",
           "usage/notSupported"
@@ -7596,14 +7612,18 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": true,
+        "x-aronia-max-input-bytes": 30000000,
         "x-aronia-reasons": [
           "usage/badInput",
           "usage/notSupported",
+          "usage/tooComplex",
           "usage/unknownType",
           "validation/fieldInvalid",
+          "validation/treeTooDeep",
           "conflict/entryExists",
           "conflict/entryInAnotherChangeset",
           "conflict/changesetNotOpen",
+          "conflict/tooManyRuns",
           "not_found/entry",
           "refused/missingPermission",
           "refused/approvalRequired",
@@ -7684,6 +7704,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-max-input-bytes": 30000000,
         "x-aronia-reasons": [
           "usage/tooComplex"
         ]
@@ -10551,6 +10572,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-max-input-bytes": 30000000,
         "x-aronia-reasons": [
           "usage/badInput",
           "conflict/schemaMismatch",
@@ -14461,7 +14483,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 2000
           }
         },
         "required": [
@@ -15015,7 +15038,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 2000
           }
         },
         "additionalProperties": false,
@@ -15331,13 +15355,15 @@
         "type": "object",
         "properties": {
           "title": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 500
           },
           "description": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 10000
           },
           "kind": {
             "type": [
@@ -17885,7 +17911,8 @@
             "format": "uuid"
           },
           "comment": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 2000
           }
         },
         "required": [
@@ -18433,7 +18460,8 @@
         "type": "object",
         "properties": {
           "comment": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 2000
           }
         },
         "additionalProperties": false,
@@ -19036,7 +19064,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 2000
           },
           "version": {
             "type": [
@@ -19592,7 +19621,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 2000
           },
           "version": {
             "type": [
@@ -20785,13 +20815,15 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 500
           },
           "description": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 10000
           },
           "version": {
             "type": [
@@ -21347,13 +21379,15 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 500
           },
           "description": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 10000
           },
           "version": {
             "type": [
@@ -21573,7 +21607,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "maxItems": 100
           },
           "scopes": {
             "type": [
@@ -21582,7 +21617,8 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "maxItems": 100
           }
         },
         "required": [
@@ -35974,7 +36010,8 @@
               "object",
               "null"
             ],
-            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a list is replaced whole (use ops to change one item)."
+            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a list is replaced whole (use ops to change one item).",
+            "maxProperties": 2000
           },
           "unset": {
             "type": [
@@ -35984,7 +36021,8 @@
             "items": {
               "type": "string"
             },
-            "description": "Paths to restore to their default, written as in set."
+            "description": "Paths to restore to their default, written as in set.",
+            "maxItems": 2000
           },
           "ops": {
             "type": [
@@ -36041,7 +36079,8 @@
               ],
               "additionalProperties": false
             },
-            "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one."
+            "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one.",
+            "maxItems": 1000
           },
           "baseRevision": {
             "type": [
@@ -36775,7 +36814,8 @@
               "object",
               "null"
             ],
-            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a list is replaced whole (use ops to change one item)."
+            "description": "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a list is replaced whole (use ops to change one item).",
+            "maxProperties": 2000
           },
           "unset": {
             "type": [
@@ -36785,7 +36825,8 @@
             "items": {
               "type": "string"
             },
-            "description": "Paths to restore to their default, written as in set."
+            "description": "Paths to restore to their default, written as in set.",
+            "maxItems": 2000
           },
           "ops": {
             "type": [
@@ -36842,7 +36883,8 @@
               ],
               "additionalProperties": false
             },
-            "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one."
+            "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one.",
+            "maxItems": 1000
           },
           "baseRevision": {
             "type": [
@@ -39612,13 +39654,15 @@
                 ],
                 "properties": {
                   "title": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 500
                   },
                   "description": {
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "maxLength": 10000
                   },
                   "id": {
                     "type": [
@@ -39652,7 +39696,8 @@
                       "type": [
                         "string",
                         "null"
-                      ]
+                      ],
+                      "maxLength": 200
                     },
                     "id": {
                       "type": [
@@ -39940,13 +39985,15 @@
                 ],
                 "properties": {
                   "title": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 500
                   },
                   "description": {
                     "type": [
                       "string",
                       "null"
-                    ]
+                    ],
+                    "maxLength": 10000
                   },
                   "id": {
                     "type": [
@@ -39980,7 +40027,8 @@
                       "type": [
                         "string",
                         "null"
-                      ]
+                      ],
+                      "maxLength": 200
                     },
                     "id": {
                       "type": [
@@ -43353,7 +43401,8 @@
             ]
           },
           "finding": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 580
           },
           "undo": {
             "type": [
@@ -46166,7 +46215,8 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "maxItems": 100
           },
           "roles": {
             "type": [
@@ -46175,7 +46225,8 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "maxItems": 100
           },
           "client": {
             "type": [
@@ -46199,7 +46250,8 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "maxItems": 100
           },
           "expiresAt": {
             "type": [
@@ -47425,7 +47477,8 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "maxItems": 100
           },
           "grants": {
             "type": [
@@ -47480,7 +47533,8 @@
                 "role"
               ],
               "additionalProperties": false
-            }
+            },
+            "maxItems": 100
           },
           "language": {
             "type": [
@@ -48418,7 +48472,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "maxItems": 100
           },
           "grants": {
             "type": [
@@ -48473,7 +48528,8 @@
                 "role"
               ],
               "additionalProperties": false
-            }
+            },
+            "maxItems": 100
           }
         },
         "required": [
@@ -48664,7 +48720,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "maxItems": 100
           },
           "grants": {
             "type": [
@@ -48719,7 +48776,8 @@
                 "role"
               ],
               "additionalProperties": false
-            }
+            },
+            "maxItems": 100
           }
         },
         "additionalProperties": false,
@@ -50227,6 +50285,7 @@
               "ownUser",
               "parentNotLive",
               "passkey",
+              "pathTooLong",
               "personRequired",
               "previewOutdated",
               "queryTimeout",
@@ -50244,6 +50303,7 @@
               "routeTaken",
               "run",
               "runFinished",
+              "runInterrupted",
               "schemaAhead",
               "schemaMismatch",
               "schemaPending",
@@ -50263,8 +50323,11 @@
               "tooComplex",
               "tooManyEmails",
               "tooManyRequests",
+              "tooManyRuns",
+              "tooManySessions",
               "tooManyStreams",
               "treeCycle",
+              "treeTooDeep",
               "trustedDocument",
               "turnRunning",
               "unknownField",
@@ -50466,7 +50529,7 @@
           {
             "code": "usage",
             "reason": "tooComplex",
-            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields; the cost budget of what a read, a batch or a GraphQL operation asks for; a where with too many terms; a request body that is too large; an answer whose references and shared components come to too much.",
+            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields; the cost budget of what a read, a batch or a GraphQL operation asks for; a where with too many terms; a request body that is too large; a plan whose steps come before too many of the parents they need; an answer whose references and shared components come to too much.",
             "hint": "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:CostBudget, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes, Aronia:Query:MaxExpandedSize)."
           },
           {
@@ -50915,6 +50978,12 @@
           },
           {
             "code": "conflict",
+            "reason": "tooManyRuns",
+            "description": "You have as many unfinished runs as one actor may have at once.",
+            "hint": "Wait until one of them ends (runs.list), or cancel one (runs.cancel), then start this one."
+          },
+          {
+            "code": "conflict",
             "reason": "schemaMismatch",
             "description": "The sync source runs another schema than this environment: sync moves content, not schema.",
             "hint": "Deploy the same content model to both environments (apply the schema plan on the older one), then sync again."
@@ -51077,6 +51146,18 @@
           },
           {
             "code": "validation",
+            "reason": "pathTooLong",
+            "description": "The change would put the page, or one below it, at a path of more than 2048 bytes (UTF-8), longer than the one it has. A draft of such a page has no URL.",
+            "hint": "Give the page, or one above it, a shorter slug, or move it up."
+          },
+          {
+            "code": "validation",
+            "reason": "treeTooDeep",
+            "description": "The change would put the page, or one below it, more than 64 levels below its site's root page, deeper than it is.",
+            "hint": "Put the page further up."
+          },
+          {
+            "code": "validation",
             "reason": "singleton",
             "description": "Singletons can't be deleted.",
             "hint": "Change its fields instead."
@@ -51167,6 +51248,12 @@
           },
           {
             "code": "unavailable",
+            "reason": "runInterrupted",
+            "description": "A run was taken up several times and never finished its next steps: its worker stopped, or lost the database, each time. What it finished before is kept in its changeset, unpublished.",
+            "hint": "See the host's log for why it stopped, then apply the plan again, which resumes the run."
+          },
+          {
+            "code": "unavailable",
             "reason": "blobStoreUnavailable",
             "description": "The blob store didn't take the file (a folder that isn't writable, a bucket or container out of reach). Nothing was uploaded.",
             "hint": "Upload it again later; the host's log says why."
@@ -51194,6 +51281,12 @@
             "reason": "budgetSpent",
             "description": "The person has spent their admin assistant budget for the day (Aronia:Assistant:DailyBudget, in weighted tokens; a day in UTC).",
             "hint": "Wait for the next day (UTC), or ask an administrator to raise the budget."
+          },
+          {
+            "code": "rate_limited",
+            "reason": "tooManySessions",
+            "description": "The person has as many MCP sessions as one may (Aronia:Mcp:MaxSessionsPerPerson), each with a request running or its event stream open.",
+            "hint": "Close an assistant that isn't used, then connect again."
           },
           {
             "code": "rate_limited",

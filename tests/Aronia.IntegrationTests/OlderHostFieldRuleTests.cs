@@ -94,13 +94,13 @@ public sealed class OlderHostFieldRuleTests
         var id = await AuthorAsync(first);
         var author = new EntryRef(Guid.Parse(id));
         var before = await AsAsync(first, Withholding(first), new GetEntry { Entry = author, Locale = "en" });
-        Assert.Equal(["email"], before.Withheld);
+        Assert.Equal(["email", "emailLine"], before.Withheld);
 
         // Nothing else changes between the models, for a first one; a rename comes with the rule in the next.
         await using var newer = await Versioned.StartAsync(first, "sha256:newer", m => Personal(m, "handle", "handle-{hash}"));
         Assert.Equal("sha256:newer", newer.Services.GetRequiredService<SchemaRegistry>().AppliedHash);
         await FollowAsync(first);
-        Assert.Equal(["email", "handle"], (await AsAsync(first, Withholding(first), new GetEntry { Entry = author, Locale = "en" })).Withheld!.Order());
+        Assert.Equal(["email", "emailLine", "handle"], (await AsAsync(first, Withholding(first), new GetEntry { Entry = author, Locale = "en" })).Withheld!.Order());
 
         await using var next = await Versioned.StartAsync(first, "sha256:next", m =>
         {
@@ -116,7 +116,7 @@ public sealed class OlderHostFieldRuleTests
             Assert.Equal(HttpStatusCode.OK, await HealthAsync(host, "ready"));
             var actor = Withholding(host);
             var read = await AsAsync(host, actor, new GetEntry { Entry = author, Locale = "en" });
-            Assert.Equal(["bio", "email", "handle"], read.Withheld!.Order());
+            Assert.Equal(["bio", "email", "emailLine", "handle"], read.Withheld!.Order());
             Assert.Equal("Her note", (string?)read.Fields["internalNote"]);
             Assert.DoesNotContain("Her bio", read.Fields.ToJsonString(), StringComparison.Ordinal);
             var versions = await AsAsync(host, actor, new ListVersions { Entry = author, Kind = "published" });
@@ -154,7 +154,7 @@ public sealed class OlderHostFieldRuleTests
             Assert.Equal("Her bio", (string?)(await ItemAsync(host, false)).Variants!["en"]["bio"]);
 
             // The host on the applied model goes by that alone.
-            Assert.Equal(["about", "handle", "phone"], (await AsAsync(next, Withholding(next), new GetEntry { Entry = author, Locale = "en" })).Withheld!.Order());
+            Assert.Equal(["about", "emailLine", "handle", "phone"], (await AsAsync(next, Withholding(next), new GetEntry { Entry = author, Locale = "en" })).Withheld!.Order());
         }
         finally
         {

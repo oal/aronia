@@ -98,7 +98,7 @@ describe("diffRichText", () => {
     expect(row.spans.some((span) => span.op === "same" && span.text.includes("guide"))).toBe(false);
   });
 
-  it("stays fast with long addresses on every word", () => {
+  it("[timing] stays fast with long addresses on every word", () => {
     const words = (host: string): JsonValue => ({
       type: "paragraph",
       content: Array.from({ length: 450 }, (_, i) => ({ type: "text", text: `w${i % 9} `, marks: [{ type: "link", attrs: { kind: "external", href: `https://${host}/${"a".repeat(5_000)}${i % 3}` } }] })),
@@ -126,7 +126,7 @@ describe("diffRichText", () => {
     expect(rows.filter((r) => r.kind === "removed").length).toBeGreaterThan(0);
   });
 
-  it("stays fast on adversarial sizes", () => {
+  it("[timing] stays fast on adversarial sizes", () => {
     const n = 5_000;
     const before = doc(...Array.from({ length: n }, (_, i) => p(`block ${i} ${"word ".repeat(40)}`)));
     const after = doc(...Array.from({ length: n }, (_, i) => p(`block ${n - i} ${"other ".repeat(40)}`)));
@@ -326,7 +326,7 @@ describe("rich-text tables and short unchanged runs", () => {
     expect(tableRow?.rows.map((r) => r.kind)).toEqual(["same", "removed", "added"]);
   });
 
-  it("prepares rows and items once per gap and stays bounded on many similar rows and 100 lists of 20 items", () => {
+  it("[timing] prepares rows and items once per gap and stays bounded on many similar rows and 100 lists of 20 items", () => {
     const cellRow = (r: number, c: number, w: number, salt: string) =>
       Array.from({ length: w }, (_, i) => (i === 0 ? `${salt}${r}-${c}` : `w${i}`)).join(" ");
     const manyRows = (salt: string) => doc({
@@ -363,7 +363,7 @@ describe("rich-text tables and short unchanged runs", () => {
     expect(diffRichText(a, b, { cells: 250_000, budget: 2_000_000 })).not.toBe(first);
   });
 
-  it("stays bounded and fast on adversarial tables, falling back to whole tables", () => {
+  it("[timing] stays bounded and fast on adversarial tables, falling back to whole tables", () => {
     const n = 4_000;
     const big = (side: string) => doc(table(Array.from({ length: n }, (_, i) => [`cell ${i} ${"word ".repeat(20)}${side}`, "same"]), false));
     const started = performance.now();

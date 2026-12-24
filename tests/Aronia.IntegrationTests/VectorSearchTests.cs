@@ -9,6 +9,7 @@ using Aronia.Search;
 using Aronia.Search.Vector;
 using Aronia.Testing;
 using Aronia.TestModel;
+using static Aronia.IntegrationTests.RunningHostTests;
 
 namespace Aronia.IntegrationTests;
 
@@ -29,6 +30,9 @@ internal sealed class ConceptEmbeddings(int dimensions = 32) : IEmbeddingGenerat
     ];
 
     public int Texts;
+
+    /// <summary>Every text the provider got.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Sent { get; } = new();
 
     public bool Failing { get; set; }
 
@@ -65,6 +69,7 @@ internal sealed class ConceptEmbeddings(int dimensions = 32) : IEmbeddingGenerat
         }
         var list = values.ToList();
         Interlocked.Add(ref Texts, list.Count);
+        list.ForEach(Sent.Enqueue);
         return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(list.Select(t => new Embedding<float>(Embed(t, options?.Dimensions ?? dimensions)))));
     }
 
@@ -639,14 +644,134 @@ public sealed class VectorSearchTests
             },
         };
         // The component's rich text is read only through its own searchable field, and in document order.
-        Assert.Equal(["Title", "Outer words.", "Inner words."], DocumentText.Paragraphs(document, rules, "article"));
+        Assert.Equal(["Title", "Outer words.", "Inner words."], DocumentText.Paragraphs(document, "Title", rules, "article"));
         var withoutComponent = new Query.SearchRules(
             new Dictionary<string, Query.SearchRuleSet>(StringComparer.Ordinal)
             {
                 ["article"] = new("article", [new Query.SearchRule("body", new Query.SearchField("body", "C", true), null)]),
             });
-        Assert.Equal(["Title", "Outer words."], DocumentText.Paragraphs(document, withoutComponent, "article"));
+        Assert.Equal(["Title", "Outer words."], DocumentText.Paragraphs(document, "Title", withoutComponent, "article"));
         Assert.Equal("2", DocumentText.Version);
+    }
+
+    private static async Task<AroniaTestHost> StartVersionedAsync(ConceptEmbeddings provider) => await AroniaTestHost.StartAsync<Versioned>(cms =>
+    {
+        cms.AddSite<MainSite>().AddSite<DocsSite>().AddVectorSearch(o =>
+        {
+            (o.Model, o.Dimensions, o.MaxRequestsPerMinute) = ("concepts-v1", 32, 0);
+        });
+        cms.Services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(provider);
+    }, server: await AroniaPostgres.GetVectorAsync());
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Personal_data_is_never_sent_and_leaves_the_index_when_the_rule_starts_to_apply(bool upgraded)
+    {
+        var provider = new ConceptEmbeddings();
+        await using var host = await StartVersionedAsync(provider);
+        var (_, bikes, cars, cakes) = await SeedAsync(host);
+        const string OfThem = "SELECT count(DISTINCT entry_id) FROM aronia.vector_chunks WHERE entry_id IN ($1::uuid, $2::uuid, $3::uuid)";
+        Assert.Contains(provider.Sent, t => t.Contains("Picking a car", StringComparison.Ordinal));
+        if (upgraded)
+        {
+            // An index from before it remembered whose text it holds.
+            await Database.ExecuteAsync(host, "UPDATE aronia.vector_meta SET fields = NULL");
+        }
+
+        // The model marks the summary and the title as personal data while the provider is down: the chunks go all the same.
+        await using var newer = await Versioned.StartAsync(host, "sha256:personal", m =>
+        {
+            Field(m, "article", "summary")["personalData"] = true;
+            Field(m, "article", "heading")["personalData"] = true;
+        });
+        provider.Failing = true;
+        provider.Sent.Clear();
+        var indexer = newer.Services.GetRequiredService<VectorIndexer>();
+        await Assert.ThrowsAsync<HttpRequestException>(() => indexer.RunAsync(Ct));
+        Assert.Equal(0, await Database.ScalarAsync(newer, OfThem, bikes, cars, cakes));
+        Assert.False(await newer.Services.GetRequiredService<VectorStore>().IsBuiltAsync(Ct));
+
+        // Then the index is built again from the rest.
+        provider.Failing = false;
+        await IndexUntilAsync(newer, async () => await Database.ScalarAsync(newer, OfThem, bikes, cars, cakes) == 3);
+        Assert.Equal(3, await Database.ScalarAsync(newer, OfThem, bikes, cars, cakes));
+        Assert.Contains("Driving long distances with children.", provider.Sent);
+        Assert.DoesNotContain(provider.Sent, t => t.Contains("Picking a car", StringComparison.Ordinal) || t.Contains("A family choice", StringComparison.Ordinal));
+        Assert.Contains(cars, Ids((await newer.Query.GetJson("search?site=docs&q=automobile&mode=semantic")).Expect(HttpStatusCode.OK).Json));
+        // Full text still has it.
+        Assert.Equal([cars], Ids((await newer.Query.GetJson("search?site=docs&q=picking")).Expect(HttpStatusCode.OK).Json));
+
+        // So it is for what is published afterwards, and nothing is built again without a reason.
+        provider.Sent.Clear();
+        (await Cs.PatchAsync(newer, cakes, null, new JsonObject { ["summary"] = "Sailing with Kari.", ["body"] = Paragraphs("Waves on the beach.") })).Expect(HttpStatusCode.OK);
+        (await newer.Authoring.PostJson($"entries/{cakes}/publish")).Expect(HttpStatusCode.OK);
+        await IndexUntilAsync(newer, () => Task.FromResult(!provider.Sent.IsEmpty));
+        Assert.Equal(["Waves on the beach."], provider.Sent);
+
+        // A chunk that a host on the previous version embeds meanwhile stays, until the statement the spec gives has the index built again
+        // (docs/spec/10-platform.md#search).
+        const string Late = "SELECT count(*) FROM aronia.vector_chunks WHERE text_hash = 'late'";
+        await Database.ExecuteAsync(newer, $"UPDATE aronia.vector_chunks SET text_hash = 'late' WHERE entry_id = '{cars}'");
+        await indexer.RunAsync(Ct);
+        Assert.NotEqual(0, await Database.ScalarAsync(newer, Late));
+        await Database.ExecuteAsync(newer, "UPDATE aronia.vector_meta SET fields = NULL, built_at = NULL WHERE id = 1");
+        await IndexUntilAsync(newer, async () => await Database.ScalarAsync(newer, Late) == 0 && await newer.Services.GetRequiredService<VectorStore>().IsBuiltAsync(Ct));
+        Assert.Equal((0, 3), (await Database.ScalarAsync(newer, Late), await Database.ScalarAsync(newer, OfThem, bikes, cars, cakes)));
+    }
+
+    [Fact]
+    public async Task Text_in_a_component_leaves_the_index_when_its_field_starts_to_ask_for_a_permission()
+    {
+        var provider = new ConceptEmbeddings();
+        await using var host = await StartVersionedAsync(provider);
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("nested-vector", "Nested vector", author, parent: root, extra: new JsonObject
+        {
+            ["sections"] = JsonNode.Parse("""[ { "key": "f", "type": "faq", "fields": { "items": [ { "key": "i", "type": "faqItem", "fields": { "question": "Cycling every day", "answer": { "$markdown": "Bicycle rides." } } } ] } } ]"""),
+        }));
+        const string OfIt = "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid";
+        await IndexUntilAsync(host, async () => await Database.ScalarAsync(host, OfIt, article) > 0);
+        Assert.Contains(provider.Sent, t => t.Contains("Cycling every day", StringComparison.Ordinal));
+
+        await using var newer = await Versioned.StartAsync(host, "sha256:asks", m => Field(m, "faqItem", "question")["requiresPermission"] = "faq.edit");
+        provider.Failing = true;
+        provider.Sent.Clear();
+        await Assert.ThrowsAsync<HttpRequestException>(() => newer.Services.GetRequiredService<VectorIndexer>().RunAsync(Ct));
+        Assert.Equal(0, await Database.ScalarAsync(newer, OfIt, article));
+
+        provider.Failing = false;
+        await IndexUntilAsync(newer, async () => await Database.ScalarAsync(newer, OfIt, article) > 0);
+        Assert.Contains(provider.Sent, t => t.Contains("Bicycle rides.", StringComparison.Ordinal));
+        Assert.DoesNotContain(provider.Sent, t => t.Contains("Cycling every day", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_index_with_no_personal_data_in_it_isnt_built_again_when_it_starts_to_remember_its_fields()
+    {
+        var (host, provider) = await StartAsync();
+        await using var _ = host;
+        await SeedAsync(host);
+        var texts = provider.Texts;
+        var store = host.Services.GetRequiredService<VectorStore>();
+        var chunks = await store.CountAsync(Ct);
+        await Database.ExecuteAsync(host, "UPDATE aronia.vector_meta SET fields = NULL, built_at = '2020-01-01'");
+        await host.Services.GetRequiredService<VectorIndexer>().RunAsync(Ct);
+        Assert.Equal((texts, chunks), (provider.Texts, await store.CountAsync(Ct)));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_meta WHERE fields IS NOT NULL AND built_at = '2020-01-01'"));
+    }
+
+    [Fact]
+    public void A_component_in_rich_text_gives_a_provider_none_of_its_values()
+    {
+        // [Searchable] rich text is its blocks' text; a component's fields aren't in it, whatever they hold.
+        var document = JsonNode.Parse("""
+            {"fields":{"body":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Before"}]},
+              {"type":"component","attrs":{"key":"c1","componentType":"contact","fields":{"email":"kari@example.com",
+                "note":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Her note"}]}]}}}},
+              {"type":"paragraph","content":[{"type":"text","text":"After"}]}]}}}
+            """)!.AsObject();
+        Assert.Equal(["Before", "After"], DocumentText.Paragraphs(document, null, [new Query.SearchField("body", "C", true)]));
     }
 
     [Fact]
@@ -665,7 +790,7 @@ public sealed class VectorSearchTests
                     """),
             },
         };
-        var paragraphs = DocumentText.Paragraphs(document, [new Query.SearchField("summary", "B", false), new Query.SearchField("body", "C", true)]);
+        var paragraphs = DocumentText.Paragraphs(document, "Title", [new Query.SearchField("summary", "B", false), new Query.SearchField("body", "C", true)]);
         Assert.Equal(["Title", "A summary.", "Head", "One two", "Item"], paragraphs);
         Assert.Equal(["Title\n\nA summary.\n\nHead\n\nOne two\n\nItem"], DocumentText.Chunks(paragraphs, 1000, 100, 10));
         var words = string.Join(" ", Enumerable.Range(0, 100).Select(i => $"word{i}"));

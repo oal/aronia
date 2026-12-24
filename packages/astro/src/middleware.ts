@@ -15,6 +15,7 @@ import {
   isAroniaError,
   isDevelopment,
   isProbeHost,
+  uncachedError,
   type AroniaClient,
   type AroniaError,
   type SchemaShape,
@@ -197,8 +198,9 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   const warnedDefaultOff = options.cache === undefined && cache === null && !isDevelopment();
   let warnedNoCache = false;
   const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
-  /** Caps a response's tag header on the way out (the page cache has already capped a kept page) and drops the site and entry headers. */
-  const capped = (response: Response, site: string | null): Response => {
+  /** Caps a response's tag header on the way out (the page cache has already capped a kept page), drops the site and entry headers, and takes an error out of shared caches. */
+  const capped = (rendered: Response, site: string | null): Response => {
+    const response = uncachedError(rendered);
     const bound = response.headers.get(SITE_HEADER)?.trim() || site;
     const value = response.headers.get(tagHeader);
     const tags = tagsOf(value);
@@ -426,9 +428,18 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const unmarked = stega && body instanceof ArrayBuffer ? withMarksInTextOnly(new TextDecoder().decode(body), { keep: ["astro-island"] }) : null;
       if (unmarked !== null) body = unmarked;
       const entry = added.get(ENTRY_HEADER);
+      // What the request's host decided (the site by its name; resolvePage: Vary: Host with a host per locale, no-store for a
+      // host that is no origin). It holds for a response without tags too: the site itself (`client.site()`) has none.
+      const addTo = (headers: Headers): void => {
+        const vary = added.get("Vary");
+        if (vary !== null && !(headers.get("Vary") ?? "").toLowerCase().split(",").map((n) => n.trim()).includes("host")) headers.append("Vary", vary);
+        const noStore = added.get("Cache-Control");
+        if (noStore !== null) headers.set("Cache-Control", noStore);
+      };
       if (tags.tags.length === 0 && !session && !signedIn) {
-        if (!html && !response.headers.has(tagHeader) && entry === null) return response;
+        if (!html && !response.headers.has(tagHeader) && entry === null && !added.has("Vary") && !added.has("Cache-Control")) return response;
         const headers = new Headers(response.headers);
+        addTo(headers);
         if (entry !== null) headers.set(ENTRY_HEADER, entry);
         if (renderedSite !== null) headers.set(SITE_HEADER, renderedSite);
         return new Response(body, { status: response.status, statusText: response.statusText, headers });
@@ -436,11 +447,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const headers = new Headers(response.headers);
       if (unmarked !== null) headers.delete("Content-Length");
       if (renderedSite !== null) headers.set(SITE_HEADER, renderedSite);
-      // What the page added (resolvePage: Vary: Host with a host per locale, no-store for a host that is no origin).
-      const vary = added.get("Vary");
-      if (vary !== null && !(headers.get("Vary") ?? "").toLowerCase().split(",").map((n) => n.trim()).includes("host")) headers.append("Vary", vary);
-      const noStore = added.get("Cache-Control");
-      if (noStore !== null) headers.set("Cache-Control", noStore);
+      addTo(headers);
       if (entry !== null) headers.set(ENTRY_HEADER, entry);
       const origin = added.get(ORIGIN_HEADER);
       if (origin !== null) headers.set(ORIGIN_HEADER, origin);

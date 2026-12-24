@@ -1851,7 +1851,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// that asks for one in a component or plain object nothing is. Personal data is left out for an actor that withholds it,
     /// at any depth.
     /// </remarks>
-    /// <param name="personal">Whether <c>[PersonalData]</c> fields are among them: not for the snippets of an actor that withholds their values.</param>
+    /// <param name="personal">Whether <c>[PersonalData]</c> fields are among them: not for the snippets of an actor that withholds their values, nor for an embedding provider.</param>
     public static SearchRules SearchFields(ContentSchema schema, bool personal = true) => SearchRules.Build(schema, personal);
 
     // ---------------------------------------------------------------------------------------------------------------

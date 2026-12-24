@@ -43,6 +43,9 @@ public sealed record OperationDescription(
 
     public bool LongRunning { get; init; }
 
+    /// <summary>The most bytes of JSON its input may have on this host.</summary>
+    public int MaxInputBytes { get; init; }
+
     public IReadOnlyList<OperationExampleView> Examples { get; init; } = [];
 
     /// <summary>The problem reasons it can return: its own and the ones every operation can.</summary>

@@ -521,6 +521,108 @@ public sealed class ChatClientTests
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
     }
 
+    /// <summary>Sends <paramref name="first"/>, then <paramref name="again"/> every 20 ms, for ever.</summary>
+    private sealed class DrippingStream(string first, string again) : MemoryStream
+    {
+        private byte[] _next = Encoding.UTF8.GetBytes(first);
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_next.Length == 0)
+            {
+                await Task.Delay(20, cancellationToken);
+                _next = Encoding.UTF8.GetBytes(again);
+            }
+            var n = Math.Min(buffer.Length, _next.Length);
+            _next.AsMemory(0, n).CopyTo(buffer);
+            _next = _next[n..];
+            return n;
+        }
+    }
+
+    private sealed class StreamHandler(Stream body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) });
+    }
+
+    private const string OpenAIText = "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"}}]}\n\n";
+
+    private static HttpChatClient Client(string protocol, Stream body, int idle, int whole, int tokens = 4000)
+    {
+        var http = new HttpClient(new StreamHandler(body));
+        var endpoint = new Uri("https://models.example.com/v1/");
+        return protocol == "anthropic"
+            ? new AnthropicChatClient(http, endpoint, "model-a", "key-a", tokens, null, "5m") { IdleTimeout = TimeSpan.FromMilliseconds(idle), StreamTimeout = TimeSpan.FromMilliseconds(whole) }
+            : new OpenAIChatClient(http, endpoint, "model-o", "key-o", tokens, null) { IdleTimeout = TimeSpan.FromMilliseconds(idle), StreamTimeout = TimeSpan.FromMilliseconds(whole) };
+    }
+
+    [Theory]
+    [InlineData("anthropic", ": keep-alive\n\n")]
+    [InlineData("openai", ": keep-alive\n\n")]
+    [InlineData("openai", OpenAIText)]
+    public async Task Comments_keep_a_stream_alive_but_no_answer_goes_on_for_ever(string protocol, string again)
+    {
+        // Longer than the idle timeout by far, and ended by the answer's own limit only.
+        var watch = global::System.Diagnostics.Stopwatch.StartNew();
+        var client = Client(protocol, new DrippingStream(protocol == "anthropic" ? AnthropicStart : OpenAIText, again), idle: 1000, whole: 3000);
+        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(client).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        Assert.Equal(ModelProviderFailure.TooSlow, failure.Kind);
+        Assert.True(watch.ElapsedMilliseconds >= 2900, $"{watch.ElapsedMilliseconds} ms");
+    }
+
+    [Theory]
+    [InlineData("anthropic")]
+    [InlineData("openai")]
+    public async Task A_line_an_event_and_an_answer_have_a_most_they_can_be(string protocol)
+    {
+        var limits = HttpChatClient.LimitsFor(4000);
+        // A line without an end, an event of many lines, and small ones without end: each stops soon after its limit.
+        foreach (var (again, most) in new[] { (new string('x', 4000), limits.Event), ("data: " + new string('x', 4000) + "\n", limits.Event), (": " + new string('x', 4000) + "\n\n", limits.Total) })
+        {
+            using var body = new CountingStream(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(again, (int)(2 * limits.Total / again.Length)))));
+            var failure = await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(Client(protocol, body, 30_000, 60_000, tokens: 256)));
+            Assert.Contains("more than an answer can be", failure.Message, StringComparison.Ordinal);
+            Assert.InRange(body.Sent, most, most + 100_000);
+        }
+    }
+
+    [Fact]
+    public async Task Events_are_read_whatever_ends_their_lines_and_wherever_the_reads_fall()
+    {
+        const string text = "event: a\ndata: 1\ndata: 2\n\n: note\ndata:3\n\ndata\n\n\ndata: æ🙂";
+        foreach (var end in new[] { "\n", "\r\n", "\r" })
+        {
+            foreach (var size in new[] { 1, 2, 7, 4096 })
+            {
+                List<ServerSentEvent> events = [];
+                await foreach (var e in ServerSentEvents.ReadAsync(new PiecesStream(Encoding.UTF8.GetBytes(text.Replace("\n", end, StringComparison.Ordinal)), size), cancellationToken: TestContext.Current.CancellationToken))
+                {
+                    events.Add(e);
+                }
+                Assert.Equal([new("a", "1\n2"), new("message", "3"), new("message", ""), new("message", "æ🙂")], events);
+            }
+        }
+    }
+
+    private sealed class PiecesStream(byte[] bytes, int size) : MemoryStream(bytes)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => base.ReadAsync(buffer[..Math.Min(size, buffer.Length)], cancellationToken);
+    }
+
+    [Fact]
+    public async Task Counts_below_none_or_past_all_reason_are_none_and_never_overflow()
+    {
+        const string openai = "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":-50000,\"completion_tokens\":-9,\"prompt_tokens_details\":{\"cached_tokens\":-1}}}\n\ndata: [DONE]\n\n";
+        var usage = Usage([.. (await ReadAsync(OpenAI(new FakeHandler(openai)))).SelectMany(u => u.Contents)]);
+        Assert.Equal((0, 0, 0), (usage.InputTokenCount, usage.CachedInputTokenCount, usage.OutputTokenCount));
+
+        var anthropic = AnthropicStart + "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":-5,\"output_tokens\":-7,\"cache_read_input_tokens\":9223372036854775807,\"cache_creation_input_tokens\":9223372036854775807}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+        usage = Usage([.. (await ReadAsync(Anthropic(new FakeHandler(anthropic)))).SelectMany(u => u.Contents)]);
+        Assert.Equal(0, usage.OutputTokenCount);
+        Assert.Equal(2L * int.MaxValue, usage.InputTokenCount);
+    }
+
     [Fact]
     public void Thinking_without_a_signature_is_never_sent_and_never_accepted_back()
     {

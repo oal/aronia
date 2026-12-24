@@ -66,7 +66,9 @@ internal sealed record FieldModel(
     string? PersonalDataPlaceholder = null,
     EditorModel? Editor = null,
     bool NoStega = false,
-    EquatableArray<string> Visibility = default);
+    EquatableArray<string> Visibility = default,
+    // A partial computed property's type as C# writes it: the generator makes its getter.
+    string? GuardedType = null);
 
 /// <summary>
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
@@ -136,7 +138,8 @@ internal sealed record TypeModel(
     string? Label = null,
     string? Description = null,
     EquatableArray<string> Visibility = default,
-    bool WriteMode = false)
+    bool WriteMode = false,
+    bool IsRecord = false)
 {
     /// <summary>A page whose route pattern follows its tree parent.</summary>
     public bool IsTreePage => Kind == "page" && RouteTokens.Contains("parent");
@@ -403,6 +406,16 @@ internal static class ModelParser
             {
                 continue;
             }
+            if (property.IsPartialDefinition || field.Visibility.Count > 0)
+            {
+                // Its getter would otherwise be code that runs for every reader of an instance (docs/spec/04-schema.md#computed-values-rules).
+                if (GuardProblem(type, property, compilation) is { } problem)
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, property.Locations.FirstOrDefault(), property.Name, problem));
+                    continue;
+                }
+                field = field with { GuardedType = property.Type.ToDisplayString(GuardedTypeFormat) };
+            }
             if (fields.Any(f => f.Key == field.Key))
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, property.Locations.FirstOrDefault(), property.Name, $"a field already has the key '{field.Key}'"));
@@ -511,7 +524,8 @@ internal static class ModelParser
             Label: display?.Name,
             Description: display?.Description,
             Visibility: visibility.ToEquatableArray(),
-            WriteMode: writeMode);
+            WriteMode: writeMode,
+            IsRecord: type.IsRecord);
     }
 
     /// <summary>
@@ -638,7 +652,7 @@ internal static class ModelParser
                 yield return Diagnostic.Create(Diagnostics.InvalidVisibility, type.Location?.ToLocation(), type.Name,
                     $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
             }
-            foreach (var field in type.Fields.Where(f => f.Visibility.Count > 0))
+            foreach (var field in type.Fields.Concat(type.Computed).Where(f => f.Visibility.Count > 0))
             {
                 if (type.Kind == "component")
                 {
@@ -1056,10 +1070,13 @@ internal static class ModelParser
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.StegaMisuse, location, property.Name, "a computed value is never marked (the engine computes it)"));
             }
-            if (HasAttribute(property, VisibilityAttribute))
+            // Rules of its own, as a field's (docs/spec/04-schema.md#computed-values-rules): what it is computed from gives it none.
+            var computedVisibility = ReadFieldVisibility(property, nested: false, kind == "list" || clrNullable, location, diagnostics);
+            var personal = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.PersonalDataAttribute");
+            if (personal?.NamedArguments.Any(a => a.Key == "Placeholder") == true)
             {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, property.Name,
-                    "a computed value is a public stored field, so [Visibility] goes on fields and types, not on a computed value; narrow the fields it derives from or the entry"));
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.PersonalDataUnscrubbable, location, property.Name,
+                    "a computed value takes no placeholder (sync leaves it out, and it is computed again from the scrubbed fields)"));
             }
             if (kind is not ("text" or "number" or "boolean" or "date" or "time" or "instant" or "decimal" or "enum" or "slug" or "list"))
             {
@@ -1071,7 +1088,10 @@ internal static class ModelParser
                 CamelCase(property.Name), property.Name, kind, format, accessor, Required: false, Nullable: clrNullable, ClrNullable: clrNullable,
                 kind == "list" ? FieldDefault.EmptyList : FieldDefault.None, null, null, null, null, BuiltIn: false,
                 EnumName: enumName, ItemKind: itemKind, ItemFormat: itemFormat, ItemAccessor: itemAccessor, ItemType: itemType,
-                Location: LocationInfo.From(location));
+                Location: LocationInfo.From(location),
+                Permission: PermissionOf(property),
+                PersonalData: personal is not null,
+                Visibility: computedVisibility.ToEquatableArray());
         }
         var isList = kind is "refs" or "components" or "list";
         if (isList && clrNullable)
@@ -1137,15 +1157,7 @@ internal static class ModelParser
 
         // Constraints on a list apply to its items, except [MaxItems].
         var valueKind = kind == "list" ? itemKind! : kind;
-        string? permission = null;
-        foreach (var attribute in property.GetAttributes())
-        {
-            if (attribute.AttributeClass is { IsGenericType: true } permissionAttribute &&
-                permissionAttribute.OriginalDefinition.ToDisplayString().StartsWith("Aronia.RequiresPermissionAttribute<", StringComparison.Ordinal))
-            {
-                permission = permissionAttribute.TypeArguments[0].Name;
-            }
-        }
+        var permission = PermissionOf(property);
 
         var allowedNodes = ImmutableArray<string>.Empty;
         var allowedMarks = ImmutableArray<string>.Empty;
@@ -1335,6 +1347,11 @@ internal static class ModelParser
             NoStega: noStega,
             Visibility: visibility.ToEquatableArray());
     }
+
+    /// <summary>The permission a field's or a computed value's <c>[RequiresPermission&lt;T&gt;]</c> names, or null.</summary>
+    private static string? PermissionOf(IPropertySymbol property) => property.GetAttributes().Select(a => a.AttributeClass)
+        .LastOrDefault(a => a is { IsGenericType: true } && a.OriginalDefinition.ToDisplayString().StartsWith("Aronia.RequiresPermissionAttribute<", StringComparison.Ordinal))
+        ?.TypeArguments[0].Name;
 
     /// <summary>
     /// A field's visibility (<c>[Visibility]</c> on the property, M20-B): who reads it on the Query API, as declared
@@ -1953,6 +1970,32 @@ internal static class ModelParser
 
     private static bool HasAttribute(ISymbol symbol, string name) =>
         symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == name);
+
+    private static readonly SymbolDisplayFormat GuardedTypeFormat =
+        SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    /// <summary>Why the generator can't write a computed property's getter, or null when it can.</summary>
+    private static string? GuardProblem(INamedTypeSymbol type, IPropertySymbol property, Compilation compilation)
+    {
+        var method = ComputeMethod(property.Name);
+        var shown = property.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        if (!property.IsPartialDefinition || property.PartialImplementationPart is not null)
+        {
+            return $"with a [Visibility] it is partial, so that a reader it doesn't admit gets nothing from an instance either: write 'public partial {shown} {property.Name} {{ get; }}' and compute the value in 'private {shown} {method}()'";
+        }
+        if (type.ContainingType is not null || !IsPartial(type))
+        {
+            return "a partial computed property is on a partial type that isn't inside another";
+        }
+        var computes = type.GetMembers(method).OfType<IMethodSymbol>().Where(m => m.Parameters.Length == 0 && m.TypeParameters.Length == 0).ToList();
+        return computes.Count == 1 && computes[0] is { ReturnsVoid: false, DeclaredAccessibility: Accessibility.Private } found
+            && compilation.HasImplicitConversion(found.ReturnType, property.Type)
+            ? null
+            : $"its value comes from a private method without parameters: 'private {shown} {method}()'";
+    }
+
+    /// <summary>The method that computes a partial computed property's value.</summary>
+    public static string ComputeMethod(string property) => "Compute" + property;
 
     private static bool IsPartial(INamedTypeSymbol type) =>
         type.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is TypeDeclarationSyntax t &&

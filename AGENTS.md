@@ -192,12 +192,20 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (its dry run must equal its real call). Then regenerate the OpenAPI document (`ARONIA_UPDATE_SNAPSHOTS=1` on
   `OpenApiTests`) and commit `docs/openapi/authoring.v1.json`. The generator does the binding; the HTTP route appears
   on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
-  contract sets every init-only property. A new typed reason needs an entry in `ReasonCatalog`.
+  contract sets every init-only property. An input that takes more than 1 MiB says so (`MaxInputBytes`), and a list or text that work grows with has
+  `[MaxItems]` or `[MaxLength]` ([06](docs/spec/06-api.md#input-limits)). A new typed reason needs an entry in `ReasonCatalog`.
 - Authorization lives in the executor's policy (scopes, then permissions: the operation's, its `Permissions`, and
   `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldWrites`, and `FieldRights`
   keeps the nested values a write leaves out and its actor can't change (every caller of `EntryWrites.PatchAsync` passes it;
   `ProtectedNestedValueTests`). Don't check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
   showed to be confirmed; it is not a boundary.
+- An operation runs with the token, user and grants as they are once the request's body is here ([09](docs/spec/09-security.md#identity)): the executor
+  asks `TokenAuthenticator.CurrentAsync` itself, so what runs operations needn't. A surface that waits after signing its caller in (for a body, for a person)
+  and then does something else asks `OperationExecutor.CurrentAsync`, or signs them in again. What narrows an actor (`Actor.ConfinedTo`, say) is kept by it: a new
+  such property that depends on the grants is read again there. `HeldRequestTests` hold every surface.
+  An operation that changes what a user may do (sets their grants, disables or deletes them) implements `IChangesAccess` on its input, and the executor takes that user's
+  access lock exclusively with the actor's own, in id order: never lock it in a handler. Code outside the executor takes it before any other lock, as `UserAccounts`
+  does ([ADR 0022](docs/adr/0022-event-consumers-read-in-transaction-order.md), step 1).
 - Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
   any grant gives somewhere; where each entry is decides the rest, through `EntryLimits` (core) asking the policy's
   `AuthorizeEntries` (`GrantLimitRules.Decide`) with the entry's `EntryPlace` in the layer written. The checks sit at
@@ -302,16 +310,29 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `build-storybook`, the admin demonstration's screenshots, in a job of its own the
   suites and the template's E2E on SQLite with `e2e-sqlite.sh`, and the E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`, `e2e-aot.sh`).
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited).
-- **The local gate is `scripts/gate.sh`** ([11](docs/spec/11-dx-testing.md#the-local-gate) has how it works). Who runs what:
-  - Implementers run targeted tests while working, then `scripts/gate.sh` once on the committed branch. Reviewers read that result
-    (`scripts/gate.sh --plan` in any worktree with the same content) and run only their own probing tests. Approved branches may be merged
-    locally and gated once.
-  - A branch's gate runs the build, every .NET suite on both storages, `pnpm test`, the generated-file checks and `e2e-m1`, and the E2E scripts
-    the rows of `scripts/gate-lib.mjs` name for the changed paths; a path no row knows runs them all, and docs prose alone has a small set of its own. The last line names what it left out
-    (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script, `src/` or `packages/` folder gets a row.
-  - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`, `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
-  - **Never write a gate script or a lock of your own**: the gate's queue is what keeps the worktrees of this clone from overloading the machine.
-  - A test it calls flaky (it failed, then passed three times alone) gets an issue.
+- **The local gate is `scripts/gate.sh`** ([11](docs/spec/11-dx-testing.md#the-local-gate) has how it works). Full gates are what made every branch wait an hour, so
+  there are two, and who runs which is a rule:
+  - **One branch: the quick check.** While working, run the tests you touch (`dotnet test tests/X --filter …`, one Vitest file). Then commit and run
+    `scripts/gate.sh` once: build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths. That is all a branch needs before its review; never
+    run a full gate, a whole suite by hand or every E2E script for one. A change to one flow runs that flow (`E2E_ONLY=… scripts/e2e-admin.sh`).
+  - **A review** starts on the quick check's result (`scripts/gate.sh --plan` in any worktree with the same content) and runs only its own probing tests.
+  - **Approved branches: one full gate together.** Whoever coordinates (never an implementer or a reviewer) merges the approved branches, 4–8 if there are
+    as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh --full` there: every suite on both storages, the timing tests alone, and the E2E
+    scripts of the changed paths. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
+    a time in this clone. A batch of one is fine when nothing else is approved or it can't wait; that is the coordinator's
+    choice, after the review. An implementer never renames a branch to `gate/…` to run a full gate on it.
+  - **When the batch fails:** find the branch it comes from. Fix it in the batch if it's small, else take that branch out. Then run the quick check and the steps that
+    failed (`--only a,b`), with those the fix can have changed; not everything again. A batch is ready to merge when each step of its full gate has passed.
+  - Nothing goes to `main` before its batch's full gate. The last line names what a gate left out (`PASSED (left to nightly: …)`): say so in the pull request. A new E2E script,
+    `src/` or `packages/` folder gets a row in `scripts/gate-lib.mjs`; a path no row knows runs every E2E script in the full gate.
+  - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`,
+    `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
+  - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another; an interrupted quick
+    check may simply be run again. The queue is what keeps the worktrees of this clone from
+    overloading the machine.
+  - **A test with a tight time bound is a timing test**: `[Trait("Timing", "true")]`, or `[timing]` first in a Vitest name. The full gate runs those one at a time, outside the suites, since a
+    busy machine fails them for nothing. Prefer counting (statements, steps, allocations) to measuring time, and give a time that only stops a hang 15 seconds or more.
+  - A test the gate calls flaky (it failed, then passed three times alone) gets an issue.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
   broke CI's locked restore. Their versions follow the SDK's runtime (10.0.16 now, the same in CI); after an SDK
@@ -334,7 +355,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   change content.
 - **There are two storage providers** behind `IStorage` ([ADR 0036](docs/adr/0036-sqlite-as-a-second-storage-provider.md)): `Aronia.Postgres`, the
   reference, and `Aronia.Sqlite`, for small sites in one process (how to run one: [02](docs/spec/02-architecture.md#sqlite-storage); its design:
-  [docs/plans/sqlite.md](docs/plans/sqlite.md)). **A storage change isn't done until both have it and the suites pass on both.**
+  [docs/plans/sqlite.md](docs/plans/sqlite.md)). **A storage change isn't done until both have it and the suites pass on both** (on Postgres and SQLite, in the batch's full gate; a branch runs its own tests on both).
   - `ARONIA_TEST_STORAGE=sqlite dotnet test tests/Aronia.IntegrationTests` (and `PropertyTests`, `Razor.Tests`, `Cli.IntegrationTests`) runs a suite on
     SQLite, with no container. `tests/Aronia.Sqlite.Tests` always does; it has its own entry point (`Program.cs`), since some tests start
     the test program as a second process.
@@ -458,6 +479,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   itself is written. `DerivedDraftRouteTests` counts the round trips and holds a rename against a publish. On Postgres, what asks for a list of
   entries' draft routes in a layer, site or locale goes through `DraftRoutesOf` or `DeleteDraftRoutesOf` (`PostgresContentStore.Routes.cs`), never a join with a list of keys: a move has
   often just written them all, so the statistics are from before (`StaleStatisticsTests`).
+- A path and a page's depth have limits (`RoutePaths.MaxBytes`, `MaxDepth`), since both are indexed: publishing refuses what goes beyond them (`Routing`), a draft route is written
+  as none (`DraftProjection.Bounded`), and creates and moves ask the layer's depth (`GetTreeDepthAsync`, `IsTreeDeeperAsync`). What stores a path in a new way goes through one of these (`PathLimitTests`).
+  What is beyond a limit already is refused only when a change takes it further (`FutureState.WasPathAsync`, `WasDepthAsync`), and a schema plan never refuses (`FutureState.Reroutes`): `DeepTreeTests`
+  put such a tree in the database and predict each random move and rename. The property suites' trees and paths stay far below both limits.
+- Never recurse over parents, children, references or terms: content decides how many levels there are, and a stack overflow ends the host. Climb with a loop (and one read for the whole way
+  up, not one per level), then work back down.
 - Every change to published state goes through `Publisher` (prepare after-states, validate against a `FutureState`,
   check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
   path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk
@@ -566,7 +593,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   nested `JsonTraversal` calls must keep rendering as chained `->` (the test fails otherwise).
 - Vector search (M10-A, `src/Aronia.Search.Vector`): the package makes its own tables at startup (`VectorStartup`, an
   `IAroniaStartupTask`), never in the system migrations; the SQL that ranks lives in `Aronia.Postgres`' `SearchSql`
-  (`Nearest`, and the fusion in `Compile`) beside full text, so read sources and visibility stay in one place. Its
+  (`Nearest`, and the fusion in `Compile`) beside full text, so read sources and visibility stay in one place. The provider never gets
+  `[PersonalData]` or a field with a visibility (`EmbeddedFields`, remembered in `vector_meta.fields`: a change removes chunks, then builds again). Its
   tests need pgvector: start hosts with `server: await AroniaPostgres.GetVectorAsync()` (a second container,
   `docker.io/pgvector/pgvector:pg18`, `ARONIA_TEST_PGVECTOR_IMAGE` overrides) and register a fake
   `IEmbeddingGenerator<string, Embedding<float>>` (`ConceptEmbeddings`); call `VectorIndexer.RunAsync` as you would
@@ -575,7 +603,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `aronia.graphql` files would not change.
 - Query API caps live in the engine and the endpoints, shared by REST, batch and GraphQL: `QueryOptions.MaxWhereTerms`
   (counted in `QueryParser.ParseWhere`) and `MaxRequestBytes` (POST bodies, `AuthoringEndpoints.ReadBodyAsync(context,
-  maxBytes)`).
+  limit)`).
 - A regex that validates a whole value ends in `\z`, never `$`, which in .NET also matches before a final newline (`"main\n"`). A pattern written with `$` by
   others or for JavaScript too (`[Pattern]`, an input schema's `pattern`) is matched through `PatternEnd` (a text that ends with a newline must match with another after it too). `TrailingNewlineTests` check the surfaces.
 - JSON from a request is parsed with `RequestJson.Parse` (`src/Aronia.Core/Json`), never `JsonNode.Parse`, which takes bytes that aren't UTF-8, half a surrogate
@@ -601,7 +629,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - Whether an address leads somewhere is answered one at a time by `QueryEngine.ResolveAsync` and for many together by `LeadsSomewhereAsync` (statistics'
   missing pages); they share the rules' helpers. A change to one is a change to both: `LeadsSomewhere.CompareAsync` (`tests/Aronia.TestStorage`) asks both ways after
   every step of the route programs, and in `SiteLocalePlanTests` and `StatisticsFixTests`.
-- Field visibility (M20-B): a new path that builds documents for a reader goes through `DocumentShaper` (which drops
+- Field visibility (M20-B): `[Computed]` values have rules of their own (`[Visibility]`, `[RequiresPermission]`, `[PersonalData]`), so what decides who gets a
+  value goes through `ContentTypeSchema.DocumentFields`, never `Fields` alone. A computed property with a `[Visibility]` is `partial`: the generator writes its getter, which asks
+  the `ComputedAccess` that `ReadModel.Restrict` gives each instance it makes, so a new way to make instances for a reader does that too. A new path that builds documents for a reader goes through `DocumentShaper` (which drops
   fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
   `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
   answer) are the checks. `FieldSchema.Visibility` is the rule reads use: on a host running an older model than the applied one,
@@ -749,7 +779,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `GET /resolve?url=` by the site's origin, an alias's redirect and `GET /sites`; since M5-B it seeds the site with `aronia login` and `aronia seed` in its own `ARONIA_CONFIG_DIR`): Postgres in Podman, the sample host, content over HTTP, codegen,
   the built front end over HTTP, and a C# model change flowing into the TS types. It stops and removes everything it
   starts (only by PID, in a uniquely named container; `ARONIA_E2E_*` variables override ports and the name) and
-  changes no tracked file. Run it after changes that touch the path from the model to the page.
+  changes no tracked file. The batch's full gate runs it; run it by itself on a branch only for a change to the path from the model to the page.
 
 - Docs as tests: a fenced block whose info string has `aronia-test` (` ```sh aronia-test `, `http`, `graphql`, `yaml`)
   in the README or under `docs/` runs in `DocExampleTests` (Aronia.Cli.IntegrationTests) against a fresh, seeded sample
@@ -987,6 +1017,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   Add a tool there, not in `src/Aronia.Cli/Mcp/McpTools.cs` or `src/Aronia.Mcp/McpToolset.cs` (those hold only the
   composite and developer tools). The agent rules live in `AgentRules` (core) and `SkillGenerator.Rules` (CLI), kept
   equal by a test.
+- The SDK keeps the MCP sessions; what bounds them is ours ([08](docs/spec/08-agents.md#sessions)): `McpMessages` (how large a message may be,
+  before the SDK reads it) and `McpSessions` (how many a person has; it ends one through the SDK's own `DELETE`). Anything new a session keeps
+  of what a client sends needs a bound there. Tests: `RemoteMcpTests.Sessions.cs`.
 - OAuth (`Aronia.Identity`) is our own server over the token store (ADR 0023, kept for v1): access tokens are `api_tokens` of
   kind `oauth`, bound to a resource by `details.audience`; the MCP server accepts only those issued for it.
 - Users (M8-A): the rules (linking by verified email, provisioning, role mapping, links, throttles, lockout, disabled
@@ -1030,7 +1063,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   version. After a change to the starter model, regenerate its committed `aronia.schema.json` and `web/src/aronia.gen.ts`
   (build a generated project, or `aronia codegen --manifest … --out …`; `CodegenTests` and the E2E fail while they are
   stale), and rewrite its skill with `ARONIA_E2E_UPDATE=1 scripts/e2e-template.sh`.
-- npm package changes that the starter uses need the template E2E (the sample front end uses the workspace packages,
+- npm package changes that the starter uses need the template E2E, which the batch's full gate runs (the sample front end uses the workspace packages,
   the starter the packed tarballs).
 - Deploy v0 as a single replica: remote MCP sessions are stateful and the token cache is per replica. The Data
   Protection key ring lives in Postgres (`data_protection_keys`), so sign-ins survive restarts. Persist the blob directory (see

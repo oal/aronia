@@ -28,7 +28,7 @@ internal static partial class EntryLoader
 
     /// <summary>
     /// For an actor that <see cref="Actor.WithholdsPersonalData"/> (the admin assistant's, docs/spec/08-agents.md#personal-data):
-    /// takes the values of the type's <c>[PersonalData]</c> fields (an entry type's own fields only, ARN0028) out of
+    /// takes the values of the type's <c>[PersonalData]</c> fields (an entry type's own fields only, ARN0028) and computed values out of
     /// <paramref name="fields"/>, under an earlier key too, and returns the fields' keys, so the reader knows they exist and
     /// hold a value; null when nothing was withheld. A field without a value stays as it is (there is nothing to withhold).
     /// Nothing stands in for a value, so nothing can be written back: writes are patches, and a field a patch doesn't name
@@ -50,7 +50,7 @@ internal static partial class EntryLoader
         foreach (var key in fields.Where(f => f.Value is not null && hidden(f.Key)).Select(f => f.Key).ToList())
         {
             fields.Remove(key);
-            var name = type?.Fields.FirstOrDefault(f => f.IsReadFrom(key, type))?.Key ?? key;
+            var name = type?.DocumentFields.FirstOrDefault(f => f.IsReadFrom(key, type))?.Key ?? key;
             if (withheld?.Contains(name) != true)
             {
                 (withheld ??= []).Add(name);

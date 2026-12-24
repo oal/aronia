@@ -5,7 +5,7 @@ using Aronia.Query;
 namespace Aronia.Search.Vector;
 
 /// <summary>
-/// What a published document contributes to vector search: its title and its <c>[Searchable]</c> fields (rich text by
+/// What a published document contributes to vector search: its title and its <c>[Searchable]</c> fields without personal data (rich text by
 /// its blocks' text), as paragraphs, cut into chunks of about <see cref="VectorSearchOptions.ChunkCharacters"/>: whole
 /// paragraphs packed together, a paragraph longer than a chunk cut at word boundaries with
 /// <see cref="VectorSearchOptions.ChunkOverlap"/> characters repeated.
@@ -19,13 +19,17 @@ public static class DocumentText
     public const string Version = "2";
 
     /// <summary>The document's paragraphs: the title first, then its searchable text in document order.</summary>
-    public static IReadOnlyList<string> Paragraphs(JsonObject document, SearchRules rules, string type)
+    /// <param name="document">The published document.</param>
+    /// <param name="title">Its title, or null to leave it out.</param>
+    /// <param name="rules">What of each type is searched, without what an embedding provider doesn't get.</param>
+    /// <param name="type">The document's type.</param>
+    public static IReadOnlyList<string> Paragraphs(JsonObject document, string? title, SearchRules rules, string type)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(rules);
         var text = SearchTexts.Collect(document, rules, type);
         var paragraphs = new List<string>();
-        if (text.Title is { } title && title.Trim() is { Length: > 0 } trimmedTitle)
+        if (title?.Trim() is { Length: > 0 } trimmedTitle)
         {
             paragraphs.Add(trimmedTitle);
         }
@@ -54,8 +58,8 @@ public static class DocumentText
     }
 
     /// <summary>Compatibility for top-level searchable fields.</summary>
-    public static IReadOnlyList<string> Paragraphs(JsonObject document, IReadOnlyList<SearchField> fields) =>
-        Paragraphs(document, SearchRules.Of("document", [.. fields]), "document");
+    public static IReadOnlyList<string> Paragraphs(JsonObject document, string? title, IReadOnlyList<SearchField> fields) =>
+        Paragraphs(document, title, SearchRules.Of("document", [.. fields]), "document");
 
     /// <summary>The paragraphs as chunks of at most <paramref name="size"/> characters (about), at most <paramref name="max"/> of them.</summary>
     public static IReadOnlyList<string> Chunks(IReadOnlyList<string> paragraphs, int size, int overlap, int max)

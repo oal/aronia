@@ -322,7 +322,7 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             await DraftDiscards.PurgeCreatedAsync(ctx, entryId, changeset.Id, ct).ConfigureAwait(false);
             await DraftProjection.SyncDroppedAsync(ctx, loaded, ct).ConfigureAwait(false);
             ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id, new ChangesetEntryPayload(entryId, [null], null), AroniaJson.Context.ChangesetEntryPayload);
-            return await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);
+            return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
 
         var parts = ChangesetViews.ResolveParts(ctx, loaded, op.Parts, p => p.Draft is not null).Where(p => p.Draft is not null).ToList();
@@ -339,8 +339,12 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
         await DraftProjection.RefreshAsync(ctx, entryId, ct).ConfigureAwait(false);
         ctx.Emit(EventTypes.ChangesetEntryRemoved, entryId, changeset.Id,
             new ChangesetEntryPayload(entryId, [.. parts.Select(p => p.IsInvariant ? null : p.Locale)], null), AroniaJson.Context.ChangesetEntryPayload);
-        return await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);
+        return await ViewAsync(ctx, changeset, ct).ConfigureAwait(false);
     }
+
+    /// <summary>The changeset as the removal left it, all of it read again: not for a sync, which removes many entries as steps and reads none of the views.</summary>
+    private static async ValueTask<ChangesetView> ViewAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct) =>
+        ctx.InStep ? null! : await ChangesetViews.BuildAsync(ctx, changeset, ct).ConfigureAwait(false);
 
     /// <summary>The parent each page the changeset moves goes under there (null: the site's top).</summary>
     internal static async ValueTask<IReadOnlyDictionary<Guid, Guid?>> MovesAsync(OperationContext ctx, Guid changesetId, CancellationToken ct) =>

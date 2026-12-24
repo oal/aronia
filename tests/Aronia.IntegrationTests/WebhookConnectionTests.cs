@@ -124,6 +124,7 @@ public sealed class WebhookConnectionTests
     }
 
     [Fact]
+    [Trait("Timing", "true")]
     public async Task A_timeout_is_not_sent_again_and_one_timeout_covers_both_sends()
     {
         var configuration = new Dictionary<string, string?> { ["Aronia:Webhooks:Timeout"] = "00:00:02" };

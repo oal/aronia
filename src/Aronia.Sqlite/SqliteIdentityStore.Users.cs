@@ -223,8 +223,8 @@ internal sealed partial class SqliteIdentityStore
         await ExecuteAsync("UPDATE user_links SET used_at = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2", ct, Sql.Bytes(tokenHash), Sql.Time(now))
             .ConfigureAwait(false) == 1;
 
-    public ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct) =>
-        WriteAsync("DELETE FROM user_links WHERE user_id = $1 AND kind = $2 AND used_at IS NULL", ct, Sql.Text(userId), Sql.Text(kind));
+    public ValueTask DeleteUnusedLinksAsync(string userId, string kind, CancellationToken ct, bool askedForOnly = false) =>
+        WriteAsync("DELETE FROM user_links WHERE user_id = $1 AND kind = $2 AND used_at IS NULL" + (askedForOnly ? " AND created_by IS NULL" : ""), ct, Sql.Text(userId), Sql.Text(kind));
 
     public ValueTask InsertRecoveryRequestAsync(RecoveryRequestRow row, CancellationToken ct) =>
         WriteAsync("""

@@ -264,6 +264,7 @@ public sealed partial class AssistantTurnTests
         Assert.Equal("One", await HeadingAsync(host, article, turn.Changeset));
 
         // assistant.use itself goes: the turn ends, says why, and the open calls are answered.
+        await RoleAsync(host, Kari, "editor");
         model.Enqueue(new ScriptedReply { ToolCalls = [Rename("c", article, "Three"), Rename("d", article, "Four")], Before = ct => RoleAsync(host, Kari, null) });
         var ended = await TurnAsync(kari, "Again", turn.Messages, turn.Changeset);
         Assert.Equal("notPermitted", ended.Stop);
@@ -708,10 +709,24 @@ public sealed partial class AssistantTurnTests
         var first = await TurnAsync(kari, null, asked.Messages, asked.Changeset, Answer("d"));
         Assert.DoesNotContain("notRun", Result(first, "d"), StringComparison.Ordinal);
 
-        // The second answer's turn starts (the token is cached), and breaks as its rights are read again.
-        await Database.ExecuteAsync(host, "ALTER TABLE aronia.grants RENAME TO grants_away");
-        var again = await TurnAsync(kari, null, asked.Messages, asked.Changeset, Answer("d"));
+        // The second answer's turn starts, and breaks as its rights are read again: run as the endpoint does, to break it in between.
+        var turn = host.Services.GetRequiredService<AssistantTurn>();
+        var actor = turn.ActorFor(await host.Services.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>().AuthenticateAsync(kari.DefaultRequestHeaders.Authorization!.Parameter!, Ct));
+        var request = TurnRequest.Parse(new JsonObject { ["messages"] = asked.Messages.DeepClone(), ["changeset"] = asked.Changeset, ["confirmation"] = Answer("d") },
+            host.Services.GetRequiredService<AssistantState>().Options);
+        List<(string, JsonObject)> events = [];
+        await using (var lease = await turn.TakeAsync(actor, Ct))
+        {
+            var pending = await turn.CheckAsync(request, actor, Ct);
+            await Database.ExecuteAsync(host, "ALTER TABLE aronia.grants RENAME TO grants_away");
+            await turn.RunAsync(request, actor, pending, lease, (name, data) =>
+            {
+                events.Add((name, data.DeepClone().AsObject()));
+                return Task.CompletedTask;
+            }, Ct);
+        }
         await Database.ExecuteAsync(host, "ALTER TABLE aronia.grants_away RENAME TO grants");
+        var again = new Turn(HttpStatusCode.OK, events, null);
         Assert.Equal("failed", again.Stop);
         Assert.Equal(Result(first, "d"), Result(again, "d"));
         Assert.Equal(first.Changeset, again.Changeset);

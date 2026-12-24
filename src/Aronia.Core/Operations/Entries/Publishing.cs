@@ -329,7 +329,8 @@ internal static class Publishing
         }
         var start = after.Entry.Id;
         var seen = new HashSet<Guid>();
-        for (var current = await state.TermParentAsync(start, ct).ConfigureAwait(false); current is { } id; current = await state.TermParentAsync(id, ct).ConfigureAwait(false))
+        for (var current = await state.TermParentAsync(start, ct).ConfigureAwait(false); current is { } id && !state.RootedTerms.Contains(id);
+            current = await state.TermParentAsync(id, ct).ConfigureAwait(false))
         {
             if (id == start)
             {
@@ -343,6 +344,8 @@ internal static class Publishing
                 return;
             }
         }
+        state.RootedTerms.Add(start);
+        state.RootedTerms.UnionWith(seen);
     }
 
     /// <summary>

@@ -300,7 +300,7 @@ internal static partial class TypeScriptGenerator
         }
         if (field.PersonalData)
         {
-            parts.Add("Personal data: replaced when synced with --scrub.");
+            parts.Add(field.Computed ? "Personal data." : "Personal data: replaced when synced with --scrub.");
         }
         if (field.Visibility is { Count: > 0 } visibility)
         {

@@ -228,6 +228,39 @@ public sealed class CompleteModelTests
     // Terms.
 
     [Fact]
+    public async Task Terms_may_nest_many_levels_and_still_without_cycles()
+    {
+        await using var host = await Hosts.StartAsync();
+        // In one transaction, which holds back the event log for the other tests on the server: enough levels, and no more.
+        const int levels = 100;
+        var steps = new JsonArray([.. Enumerable.Range(0, levels).Select(i => (JsonNode)new JsonObject
+        {
+            ["create"] = "tag", ["key"] = $"t{i}",
+            ["fields"] = i == 0 ? new JsonObject { ["label"] = "Top" } : new JsonObject { ["label"] = "Level " + string.Concat($"{i}".Select(c => (char)('a' + c - '0'))), ["parent"] = new JsonObject { ["$key"] = $"t{i - 1}" } },
+        })]);
+        var applied = (await host.Authoring.PostConfirmed("plans/apply", new JsonObject
+        {
+            ["plan"] = new JsonObject
+            {
+                ["version"] = 1, ["namespace"] = "8a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d", ["changeset"] = new JsonObject { ["title"] = "Terms" }, ["steps"] = steps, ["publish"] = true,
+            },
+        })).Expect(HttpStatusCode.OK).Json;
+        var terms = applied["steps"]!.AsArray().Select(s => (string)s!["entry"]!).ToList();
+
+        // Written: the last one is under the first, however far.
+        var cycle = (await Cs.PatchAsync(host, terms[0], null, new JsonObject { ["parent"] = terms[^1] })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Contains("cycle", (string?)cycle["detail"], StringComparison.Ordinal);
+
+        // Published: the write was accepted while the chain was broken in the middle, and publishing it once it isn't is refused.
+        var other = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Other", ["parent"] = terms[^1] } });
+        await Database.ExecuteAsync(host, "UPDATE aronia.reference_index SET field_path = 'was' WHERE field_path = 'parent' AND from_entry_id = $1::uuid", terms[50]);
+        (await Cs.PatchAsync(host, terms[0], null, new JsonObject { ["parent"] = other })).Expect(HttpStatusCode.OK);
+        await Database.ExecuteAsync(host, "UPDATE aronia.reference_index SET field_path = 'parent' WHERE field_path = 'was'");
+        cycle = (await host.Authoring.PostJson($"entries/{terms[0]}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Contains("cycle", (string?)cycle["detail"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_term_has_an_optional_parent_term_without_cycles()
     {
         await using var host = await Hosts.StartAsync();

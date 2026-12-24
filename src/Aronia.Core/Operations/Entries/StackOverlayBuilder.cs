@@ -84,7 +84,9 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
     /// <summary>One overlay build: the entries merged so far and their routes.</summary>
     private sealed class Run(OperationContext ctx, StackSource stack, SiteDefinition site, HashSet<Guid> overlap)
     {
-        private readonly Dictionary<Guid, bool> _done = [];
+        /// <summary>The pages and entries worked out, or being worked out.</summary>
+        private readonly HashSet<Guid> _started = [];
+
         private readonly Dictionary<Guid, Prepared> _prepared = [];
 
         /// <summary>Canonical paths as the layers alone give them, of the pages looked at: the overlay's, those above them, and those below changed ones.</summary>
@@ -291,26 +293,50 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             return new Prepared(loaded, top.Id, top.Priority, structural);
         }
 
-        public async ValueTask EntryAsync(Guid id, CancellationToken ct)
+        /// <summary>Projects an entry the overlay merges, once.</summary>
+        public ValueTask EntryAsync(Guid id, CancellationToken ct) => _prepared.ContainsKey(id) ? ResolveAsync(id, ct) : ValueTask.CompletedTask;
+
+        /// <summary>
+        /// Works out an entry's place in the stack, after those of the pages above it that aren't yet: from the top one down.
+        /// A page in a cycle of the layers' moves has, to the one it is met from again, the path its layers give it.
+        /// </summary>
+        private async ValueTask ResolveAsync(Guid id, CancellationToken ct)
         {
-            if (!_done.TryAdd(id, false))
+            var climbed = new List<Guid>();
+            for (Guid? next = id; next is { } at && _started.Add(at);)
             {
-                return;
+                climbed.Add(at);
+                next = _prepared.TryGetValue(at, out var merged) ? merged.Loaded.Type.IsTreePage ? merged.Loaded.CurrentParent : null : _parents.GetValueOrDefault(at);
             }
-            try
+            for (var i = climbed.Count - 1; i >= 0; i--)
             {
-                if (_prepared.TryGetValue(id, out var prepared))
+                var at = climbed[i];
+                if (_prepared.TryGetValue(at, out var prepared))
                 {
-                    await ProjectAsync(id, prepared, ct).ConfigureAwait(false);
+                    try
+                    {
+                        await ProjectAsync(at, prepared, ct).ConfigureAwait(false);
+                    }
+                    catch (ProblemException ex) when (ex.Problem.Reason != QueryTimeout)
+                    {
+                        // An entry the running model can't project: it reads as its highest layer has it. A read that ran out of time
+                        // (queryTimeout) says nothing about the entry, and on Postgres it ends the session's transaction.
+                    }
+                    continue;
+                }
+                foreach (var locale in site.Locales)
+                {
+                    var naive = _naive.GetValueOrDefault((locale, at));
+                    var slug = naive is null ? _slugs.GetValueOrDefault((locale, at)) : naive[(naive.LastIndexOf('/') + 1)..];
+                    _paths[(locale, at)] = _parents.GetValueOrDefault(at) is not { } parent || slug is null ? naive
+                        : KnownPath(parent, locale) is { } above ? RoutePaths.TreePath(site, locale, above, slug) : null;
                 }
             }
-            catch (ProblemException ex) when (ex.Problem.Reason != QueryTimeout)
-            {
-                // An entry the running model can't project: it reads as its highest layer has it. A read that ran out of time
-                // (queryTimeout) says nothing about the entry, and on Postgres it ends the session's transaction.
-            }
-            _done[id] = true;
         }
+
+        /// <summary>A page's path as far as it is worked out: the one its layers give it until it is.</summary>
+        private string? KnownPath(Guid id, string locale) =>
+            Routes.TryGetValue((locale, id), out var own) ? own.Path : _paths.TryGetValue((locale, id), out var known) ? known : _naive.GetValueOrDefault((locale, id));
 
         private async ValueTask ProjectAsync(Guid id, Prepared prepared, CancellationToken ct)
         {
@@ -351,30 +377,12 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
 
         /// <summary>
         /// A page's path in the stack: the overlay's when it merges the page (merged first), else its parent's path in the stack
-        /// and its slug. A page in a cycle of the layers' moves has the path its layers give it.
+        /// and its slug.
         /// </summary>
         private async ValueTask<string?> PathAsync(Guid id, string locale, CancellationToken ct)
         {
-            if (_prepared.ContainsKey(id))
-            {
-                await EntryAsync(id, ct).ConfigureAwait(false);
-            }
-            if (Routes.TryGetValue((locale, id), out var own))
-            {
-                return own.Path;
-            }
-            var naive = _naive.GetValueOrDefault((locale, id));
-            if (_paths.TryGetValue((locale, id), out var known))
-            {
-                return known;
-            }
-            _paths[(locale, id)] = naive;
-            if (_parents.GetValueOrDefault(id) is not { } parent || (naive is null && !_slugs.ContainsKey((locale, id))))
-            {
-                return naive;
-            }
-            var above = await PathAsync(parent, locale, ct).ConfigureAwait(false);
-            return _paths[(locale, id)] = above is null ? null : RoutePaths.TreePath(site, locale, above, naive is null ? _slugs[(locale, id)] : naive[(naive.LastIndexOf('/') + 1)..]);
+            await ResolveAsync(id, ct).ConfigureAwait(false);
+            return KnownPath(id, locale);
         }
 
         /// <summary>A mount's path in the stack: where the page the merged settings point to is there; null without one.</summary>

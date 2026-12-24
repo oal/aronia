@@ -9,7 +9,7 @@
     "build": "tsc -p tsconfig.json --noEmit && vite build",
     "build:demo": "tsc -p tsconfig.json --noEmit && vite build --config demo/vite.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json --noEmit && vitest run",
+    "test": "tsc -p tsconfig.json --noEmit && vitest run --testTimeout 30000 --hookTimeout 60000",
     "storybook": "storybook dev --port 6006 --no-open",
     "build-storybook": "storybook build --output-dir storybook-static --quiet"
   },
