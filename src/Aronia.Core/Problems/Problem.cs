@@ -158,7 +158,7 @@ public sealed class ProblemException(Problem problem) : Exception(problem.Detail
     /// What the operation decided by changed while it ran, so it is rolled back and runs again from the start, as after a
     /// deadlock; this is the answer only when that keeps happening. Not on the wire.
     /// </summary>
-    internal bool RunAgain { get; init; }
+    public bool RunAgain { get; init; }
 
     /// <summary>
     /// Planning an entry's routes raised it (<c>Routing.PlanAsync</c>): a path that is taken or reserved, or a value a URL

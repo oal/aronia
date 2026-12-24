@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Npgsql;
 using NpgsqlTypes;
+using Aronia.Content;
 using Aronia.Json;
 using Aronia.Operations;
 using Aronia.Problems;
@@ -294,7 +295,7 @@ internal sealed class PendingWrites(NpgsqlConnection connection, NpgsqlTransacti
                 command.Parameters.AddRange(parameters);
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
-            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation || UniqueViolations.IsIndexRowTooLong(ex))
             {
                 throw UniqueViolations.ToProblem(ex);
             }
@@ -327,7 +328,7 @@ internal sealed class PendingWrites(NpgsqlConnection connection, NpgsqlTransacti
             }
             await batch.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation || UniqueViolations.IsIndexRowTooLong(ex))
         {
             throw UniqueViolations.ToProblem(ex);
         }
@@ -391,7 +392,7 @@ internal abstract class PostgresStoreBase(NpgsqlConnection connection, NpgsqlTra
             await using var command = await CommandAsync(ct, sql, parameters).ConfigureAwait(false);
             return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation || UniqueViolations.IsIndexRowTooLong(ex))
         {
             throw UniqueViolations.ToProblem(ex);
         }
@@ -421,7 +422,7 @@ internal abstract class PostgresStoreBase(NpgsqlConnection connection, NpgsqlTra
             }
             return result;
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation || UniqueViolations.IsIndexRowTooLong(ex))
         {
             throw UniqueViolations.ToProblem(ex);
         }
@@ -430,12 +431,20 @@ internal abstract class PostgresStoreBase(NpgsqlConnection connection, NpgsqlTra
 
 /// <summary>
 /// Turns a unique violation into the typed conflict it means. The domain core checks these rules before writing;
-/// a violation means a concurrent operation got there first, so it is a conflict, never a 500.
+/// a violation means a concurrent operation got there first, so it is a conflict, never a 500. A text that is too long for an index
+/// gets here only from a host that hasn't followed the model that made the index yet.
 /// </summary>
 internal static class UniqueViolations
 {
+    /// <summary>Whether an index can't hold a row: other limits have the same state, but name no index (a row over a page's size is refused before one is known).</summary>
+    public static bool IsIndexRowTooLong(PostgresException ex) => ex.SqlState == PostgresErrorCodes.ProgramLimitExceeded &&
+        (ex.ConstraintName is not null || ex.Routine?.StartsWith("index_form_tuple", StringComparison.Ordinal) == true);
+
     public static ProblemException ToProblem(PostgresException ex) => ex.ConstraintName switch
     {
+        var index when IsIndexRowTooLong(ex) => Fail.Validation(ValidationReason.FieldInvalid, "A text is too long for its index",
+            $"A text is too long for {(index is null ? "an index" : $"the index '{index}'")}: one that entries are filtered, sorted or named by holds at most {FieldValues.MaxIndexedBytes} bytes.",
+            "Shorten it, then publish again. The index may be of a newer content model that this host hasn't read yet."),
         "entries_pkey" or "parts_pkey" => Fail.Conflict(ConflictReason.EntryExists,
             "An entry with this id already exists.", "Leave out 'id' to have one generated, or update the existing entry."),
         "entries_singleton" => Fail.Conflict(ConflictReason.SingletonExists,
