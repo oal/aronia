@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Content;
 using Aronia.TestStorage;
 using Aronia.AspNetCore;
 using Aronia.Operations.Changesets;
@@ -934,13 +935,18 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
 
     private static int TitleOrder(JsonObject a, JsonObject b)
     {
-        var (x, y) = ((string?)a["title"], (string?)b["title"]);
+        static string? KeyOf(JsonObject item)
+        {
+            var key = SortKeys.Of((string?)item["title"], (string?)item["locale"]);
+            return key == "!!" ? null : key;
+        }
+        var (x, y) = (KeyOf(a), KeyOf(b));
         if ((x is null) != (y is null))
         {
             return x is null ? 1 : -1;
         }
-        var byTitle = string.CompareOrdinal(x?.ToLowerInvariant(), y?.ToLowerInvariant());
-        return byTitle != 0 ? byTitle : string.CompareOrdinal((string?)a["id"], (string?)b["id"]);
+        var byKey = x is null && y is null ? 0 : string.CompareOrdinal(x, y);
+        return byKey != 0 ? byKey : string.CompareOrdinal((string?)a["id"], (string?)b["id"]);
     }
 
     private sealed record SharedOnlyFact(bool Active, bool NeverPublished, bool Drafted, bool TakenDown, string? SharedHeading)

@@ -1431,8 +1431,15 @@ from the above or says more:
   - Unpublish, delete and restore; deleted pages appear under a filter.
   - In changeset mode these are recorded in the changeset, as the API does.
 - **Lists per entry type:** title, status, locale coverage, last edited by and when, leases; sortable, and filterable by
-  status, locale and who edited (`entries.find`). Deleted entries under a filter.
-- **Singletons and menus** open their entry directly (`entries.singleton`).
+  status, locale and who edited (`entries.find`). Deleted entries under a filter. The title sort follows the language's
+  alphabet, as `entries.find` does (docs/plans/sorting.md): with a locale chosen, that locale's rules for types with
+  variants and the entry's default locale's rules for types without variants; without one, each entry's title in the
+  language it is shown in; untitled entries last both ways.
+- **Singletons and menus** open their entry directly (`entries.singleton`). A keyed menu's list (`entries.find`,
+  `sort=title`) uses the same title order.
+- The page tree keeps its recorded place order (never by title). The media library stays newest-edit first, the palette
+  and pickers stay in search-rank or edited order, and where-used stays in the reference's order; the statistics page
+  list's title tie-break uses the same title keys as `entries.find`.
 
 *As built (M14-A)*: the section (`pages/content/`) is a frame with an index beside the page (on a phone, a disclosure
 above it naming the page it shows, folded again after a choice; M14-A2; open, it floats over the page as a menu, folded
@@ -1490,7 +1497,7 @@ its entries by key with New for another key. Type names are the manifest's label
 - **Redirects** have a view of their own in place of the list ([below](#redirects)).
 - **Singletons** open their entry (`entries.singleton`); one not made yet is created (empty) when the person may create
   entries, then opened; if someone made it meanwhile (`singletonExists`), theirs is read again and opened. A keyed
-  type's entries come from `entries.find` sorted by title. "New {type}" uses the type's label as a noun (lower case
+  type's entries come from `entries.find` sorted by title, in the language's alphabet. "New {type}" uses the type's label as a noun (lower case
   first letter unless it is an acronym; "Opprett {type}" in Norwegian, which has no gender-free "new").
 
 ### Redirects
@@ -2625,7 +2632,9 @@ other new operations run through `aronia op` (MCP tools of their own come with t
 *As built (M11-A2)*: the list view's pages (one type, by last edit or title, with or without a status and a locale)
 cost the page plus an index range over `entries.find`'s sort keys, and in a changeset's view plus the
 changeset's own entries ([06](06-api.md#finding-entries), [docs/perf/v2.md](../perf/v2.md)); untitled entries sort
-last in both directions; `locale` means a variant there with every status, `scheduled` included.
+last in both directions; `locale` means a variant there with every status, `scheduled` included. *#497*: the title
+order is the language sort key's byte order on both storages (docs/plans/sorting.md), and old title cursors are
+`badInput`.
 
 *As built (M11-C)*: `sites.tree`, `entries.search`, `entries.duplicate`, `entries.diff`, `entries.events`,
 `drafts.list`, `drafts.discard`, `changesets.addEntry`'s `move`, `changesets.list`'s `sort=publishAt` and

@@ -183,7 +183,7 @@ internal static class VersionOverlayBuilder
             foreach (var (document, _) in Publishing.BuildDocuments(ctx, loaded, live, paths, updatedAtPublish: true))
             {
                 documents.Add(new StoredOverlayDocument(new OverlayDocument(document.SiteId, id, document.Locale, document.Type, visibility, false,
-                    document.DocumentJson, document.PublishedAt, 1), sortKey));
+                    document.DocumentJson, document.PublishedAt, 1) { SortKeysJson = document.SortKeysJson }, sortKey));
             }
             Tombstones(documents, routes, site, input.Entry, keys.Where(k => !live.Contains(k)));
         }

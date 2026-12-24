@@ -127,7 +127,7 @@ public static class Programs
     public const int Changesets = 2;
 
     /// <summary>Small pools, so the same values meet often: identical values, conflicts and merges all happen.</summary>
-    public static readonly string?[] Texts = ["Alpha", "Beta", "Gamma"];
+    public static readonly string?[] Texts = ["Alpha", "Beta", "Gamma", "", "\u200B", "Ålesund", "Aasen", "Äpple"];
 
     /// <summary>Component lists by their keys: none, one faq, two faqs.</summary>
     public static readonly string?[] Sections = ["", "f1", "f1,f2"];
