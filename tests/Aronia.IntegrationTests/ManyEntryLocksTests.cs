@@ -208,8 +208,8 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
 
     /// <summary>
     /// <paramref name="page"/> drafted in <paramref name="count"/> open changesets: one the product makes, and copies of its rows
-    /// (the changeset, its author, its draft, draft document and draft route) under an id each, so that thousands don't take an
-    /// operation each.
+    /// (the changeset, its author, its draft, draft document and draft route) under an id and a revision each, so that thousands don't
+    /// take an operation each. The copies have no events: nothing here reads the log, and locks don't depend on it.
     /// </summary>
     private static async Task DraftedInAsync(AroniaTestHost host, string page, int count)
     {
@@ -232,6 +232,10 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
             {Copy("drafts", "changeset_id")}
             {Copy("draft_documents", "layer_id")}
             {Copy("draft_routes", "layer_id")}
+            UPDATE drafts d SET revision = e.revision + l.n
+                FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM layers) l, entries e
+                WHERE d.changeset_id = l.id AND e.id = d.entry_id;
+            UPDATE entries SET revision = revision + {count - 1} WHERE id = '{page}';
             COMMIT;
             """, connection) { CommandTimeout = 120 })
         {
@@ -241,7 +245,8 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         {
             Assert.Equal(count, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE entry_id = $1::uuid AND {column} IN (SELECT id FROM aronia.changesets)", page));
         }
-        // The copies are what drafting writes: the property suite's storage invariants hold for the page.
+        Assert.Equal(count, await Database.ScalarAsync(host, "SELECT count(DISTINCT revision) FROM aronia.drafts WHERE entry_id = $1::uuid AND changeset_id IN (SELECT id FROM aronia.changesets)", page));
+        // The rows are what drafting writes: the property suite's storage invariants hold for the page.
         await new Invariants(host.ConnectionString, [Guid.Parse(page)]).CheckAsync();
     }
 

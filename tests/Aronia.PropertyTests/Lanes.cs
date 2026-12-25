@@ -3,7 +3,8 @@ namespace Aronia.PropertyTests;
 /// <summary>
 /// A property's programs, shared between lanes that run beside each other. Only for a property that starts a host and a
 /// database of its own for every program, so that no program sees another's: as many programs run as one after another, drawn
-/// the same way. A seed replays in one lane, as before.
+/// the same way. A seed replays in one lane, as before. A lane that fails shrinks its program with what is left of its own
+/// share only: replay the seed it printed to shrink further.
 /// </summary>
 internal static class Lanes
 {

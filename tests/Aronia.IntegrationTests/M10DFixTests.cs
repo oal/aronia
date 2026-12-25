@@ -170,7 +170,7 @@ public sealed class M10DFixTests
 
     /// <summary>
     /// <paramref name="count"/> published landing pages below <paramref name="parent"/>: one the product publishes, and copies of
-    /// its rows written through the storage contract in one transaction, so both storages hold what publishing them would
+    /// its rows written through the storage contract a hundred to a transaction, so both storages hold what publishing them would
     /// (the store fills a document's parent, sort key and visibility from the placement and entry, and the find keys at commit).
     /// Creating them one operation at a time took most of the test's time and proved nothing about the feed.
     /// </summary>
@@ -241,6 +241,8 @@ public sealed class M10DFixTests
         // One slug change moves every page below: one event naming 5000 descendants.
         await host.ExecuteAsync(new UpdateEntry { Entry = new EntryRef(docs), Set = new JsonObject { ["slug"] = "guides" } });
         await host.ExecuteAsync(new PublishEntry { Entry = new EntryRef(docs) });
+        var payload = (await Database.ScalarTextAsync(host, "SELECT payload::text FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1 ORDER BY position DESC LIMIT 1", docs))!;
+        Assert.Equal(children.Order(), JsonNode.Parse(payload)!["moved"]!.AsArray().Select(id => (string)id!).Order());
 
         const int Limit = 100;
         var pages = await FeedPagesAsync(host, since, Limit, p => Upserted(p).Count > Pages);

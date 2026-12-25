@@ -103,4 +103,3 @@ public sealed class LimitedWriterProperties
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
 }
-

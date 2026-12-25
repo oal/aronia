@@ -410,7 +410,7 @@ upgrade and crash ones too, with `ARONIA_PROPERTY_ITERATIONS=300` on both storag
 the last line. `--base <ref>` overrides the base; a missing base is an error. A gate refuses a dirty worktree (before
 looking for changes), takes a per-worktree lock and waits for any steps of a previous gate in that worktree, and
 rechecks HEAD, tree and clean status. Its queue and last results live under the git common directory, shared by all
-worktrees of one clone, not the whole machine: `ARONIA_GATE_SLOTS` (default 3) limits concurrent steps, a slot is held
+worktrees of one clone, not the whole machine: `ARONIA_GATE_SLOTS` (default 3) limits concurrent steps, the longest starting first (`PLAIN_SECONDS` in `scripts/gate-lib.mjs`), a slot is held
 only while a step runs (E2E steps in their own queue), memory is rechecked after winning a slot (with a printed line while waiting): 16 GB available on
 the computer, and 8 GB, or half the limit where that is less, within each cgroup v2 memory limit it can see on the session
 it runs in (a desktop's memory guard ends whole sessions that go over theirs), and queue/run times are reported
