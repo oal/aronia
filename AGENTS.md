@@ -1044,6 +1044,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   edit, connections, passkeys, sign-out. The host runs on `http://localhost` (WebAuthn takes no IP address). Ports
   55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. Since M14-A it restarts the
   host after the main pass with its preview site on `http://127.0.0.1` (another site) for `crossSiteFlow`;
+  `ARONIA_E2E_ADMIN_SHARD=<part>` runs one of six parts (`node scripts/admin-shots.mjs --parts`), each with its own host,
+  database and `artifacts/e2e-admin/<part>/`, side by side when each gets its own `ARONIA_E2E_ADMIN_*_PORT`s;
+  `ARONIA_E2E_PREBUILT=1` skips the builds. The table is `E2E_FLOWS`/`E2E_PARTS` in `admin-shots.mjs`: a new flow goes in
+  exactly one part (the run fails otherwise), with what it needs from earlier flows (its comment says how).
   `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, palette and delete warning
   into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, `m18c`: the System section into `artifacts/admin-shots/m18-c/`, or `m22a`/`m22b`/`m22`: the full screen, the assistant's panel and the assistant in full screen on the scripted model on port 3293, into `artifacts/admin-shots/m22-*/`, or `m23`: fields opened over the full screen, on a desktop and an emulated phone, into `artifacts/admin-shots/m23/`, or `multisite`: the sample's two sites (the switcher, types and previews by site, the Changesets list by site, a guide published in Docs, whose preview address is `127.0.0.1`), into `artifacts/admin-shots/multisite/`) skips the other milestones' flows while iterating (never as the gate).
   The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,

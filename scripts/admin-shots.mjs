@@ -19,7 +19,80 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const axeSource = readFileSync(join(root, "packages/admin/node_modules/axe-core/axe.min.js"), "utf8");
+// Read when first used: the table of parts below is imported (and printed) without the workspace being installed.
+let axeText = null;
+const axeSource = () => (axeText ??= readFileSync(join(root, "packages/admin/node_modules/axe-core/axe.min.js"), "utf8"));
+
+/**
+ * The browser run's flows and the parts it is split into (ARONIA_E2E_ADMIN_SHARD, scripts/e2e-admin.sh), as data in this
+ * one place. A flow has the functions it runs, the run of admin-e2e.mjs it belongs to (`phase`: the main pass, or one
+ * after e2e-admin.sh restarts the host) and what it needs from the entry editor's flow: its article and image (`article`;
+ * a part without the `editor` flow of its own then runs it as set-up), or only the news page articles are published under
+ * (`news`: `newsroom`, which that flow also starts with). `story` is the sign-in, approval, Settings and sign-out in
+ * admin-e2e.mjs itself.
+ */
+export const E2E_FLOWS = {
+  story: { fns: [] },
+  m16: { fns: ["tour", "identityShots", "editorTour", "sectionsTour"], article: true },
+  editor: { fns: ["editorFlow"], article: true },
+  m12b: { fns: ["m12bFlow"], article: true },
+  m12b2: { fns: ["m12b2Flow"], article: true },
+  m13a: { fns: ["m13aFlow"], article: true },
+  m13b: { fns: ["m13bFlow"], article: true },
+  m14a: { fns: ["m14aFlow"], article: true },
+  m14b: { fns: ["m14bFlow"], article: true },
+  m15a: { fns: ["m15aFlow"] },
+  m15b: { fns: ["m15bFlow"], article: true },
+  m17a: { fns: ["stegaFlow"], article: true },
+  m17b: { fns: ["pageFollowsFlow"], article: true },
+  m17c: { fns: ["pageEditFlow"], article: true },
+  hints: { fns: ["hintsFlow"], article: true },
+  m18c: { fns: ["m18cFlow"], news: true },
+  m20d: { fns: ["m20dFlow"], article: true },
+  m21b: { fns: ["m21bFlow"] },
+  m22a: { fns: ["m22aFlow"], article: true },
+  m23: { fns: ["m23Flow"], news: true },
+  m24: { fns: ["m24Flow"], news: true },
+  multisite: { fns: ["multisiteFlow"], article: true },
+  writemode: { fns: ["writemodeFlow"], news: true },
+  statistics: { fns: ["statisticsFlow"] },
+  redirects: { fns: ["redirectsFlow"] },
+  "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site" },
+  "four-eyes": { fns: ["fourEyesFlow"], phase: "four-eyes" },
+  m22b: { fns: ["m22bFlow"], phase: "assistant", article: true },
+  m22: { fns: ["m22Flow"], phase: "assistant", article: true },
+};
+
+/**
+ * Each flow is in exactly one part. A part runs its flows in admin-e2e.mjs's order, on a host and database of its own, so
+ * what a flow needs from an earlier one must be in the same part, or the part runs it as set-up (`article`, `news`):
+ * - cross-site reuses m14a's article and image; four-eyes m15b's people and passkeys.
+ * - m21b limits a person to a section with pages under it, which there is only after m14a's moves, and edits it: m14b
+ *   leaves the page it opened, so no edit lease is left there.
+ * - m20d marks an image members-only, and says nothing when there is none: it needs the editor's.
+ * - m18c expects to be asked to step up, so no flow that steps up precedes it.
+ */
+export const E2E_PARTS = {
+  story: ["story", "m16", "editor", "m22a"],
+  article: ["m12b", "m12b2", "m13a", "m13b", "m17a", "m17b", "m17c", "hints", "m22b", "m22"],
+  content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
+  people: ["m15b", "four-eyes", "redirects"],
+  changesets: ["m15a", "m24", "writemode"],
+  fields: ["m18c", "m23", "statistics"],
+};
+
+/** Fails when a flow is in no part or in two, or when a flow function here belongs to no flow (it would never run). */
+export async function checkParts() {
+  const placed = Object.values(E2E_PARTS).flat();
+  for (const name of placed) if (!Object.hasOwn(E2E_FLOWS, name)) fail(`a part of the admin E2E names the unknown flow ${name}`);
+  for (const name of Object.keys(E2E_FLOWS)) {
+    const times = placed.filter((p) => p === name).length;
+    if (times !== 1) fail(`the admin E2E's flow ${name} is in ${times} parts, not one`);
+  }
+  const listed = new Set(Object.values(E2E_FLOWS).flatMap((f) => f.fns));
+  const exported = Object.keys(await import(import.meta.url)).filter((n) => /^tour$|(Flow|Tour|Shots)$/.test(n));
+  for (const name of exported) if (!listed.has(name)) fail(`${name} is in no flow of E2E_FLOWS, so no part would run it`);
+}
 
 class CheckFailed extends Error {}
 const fail = (message) => {
@@ -188,7 +261,7 @@ async function axeCheck(page, label, { strict = false, frames = false } = {}) {
       if (!window.axe) (0, eval)(source);
       const run = await window.axe.run(document, { iframes: false, resultTypes: ["violations"], rules: { "target-size": { enabled: true } } });
       return run.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 5).map((n) => n.target.join(" ")) }));
-    }, axeSource);
+    }, axeSource());
     const serious = results.filter((v) => (v.impact === "serious" || v.impact === "critical") && (strict || v.id !== "target-size"));
     for (const v of results.filter((r) => !serious.includes(r))) console.error(`  note: axe ${v.impact} ${v.id} on ${label}: ${v.help} (${v.nodes.join(", ")})`);
     if (serious.length > 0) fail(`axe found serious or critical violations on ${label}: ${JSON.stringify(serious, null, 1)}`);
@@ -669,6 +742,19 @@ async function upload(host, token, name, bytes, type = "image/png") {
  * conflict with Kari's change, Kari's lease taken over and Kari taking the article over, the problems panel, and the
  * screenshots into `out`, each page checked with axe and for CSP violations. Returns the paths written.
  */
+/**
+ * Articles live under the news page the site settings name: both made and published. (The settings' own menu is retired;
+ * the site's menus are the built-in `menu` entries.)
+ */
+export async function newsroom({ host, dev }) {
+  const asDev = caller(host, dev);
+  const home = (await asDev("GET", "entries?type=landingPage&site=main&limit=1")).items[0]?.id ?? fail("no front page");
+  const news = (await asDev("POST", "entries", { type: "newsPage", site: "main", parent: home, locale: "en", fields: { slug: "news", heading: "News", intro: "What's growing at the nursery." } })).entry.id;
+  await asDev("POST", `entries/${news}/publish`, {});
+  const settings = (await asDev("POST", "entries", { type: "siteSettings", site: "main", fields: { newsPage: news } })).entry.id;
+  await asDev("POST", `entries/${settings}/publish`, {});
+}
+
 export async function editorFlow({ browser, host, storageState, out, ola, kari, dev, work, about }) {
   mkdirSync(out, { recursive: true });
   const written = [];
@@ -679,13 +765,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   // An article with every kind the sample has: text, multi-line text, rich text, a date, an enum, a reference, a
   // reference list, an asset, components (a hero with a link, a quote) and an object; published, then a draft change,
   // and a Norwegian variant as a draft.
-  // Articles live under the news page the site settings name: both made and published first. (The settings' own menu
-  // is retired; the site's menus are the built-in `menu` entries.)
-  const home = (await asDev("GET", "entries?type=landingPage&site=main&limit=1")).items[0]?.id ?? fail("no front page");
-  const news = (await asDev("POST", "entries", { type: "newsPage", site: "main", parent: home, locale: "en", fields: { slug: "news", heading: "News", intro: "What's growing at the nursery." } })).entry.id;
-  await asDev("POST", `entries/${news}/publish`, {});
-  const settings = (await asDev("POST", "entries", { type: "siteSettings", site: "main", fields: { newsPage: news } })).entry.id;
-  await asDev("POST", `entries/${settings}/publish`, {});
+  await newsroom({ host, dev });
   const author = (await asDev("GET", "entries?type=author&limit=1")).items[0]?.id ?? fail("no author");
   const tag = (await asDev("GET", "entries?type=tag&limit=1")).items[0]?.id ?? fail("no tag");
   const blob = await upload(host, ola, "orchard.png", orchard(960, 540));
@@ -1074,6 +1154,10 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   const english = await read(about, "en");
   await until("the Norwegian variant didn't start as a copy of English", async () => (await read(about, "nb").catch(() => ({}))).heading === english.heading);
   if ((await a.page.locator('[data-path="heading"] input').inputValue()) !== english.heading) fail("the editor didn't open the new Norwegian variant");
+  // Add locale takes the pane away from the variant it showed. A frame still reading then has its call cut off and logs a
+  // failed fetch, which says nothing about the page: only that message, and only when a call was cut off, is left out.
+  await a.refreshes.settled("the preview after adding the locale");
+  if (a.refreshes.aborted() > 0) a.errors.splice(0, a.errors.length, ...a.errors.filter((e) => !e.startsWith("TypeError: Failed to fetch")));
   ok("the locale switcher listed Norwegian as missing; Add locale copied English into a Norwegian draft and opened it");
 
   // 2. Translation mode (Norwegian UI, light): the English form with Norwegian beside each localized field; then the
@@ -2635,6 +2719,7 @@ function serverCalls(page) {
   let seq = 0;
   let finished = 0;
   let lastActivity = 0;
+  let aborted = 0;
   const started = new Map();
   page.on("request", (request) => {
     if (!ours(request)) return;
@@ -2650,8 +2735,11 @@ function serverCalls(page) {
   };
   page.on("requestfinished", done);
   page.on("requestfailed", done);
+  page.on("requestfailed", (request) => ours(request) && request.failure()?.errorText === "net::ERR_ABORTED" && aborted++);
   return {
     mark: () => seq,
+    /** How many of the frame's server calls were cut off, by the frame going away under them. */
+    aborted: () => aborted,
     settled: async (what, { after = null, quiet = 500, timeout = 30_000 } = {}) => {
       const from = Date.now();
       for (;;) {
@@ -3345,6 +3433,9 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await s.page.keyboard.press("Control+k");
   await palette.getByRole("group", { name: "Recent" }).getByRole("option").first().filter({ hasText: "About us" }).waitFor({ timeout: 5_000 }).catch(() => fail("About us isn't first among the recent entries"));
   await s.page.keyboard.press("Escape");
+  // Leaving the page releases its edit lease (closing the context doesn't), so it doesn't stand in a later flow's way.
+  await s.page.goto(`${host}/admin/`);
+  await s.page.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: 15_000 });
   await s.context.close();
   ok(`Ctrl-K searched the shared draft (${word}), and the pasted ${aboutUrl} opened About us`);
 
@@ -3460,8 +3551,25 @@ export async function crossSiteFlow({ browser, host, storageState, out, dev, art
   return written;
 }
 
-// Standalone: tour a host left running, with the session the E2E saved.
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+// Standalone: tour a host left running, with the session the E2E saved; or print the parts (--parts) or one part's flows
+// (--flows <part>), which checks the table first.
+const standalone = import.meta.url === pathToFileURL(process.argv[1] ?? "").href;
+if (standalone && (process.argv[2] === "--parts" || process.argv[2] === "--flows")) {
+  // Not awaited at the top level: checkParts imports this module.
+  checkParts().then(
+    () => {
+      const names = process.argv[2] === "--parts" ? Object.keys(E2E_PARTS) : E2E_PARTS[process.argv[3]];
+      if (!names) {
+        console.error(`admin-shots: FAIL: there is no part "${process.argv[3]}" (the parts: ${Object.keys(E2E_PARTS).join(", ")})`);
+        process.exitCode = 1;
+      } else console.log(names.join("\n"));
+    },
+    (error) => {
+      console.error(`admin-shots: FAIL: ${error.message}`);
+      process.exitCode = 1;
+    },
+  );
+} else if (standalone) {
   const [pwDir, work] = process.argv.slice(2);
   const host = process.env.E2E_HOST ?? "http://localhost:5184";
   const { chromium } = await import(pathToFileURL(join(pwDir, "node_modules/playwright-core/index.mjs")).href);
@@ -5465,11 +5573,19 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   if (!(await p.surface.evaluate((el) => el === document.activeElement))) fail("the drawer itself doesn't have the focus on opening");
   const height = p.page.viewportSize().height;
   const drawer = async () => p.surface.boundingBox();
+  // The page scrolls the region into view after the drawer is there, later on a busy machine: waited for, not slept for.
   const seen = async (locator, what) => {
-    const [d, r] = [await drawer(), await locator.boundingBox()];
-    if (d.height > height / 2 + 2) fail(`${what}: the drawer is ${d.height} px of ${height}`);
-    const visible = Math.min(r.y + r.height, d.y) - Math.max(r.y, 0);
-    if (visible < Math.min(r.height, 60) - 2) fail(`${what}: the region isn't in view above the drawer (${JSON.stringify({ d, r })})`);
+    let wrong;
+    for (const deadline = Date.now() + 15_000; ; await new Promise((r) => setTimeout(r, 100))) {
+      const [d, r] = [await drawer(), await locator.boundingBox()];
+      const visible = Math.min(r.y + r.height, d.y) - Math.max(r.y, 0);
+      wrong =
+        d.height > height / 2 + 2 ? `${what}: the drawer is ${d.height} px of ${height}`
+        : visible < Math.min(r.height, 60) - 2 ? `${what}: the region isn't in view above the drawer (${JSON.stringify({ d, r })})`
+        : null;
+      if (wrong === null) return;
+      if (Date.now() > deadline) fail(wrong);
+    }
   };
   await seen(photo(p), "the photo's drawer");
   await shoot(p.page, "drawer-en-light-phone");
