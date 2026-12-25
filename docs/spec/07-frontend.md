@@ -2250,8 +2250,8 @@ against it. TipTap's own export format is not the contract.
     CommonMark's lazy continuation; a lazy line is paragraph text at every level below, in lists as in quotes, and a
     blank line or a block of its own ends it. A line indented four or more spaces, but less than a list item's
     content, is read as if it were indented all the way to that content, so lists, fences, headings and quotes there are
-    the item's own. In an item whose content begins with a quote or a list, such a line is lazy continuation text
-    instead, unless it continues the item's quote with its own `>`. A table or a top-level `:::directive` straight after
+    the item's own. In an item whose content begins with a quote or a list, such a line can only be lazy
+    continuation text, unless it continues the item's quote with its own `>`. A table or a top-level `:::directive` straight after
     a quote or a list starts its own block), fenced code with a language, thematic
     breaks, pipe tables (the first row is the header), bold, italic, strike, inline code, links with titles,
     autolinks, `[text](aronia:<entry id>?<query>#<anchor>)` for an internal link, and directives for components (below).

@@ -1023,7 +1023,7 @@ class Parser {
           i++;
           continue;
         }
-        // A line indented four or more spaces, but less than the item's content, is the item's own content when it is at its own level.
+        // A line indented four or more spaces, but less than the item's content, is read as if fully indented.
         if (open.takesOwnContent(line, indent)) {
           const part = lineFrom(line, leadingSpace(line.text));
           itemLines.push(part);
