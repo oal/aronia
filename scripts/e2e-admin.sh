@@ -429,6 +429,8 @@ E2E_PHASE=assistant E2E_ASSISTANT_LIVE="$ASSISTANT_LIVE" E2E_HOST="$CMS" E2E_INV
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-assistant.log" >&2) || fail "the assistant run failed"
 fi
 
+# Every flow this run takes, after the restarts too: a pass that was never started fails here.
+node "$ROOT/scripts/admin-shots.mjs" --ran "$WORK/ran.txt" || fail "not every flow ran"
 if [[ -n "$SHARD" ]]; then
   printf '\n\033[32mThe admin E2E part "%s" passed on %s:%s\033[0m\n' "$SHARD" "$STORAGE" "$SHARD_FLOWS"
 else

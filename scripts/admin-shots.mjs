@@ -11,7 +11,7 @@
 // Standalone (against a host left running with ARONIA_E2E_ADMIN_KEEP=1, reusing the saved browser session):
 //
 //   E2E_HOST=http://localhost:5184 node scripts/admin-shots.mjs <playwright dir> <work dir>
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { deflateSync } from "node:zlib";
@@ -29,18 +29,19 @@ const axeSource = () => (axeText ??= readFileSync(join(root, "packages/admin/nod
  * after e2e-admin.sh restarts the host) and what it needs from the entry editor's flow: its article and image (`article`;
  * a part without the `editor` flow of its own then runs it as set-up), or only the news page articles are published under
  * (`news`: `newsroom`, which that flow also starts with). `story` is the sign-in, approval, Settings and sign-out in
- * admin-e2e.mjs itself.
+ * admin-e2e.mjs itself. `only` is what E2E_ONLY names the flow by, when that isn't the flow's own name; `always` flows run
+ * whatever E2E_ONLY says.
  */
 export const E2E_FLOWS = {
-  story: { fns: [] },
+  story: { fns: [], always: true },
   m16: { fns: ["tour", "identityShots", "editorTour", "sectionsTour"], article: true },
-  editor: { fns: ["editorFlow"], article: true },
-  m12b: { fns: ["m12bFlow"], article: true },
-  m12b2: { fns: ["m12b2Flow"], article: true },
-  m13a: { fns: ["m13aFlow"], article: true },
-  m13b: { fns: ["m13bFlow"], article: true },
+  editor: { fns: ["editorFlow"], article: true, always: true },
+  m12b: { fns: ["m12bFlow"], article: true, only: [] },
+  m12b2: { fns: ["m12b2Flow"], article: true, only: [] },
+  m13a: { fns: ["m13aFlow"], article: true, only: [] },
+  m13b: { fns: ["m13bFlow"], article: true, only: [] },
   m14a: { fns: ["m14aFlow"], article: true },
-  m14b: { fns: ["m14bFlow"], article: true },
+  m14b: { fns: ["m14bFlow"], article: true, only: ["m14a", "m14b"] },
   m15a: { fns: ["m15aFlow"] },
   m15b: { fns: ["m15bFlow"], article: true },
   m17a: { fns: ["stegaFlow"], article: true },
@@ -57,8 +58,8 @@ export const E2E_FLOWS = {
   writemode: { fns: ["writemodeFlow"], news: true },
   statistics: { fns: ["statisticsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
-  "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site" },
-  "four-eyes": { fns: ["fourEyesFlow"], phase: "four-eyes" },
+  "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site", only: ["m14a"] },
+  "four-eyes": { fns: ["fourEyesFlow"], phase: "four-eyes", only: ["m15b"] },
   m22b: { fns: ["m22bFlow"], phase: "assistant", article: true },
   m22: { fns: ["m22Flow"], phase: "assistant", article: true },
 };
@@ -81,7 +82,17 @@ export const E2E_PARTS = {
   fields: ["m18c", "m23", "statistics"],
 };
 
-/** Fails when a flow is in no part or in two, or when a flow function here belongs to no flow (it would never run). */
+/** Whether a run takes a flow: all of them, a part's own, or those E2E_ONLY names. */
+export function selected(flow, { shard = null, only = null }) {
+  if (shard) return (E2E_PARTS[shard] ?? []).includes(flow);
+  const { always = false, only: names = [flow] } = E2E_FLOWS[flow];
+  return only === null || always || names.includes(only);
+}
+
+/** Exports that aren't flows: every other exported function belongs to a flow. */
+const HELPERS = ["caller", "checkParts", "checkRan", "newsroom", "png", "seed", "selected", "sessionToken"];
+
+/** Fails when a flow is in no part or in two, or when the flows' functions and this file's don't match (one would never run). */
 export async function checkParts() {
   const placed = Object.values(E2E_PARTS).flat();
   for (const name of placed) if (!Object.hasOwn(E2E_FLOWS, name)) fail(`a part of the admin E2E names the unknown flow ${name}`);
@@ -90,8 +101,18 @@ export async function checkParts() {
     if (times !== 1) fail(`the admin E2E's flow ${name} is in ${times} parts, not one`);
   }
   const listed = new Set(Object.values(E2E_FLOWS).flatMap((f) => f.fns));
-  const exported = Object.keys(await import(import.meta.url)).filter((n) => /^tour$|(Flow|Tour|Shots)$/.test(n));
-  for (const name of exported) if (!listed.has(name)) fail(`${name} is in no flow of E2E_FLOWS, so no part would run it`);
+  const exported = Object.entries(await import(import.meta.url)).filter(([, value]) => typeof value === "function").map(([name]) => name);
+  for (const name of listed) if (!exported.includes(name)) fail(`E2E_FLOWS lists ${name}, which admin-shots.mjs doesn't export`);
+  const declared = [...readFileSync(fileURLToPath(import.meta.url), "utf8").matchAll(/^(?:export )?(?:async )?function (\w+)/gm)].map((m) => m[1]);
+  const flows = [...declared.filter((n) => /^tour$|(Flow|Tour|Shots)$/.test(n)), ...exported.filter((n) => !HELPERS.includes(n))];
+  for (const name of flows) if (!listed.has(name)) fail(`${name} is in no flow of E2E_FLOWS, so no part would run it`);
+}
+
+/** Fails when a flow the run takes isn't in `file`, where each pass of admin-e2e.mjs writes the flows it ran. */
+export function checkRan(file, { shard, only }) {
+  const ran = new Set(existsSync(file) ? readFileSync(file, "utf8").split("\n") : []);
+  const missing = Object.keys(E2E_FLOWS).filter((f) => selected(f, { shard, only }) && !ran.has(f));
+  if (missing.length > 0) fail(`these flows never ran: ${missing.join(", ")}`);
 }
 
 class CheckFailed extends Error {}
@@ -737,12 +758,6 @@ async function upload(host, token, name, bytes, type = "image/png") {
 }
 
 /**
- * The entry editor (M12-A) in the browser: an article with every kind the sample model has, edited as Ola (autosave of
- * a text field, a component added and moved, an image uploaded in place), a conflict between two of her browsers, a
- * conflict with Kari's change, Kari's lease taken over and Kari taking the article over, the problems panel, and the
- * screenshots into `out`, each page checked with axe and for CSP violations. Returns the paths written.
- */
-/**
  * Articles live under the news page the site settings name: both made and published. (The settings' own menu is retired;
  * the site's menus are the built-in `menu` entries.)
  */
@@ -755,6 +770,12 @@ export async function newsroom({ host, dev }) {
   await asDev("POST", `entries/${settings}/publish`, {});
 }
 
+/**
+ * The entry editor (M12-A) in the browser: an article with every kind the sample model has, edited as Ola (autosave of
+ * a text field, a component added and moved, an image uploaded in place), a conflict between two of her browsers, a
+ * conflict with Kari's change, Kari's lease taken over and Kari taking the article over, the problems panel, and the
+ * screenshots into `out`, each page checked with axe and for CSP violations. Returns the paths written.
+ */
 export async function editorFlow({ browser, host, storageState, out, ola, kari, dev, work, about }) {
   mkdirSync(out, { recursive: true });
   const written = [];
@@ -1091,7 +1112,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
  * picker's Create new while working there. Each step checks the stored result over the API, axe and CSP; screenshots in
  * `out` (artifacts/admin-shots/m12-b). Returns the paths written.
  */
-export async function m12bFlow({ browser, host, storageState, out, ola, kari, dev, article, about }) {
+export async function m12bFlow({ browser, host, storageState, out, ola, kari, dev, article, about, previewSite }) {
   mkdirSync(out, { recursive: true });
   const written = [];
   const asOla = caller(host, ola);
@@ -1104,9 +1125,11 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
     await watch(context);
     const page = await context.newPage();
     const errors = [];
-    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    // Where each console error came from, for the one step that lets the preview's own through.
+    const logged = [];
+    page.on("console", (m) => m.type() === "error" && (errors.push(m.text()), logged.push({ text: m.text(), url: m.location().url })));
     page.on("pageerror", (e) => errors.push(String(e)));
-    return { context, page, errors, refreshes: serverCalls(page) };
+    return { context, page, errors, logged, refreshes: serverCalls(page) };
   };
   const ready = async (page) => {
     await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
@@ -1148,6 +1171,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await addDialog.waitFor({ timeout: 5_000 });
   await check(a.page, a.errors, "add locale (en, light, desktop)");
   await shoot(a.page, "locales-add-en-light-desktop");
+  const before = { aborted: a.refreshes.aborted(), logged: a.logged.length };
   await addDialog.getByRole("button", { name: /^Add Norwegian/ }).click();
   await a.page.waitForURL(/locale=nb/, { timeout: 15_000 });
   await ready(a.page);
@@ -1155,9 +1179,12 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await until("the Norwegian variant didn't start as a copy of English", async () => (await read(about, "nb").catch(() => ({}))).heading === english.heading);
   if ((await a.page.locator('[data-path="heading"] input').inputValue()) !== english.heading) fail("the editor didn't open the new Norwegian variant");
   // Add locale takes the pane away from the variant it showed. A frame still reading then has its call cut off and logs a
-  // failed fetch, which says nothing about the page: only that message, and only when a call was cut off, is left out.
+  // failed fetch, which says nothing about the page: only that console error, only from the preview site's scripts, and
+  // only when a call was cut off by this step, is left out.
   await a.refreshes.settled("the preview after adding the locale");
-  if (a.refreshes.aborted() > 0) a.errors.splice(0, a.errors.length, ...a.errors.filter((e) => !e.startsWith("TypeError: Failed to fetch")));
+  if (a.refreshes.aborted() > before.aborted)
+    for (const { text, url } of a.logged.slice(before.logged))
+      if (text.startsWith("TypeError: Failed to fetch") && url.startsWith(`${new URL(previewSite).origin}/`)) a.errors.splice(a.errors.indexOf(text), 1);
   ok("the locale switcher listed Norwegian as missing; Add locale copied English into a Norwegian draft and opened it");
 
   // 2. Translation mode (Norwegian UI, light): the English form with Norwegian beside each localized field; then the
@@ -3552,9 +3579,16 @@ export async function crossSiteFlow({ browser, host, storageState, out, dev, art
 }
 
 // Standalone: tour a host left running, with the session the E2E saved; or print the parts (--parts) or one part's flows
-// (--flows <part>), which checks the table first.
+// (--flows <part>), which checks the table first; or check that a run's flows all ran (--ran <file>).
 const standalone = import.meta.url === pathToFileURL(process.argv[1] ?? "").href;
-if (standalone && (process.argv[2] === "--parts" || process.argv[2] === "--flows")) {
+if (standalone && process.argv[2] === "--ran") {
+  try {
+    checkRan(process.argv[3], { shard: process.env.ARONIA_E2E_ADMIN_SHARD || null, only: process.env.E2E_ONLY || null });
+  } catch (error) {
+    console.error(`admin-shots: FAIL: ${error.message}`);
+    process.exitCode = 1;
+  }
+} else if (standalone && (process.argv[2] === "--parts" || process.argv[2] === "--flows")) {
   // Not awaited at the top level: checkParts imports this module.
   checkParts().then(
     () => {
@@ -4877,24 +4911,22 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   ok("the reviewer's page highlights the widening (Makes 4 pages readable by everyone), in English and Norwegian, dark");
 
   // 6. The media library: a members-only asset is marked, and its thumbnail still loads.
-  const asset = (await asDev("GET", "entries?type=image&limit=1")).items[0];
-  if (asset) {
-    await asDev("POST", `entries/${asset.id}/visibility`, { visibility: ["members"], target: "shared" });
-    const m = await open({ storageState });
-    await m.page.goto(`${host}/admin/assets`);
-    const card = m.page.getByTestId("asset-card").filter({ has: m.page.getByTestId("restricted-badge") }).first();
-    await card.waitFor({ timeout: 15_000 }).catch(() => fail("the media library doesn't mark the members-only asset"));
-    await until("the members-only asset's thumbnail didn't load", async () => card.locator("img").evaluate((img) => img.complete && img.naturalWidth > 0).catch(() => true));
-    await check(m.page, m.errors, "media library with a restricted asset (en, light, desktop)");
-    await shoot(m.page, "assets-restricted-en-light-desktop");
-    await m.context.close();
-    ok("the media library marks the members-only asset, and its thumbnail loads");
-    // Public again for what runs after: a widening, so with the dry run's confirm token.
-    const setPublic = (query, headers = {}) =>
-      fetch(`${host}/api/authoring/v1/entries/${asset.id}/visibility${query}`, { method: "POST", headers: { Authorization: `Bearer ${dev}`, "Content-Type": "application/json", ...headers }, body: JSON.stringify({ visibility: ["public"], target: "shared" }) });
-    const token = (await setPublic("?dryRun=true")).headers.get("aronia-confirm-token") ?? fail("no confirm token for making the asset public again");
-    if (!(await setPublic("", { "Aronia-Confirm-Token": token })).ok) fail("making the asset public again failed");
-  }
+  const asset = (await asDev("GET", "entries?type=image&limit=1")).items[0] ?? fail("there is no image to make members-only");
+  await asDev("POST", `entries/${asset.id}/visibility`, { visibility: ["members"], target: "shared" });
+  const m = await open({ storageState });
+  await m.page.goto(`${host}/admin/assets`);
+  const card = m.page.getByTestId("asset-card").filter({ has: m.page.getByTestId("restricted-badge") }).first();
+  await card.waitFor({ timeout: 15_000 }).catch(() => fail("the media library doesn't mark the members-only asset"));
+  await until("the members-only asset's thumbnail didn't load", async () => card.locator("img").evaluate((img) => img.complete && img.naturalWidth > 0).catch(() => true));
+  await check(m.page, m.errors, "media library with a restricted asset (en, light, desktop)");
+  await shoot(m.page, "assets-restricted-en-light-desktop");
+  await m.context.close();
+  ok("the media library marks the members-only asset, and its thumbnail loads");
+  // Public again for what runs after: a widening, so with the dry run's confirm token.
+  const setPublic = (query, headers = {}) =>
+    fetch(`${host}/api/authoring/v1/entries/${asset.id}/visibility${query}`, { method: "POST", headers: { Authorization: `Bearer ${dev}`, "Content-Type": "application/json", ...headers }, body: JSON.stringify({ visibility: ["public"], target: "shared" }) });
+  const token = (await setPublic("?dryRun=true")).headers.get("aronia-confirm-token") ?? fail("no confirm token for making the asset public again");
+  if (!(await setPublic("", { "Aronia-Confirm-Token": token })).ok) fail("making the asset public again failed");
   await waitState(membersOnly, "published", "at the end");
   return written;
 }
@@ -5350,12 +5382,37 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     await site.locator("html[data-aronia-overlay]").waitFor({ timeout: 15_000 }).catch(() => undefined);
     // The bar names the page once its session is open; the overlay then hears which fields it has.
     await a.page.getByTestId("fs-edit").and(a.page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(() => fail("the page's entry never opened"));
-    await a.page.waitForTimeout(600);
     const surface = a.page.getByTestId("field-surface");
     const named = async (name) => (await a.page.getByRole("dialog", { name }).count()) === 1;
     const kind = () => surface.getAttribute("data-surface");
     const gone = (what) => surface.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail(what));
     return { ...a, site, surface, named, kind, gone };
+  };
+  /**
+   * The first thing done on a page just opened: the overlay may not have heard yet which fields there are, so it is done
+   * again until it has worked.
+   */
+  const opens = async (what, act, opened) => {
+    for (const deadline = Date.now() + 20_000; ; ) {
+      await act();
+      for (let i = 0; i < 40; i++) {
+        if (await opened()) return;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (Date.now() > deadline) fail(what);
+    }
+  };
+  const open1 = (v) => async () => (await v.surface.count()) === 1;
+  /** Waits until a box stops changing, and gives it. */
+  const still = async (what, read) => {
+    let last;
+    await until(what, async () => {
+      const now = JSON.stringify(await read());
+      const same = now === last;
+      last = now;
+      return same;
+    });
+    return JSON.parse(last);
   };
   /** Both boxes in the window, and whether the surface leaves the region alone. */
   const overlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
@@ -5365,13 +5422,18 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
 
   // 1. Desktop: the photo's field beside it.
   const a = await start({});
-  await photo(a).dblclick({ position: { x: 60, y: 60 } });
-  await a.surface.waitFor({ timeout: 10_000 }).catch(() => fail("double-clicking the lead image opened nothing"));
+  await opens("double-clicking the lead image opened nothing", () => photo(a).dblclick({ position: { x: 60, y: 60 } }), open1(a));
   ok(`double-clicking the lead image opens its field (${await a.kind()})`);
-  await a.page.waitForTimeout(700);
+  let outline;
+  await until(
+    () => `the open field's region has no outline to see: ${JSON.stringify(outline)}`,
+    async () => {
+      outline = await photo(a).evaluate((el) => ({ style: getComputedStyle(el).outlineStyle, color: getComputedStyle(el).outlineColor, width: getComputedStyle(el).outlineWidth }));
+      return outline.style !== "none" && outline.width !== "0px" && !/^(transparent|rgba\(.*, 0\)|.*\/ 0\))$/.test(outline.color);
+    },
+  );
+  await still("the surface over the lead image never came to rest", () => a.surface.boundingBox());
   await shoot(a.page, "image-en-light-desktop");
-  const outline = await photo(a).evaluate((el) => ({ style: getComputedStyle(el).outlineStyle, color: getComputedStyle(el).outlineColor, width: getComputedStyle(el).outlineWidth }));
-  if (outline.style === "none" || outline.width === "0px" || /^(transparent|rgba\(.*, 0\)|.*\/ 0\))$/.test(outline.color)) fail(`the open field's region has no outline to see: ${JSON.stringify(outline)}`);
   ok(`its region is outlined (${outline.width} ${outline.style} ${outline.color})`);
   await check(a.page, a.errors, "the lead image's field over the page (en, light)", { strict: true });
   await a.page.getByTestId("field-surface-done").click();
@@ -5383,17 +5445,27 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await link.scrollIntoViewIfNeeded();
   await link.click({ modifiers: ["Alt"] });
   await until("Alt-click on the section's link opened no field", () => a.surface.count().then((n) => n === 1), 20);
-  await a.page.waitForTimeout(500);
+  const boxes = async () => ({ surface: await a.surface.boundingBox(), region: await link.boundingBox() });
   if ((await a.kind()) !== "popover") fail(`the section's link opened a ${await a.kind()}, not a popover`);
-  const beside = { surface: await a.surface.boundingBox(), region: await link.boundingBox() };
-  if (overlap(beside.surface, beside.region) > 0) fail(`the popover covers its region: ${JSON.stringify(beside)}`);
+  let beside;
+  await until(
+    () => `the popover covers its region: ${JSON.stringify(beside)}`,
+    async () => {
+      beside = await still("the popover never came to rest", boxes);
+      return overlap(beside.surface, beside.region) === 0;
+    },
+  );
   await shoot(a.page, "link-en-light-desktop");
   await a.site.locator("html").evaluate(() => window.scrollBy(0, -120));
-  await a.page.waitForTimeout(400);
-  const after = { surface: await a.surface.boundingBox(), region: await link.boundingBox() };
-  const moved = { region: Math.round(after.region.y - beside.region.y), surface: Math.round(after.surface.y - beside.surface.y) };
-  if (moved.region === 0) fail("the page didn't scroll");
-  if (overlap(after.surface, after.region) > 0 || (Math.abs(moved.surface - moved.region) > 4 && after.surface.y > 20 && after.surface.y + after.surface.height < 830)) fail(`the popover didn't follow its region: ${JSON.stringify(moved)}`);
+  let moved;
+  await until(
+    () => `the popover didn't follow its region as the page scrolled: ${JSON.stringify(moved)}`,
+    async () => {
+      const after = await still("the popover never came to rest after the scroll", boxes);
+      moved = { region: Math.round(after.region.y - beside.region.y), surface: Math.round(after.surface.y - beside.surface.y) };
+      return moved.region !== 0 && overlap(after.surface, after.region) === 0 && (Math.abs(moved.surface - moved.region) <= 4 || after.surface.y <= 20 || after.surface.y + after.surface.height >= 830);
+    },
+  );
   ok(`the popover sits beside its region and follows it as the page scrolls (${JSON.stringify(moved)})`);
 
   // One click on the body: its formatted text, with the form's own editor.
@@ -5474,13 +5546,11 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await a.page.reload();
   await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
   await a.page.getByTestId("fs-edit").and(a.page.locator(":enabled")).waitFor({ timeout: 15_000 });
-  await a.page.waitForTimeout(600);
 
   // Something typed that isn't a value yet: Done asks, and nothing is lost unasked.
   const button = a.site.locator(".sections a.button");
   await button.scrollIntoViewIfNeeded();
-  await button.click({ modifiers: ["Alt"] });
-  await until("Alt-click on the section's link opened no field", () => a.surface.count().then((n) => n === 1), 20);
+  await opens("Alt-click on the section's link opened no field", () => button.click({ modifiers: ["Alt"] }), open1(a));
   await a.surface.getByRole("radio").last().check();
   const href = a.surface.locator('input[type="url"]');
   await href.fill("javascript:");
@@ -5543,8 +5613,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   // 2. A window without room beside the photo: a dialog.
   const small = await start({ viewport: { width: 900, height: 620 } });
   await photo(small).scrollIntoViewIfNeeded();
-  await photo(small).dblclick({ position: { x: 60, y: 60 } });
-  await small.surface.waitFor({ timeout: 10_000 });
+  await opens("double-clicking the lead image in a small window opened nothing", () => photo(small).dblclick({ position: { x: 60, y: 60 } }), open1(small));
   await until(async () => `a region that fills the window opened a ${await small.kind()}, not a dialog`, async () => (await small.kind()) === "dialog", 20);
   await small.page.waitForTimeout(500);
   await shoot(small.page, "dialog-en-light");
@@ -5559,8 +5628,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   const frame = p.page.getByTestId("preview-frame");
   const offer = p.page.getByTestId("fs-edit-other");
   await photo(p).scrollIntoViewIfNeeded();
-  await photo(p).tap();
-  await until("a tap on the photo offered nothing in the bar", async () => (await offer.count()) === 1, 20);
+  await opens("a tap on the photo offered nothing in the bar", () => photo(p).tap(), async () => (await offer.count()) === 1);
   if ((await p.surface.count()) !== 0) fail("one tap opened a field on a phone");
   const says = (await offer.textContent())?.trim();
   await p.page.waitForTimeout(300);
@@ -5569,13 +5637,13 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await offer.tap();
   await p.surface.waitFor({ timeout: 10_000 });
   if ((await p.kind()) !== "drawer") fail(`a phone opened a ${await p.kind()}`);
-  await p.page.waitForTimeout(700);
-  if (!(await p.surface.evaluate((el) => el === document.activeElement))) fail("the drawer itself doesn't have the focus on opening");
+  await until("the drawer itself doesn't have the focus on opening", () => p.surface.evaluate((el) => el === document.activeElement));
   const height = p.page.viewportSize().height;
   const drawer = async () => p.surface.boundingBox();
   // The page scrolls the region into view after the drawer is there, later on a busy machine: waited for, not slept for.
   const seen = async (locator, what) => {
     let wrong;
+    let last;
     for (const deadline = Date.now() + 15_000; ; await new Promise((r) => setTimeout(r, 100))) {
       const [d, r] = [await drawer(), await locator.boundingBox()];
       const visible = Math.min(r.y + r.height, d.y) - Math.max(r.y, 0);
@@ -5583,8 +5651,11 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
         d.height > height / 2 + 2 ? `${what}: the drawer is ${d.height} px of ${height}`
         : visible < Math.min(r.height, 60) - 2 ? `${what}: the region isn't in view above the drawer (${JSON.stringify({ d, r })})`
         : null;
-      if (wrong === null) return;
-      if (Date.now() > deadline) fail(wrong);
+      // Two good readings the same: not a box on its way through.
+      const reading = wrong === null ? JSON.stringify([d, r]) : null;
+      if (reading !== null && reading === last) return;
+      last = reading;
+      if (Date.now() > deadline) fail(wrong ?? `${what}: the drawer and the region never came to rest`);
     }
   };
   await seen(photo(p), "the photo's drawer");
@@ -5600,10 +5671,14 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   if (size < 16) fail(`the drawer's input is ${size} px: iOS zooms in on it`);
   await input.tap();
   await p.page.evaluate(() => window.__keyboard(320));
-  await p.page.waitForTimeout(500);
-  const standing = await drawer();
-  if (Math.abs(standing.y + standing.height - (height - 320)) > 2) fail(`the drawer doesn't stand on the keyboard: ${JSON.stringify(standing)}`);
-  if (standing.height > (height - 320) / 2 + 2) fail(`with the keyboard the drawer takes ${standing.height} px of ${height - 320}`);
+  let standing;
+  await until(
+    () => `the drawer doesn't stand on the keyboard in at most half of what is left: ${JSON.stringify(standing)} of ${height - 320}`,
+    async () => {
+      standing = await drawer();
+      return Math.abs(standing.y + standing.height - (height - 320)) <= 2 && standing.height <= (height - 320) / 2 + 2;
+    },
+  );
   await shoot(p.page, "drawer-keyboard-text-en-light-phone");
   await input.fill("Three layers for every season in one day.");
   await until("what was typed in the drawer was never saved", async () => (await read()).fields.summary === "Three layers for every season in one day.");
@@ -5630,9 +5705,14 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await shoot(p.page, "drawer-formatted-text-en-light-phone");
   await text.tap();
   await p.page.evaluate(() => window.__keyboard(320));
-  await p.page.waitForTimeout(500);
-  const full = await drawer();
-  if (full.height < (height - 320) * 0.9) fail(`with the keyboard formatted text takes only ${full.height} px of ${height - 320}`);
+  let full;
+  await until(
+    () => `with the keyboard formatted text takes only ${full.height} px of ${height - 320}`,
+    async () => {
+      full = await drawer();
+      return full.height >= (height - 320) * 0.9;
+    },
+  );
   await shoot(p.page, "drawer-keyboard-en-light-phone");
   await check(p.page, p.errors, "formatted text over the keyboard on a phone (en, light)", { strict: true });
   await p.page.evaluate(() => window.__keyboard(0));
@@ -5646,6 +5726,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await handle.tap();
   await until("the handle didn't make the drawer smaller again", async () => !(await tall()), 20);
   const swipe = async (by) => {
+    await still("the drawer never came to rest before a swipe", drawer);
     const box = await handle.boundingBox();
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
     const cdp = await p.context.newCDPSession(p.page);
@@ -5655,12 +5736,11 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     await p.page.waitForTimeout(150);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + by }] });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await p.page.waitForTimeout(400);
   };
   await swipe(-120);
-  if (!(await tall())) fail("dragging the handle up didn't make the drawer taller");
+  await until("dragging the handle up didn't make the drawer taller", tall);
   await swipe(150);
-  if (await tall()) fail("dragging the handle down didn't make the drawer smaller");
+  await until("dragging the handle down didn't make the drawer smaller", async () => !(await tall()));
   await swipe(150);
   await p.gone("swiping down didn't close the drawer");
   ok("plain text and formatted text in the drawer, standing on the keyboard; the handle taps and drags it taller, smaller and closed");
@@ -5682,8 +5762,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   // 4. Norwegian and dark, with less motion, on both; a phone on its side.
   const nb = await start({ lang: "nb", theme: "dark", reducedMotion: "reduce" });
   await quote(nb).scrollIntoViewIfNeeded();
-  await quote(nb).click({ modifiers: ["Alt"] });
-  await nb.surface.waitFor({ timeout: 10_000 });
+  await opens("Alt-click on the quote opened no field (nb, dark)", () => quote(nb).click({ modifiers: ["Alt"] }), open1(nb));
   await nb.page.getByTestId("field-surface-widen").click();
   await nb.page.waitForTimeout(500);
   await shoot(nb.page, "whole-list-nb-dark-desktop");
@@ -5693,8 +5772,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     const n = name === "phone" ? await start({ lang: "nb", theme: "dark", reducedMotion: "reduce", ...options }, true) : await start({ lang: "nb", theme: "dark", ...options, touch: true }, true);
     const button = n.page.getByTestId("fs-edit-other");
     await photo(n).scrollIntoViewIfNeeded();
-    await photo(n).tap();
-    await button.waitFor({ timeout: 10_000 }).catch(() => fail(`a tap offered nothing (${name}, nb, dark)`));
+    await opens(`a tap offered nothing (${name}, nb, dark)`, () => photo(n).tap(), () => button.isVisible());
     await button.tap();
     await n.surface.waitFor({ timeout: 10_000 });
     if ((await n.kind()) !== "drawer") fail(`${name}: opened a ${await n.kind()}`);
@@ -5709,8 +5787,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await asDev("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
   const h = await start({ theme: "dark" });
   await body(h).scrollIntoViewIfNeeded();
-  await body(h).locator("p").first().dblclick();
-  await h.surface.waitFor({ timeout: 10_000 }).catch(() => fail("a held entry's field didn't open to be read"));
+  await opens("a held entry's field didn't open to be read", () => body(h).locator("p").first().dblclick(), open1(h));
   await h.page.getByTestId("field-surface-why").waitFor({ timeout: 5_000 }).catch(() => fail("a held entry's field doesn't say why it can't be changed"));
   await h.page.waitForTimeout(400);
   await shoot(h.page, "held-en-dark-desktop");
@@ -6326,7 +6403,8 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
       .locator("html")
       .evaluate(() => ({
         line: innerHeight * 0.3,
-        end: scrollY <= 0 || scrollY >= document.documentElement.scrollHeight - innerHeight - 1,
+        top: scrollY <= 0,
+        bottom: scrollY >= document.documentElement.scrollHeight - innerHeight - 1,
         items: [...document.querySelectorAll("p, h2")].flatMap((p) => {
           const n = /(Paragraph|Inserted paragraph|Section) (\d+)/.exec(p.textContent ?? "");
           if (!n) return [];
@@ -6334,7 +6412,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
           return [{ key: `${n[1] === "Paragraph" ? "p" : n[1] === "Section" ? "h" : "i"}${n[2]}`, top: r.top, bottom: r.bottom }];
         }),
       }))
-      .catch(() => ({ line: 0, end: true, items: [] }));
+      .catch(() => ({ line: 0, top: true, bottom: true, items: [] }));
   const settle = async () => {
     let last = "";
     for (let i = 0; i < 20; i++) {
@@ -6345,11 +6423,8 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
     }
   };
   const measured = [];
-  const wheel = async (side, dy) => {
-    const at = await frameOf(a.page, side).boundingBox();
-    await a.page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
-    await a.page.mouse.wheel(0, dy);
-    await settle();
+  /** What the frames show now: how far the other is from the leading one's block at the line, or why that says nothing. */
+  const measure = async (side, dy) => {
     const lead = await shown(side);
     const follow = await shown(side === "after" ? "before" : "after");
     const line = lead.line;
@@ -6359,17 +6434,41 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
     const below = order.find((p) => p.top > line);
     const near = [above, below].filter(Boolean).sort((x, y) => Math.abs(x.top - line) - Math.abs(y.top - line))[0];
     if (!near) return;
-    if ([above, below].some((p) => p?.key.startsWith("i"))) return void measured.push({ side, dy, key: near.key, off: null, why: "beside a paragraph only After has" });
-    if (follow.end) return void measured.push({ side, dy, key: near.key, off: null, why: "the other is at an end" });
+    if ([above, below].some((p) => p?.key.startsWith("i"))) return { side, dy, key: near.key, off: null, why: "beside a paragraph only After has" };
+    if (follow.top || follow.bottom) return { side, dy, key: near.key, off: null, why: "the other is at an end" };
     // Between two blocks with a stretch only the other page has between them, the other moves through it in proportion.
     const keys = follow.items.slice().sort((x, y) => x.top - y.top).map((p) => p.key);
-    if (above && below && keys.indexOf(below.key) - keys.indexOf(above.key) !== 1) return void measured.push({ side, dy, key: near.key, off: null, why: "beside a stretch only the other has" });
+    if (above && below && keys.indexOf(below.key) - keys.indexOf(above.key) !== 1) return { side, dy, key: near.key, off: null, why: "beside a stretch only the other has" };
     const other = follow.items.find((p) => p.key === near.key);
-    measured.push({ side, dy, key: near.key, off: other ? Math.round(other.top - near.top) : null, why: "not in the other" });
+    return { side, dy, key: near.key, off: other ? Math.round(other.top - near.top) : null, why: "not in the other" };
+  };
+  const wheel = async (side, dy) => {
+    const other = side === "after" ? "before" : "after";
+    const atEnd = (s) => (dy > 0 ? s.bottom : s.top);
+    const [leadWas, followWas] = [await shown(side), await shown(other)];
+    const [from, followFrom] = [await scrollY(a.page, side), await scrollY(a.page, other)];
+    const at = await frameOf(a.page, side).boundingBox();
+    await a.page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await a.page.mouse.wheel(0, dy);
+    if (!atEnd(leadWas)) await until(`the ${side} frame didn't scroll with the wheel`, async () => (await scrollY(a.page, side)) !== from);
+    // The other starts to follow later, much later on a busy machine: a reading that has it off, or still at the end it
+    // was at, is taken again.
+    let reading;
+    for (const deadline = Date.now() + 15_000; ; ) {
+      await settle();
+      reading = await measure(side, dy);
+      const behind =
+        reading &&
+        (reading.off !== null
+          ? Math.abs(reading.off) > 4
+          : reading.why === "the other is at an end" && !atEnd(followWas) && (await scrollY(a.page, other)) === followFrom);
+      if (!behind || Date.now() > deadline) break;
+    }
+    if (reading) measured.push(reading);
   };
   await a.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await a.page.mouse.wheel(0, -5000);
-  await settle();
+  await until("the frames didn't both get to the top", async () => (await scrollY(a.page, "before")) === 0 && (await scrollY(a.page, "after")) === 0);
   for (let i = 0; i < 8; i++) await wheel("after", 300);
   for (let i = 0; i < 4; i++) await wheel("before", -300);
   for (let i = 0; i < 3; i++) await wheel("before", 500);
@@ -6521,8 +6620,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   // 2e. A sticky element's outline follows the page when it scrolls: the article's fact box sticks beside the text, and its
   // outlined heading stays inside it after a wheel scroll.
   await siteOf(a.page, "after").locator("html").evaluate(() => window.scrollTo(0, 0));
-  await a.page.waitForTimeout(300);
-  const sticky = await siteOf(a.page, "after")
+  const scrolledToBox = () => siteOf(a.page, "after")
     .locator("html")
     .evaluate(async () => {
       const box = document.querySelector(".fact-box");
@@ -6539,6 +6637,12 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
       return { scrollY: window.scrollY, sticky: Math.round(br.top), title: Math.round(tr.top), hits };
     })
     .catch(() => ({ missing: true }));
+  // The overlay measures its boxes again in a later frame: read until the heading has one.
+  let sticky;
+  for (const deadline = Date.now() + 15_000; ; await new Promise((r) => setTimeout(r, 100))) {
+    sticky = await scrolledToBox();
+    if ((sticky.hits > 0 && sticky.sticky <= 120 && sticky.scrollY >= 1000) || Date.now() > deadline) break;
+  }
   if (sticky.missing) fail("the article shows no fact box to outline");
   if (sticky.scrollY < 1000 || sticky.sticky > 120) fail(`the fact box isn't sticky after scrolling (top ${sticky.sticky}, scroll ${sticky.scrollY})`);
   if (sticky.hits === 0) fail(`the sticky fact box's heading lost its outline after scrolling (top ${sticky.title})`);
