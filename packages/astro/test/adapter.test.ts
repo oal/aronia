@@ -327,7 +327,7 @@ describe("aroniaMiddleware and resolvePage", () => {
     expectTypeOf(accepts).toBeFunction();
   });
 
-  it("returns a redirect's response and an empty 404, still tagging the miss", async () => {
+  it("returns a redirect's response and an empty 404, whose miss tags reach the 404 page", async () => {
     const middleware = aroniaMiddleware(client, { ...options, cache: null });
     const old = contextFor(new Request("https://www.example.com/old"));
     const moved = (await middleware(old, () => page(old))) as Response;
@@ -342,7 +342,35 @@ describe("aroniaMiddleware and resolvePage", () => {
     const missing = contextFor(new Request("https://www.example.com/missing"));
     const gone = (await middleware(missing, () => page(missing))) as Response;
     expect(gone.status).toBe(404);
-    expect(gone.headers.get("Cache-Tag")).toBe("r:main:en");
+    expect(gone.headers.get("Cache-Tag")).toBeNull();
+    // Astro renders 404.astro with the same request in its second pass.
+    const rendered = (await middleware(missing, async () => new Response("<h1>Not found</h1>", { status: 404, headers: { "content-type": "text/html" } }))) as Response;
+    expect(rendered.status).toBe(404);
+    expect(rendered.headers.get("Cache-Tag")).toBe("r:main:en");
+  });
+
+  it("carries the first pass's responseHeaders and private Cache-Control into the 404 page", async () => {
+    for (const [addedCache, ownCache, expected] of [
+      ["no-store", null, "no-store"],
+      [null, "private, max-age=0", "private, max-age=0"],
+    ] as const) {
+      const middleware = aroniaMiddleware(client, { ...options, cache: null });
+      const context = contextFor(new Request("https://www.example.com/missing"));
+      const first = (await middleware(context, async () => {
+        const result = await resolvePage(context);
+        expect(result.kind).toBe("notFound");
+        context.locals.aronia?.responseHeaders?.set("Vary", "Host");
+        if (addedCache !== null) context.locals.aronia?.responseHeaders?.set("Cache-Control", addedCache);
+        return new Response(null, { status: 404, headers: ownCache === null ? {} : { "Cache-Control": ownCache } });
+      })) as Response;
+      expect(first.status).toBe(404);
+      expect(first.headers.get("Cache-Tag")).toBeNull();
+      const second = (await middleware(context, async () => new Response("<h1>Not found</h1>", { status: 404, headers: { "content-type": "text/html" } }))) as Response;
+      expect(second.status).toBe(404);
+      expect(second.headers.get("Vary")).toContain("Host");
+      expect(second.headers.get("Cache-Control")).toBe(expected);
+      expect(second.headers.get("Cache-Tag")).toBe("r:main:en");
+    }
   });
 
   it("answers a gone path with 410 and the site's not-found page, tagged and cacheable", async () => {
@@ -426,7 +454,11 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(failed.status).toBe(500);
     expect(failed.headers.get("Cache-Control")).toBe("no-store");
     const missing = contextFor(new Request("https://www.example.com/missing"));
-    const gone = (await middleware(missing, () => page(missing))) as Response;
+    const first = (await middleware(missing, () => page(missing))) as Response;
+    expect(first.status).toBe(404);
+    expect(first.headers.get("Cache-Control")).toBeNull();
+    const gone = (await middleware(missing, async () => new Response("<h1>Not found</h1>", { status: 404, headers: { "content-type": "text/html" } }))) as Response;
+    expect(gone.status).toBe(404);
     expect(gone.headers.get("Cache-Control")).toContain("s-maxage");
   });
 

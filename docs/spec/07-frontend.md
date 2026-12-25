@@ -451,8 +451,11 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   each site named by the tags or the request's resolved site), and `Cache-Control` (`private, no-store` in preview, set on every response then;
   `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2), whatever the page set; otherwise TanStack
   Start's public value unless the page set `private` or `no-store`); one that read nothing is left
-  as it is, but for an error's `no-store` and the `Vary: Host` or `no-store` its site was picked with. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
-  page (`stream: true` streams, and then only the page's frontmatter tags it). A prerendered page gets the plain
+  as it is, but for an error's `no-store` and the `Vary: Host` or `no-store` its site was picked with. An empty 404 is
+  left to Astro's second pass (the 404 page): what the first pass read and the headers it put in
+  `Astro.locals.aronia.responseHeaders` are carried into that pass, whose `Cache-Tag` holds both. HTML is read whole
+  before the headers are set, so what components read while Astro streams still tags the page (`stream: true` streams,
+  and then only the page's frontmatter tags it). A prerendered page gets the plain
   client. Astro 7's own route cache isn't used: its memory provider answers before middleware runs (a preview request
   would get the published page) and purges exact tags only (no `s:{site}`).
 - The middleware works out the request's public URL once. Astro's `@astrojs/node` adapter builds `request.url` from the
@@ -481,10 +484,15 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
 - `resolvePage(Astro, { select?, shell? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
   as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
   { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
-  404, which Astro renders with `src/pages/404.astro`; an empty 410 for a gone path, marked in `Astro.locals.aronia` so
-  the middleware renders it with status 410 and the cache tags and headers kept: `src/pages/404.astro` when that page is
-  on-demand, or a short plain HTML body when it is prerendered, since Astro has no supported way to rewrite an on-demand
-  route to a prerendered one; a `404.astro` that fails is logged, and that answer is never cached). On a page it also sets `Astro.locals.aronia.page`; a redirect
+  404, which Astro renders with `src/pages/404.astro` in a second pass: the middleware carries the first pass's cache
+  tags, its `resolvePage` response headers (`Vary: Host`, `no-store` for an address that isn't the site's) and any
+  `private` or `no-store` `Cache-Control` into that pass, so the sent page carries the tags of everything read to
+  make it, in both passes; a `404.astro` that fails is logged and answered with a short plain `404` and
+  `Cache-Control: no-store`, without cache tags, and that answer is never cached; when `404.astro` is prerendered Astro
+  serves it itself, without cache tags, and with a `Cache-Control` only in preview, for a signed-in visitor or for a host that is no site's; an empty 410 for a gone path, marked in
+  `Astro.locals.aronia` so the middleware renders it with status 410 and the cache tags and headers kept:
+  `src/pages/404.astro` when that page is on-demand, or a short plain HTML body when it is prerendered, since Astro has
+  no supported way to rewrite an on-demand route to a prerendered one). On a page it also sets `Astro.locals.aronia.page`; a redirect
   and a 404 leave it null, and `pageOf(Astro.locals)` reads it (null where the middleware didn't run). `PageTemplate.astro`
   sets it from its `page` prop too, so a prerendered page built by the content layer has it. `defineTemplates<Schema>()({ page: { component, head } })` (one
   per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof

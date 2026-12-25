@@ -250,6 +250,8 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   });
   /** Requests whose missing page is counted: Astro runs the middleware for the 404 page with the same one. */
   const missed = new WeakSet<Request>();
+  /** What a request read before it answered an empty 404: Astro renders 404.astro with the same request, whose answer carries it. */
+  const missing = new WeakMap<Request, { tags: readonly string[]; headers: readonly [string, string][]; cacheControl: string | null }>();
   // Probe hosts are matched against the served sites' configured origins. The client keeps its answer a minute; after
   // that, the last known origins answer at once while a refresh runs in the background, so only the first lookup waits.
   // A first lookup waits at most a second, then answers the failed path while the read continues; for a few seconds
@@ -403,6 +405,12 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);
       const added = new Headers();
+      const missingRead = missing.get(request);
+      if (missingRead !== undefined) {
+        tags.add(missingRead.tags);
+        for (const [name, value] of missingRead.headers) added.set(name, value);
+        if (missingRead.cacheControl !== null && !/\bno-store\b/i.test(added.get("Cache-Control") ?? "")) added.set("Cache-Control", missingRead.cacheControl);
+      }
       // The request's site (the option, the client's own, the preview token's, or the host name's): every read through
       // the client goes there. An app serving several sites picks it per request, so its pages vary on the host. A host
       // that is no site's leaves the client unbound and resolvePage answers 404.
@@ -421,7 +429,31 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       }
       const client = (session ? bound.withToken(session.token).withStega(stega) : bound.withVisitor(visitor)).withTags(tags);
       setAronia(context.locals, { client, preview: session?.session ?? null, page: null, tags, url, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
-      let response = await next();
+      let response: Response;
+      try {
+        response = await next();
+        // Read the 404 page whole, so a failing layout is caught here and its reads reach the tags.
+        if (missingRead !== undefined && response.body !== null) response = new Response(await response.arrayBuffer(), response);
+      } catch (error) {
+        if (missingRead === undefined) throw error;
+        console.error("Aronia: the 404 page failed:", error);
+        return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain" } });
+      }
+      if (missingRead === undefined && response.status === 404 && response.body === null) {
+        const own = response.headers.get("Cache-Control");
+        const ownPrivate = own !== null && /\b(private|no-store)\b/i.test(own);
+        missing.set(request, {
+          tags: [...tags.tags],
+          headers: [...added],
+          cacheControl: ownPrivate ? own : null,
+        });
+        // Astro may send this answer as it is (an endpoint's) or around a prerendered page, so what may not be shared says so here.
+        const unshared = added.get("Cache-Control") ?? (session ? "private, no-store" : signedIn ? "private, max-age=0" : null);
+        if (ownPrivate || unshared === null) return response;
+        const headers = new Headers(response.headers);
+        headers.set("Cache-Control", unshared);
+        return new Response(null, { status: response.status, statusText: response.statusText, headers });
+      }
       // A path gone for good (410), marked by resolvePage: the site's not-found page (404.astro), with status 410,
       // and not counted as missing. Astro refuses to rewrite an on-demand page to a prerendered 404 page, so then
       // the answer is a short plain HTML body (with status 410 and the cache headers and tags kept).
