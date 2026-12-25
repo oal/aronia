@@ -368,7 +368,7 @@ There are two gates, because a full one takes long and many at once take longer 
 | Runs | build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths | every suite on both storages, the timing tests, the E2E scripts |
 | At once | as the slots allow | one in the clone; the next waits and is told who has it |
 
-The quick check runs a suite on Postgres only for what only Postgres has (`src/Aronia.Postgres`, the EF Core bridge, vector search), the property suite for changes to
+The quick check runs a suite on Postgres only for what only Postgres has (`src/Aronia.Postgres`, the EF Core bridge's shared and Postgres packages, vector search), the property suite for changes to
 content or storage, and no .NET suite for a change to the npm projects alone (`QUICK_ROWS`). A full gate is refused on any other branch.
 When a batch fails, the branch at fault is fixed or taken out, and the quick check, the failed steps and those the fix can have changed run again (`--only`).
 

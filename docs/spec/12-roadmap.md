@@ -256,8 +256,8 @@ pictures are static frames. Each phase ends with a verifier whose findings go in
 ## SQLite storage
 
 Done: a second storage provider for small sites in one process ([ADR 0036](../adr/0036-sqlite-as-a-second-storage-provider.md), [02](02-architecture.md#sqlite-storage)),
-`dotnet new aronia --storage sqlite`, and every suite on both storages. It is new: no production site runs on it. Left for when someone needs it: the EF Core
-bridge on SQLite, titles in a language's order, stop words outside English, and an index for filters on list fields.
+`dotnet new aronia --storage sqlite`, and every suite on both storages. It is new: no production site runs on it. The EF Core bridge works on it too since 2026-12-25
+([10](10-platform.md#on-sqlite-storage), issue 685). Left for when someone needs it: titles in a language's order, stop words outside English, and an index for filters on list fields.
 
 ## Multi-site
 
