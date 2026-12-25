@@ -428,11 +428,13 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     if (collected) return collected;
 
     // A visitor who isn't signed in (the hook says null, or there is no hook) reads as such, never with the token's groups:
-    // a page read with groups is the visitor's alone, and one read without them may be cached publicly. In preview the
-    // token says what is read and the answer is private, no-store, so the hook isn't asked. If the hook throws, this
-    // request's error page is still rendered, without the hook and without touching the cache: never the public page.
+    // a page read with groups is the visitor's alone, and one read without them may be cached publicly. The hook is
+    // always asked, even with a preview cookie: a valid preview still reads its token's stack, but the hook's answer
+    // is what the page reads as when the preview token is refused (and an answer with a preview cookie is never
+    // public). If the hook throws, this request's error page is still rendered, without the hook and without touching
+    // the cache: never the public page.
     let visitor: Visitor | null = null;
-    if (!inPreview && options.visitor && !hookFailed.has(request)) {
+    if (options.visitor && !hookFailed.has(request)) {
       try {
         visitor = (await options.visitor(context)) ?? null;
       } catch (error) {
@@ -553,9 +555,11 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         if (noStore !== null) headers.set("Cache-Control", noStore);
       };
       if (tags.tags.length === 0 && !session && !signedIn) {
-        if (!html && !response.headers.has(tagHeader) && entry === null && !added.has("Vary") && !added.has("Cache-Control")) return response;
+        if (!inPreview && !html && !response.headers.has(tagHeader) && entry === null && !added.has("Vary") && !added.has("Cache-Control")) return response;
         const headers = new Headers(response.headers);
         addTo(headers);
+        // A refused preview cookie is still never public, whatever the route set (no-store is stronger and stays).
+        if (inPreview && !/\bno-store\b/i.test(headers.get("Cache-Control") ?? "")) headers.set("Cache-Control", "private, max-age=0");
         if (entry !== null) headers.set(ENTRY_HEADER, entry);
         if (renderedSite !== null) headers.set(SITE_HEADER, renderedSite);
         return new Response(body, { status: response.status, statusText: response.statusText, headers });
@@ -571,17 +575,22 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       if (merged.length > 0) headers.set(tagHeader, merged.join(","));
       const previous = headers.get("Cache-Control");
       // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect, a not-found or gone is.
-      // A page read for a signed-in visitor is theirs alone; a restricted page's 401 or 403 is never kept.
+      // A page read for a signed-in visitor is theirs alone; a restricted page's 401 or 403 is never kept. A valid
+      // preview is always private, no-store, whatever the route set; a request that carried a preview cookie that
+      // was refused is never public either: at least private, max-age=0.
       const mine = session
         ? "private, no-store"
         : !cacheableStatus(response.status)
           ? "no-store"
-          : signedIn
+          : signedIn || inPreview
             ? "private, max-age=0"
             : (options.cacheControl ?? PUBLIC);
-      // A page's own private or no-store wins on a cacheable status; on an error only no-store does, so a signed-in
-      // visitor's error page is never private, max-age=0.
-      const previousWins = previous !== null && (/\bno-store\b/i.test(previous) || (cacheableStatus(response.status) && /\bprivate\b/i.test(previous)));
+      // A page's own private or no-store wins on a cacheable status, but never over a valid preview and never over a
+      // refused preview cookie (which is at least private, max-age=0); on an error only no-store does, so a signed-in
+      // visitor's error page is never private, max-age=0 either.
+      const previousWins = previous !== null
+        && !session
+        && (/\bno-store\b/i.test(previous) || (!inPreview && cacheableStatus(response.status) && /\bprivate\b/i.test(previous)));
       headers.set("Cache-Control", previous !== null && previousWins ? previous : mine);
       return new Response(body, { status: response.status, statusText: response.statusText, headers });
     };

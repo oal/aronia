@@ -1065,6 +1065,31 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     return deadline;
   };
 
+  /** The last answer a kept site or sites entry had, if its day hasn't passed: what a blip or a spent limit answers with. */
+  const goodOf = <V>(entry: KeptSite | undefined): { value: V; at: number } | null =>
+    entry?.good != null && Date.now() - entry.good.at < SITE_STALE_MS ? { value: entry.good.value as V, at: entry.good.at } : null;
+
+  /**
+   * What a caller does when its deadline runs out while it waits for a kept site or sites answer. With a good answer
+   * within its day, that answer is returned and stands for a minute (then the host is asked again); the in-flight
+   * refresh is no longer joined by new callers, but a late answer still fills the entry unless a newer one has. With
+   * no good answer, the entry is dropped and new callers start a fresh read.
+   */
+  const giveUpOn = <V>(key: string, entry: KeptSite): (() => { value: V } | null) => () => {
+    const good = goodOf<V>(entry);
+    if (sitesKept.get(key) === entry) {
+      if (good !== null) {
+        entry.expires = Date.now() + SITE_CACHE_MS;
+        entry.value = Promise.resolve(good.value);
+        entry.leave?.();
+      } else {
+        sitesKept.delete(key);
+        entry.leave?.();
+      }
+    }
+    return good;
+  };
+
   async function run<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
     const deadline = deadlineFor(query.kind === "feed", options);
     const url = buildUrl(config.baseUrl, query);
@@ -1085,12 +1110,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
         if (keptSites !== undefined && keptSites.expires > now) {
           let listed: SiteList | undefined;
           try {
-            listed = await beforeDeadline(keptSites.value as Promise<SiteList>, deadline, late, () => {
-              if (sitesKept.get(listKey) === keptSites) {
-                sitesKept.delete(listKey);
-                keptSites.leave?.();
-              }
-            });
+            listed = await beforeDeadline(keptSites.value as Promise<SiteList>, deadline, late, giveUpOn<SiteList>(listKey, keptSites));
           } catch {
             listed = undefined;
           }
@@ -1101,25 +1121,25 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       const key = `${buildUrl(config.baseUrl, query)}\n${token}`;
       const kept = sitesKept.get(key);
       if (kept !== undefined && kept.expires > now) {
-        return await beforeDeadline(kept.value as Promise<T>, deadline, late, () => {
-          if (sitesKept.get(key) === kept) {
-            sitesKept.delete(key);
-            kept.leave?.();
-          }
-        });
+        return await beforeDeadline(kept.value as Promise<T>, deadline, late, giveUpOn<T>(key, kept));
       }
       if (deadline !== null && Date.now() >= deadline) throw late();
-      const good = kept?.good ?? null;
-      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good };
-      // The answer is kept for every visitor: its own request is not limited by this caller's deadline. A caller that
-      // gives up at its deadline takes the entry, and the in-flight read behind it, away from new callers (those
-      // already waiting keep it).
+      const good = goodOf<T>(kept);
+      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good: good === null ? null : { value: good.value, at: good.at } };
+      // The answer is kept for every visitor: its own request is not limited by this caller's deadline.
       const sharedDeadline = config.deadlineMs === null ? null : Date.now() + config.deadlineMs;
       const value = send_(query, options, sharedDeadline, (leave) => {
         entry.leave = leave;
       }).then(
         (answer) => {
-          entry.good = { value: answer, at: Date.now() };
+          // A late answer fills the entry unless a newer one has.
+          const current = sitesKept.get(key);
+          if (current === undefined || current === entry) {
+            entry.good = { value: answer, at: Date.now() };
+            entry.expires = Date.now() + SITE_CACHE_MS;
+            entry.value = Promise.resolve(answer);
+            if (current === undefined) sitesKept.set(key, entry);
+          }
           return answer;
         },
         (error: unknown) => {
@@ -1131,12 +1151,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       );
       entry.value = value;
       sitesKept.set(key, entry);
-      return await beforeDeadline(value, deadline, late, () => {
-        if (sitesKept.get(key) === entry) {
-          sitesKept.delete(key);
-          entry.leave?.();
-        }
-      });
+      return await beforeDeadline(value, deadline, late, giveUpOn<T>(key, entry));
     }
     return send_(query, options, deadline);
   }
@@ -1454,21 +1469,24 @@ interface Attempt {
 
 /**
  * Waits for `promise` until `deadline` (epoch ms), then fails with `late()`; the promise itself goes on, so a shared
- * read keeps serving others. `abandon` runs when the deadline is what ends the wait, so new callers no longer join
- * that shared read or kept answer.
+ * read keeps serving others. `giveUp` runs when the deadline is what ends the wait: it may return a value to answer
+ * with instead (the last good `site()` answer), and does whatever else giving up means (stopping new callers joining
+ * that shared read or kept answer).
  */
-function beforeDeadline<T>(promise: Promise<T>, deadline: number | null, late: () => AroniaError, abandon?: () => void): Promise<T> {
+function beforeDeadline<T>(promise: Promise<T>, deadline: number | null, late: () => AroniaError, giveUp?: () => { value: T } | null): Promise<T> {
   if (deadline === null) return promise;
   const left = Math.min(deadline - Date.now(), MAX_TIMER_MS);
   if (left <= 0) {
-    abandon?.();
+    const fallback = giveUp?.();
+    if (fallback !== null && fallback !== undefined) return Promise.resolve(fallback.value);
     void promise.catch(() => {});
     return Promise.reject(late());
   }
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      abandon?.();
-      reject(late());
+      const fallback = giveUp?.();
+      if (fallback !== null && fallback !== undefined) resolve(fallback.value);
+      else reject(late());
     }, left);
     promise.then(
       (value) => {
@@ -1572,7 +1590,10 @@ async function send(
     if (inFlight.get(key) === joined) inFlight.delete(key);
   };
   onShared?.(leave);
-  return beforeDeadline(joined, deadline, () => deadlineError("GET", url), leave);
+  return beforeDeadline(joined, deadline, () => deadlineError("GET", url), () => {
+    leave();
+    return null;
+  });
 }
 
 /** Reads a response's cache tags (header and `meta.cacheTags` in the body) and its JSON body, within the attempt's time. */

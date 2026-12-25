@@ -110,7 +110,7 @@ describe("a read's time limits", () => {
     expect(second.value.kind).toBe("entry");
   });
 
-  it("[timing] a visitor's expired deadline doesn't fail another visitor's shared site() read, and a later caller starts a new one", async () => {
+  it("[timing] a visitor's expired deadline doesn't fail another visitor's shared site() read", async () => {
     const { impl, calls } = slow(80);
     const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, timeoutMs: 5000 });
     const hurried = root.withDeadline(Date.now() + 30);
@@ -120,9 +120,9 @@ describe("a read's time limits", () => {
     expect((first as PromiseRejectedResult).reason).toMatchObject({ code: "unavailable", reason: "deadline" });
     if (second.status !== "fulfilled") throw second.reason;
     expect(second.value.id).toBe("main");
-    // The abandoned answer is no longer joined by new callers: this one asks the host again.
+    // The late answer filled the entry for the next caller.
     expect((await root.site()).id).toBe("main");
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(1);
   });
 
   it("[timing] a body that never finishes is unavailable/timeout, and unavailable/deadline when the deadline ends it", async () => {
@@ -230,6 +230,168 @@ describe("a read's time limits", () => {
     expect((await second).id).toBe("main");
     gates[1]!();
     expect((await third).id).toBe("main");
+  });
+
+  it("[timing] giving up on a site() refresh answers with the last good answer, never drops it, and a late answer fills the entry", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let calls = 0;
+      let mode: "ok" | "hang" | "fail" = "ok";
+      let release: (() => void) | null = null;
+      const impl = (async () => {
+        calls++;
+        if (mode === "hang") {
+          return await new Promise<Response>((resolve) => {
+            release = () => resolve(json({ ...site, origin: "https://v2.example.com" }));
+          });
+        }
+        if (mode === "fail") return new Response("", { status: 503 });
+        return json({ ...site, origin: "https://v1.example.com" });
+      }) as typeof fetch;
+      const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, timeoutMs: 5000, retries: 0 });
+      expect((await root.site()).origin).toBe("https://v1.example.com");
+      expect(calls).toBe(1);
+
+      vi.setSystemTime(Date.now() + 61_000);
+      mode = "hang";
+      const limited = root.withDeadline(Date.now() + 40);
+      // The review's case 1: three views while the refresh hangs, all get the last good answer.
+      expect((await limited.site()).origin).toBe("https://v1.example.com");
+      expect((await limited.site()).origin).toBe("https://v1.example.com");
+      expect((await limited.site()).origin).toBe("https://v1.example.com");
+      expect(calls).toBe(2);
+
+      // The late refresh answer fills the entry: the next view gets it without another request.
+      release!();
+      await sleep(10);
+      expect((await root.site()).origin).toBe("https://v2.example.com");
+      expect(calls).toBe(2);
+
+      // The review's case 2: a refresh that answers 503 still answers with the last good answer.
+      vi.setSystemTime(Date.now() + 61_000);
+      mode = "fail";
+      expect((await root.site()).origin).toBe("https://v2.example.com");
+      expect(calls).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("[timing] a site() refresh always slower than the limit still answers with the last good answer, from one request", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let calls = 0;
+      let version = 1;
+      const slowSite = (async () => {
+        calls++;
+        await sleep(150);
+        return json({ ...site, origin: `https://v${version}.example.com` });
+      }) as typeof fetch;
+      const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: slowSite, timeoutMs: 5000 });
+      expect((await root.site()).origin).toBe("https://v1.example.com");
+      expect(calls).toBe(1);
+
+      vi.setSystemTime(Date.now() + 61_000);
+      version = 2;
+      const limited = root.withDeadline(Date.now() + 50);
+      // The review's case 3: four views with a 50 ms limit over a 150 ms refresh: all answer, one refresh.
+      for (let view = 0; view < 4; view++) {
+        const answer = await limited.site();
+        expect(["https://v1.example.com", "https://v2.example.com"]).toContain(answer.origin);
+      }
+      expect(calls).toBe(2);
+      await sleep(120);
+      // The late answer filled the entry for the next view.
+      expect((await root.site()).origin).toBe("https://v2.example.com");
+      expect(calls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("[timing] a sites() list slower than the limit still gives site() the last good answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let calls = 0;
+      let version = 1;
+      const listCms = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calls++;
+        await sleep(150);
+        if (url.endsWith("/api/query/v1/sites")) return json({ items: [{ ...site, origin: `https://v${version}.example.com` }], meta: { cacheTags: [] } });
+        return json({ ...site, origin: `https://v${version}.example.com` });
+      }) as typeof fetch;
+      const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: listCms, timeoutMs: 5000 });
+      // Fills the kept sites() list, which site() answers from.
+      expect((await root.sites()).items[0]!.id).toBe("main");
+      expect(calls).toBe(1);
+
+      vi.setSystemTime(Date.now() + 61_000);
+      version = 2;
+      const limited = root.withDeadline(Date.now() + 50);
+      for (let view = 0; view < 4; view++) {
+        const answer = view === 0 ? (await limited.sites()).items[0]! : await limited.site();
+        expect(["https://v1.example.com", "https://v2.example.com"]).toContain(answer.origin);
+      }
+      // Only the warm-up and the one slow list request: never a resolve of /sites/main.
+      expect(calls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("[timing] the default 10 s limit and 10 s attempt timeout answer with the last good site() answer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      let calls = 0;
+      let hang = false;
+      const impl = (async () => {
+        calls++;
+        if (hang) {
+          return await new Promise<Response>((resolve) => {
+            // The host would answer after the page's limit.
+            setTimeout(() => resolve(json({ ...site, origin: "https://v2.example.com" })), 15_000);
+          });
+        }
+        return json({ ...site, origin: "https://v1.example.com" });
+      }) as typeof fetch;
+      const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+      expect((await root.site()).origin).toBe("https://v1.example.com");
+      vi.setSystemTime(Date.now() + 61_000);
+      hang = true;
+      // The page's deadline starts before the site() read does, as in a real page.
+      const view = root.withDeadline(Date.now() + 10_000).site();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await view).origin).toBe("https://v1.example.com");
+      expect(calls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("[timing] a late answer does not replace a newer entry", async () => {
+    const gates: (() => void)[] = [];
+    const impl = (async () => {
+      return await new Promise<Response>((resolve) => {
+        gates.push(() => resolve(json({ ...site, origin: `https://v${gates.length}.example.com` })));
+      });
+    }) as typeof fetch;
+    const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, timeoutMs: 5000 });
+    // The first (cold) refresh is abandoned at its limit: no good answer, so the entry is dropped.
+    const first = root.withDeadline(Date.now() + 30).site().catch((e: unknown) => e);
+    expect(await first).toMatchObject({ reason: "deadline" });
+    // A second caller starts a newer read for the same entry.
+    const second = root.site();
+    await sleep(0);
+    expect(gates).toHaveLength(2);
+    // The older read answers late: it must not fill the entry the newer one is making.
+    gates[0]!();
+    await sleep(10);
+    gates[1]!();
+    expect((await second).origin).toBe("https://v2.example.com");
+    // The next read gets the newer answer from the entry, with no third request.
+    expect((await root.site()).origin).toBe("https://v2.example.com");
+    expect(gates).toHaveLength(2);
   });
 
   it("[timing] 0 means no limit on a client, a call and withDeadline", async () => {

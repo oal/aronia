@@ -191,6 +191,12 @@ public sealed class SiteRequest
     /// <summary>Whether the request came to a host name that isn't the site's, so nothing may keep what it gets.</summary>
     internal bool OffOrigin { get; set; }
 
+    /// <summary>
+    /// Whether the request carried a preview token in its cookies, valid or refused: such an answer is never public
+    /// (<c>private, no-store</c> in a valid preview, at least <c>private, max-age=0</c> otherwise).
+    /// </summary>
+    internal bool PreviewPresented { get; set; }
+
     /// <summary>Whether the page said there is nothing to show (<c>NavigationManager.NotFound()</c>).</summary>
     internal bool NothingFound { get; set; }
 
@@ -230,6 +236,7 @@ public sealed class SiteRequest
     {
         Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin, earlier.SitePerRequest);
         CacheControl = earlier.CacheControl;
+        PreviewPresented = earlier.PreviewPresented;
     }
 
     private string AtEndpoint(string url) => PageEndpoint is null ? url : PageEndpoints.Append(url, PageEndpoint);

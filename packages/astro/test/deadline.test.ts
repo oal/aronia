@@ -26,19 +26,29 @@ function contextFor(request: Request, prerendered = false): APIContext & { local
   return { request, url: new URL(request.url), locals: {}, isPrerendered: prerendered } as unknown as APIContext & { locals: { aronia?: AroniaLocals<Schema> } };
 }
 
+const VALID_PREVIEW = "arp_abcdefghijklmnop";
+const EXPIRED_PREVIEW = "arp_expiredexpired12";
+
 /** A CMS that counts requests and answers from `answer`, or never answers while `hang` is true. */
 function fakeCms(delayMs = 0) {
   const calls: string[] = [];
+  const seen: { url: string; auth: string | null; visitor: string | null }[] = [];
   const state = { hang: false };
-  const impl = (async (input: RequestInfo | URL) => {
+  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const headers = new Headers(init?.headers);
     calls.push(url);
+    seen.push({ url, auth: headers.get("authorization"), visitor: headers.get("aronia-visitor-groups") });
     if (state.hang) return new Promise<Response>(() => {});
     if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-    if (url.includes("/api/query/v1/preview")) return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null });
+    if (url.includes("/api/query/v1/preview")) {
+      return headers.get("authorization") === `Bearer ${VALID_PREVIEW}`
+        ? Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null })
+        : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
+    }
     return Response.json(url.includes("/resolve") ? page : site);
   }) as typeof fetch;
-  return { impl, calls, state };
+  return { impl, calls, seen, state };
 }
 
 describe("a page view's time limit", () => {
@@ -254,28 +264,109 @@ describe("a page view's time limit", () => {
     expect(cache.size).toBe(0);
   });
 
-  it("in preview the preview token wins over the visitor hook, which isn't asked", async () => {
+  it.each([
+    ["a page read through Aronia", "read"],
+    ["a route with its own public header", "route"],
+  ])("with a valid preview cookie and %s, the hook is asked and the answer is private, no-store, with and without a visitor", async (_name, kind) => {
+    for (const session of [false, true]) {
+      const cms = fakeCms();
+      const cache = createTagCache();
+      const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl, token: "aru_read", timeoutMs: 5000, retries: 0 });
+      let asked = 0;
+      const middleware = aroniaMiddleware(client, {
+        baseUrl: "https://cms.example.com",
+        fetch: cms.impl,
+        cache,
+        statistics: false,
+        deadlineMs: 5000,
+        visitor: (context) => {
+          asked++;
+          return context.request.headers.get("cookie")?.includes("session=1") ? { groups: ["members"] } : null;
+        },
+      });
+      const cookie = `aronia_preview=${VALID_PREVIEW}${session ? "; session=1" : ""}`;
+      const context = contextFor(new Request("https://www.example.com/", { headers: { cookie } }));
+      const response = (await middleware(context, async () => {
+        if (kind === "route") return new Response("<h1>Hello Ola</h1>", { headers: { "content-type": "text/html", "Cache-Control": "public, s-maxage=600" } });
+        const result = await resolvePage(context);
+        return result.kind === "page" ? new Response(`<h1>${result.page.entry.fields.heading}</h1>`, { headers: { "content-type": "text/html" } }) : result.response;
+      })) as Response;
+      expect(asked).toBe(1);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(cache.size).toBe(0);
+    }
+  });
+
+  it.each([
+    ["a page read through Aronia", "read"],
+    ["a route with its own public header", "route"],
+  ])("with an expired preview cookie and %s, the answer is at least private, max-age=0, with and without a visitor", async (_name, kind) => {
+    for (const session of [false, true]) {
+      const cms = fakeCms();
+      const cache = createTagCache();
+      const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl, token: "aru_read", timeoutMs: 5000, retries: 0 });
+      let asked = 0;
+      const middleware = aroniaMiddleware(client, {
+        baseUrl: "https://cms.example.com",
+        fetch: cms.impl,
+        cache,
+        statistics: false,
+        deadlineMs: 5000,
+        visitor: (context) => {
+          asked++;
+          return context.request.headers.get("cookie")?.includes("session=1") ? { groups: ["members"] } : null;
+        },
+      });
+      const cookie = `aronia_preview=${EXPIRED_PREVIEW}${session ? "; session=1" : ""}`;
+      const context = contextFor(new Request("https://www.example.com/", { headers: { cookie } }));
+      const response = (await middleware(context, async () => {
+        if (kind === "route") return new Response("<h1>Hello Ola</h1>", { headers: { "content-type": "text/html", "Cache-Control": "public, s-maxage=600" } });
+        const result = await resolvePage(context);
+        return result.kind === "page" ? new Response(`<h1>${result.page.entry.fields.heading}</h1>`, { headers: { "content-type": "text/html" } }) : result.response;
+      })) as Response;
+      expect(asked).toBe(1);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("private, max-age=0");
+      if (kind === "read") {
+        const resolve = cms.seen.find((seen) => seen.url.includes("/resolve"));
+        expect(resolve?.visitor).toBe(session ? "members" : "public");
+      }
+      expect(cache.size).toBe(0);
+    }
+  });
+
+  it("a visitor hook that throws in a preview renders the 500 page, no-store, with the protective headers", async () => {
     const cms = fakeCms();
     const cache = createTagCache();
     const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl, timeoutMs: 5000, retries: 0 });
-    let asked = 0;
-    const middleware = aroniaMiddleware(client, {
-      baseUrl: "https://cms.example.com",
-      fetch: cms.impl,
-      cache,
-      statistics: false,
-      deadlineMs: 5000,
-      visitor: () => {
-        asked++;
-        throw new Error("the visitor hook must not be asked in preview");
-      },
-    });
-    const context = contextFor(new Request("https://www.example.com/", { headers: { cookie: "aronia_preview=arp_abcdefghijklmnop" } }));
-    const response = (await middleware(context, async () => new Response("<h1>Draft home</h1>", { headers: { "content-type": "text/html" } }))) as Response;
-    expect(asked).toBe(0);
-    expect([response.status, await response.text()]).toEqual([200, "<h1>Draft home</h1>"]);
-    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
-    expect(cache.size).toBe(0);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const middleware = aroniaMiddleware(client, {
+        baseUrl: "https://cms.example.com",
+        fetch: cms.impl,
+        cache,
+        statistics: false,
+        deadlineMs: 5000,
+        visitor: () => {
+          throw new Error("sign-in lookup failed");
+        },
+      });
+      const request = new Request("https://www.example.com/", { headers: { cookie: `aronia_preview=${VALID_PREVIEW}` } });
+      const hookError = await (middleware(contextFor(request), async () => new Response("app")) as Promise<Response>).then(() => null, (e: unknown) => e);
+      expect(hookError).toBeInstanceOf(Error);
+      expect((hookError as Error).message).toBe("sign-in lookup failed");
+      const answer = (await middleware(contextFor(request), async () =>
+        new Response("<h1>Something went wrong</h1>", { status: 500, headers: { "content-type": "text/html" } }),
+      )) as Response;
+      expect([answer.status, await answer.text()]).toEqual([500, "<h1>Something went wrong</h1>"]);
+      expect(answer.headers.get("Cache-Control")).toContain("no-store");
+      expect(answer.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(answer.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self'");
+      expect(log).toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("[timing] a signed-in visitor's request neither reads from nor fills the shared page cache", async () => {

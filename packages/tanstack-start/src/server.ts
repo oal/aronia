@@ -88,7 +88,7 @@ export interface RequestOptions {
   site?: string;
   /** The response header that carries cache tags. Default `Cache-Tag`. */
   tagHeader?: string;
-  /** A fetch implementation for the preview check. Defaults to the global `fetch`. */
+  /** A fetch implementation for the preview check (and the handler's preview routes). Defaults to the global `fetch`. */
   fetch?: typeof fetch;
   /** `Cache-Control` for published pages. Default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`: a CDN (or the page cache) keeps them until a publish purges them. */
   cacheControl?: string;
@@ -113,10 +113,15 @@ export interface RequestOptions {
   deadlineMs?: number;
 }
 
-/** What a request handler's page view carries to the server functions it runs: its deadline and its visitor. */
+/** What a request handler's page view carries to the server functions it runs: its deadline, visitor and preview. */
 interface PageView {
   deadline: number | null;
   visitor: Visitor | null;
+  /**
+   * The request's preview: undefined until checked, null when there is none or the token was refused, or the
+   * checked session. When the handler has checked it, withRequest uses it rather than asking the CMS again.
+   */
+  preview: CheckedPreview | null | undefined;
 }
 
 /** The page view of the request being handled, set by aroniaHandler around the app's handler. */
@@ -232,9 +237,12 @@ export async function withRequest<S extends SchemaShape, T>(
     ...(options.fetch ? { fetch: options.fetch } : {}),
     ...(deadline === null ? {} : { timeoutMs: Math.max(1, deadline - Date.now()) }),
   };
-  const preview = await sessionOfRequest(baseUrl, () => previewSessionOf(getRequestHeader("cookie"), previewOptions)).catch((error: unknown) => {
-    throw withoutAddress(error, baseUrl);
-  });
+  // The handler checked the preview for the whole request when it was given a preview cookie.
+  const preview = view?.preview !== undefined
+    ? view.preview
+    : await sessionOfRequest(baseUrl, () => previewSessionOf(getRequestHeader("cookie"), previewOptions)).catch((error: unknown) => {
+      throw withoutAddress(error, baseUrl);
+    });
   const tags = createTagCollector();
   // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect, a not-found or gone is (each
   // tagged, so a publish purges it).
@@ -448,11 +456,17 @@ export interface AroniaHandlerOptions {
    * The signed-in visitor a request reads for (docs/spec/07-frontend.md#members-only-content), from the app's own
    * sign-in: the visitor's visibility groups (`{ groups }`, or `{ groups: [] }` for one in no group; the client needs a
    * read token holding them), or `null`/`undefined` for a visitor who isn't signed in (public content only, never the
-   * read token's groups). It is asked once per request, before the page cache: a signed-in visitor's request neither
-   * reads from nor fills the shared page cache, and its page is `private`. Its answer reaches `loadPage` and
-   * `withRequest` of that request unless they name a visitor themselves.
+   * read token's groups). It is asked once per request, before the page cache, also when a preview cookie is present
+   * (a valid preview still reads its token's stack; the hook's answer is what the page reads as when the token is
+   * refused, and narrows how the response may be cached). A signed-in visitor's request neither reads from nor fills
+   * the shared page cache, and its answer is `private, max-age=0` unless already `private` or `no-store` (and
+   * `no-store` for an error page). Its answer reaches `loadPage` and `withRequest` of that request unless they name a
+   * visitor themselves. If the hook throws, the answer is 500 with `no-store` and the protective headers, never the
+   * cached public page.
    */
   visitor?: (request: Request) => Visitor | null | undefined | Promise<Visitor | null | undefined>;
+  /** A fetch implementation for the preview check (and the handler's preview routes). Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
 }
 
 /**
@@ -554,7 +568,7 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     return new Response(html, { status: response.status, statusText: response.statusText, headers });
   };
   /** The protective headers, put on last: they depend on the request, and the page may come from the cache. */
-  const secured = async (request: Request, rendered: Response, inPreview: boolean): Promise<Response> => {
+  const secured = async (request: Request, rendered: Response, inPreview: boolean, preview: CheckedPreview | null = null): Promise<Response> => {
     const headers = new Headers(rendered.headers);
     const named = headers.get(ADMIN_HEADER);
     const listed = headers.get(SCRIPTS_HEADER);
@@ -563,8 +577,9 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     headers.delete(SCRIPTS_HEADER);
     let adminOrigin = named === "none" ? null : named;
     if (named === null && inPreview && isHtml(rendered)) {
-      // A page that read nothing for its request (an error before it could): whose pane this is has to be asked.
-      adminOrigin = (await previewSessionOfRequest(request, { baseUrl: cmsAddress }).catch(() => null))?.session.adminOrigin ?? null;
+      // A page that read nothing for its request (an error before it could): whose pane this is comes from the
+      // preview session the handler checked (null when the token was refused).
+      adminOrigin = preview?.session.adminOrigin ?? null;
     }
     // The scripts of an encoded page, or of one only its headers were asked for, aren't known, and a policy without them would block them.
     let policy = allow && (development || !(isEncoded(rendered) || listed === UNREAD)) ? contentSecurityPolicy(allow, { scriptHashes, development }) : null;
@@ -584,6 +599,7 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       baseUrl: cmsAddress,
       ...(options.previewPath ? { basePath: options.previewPath } : {}),
       ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
     });
     if (preview) return preview;
     const publicUrl = new URL(request.url);
@@ -607,20 +623,25 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     const site = options.site ?? null;
     const collected = await collector?.handle(request, { publicUrl, site: async () => site, preview: inPreview });
     if (collected) return collected;
+    /** A failure before the page renders: the protective headers, `no-store` and a short HTML body. */
+    const failure = (message: string, error: unknown): Promise<Response> => {
+      const { console } = globalThis as { console?: { error(...data: unknown[]): void } };
+      console?.error(message, error);
+      const body = new Response(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Something went wrong</title></head><body><h1>Something went wrong</h1></body></html>",
+        { status: 500, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+      );
+      return secured(request, capped(body), inPreview, null);
+    };
     // A visitor the hook names is read for privately: their request neither reads from nor fills the shared page cache.
-    // In preview the token says what is read and the answer is private, no-store, so the hook isn't asked.
+    // The hook is always asked, even with a preview cookie: a valid preview still reads its token's stack, while the
+    // hook's answer is what the page reads as when the token is refused and narrows how the answer may be cached.
     let visitor: Visitor | null = null;
-    if (!inPreview && options.visitor) {
+    if (options.visitor) {
       try {
         visitor = (await options.visitor(request)) ?? null;
       } catch (error) {
-        const { console } = globalThis as { console?: { error(...data: unknown[]): void } };
-        console?.error("Aronia: the visitor hook failed.", error);
-        const failure = new Response(
-          "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Something went wrong</title></head><body><h1>Something went wrong</h1></body></html>",
-          { status: 500, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
-        );
-        return secured(request, capped(failure), inPreview);
+        return failure("Aronia: the visitor hook failed.", error);
       }
     }
     const signedIn = visitor !== null;
@@ -635,26 +656,53 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
         headers.set(SITE_HEADER, options.site!);
         return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
       };
-    // Every server function this request runs shares the page view's deadline and visitor.
-    const response = await pageViews.run({ deadline, visitor }, async () =>
-      cache && !inPreview && !signedIn ? await cache.handle(request, render, { deadline }) : await render(request));
-    // Outside the cache, so a page it answers counts too.
-    collector?.page(request, response, { publicUrl, site, preview: inPreview });
-    // A signed-in visitor's answer is theirs alone: private, max-age=0 unless already private or no-store; an error
-    // page (500, 503, …) is no-store whatever a read set earlier.
-    const visitorCache = (rendered: Response): Response => {
-      if (!signedIn) return rendered;
-      const current = rendered.headers.get("Cache-Control");
-      const noStore = /\bno-store\b/i.test(current ?? "");
-      const isPrivate = noStore || /\bprivate\b/i.test(current ?? "");
-      const isError = rendered.status >= 400 && rendered.status !== 404 && rendered.status !== 410;
-      const wanted = isError ? (noStore ? null : "no-store") : isPrivate ? null : "private, max-age=0";
-      if (wanted === null) return rendered;
-      const headers = new Headers(rendered.headers);
-      headers.set("Cache-Control", wanted);
-      return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
-    };
-    return secured(request, capped(visitorCache(response)), inPreview);
+    // The request's preview, checked once for the whole request: undefined until checked, null when refused or out of
+    // preview, the session when valid. A server function uses it from the page view instead of asking again.
+    const view: PageView = { deadline, visitor, preview: inPreview ? undefined : null };
+    return await pageViews.run(view, async () => {
+      if (inPreview) {
+        try {
+          view.preview = await previewSessionOfRequest(request, {
+            baseUrl: cmsAddress,
+            ...(options.fetch ? { fetch: options.fetch } : {}),
+            ...(deadline === null ? {} : { timeoutMs: Math.max(1, deadline - Date.now()) }),
+          });
+        } catch (error) {
+          return failure("Aronia: checking the preview token failed.", error);
+        }
+      }
+      // Every server function this request runs shares the page view's deadline, visitor and preview.
+      const response = cache && !inPreview && !signedIn ? await cache.handle(request, render, { deadline }) : await render(request);
+      // Outside the cache, so a page it answers counts too.
+      collector?.page(request, response, { publicUrl, site, preview: inPreview });
+      // The final answer's cacheability:
+      // - a valid preview is always private, no-store;
+      // - a request with a refused preview cookie is never public: at least private, max-age=0;
+      // - a signed-in visitor's answer is private, max-age=0 unless already private or no-store;
+      // - an error page (500, 503, …) is no-store.
+      const finalCache = (rendered: Response): Response => {
+        const current = rendered.headers.get("Cache-Control");
+        const noStore = /\bno-store\b/i.test(current ?? "");
+        const isPrivate = noStore || /\bprivate\b/i.test(current ?? "");
+        const isError = rendered.status >= 400 && rendered.status !== 404 && rendered.status !== 410;
+        let wanted: string | null = null;
+        if (inPreview) {
+          if (view.preview != null) wanted = "private, no-store";
+          else if (isError) wanted = noStore ? null : "no-store";
+          else if (!noStore) wanted = "private, max-age=0";
+        } else if (signedIn) {
+          if (isError) wanted = noStore ? null : "no-store";
+          else if (!isPrivate) wanted = "private, max-age=0";
+        } else if (isError && !noStore) {
+          wanted = "no-store";
+        }
+        if (wanted === null) return rendered;
+        const headers = new Headers(rendered.headers);
+        headers.set("Cache-Control", wanted);
+        return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
+      };
+      return secured(request, capped(finalCache(response)), inPreview, view.preview ?? null);
+    });
   };
 }
 

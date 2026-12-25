@@ -47,11 +47,12 @@ public sealed class SiteReaders(QueryEngine engine, SchemaRegistry registry, Rea
     /// the same way without starting. What the read started goes on without this reader.
     /// </param>
     /// <param name="limit">The limit behind <paramref name="cancellationToken"/>, for the <see cref="PageTimeoutException"/>'s message; default when unknown.</param>
-    public SiteReader Open(ReadScope scope, string? locale = null, ReadIncludes? includes = null, CancellationToken cancellationToken = default, TimeSpan limit = default)
+    /// <param name="requestAborted">The visitor's own cancellation (the request was aborted): it stops the reader's waits too, as a plain cancellation, never as a timeout.</param>
+    public SiteReader Open(ReadScope scope, string? locale = null, ReadIncludes? includes = null, CancellationToken cancellationToken = default, TimeSpan limit = default, CancellationToken requestAborted = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
         var view = scope.View ?? registry.View;
-        return new SiteReader(engine, ModelOf(view), registry, clock, scope with { View = view, Typed = true }, locale, includes ?? ReadIncludes.None, cancellationToken, limit);
+        return new SiteReader(engine, ModelOf(view), registry, clock, scope with { View = view, Typed = true }, locale, includes ?? ReadIncludes.None, cancellationToken, limit, requestAborted);
     }
 
     /// <summary>Checks declared includes against the model: throws for one that names no reference. For startup; reads check what they use too.</summary>
@@ -81,6 +82,7 @@ public sealed class SiteReader
     private readonly string? _requested;
     private readonly CancellationToken _cancellation;
     private readonly TimeSpan _limit;
+    private readonly CancellationToken _requestAborted;
 
     private readonly HashSet<string> _tags = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
@@ -88,13 +90,14 @@ public sealed class SiteReader
     private bool _failed;
     private bool _cacheable = true;
 
-    internal SiteReader(QueryEngine engine, ReadModel model, SchemaRegistry registry, TimeProvider clock, ReadScope scope, string? locale, ReadIncludes includes, CancellationToken cancellationToken = default, TimeSpan limit = default)
+    internal SiteReader(QueryEngine engine, ReadModel model, SchemaRegistry registry, TimeProvider clock, ReadScope scope, string? locale, ReadIncludes includes, CancellationToken cancellationToken = default, TimeSpan limit = default, CancellationToken requestAborted = default)
     {
         _engine = engine;
         _clock = clock;
         _includes = includes;
         _cancellation = cancellationToken;
         _limit = limit;
+        _requestAborted = requestAborted;
         Model = model;
         Registry = registry;
         Scope = scope;
@@ -442,7 +445,9 @@ public sealed class SiteReader
     /// </summary>
     private async ValueTask<QueryResult> Limited(Func<ValueTask<QueryResult>> read, CancellationToken cancellationToken)
     {
-        using var linked = _cancellation.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellation) : null;
+        using var linked = _cancellation.CanBeCanceled || _requestAborted.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellation, _requestAborted)
+            : null;
         var token = linked?.Token ?? cancellationToken;
         if (!token.CanBeCanceled)
         {
@@ -465,11 +470,14 @@ public sealed class SiteReader
         }
     }
 
-    /// <summary>What a stopped read throws: a <see cref="PageTimeoutException"/> when the reader's own limit ended it, else the cancellation.</summary>
+    /// <summary>
+    /// What a stopped read throws: a <see cref="PageTimeoutException"/> when the reader's own limit ended it, else
+    /// the cancellation (the visitor left, or the caller's token was cancelled).
+    /// </summary>
     private Exception Stopped(CancellationToken token, Exception? inner = null) =>
-        _cancellation.IsCancellationRequested
+        _cancellation.IsCancellationRequested && !_requestAborted.IsCancellationRequested
             ? new PageTimeoutException(_limit, inner ?? new OperationCanceledException(token))
-            : new OperationCanceledException(token);
+            : new OperationCanceledException("The read was cancelled.", inner, token);
 
     /// <summary>A read's answer, once its tags are kept.</summary>
     private async Task<QueryResult> Track(Func<ValueTask<QueryResult>> read, CancellationToken cancellationToken = default)

@@ -1,13 +1,17 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Aronia.Content;
 using Aronia.Hosting;
 using Aronia.Operations;
 using Aronia.Query;
 using Aronia.Razor.Tests.Site;
+using Aronia.Reading;
 using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestStorage;
@@ -29,19 +33,27 @@ public sealed class PageDeadlineTests
         ["Aronia:PageCache:Megabytes"] = "8",
     };
 
-    private static Task<AroniaTestHost> StartAsync(HangSwitch hang, TimeSpan? pageTimeout = null, params string[] more) =>
+    private static Task<AroniaTestHost> StartAsync(HangSwitch hang, TimeSpan? pageTimeout = null, Action<RazorSiteOptions>? configure = null,
+        Action<AroniaBuilder>? services = null, bool listen = false, params string[] more) =>
         SiteHost.StartAsync(
-            configure: o => o.PageTimeout = pageTimeout ?? TimeSpan.FromMilliseconds(300),
+            configure: o =>
+            {
+                o.PageTimeout = pageTimeout ?? TimeSpan.FromMilliseconds(300);
+                configure?.Invoke(o);
+            },
             configuration: SiteHost.Public,
             more: cms =>
             {
                 cms.Services.AddSingleton<IStorage>(sp => new HangingStorage(TestDb.StorageOf(sp), hang));
-            }).SeededAsync(more);
+                services?.Invoke(cms);
+            },
+            listen: listen).SeededAsync(more);
 
     /// <summary>A host in the test environment (the error page, not the developer's), seeded, with the page cache following.</summary>
-    private static async Task<AroniaTestHost> ProductionAsync(HangSwitch hang, TimeSpan? pageTimeout = null, params string[] more)
+    private static async Task<AroniaTestHost> ProductionAsync(HangSwitch hang, TimeSpan? pageTimeout = null, Action<RazorSiteOptions>? configure = null,
+        Action<AroniaBuilder>? services = null, bool listen = false, params string[] more)
     {
-        var seeded = await StartAsync(hang, pageTimeout, more);
+        var seeded = await StartAsync(hang, pageTimeout, configure, services, listen, more);
         var host = await seeded.RestartAsync(Production());
         await host.Services.GetRequiredService<PageCacheFollower>().FollowAsync(TestContext.Current.CancellationToken);
         return host;
@@ -188,15 +200,16 @@ public sealed class PageDeadlineTests
     }
 
     [Fact]
-    public async Task A_template_that_catches_the_timeout_itself_still_does_not_have_its_page_kept()
+    public async Task A_template_that_catches_the_timeout_itself_still_answers_the_503_error_page_and_keeps_nothing()
     {
         var hang = new HangSwitch { HangRoute = false, HangDocumentsFrom = 1 };
         await using var host = await ProductionAsync(hang);
         hang.Enabled = true;
 
+        var started = Stopwatch.StartNew();
         var reply = await host.GetAsync("/en?caught");
-        Assert.Equal(HttpStatusCode.OK, reply.Status);
-        Assert.Contains("<p id=\"caught\">The stories took too long.</p>", reply.Text, StringComparison.Ordinal);
+        started.Stop();
+        await AssertErrorPageAsync(Task.FromResult(reply), started);
         Assert.Equal("no-store", reply.Header("Cache-Control"));
         Assert.Null(reply.Header("X-Aronia-Cache"));
         Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
@@ -222,7 +235,7 @@ public sealed class PageDeadlineTests
     }
 
     [Fact]
-    public async Task A_lock_held_on_the_SQLite_file_still_answers_the_page_at_the_limit()
+    public async Task A_write_lock_held_on_the_SQLite_file_only_checks_that_the_page_ends()
     {
         Assert.SkipUnless(SqliteTestStorage.Selected, "A file lock held by another connection is the SQLite storage's own case.");
         var hang = new HangSwitch();
@@ -253,6 +266,162 @@ public sealed class PageDeadlineTests
         var reply = await host.GetAsync("/en/jam");
         Assert.Equal(HttpStatusCode.OK, reply.Status);
         Assert.Contains("<h1>Jam</h1>", reply.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_read_in_a_template_given_the_page_token_ends_in_the_503_error_page_and_the_next_request_has_the_content()
+    {
+        for (var raw = 0; raw < 2; raw++)
+        {
+            var hang = new HangSwitch { HangRoute = false, HangDocumentsFrom = raw == 0 ? 1 : 0 };
+            await using var host = await ProductionAsync(hang, more: SiteHost.Page("plain", "simple", "home", "Simple"));
+            hang.Enabled = true;
+
+            var started = Stopwatch.StartNew();
+            // raw == 0: the template's own query given SiteRequest.CancellationToken. raw == 1: an app's own wait given
+            // it, whose OperationCanceledException Blazor ignores and the page finishes rendering after the limit.
+            var reply = await host.GetAsync(raw == 0 ? "/en/simple?own-token" : "/en/simple?raw-token");
+            started.Stop();
+
+            await AssertErrorPageAsync(Task.FromResult(reply), started);
+            Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
+
+            hang.Enabled = false;
+            hang.Release();
+            var next = await host.GetAsync("/en/simple");
+            Assert.Equal(HttpStatusCode.OK, next.Status);
+            Assert.Contains("<h1>Simple</h1>", next.Text, StringComparison.Ordinal);
+            Assert.Equal("miss", next.Header("X-Aronia-Cache"));
+        }
+    }
+
+    [Fact]
+    public async Task A_refused_preview_cookie_is_never_public_and_still_reads_as_the_visitor()
+    {
+        var asked = 0;
+        void Visitors(RazorSiteOptions o) => o.VisitorGroups = context =>
+        {
+            asked++;
+            return ValueTask.FromResult<IReadOnlyCollection<string>?>(context.Request.Headers["X-Test-Groups"] is [{ } groups] ? groups.Split(',', StringSplitOptions.RemoveEmptyEntries) : null);
+        };
+        await using var host = await ProductionAsync(new HangSwitch(), pageTimeout: TimeSpan.FromSeconds(5), configure: Visitors);
+        const string Expired = "aronia_preview=arp_expiredexpired12";
+
+        var anonymous = await host.GetAsync("/en/jam", headers: ("Cookie", Expired));
+        Assert.Equal((HttpStatusCode.OK, "private, max-age=0", (string?)null), (anonymous.Status, anonymous.Header("Cache-Control"), anonymous.Header("X-Aronia-Cache")));
+        Assert.Contains("<h1>Jam</h1>", anonymous.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Inside: Jam", anonymous.Text, StringComparison.Ordinal);
+
+        asked = 0;
+        var member = await host.GetAsync("/en/jam", null, null, ("Cookie", Expired), ("X-Test-Groups", "members"));
+        Assert.Equal((HttpStatusCode.OK, "private, max-age=0", (string?)null), (member.Status, member.Header("Cache-Control"), member.Header("X-Aronia-Cache")));
+        Assert.Contains("Inside: Jam", member.Text, StringComparison.Ordinal);
+        Assert.True(asked > 0, "the visitor hook was asked for a refused preview");
+        Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
+
+        // A route that sets a public Cache-Control itself is still never public with a refused preview cookie.
+        var publicOne = await host.GetAsync("/en?cache=public,%20max-age=600", headers: ("Cookie", Expired));
+        Assert.Equal((HttpStatusCode.OK, "private, max-age=0"), (publicOne.Status, publicOne.Header("Cache-Control")));
+        Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
+    }
+
+    [Fact]
+    public async Task A_visitor_hook_that_throws_in_a_preview_with_a_refused_token_answers_the_500_page()
+    {
+        void Visitors(RazorSiteOptions o) => o.VisitorGroups = context => throw new InvalidOperationException("sign-in lookup failed");
+        await using var host = await ProductionAsync(new HangSwitch(), pageTimeout: TimeSpan.FromSeconds(5), configure: Visitors);
+        var reply = await host.GetAsync("/en/jam", headers: ("Cookie", "aronia_preview=arp_expiredexpired12"));
+        Assert.Equal((HttpStatusCode.InternalServerError, "no-store", "nosniff"), (reply.Status, reply.Header("Cache-Control"), reply.Header("X-Content-Type-Options")));
+        Assert.Equal("frame-ancestors 'self'", reply.Header("Content-Security-Policy"));
+        Assert.Contains("Something went wrong", reply.Text, StringComparison.Ordinal);
+        Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
+    }
+
+    [Fact]
+    public async Task A_valid_preview_cookie_is_private_no_store_and_does_not_ask_the_visitor_hook()
+    {
+        var asked = 0;
+        await using var host = await SiteHost.StartAsync(
+            configure: o =>
+            {
+                o.PageTimeout = TimeSpan.FromSeconds(5);
+                o.VisitorGroups = context =>
+                {
+                    asked++;
+                    return ValueTask.FromResult<IReadOnlyCollection<string>?>(null);
+                };
+            },
+            configuration: new Dictionary<string, string?>(SiteHost.Public) { ["Aronia:PageCache:Megabytes"] = "8" }).SeededAsync();
+        var made = await host.SendAsync("preview-tokens", new System.Text.Json.Nodes.JsonObject { ["site"] = "main", ["shared"] = true });
+        Assert.Equal(HttpStatusCode.Created, made.Status);
+        var previewToken = (string)made.Json["secret"]!;
+
+        asked = 0;
+        var preview = await host.GetAsync("/en/jam", headers: ("Cookie", $"aronia_preview={previewToken}"));
+        Assert.Equal((HttpStatusCode.OK, "private, no-store", (string?)null), (preview.Status, preview.Header("Cache-Control"), preview.Header("X-Aronia-Cache")));
+        Assert.Contains("Jam", preview.Text, StringComparison.Ordinal);
+        Assert.Equal(0, asked);
+        Assert.Equal(0, host.Services.GetRequiredService<PageCache>().Count);
+        // A route's own public Cache-Control is overridden by a valid preview too.
+        var publicOne = await host.GetAsync("/en?cache=public,%20max-age=600", headers: ("Cookie", $"aronia_preview={previewToken}"));
+        Assert.Equal((HttpStatusCode.OK, "private, no-store"), (publicOne.Status, publicOne.Header("Cache-Control")));
+        Assert.Equal(0, asked);
+    }
+
+    [Fact]
+    public void A_visitor_who_left_is_not_handled_as_a_failure_at_the_limit_too()
+    {
+        var timeout = new PageTimeoutException(TimeSpan.FromSeconds(1));
+        var present = new DefaultHttpContext();
+        var left = new DefaultHttpContext { RequestAborted = new CancellationToken(canceled: true) };
+        Assert.True(SitePages.Handles(present, timeout));
+        Assert.False(SitePages.Handles(left, timeout));
+        Assert.False(SitePages.Handles(left, new OperationCanceledException(left.RequestAborted)));
+        Assert.True(SitePages.Handles(present, new InvalidOperationException("failed")));
+    }
+
+    [Fact]
+    public async Task A_visitor_who_leaves_during_a_hang_is_not_logged_as_a_failed_page()
+    {
+        foreach (var path in new[] { "/en", "/en/simple?own-token", "/en/simple?raw-token" })
+        {
+            var logs = new CollectingLogs();
+            var hang = new HangSwitch { HangRoute = false, HangDocumentsFrom = path.Contains("raw-token", StringComparison.Ordinal) ? 0 : 1 };
+            await using var host = await ProductionAsync(
+                hang,
+                pageTimeout: TimeSpan.FromSeconds(5),
+                services: cms => cms.Services.AddSingleton<ILoggerProvider>(logs),
+                listen: true,
+                more: SiteHost.Page("plain", "simple", "home", "Simple"));
+            hang.Enabled = true;
+            using var client = new HttpClient { BaseAddress = host.Address };
+            using var leaving = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+            var reply = client.GetAsync(path, leaving.Token);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reply);
+            // Let the request's abort reach the site and its render finish.
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            Assert.DoesNotContain(logs.Lines, line => line.Contains("failed to render", StringComparison.Ordinal));
+            hang.Enabled = false;
+            hang.Release();
+        }
+    }
+
+    private sealed class CollectingLogs : ILoggerProvider, ILogger
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Enqueue(formatter(state, exception));
+
+        public void Dispose()
+        {
+        }
     }
 
     [Fact]
