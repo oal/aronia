@@ -390,9 +390,10 @@ the last line. `--base <ref>` overrides the base; a missing base is an error. A 
 looking for changes), takes a per-worktree lock and waits for any steps of a previous gate in that worktree, and
 rechecks HEAD, tree and clean status. Its queue and last results live under the git common directory, shared by all
 worktrees of one clone, not the whole machine: `ARONIA_GATE_SLOTS` (default 3) limits concurrent steps, a slot is held
-only while a step runs, memory is rechecked after winning a slot (16 GB available, with a printed line while waiting),
-and queue/run times are reported separately. A supervisor per step holds a shared active lock, inherits the locks the step
-and gate hold (its slot, named and port locks, and the full-gate lock), and stops its process group (TERM, grace, KILL)
+only while a step runs, memory is rechecked after winning a slot (with a printed line while waiting): 16 GB available on
+the computer, and 8 GB, or half the limit where that is less, within each cgroup v2 memory limit it can see on the session
+it runs in (a desktop's memory guard ends whole sessions that go over theirs), and queue/run times are reported
+separately. A supervisor per step holds a shared active lock, inherits the locks the step and gate hold (its slot, named and port locks, and the full-gate lock), and stops its process group (TERM, grace, KILL)
 when the gate dies in any way (SIGKILL or SIGHUP included) or it is signalled itself, so no lock is freed and another
 gate cannot start until it is gone; lock descriptors never leak into children. Build and `pnpm install`/`pnpm
 build` are worktree-local and always rerun; each other result is recorded atomically as the step finishes, with its

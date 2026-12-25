@@ -227,6 +227,13 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   from configuration an `IUnencryptedConnections` (the startup warning, [09](docs/spec/09-security.md#unencrypted-connections)).
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
+- A host publish is portable unless it names its platform: `-p:PublishFor=linux-x64` (restore and publish both) sets
+  `RuntimeIdentifier` in the host's project and compiles ahead with ReadyToRun, and the output runs only there (musl and arm64 are
+  other platforms) ([02](docs/spec/02-architecture.md#starting-faster-readytorun); Razor sample 724 → 493 ms to ready on a quiet machine, [numbers](docs/perf/v1.md#readytorun)). The samples'
+  lock files have `linux-x64` and `linux-arm64` sections, so their hosts list both in `RuntimeIdentifiers` (another platform in a
+  locked restore must be listed too) and turn runtime pack downloads off without a platform. The template lists none, so a plain
+  restore there is as before. A change to these lines is a change to the three projects. `-r` on the command line reaches the
+  referenced projects and rewrites their lock files: don't commit that.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
   packages build to `dist/` with `tsc`, the front end with Vite) and `pnpm test` (typecheck + Vitest in each
   project; it needs `pnpm build` first, because the front end typechecks against the packages' `dist/`). Commit
@@ -645,6 +652,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
+- A listing has two shapes ([05](docs/spec/05-storage.md#read-model-query-api), [numbers](docs/perf/listing-ranges.md)): merged from index ranges (published,
+  named types, sorted by something an index gives, within `MaxRanges` and `MaxRangeTerms`), or one statement over every match. `DocumentQuery.RangeTypes` chooses; each provider's `QuerySql` has one of each
+  (`Merged`, `ReadRanges`). A change to how listings read is a change to both shapes on both providers: `ListingProperties` holds them to each other and to
+  an in-memory reference, `ListingRangeTests` and the SQLite `ListingTests` count blocks and steps.
 - Reads that don't need each other's answers go in one round trip: `IQueryStore.TogetherAsync` (one batch on one connection on Postgres, in order on
   SQLite), or `DocumentShaper.Alongside` for one that can go with the shaper's next read. Don't start tasks for them inside the engine: a read never
   holds a connection while it waits for another, and nothing it started may outlive it. What a session of `BeginQueryReadAsync` needs of the query store it

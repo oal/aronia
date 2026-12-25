@@ -440,7 +440,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     public async ValueTask<DocumentPage> QueryDocumentsAsync(DocumentQuery query, CancellationToken ct)
     {
         var (page, count, parameters) = QuerySql.Compile(query);
-        return await PageAsync(page, count, parameters, query.Sort.Count, ct, QuerySql.WalksStackTree(query) ? "SET LOCAL jit = off" : null).ConfigureAwait(false);
+        return await PageAsync(page, count, parameters, query.Sort.Count, ct, QuerySql.WalksStackTree(query) ? "SET LOCAL jit = off" : null,
+            // A merged page's ranges are estimated far above what they read, so Postgres would compile it for longer than it runs.
+            withoutJit: query.RangeTypes is not null).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<ValueCountRow>> CountValuesAsync(ValueCountQuery query, CancellationToken ct)
@@ -475,11 +477,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     }
 
     private async ValueTask<DocumentPage> PageAsync(string page, string? count, IReadOnlyList<NpgsqlParameter> parameters, int sortValues, CancellationToken ct,
-        string? prelude = null)
+        string? prelude = null, bool withoutJit = false)
     {
         try
         {
-            return await ReadPageAsync(page, count, parameters, sortValues, ct, prelude).ConfigureAwait(false);
+            return await ReadPageAsync(page, count, parameters, sortValues, ct, prelude, withoutJit).ConfigureAwait(false);
         }
         catch (Exception ex) when (Timeout(ex, ct) is { } problem)
         {
@@ -488,7 +490,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     }
 
     private async ValueTask<DocumentPage> ReadPageAsync(string page, string? count, IReadOnlyList<NpgsqlParameter> parameters, int sortValues, CancellationToken ct,
-        string? prelude = null)
+        string? prelude, bool withoutJit)
     {
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         // One snapshot for the page and its count; a page alone is one statement, and needs no transaction (whose end is a round trip).
@@ -502,6 +504,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             {
                 batch.BatchCommands.Add(new NpgsqlBatchCommand(setting));
             }
+            if (withoutJit)
+            {
+                // For the batch's own transaction, which needs no BEGIN or COMMIT of its own (SET LOCAL would warn outside one).
+                batch.BatchCommands.Add(new NpgsqlBatchCommand("SELECT set_config('jit', 'off', true)"));
+            }
             var command = new NpgsqlBatchCommand(page);
             command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
             batch.BatchCommands.Add(command);
@@ -514,6 +521,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             }
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+            if (withoutJit)
+            {
+                await reader.NextResultAsync(ct).ConfigureAwait(false);
+            }
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
                 var values = new string?[sortValues];

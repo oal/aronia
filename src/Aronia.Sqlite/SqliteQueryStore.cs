@@ -420,8 +420,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     public ValueTask<DocumentPage> QueryDocumentsAsync(DocumentQuery query, CancellationToken ct) =>
         ReadAsync(query.Source, db =>
         {
-            var (page, count, parameters) = QuerySql.Compile(db, query);
-            var items = db.List(page, r =>
+            DocumentHit Map(SqliteDataReader r)
             {
                 var values = new string?[query.Sort.Count];
                 for (var i = 0; i < values.Length; i++)
@@ -429,8 +428,20 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                     values[i] = r.GetText(6 + i);
                 }
                 return MapHit(r) with { SortValues = values };
-            }, parameters);
-            return new DocumentPage(items, count is null ? null : db.List(count, r => r.GetInt64(0), parameters)[0]);
+            }
+            // The two shapes of a page (DocumentQuery.RangeTypes): merged from index ranges, or one statement over all matches.
+            if (query.RangeTypes is { } types)
+            {
+                var merged = QuerySql.ReadRanges(db, query, types, Map);
+                if (!query.Count)
+                {
+                    return new DocumentPage(merged, null);
+                }
+                var (counted, values) = QuerySql.CompileCount(db, query);
+                return new DocumentPage(merged, db.List(counted, r => r.GetInt64(0), values)[0]);
+            }
+            var (page, count, parameters) = QuerySql.Compile(db, query);
+            return new DocumentPage(db.List(page, Map, parameters), count is null ? null : db.List(count, r => r.GetInt64(0), parameters)[0]);
         }, ct);
 
     public ValueTask<TreePage> GetTreePageAsync(TreeQuery query, CancellationToken ct) => ReadAsync(query.Source, db => new TreeWalk(db, query).Read(), ct);
