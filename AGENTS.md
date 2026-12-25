@@ -919,6 +919,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `Aronia:PageCache:Megabytes` is set): it keeps what `Cache-Control` lets any shared cache keep and has no rule about content. What a page reads must be in
   `SiteReader.CacheTags`, and what a write changes in its event's tags, or a kept page goes stale. A page takes its ticket (`Begin`) before its first read. The follower
   only reads (`IEventLog.ReadTagsAsync`, both providers), so it is a site-only host's second loop. `PageCacheTests` call `FollowAsync` after a publish.
+  Requests that arrive while a page renders wait for it (`PageCache.Turn`; `createTagCache`'s renders in `packages/client/src/cache.ts`), and are only
+  ever given what the cache kept, never the render's answer: keep it so. `PageCacheRenderTests` and `cache-renders.test.ts` hold them with barriers
+  (`RenderGate`), without sleeps.
 - `samples/Example.Razor` is the sample site in Razor: the CMS, the admin and the site in one host, over `samples/Example.Cms`'
   model, database and blobs (`dotnet run --project samples/Example.Razor`, http://localhost:5190). A change to what
   `samples/web` shows is a change to both: `scripts/e2e-razor.sh` (checks in `scripts/razor-e2e.mjs`) fails on any difference in

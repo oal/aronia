@@ -1243,6 +1243,13 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
   follows a publish later than its purge), one where a template caught a read that threw anything but a `badCursor` refusal, and requests of a user ASP.NET Core has signed in are too.
 - **Before turning it on,** check that no template shows one visitor something of their own (a name or a basket from a cookie), the app's own data, or the time, unless it
   sets `Cache-Control: private` or `no-store`. A CDN needs the same.
+- **One render at a time per page.** GETs that arrive while another GET renders the same page (same site, path, host and query) wait for it
+  and are answered from the cache, so a publish doesn't make everyone who asks at once render the page. They are never handed that render's answer, only
+  what the cache kept: a page that turns out not to be cacheable (`private`, a cookie, an error) is its own visitor's, and the others render their own.
+  A page read before a publish isn't kept, so those waiting render it again, one for all of them. They go on without a render that fails, or that has run
+  two seconds (a later request then takes its place); when its visitor leaves, one of them takes it over. A page whose last render couldn't be kept isn't
+  waited for. A campaign link waits, and never renders for others; previews, visitors with groups, signed-in users, `HEAD` requests and other host
+  names never wait.
 - **Publishing** drops the pages that read what changed, on every host, usually within milliseconds: each host follows the event log. It is at most about two seconds where
   no signal comes. A host that can't read the log stops answering from its cache after a minute.
 - **Bounds:** the page used longest ago goes first. A page over a quarter of the size isn't kept, and a path has at most eight variants by query, of which
@@ -2458,7 +2465,13 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   (`s:{site}` the whole site; `x:{site}` is an exact tag), and a page being rendered when one of its tags is purged
   (or its site, or any `s:` tag when its site isn't known) is sent but not kept. Purges are remembered only while
   renders are under way, bounded (20 000 tags); when that is full, the renders under way are refused rather than
-  keeping a possibly stale page. A cache in a shared store that an app writes itself has the same problem: record a
+  keeping a possibly stale page. GETs that arrive while another renders the page at the same host and key wait for it, at most two seconds, and
+  are answered only by what the cache kept: an answer that can't be kept (not 200, untagged, `private`, `no-store`, a cookie, too large) is never
+  another's, and releases them as soon as its headers say so. They render their own when the render fails or is slow (a later request takes a slow one's
+  place), one of them takes over when its visitor leaves or a purge made it stale, and a page whose last render couldn't be kept isn't waited for.
+  `HEAD` requests and bypassed ones never wait. Nothing is kept per key once a render ends (refusals are hashes in a table of fixed size). A kept page's
+  `If-None-Match` is answered 200 with its body: the adapters give pages no `ETag`, and a `304` would send the policy of the kept render's scripts to
+  a browser that holds another body. A cache in a shared store that an app writes itself has the same problem: record a
   ticket before reading and check it before writing, or a page written after one of its tags was purged stays until
   its ttl. Its record of purges belongs in the shared store too, since the webhook reaches one process only, and the
   check and the write in one atomic step. The TanStack Start adapter
