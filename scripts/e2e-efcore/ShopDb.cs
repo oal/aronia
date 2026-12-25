@@ -12,14 +12,18 @@ public sealed class Review
     public int Rating { get; set; }
 }
 
-/// <summary>The app's DbContext: its own tables in the "shop" schema (migrated with dotnet ef), Aronia's content beside them.</summary>
+/// <summary>The app's DbContext: its own tables (migrated with dotnet ef), Aronia's content beside them.</summary>
 public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options)
 {
     public DbSet<Review> Reviews => Set<Review>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasDefaultSchema("shop");
+        // In Postgres the app's tables have a schema of their own; SQLite has none (the app's tables have a file of their own).
+        if (Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) == true)
+        {
+            modelBuilder.HasDefaultSchema("shop");
+        }
         modelBuilder.Entity<Review>().ToTable("reviews");
     }
 }

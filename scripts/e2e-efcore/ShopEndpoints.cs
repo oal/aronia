@@ -1,3 +1,4 @@
+using System.Globalization;
 using Aronia;
 using Aronia.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -53,6 +54,14 @@ public static class ShopEndpoints
             .Select(d => new { heading = d.Field(a => a.Heading), lede = d.Field(a => a.Lede) })
             .ToListAsync());
 
+        // A field without a [Sortable] key: empty values last ascending and first descending, on both storages.
+        shop.MapGet("/articles/by-summary", async (bool? descending, ShopDb db) =>
+        {
+            var articles = db.Published<Article>(MainSite.Definition, "en");
+            var ordered = descending == true ? articles.OrderByDescending(d => d.Field(a => a.Summary)) : articles.OrderBy(d => d.Field(a => a.Summary));
+            return await ordered.Select(d => d.Field(a => a.Summary)).ToListAsync();
+        });
+
         shop.MapGet("/articles/without-summary", async (ShopDb db) => (await db.Published<Article>(MainSite.Definition, "en")
             .Where(d => d.Field(a => a.Summary) == null)
             .Select(d => d.Id)
@@ -92,6 +101,23 @@ public static class ShopEndpoints
             }
         });
 
+        // A write transaction of the app's, held open with content read inside it, until /hold/release: the CMS goes on writing
+        // meanwhile (on SQLite the app's BEGIN IMMEDIATE must not take Aronia's write lock).
+        TaskCompletionSource? release = null;
+        shop.MapGet("/hold", () => new { holding = release is { Task.IsCompleted: false } });
+        shop.MapPost("/hold/release", () => release?.TrySetResult());
+        shop.MapPost("/hold", async (ShopDb db) =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            db.Reviews.Add(new Review { Article = new Ref<Article>(Guid.NewGuid()), Rating = 1 });
+            await db.SaveChangesAsync();
+            var headings = await db.Published<Article>(MainSite.Definition, "en").Select(d => d.Field(a => a.Heading)).ToListAsync();
+            release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(60));
+            await transaction.CommitAsync();
+            return new { headings = headings.Count };
+        });
+
         // What the bridge refuses, as a real app meets it.
         shop.MapGet("/refused/{what}", (string what, ShopDb db) =>
         {
@@ -102,6 +128,9 @@ public static class ShopEndpoints
                 var sql = what switch
                 {
                     "decimal-sort" => products.OrderBy(d => d.Field(x => x.Price)).ToQueryString(),
+                    "decimal-sum" => products.Sum(d => d.Field(x => x.Price)).ToString(CultureInfo.InvariantCulture),
+                    "decimal-average" => products.Average(d => d.Field(x => x.Price)).ToString(CultureInfo.InvariantCulture),
+                    "length" => articles.Where(d => d.Field(a => a.Heading).Length > 3).ToQueryString(),
                     "starts-with" => articles.Where(d => d.Field(a => a.Heading).StartsWith("Hello")).ToQueryString(),
                     _ => throw new ArgumentOutOfRangeException(nameof(what)),
                 };
