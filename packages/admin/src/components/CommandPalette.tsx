@@ -54,8 +54,10 @@ interface Option {
   run: () => void | Promise<void>;
 }
 
-/** The types the palette offers to create: entries made on their own (not pages that need a parent, assets, singletons). */
-/** The types New … offers: entries and top-level pages, in the site the palette creates in (`[AllowedIn]`). */
+/**
+ * The types New … offers: entries and top-level pages, in the site chosen in the switcher (`[AllowedIn]`; null under
+ * All sites, where the create step picks or asks for the site).
+ */
 function quickTypes(model: FormModel | null, site: string | null): TypeDef[] {
   if (!model) return [];
   return [...model.types.values()].filter(
@@ -122,7 +124,7 @@ export function GlobalSearch({ initialOpen = false, initialText = "" }: { initia
           </Dialog>
         </Modal>
       </ModalOverlay>
-      {creating ? <QuickCreate type={creating} site={site} changeset={changeset} onClose={() => setCreating(null)} /> : null}
+      {creating ? <QuickCreate type={creating} site={scope} changeset={changeset} onClose={() => setCreating(null)} /> : null}
     </>
   );
 }
@@ -286,7 +288,7 @@ function PaletteBody({
       });
   }
   if (!address && mayRun(access.data, "entries.create")) {
-    for (const type of quickTypes(model, site)) {
+    for (const type of quickTypes(model, scope)) {
       const label = t("palette.new", { type: asNoun(typeLabel(model!, type.key)) });
       if (matches(label)) options.push({ id: `n:${type.key}`, group: "actions", label, icon: "plus", run: () => onCreate(type) });
     }

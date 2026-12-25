@@ -12,7 +12,8 @@ import { mayRun, useAccess, useApp, useSite } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, SelectField, TextInputField } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
-import { fieldLabel, parentTypesFor, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { fieldLabel, needsSite, parentTypesFor, referenceTargetAllowed, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { siteLabelOf } from "../model/site.js";
 import { isValidSlug, slugify } from "../model/slug.js";
 import { FormContext } from "./context.js";
 import type { Entry } from "./session.js";
@@ -41,14 +42,42 @@ export interface FixedParent {
   label: string;
 }
 
-/** The types Create new offers: the field's (every type when it names none), when this person may create entries at all; the core decides the rest. */
-export function creatableTypes(model: FormModel, targets: readonly string[], access: ReturnType<typeof useAccess>["data"]): TypeDef[] {
+/** Where a reference that may create its target sits: the open entry's site (null for a shared entry) and whether the reference is required. */
+export interface ReferenceScope {
+  site: string | null;
+  required: boolean;
+}
+
+/**
+ * The types Create new offers: the field's (every type when it names none), when this person may create entries at all,
+ * and only those the reference may point at (see `referenceTargetAllowed`); the core decides the rest.
+ */
+export function creatableTypes(
+  model: FormModel,
+  targets: readonly string[],
+  access: ReturnType<typeof useAccess>["data"],
+  reference?: ReferenceScope,
+): TypeDef[] {
   if (!mayRun(access, "entries.create")) return [];
   const keys = targets.length > 0 ? targets : [...model.types.keys()];
   return keys.flatMap((key) => {
     const type = model.types.get(key);
-    return type ? [type] : [];
+    if (!type) return [];
+    if (reference && !referenceTargetAllowed(type, reference.site, reference.required)) return [];
+    return [type];
   });
+}
+
+/**
+ * The sites an entry of the type may be in: the type's [AllowedIn] sites when it has them, else the sites the host
+ * serves; a type whose entries may be shared has none. The open entry's site is kept when the type allows it, even if
+ * the host's list isn't in yet.
+ */
+function sitesForType(type: TypeDef, siteIds: readonly string[], current: string | null): string[] {
+  if (!needsSite(type)) return [];
+  const list = type.sites ? [...type.sites] : [...siteIds];
+  if (current !== null && (type.sites ? type.sites.includes(current) : true) && !list.includes(current)) list.push(current);
+  return list;
 }
 
 /** A page a new one can go under: its id and how it is named in the list. */
@@ -190,7 +219,8 @@ export function CreateStep({
   /** The title to begin with (a search that found nothing). */
   title?: string | undefined;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const { api } = useApp();
   const form = useCreateScope(scope);
   const { sites } = useSite();
@@ -202,24 +232,37 @@ export function CreateStep({
   const fixed: ParentChoice | null = fixedParent ? { id: fixedParent.id ?? ROOT, label: fixedParent.label } : null;
   const [picked, setParent] = useState<ParentChoice | null>(null);
   const parent = fixed ?? picked;
+  const [pickedSite, setPickedSite] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   /** The entry made, once entries.create answered (a failed read after it doesn't make another). */
   const [made, setMade] = useState<{ id: string; locale: string | null; type: TypeDef } | null>(null);
   const attempt = useRef<{ key: string; input: string } | null>(null);
-  const site = form.site;
-  const siteScoped = type ? type.hasRoute || type.singleton : false;
+  // Which site the entry goes in: a type with [AllowedIn], a page, a singleton or a redirect always needs one. The
+  // only possible site is used; else the open entry's or switcher's site when the type allows it; else the site is
+  // chosen in the dialog.
+  const siteIds = type ? sitesForType(type, sites.map((s) => s.id), form.site) : [];
+  const oneSite = type && needsSite(type) && siteIds.length === 1 ? (siteIds[0] ?? null) : null;
+  const currentSite = form.site !== null && siteIds.includes(form.site) ? form.site : null;
+  const askSite = type !== undefined && needsSite(type) && oneSite === null && currentSite === null && siteIds.length > 1;
+  const chosenSite = askSite ? (pickedSite !== null && siteIds.includes(pickedSite) ? pickedSite : (siteIds[0] ?? null)) : null;
+  const entrySite = !type || !needsSite(type) ? null : (oneSite ?? currentSite ?? chosenSite);
   const titleDef = type?.titleField ? type.fields.find((f) => f.key === type.titleField && f.kind === "text") : undefined;
   const slugDef = type?.fields.find((f) => f.kind === "slug");
   const slugValue = slug ?? slugify(title);
   const slugInvalid = slugValue.length > 0 && !isValidSlug(slugValue);
-  const locale = type?.localized ? (form.locale ?? sites.find((s) => s.id === site)?.defaultLocale ?? null) : null;
+  const locale = type?.localized
+    ? ((form.site === entrySite ? form.locale : null) ?? sites.find((s) => s.id === entrySite)?.defaultLocale ?? form.locale ?? null)
+    : null;
   const parentTypes = useMemo(() => (type ? parentTypesFor(model, type) : []), [model, type]);
   const rootAllowed = type ? type.tree && type.parentTypes === null : false;
   useEffect(() => {
-    setParent(null);
+    setPickedSite(null);
     setError(null);
   }, [typeKey]);
+  useEffect(() => {
+    setParent(null);
+  }, [typeKey, entrySite]);
   if (!type) return <p className="muted">{t("picker.create.noTypes")}</p>;
   const needsParent = type.tree && parent === null;
   const locked = made !== null;
@@ -235,7 +278,7 @@ export function CreateStep({
         if (slugDef && slugValue.length > 0) fields[slugDef.key] = slugValue;
         const input = {
           type: type.key,
-          ...(siteScoped && site ? { site } : {}),
+          ...(entrySite ? { site: entrySite } : {}),
           ...(type.tree && parent && parent.id !== ROOT ? { parent: parent.id } : {}),
           ...(locale ? { locale } : {}),
           ...(form.changeset ? { changeset: form.changeset } : { target: "shared" }),
@@ -271,6 +314,14 @@ export function CreateStep({
         ) : (
           <p className="muted">{t("picker.create.of", { type: typeLabel(model, type.key) })}</p>
         )}
+        {askSite && entrySite !== null ? (
+          <SelectField
+            label={t("picker.create.site")}
+            value={entrySite}
+            onChange={setPickedSite}
+            options={siteIds.map((id) => ({ id, label: siteLabelOf(sites, id, i18n.lang) }))}
+          />
+        ) : null}
         {titleDef ? <TextInputField label={fieldLabel(model, { type: type.key }, titleDef)} value={title} onChange={setTitle} /> : null}
         {slugDef ? (
           <TextInputField label={t("field.slug")} value={slugValue} onChange={(v) => setSlug(v)} {...(slugInvalid ? { errorMessage: t("editor.slug.invalid") } : {})} />
@@ -280,7 +331,7 @@ export function CreateStep({
             {t("picker.create.under", { parent: fixed.label })}
           </p>
         ) : type.tree ? (
-          <ParentPicker parentTypes={parentTypes} rootAllowed={rootAllowed} value={parent} onChange={setParent} disabled={locked} scope={form} />
+          <ParentPicker parentTypes={parentTypes} rootAllowed={rootAllowed} value={parent} onChange={setParent} disabled={locked} scope={{ ...form, site: entrySite }} />
         ) : null}
       </fieldset>
       <p className="muted">{form.changeset ? t("picker.create.whereChangeset") : t("picker.create.whereShared")}</p>

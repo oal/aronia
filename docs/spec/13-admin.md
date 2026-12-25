@@ -189,7 +189,12 @@ cards and in the changeset site chips: the site's favicon, else its letters on i
   entry of another site (another origin) keeps working: messages go to, and are taken only from, the frame's own origin.
 - **Types by site:** a type with `[AllowedIn]` (the manifest's `allowedSites`, `TypeDef.sites`) is offered only in
   its sites: the Content index, New page and New child page in the tree, and the palette's New … (`allowedIn` in
-  `model/form.ts`). The core refuses the rest as before.
+  `model/form.ts`). Creating an entry always sends the site it belongs to: the only possible site, else the open
+  entry's or the switcher's site when the type is allowed there, else the site chosen in a site field of the create
+  step. A type with no `[AllowedIn]` that may be shared is still created without a site. A reference field's
+  **Create new…** offers only the types the reference may point at (`referenceTargetAllowed`): in an entry of a site,
+  types allowed in that site; in a shared entry, a required reference only types that may be shared. The core refuses
+  the rest as before.
 - **Shared entries under a site limit** ([09](09-security.md#grant-limits-m21)): a grant limited to a site never
   changes an entry of no site. The core says so in `entries.get`'s `sys.rights` (empty lists for such an actor), and the
   editor opens the entry read-only with **Shared across sites** and the reason (`editor-shared-read-only`) instead of
@@ -480,8 +485,9 @@ Every editor, built in or later a plugin's, is registered by key in one registry
 editor the same way ([04](04-schema.md#field-types)); until it has one, the field shows as read-only JSON.
 
 **The entry picker** searches entries of the allowed types in the current layer (`entries.search`, `entries.find`),
-shows title, type, status and locale, and offers **Create new**: the new entry's form opens in a dialog, writes where
-the edit goes (the shared draft or the working changeset), and is picked when the dialog closes.
+shows title, type, status and locale, and offers **Create new** for the types the reference may point at: the new
+entry's form opens in a dialog, writes where the edit goes (the shared draft or the working changeset), and is picked
+when the dialog closes.
 
 ### Rich text
 
@@ -704,9 +710,12 @@ ones, its title field (with the type's own label) and the slug following it when
 the site's tree a parent among the pages the manifest's tree rules allow (a parent type that isn't a leaf and takes the
 child, and the child's parent types; "No parent (the site's root)" only when the child has no parent types), found with
 `entries.find` in the form's layer. `entries.create` writes where the form's edits go (the working changeset or the
-shared draft), with the form's site for pages and singletons and its locale for a localized type; the core checks every
-rule again and a refusal shows in the dialog. The dialog sends only the title and slug it asked for: the fields the
-call leaves out come back filled from the type's starting content ([03](03-content-model.md#starting-content)), in the
+shared draft), with the site a page, singleton, redirect or type with `[AllowedIn]` belongs to and the locale for a
+localized type; the core checks every rule again and a refusal shows in the dialog. When a type needs a site and has
+more than one possible one with no current site that allows it, the create step asks for the site (`picker.create.site`);
+when one is possible or the current site allows it, that site is sent. The dialog sends only the title and slug it
+asked for: the fields the call leaves out come back filled from the type's starting content
+([03](03-content-model.md#starting-content)), in the
 entry it reads straight after the create, with no rule of the admin's own. The new entry then opens in the dialog in the
 editor's own form (`editor/CreatedForm.tsx`, a second `EditorSession` and `useFormValue`, autosaving as the editor does);
 **Done** writes what is left and picks it. Once the entry exists, the dialog closes only through Done.

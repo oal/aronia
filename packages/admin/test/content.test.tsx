@@ -737,6 +737,66 @@ describe("a type's list", () => {
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "author", target: "shared", fields: { name: "Kari" } }));
   });
+
+  const siteItems: Json = [
+    { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main", nb: "Hoved" } },
+    { id: "docs", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs", labels: { en: "Docs", nb: "Dokumentasjon" } },
+  ];
+  const quoting = (allowedSites: string[]) => {
+    const withQuote: Json = {
+      ...manifest,
+      types: [
+        ...(manifest["types"] as Json[]),
+        {
+          key: "quote",
+          kind: "entry",
+          name: "Quote",
+          label: "Quote",
+          titleField: "text",
+          allowedSites,
+          fields: [{ key: "text", kind: "text", label: "Text", required: true }],
+        },
+      ],
+    };
+    return host((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, sites: [{ site: "main", types: [] }, { site: "docs", types: [] }] }) };
+      if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: withQuote } };
+      if (path === `${BASE}/sites`) return { status: 200, body: { items: siteItems } };
+      if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: writeResult("0195f3b0-0000-7000-8000-0000000000ee", "quote") };
+      return undefined;
+    });
+  };
+
+  it("creates a type with [AllowedIn] in its only allowed site, whatever site is chosen", async () => {
+    sessionStorage.setItem("aronia:site", "docs");
+    const h = quoting(["main"]);
+    renderAt("/admin/content/types/quote", h);
+    await screen.findByRole("heading", { level: 1, name: "Quote" });
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    const step = await screen.findByTestId("create-step");
+    expect(within(step).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(step).getByRole("textbox", { name: "Text" }), { target: { value: "Made in admin" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "quote", site: "main", target: "shared", fields: { text: "Made in admin" } }),
+    );
+  });
+
+  it("creates a type allowed in several sites in the site chosen in the switcher, without asking", async () => {
+    sessionStorage.setItem("aronia:site", "docs");
+    const h = quoting(["main", "docs"]);
+    renderAt("/admin/content/types/quote", h);
+    await screen.findByRole("heading", { level: 1, name: "Quote" });
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    const step = await screen.findByTestId("create-step");
+    expect(within(step).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(step).getByRole("textbox", { name: "Text" }), { target: { value: "In docs" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "quote", site: "docs", target: "shared", fields: { text: "In docs" } }),
+    );
+  });
 });
 
 describe("singletons and menus", () => {

@@ -17,7 +17,7 @@ import { Button, EntryStatusBadge } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { CreatedForm } from "./CreatedForm.js";
-import { CreateStep, creatableTypes } from "./CreateEntry.js";
+import { CreateStep, creatableTypes, type ReferenceScope } from "./CreateEntry.js";
 import type { Entry } from "./session.js";
 
 type Found = AuthoringResult<"entries.find">["items"][number];
@@ -42,6 +42,7 @@ export function EntryPicker({
   exclude = [],
   assets,
   site,
+  reference,
   mayCreate = true,
 }: {
   isOpen: boolean;
@@ -58,6 +59,8 @@ export function EntryPicker({
   assets?: { site: string | null; locale: string | null } | undefined;
   /** Only this site's entries. */
   site?: string | undefined;
+  /** Where the reference sits, so Create new offers only types it may point at: the open entry's site (null for a shared entry) and whether the reference is required. */
+  reference?: ReferenceScope | undefined;
   /** Whether Create new is offered; it needs the open form's scope, so a picker outside a form turns it off. */
   mayCreate?: boolean;
 }) {
@@ -79,6 +82,7 @@ export function EntryPicker({
               exclude={exclude}
               assets={assets}
               site={site}
+              reference={reference}
               mayCreate={mayCreate}
               onClose={close}
               onCreated={() => setCreated(true)}
@@ -111,6 +115,7 @@ function PickerBody({
   exclude,
   assets,
   site,
+  reference,
   mayCreate,
   onClose,
   onCreated,
@@ -123,6 +128,7 @@ function PickerBody({
   exclude: readonly string[];
   assets: { site: string | null; locale: string | null } | undefined;
   site: string | undefined;
+  reference: ReferenceScope | undefined;
   mayCreate: boolean;
   onClose: () => void;
   onCreated: () => void;
@@ -131,7 +137,7 @@ function PickerBody({
   const { t } = useI18n();
   const access = useAccess();
   const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef }>({ kind: "search" });
-  const creatable = mayCreate ? creatableTypes(model, targets, access.data) : [];
+  const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference) : [];
   const heading = (
     <Heading slot="title" className="dialog-title">
       {step.kind === "search" ? title : t("picker.create.heading")}
