@@ -122,6 +122,9 @@ interface PageView {
 /** The page view of the request being handled, set by aroniaHandler around the app's handler. */
 const pageViews = new AsyncLocalStorage<PageView>();
 
+/** The longest a JavaScript timer (and so a deadline) can be set for: 2^31 - 1 ms, about 24.8 days. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 /** Environment variables where the runtime has them (Node, Bun, Deno's Node compatibility), none on others. */
 function env(name: string): string | undefined {
   return (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env[name];
@@ -217,8 +220,8 @@ export async function withRequest<S extends SchemaShape, T>(
     throw new TypeError(`deadlineMs must be a number of milliseconds, 0 or more; it is ${String(asked)}.`);
   }
   let deadline = view?.deadline ?? null;
-  if (asked !== undefined) {
-    const at = Date.now() + asked;
+  if (asked !== undefined && asked > 0) {
+    const at = Date.now() + Math.min(asked, MAX_TIMER_MS);
     deadline = deadline === null ? at : Math.min(deadline, at);
   }
   const visitor = options.visitor !== undefined ? options.visitor : (view?.visitor ?? null);
@@ -271,7 +274,10 @@ export async function withRequest<S extends SchemaShape, T>(
         : visitor !== null
           ? "private, max-age=0"
           : (options.cacheControl ?? "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60");
-    setResponseHeader("Cache-Control", previous && /\b(private|no-store)\b/i.test(previous) ? previous : mine);
+    // A private or no-store header set by one of the request's server functions wins on a successful read; a failed
+    // read is no-store (or private, no-store in preview or for a restricted page) whatever was set before.
+    const previousWins = previous != null && (/\bno-store\b/i.test(previous) || (!failed && /\bprivate\b/i.test(previous)));
+    setResponseHeader("Cache-Control", previous != null && previousWins ? previous : mine);
   }
 }
 
@@ -433,7 +439,9 @@ export interface AroniaHandlerOptions {
    * functions make (its site, its resolve, the page's own reads), with every attempt and retry, shares it. When it
    * runs out, reads fail with a `DeadlineError` (`unavailable`/`deadline`), late reads fail at once, and the page's
    * error answer gets only what is left. Default 10 000 (`DEFAULT_DEADLINE_MS`); 0 turns it off. Preview's routes and
-   * stream, the revalidate endpoint, statistics and change feeds aren't page views and aren't limited by it.
+   * stream, the revalidate endpoint, statistics and change feeds aren't page views and aren't limited by it. A server
+   * function that needs a client without the limit uses `client.withDeadline(null)`. In development the limit covers a
+   * cold start's first compile as well; raise it if needed.
    */
   deadlineMs?: number;
   /**
@@ -600,9 +608,23 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     const collected = await collector?.handle(request, { publicUrl, site: async () => site, preview: inPreview });
     if (collected) return collected;
     // A visitor the hook names is read for privately: their request neither reads from nor fills the shared page cache.
-    const visitor = options.visitor ? ((await options.visitor(request)) ?? null) : null;
+    // In preview the token says what is read and the answer is private, no-store, so the hook isn't asked.
+    let visitor: Visitor | null = null;
+    if (!inPreview && options.visitor) {
+      try {
+        visitor = (await options.visitor(request)) ?? null;
+      } catch (error) {
+        const { console } = globalThis as { console?: { error(...data: unknown[]): void } };
+        console?.error("Aronia: the visitor hook failed.", error);
+        const failure = new Response(
+          "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Something went wrong</title></head><body><h1>Something went wrong</h1></body></html>",
+          { status: 500, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+        );
+        return secured(request, capped(failure), inPreview);
+      }
+    }
     const signedIn = visitor !== null;
-    const deadline = deadlineMs > 0 ? Date.now() + deadlineMs : null;
+    const deadline = deadlineMs > 0 ? Date.now() + Math.min(deadlineMs, MAX_TIMER_MS) : null;
     // The handler's site option reaches the cache's own budget as the site header, as withRequest's resolved site does.
     const render = options.site === undefined
       ? (r: Request) => renderSecured(r, next)
@@ -618,7 +640,21 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       cache && !inPreview && !signedIn ? await cache.handle(request, render, { deadline }) : await render(request));
     // Outside the cache, so a page it answers counts too.
     collector?.page(request, response, { publicUrl, site, preview: inPreview });
-    return secured(request, capped(response), inPreview);
+    // A signed-in visitor's answer is theirs alone: private, max-age=0 unless already private or no-store; an error
+    // page (500, 503, …) is no-store whatever a read set earlier.
+    const visitorCache = (rendered: Response): Response => {
+      if (!signedIn) return rendered;
+      const current = rendered.headers.get("Cache-Control");
+      const noStore = /\bno-store\b/i.test(current ?? "");
+      const isPrivate = noStore || /\bprivate\b/i.test(current ?? "");
+      const isError = rendered.status >= 400 && rendered.status !== 404 && rendered.status !== 410;
+      const wanted = isError ? (noStore ? null : "no-store") : isPrivate ? null : "private, max-age=0";
+      if (wanted === null) return rendered;
+      const headers = new Headers(rendered.headers);
+      headers.set("Cache-Control", wanted);
+      return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
+    };
+    return secured(request, capped(visitorCache(response)), inPreview);
   };
 }
 

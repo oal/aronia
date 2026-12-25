@@ -113,10 +113,12 @@ public sealed class RazorSiteOptions
 
     /// <summary>
     /// The most a page view may take (docs/spec/07-frontend.md#the-razor-front-end-m19): from the request to its answer,
-    /// every read the page makes shares it (the site, what is at the path, and the template's own reads). When it runs
-    /// out, the visitor gets the site's error page with status 503 and <c>Retry-After: 1</c>, and a read that starts
-    /// after it fails at once. Default ten seconds; <see cref="TimeSpan.Zero"/> turns it off. Preview's routes and
-    /// stream, the sitemap, robots.txt and statistics aren't page views and aren't limited by it.
+    /// every read the page makes shares it (the site, what is at the path, and the template's, layout's and component
+    /// views' own reads). When it runs out, the visitor gets the site's error page with status 503 and
+    /// <c>Retry-After: 1</c>, and a read that starts after it fails at once with
+    /// <see cref="Reading.PageTimeoutException"/>. Default ten seconds; <see cref="TimeSpan.Zero"/> turns it off; a
+    /// value too large for a timer is capped. Preview's routes and stream, the sitemap, robots.txt and statistics
+    /// aren't page views and aren't limited by it.
     /// </summary>
     public TimeSpan PageTimeout { get; set; } = TimeSpan.FromSeconds(10);
 

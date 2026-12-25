@@ -3,39 +3,22 @@ using Microsoft.AspNetCore.Http;
 namespace Aronia.Razor;
 
 /// <summary>
-/// A page view that ran out of its time limit (<see cref="RazorSiteOptions.PageTimeout"/>). The visitor gets the site's
-/// error page with status 503 and <c>Retry-After: 1</c>, never kept by a cache.
-/// </summary>
-public sealed class PageTimeoutException : TimeoutException
-{
-    /// <summary>The page view ran out of its time limit.</summary>
-    /// <param name="limit">The limit that ran out.</param>
-    /// <param name="innerException">What was waiting when it ran out.</param>
-    public PageTimeoutException(TimeSpan limit, Exception? innerException = null)
-        : base($"The page didn't finish within {limit.TotalMilliseconds:0} ms.", innerException)
-    {
-        Limit = limit;
-    }
-
-    /// <summary>The limit that ran out.</summary>
-    public TimeSpan Limit { get; }
-}
-
-/// <summary>
 /// One page view's time limit (docs/spec/07-frontend.md#the-razor-front-end-m19): from the request to its answer, every
-/// read the page makes shares its token. A read that starts after it fails at once instead of starting, and a read still
+/// read the page makes shares it. A read that starts after it fails at once instead of starting, and a read still
 /// waiting is given up on it; what the read started goes on without the visitor.
 /// </summary>
 internal sealed class PageDeadline : IDisposable
 {
     private readonly HttpContext _context;
+    private readonly CancellationTokenSource _deadline;
     private readonly CancellationTokenSource _source;
     private readonly CancellationToken _requestAborted;
 
-    private PageDeadline(HttpContext context, CancellationTokenSource source, TimeSpan limit)
+    private PageDeadline(HttpContext context, CancellationTokenSource deadline, TimeSpan limit)
     {
         _context = context;
-        _source = source;
+        _deadline = deadline;
+        _source = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, deadline.Token);
         _requestAborted = context.RequestAborted;
         Limit = limit;
     }
@@ -43,11 +26,22 @@ internal sealed class PageDeadline : IDisposable
     /// <summary>The limit this page view runs under.</summary>
     public TimeSpan Limit { get; }
 
-    /// <summary>The token every read of the page takes: cancelled when the visitor leaves or the limit runs out.</summary>
+    /// <summary>
+    /// The token for waiting on the page's own reads: cancelled when the visitor leaves or the limit runs out. Razor's
+    /// initialisation and component rendering use it, and <see cref="SiteRequest.CancellationToken"/> gives it to
+    /// the app.
+    /// </summary>
     public CancellationToken Token => _source.Token;
 
+    /// <summary>
+    /// The token that is cancelled by the limit alone, never by the visitor leaving: what a <c>SiteReader</c> is given,
+    /// so a read that stops because of it can throw a <see cref="Aronia.Reading.PageTimeoutException"/> instead of a
+    /// cancellation Blazor would ignore.
+    /// </summary>
+    public CancellationToken Deadline => _deadline.Token;
+
     /// <summary>Whether the limit has run out (the visitor's leaving is not it).</summary>
-    public bool Expired => !_requestAborted.IsCancellationRequested && _source.IsCancellationRequested;
+    public bool Expired => _deadline.IsCancellationRequested;
 
     /// <summary>Whether the visitor left before the answer.</summary>
     public bool RequestLeft => _requestAborted.IsCancellationRequested;
@@ -91,11 +85,13 @@ internal sealed class PageDeadline : IDisposable
         {
             return (null, false);
         }
-        var source = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
-        source.CancelAfter(limit);
-        var deadline = new PageDeadline(context, source, limit);
-        context.Items[typeof(PageDeadline)] = deadline;
-        return (deadline, true);
+        // Timers take at most about 49.7 days (uint.MaxValue - 1 milliseconds); a longer limit is capped to that.
+        var capped = limit > TimeSpan.FromMilliseconds(uint.MaxValue - 1) ? TimeSpan.FromMilliseconds(uint.MaxValue - 1) : limit;
+        var deadline = new CancellationTokenSource();
+        deadline.CancelAfter(capped);
+        var page = new PageDeadline(context, deadline, capped);
+        context.Items[typeof(PageDeadline)] = page;
+        return (page, true);
     }
 
     public void Dispose()
@@ -105,5 +101,6 @@ internal sealed class PageDeadline : IDisposable
             _context.Items.Remove(typeof(PageDeadline));
         }
         _source.Dispose();
+        _deadline.Dispose();
     }
 }

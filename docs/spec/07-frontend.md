@@ -241,13 +241,19 @@ const { page, menu, related } = await cms.batch({
   (`Date.now() + ms`), which every client made from it keeps (`withTags`, `withToken`, `withVisitor`, `forSite`, …) so
   every read of one page view shares it. A read past its deadline fails at once with a `DeadlineError` (code
   `unavailable`, reason `deadline`, status 0) instead of starting; one already waiting stops waiting at it. A shared
-  in-flight GET (and a kept `site()` answer being refreshed) is not aborted by one caller's deadline: that caller
-  stops waiting, the others still get the answer. A timeout while reading the body is `unavailable`/`timeout` and is not
-  retried either. `feed()` is not a page view: neither the client's `deadlineMs` nor `withDeadline` limits it unless a
-  call names its own `deadlineMs`. **What the total limit does to a page that is slow but working:** the page view is
-  cut at the limit with the deadline error (its error page, never a half-written page), even if the CMS would have
-  answered a moment later; the next request starts a fresh page view with a fresh limit, and the abandoned read goes on
-  without it.
+  in-flight GET (and a kept `site()`/`sites()` answer being refreshed) is not aborted by one caller's deadline: that
+  caller stops waiting, the others still get the answer. When a caller gives up on a shared read or a kept `site()`
+  answer at its deadline, new callers no longer join it (they start a fresh read); those already waiting keep it. A
+  timeout while reading the body is `unavailable`/`timeout` and is not retried either. `0` means no limit for
+  `deadlineMs` on the client, on a call, on `loadPage`/`withRequest`, and for `withDeadline(0)` (`null` removes it too);
+  a limit too large for a JavaScript timer is capped at 2^31 - 1 ms (about 24.8 days). `feed()` is not a page view:
+  neither the client's `deadlineMs` nor `withDeadline` limits it unless a call names its own `deadlineMs`. A static
+  build and the Astro content layer loader use the same client, so they do not retry a timed-out read either: one slow
+  answer can fail a build unless `timeoutMs`/`deadlineMs` is raised. **What the total limit does to a page that is slow
+  but working:** the page view is cut at the limit with the deadline error (its error page, never a half-written page),
+  even if the CMS would have answered a moment later; the next request starts a fresh page view with a fresh limit, and
+  the abandoned read goes on without it. In development the limit applies too: a cold start's first compile (JavaScript)
+  can use it up, so raise it there when needed.
 - `batch()` sends one `GET /batch` with a deterministic encoding, so it is CDN-cacheable, and falls back to `POST`
   for large batches. Each key is typed by its sub-query.
 - Errors are thrown as `AroniaError`, carrying the problem's `code`, `reason`, `hint` and `fix`, all typed. A
@@ -418,12 +424,13 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
   beside the page's own `loadPage` loader, both through `withRequest`, so they run in parallel; the locale comes from
   `localeFromPath` (or `localeOfRequest` on a site with a host per locale).
   Both take `deadlineMs` too (the most the reads of that call may take, in milliseconds from now: the earliest of it and
-  the page view's deadline applies); without `aroniaHandler` around them there is no page limit unless one is given.
+  the page view's deadline applies; `0` means no limit for that call); without `aroniaHandler` around them there is no
+  page limit unless one is given.
 - `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site, contentSecurity, frameAncestors, deadlineMs, visitor })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it).
-  `deadlineMs` (default 10 000, `0` off) is the page view's one time limit: the handler starts it before the page cache, and every `loadPage`/`withRequest` of that request (through an `AsyncLocalStorage` context) gets a client with that deadline, so the site, resolve, the page's own server functions and its error render share it. A read past it throws `DeadlineError` (`unavailable`/`deadline`) without starting; the answer's `Cache-Control: no-store` and its error page are not cached, and the next request tries again. Preview's routes and stream, statistics, the revalidate endpoint and change feeds are not page views and get no limit.
-  `visitor` is the hook Astro has: `(request) => Visitor | null | undefined | Promise<…>`, asked once per request before the cache. A signed-in visitor's request neither reads from nor fills the shared page cache, and what it names reaches `loadPage` and `withRequest` unless they name a visitor of their own.
+  `deadlineMs` (default 10 000, `0` off, capped at about 24.8 days) is the page view's one time limit: the handler starts it before the page cache, and every `loadPage`/`withRequest` of that request (through an `AsyncLocalStorage` context) gets a client with that deadline, so the site, resolve, the page's own server functions and its error render share it. A read past it throws `DeadlineError` (`unavailable`/`deadline`) without starting; the answer's `Cache-Control: no-store` and its error page are not cached, and the next request tries again. A server function that needs a client without the limit calls `client.withDeadline(null)`. In development the limit covers a cold start's first compile as well. Preview's routes and stream, statistics, the revalidate endpoint and change feeds are not page views and get no limit.
+  `visitor` is the hook Astro has: `(request) => Visitor | null | undefined | Promise<…>`, asked once per request before the cache (not in preview, where the token says what is read). A signed-in visitor's request neither reads from nor fills the shared page cache, and what it names reaches `loadPage` and `withRequest` unless they name a visitor of their own. A signed-in visitor's final answer is `private, max-age=0` unless it is already `private` or `no-store`, whatever the page's reads or the route's own headers said, and an error answer (500, 503, …) is `no-store`. A hook that throws answers 500 with `no-store`, the protective headers and a short HTML body, never the cached public page, and the app is not called.
   Without a `cache` option there is one in memory when a revalidate secret is configured, except in
   development (`isDevelopment()`: Vite's `import.meta.env.DEV`, else `NODE_ENV=development`), where a dev server, which
   `aronia dev` and the Aspire hosting give a secret, must show a changed template on the next request; a `cache` passed
@@ -465,9 +472,15 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   fails with a `DeadlineError` (`unavailable`/`deadline`) without starting, and an error page's reads get only what is
   left: they never start a new wait. The page's answer is Astro's 500 with the site's `500.astro` (a prerendered page
   has no deadline: a static build isn't a page view; nor are preview's routes and stream, statistics or change feeds),
-  `Cache-Control: no-store` also when the error page read nothing, and the protective headers; the page cache never
-  keeps it, and requests waiting for the same render render their own at their own deadline, while the next request
-  tries again.
+  `Cache-Control: no-store` also when the error page read nothing (and for a signed-in visitor's error page), and the
+  protective headers; the page cache never keeps it, and requests waiting for the same render render their own at their
+  own deadline, while the next request tries again. The site's own endpoints (which read through
+  `Astro.locals.aronia.client`) keep the limit too: an endpoint that needs longer calls
+  `Astro.locals.aronia.client.withDeadline(null)` (or raises the middleware's `deadlineMs`). The `visitor` hook isn't
+  asked in preview (the token says what is read and the answer is `private, no-store`). A visitor hook that throws
+  renders the request's 500 page without the hook and without touching the page cache, as `500` with `no-store` and
+  the protective headers, never the cached public page. In development the limit covers a cold start's first compile as
+  well.
 - `aroniaMiddleware(cms, { revalidateSecret, cache, purge, stream, tagHeader, maxTags })` is `src/middleware.ts`'s `onRequest`. It mounts the
   preview routes (`/__aronia/preview`, `…/exit`, `…/stream`, from `@aronia-cms/preview`) and the revalidate endpoint
   (`/__aronia/revalidate`, `createRevalidateHandler`), keeps the tag-indexed page cache (`createTagCache`; by default
@@ -999,15 +1012,22 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   indexable, and a page with `noindex` and `no-store` where it isn't; an IP address or `localhost` always gets such a page, for
   health checks. A path that
   isn't found is still in its path's locale, so the 404 page speaks it.
-- **One time limit per page view:** `RazorSiteOptions.PageTimeout` (default 10 seconds; `TimeSpan.Zero` turns it off)
-  is the most a page view may take. Every read the page makes shares it (the preview check, the site scope, the resolve,
-  the page cache's wait, and the template's own reads through `SiteReader`): a read past it fails at once without
+- **One time limit per page view:** `RazorSiteOptions.PageTimeout` (default 10 seconds; `TimeSpan.Zero` turns it off;
+  a value too large for a timer is capped at about 49.7 days) is the most a page view may take. Every read the page
+  makes shares it (the preview check, the site scope, the resolve, the page cache's wait, and the template's, layout's
+  and component views' own reads through `SiteReader`, including a search): a read past it fails at once without
   starting, and a read still waiting is given up on. The visitor gets the site's error page with status 503,
   `Retry-After: 1`, `Cache-Control: no-store` and the protective headers, and nothing is kept by the page cache; the
-  next request tries again. The error is a `PageTimeoutException` (`SiteRequest.CancellationToken` is the page's token,
-  for the app's own reads). Preview's routes and stream, the sitemap, robots.txt and statistics are not page views and
-  are not limited by it. A database call already started may go on after the answer, as Npgsql does not stop a connect or
-  a query for a token; the visitor never waits for it.
+  next request tries again. The error is `Aronia.Reading.PageTimeoutException`, which derives from `TimeoutException`,
+  not `OperationCanceledException`, so Blazor does not take it for a cancelled component: a template, layout or
+  component whose own read hangs answers the error page, never a half-rendered 200. A template that catches it itself
+  and goes on still gets `Cache-Control: no-store` and its page is not kept (the reader records the failed read).
+  `SiteRequest.CancellationToken` is the page view's token, cancelled when the limit runs out or the visitor leaves;
+  pass it to the app's own reads to ask them to stop, but stopping is cooperative (a plain Npgsql read given it can
+  outlive the limit, as Npgsql waits for a cancellation request or its own command timeout), while the site's own
+  answer is bounded by the limit because the site's reads stop waiting at it. Preview's routes and stream, the sitemap,
+  robots.txt and statistics are not page views and are not limited by it. A database call already started may go on
+  after the answer; the visitor never waits for it. In development the limit also covers time paused in a debugger.
 - **404 and error pages** are components with `@inherits NotFoundTemplate` (`Gone` says something was there once; a
   manual redirect's 410 renders it with status 410) and
   `@inherits ErrorTemplate` (`TraceId`), in the site's document and layout. `NavigationManager.NotFound()` in a template gives

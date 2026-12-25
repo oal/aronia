@@ -24,9 +24,12 @@ const articles = await cms.entries("article", { limit: 10 });
 Every response carries cache tags, so a publish can purge exactly the pages that read what changed.
 
 A read's time limits: `timeoutMs` (default 10 000) and `retries` (default 1) apply to each attempt, and a timeout is not
-retried. `createClient({ deadlineMs })`, a call's `{ deadlineMs }` or `client.withDeadline(at)` puts one total deadline
-on a read or a whole page view: reads past it fail at once with a `DeadlineError` (`unavailable`/`deadline`), and late
-reads fail without starting. The adapters set one deadline per page view, 10 seconds by default.
+retried (a static build or the Astro loader either). `createClient({ deadlineMs })`, a call's `{ deadlineMs }` or
+`client.withDeadline(at)` puts one total deadline on a read or a whole page view: reads past it fail at once with a
+`DeadlineError` (`unavailable`/`deadline`), and late reads fail without starting. `0` means no limit; a value too large
+for a timer is capped. When a caller gives up on a shared read or a kept `site()` answer at its deadline, new callers
+start a fresh read while those already waiting keep it. The adapters set one deadline per page view, 10 seconds by
+default.
 
 Aronia is pre-release: APIs may change without notice before 1.0. Documentation, the specification and the source
 are at [github.com/oal/aronia](https://github.com/oal/aronia). Licensed under MPL-2.0.

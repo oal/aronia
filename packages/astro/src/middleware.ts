@@ -109,7 +109,9 @@ export interface AroniaMiddlewareOptions {
    * shares it. When it runs out, reads fail with a `DeadlineError` (`unavailable`/`deadline`), late reads fail at once,
    * and the error page gets only what is left. Default 10 000 (`DEFAULT_DEADLINE_MS`); 0 turns it off.
    * Prerendered pages (static builds), preview's routes and stream, statistics and change feeds aren't page views and
-   * aren't limited by it.
+   * aren't limited by it. It covers the site's own endpoints that read through `Astro.locals.aronia.client` too:
+   * `Astro.locals.aronia.client.withDeadline(null)` gives one without the limit there. In development the limit covers
+   * a cold start's first compile as well; raise it if needed.
    */
   deadlineMs?: number;
 }
@@ -269,6 +271,8 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   });
   /** Requests whose missing page is counted: Astro runs the middleware for the 404 page with the same one. */
   const missed = new WeakSet<Request>();
+  /** Requests whose visitor hook threw: their error page runs without the hook and without the page cache. */
+  const hookFailed = new WeakSet<Request>();
   /** What a request read before it answered an empty 404: Astro renders 404.astro with the same request, whose answer carries it. */
   const missing = new WeakMap<Request, { tags: readonly string[]; headers: readonly [string, string][]; cacheControl: string | null }>();
   // Probe hosts are matched against the served sites' configured origins. The client keeps its answer a minute; after
@@ -424,8 +428,19 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     if (collected) return collected;
 
     // A visitor who isn't signed in (the hook says null, or there is no hook) reads as such, never with the token's groups:
-    // a page read with groups is the visitor's alone, and one read without them may be cached publicly.
-    const visitor = options.visitor ? ((await options.visitor(context)) ?? null) : null;
+    // a page read with groups is the visitor's alone, and one read without them may be cached publicly. In preview the
+    // token says what is read and the answer is private, no-store, so the hook isn't asked. If the hook throws, this
+    // request's error page is still rendered, without the hook and without touching the cache: never the public page.
+    let visitor: Visitor | null = null;
+    if (!inPreview && options.visitor && !hookFailed.has(request)) {
+      try {
+        visitor = (await options.visitor(context)) ?? null;
+      } catch (error) {
+        hookFailed.add(request);
+        console.error("Aronia: the visitor hook failed.", error);
+        throw error;
+      }
+    }
     const signedIn = visitor !== null;
     let renderedSite: string | null = options.site ?? cms.siteId;
     let adminOrigin: string | null = null;
@@ -476,8 +491,11 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         console.error("Aronia: the 404 page failed:", error);
         return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain" } });
       }
-      // An error (a 500, the CMS unavailable or out of time) is never kept, also when the page read nothing.
-      if (!cacheableStatus(response.status) && response.headers.get("Cache-Control") === null) added.set("Cache-Control", "no-store");
+      // An error (a 500, the CMS unavailable or out of time) is never kept, also when the page read nothing or set
+      // private, max-age=0: the protection headers are added on the way out.
+      if (!cacheableStatus(response.status) && !/\bno-store\b/i.test(response.headers.get("Cache-Control") ?? "")) {
+        added.set("Cache-Control", session ? "private, no-store" : "no-store");
+      }
       if (missingRead === undefined && response.status === 404 && response.body === null) {
         const own = response.headers.get("Cache-Control");
         const ownPrivate = own !== null && /\b(private|no-store)\b/i.test(own);
@@ -561,13 +579,17 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
           : signedIn
             ? "private, max-age=0"
             : (options.cacheControl ?? PUBLIC);
-      headers.set("Cache-Control", previous && /\b(private|no-store)\b/i.test(previous) ? previous : mine);
+      // A page's own private or no-store wins on a cacheable status; on an error only no-store does, so a signed-in
+      // visitor's error page is never private, max-age=0.
+      const previousWins = previous !== null && (/\bno-store\b/i.test(previous) || (cacheableStatus(response.status) && /\bprivate\b/i.test(previous)));
+      headers.set("Cache-Control", previous !== null && previousWins ? previous : mine);
       return new Response(body, { status: response.status, statusText: response.statusText, headers });
     };
 
-    // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's.
-    // A request whose origin lookup failed may have fallen back to the first site, so it is never kept or answered from it.
-    const response = cache && !inPreview && !signedIn && !originsUnread ? await cache.handle(address, render, { deadline: requestDeadline }) : await render();
+    // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's
+    // or one whose visitor hook failed. A request whose origin lookup failed may have fallen back to the first site, so
+    // it is never kept or answered from it.
+    const response = cache && !inPreview && !signedIn && !originsUnread && !hookFailed.has(request) ? await cache.handle(address, render, { deadline: requestDeadline }) : await render();
     // Outside the cache, so a page it answers counts too. Astro shows 404.astro for an empty 404, through this middleware
     // again or, when that page is prerendered, without it: so it counts here, as the page it becomes, and only once.
     if (collector && !missed.has(request)) {

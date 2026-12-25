@@ -5,9 +5,10 @@ import { createClient, createTagCache, isDeadlineError, type Entry } from "@aron
 
 const responseHeaders = new Map<string, string>();
 let status = 200;
+const mock = vi.hoisted(() => ({ cookie: undefined as string | undefined }));
 vi.mock("@tanstack/react-start/server", () => ({
   getRequest: () => new Request("https://www.example.com/"),
-  getRequestHeader: (name: string) => (name === "cookie" ? undefined : undefined),
+  getRequestHeader: (name: string) => (name === "cookie" ? mock.cookie : undefined),
   getRequestUrl: () => new URL("https://www.example.com/"),
   getResponseHeader: (name: string) => responseHeaders.get(name),
   setResponseHeader: (name: string, value: string) => void responseHeaders.set(name, value),
@@ -33,6 +34,7 @@ function fakeCms() {
     const url = new URL(request.url);
     calls.push(url.pathname + url.search);
     if (state.hang) return new Promise<Response>(() => {});
+    if (url.pathname === "/api/query/v1/preview") return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null });
     if (url.pathname === "/api/query/v1/sites/main") return Response.json(site);
     const heading = request.headers.get("aronia-visitor-groups") ?? "public";
     return Response.json(
@@ -118,14 +120,9 @@ describe("a page view's time limit", () => {
       }
       expect(cache.size).toBe(0);
 
-      // A fresh client, so the abandoned in-flight reads of the first two requests aren't shared with this one.
+      // The same handler and client: a caller that gave up is no longer joined by new ones.
       cms.state.hang = false;
-      const laterClient = createClient<Schema>({ baseUrl, site: "main", schema, fetch: cms.impl, timeoutMs: 100, retries: 1 });
-      const laterHandler = aroniaHandler({ baseUrl, cache, statistics: false, deadlineMs: 100 });
-      const next = await laterHandler(new Request("https://www.example.com/"), async () => {
-        await loadPage(laterClient, "/", { baseUrl, fetch: cms.impl });
-        return new Response("ok", { headers: { "content-type": "text/html", "Cache-Tag": responseHeaders.get("Cache-Tag") ?? "" } });
-      });
+      const next = await handler(new Request("https://www.example.com/"), render);
       expect(next.status).toBe(200);
       expect(next.headers.get("X-Aronia-Cache")).toBe("miss");
       expect(cache.size).toBe(1);
@@ -210,5 +207,149 @@ describe("a page view's time limit", () => {
       return new Response(page.entry.fields.heading, { headers: { "content-type": "text/html", "Cache-Tag": "e:0195-home" } });
     });
     expect([any.headers.get("X-Aronia-Cache"), await any.text()]).toEqual(["miss", "public"]);
+  });
+
+  it("when the hook names a visitor, the final answer is private, max-age=0 whatever its reads or route headers said, and no-store for an error", async () => {
+    fresh();
+    const cms = fakeCms();
+    const client = createClient<Schema>({ baseUrl, site: "main", schema, fetch: cms.impl, token: "arr_server", timeoutMs: 5000, retries: 0 });
+    const handler = aroniaHandler({
+      baseUrl,
+      cache: null,
+      statistics: false,
+      deadlineMs: 5000,
+      visitor: () => ({ groups: ["members"] }),
+    });
+    // The page's own read names visitor: null, so withRequest sets public; the hook still makes the answer private.
+    const viaPublicRead = await handler(new Request("https://www.example.com/"), async () => {
+      const { page } = await loadPage(client, "/", { baseUrl, fetch: cms.impl, visitor: null });
+      return new Response(page.entry.fields.heading, {
+        headers: { "content-type": "text/html", "Cache-Control": responseHeaders.get("Cache-Control") ?? "" },
+      });
+    });
+    expect(await viaPublicRead.text()).toBe("public");
+    expect(viaPublicRead.headers.get("Cache-Control")).toBe("private, max-age=0");
+
+    // A route that makes no Aronia read and sets a public header of its own.
+    const ownHeader = await handler(
+      new Request("https://www.example.com/"),
+      () => new Response("<h1>Hello Ola</h1>", { headers: { "content-type": "text/html", "Cache-Control": "public, s-maxage=600" } }),
+    );
+    expect(ownHeader.headers.get("Cache-Control")).toBe("private, max-age=0");
+
+    // An explicit private or no-store stays as it is.
+    for (const kept of ["private, max-age=30", "no-store"]) {
+      const answer = await handler(
+        new Request("https://www.example.com/"),
+        () => new Response("<h1>Hello Ola</h1>", { headers: { "content-type": "text/html", "Cache-Control": kept } }),
+      );
+      expect(answer.headers.get("Cache-Control")).toBe(kept);
+    }
+
+    // A signed-in visitor's error page is no-store, also when an earlier read set private, max-age=0.
+    const failed = await handler(
+      new Request("https://www.example.com/"),
+      () => new Response("<h1>Something went wrong</h1>", { status: 503, headers: { "content-type": "text/html", "Cache-Control": "private, max-age=0" } }),
+    );
+    expect([failed.status, failed.headers.get("Cache-Control")]).toEqual([503, "no-store"]);
+  });
+
+  it("a visitor hook that throws answers 500, no-store, with the protective headers, never the cached public page", async () => {
+    fresh();
+    const cms = fakeCms();
+    const client = createClient<Schema>({ baseUrl, site: "main", schema, fetch: cms.impl, timeoutMs: 5000, retries: 0 });
+    const cache = createTagCache();
+    const publicHandler = aroniaHandler({ baseUrl, cache, statistics: false, deadlineMs: 5000 });
+    const cached = await publicHandler(new Request("https://www.example.com/"), async () => {
+      const { page } = await loadPage(client, "/", { baseUrl, fetch: cms.impl });
+      return new Response(page.entry.fields.heading, { headers: { "content-type": "text/html", "Cache-Tag": "e:0195-home" } });
+    });
+    expect([cached.headers.get("X-Aronia-Cache"), await cached.text()]).toEqual(["miss", "public"]);
+    expect(cache.size).toBe(1);
+
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      let rendered = 0;
+      const throwing = aroniaHandler({
+        baseUrl,
+        cache,
+        statistics: false,
+        deadlineMs: 5000,
+        visitor: () => {
+          throw new Error("sign-in lookup failed");
+        },
+      });
+      const answer = await throwing(new Request("https://www.example.com/"), async () => {
+        rendered++;
+        return new Response("public app", { headers: { "content-type": "text/html" } });
+      });
+      expect(rendered).toBe(0);
+      expect(answer.status).toBe(500);
+      expect(await answer.text()).toContain("Something went wrong");
+      expect(answer.headers.get("Cache-Control")).toBe("no-store");
+      expect(answer.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(answer.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self'");
+      expect(cache.size).toBe(1);
+      expect(log).toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("in preview the preview token wins over the visitor hook, which isn't asked", async () => {
+    fresh();
+    mock.cookie = "aronia_preview=arp_abcdefghijklmnop";
+    const cms = fakeCms();
+    const client = createClient<Schema>({ baseUrl, site: "main", schema, fetch: cms.impl, token: "arr_server", timeoutMs: 5000, retries: 0 });
+    const cache = createTagCache();
+    let asked = 0;
+    const handler = aroniaHandler({
+      baseUrl,
+      cache,
+      statistics: false,
+      deadlineMs: 5000,
+      visitor: () => {
+        asked++;
+        throw new Error("the visitor hook must not be asked in preview");
+      },
+    });
+    try {
+      const response = await handler(new Request("https://www.example.com/", { headers: { cookie: mock.cookie } }), async () => {
+        const text = await withRequest(client, async () => "Draft home", { baseUrl, fetch: cms.impl });
+        return new Response(text, {
+          headers: {
+            "content-type": "text/html",
+            "Cache-Control": responseHeaders.get("Cache-Control") ?? "",
+            "Aronia-Preview-Admin": responseHeaders.get("Aronia-Preview-Admin") ?? "none",
+          },
+        });
+      });
+      expect(asked).toBe(0);
+      expect([response.status, await response.text()]).toEqual([200, "Draft home"]);
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(cache.size).toBe(0);
+    } finally {
+      mock.cookie = undefined;
+    }
+  });
+
+  it("[timing] deadlineMs: 0 adds no limit to withRequest or loadPage", async () => {
+    fresh();
+    const slowCms = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      await new Promise((resolve) => setTimeout(resolve, url.pathname.endsWith("/resolve") ? 60 : 0));
+      if (url.pathname === "/api/query/v1/sites/main") return Response.json(site);
+      return Response.json({
+        kind: "entry",
+        entry: { id: "1", type: "landingPage", locale: "en", sys: { site: "main", title: "Home", url: "/" }, fields: { heading: "Home" } },
+        route: { site: "main", locale: "en", path: "/" },
+        breadcrumbs: [],
+        meta: { cacheTags: ["e:1"] },
+      });
+    }) as typeof fetch;
+    const client = createClient<Schema>({ baseUrl, site: "main", schema, fetch: slowCms, token: "arr_server", timeoutMs: 5000, retries: 0 });
+    expect(await withRequest(client, (c) => c.resolve("/").then((p) => p.kind), { baseUrl, fetch: slowCms, deadlineMs: 0 })).toBe("entry");
+    expect((await loadPage(client, "/", { baseUrl, fetch: slowCms, deadlineMs: 0 })).page.entry.fields.heading).toBe("Home");
   });
 });

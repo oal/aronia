@@ -1,2 +1,15 @@
 @inherits LayoutComponentBase
+@inject SiteRequest Request
 <main>@Body</main>
+
+@code {
+    protected override async Task OnParametersSetAsync()
+    {
+        // A read a test can make hang, to check that a layout's own read shares the page's time limit. Not on an
+        // error answer, whose layout reads nothing, as reading may be what failed.
+        if (Request.HttpContext.Response.StatusCode < 400 && Request.HttpContext.Request.Query.ContainsKey("layout-read"))
+        {
+            await Request.Site.Query<Story>().Take(1).ToListAsync();
+        }
+    }
+}

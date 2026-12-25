@@ -315,9 +315,10 @@ export interface ClientOptions<S extends SchemaShape, TSite extends SiteOf<S> = 
   retries?: number;
   /**
    * The most a read may take in all, in milliseconds, from when it is sent to its answer: every attempt and every retry,
-   * and a slow body too. Default: none (only `timeoutMs` per attempt). The framework adapters give every page view one
-   * limit (10 000 by default) shared by all of its reads, through `withDeadline`; a client of its own can take one here
-   * too. When it runs out the read throws an `AroniaError` with code `unavailable` and reason `deadline`.
+   * and a slow body too. Default: none (only `timeoutMs` per attempt); `0` means no limit too. The framework adapters
+   * give every page view one limit (10 000 by default) shared by all of its reads, through `withDeadline`; a client of
+   * its own can take one here too. Values too large for a timer are capped to about 24.8 days. When it runs out the read
+   * throws a `DeadlineError` (code `unavailable`, reason `deadline`).
    */
   deadlineMs?: number;
   /** Extra request headers. A token given here as `Authorization` reads for the visitor as `token` does, which takes its place. */
@@ -350,7 +351,8 @@ export interface RequestOptions {
   visitor?: Visitor | null;
   /**
    * The most this read may take, in milliseconds from now. The earliest of this, the client's `deadlineMs` and
-   * `withDeadline`'s deadline applies. Change feeds (`feed`) aren't limited by the client's deadline unless this is given.
+   * `withDeadline`'s deadline applies; `0` means no limit for this call. Change feeds (`feed`) aren't limited by the
+   * client's deadline unless this is given.
    */
   deadlineMs?: number;
 }
@@ -770,8 +772,9 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
    * A client whose reads all share one deadline (`Date.now() + ms`), such as a page view's time limit: every read
    * through it, and through every client made from it (`withTags`, `withToken`, `withVisitor`, `forSite`, …), must
    * finish by it. A read that would start after it fails at once with `unavailable`/`deadline` instead of starting,
-   * and a read already waiting stops waiting at it (a shared read goes on for the others). `null` removes it. Change
-   * feeds (`feed`) aren't limited by it.
+   * and a read already waiting stops waiting at it; new callers no longer join a read or a kept `site()` answer that a
+   * caller gave up on, while callers already waiting keep it. `null` (or `0`) removes it; values too large for a timer
+   * are capped to about 24.8 days. Change feeds (`feed`) aren't limited by it.
    */
   withDeadline(deadline: number | null): AroniaClient<S, TLocale>;
   /**
@@ -808,6 +811,12 @@ export function createClient<S extends SchemaShape, const TSite extends SiteOf<S
 export const DEFAULT_DEADLINE_MS = 10_000;
 
 /**
+ * The longest a JavaScript timer (and so a deadline's wait) can be set for: 2^31 - 1 milliseconds, about 24.8 days.
+ * Larger limits are capped to it.
+ */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
  * How long `site()` and `sites()` keep an answer, per client (and the clients made from it), URL and token: the
  * response's own `s-maxage`. Sites come from the host's configuration and change only when it restarts, and the
  * adapters read the site for every page's head.
@@ -829,6 +838,8 @@ interface KeptSite {
   expires: number;
   value: Promise<unknown>;
   good: { value: unknown; at: number } | null;
+  /** Stops new callers joining the in-flight read this kept answer came from, once a caller gives up on it. */
+  leave?: () => void;
 }
 
 /** Whether a failed read may pass: the host unreachable or timing out (status 0), a 5xx or a 429. */
@@ -899,9 +910,9 @@ function normalize<S extends SchemaShape>(options: ClientOptions<S, SiteOf<S>>):
     site: options.site ?? (sites.length === 1 ? sites[0]! : null),
     schema: options.schema,
     fetch: fetchImpl,
-    timeoutMs: options.timeoutMs ?? 10_000,
+    timeoutMs: Math.min(options.timeoutMs ?? 10_000, MAX_TIMER_MS),
     retries: Math.max(0, options.retries ?? 1),
-    deadlineMs: options.deadlineMs ?? null,
+    deadlineMs: options.deadlineMs === undefined || options.deadlineMs === 0 ? null : Math.min(options.deadlineMs, MAX_TIMER_MS),
     headers: options.headers ?? {},
     cacheTagHeader: options.cacheTagHeader ?? "Cache-Tag",
     batchGetLimit: options.batchGetLimit ?? 4000,
@@ -1043,12 +1054,13 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     if (asked !== undefined && !(Number.isFinite(asked) && asked >= 0)) {
       throw new TypeError(`deadlineMs must be a number of milliseconds, 0 or more; it is ${String(asked)}.`);
     }
-    const exempt = isFeed && asked === undefined;
+    // A change feed is not a page view: only a deadline it asks for itself applies to it.
+    const exempt = isFeed;
     let deadline = exempt ? null : scope.deadline;
     const take = (value: number | null) => {
       if (value !== null && (deadline === null || value < deadline)) deadline = value;
     };
-    if (asked !== undefined) take(Date.now() + asked);
+    if (asked !== undefined && asked > 0) take(Date.now() + Math.min(asked, MAX_TIMER_MS));
     if (!exempt && config.deadlineMs !== null) take(Date.now() + config.deadlineMs);
     return deadline;
   };
@@ -1068,11 +1080,17 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       if (query.kind === "site") {
         // A kept sites() answer already holds this site: answer from it rather than asking for the same item again.
         // While the list refreshes, wait for that answer; a failed refresh falls through to the site endpoint.
-        const keptSites = sitesKept.get(`${config.baseUrl}${QUERY_API_PATH}/sites\n${token}`);
+        const listKey = `${config.baseUrl}${QUERY_API_PATH}/sites\n${token}`;
+        const keptSites = sitesKept.get(listKey);
         if (keptSites !== undefined && keptSites.expires > now) {
           let listed: SiteList | undefined;
           try {
-            listed = await beforeDeadline(keptSites.value as Promise<SiteList>, deadline, late);
+            listed = await beforeDeadline(keptSites.value as Promise<SiteList>, deadline, late, () => {
+              if (sitesKept.get(listKey) === keptSites) {
+                sitesKept.delete(listKey);
+                keptSites.leave?.();
+              }
+            });
           } catch {
             listed = undefined;
           }
@@ -1083,14 +1101,23 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       const key = `${buildUrl(config.baseUrl, query)}\n${token}`;
       const kept = sitesKept.get(key);
       if (kept !== undefined && kept.expires > now) {
-        return await beforeDeadline(kept.value as Promise<T>, deadline, late);
+        return await beforeDeadline(kept.value as Promise<T>, deadline, late, () => {
+          if (sitesKept.get(key) === kept) {
+            sitesKept.delete(key);
+            kept.leave?.();
+          }
+        });
       }
       if (deadline !== null && Date.now() >= deadline) throw late();
       const good = kept?.good ?? null;
       const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good };
-      // The answer is kept for every visitor: its own request is not limited by this caller's deadline.
+      // The answer is kept for every visitor: its own request is not limited by this caller's deadline. A caller that
+      // gives up at its deadline takes the entry, and the in-flight read behind it, away from new callers (those
+      // already waiting keep it).
       const sharedDeadline = config.deadlineMs === null ? null : Date.now() + config.deadlineMs;
-      const value = send_(query, options, sharedDeadline).then(
+      const value = send_(query, options, sharedDeadline, (leave) => {
+        entry.leave = leave;
+      }).then(
         (answer) => {
           entry.good = { value: answer, at: Date.now() };
           return answer;
@@ -1104,12 +1131,17 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       );
       entry.value = value;
       sitesKept.set(key, entry);
-      return await beforeDeadline(value, deadline, late);
+      return await beforeDeadline(value, deadline, late, () => {
+        if (sitesKept.get(key) === entry) {
+          sitesKept.delete(key);
+          entry.leave?.();
+        }
+      });
     }
     return send_(query, options, deadline);
   }
 
-  async function send_<T>(query: Query<T>, options: RequestOptions | undefined, deadline: number | null): Promise<T> {
+  async function send_<T>(query: Query<T>, options: RequestOptions | undefined, deadline: number | null, onShared?: (leave: () => void) => void): Promise<T> {
     let url = buildUrl(config.baseUrl, query);
     let body: string | undefined;
     // Too long for a URL (a long select, a large where): the same JSON as a POST body (never stored by shared caches).
@@ -1122,7 +1154,7 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     const method = body === undefined ? "GET" : "POST";
     if (deadline !== null && Date.now() >= deadline) throw deadlineError(method, url);
     const token = options?.token ?? scope.token;
-    const fetched = await send(config, inFlight, url, body, token, options?.signal, deadline, "application/json", scope.stega, scope.hints, visitorOf(options));
+    const fetched = await send(config, inFlight, url, body, token, options?.signal, deadline, "application/json", scope.stega, scope.hints, visitorOf(options), onShared);
     if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
 
     if (!fetched.ok) {
@@ -1385,7 +1417,9 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       if (deadline !== null && !Number.isFinite(deadline)) {
         throw new TypeError(`withDeadline needs a time in milliseconds (Date.now() + ms), or null; it is ${String(deadline)}.`);
       }
-      return makeClient<S, TLocale>(config, inFlight, { ...scope, deadline }, sitesKept);
+      // 0 means no limit, as every deadlineMs option does; a far-off deadline is capped for the timer.
+      const capped = deadline === null || deadline === 0 ? null : Math.min(deadline, Date.now() + MAX_TIMER_MS);
+      return makeClient<S, TLocale>(config, inFlight, { ...scope, deadline: capped }, sitesKept);
     },
     siteId: config.site as SiteOf<S> | null,
     baseUrl: config.baseUrl,
@@ -1420,17 +1454,22 @@ interface Attempt {
 
 /**
  * Waits for `promise` until `deadline` (epoch ms), then fails with `late()`; the promise itself goes on, so a shared
- * read keeps serving others.
+ * read keeps serving others. `abandon` runs when the deadline is what ends the wait, so new callers no longer join
+ * that shared read or kept answer.
  */
-function beforeDeadline<T>(promise: Promise<T>, deadline: number | null, late: () => AroniaError): Promise<T> {
+function beforeDeadline<T>(promise: Promise<T>, deadline: number | null, late: () => AroniaError, abandon?: () => void): Promise<T> {
   if (deadline === null) return promise;
-  const left = deadline - Date.now();
+  const left = Math.min(deadline - Date.now(), MAX_TIMER_MS);
   if (left <= 0) {
+    abandon?.();
     void promise.catch(() => {});
     return Promise.reject(late());
   }
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(late()), left);
+    const timer = setTimeout(() => {
+      abandon?.();
+      reject(late());
+    }, left);
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -1508,6 +1547,7 @@ async function send(
   stega = false,
   hints = false,
   visitor: string | null = null,
+  onShared?: (leave: () => void) => void,
 ): Promise<Fetched> {
   // Identical GETs in flight at the same time share one request. A caller's own signal opts out, so aborting one
   // caller never fails another; a POST is never shared.
@@ -1518,12 +1558,21 @@ async function send(
   let shared = inFlight.get(key);
   if (!shared) {
     // A shared read is not bounded by one caller's deadline: they stop waiting for it, it goes on for the others.
-    shared = fetchWithRetries(config, url, undefined, token, undefined, null, accept, stega, hints, visitor)
+    const mine: Promise<Fetched> = fetchWithRetries(config, url, undefined, token, undefined, null, accept, stega, hints, visitor)
       .then((attempt) => read(config, attempt))
-      .finally(() => inFlight.delete(key));
-    inFlight.set(key, shared);
+      .finally(() => {
+        if (inFlight.get(key) === mine) inFlight.delete(key);
+      });
+    inFlight.set(key, mine);
+    shared = mine;
   }
-  return beforeDeadline(shared, deadline, () => deadlineError("GET", url));
+  // A caller that gives up at its limit takes the shared read away from new callers; those already waiting keep it.
+  const joined = shared;
+  const leave = () => {
+    if (inFlight.get(key) === joined) inFlight.delete(key);
+  };
+  onShared?.(leave);
+  return beforeDeadline(joined, deadline, () => deadlineError("GET", url), leave);
 }
 
 /** Reads a response's cache tags (header and `meta.cacheTags` in the body) and its JSON body, within the attempt's time. */

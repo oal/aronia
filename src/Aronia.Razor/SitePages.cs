@@ -79,9 +79,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     /// <summary>A read cancelled because the page view's own time limit ran out is a <see cref="PageTimeoutException"/>, not a visitor who left.</summary>
     private static Exception AsPageTimeout(Exception exception, PageDeadline? deadline) =>
-        deadline is { Expired: true, RequestLeft: false } && exception is OperationCanceledException
-            ? new PageTimeoutException(deadline.Limit, exception)
-            : exception;
+        exception is PageTimeoutException ? exception
+        : deadline is { Expired: true } && exception is OperationCanceledException ? new PageTimeoutException(deadline.Limit, exception)
+        : exception;
 
     /// <summary>The token the page's reads take: the page view's deadline (or the visitor's leaving), else the request's.</summary>
     private static CancellationToken ReadToken(HttpContext context) =>
@@ -362,7 +362,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             Hints = preview is not null,
             AssetUrls = _urls,
         }, requestAborted).AsTask(), token).ConfigureAwait(false);
-        var reader = readers.Open(scope with { RateKeys = RateLimiting.CountedKeys(context) }, locale, map.Current.Includes, token);
+        // The reader's own token is the limit alone (not the visitor leaving), so a read it stops throws
+        // PageTimeoutException, which Blazor does not take for a cancelled component.
+        var pageDeadline = PageDeadline.Current(context);
+        var reader = readers.Open(scope with { RateKeys = RateLimiting.CountedKeys(context) }, locale, map.Current.Includes,
+            pageDeadline?.Deadline ?? CancellationToken.None, pageDeadline?.Limit ?? TimeSpan.Zero);
         request.Open(context, reader, address, preview, target.OffOrigin, sitePerRequest: options.Site is null && registry.ServedSites.Count > 1);
         request.RequestedLocale = locale;
         return target;

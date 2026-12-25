@@ -35,6 +35,7 @@ function fakeCms(delayMs = 0) {
     calls.push(url);
     if (state.hang) return new Promise<Response>(() => {});
     if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    if (url.includes("/api/query/v1/preview")) return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null });
     return Response.json(url.includes("/resolve") ? page : site);
   }) as typeof fetch;
   return { impl, calls, state };
@@ -107,13 +108,10 @@ describe("a page view's time limit", () => {
       }
       expect(cache.size).toBe(0);
 
-      // A fresh client, so the abandoned in-flight reads of the first two requests aren't shared with this one.
+      // The same middleware and client: a caller that gave up is no longer joined by new ones.
       cms.state.hang = false;
-      const later = aroniaMiddleware(createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl }), {
-        baseUrl: "https://cms.example.com", fetch: cms.impl, cache, statistics: false, deadlineMs: 100,
-      });
       const context = contextFor(new Request("https://www.example.com/"));
-      const next = (await later(context, async () => {
+      const next = (await middleware(context, async () => {
         const result = await resolvePage(context);
         return result.kind === "page" ? new Response(result.page.entry.fields.heading, { headers: { "content-type": "text/html" } }) : result.response;
       })) as Response;
@@ -178,6 +176,106 @@ describe("a page view's time limit", () => {
       return new Response("ok");
     })) as Response;
     expect(response.status).toBe(200);
+  });
+
+  it("[timing] an endpoint of the site's own can drop the limit with withDeadline(null)", async () => {
+    const cms = fakeCms(80);
+    const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl, timeoutMs: 5000, retries: 0 });
+    const middleware = aroniaMiddleware(client, { baseUrl: "https://cms.example.com", fetch: cms.impl, cache: null, statistics: false, deadlineMs: 20 });
+    const context = contextFor(new Request("https://www.example.com/sitemap.xml"));
+    const response = (await middleware(context, async () => {
+      // A page endpoint or app endpoint that needs longer: the request's client, without its deadline.
+      const site = await context.locals.aronia!.client.withDeadline(null).site();
+      return new Response(`<urlset>${site.id}</urlset>`, { headers: { "content-type": "application/xml" } });
+    })) as Response;
+    expect(await response.text()).toBe("<urlset>main</urlset>");
+  });
+
+  it("[timing] a visitor hook that throws renders the 500 page, no-store, with the protective headers, and never the cached public page", async () => {
+    const cms = fakeCms();
+    const cache = createTagCache();
+    const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl, timeoutMs: 5000, retries: 0 });
+    const publicMiddleware = aroniaMiddleware(client, { baseUrl: "https://cms.example.com", fetch: cms.impl, cache, statistics: false, deadlineMs: 5000 });
+    const firstContext = contextFor(new Request("https://www.example.com/"));
+    const first = (await publicMiddleware(firstContext, async () => {
+      const result = await resolvePage(firstContext);
+      return result.kind === "page" ? new Response(result.page.entry.fields.heading, { headers: { "content-type": "text/html" } }) : result.response;
+    })) as Response;
+    expect([first.headers.get("X-Aronia-Cache"), await first.text()]).toEqual(["miss", "Home"]);
+    expect(cache.size).toBe(1);
+
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const throwing = aroniaMiddleware(client, {
+        baseUrl: "https://cms.example.com",
+        fetch: cms.impl,
+        cache,
+        statistics: false,
+        deadlineMs: 5000,
+        visitor: () => {
+          throw new Error("sign-in lookup failed");
+        },
+      });
+      const request = new Request("https://www.example.com/");
+      const hookError = await (throwing(contextFor(request), async () => new Response("public app")) as Promise<Response>).then(() => null, (e: unknown) => e);
+      expect(hookError).toBeInstanceOf(Error);
+      expect((hookError as Error).message).toBe("sign-in lookup failed");
+      expect(log).toHaveBeenCalled();
+      // Astro renders the 500 page with the same Request: without the hook and without the cache.
+      const errorContext = contextFor(request);
+      const answer = (await throwing(errorContext, async () =>
+        new Response("<h1>Something went wrong</h1>", { status: 500, headers: { "content-type": "text/html", "Cache-Control": "private, max-age=0" } }),
+      )) as Response;
+      expect(answer.status).toBe(500);
+      expect(await answer.text()).toBe("<h1>Something went wrong</h1>");
+      expect(answer.headers.get("Cache-Control")).toBe("no-store");
+      expect(answer.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(answer.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self'");
+      // The public page is still what the cache keeps, and it wasn't served to the failing request.
+      expect(cache.size).toBe(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("a signed-in visitor's error page is no-store, even when a read had set private, max-age=0", async () => {
+    const cms = fakeCms();
+    const cache = createTagCache();
+    const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl, token: "aru_read", timeoutMs: 5000, retries: 0 });
+    const middleware = aroniaMiddleware(client, {
+      baseUrl: "https://cms.example.com", fetch: cms.impl, cache, statistics: false, deadlineMs: 5000,
+      visitor: () => ({ groups: ["members"] }),
+    });
+    const request = new Request("https://www.example.com/");
+    const answer = (await middleware(contextFor(request), async () =>
+      new Response("<h1>Something went wrong</h1>", { status: 500, headers: { "content-type": "text/html", "Cache-Control": "private, max-age=0" } }),
+    )) as Response;
+    expect([answer.status, answer.headers.get("Cache-Control")]).toEqual([500, "no-store"]);
+    expect(cache.size).toBe(0);
+  });
+
+  it("in preview the preview token wins over the visitor hook, which isn't asked", async () => {
+    const cms = fakeCms();
+    const cache = createTagCache();
+    const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl, timeoutMs: 5000, retries: 0 });
+    let asked = 0;
+    const middleware = aroniaMiddleware(client, {
+      baseUrl: "https://cms.example.com",
+      fetch: cms.impl,
+      cache,
+      statistics: false,
+      deadlineMs: 5000,
+      visitor: () => {
+        asked++;
+        throw new Error("the visitor hook must not be asked in preview");
+      },
+    });
+    const context = contextFor(new Request("https://www.example.com/", { headers: { cookie: "aronia_preview=arp_abcdefghijklmnop" } }));
+    const response = (await middleware(context, async () => new Response("<h1>Draft home</h1>", { headers: { "content-type": "text/html" } }))) as Response;
+    expect(asked).toBe(0);
+    expect([response.status, await response.text()]).toEqual([200, "<h1>Draft home</h1>"]);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(cache.size).toBe(0);
   });
 
   it("[timing] a signed-in visitor's request neither reads from nor fills the shared page cache", async () => {

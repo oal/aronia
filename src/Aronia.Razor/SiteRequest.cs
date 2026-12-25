@@ -86,8 +86,10 @@ public sealed class SiteRequest
 
     /// <summary>
     /// The page view's token: cancelled when the visitor leaves or the page's time limit runs out
-    /// (<see cref="RazorSiteOptions.PageTimeout"/>). The site's own reads are given it already; pass it to a read of
-    /// the app's own, such as a DbContext query, so it stops at the limit too.
+    /// (<see cref="RazorSiteOptions.PageTimeout"/>). Pass it to a read of the app's own (a DbContext query, say) to ask
+    /// it to stop. Stopping is cooperative: a database driver may take longer to notice a cancelled token (Npgsql can
+    /// wait for a cancellation request or its own command timeout), but the site's own answer is bounded by the limit
+    /// regardless, since the site's reads stop waiting at it.
     /// </summary>
     public CancellationToken CancellationToken => PageDeadline.Current(HttpContext)?.Token ?? HttpContext.RequestAborted;
 

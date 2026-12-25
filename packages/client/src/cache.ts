@@ -164,7 +164,7 @@ export interface TagCacheHandleOptions {
   /**
    * The latest this request may wait for another request's render (epoch milliseconds), such as a page view's deadline.
    * Past it, or at it, the request stops waiting and renders the page itself (its reads then fail at once if its own
-   * page limit has run out). Default: no limit beyond the cache's own two seconds.
+   * page limit has run out). `null` or `0`: no limit beyond the cache's own two seconds.
    */
   deadline?: number | null;
 }
@@ -465,7 +465,8 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
       if ((request.method !== "GET" && !head) || options.bypass?.(request)) {
         return capped(await render(request), request);
       }
-      const deadline = handleOptions?.deadline ?? null;
+      const rawDeadline = handleOptions?.deadline ?? null;
+      const deadline = rawDeadline === 0 ? null : rawDeadline;
       const url = new URL(request.url);
       const base = keyOf(url);
       const host = url.host.toLowerCase();

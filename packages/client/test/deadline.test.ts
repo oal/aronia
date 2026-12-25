@@ -1,6 +1,6 @@
 // Timeouts, retries and the total deadline of a read (docs/spec/07-frontend.md#per-framework):
 // timeoutMs and retries limit each attempt; a client's deadlineMs or withDeadline limits the read as a whole.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createClient, createTagCollector, isAroniaError, type Entry } from "../src/index.js";
 
 type Page = Entry<"landingPage", { heading: string }, "en">;
@@ -110,7 +110,7 @@ describe("a read's time limits", () => {
     expect(second.value.kind).toBe("entry");
   });
 
-  it("[timing] a visitor's expired deadline doesn't fail another visitor's shared site() read, and the site stays kept", async () => {
+  it("[timing] a visitor's expired deadline doesn't fail another visitor's shared site() read, and a later caller starts a new one", async () => {
     const { impl, calls } = slow(80);
     const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, timeoutMs: 5000 });
     const hurried = root.withDeadline(Date.now() + 30);
@@ -120,8 +120,9 @@ describe("a read's time limits", () => {
     expect((first as PromiseRejectedResult).reason).toMatchObject({ code: "unavailable", reason: "deadline" });
     if (second.status !== "fulfilled") throw second.reason;
     expect(second.value.id).toBe("main");
+    // The abandoned answer is no longer joined by new callers: this one asks the host again.
     expect((await root.site()).id).toBe("main");
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
   });
 
   it("[timing] a body that never finishes is unavailable/timeout, and unavailable/deadline when the deadline ends it", async () => {
@@ -179,6 +180,82 @@ describe("a read's time limits", () => {
     expect(calls[0]).not.toContain("deadline");
     expect(() => createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, deadlineMs: -1 })).toThrow(TypeError);
     expect(() => cms.withDeadline(Number.NaN)).toThrow(TypeError);
+  });
+
+  it("[timing] a caller that gives up stops new callers joining its shared read, while those already waiting keep it", async () => {
+    let calls = 0;
+    const gates: (() => void)[] = [];
+    const impl = (async () => {
+      calls++;
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return json(resolved);
+    }) as typeof fetch;
+    const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, timeoutMs: 5000 });
+    const hurried = root.withDeadline(Date.now() + 40);
+    const first = hurried.resolve("/").then(() => null, (e: unknown) => e);
+    const second = root.resolve("/");
+    expect(calls).toBe(1);
+    const firstError = await first;
+    expect(firstError).toMatchObject({ code: "unavailable", reason: "deadline" });
+    // A new caller starts a read of its own instead of joining the abandoned one.
+    const third = root.resolve("/");
+    await sleep(0);
+    expect(calls).toBe(2);
+    gates[0]!();
+    expect((await second).kind).toBe("entry");
+    gates[1]!();
+    expect((await third).kind).toBe("entry");
+  });
+
+  it("[timing] a caller that gives up stops new callers joining its shared site() answer, while those already waiting keep it", async () => {
+    let calls = 0;
+    const gates: (() => void)[] = [];
+    const impl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls++;
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return json(url.includes("/resolve") ? resolved : site);
+    }) as typeof fetch;
+    const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, timeoutMs: 5000 });
+    const hurried = root.withDeadline(Date.now() + 40);
+    const first = hurried.site().then(() => null, (e: unknown) => e);
+    const second = root.site();
+    expect(calls).toBe(1);
+    const firstError = await first;
+    expect(firstError).toMatchObject({ code: "unavailable", reason: "deadline" });
+    const third = root.site();
+    await sleep(0);
+    expect(calls).toBe(2);
+    gates[0]!();
+    expect((await second).id).toBe("main");
+    gates[1]!();
+    expect((await third).id).toBe("main");
+  });
+
+  it("[timing] 0 means no limit on a client, a call and withDeadline", async () => {
+    const { impl, calls } = slow(5);
+    const client = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, deadlineMs: 0 });
+    await client.resolve("/", { deadlineMs: 0 });
+    await client.withDeadline(0).resolve("/", { deadlineMs: 0 });
+    expect((await client.withDeadline(0).resolve("/")).kind).toBe("entry");
+    expect(calls.length).toBe(3);
+  });
+
+  it("[timing] a limit too large for a timer is capped and does not make reads fail at once", async () => {
+    const warn = vi.spyOn(process, "emitWarning");
+    try {
+      const { impl, calls } = slow(5);
+      for (const client of [
+        createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, deadlineMs: 1e10 }),
+        createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl }).withDeadline(Date.now() + 1e10),
+      ]) {
+        expect((await client.resolve("/", { deadlineMs: 1e10 })).kind).toBe("entry");
+      }
+      expect(calls.length).toBe(2);
+      expect(warn.mock.calls.map((args) => String(args[0])).filter((idea) => idea.includes("TimeoutOverflowWarning"))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("[timing] a change feed is not limited by the client's deadline, unless the call asks for one", async () => {
