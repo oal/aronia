@@ -62,7 +62,7 @@ public sealed partial class GraphQLCodegenTests : IDisposable
         Assert.Equal("Tag", (string?)tags["ofType"]!["ofType"]!["ofType"]!["name"]);
         Assert.Contains("Article", types["Page"]["possibleTypes"]!.AsArray().Select(t => (string?)t!["name"]));
         Assert.Contains("Article", types["Entry"]["possibleTypes"]!.AsArray().Select(t => (string?)t!["name"]));
-        Assert.Equal(["Faq", "Hero", "Quote"], types["Section"]["possibleTypes"]!.AsArray().Select(t => (string?)t!["name"]));
+        Assert.Equal(["Faq", "Hero"], types["Section"]["possibleTypes"]!.AsArray().Select(t => (string?)t!["name"]));
         Assert.Equal("ENUM", (string?)types["ArticleSort"]["kind"]);
         Assert.Contains("publishedOn_DESC", types["ArticleSort"]["enumValues"]!.AsArray().Select(v => (string?)v!["name"]));
         Assert.Equal("INPUT_OBJECT", (string?)types["ArticleWhere"]["kind"]);

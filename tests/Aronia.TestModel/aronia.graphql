@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:422dc7ed6aedc4b8e16b410ad5a26e145eab1013c80c30e77c3a73cf9d1ad891). The model build writes it; don't edit it by hand.
+# manifest (sha256:1a8634b83951c44491f922c7d5d23c6b832d09fe4a9b61bc8715c7d3ae853b4b). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -262,7 +262,10 @@ interface Page implements Entry {
 }
 
 "Components of the interface ISection."
-union Section = Faq | Hero | Quote
+union Section = Faq | Hero
+
+"Components of the interface IStarterBlock."
+union StarterBlock = StarterBanner | StarterNotice
 
 enum PageStatus {
   draft
@@ -917,13 +920,6 @@ type Promo {
   text: String
 }
 
-"Quote: the component type 'quote'."
-type Quote {
-  key: String
-  text: String
-  secret: String
-}
-
 "Redirect: the entry type 'redirect'."
 type RedirectEntry implements Entry {
   id: ID!
@@ -987,7 +983,7 @@ type Starter implements Entry {
   summary: String
   body: RichText
   tagline: String
-  sections: [Section!]!
+  blocks: [StarterBlock!]!
   restricted: String
 }
 
@@ -1024,6 +1020,20 @@ type StarterConnection {
   pageInfo: PageInfo!
   "With it selected, the listing counts every match."
   totalCount: Int
+}
+
+"StarterBanner: the component type 'starterBanner'."
+type StarterBanner {
+  key: String
+  headline: String
+  answer: RichText
+}
+
+"StarterNotice: the component type 'starterNotice'."
+type StarterNotice {
+  key: String
+  text: String
+  secret: String
 }
 
 "Story: the page type 'story'."

@@ -47,27 +47,24 @@ public sealed class StartingContentTests
         Assert.Equal("Starting tagline", (string?)fields["tagline"]);
         Assert.Equal("Starting restricted", (string?)fields["restricted"]);
 
-        var sections = fields["sections"]!.AsArray();
-        Assert.Equal(2, sections.Count);
-        var section = sections[0]!;
-        Assert.Equal("hero", (string?)section["type"]);
+        var blocks = fields["blocks"]!.AsArray();
+        var section = Assert.Single(blocks)!;
+        Assert.Equal("starterBanner", (string?)section["type"]);
         Assert.Equal("Starting banner", (string?)section["fields"]!["headline"]);
+        Assert.Equal("Starting answer", (string?)section["fields"]!["answer"]!["content"]![0]!["content"]![0]!["text"]);
         Assert.True((string?)section["key"] is { Length: > 0 } sectionKey && sectionKey != "shared");
-        Assert.Equal("faq", (string?)sections[1]!["type"]);
-        Assert.Equal("Starting question", (string?)sections[1]!["fields"]!["items"]![0]!["fields"]!["question"]);
-        Assert.Equal("Starting answer", (string?)sections[1]!["fields"]!["items"]![0]!["fields"]!["answer"]!["content"]![0]!["content"]![0]!["text"]);
 
         var body = fields["body"]!["content"]!.AsArray();
         Assert.Equal("Before you start", (string?)body[0]!["content"]![0]!["text"]);
         Assert.Equal("Fill in the details.", (string?)body[1]!["content"]![0]!["text"]);
-        Assert.Equal("hero", (string?)body[2]!["attrs"]!["componentType"]);
+        Assert.Equal("starterBanner", (string?)body[2]!["attrs"]!["componentType"]);
         Assert.Equal("Inline markdown banner", (string?)body[2]!["attrs"]!["fields"]!["headline"]);
         Assert.True((string?)body[2]!["attrs"]!["key"] is { Length: > 0 } inlineKey && inlineKey != "shared");
 
         // An agent sees what was filled in the result's changed fields and changes.
-        Assert.Equal(["body", "heading", "restricted", "sections", "summary", "tagline"], ChangedFields(result).OrderBy(f => f, StringComparer.Ordinal));
+        Assert.Equal(["blocks", "body", "heading", "restricted", "summary", "tagline"], ChangedFields(result).OrderBy(f => f, StringComparer.Ordinal));
         Assert.Contains(result["changes"]!.AsArray(), c => (string?)c!["path"] == "summary" && (string?)c!["after"] == "Starting summary");
-        Assert.Contains(result["changes"]!.AsArray(), c => ((string?)c!["path"])?.StartsWith("sections", StringComparison.Ordinal) == true && c!["after"] is not null);
+        Assert.Contains(result["changes"]!.AsArray(), c => ((string?)c!["path"])?.StartsWith("blocks", StringComparison.Ordinal) == true && c!["after"] is not null);
     }
 
     [Fact]
@@ -81,7 +78,7 @@ public sealed class StartingContentTests
             ["summary"] = null,
             ["body"] = empty.DeepClone(),
             ["tagline"] = "",
-            ["sections"] = new JsonArray(),
+            ["blocks"] = new JsonArray(),
             ["restricted"] = "Mine",
         }));
         reply.Expect(HttpStatusCode.Created);
@@ -90,7 +87,7 @@ public sealed class StartingContentTests
         Assert.Null(fields["summary"]);
         Assert.Empty(fields["body"]!["content"]!.AsArray());
         Assert.Equal("", (string?)fields["tagline"]);
-        Assert.Empty(fields["sections"]!.AsArray());
+        Assert.Empty(fields["blocks"]!.AsArray());
         Assert.Equal("Mine", (string?)fields["restricted"]);
 
         // A value named for another field stays too.
@@ -109,19 +106,16 @@ public sealed class StartingContentTests
             var reply = await host.Authoring.PostJson("entries", CreateStarter());
             reply.Expect(HttpStatusCode.Created);
             var fields = reply.Json["entry"]!["fields"]!;
-            return ((string)fields["sections"]![0]!["key"]!, (string)fields["sections"]![1]!["fields"]!["items"]![0]!["key"]!, (string)fields["body"]!["content"]![2]!["attrs"]!["key"]!);
+            return ((string)fields["blocks"]![0]!["key"]!, (string)fields["body"]!["content"]![2]!["attrs"]!["key"]!, "inline");
         }
         var first = await KeysAsync();
         var second = await KeysAsync();
         Assert.NotEqual("shared", first.Section);
         Assert.NotEqual("shared", first.Nested);
-        Assert.NotEqual("shared", first.Inline);
         Assert.NotEqual("shared", second.Section);
         Assert.NotEqual("shared", second.Nested);
-        Assert.NotEqual("shared", second.Inline);
         Assert.NotEqual(first.Section, second.Section);
         Assert.NotEqual(first.Nested, second.Nested);
-        Assert.NotEqual(first.Inline, second.Inline);
     }
 
     [Fact]
@@ -136,7 +130,7 @@ public sealed class StartingContentTests
         Assert.Equal("Starting summary", (string?)nb["summary"]);
         Assert.Equal("Starting tagline", (string?)nb["tagline"]);
         Assert.Equal("Before you start", (string?)nb["body"]!["content"]![0]!["content"]![0]!["text"]);
-        Assert.Equal("Starting banner", (string?)nb["sections"]![0]!["fields"]!["headline"]);
+        Assert.Equal("Starting banner", (string?)nb["blocks"]![0]!["fields"]!["headline"]);
 
         // Adding a locale starts from a translation: invariant starting fields are shared, localized ones are not copied.
         var added = (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject { ["locale"] = "en", ["fields"] = new JsonObject { ["heading"] = "My guide" } }))
@@ -146,7 +140,7 @@ public sealed class StartingContentTests
         Assert.Null(en["summary"]);
         Assert.Empty(en["body"]!["content"]!.AsArray());
         Assert.Equal("Starting tagline", (string?)en["tagline"]);
-        Assert.Equal("Starting banner", (string?)en["sections"]![0]!["fields"]!["headline"]);
+        Assert.Equal("Starting banner", (string?)en["blocks"]![0]!["fields"]!["headline"]);
         Assert.Equal("Starting summary", (string?)(await FieldsAsync(host, id, "nb"))["summary"]);
     }
 
@@ -168,9 +162,9 @@ public sealed class StartingContentTests
         }, new ExecutionOptions(withoutSeo), Ct);
         Assert.Equal("Starting summary", (string?)created.Entry.Fields["summary"]);
         Assert.Null(created.Entry.Fields["restricted"]);
-        // The unused Quote type also allows a restricted field; that doesn't take the starting sections away.
-        Assert.Equal(2, created.Entry.Fields["sections"]!.AsArray().Count);
-        Assert.Equal("Starting banner", (string?)created.Entry.Fields["sections"]![0]!["fields"]!["headline"]);
+        // The unused StarterNotice type also allows a restricted field; that doesn't take the starting blocks away.
+        var blocks = Assert.Single(created.Entry.Fields["blocks"]!.AsArray())!;
+        Assert.Equal("Starting banner", (string?)blocks["fields"]!["headline"]);
 
         // Naming it is refused as any write of it would be.
         var refused = await Assert.ThrowsAsync<ProblemException>(() => host.Executor.ExecuteAsync(new CreateEntry
@@ -202,7 +196,7 @@ public sealed class StartingContentTests
         dry.Expect(HttpStatusCode.Created);
         Assert.True((bool)dry.Json["dryRun"]!);
         Assert.Equal("Starting summary", (string?)dry.Json["entry"]!["fields"]!["summary"]);
-        Assert.Equal("Starting banner", (string?)dry.Json["entry"]!["fields"]!["sections"]![0]!["fields"]!["headline"]);
+        Assert.Equal("Starting banner", (string?)dry.Json["entry"]!["fields"]!["blocks"]![0]!["fields"]!["headline"]);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
 
         var real = await host.Authoring.PostJson("entries", body.DeepClone());
@@ -241,7 +235,7 @@ public sealed class StartingContentTests
         Assert.Null(fields["summary"]);
         Assert.Null(fields["tagline"]);
         Assert.Empty(fields["body"]!["content"]!.AsArray());
-        Assert.Empty(fields["sections"]!.AsArray());
+        Assert.Empty(fields["blocks"]!.AsArray());
 
         // Applying the same plan again writes nothing, as an export followed by apply keeps every omitted field.
         var second = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
@@ -266,8 +260,8 @@ public sealed class StartingContentTests
             field["renamedFrom"] = new JsonArray(from);
         }
         Rename("starter", "summary", "intro");
-        Rename("hero", "headline", "title");
-        SchemaPlanTests.Type(newer, "hero")["titleField"] = "title";
+        Rename("starterBanner", "headline", "title");
+        SchemaPlanTests.Type(newer, "starterBanner")["titleField"] = "title";
         // The applied newer manifest has its own starting content shape; the older host only follows its field rules.
         SchemaPlanTests.Type(newer, "starter").Remove("startingContent");
         newer["hash"] = "sha256:newer-starting";
@@ -276,15 +270,15 @@ public sealed class StartingContentTests
             newer.ToJsonString());
         Assert.False((bool)(await SchemaPlanTests.ApplyAsync(host))["applied"]!);
 
-        // The renamed fields (the nested hero headline too) are left out; the rest of the starting content still applies.
+        // The renamed fields (the nested banner headline too) are left out; the rest of the starting content still applies.
         var reply = await host.Authoring.PostJson("entries", CreateStarter());
         reply.Expect(HttpStatusCode.Created);
         var fields = reply.Json["entry"]!["fields"]!;
         Assert.Null(fields["summary"]);
-        Assert.Empty(fields["sections"]!.AsArray());
+        Assert.Empty(fields["blocks"]!.AsArray());
         Assert.Equal("Starting tagline", (string?)fields["tagline"]);
         Assert.Equal("Starting restricted", (string?)fields["restricted"]);
-        // Body's Markdown has a hero directive, whose renamed headline is a field this host can't write: the whole body is skipped.
+        // Body's Markdown has a starterBanner directive, whose renamed headline is a field this host can't write: the whole body is skipped.
         Assert.Empty(fields["body"]!["content"]!.AsArray());
 
         // Naming a renamed field explicitly is still refused as any write of it is.

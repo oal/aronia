@@ -73,11 +73,10 @@ public sealed class ManifestTests
         var expected = JsonNode.Parse("""
             {
               "summary": "Starting summary",
-              "body": { "$markdown": "## Before you start\nFill in the details.\n\n:::hero{#shared headline=\"Inline markdown banner\"}\n:::" },
+              "body": { "$markdown": "## Before you start\nFill in the details.\n\n:::starterBanner{#shared headline=\"Inline markdown banner\"}\n:::" },
               "tagline": "Starting tagline",
-              "sections": [
-                { "type": "hero", "fields": { "headline": "Starting banner" } },
-                { "type": "faq", "fields": { "items": [ { "type": "faqItem", "fields": { "question": "Starting question", "answer": { "$markdown": "## Starting answer\nIt works." } } } ] } }
+              "blocks": [
+                { "type": "starterBanner", "fields": { "headline": "Starting banner", "answer": { "$markdown": "## Starting answer\nIt works." } } }
               ],
               "restricted": "Starting restricted"
             }

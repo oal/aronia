@@ -226,6 +226,29 @@ public sealed partial record LegalPage : IPage<LegalPage>
     public required string Heading { get; init; }
 }
 
+/// <summary>The components a Starter's blocks and rich text may hold.</summary>
+public interface IStarterBlock : IComponent;
+
+/// <summary>One component in Starter's starting list and rich text.</summary>
+[Component("starterBanner")]
+public sealed partial record StarterBanner : IStarterBlock
+{
+    [Title]
+    public required string Headline { get; init; }
+
+    public RichText Answer { get; init; } = RichText.Empty;
+}
+
+/// <summary>Allowed in Starter's fields but not used by its starting content, with a restricted field.</summary>
+[Component("starterNotice")]
+public sealed partial record StarterNotice : IStarterBlock
+{
+    public required string Text { get; init; }
+
+    [RequiresPermission<SeoPermission>]
+    public string? Secret { get; init; }
+}
+
 /// <summary>A type with starting content (issue 242): plain values, a rich text document, a component list and a field with a permission.</summary>
 [Entry("starter"), Localized]
 public sealed partial record Starter : IEntry
@@ -236,14 +259,11 @@ public sealed partial record Starter : IEntry
             ## Before you start
             Fill in the details.
 
-            :::hero{#shared headline="Inline markdown banner"}
+            :::starterBanner{#shared headline="Inline markdown banner"}
             :::
             """)
         .Set(s => s.Tagline, "Starting tagline")
-        .Set(s => s.Sections, [
-            new Hero { Headline = "Starting banner" },
-            new Faq { Items = [new FaqItem { Question = "Starting question", Answer = StartingMarkdown.From("## Starting answer\nIt works.") }] }
-        ])
+        .Set(s => s.Blocks, [new StarterBanner { Headline = "Starting banner", Answer = StartingMarkdown.From("## Starting answer\nIt works.") }])
         .Set(s => s.Restricted, "Starting restricted");
 
     [Title]
@@ -251,13 +271,13 @@ public sealed partial record Starter : IEntry
 
     public string? Summary { get; init; }
 
-    public RichText<ISection> Body { get; init; } = RichText<ISection>.Empty;
+    public RichText<IStarterBlock> Body { get; init; } = RichText<IStarterBlock>.Empty;
 
     [Invariant]
     public string? Tagline { get; init; }
 
     [Invariant]
-    public Components<ISection> Sections { get; init; } = [];
+    public Components<IStarterBlock> Blocks { get; init; } = [];
 
     [RequiresPermission<SeoPermission>]
     public string? Restricted { get; init; }
@@ -447,17 +467,6 @@ public sealed partial record FaqItem : IComponent
 
     [Searchable(SearchWeight.C)]
     public required RichText Answer { get; init; }
-}
-
-/// <summary>A component Starter's starting content doesn't use, with a restricted field: an editor without the permission still gets Starter's starting sections.</summary>
-[Component("quote")]
-public sealed partial record Quote : ISection
-{
-    [Title]
-    public required string Text { get; init; }
-
-    [RequiresPermission<SeoPermission>]
-    public string? Secret { get; init; }
 }
 
 /// <summary>A plain object: embedded, not polymorphic, no type key.</summary>
