@@ -1804,8 +1804,8 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   ties by id, keyset-paged. Ranking is capped: a query matching more than 1 000 documents ranks the newest 1 000
   (by entry id, which is time-ordered) and returns only those, so a common word costs what a selective one does. A match counts towards the 1 000 only if it has a published document, is of
   a type asked for and admits the reader, by what the document says now. (On Postgres a published search without `where` sorts its
-  matches newest first and looks them up in the documents only until it has 1 000; with `where`, or types that have at most
-  5 000 documents, it joins them all first, since the filter's or type's index may find the few documents at once. The
+  matches newest first, of the types asked for by their search documents, and looks them up in the documents only until it has
+  1 000; with `where` it joins them all first, since the filter's index may find the few documents at once. The
   result is the same; [numbers](../perf/search-cut.md).) `q` takes web-search syntax (words, `"phrases"`, `or`, `-word`; 1–256 characters). Text the engine looks up (`q`, a resolve path, a singleton's `key`) can't contain U+0000, as no stored text can: `usage`/`badInput` (`badPath` for a path) through REST, batch and GraphQL alike.
   `where` is a listing's filter (its operators, `[Filterable]` rule and `fieldHidden` check; [Filtering](#paging-selection-filtering)),
   applied to the documents **before** the candidates are chosen: in full text (and prefix search) it is part of the

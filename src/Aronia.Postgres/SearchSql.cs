@@ -24,12 +24,6 @@ internal static class SearchSql
     /// <summary>The most matches a search ranks (docs/spec/06-api.md#search).</summary>
     public const int MaxCandidates = 1000;
 
-    /// <summary>
-    /// A search of types with no more published documents than this in the site and locale starts from them or from the matches, as
-    /// Postgres chooses; one of more cuts its matches first (<see cref="CutFirst"/>).
-    /// </summary>
-    public const int FewOfTypes = 5000;
-
     private const string Simple = "'simple'::regconfig";
 
     /// <summary>
@@ -342,35 +336,19 @@ internal static class SearchSql
     /// <remarks>
     /// Two statements choose the same candidates. <see cref="Joined"/> joins every match with its document and then cuts, so
     /// Postgres may start from whichever side it thinks is smaller. <see cref="CutFirst"/> takes the matches newest first and looks
-    /// them up only until the cut is full. A published search without <c>where</c> cuts first. A <c>where</c> may admit a handful
-    /// of documents that its field's index finds at once, so it is joined; so are types with at most <see cref="FewOfTypes"/>
-    /// documents, which the statement counts as it runs.
+    /// them up only until the cut is full. A published search without <c>where</c> cuts first, with types or without. A <c>where</c>
+    /// may admit a handful of documents that its field's index finds at once, so it is joined.
     /// </remarks>
-    private static string FullText(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string? where, string candidates)
-    {
-        if (query.Source is not PublishedSource || where is not null)
-        {
-            return $"({Joined(query, site, locale, ts, types, visibility, where, candidates)})";
-        }
-        if (types.Length == 0)
-        {
-            return $"({CutFirst(query, site, locale, ts, types, visibility, candidates)})";
-        }
-        // Each branch is left unrun when the other is taken (a one-time filter).
-        return $"""
-            (WITH few_of_types AS MATERIALIZED (
-                 SELECT (SELECT 1 FROM published_documents d WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}
-                         OFFSET {FewOfTypes.ToString(CultureInfo.InvariantCulture)} LIMIT 1) IS NULL AS few)
-             SELECT j.* FROM ({Joined(query, site, locale, ts, types, visibility, where, candidates)}) j WHERE (SELECT few FROM few_of_types)
-             UNION ALL
-             SELECT f.* FROM ({CutFirst(query, site, locale, ts, types, visibility, candidates)}) f WHERE NOT (SELECT few FROM few_of_types))
-            """;
-    }
+    private static string FullText(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string? where, string candidates) =>
+        query.Source is PublishedSource && where is null
+            ? $"({CutFirst(query, site, locale, ts, types, visibility, candidates)})"
+            : $"({Joined(query, site, locale, ts, types, visibility, where, candidates)})";
 
     /// <summary>
     /// The published matches in the order they are cut in, each looked up in the documents until <see cref="MaxCandidates"/> of
     /// them are of a type asked for and admit the reader. The document decides what counts, never the search document, which trails
-    /// publishing. <c>OFFSET 0</c> keeps the matching, the lookup and the reading of the vectors apart. The matches are sorted by
+    /// publishing: the search document's type only leaves matches out early (it follows a renamed type key in the same
+    /// transaction), and the document's type is checked again. <c>OFFSET 0</c> keeps the matching, the lookup and the reading of the vectors apart. The matches are sorted by
     /// their keys and <c>ctid</c> alone, and the vectors of those kept are read afterwards: sorted with them, a word most documents
     /// have would write every one of their vectors to disk.
     /// </summary>
@@ -378,7 +356,7 @@ internal static class SearchSql
         SELECT c.entry_id, c.site_id, c.locale, c.type, c.visibility, c.doc, c.head, c.priority, {Over(ts.Rank, "x.tsv", "x.words")} AS rank FROM (
             SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, d.head, d.priority, m.at
             FROM (SELECT s.ctid AS at, s.entry_id, s.site_id, s.locale FROM search_documents s
-                  WHERE (s.site_id = {site} OR s.site_id IS NULL) AND s.locale = {locale} AND {Over(ts.Where, "s.tsv", "s.words")}
+                  WHERE (s.site_id = {site} OR s.site_id IS NULL) AND s.locale = {locale}{types.Replace("d.type", "s.type", StringComparison.Ordinal)} AND {Over(ts.Where, "s.tsv", "s.words")}
                   ORDER BY s.entry_id DESC OFFSET 0) m
             CROSS JOIN LATERAL (SELECT pd.*, 0::bigint AS priority FROM published_documents pd
                   WHERE pd.entry_id = m.entry_id AND pd.locale = m.locale AND pd.site_id IS NOT DISTINCT FROM m.site_id OFFSET 0) d

@@ -690,6 +690,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `TypedReadTests` compares with REST for the same selection: extend it with any new read.
 - A search's candidates on Postgres are chosen by one of two statements that must agree (`SearchSql.CutFirst` and `Joined`,
   [docs/perf/search-cut.md](docs/perf/search-cut.md)): a change to what counts goes into both, and `SearchCandidateTests` holds them.
+  `CutFirst` leaves other types out by the search document's own `type`, so what renames a type key renames it there in the same transaction (`RenameTypeKeyAsync`, both providers).
 - Search documents trail publishing: the `SearchIndexer` (worker role) reads the event log. Tests call
   `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. Since M11-C it keeps `draft_search_documents` (each
   layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a

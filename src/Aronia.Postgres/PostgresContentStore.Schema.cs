@@ -331,6 +331,11 @@ internal sealed partial class PostgresContentStore
                 """,
                 ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
         }
+        // A search of some types filters on its search documents' own, before the indexer has seen the plan.
+        foreach (var table in new[] { "search_documents", "draft_search_documents" })
+        {
+            await WriteAsync($"UPDATE {table} SET type = $2 WHERE type = $1", ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        }
         // Anchor keys name the type of a reference prefix (ref:{type}.{field}) and the settings type of a mount.
         foreach (var table in new[] { "routes", "draft_routes" })
         {

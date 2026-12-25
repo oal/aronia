@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -119,7 +120,7 @@ public sealed class SearchCandidateTests
         Assert.Equal(expected, await FindAsync(host, "matchword"));
         Assert.Equal(expected, await FindAsync(host, "matchw", prefix: true));
         Assert.Equal(Newest(entries, members: true), await FindAsync(host, "matchword", members: true));
-        // Many documents of the types asked for (cut first) and few (joined first), one type and several.
+        // Types with many documents and with few, one type and several.
         foreach (var types in new[] { "article", "landingPage", "article,landingPage", "author", "article,author" })
         {
             Assert.Equal(Newest(entries, types.Split(',')), await FindAsync(host, "matchword", types));
@@ -136,6 +137,45 @@ public sealed class SearchCandidateTests
         await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{newest}'");
         Assert.DoesNotContain(newest, await FindAsync(host, "matchword"));
         Assert.DoesNotContain(newest, await FindAsync(host, "matchword", "article"));
+    }
+
+    /// <summary>
+    /// A typed search filters on the search documents' own type, so a renamed type key is in them as soon as the plan commits,
+    /// not when the indexer has read it.
+    /// </summary>
+    [Fact]
+    public async Task A_renamed_types_entries_are_found_by_its_new_key_before_the_indexer_runs()
+    {
+        await using var host = await Hosts.StartAsync();
+        var published = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Quokka" } });
+        var drafted = (string)(await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Quokka drafts" } }))
+            .Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
+        // Stored under the earlier key, as the older model wrote it.
+        foreach (var table in new[] { "entries", "published_documents", "draft_documents", "search_documents", "draft_search_documents" })
+        {
+            var doc = table is "published_documents" or "draft_documents" ? ", doc = jsonb_set(doc, '{type}', '\"label\"')" : "";
+            await Database.ExecuteAsync(host, $"UPDATE aronia.{table} SET type = 'label'{doc} WHERE type = 'tag'");
+        }
+        await SchemaPlanTests.PretendAppliedAsync(host, m =>
+        {
+            var type = SchemaPlanTests.Type(m, "tag");
+            type["key"] = "label";
+            type.Remove("renamedFrom");
+            foreach (var field in SchemaPlanTests.Type(m, "article")["fields"]!.AsArray().Concat(type["fields"]!.AsArray()))
+            {
+                if ((string?)field!["key"] is "tags" or "parent")
+                {
+                    field["targets"] = new JsonArray("label");
+                }
+            }
+        });
+
+        await SchemaPlanTests.ApplyAsync(host);
+
+        Assert.Equal([published], await FindAsync(host, "quokka", "tag"));
+        var found = (await host.Authoring.GetJson("entries/search?q=quokka&type=tag")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Equal(new[] { published, drafted }.Order(StringComparer.Ordinal), found.Select(i => (string)i!["entry"]!["id"]!).Order(StringComparer.Ordinal));
     }
 
     /// <summary>A word every document has: the documents looked up are about as many as are ranked, not as many as match.</summary>
@@ -175,6 +215,8 @@ public sealed class SearchCandidateTests
             return own + (node["Plans"]?.AsArray().Sum(child => Lookups(child!)) ?? 0);
         }
 
+        // Matches of other types aren't looked up: the 25 landing pages among some 5,900.
+        Assert.InRange(await LookedUpAsync(["landingPage"]), 25, 25);
         // Some 5,900 matches; 100 of the newest are hidden and 10 are gone.
         foreach (var types in new IReadOnlyList<string>?[] { null, ["article"], ["article", "landingPage"] })
         {
