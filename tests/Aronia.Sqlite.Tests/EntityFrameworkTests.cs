@@ -603,6 +603,321 @@ public sealed class EntityFrameworkTests
         SqliteConnection.ClearAllPools();
     }
 
+    public sealed class Stamp
+    {
+        public int Id { get; set; }
+        public Ref<Model.LandingPage> Page { get; set; } = null!;
+        public DateTimeOffset At { get; set; }
+        public DateTime Local { get; set; }
+        public decimal Price { get; set; }
+        public TimeOnly Time { get; set; }
+        public Guid Uuid { get; set; }
+        public DateOnly On { get; set; }
+        public string Text { get; set; } = "";
+        public bool Flag { get; set; }
+        public int Number { get; set; }
+        public List<DateTimeOffset> Times { get; set; } = [];
+    }
+
+    public sealed class StampDb(DbContextOptions<StampDb> options) : DbContext(options)
+    {
+        public DbSet<Stamp> Stamps => Set<Stamp>();
+    }
+
+    private static async Task<StampDb> StampsAsync(SqliteHost host)
+    {
+        var builder = new DbContextOptionsBuilder<StampDb>().UseSqlite($"Data Source={AppPath(host, "stamps.db")}", x => x.UseAronia(host.Services));
+        builder.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+        var db = new StampDb(builder.Options);
+        await db.Database.EnsureCreatedAsync(Ct);
+        return db;
+    }
+
+    private static async Task<Guid> PublishTypedAsync(SqliteHost host)
+    {
+        var fields = Page("full", "Full");
+        fields["opensAt"] = "09:30:00.5";
+        fields["eventStart"] = "2027-03-01T09:30:00Z";
+        fields["price"] = "20";
+        fields["featured"] = true;
+        fields["readingMinutes"] = 7;
+        return await PublishAsync(host, fields);
+    }
+
+    private static async Task RefusedAsync(string shape, Func<Task> run)
+    {
+        var refused = await Record.ExceptionAsync(run);
+        Assert.True(refused is NotSupportedException, $"{shape}: {(refused is null ? "not refused" : refused.GetType().Name + " " + refused.Message)}");
+        Assert.Contains("in memory", refused!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Content_values_never_meet_another_text_form_in_sql()
+    {
+        await using var host = await StartAsync();
+        var page = await PublishTypedAsync(host);
+        await using var db = await StampsAsync(host);
+        var pages = Pages(db);
+        var published = await pages.Select(d => d.PublishedAt).SingleAsync(Ct);
+        var at = new DateTimeOffset(2027, 3, 1, 9, 30, 0, TimeSpan.Zero);
+        db.Stamps.Add(new Stamp
+        {
+            Page = page, At = published, Local = published.UtcDateTime, Price = 20.0m, Time = new TimeOnly(9, 30, 0, 500), Uuid = page,
+            On = new DateOnly(2027, 3, 1), Text = "Full", Flag = true, Number = 20, Times = [published],
+        });
+        await db.SaveChangesAsync(Ct);
+        var stamps = db.Stamps;
+        var values = new[] { at };
+
+        var queries = new (string Shape, Func<IQueryable> Query)[]
+        {
+            ("== PublishedAt", () => from r in stamps from d in pages where r.At == d.PublishedAt select r.Id),
+            ("!= PublishedAt", () => from r in stamps from d in pages where r.At != d.PublishedAt select r.Id),
+            ("== field instant", () => from r in stamps from d in pages where r.At == d.Field(p => p.EventStart) select r.Id),
+            ("DateTime column", () => from r in stamps from d in pages where r.Local == d.PublishedAt select r.Id),
+            ("decimal", () => from r in stamps from d in pages where r.Price == d.Field(p => p.Price) select r.Id),
+            ("int as decimal", () => from r in stamps from d in pages where r.Number == d.Field(p => p.Price) select r.Id),
+            ("time", () => from r in stamps from d in pages where r.Time == d.Field(p => p.OpensAt) select r.Id),
+            ("Guid as Ref", () => from r in stamps from d in pages where (Ref<Model.LandingPage>)r.Uuid == d.Id select r.Id),
+            ("join", () => from r in stamps join d in pages on r.At equals d.PublishedAt select r.Id),
+            ("composite join", () => from r in stamps join d in pages on new { r.Page, r.At } equals new { Page = d.Id, At = d.PublishedAt } select r.Id),
+            ("in subquery", () => stamps.Where(r => pages.Select(d => d.PublishedAt).Contains(r.At))),
+            ("in subquery, reversed", () => pages.Where(d => stamps.Select(r => r.At).Contains(d.PublishedAt)).Select(d => d.Id)),
+            ("in columns", () => from r in stamps from d in pages where new[] { r.At, at }.Contains(d.PublishedAt) select r.Id),
+            ("an inline table of columns", () => from r in stamps from d in pages where new[] { r.At, r.At }.Any(x => x == d.PublishedAt) select r.Id),
+            ("in the app's JSON list", () => from r in stamps from d in pages where r.Times.Contains(d.PublishedAt) select r.Id),
+            ("two content forms", () => pages.Where(d => d.PublishedAt == d.Field(p => p.EventStart)).Select(d => d.Id)),
+            ("union", () => stamps.Select(r => r.At).Union(pages.Select(d => d.PublishedAt))),
+            ("concat", () => pages.Select(d => d.PublishedAt).Concat(stamps.Select(r => r.At))),
+            ("except", () => stamps.Select(r => r.Price).Except(pages.Select(d => d.Field(p => p.Price)))),
+            ("intersect", () => stamps.Select(r => r.Time).Intersect(pages.Select(d => d.Field(p => p.OpensAt)!.Value))),
+            ("coalesce", () => from r in stamps from d in pages select d.Field(p => p.EventStart) ?? r.At),
+            ("conditional", () => from r in stamps from d in pages select r.Flag ? d.PublishedAt : r.At),
+            ("through a subquery", () => from r in stamps from x in pages.Select(d => new { At = d.PublishedAt }).Distinct() where r.At == x.At select r.Id),
+            ("through two", () => from r in stamps from x in pages.Select(d => d.PublishedAt).Distinct().Take(5).Distinct() where r.At == x select r.Id),
+            ("cast to text", () => from r in stamps from d in pages where r.Text == d.PublishedAt.ToString() select r.Id),
+            ("Guid text", () => from r in stamps from d in pages where r.Uuid.ToString() == d.Id.Id.ToString() select r.Id),
+            ("instant text of the app's", () => from r in stamps from d in pages where r.At.ToString() == d.PublishedAt.ToString() select r.Id),
+        };
+        foreach (var (shape, query) in queries)
+        {
+            // Some shapes EF Core can't translate at all, which refuses them too.
+            var refused = Record.Exception(() => query().ToQueryString());
+            Assert.True(refused is NotSupportedException || refused is InvalidOperationException && shape is "Guid text",
+                $"{shape}: {(refused is null ? "not refused" : refused.GetType().Name + " " + refused.Message)}");
+            if (refused is NotSupportedException)
+            {
+                Assert.Contains("in memory", refused.Message, StringComparison.Ordinal);
+            }
+        }
+
+        await RefusedAsync("update from a column", () => stamps.Join(pages, r => r.Page, d => d.Id, (r, d) => new { r, d })
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.r.At, x => x.d.PublishedAt), Ct));
+        await RefusedAsync("update from a subquery", () => stamps.ExecuteUpdateAsync(s => s.SetProperty(r => r.Price, r => pages.Select(d => d.Field(p => p.Price)).First()), Ct));
+        await RefusedAsync("update a Guid", () => stamps.Join(pages, r => r.Page, d => d.Id, (r, d) => new { r, d })
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.r.Page, x => (Ref<Model.LandingPage>)x.r.Uuid), Ct).ContinueWith(async t =>
+            {
+                await t;
+                await stamps.Where(r => pages.Any(d => d.Id == (Ref<Model.LandingPage>)r.Uuid)).ExecuteDeleteAsync(Ct);
+            }, Ct).Unwrap());
+        await RefusedAsync("delete", () => stamps.Where(r => pages.Any(d => d.PublishedAt == r.At)).ExecuteDeleteAsync(Ct));
+        Assert.Equal((published, 20m), await stamps.Select(r => new ValueTuple<DateTimeOffset, decimal>(r.At, r.Price)).SingleAsync(Ct));
+
+        // Values of the app's code are written as the other side is; the same text in both is compared as before.
+        Assert.Equal(1, await pages.CountAsync(d => d.PublishedAt == published && d.Field(p => p.EventStart) == at, Ct));
+        Assert.Equal(1, await pages.CountAsync(d => values.Contains(d.Field(p => p.EventStart)!.Value), Ct));
+        Assert.Equal(1, await stamps.CountAsync(r => r.At == published && r.Price == 20m && r.Uuid == page, Ct));
+        Assert.Equal(1, await (from r in stamps join d in pages on r.Page equals d.Id
+                               where r.Text == d.Field(p => p.Heading) && r.Flag == d.Field(p => p.Featured) && r.On == d.Field(p => p.PublishedOn)
+                                   && r.Number != d.Field(p => p.ReadingMinutes)
+                               select r).CountAsync(Ct));
+        Assert.Equal(1, await stamps.CountAsync(r => pages.Select(d => d.Id).Contains(r.Page), Ct));
+        Assert.Single(await stamps.Select(r => r.Page).Union(pages.Select(d => d.Id)).ToListAsync(Ct));
+        Assert.Equal(1, await stamps.Join(pages, r => r.Page, d => d.Id, (r, d) => new { r, d })
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.r.Text, x => x.d.Field(p => p.Heading)).SetProperty(x => x.r.At, at), Ct));
+        Assert.Equal(1, await stamps.CountAsync(r => r.At == at, Ct));
+        // Reading both and comparing in memory.
+        var both = await (from r in stamps join d in pages on r.Page equals d.Id select new { r.Price, Stored = d.Field(p => p.Price), d.PublishedAt }).SingleAsync(Ct);
+        Assert.Equal((20m, 20m, published), (both.Price, both.Stored, both.PublishedAt));
+    }
+
+    [Fact]
+    public async Task Stored_decimals_take_no_arithmetic()
+    {
+        await using var host = await StartAsync();
+        await PublishTypedAsync(host);
+        await using var db = await StampsAsync(host);
+        var pages = Pages(db);
+        var queries = new (string Shape, Func<IQueryable> Query)[]
+        {
+            ("times", () => pages.Select(d => d.Field(p => p.Price) * 3)),
+            ("plus", () => pages.Where(d => d.Field(p => p.Price) + 1m == 21m)),
+            ("minus", () => pages.Where(d => d.Field(p => p.Price) - d.Field(p => p.Price) == 0m)),
+            ("divided", () => pages.Select(d => d.Field(p => p.Price) / 3)),
+            ("modulo", () => pages.Where(d => d.Field(p => p.Price) % 3 == 2m)),
+            ("negated", () => pages.Select(d => -d.Field(p => p.Price))),
+            ("max", () => pages.Where(d => Math.Max(d.Field(p => p.Price), 1m) == 20m)),
+            ("min", () => pages.Where(d => Math.Min(d.Field(p => p.Price), 1m) == 1m)),
+            ("abs", () => pages.Where(d => Math.Abs(d.Field(p => p.Price)) == 20m)),
+            ("round", () => pages.Where(d => Math.Round(d.Field(p => p.Price)) == 20m)),
+            ("double", () => pages.Where(d => (double)d.Field(p => p.Price) == 20.0)),
+            ("text", () => pages.Where(d => d.Field(p => p.Price).ToString() == "20")),
+            ("through a subquery", () => pages.Select(d => d.Field(p => p.Price)).Distinct().Where(x => x * 2 == 40m)),
+            ("coalesced", () => pages.Where(d => (d.Field(p => (decimal?)p.Price) ?? 0m) * 2 == 40m)),
+        };
+        foreach (var (shape, query) in queries)
+        {
+            // What SQLite's provider doesn't translate at all (Math.Abs and Round of a decimal) is refused by EF Core itself.
+            var refused = Record.Exception(() => query().ToQueryString());
+            Assert.True(refused is NotSupportedException || refused is InvalidOperationException && shape is "abs" or "round",
+                $"{shape}: {(refused is null ? "not refused" : refused.GetType().Name + " " + refused.Message)}");
+        }
+        Assert.Equal(20m, await pages.Select(d => d.Field(p => p.Price)).SingleAsync(Ct));
+        Assert.Equal(1, await pages.CountAsync(d => d.Field(p => p.Price) == 20m && d.Field(p => (decimal?)p.Price) != null, Ct));
+        Assert.Single(await pages.Select(d => d.Field(p => p.Price)).Distinct().ToListAsync(Ct));
+        Assert.Equal(1, await pages.GroupBy(d => d.Field(p => p.Price)).Select(g => g.Count()).SingleAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Nulls_of_anything_computed_from_content_sort_as_on_postgres()
+    {
+        await using var host = await StartAsync();
+        var full = Page("full", "Full");
+        full["rating"] = 3;
+        full["featured"] = true;
+        var first = await PublishAsync(host, full);
+        var second = await PublishAsync(host, Page("empty", "Empty"), first);
+        await using var db = await StampsAsync(host);
+        var pages = Pages(db);
+        db.Stamps.AddRange(new Stamp { Page = first, Number = 1 }, new Stamp { Page = Guid.NewGuid(), Number = 2 });
+        await db.SaveChangesAsync(Ct);
+        var stamps = db.Stamps;
+
+        // Ascending puts the null last, descending first: the second page has no minutes, the second stamp no page.
+        async Task Same<T>(string shape, IQueryable<T> query, params T[] expected) =>
+            Assert.True(expected.SequenceEqual(await query.ToListAsync(Ct)), shape + ": " + query.ToQueryString());
+
+        await Same("coalesce", pages.OrderBy(d => d.Field(p => p.Rating) ?? null).Select(d => d.Id), (Ref<Model.LandingPage>)first, second);
+        await Same("conditional", pages.OrderBy(d => d.Field(p => p.Featured) == true ? d.Field(p => p.Rating) : null).Select(d => d.Id),
+            (Ref<Model.LandingPage>)first, second);
+        await Same("arithmetic", pages.OrderBy(d => d.Field(p => p.Rating) * 2).Select(d => d.Id), (Ref<Model.LandingPage>)first, second);
+        await Same("arithmetic descending", pages.OrderByDescending(d => d.Field(p => p.Rating) + 1).Select(d => d.Id), (Ref<Model.LandingPage>)second, first);
+        await Same("max of a group", pages.GroupBy(d => d.Id).OrderBy(g => g.Max(d => d.Field(p => p.Rating))).Select(g => g.Key),
+            (Ref<Model.LandingPage>)first, second);
+        await Same("subquery column", pages.Select(d => new { d.Id, M = d.Field(p => p.Rating) * 1 }).Distinct().OrderBy(x => x.M).Select(x => x.Id),
+            (Ref<Model.LandingPage>)first, second);
+        await Same("published after a left join",
+            from r in stamps join d in pages on r.Page equals d.Id into g from d in g.DefaultIfEmpty() orderby (DateTimeOffset?)d.PublishedAt select r.Number, 1, 2);
+        await Same("published after a left join, descending",
+            from r in stamps join d in pages on r.Page equals d.Id into g from d in g.DefaultIfEmpty() orderby (DateTimeOffset?)d.PublishedAt descending select r.Number, 2, 1);
+        await Same("id after a left join", from r in stamps join d in pages on r.Page equals d.Id into g from d in g.DefaultIfEmpty() orderby d.Id select r.Number, 1, 2);
+        await Same("union, content first",
+            pages.Select(d => d.Field(p => p.Rating)).Union(stamps.Select(r => (double?)r.Number)).OrderBy(x => x), 1, 2, 3, null);
+        await Same("union, app first",
+            stamps.Select(r => (double?)r.Number).Union(pages.Select(d => d.Field(p => p.Rating))).OrderBy(x => x), 1, 2, 3, null);
+    }
+
+    [Fact]
+    public async Task A_stopped_host_leaves_its_file_whole_though_the_apps_connections_stay_attached()
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-ef-").FullName;
+        try
+        {
+            var path = Path.Combine(folder, "aronia.db");
+            var app = $"Data Source={Path.Combine(folder, "shop.db")}";
+            await using (var host = await StartAsync(path))
+            {
+                await using var db = new ShopDb(Options(host.Services, app));
+                await db.Database.EnsureCreatedAsync(Ct);
+                await PublishAsync(host, Page("a", "A"));
+                Assert.Single(await Pages(db).ToListAsync(Ct));
+            }
+            var copy = Path.Combine(folder, "copy.db");
+            File.Copy(path, copy);
+            Assert.Equal("1", await ScalarAsync(copy, "SELECT count(*) FROM published_documents WHERE type = 'landingPage'"));
+            SqliteConnection.ClearAllPools();
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_replaced_file_is_read_by_the_next_hosts_contexts()
+    {
+        var folder = Directory.CreateTempSubdirectory("aronia-ef-").FullName;
+        try
+        {
+            var path = Path.Combine(folder, "aronia.db");
+            var other = Path.Combine(folder, "other.db");
+            var app = $"Data Source={Path.Combine(folder, "shop.db")}";
+            await using (var host = await StartAsync(other))
+            {
+                await PublishAsync(host, Page("two", "Two"));
+            }
+            await using (var host = await StartAsync(path))
+            {
+                await PublishAsync(host, Page("one", "One"));
+                await using var db = new ShopDb(Options(host.Services, app));
+                Assert.Equal("One", await Pages(db).Select(d => d.Field(p => p.Heading)).SingleAsync(Ct));
+            }
+            foreach (var file in new[] { path + "-wal", path + "-shm" })
+            {
+                File.Delete(file);
+            }
+            File.Move(other, path, overwrite: true);
+            await using (var host = await StartAsync(path))
+            {
+                await using var db = new ShopDb(Options(host.Services, app));
+                Assert.Equal("Two", await Pages(db).Select(d => d.Field(p => p.Heading)).SingleAsync(Ct));
+            }
+            SqliteConnection.ClearAllPools();
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private sealed class Renaming : DbConnectionInterceptor
+    {
+        public override ValueTask<InterceptionResult> ConnectionOpeningAsync(DbConnection connection, ConnectionEventData eventData, InterceptionResult result,
+            CancellationToken cancellationToken = default)
+        {
+            var options = new SqliteConnectionStringBuilder(connection.ConnectionString);
+            options.DataSource = options.DataSource.Replace("file://", "", StringComparison.Ordinal);
+            connection.ConnectionString = options.ToString();
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task What_the_app_replaces_is_refused_with_a_message_that_says_so()
+    {
+        await using var host = await StartAsync();
+        await PublishAsync(host, Page("a", "A"));
+        await (await ShopAsync(host)).DisposeAsync();
+        var app = $"Data Source={AppPath(host)}";
+
+        await using (var db = new ShopDb(Options(host.Services, o => o.UseSqlite(app, x => x.UseAronia(host.Services)).AddInterceptors(new Renaming()))))
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Pages(db).ToListAsync(Ct));
+            Assert.Contains("already open", refused.Message, StringComparison.Ordinal);
+            Assert.Contains("changed its connection string", refused.Message, StringComparison.Ordinal);
+        }
+
+#pragma warning disable EF1001
+        await using (var db = new ShopDb(Options(host.Services, o => o.UseSqlite(app, x => x.UseAronia(host.Services))
+            .ReplaceService<Microsoft.EntityFrameworkCore.Query.IQuerySqlGeneratorFactory, Microsoft.EntityFrameworkCore.Sqlite.Query.Internal.SqliteQuerySqlGeneratorFactory>())))
+#pragma warning restore EF1001
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Pages(db).Select(d => d.Field(p => p.Heading)).ToListAsync(Ct));
+            Assert.Contains("IQuerySqlGeneratorFactory", refused.Message, StringComparison.Ordinal);
+        }
+        SqliteConnection.ClearAllPools();
+    }
+
     private sealed class Reading(DbContextOptions<Reading> options) : DbContext(options);
 
     [Fact]

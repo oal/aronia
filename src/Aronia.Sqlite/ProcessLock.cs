@@ -21,8 +21,16 @@ internal sealed partial class ProcessLock : IDisposable
     private static readonly Dictionary<string, (sqlite3 Connection, int Holders)> Held = new(StringComparer.Ordinal);
     private static readonly TimeSpan Retry = TimeSpan.FromMilliseconds(250);
 
+    private static long _generation;
+
     private readonly string _path;
     private bool _released;
+
+    /// <summary>
+    /// How many times a host of this process has taken a database that no other had: a file may have been replaced in
+    /// between, so what was attached to another connection before is attached again (the EF Core bridge).
+    /// </summary>
+    public static long Generation => Interlocked.Read(ref _generation);
 
     private ProcessLock(string path) => _path = path;
 
@@ -75,6 +83,7 @@ internal sealed partial class ProcessLock : IDisposable
                 throw;
             }
             Held[path] = (connection, 1);
+            Interlocked.Increment(ref _generation);
             return new ProcessLock(path);
         }
     }
@@ -168,7 +177,10 @@ internal sealed partial class ProcessLock : IDisposable
     }
 
     /// <summary>Gives the lock up once the last host of this process is done with the database. Its file stays.</summary>
-    public void Dispose()
+    public void Dispose() => Dispose(null);
+
+    /// <param name="last">Runs when no other host of this process has the database, with the lock still held. It must not throw.</param>
+    public void Dispose(Action? last)
     {
         lock (Gate)
         {
@@ -183,6 +195,7 @@ internal sealed partial class ProcessLock : IDisposable
                 Held[_path] = (connection, holders - 1);
                 return;
             }
+            last?.Invoke();
             Held.Remove(_path);
             connection.Dispose();
         }

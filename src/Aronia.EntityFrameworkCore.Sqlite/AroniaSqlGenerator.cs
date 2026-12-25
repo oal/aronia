@@ -59,7 +59,7 @@ internal sealed class AroniaSqlGenerator(QuerySqlGeneratorDependencies dependenc
     protected override System.Linq.Expressions.Expression VisitOrdering(OrderingExpression orderingExpression)
     {
         base.VisitOrdering(orderingExpression);
-        if (IsContent(orderingExpression.Expression, 0))
+        if (IsContent(orderingExpression.Expression, false, 0))
         {
             Sql.Append(orderingExpression.IsAscending ? " NULLS LAST" : " NULLS FIRST");
         }
@@ -78,8 +78,12 @@ internal sealed class AroniaSqlGenerator(QuerySqlGeneratorDependencies dependenc
         }
     }
 
-    /// <summary>Whether an ordering's value is a content field or sort key, as written or as a column of a subquery.</summary>
-    private bool IsContent(SqlExpression expression, int depth)
+    /// <summary>
+    /// Whether an ordering's value comes from content: a field or sort key, or a published document's column that a join
+    /// can leave empty, however it is computed (<c>??</c>, <c>?:</c>, arithmetic, <c>Max</c>, a subquery, either side of a union).
+    /// Postgres puts the nulls of such an ordering last ascending and first descending, as it does every other.
+    /// </summary>
+    private bool IsContent(SqlExpression expression, bool nullable, int depth)
     {
         if (depth > 64)
         {
@@ -89,23 +93,65 @@ internal sealed class AroniaSqlGenerator(QuerySqlGeneratorDependencies dependenc
         {
             case SqlFunctionExpression { Name: Field or Reference or SortKey }:
                 return true;
-            case CollateExpression collate:
-                return IsContent(collate.Operand, depth + 1);
-            case SqlUnaryExpression { OperatorType: System.Linq.Expressions.ExpressionType.Convert } convert:
-                return IsContent(convert.Operand, depth + 1);
             case ScalarSubqueryExpression { Subquery: { Projection: [var only] } subquery }:
                 Register(subquery);
-                return IsContent(only.Expression, depth + 1);
+                // A subquery without a row is null, whatever it projects.
+                return IsContent(only.Expression, true, depth + 1);
             case ColumnExpression column when _tables.TryGetValue(column.TableAlias, out var table):
-                var select = table as SelectExpression ?? (table as SetOperationBase)?.Source1;
-                if (select is null)
+                nullable |= column.IsNullable;
+                switch (table)
                 {
-                    return false;
+                    case FromSqlExpression published:
+                        return nullable && published.Sql.Contains(SqliteBridge.Schema + ".published_documents", StringComparison.Ordinal);
+                    case SelectExpression select:
+                        return IsProjected(select, column.Name, nullable, depth);
+                    case SetOperationBase set:
+                        var at = set.Source1.Projection.Select((p, i) => (p.Alias, i)).FirstOrDefault(p => p.Alias == column.Name).i;
+                        Register(set.Source1);
+                        Register(set.Source2);
+                        return new[] { set.Source1, set.Source2 }.Any(s => at < s.Projection.Count && IsContent(s.Projection[at].Expression, nullable, depth + 1));
+                    case ValuesExpression { RowValues: { } rows } values when values.ColumnNames.ToList().IndexOf(column.Name) is var index and >= 0:
+                        return rows.Any(r => IsContent(r.Values[index], nullable, depth + 1));
+                    default:
+                        return false;
                 }
-                Register(select);
-                return select.Projection.FirstOrDefault(p => p.Alias == column.Name) is { } projection && IsContent(projection.Expression, depth + 1);
-            default:
+            case ColumnExpression:
                 return false;
+            default:
+                var operands = new Operands();
+                operands.Gather(expression);
+                return operands.Found.Any(o => IsContent(o, nullable, depth + 1));
+        }
+    }
+
+    private bool IsProjected(SelectExpression select, string name, bool nullable, int depth)
+    {
+        Register(select);
+        return select.Projection.FirstOrDefault(p => p.Alias == name) is { } projection && IsContent(projection.Expression, nullable, depth + 1);
+    }
+
+    /// <summary>The expressions an expression is computed from, whatever it is: its direct SQL children.</summary>
+    private sealed class Operands : System.Linq.Expressions.ExpressionVisitor
+    {
+        private SqlExpression? _root;
+
+        public List<SqlExpression> Found { get; } = [];
+
+        public void Gather(SqlExpression root)
+        {
+            _root = root;
+            Visit(root);
+        }
+
+        protected override System.Linq.Expressions.Expression VisitExtension(System.Linq.Expressions.Expression node)
+        {
+            if (node is SqlExpression sql && !ReferenceEquals(sql, _root))
+            {
+                Found.Add(sql);
+                return node;
+            }
+            // A subquery under EXISTS or IN gives a boolean, not its rows' values.
+            return node is SelectExpression ? node : base.VisitExtension(node);
         }
     }
 }

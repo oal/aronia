@@ -96,11 +96,15 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
 
     private sealed class DecimalGuardFactory(
         QueryTranslationPostprocessorDependencies dependencies,
-        RelationalQueryTranslationPostprocessorDependencies relationalDependencies) : IQueryTranslationPostprocessorFactory
+        RelationalQueryTranslationPostprocessorDependencies relationalDependencies,
+        IQuerySqlGeneratorFactory generators) : IQueryTranslationPostprocessorFactory
     {
         public QueryTranslationPostprocessor Create(QueryCompilationContext queryCompilationContext) =>
-            DecimalGuard.Wrap(
-                new SqliteQueryTranslationPostprocessor(dependencies, relationalDependencies, (RelationalQueryCompilationContext)queryCompilationContext),
-                dependencies, queryCompilationContext, o => o.TypeMapping?.Converter is StoredDecimalConverter);
+            // The decimal guard first, so that what it names is said before what the text of the forms would say.
+            ContentTextGuard.Wrap(
+                DecimalGuard.Wrap(
+                    new SqliteQueryTranslationPostprocessor(dependencies, relationalDependencies, (RelationalQueryCompilationContext)queryCompilationContext),
+                    dependencies, queryCompilationContext, o => o.TypeMapping?.Converter is StoredDecimalConverter),
+                dependencies, queryCompilationContext, generators);
     }
 }

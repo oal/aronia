@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using SQLitePCL;
 using Microsoft.Extensions.Logging;
 
 namespace Aronia.Sqlite;
@@ -162,6 +163,23 @@ internal sealed class SqliteDb : IDisposable
     /// <summary>The visibility rule as SQL calls it, on any connection that reads published documents (the EF Core bridge's too).</summary>
     public static void RegisterVisibility(SqliteConnection connection) =>
         connection.CreateFunction("visibility_admits", (string? v, string? seen) => Admits(v, seen), isDeterministic: true);
+
+    /// <summary>The same on SQLite's own handle, where it stays when the connection goes back to a pool.</summary>
+    public static void RegisterVisibility(sqlite3 handle) =>
+        SQLitePCL.raw.sqlite3_create_function(handle, "visibility_admits", 2, SQLitePCL.raw.SQLITE_UTF8 | SQLitePCL.raw.SQLITE_DETERMINISTIC, null,
+            static (context, _, values) =>
+            {
+                string? Text(SQLitePCL.sqlite3_value value) =>
+                    SQLitePCL.raw.sqlite3_value_type(value) == SQLitePCL.raw.SQLITE_NULL ? null : SQLitePCL.raw.sqlite3_value_text(value).utf8_to_string();
+                if (Admits(Text(values[0]), Text(values[1])) is { } admits)
+                {
+                    SQLitePCL.raw.sqlite3_result_int(context, admits ? 1 : 0);
+                }
+                else
+                {
+                    SQLitePCL.raw.sqlite3_result_null(context);
+                }
+            });
 
     /// <summary>The rule of the Postgres function of the same name: one of the names, or every requirement joined by &amp; met by one of its names.</summary>
     private static bool? Admits(string? visibility, string? seen)
@@ -567,6 +585,9 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
     [LoggerMessage(Level = LogLevel.Warning, Message = "The database's write-ahead log couldn't be cut back: {Error}")]
     private static partial void LogNotCut(ILogger logger, string error);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The write-ahead log couldn't be moved into '{Path}' as the host stopped ({Error}): a copy of the file alone lacks the newest commits, so copy the -wal file with it")]
+    private static partial void LogNotMoved(ILogger logger, string path, string error);
+
     public void Dispose()
     {
         if (_disposed)
@@ -580,6 +601,37 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
             db.Dispose();
         }
         // Last: another process may open the file from here on.
-        _process?.Dispose();
+        _process?.Dispose(MoveLogIntoFile);
+    }
+
+    /// <summary>How long a stopping host waits for readers to leave the log.</summary>
+    private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Moves the write-ahead log into the file. SQLite does so itself when the last connection closes, but the EF Core
+    /// bridge's pooled connections go on holding the file attached after this host has closed its own, and a copy of the
+    /// file alone would then lack the newest commits.
+    /// </summary>
+    private void MoveLogIntoFile()
+    {
+        try
+        {
+            if (LogSize == 0)
+            {
+                return;
+            }
+            using var db = Connect();
+            db.Run($"PRAGMA busy_timeout = {(int)StopWait.TotalMilliseconds}");
+            if (db.Number("PRAGMA wal_checkpoint(TRUNCATE)") != 0)
+            {
+                LogNotMoved(logger, path, "someone was reading or writing");
+            }
+        }
+#pragma warning disable CA1031 // Stopping goes on whatever fails; the log stays beside the file, where SQLite reads it.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogNotMoved(logger, path, ex.Message);
+        }
     }
 }

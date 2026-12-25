@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
@@ -18,7 +19,22 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
     /// <summary>How a statement says it reads published content.</summary>
     private const string Reads = SqliteBridge.Schema + ".published_documents";
 
-    private static readonly ConditionalWeakTable<SqliteConnection, object> Functions = [];
+    /// <summary>
+    /// What is known of each of SQLite's own connections, which the pool keeps: the file it opened never changes, its
+    /// functions stay, and what was attached stays until it is detached.
+    /// </summary>
+    private static readonly ConditionalWeakTable<SQLitePCL.sqlite3, Known> Connections = [];
+
+    /// <summary>A connection string, with the directories a relative path in it is read from, to what it is opened with.</summary>
+    private static readonly ConcurrentDictionary<(string ConnectionString, string Directory, object? Data), string> Prepared = new();
+
+    private sealed class Known
+    {
+        public bool MainChecked;
+        public string? File;
+        public string? Attached;
+        public long Generation;
+    }
 
     public InterceptionResult ConnectionOpening(DbConnection connection, ConnectionEventData eventData, InterceptionResult result)
     {
@@ -87,39 +103,63 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
         {
             throw new InvalidOperationException($"Aronia: the EF Core bridge needs Microsoft.Data.Sqlite's connection, not {connection.GetType().Name}.");
         }
-        var options = new SqliteConnectionStringBuilder(sqlite.ConnectionString);
-        if (SqlitePaths.MainFile(options) is { } main)
+        var given = sqlite.ConnectionString;
+        // Worked out once for each string: a connection is opened often, and the paths in it don't move. What a connection
+        // really opened is checked again when it is new (Opened).
+        var key = (given, Environment.CurrentDirectory, AppDomain.CurrentDomain.GetData("DataDirectory"));
+        if (!Prepared.TryGetValue(key, out var prepared))
         {
-            RefuseOwnFile(main);
+            var options = new SqliteConnectionStringBuilder(given);
+            if (SqlitePaths.MainFile(options) is { } main)
+            {
+                RefuseOwnFile(main);
+            }
+            if (SqlitePaths.HasUriName(options))
+            {
+                prepared = given;
+            }
+            else
+            {
+                if (options.DataSource.Equals(":memory:", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Microsoft.Data.Sqlite opens a memory database by its file: name, and EF Core still sees it as one.
+                    options.Mode = SqliteOpenMode.Memory;
+                }
+                else
+                {
+                    options.DataSource = options.DataSource.Length == 0 ? "file:" : SqlitePaths.Uri(SqlitePaths.Absolute(options.DataSource));
+                }
+                prepared = options.ToString();
+            }
+            // Strings made per request (a file per tenant) don't fill the memory.
+            if (Prepared.Count >= 1000)
+            {
+                Prepared.Clear();
+            }
+            Prepared[key] = prepared;
         }
-        if (SqlitePaths.HasUriName(options))
+        if (prepared != given)
         {
-            return;
+            sqlite.ConnectionString = prepared;
         }
-        if (options.DataSource.Equals(":memory:", StringComparison.OrdinalIgnoreCase))
-        {
-            // Microsoft.Data.Sqlite opens a memory database by its file: name, and EF Core still sees it as one.
-            options.Mode = SqliteOpenMode.Memory;
-        }
-        else
-        {
-            options.DataSource = options.DataSource.Length == 0 ? "file:" : SqlitePaths.Uri(SqlitePaths.Absolute(options.DataSource));
-        }
-        sqlite.ConnectionString = options.ToString();
     }
 
     private void Opened(DbConnection connection)
     {
         var sqlite = (SqliteConnection)connection;
-        // On every open: a connection from the pool has lost its functions, though it keeps the attached file.
-        Register(sqlite);
-        Attach(sqlite);
+        Attach(sqlite, Register(sqlite));
     }
 
-    private static void Register(SqliteConnection connection)
+    /// <summary>The visibility rule, once on each of SQLite's connections: registered on the handle, it stays with it in the pool.</summary>
+    private static Known Register(SqliteConnection connection)
     {
-        SqliteDb.RegisterVisibility(connection);
-        Functions.AddOrUpdate(connection, connection);
+        var handle = connection.Handle!;
+        if (!Connections.TryGetValue(handle, out var known))
+        {
+            SqliteDb.RegisterVisibility(handle);
+            known = Connections.GetValue(handle, _ => new Known());
+        }
+        return known;
     }
 
     /// <summary>A statement that reads published content runs only with Aronia's file attached.</summary>
@@ -130,28 +170,31 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
         {
             return;
         }
-        if (!Functions.TryGetValue(connection, out _))
-        {
-            Register(connection);
-        }
-        if (Attach(connection))
+        if (Attach(connection, Register(connection)))
         {
             return;
         }
         throw new InvalidOperationException(SqlitePaths.HasUriName(new SqliteConnectionStringBuilder(connection.ConnectionString))
             ? $"Aronia: there is no published content to read in '{file}' yet. The host makes the file at its first start: start it once, then try again."
-            : "Aronia: this DbContext was given a SqliteConnection that was already open, and Aronia's file can only be attached read-only to a connection opened with a file: name. Give UseSqlite a connection string or a closed connection, or open it with Data Source=file:….");
+            : "Aronia: Aronia's file can only be attached read-only to a connection opened with a file: name, and this one wasn't: it was already open when given to "
+                + "UseSqlite, or something of the app's (an interceptor) changed its connection string before it opened. Give UseSqlite a connection string or a closed "
+                + "connection and leave its connection string as it is, or open it with Data Source=file:….");
     }
 
     /// <summary>Whether Aronia's file is attached now, read-only; false where it can't be yet.</summary>
-    private bool Attach(SqliteConnection connection)
+    private bool Attach(SqliteConnection connection, Known known)
     {
         var handle = connection.Handle!;
-        var main = SQLitePCL.raw.sqlite3_db_filename(handle, "main").utf8_to_string();
-        if (!string.IsNullOrEmpty(main))
+        if (!known.MainChecked)
         {
-            RefuseOwnFile(main);
+            var main = SQLitePCL.raw.sqlite3_db_filename(handle, "main").utf8_to_string();
+            if (!string.IsNullOrEmpty(main))
+            {
+                RefuseOwnFile(main);
+            }
+            known.MainChecked = true;
         }
+        var generation = ProcessLock.Generation;
         var attached = SQLitePCL.raw.sqlite3_db_readonly(handle, SqliteBridge.Schema);
         if (attached >= 0)
         {
@@ -159,11 +202,19 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
             {
                 throw new InvalidOperationException($"Aronia: a database is attached to this connection as '{SqliteBridge.Schema}' for writing. The bridge attaches Aronia's file under that name, read-only; give yours another.");
             }
-            if (SqlitePaths.Same(SQLitePCL.raw.sqlite3_db_filename(handle, SqliteBridge.Schema).utf8_to_string(), file))
+            var name = SQLitePCL.raw.sqlite3_db_filename(handle, SqliteBridge.Schema).utf8_to_string();
+            // As this bridge attached it, and no host has started since: the common case, without a look at the disk.
+            var mine = known.File == file && known.Attached == name;
+            if (mine && known.Generation == generation)
             {
                 return true;
             }
-            // A pooled connection that another host's context used.
+            // Inside a transaction nothing can be detached; the next open looks again.
+            if (SQLitePCL.raw.sqlite3_get_autocommit(handle) == 0 && (mine || SqlitePaths.Same(name, file)))
+            {
+                return true;
+            }
+            // Another host's context attached it, or the file may have been replaced while no host had it.
             Execute(connection, $"DETACH {SqliteBridge.Schema}");
         }
         if (!File.Exists(file) || !SqlitePaths.HasUriName(new SqliteConnectionStringBuilder(connection.ConnectionString)))
@@ -186,6 +237,9 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
         tables.CommandText = $"SELECT count(*) FROM {SqliteBridge.Schema}.sqlite_schema WHERE type = 'table' AND name = 'published_documents'";
         if ((long)tables.ExecuteScalar()! > 0)
         {
+            known.File = file;
+            known.Attached = SQLitePCL.raw.sqlite3_db_filename(handle, SqliteBridge.Schema).utf8_to_string();
+            known.Generation = generation;
             return true;
         }
         // Made, not yet migrated: left out, so a later open or statement looks again.
