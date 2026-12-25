@@ -2,10 +2,13 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Jobs;
 using Aronia.Storage;
+using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
 namespace Aronia.IntegrationTests;
+
+public sealed record LoopStartedRun(Guid Id, string Job, string ConcurrencyKey, string Trigger);
 
 /// <summary>What the jobs loop's test jobs saw, and the barriers they wait on.</summary>
 public sealed class JobLoopProbe
@@ -14,6 +17,11 @@ public sealed class JobLoopProbe
     private readonly Dictionary<Guid, TaskCompletionSource> _releases = [];
     private readonly Dictionary<string, int> _runningByKey = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _mostByKey = new(StringComparer.Ordinal);
+    private readonly List<LoopStartedRun> _started = [];
+    private readonly List<Guid> _ended = [];
+    private readonly List<Guid> _cancelled = [];
+    private readonly List<(string Method, string Message)> _refusedCalls = [];
+    private readonly ManualResetEventSlim _syncRelease = new(false);
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _releaseAll;
     private int _running;
@@ -21,11 +29,49 @@ public sealed class JobLoopProbe
 
     public TaskCompletionSource? Unwind { get; set; }
 
-    public List<(Guid Id, string Job, string ConcurrencyKey, string Trigger)> Started { get; } = [];
+    public IReadOnlyList<LoopStartedRun> Started
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _started];
+            }
+        }
+    }
 
-    public List<Guid> Ended { get; } = [];
+    public IReadOnlyList<Guid> Ended
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _ended];
+            }
+        }
+    }
 
-    public List<Guid> Cancelled { get; } = [];
+    public IReadOnlyList<Guid> Cancelled
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _cancelled];
+            }
+        }
+    }
+
+    public IReadOnlyList<(string Method, string Message)> RefusedCalls
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _refusedCalls];
+            }
+        }
+    }
 
     public int MostRunning
     {
@@ -71,6 +117,8 @@ public sealed class JobLoopProbe
         }
     }
 
+    public void ReleaseSynchronously() => _syncRelease.Set();
+
     private Task WaitForReleaseAsync(Guid run)
     {
         lock (_gate)
@@ -92,7 +140,7 @@ public sealed class JobLoopProbe
     {
         lock (_gate)
         {
-            Started.Add((run.Id, run.Job, run.ConcurrencyKey, run.Trigger));
+            _started.Add(new LoopStartedRun(run.Id, run.Job, run.ConcurrencyKey, run.Trigger));
             _running++;
             _mostRunning = Math.Max(_mostRunning, _running);
             var keyRunning = _runningByKey.GetValueOrDefault(run.ConcurrencyKey) + 1;
@@ -106,7 +154,7 @@ public sealed class JobLoopProbe
     {
         lock (_gate)
         {
-            Ended.Add(run);
+            _ended.Add(run);
             _running--;
             _runningByKey[concurrencyKey] = _runningByKey.GetValueOrDefault(concurrencyKey) - 1;
             Signal();
@@ -117,7 +165,16 @@ public sealed class JobLoopProbe
     {
         lock (_gate)
         {
-            Cancelled.Add(run);
+            _cancelled.Add(run);
+            Signal();
+        }
+    }
+
+    public void RecordRefusedCall(string method, string message)
+    {
+        lock (_gate)
+        {
+            _refusedCalls.Add((method, message));
             Signal();
         }
     }
@@ -182,6 +239,24 @@ public sealed class JobLoopProbe
         }
     }
 
+    public void BlockSynchronously(JobContext context, CancellationToken cancellationToken)
+    {
+        RecordStarted(context.Run);
+        try
+        {
+            _syncRelease.Wait(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            RecordCancelled(context.Run.Id);
+            throw;
+        }
+        finally
+        {
+            RecordEnded(context.Run.Id, context.Run.ConcurrencyKey);
+        }
+    }
+
     public JsonNode? Complete(JobContext context)
     {
         RecordStarted(context.Run);
@@ -190,12 +265,24 @@ public sealed class JobLoopProbe
     }
 }
 
-/// <summary>Blocks until the test releases its run.</summary>
+/// <summary>Blocks asynchronously until the test releases its run.</summary>
 public sealed class LoopBlockingJob(JobLoopProbe probe) : IJob
 {
     public static JobDefinition Definition => new("test.loop.blocking", null) { MaxAttempts = 1 };
 
     public Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken) => probe.BlockAsync(context, cancellationToken);
+}
+
+/// <summary>Blocks synchronously, before it returns a task, until the test releases its run.</summary>
+public sealed class LoopSyncBlockingJob(JobLoopProbe probe) : IJob
+{
+    public static JobDefinition Definition => new("test.loop.syncBlocking", null) { MaxAttempts = 1 };
+
+    public Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        probe.BlockSynchronously(context, cancellationToken);
+        return Task.FromResult<JsonNode?>(null);
+    }
 }
 
 /// <summary>Finishes at once.</summary>
@@ -222,6 +309,35 @@ public sealed class LoopScheduledBlockingJob(JobLoopProbe probe) : IJob
     public Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken) => probe.BlockAsync(context, cancellationToken);
 }
 
+/// <summary>Calls RunPendingAsync and RunDueAsync from inside a run, recording what each answered.</summary>
+public sealed class LoopCallsSchedulerJob(JobLoopProbe probe) : IJob
+{
+    public static JobDefinition Definition => new("test.loop.callsScheduler", null) { MaxAttempts = 1 };
+
+    public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        var scheduler = context.Services.GetRequiredService<JobScheduler>();
+        (string Method, Func<Task> Call)[] calls =
+        [
+            ("RunPendingAsync", () => scheduler.RunPendingAsync(cancellationToken)),
+            ("RunDueAsync", () => scheduler.RunDueAsync(cancellationToken)),
+        ];
+        foreach (var (method, call) in calls)
+        {
+            try
+            {
+                await call().ConfigureAwait(false);
+                probe.RecordRefusedCall(method, "no exception");
+            }
+            catch (InvalidOperationException ex)
+            {
+                probe.RecordRefusedCall(method, ex.Message);
+            }
+        }
+        return null;
+    }
+}
+
 /// <summary>The worker's jobs loop keeps queueing due schedules and starting queued runs while other runs are in progress.</summary>
 public sealed class JobLoopTests
 {
@@ -243,7 +359,9 @@ public sealed class JobLoopTests
         {
             cms.AddSite<MainSite>().AddSite<DocsSite>()
                 .AddJob<LoopBlockingJob>()
-                .AddJob<LoopQuickJob>();
+                .AddJob<LoopSyncBlockingJob>()
+                .AddJob<LoopQuickJob>()
+                .AddJob<LoopCallsSchedulerJob>();
             if (quickScheduled)
             {
                 cms.AddJob<LoopQuickScheduledJob>();
@@ -321,7 +439,7 @@ public sealed class JobLoopTests
         await probe.WaitForAsync(() => probe.Started.Any(s => s.Id == slow.Run), "the slow run to start", Ct);
 
         await AdvanceUntilAsync(host, () => probe.Started.Any(s => s.Job == "test.loop.quickScheduled"), "the scheduled run to start");
-        var scheduled = probe.Started.Single(s => s.Job == "test.loop.quickScheduled");
+        var scheduled = probe.Started.First(s => s.Job == "test.loop.quickScheduled");
         await probe.WaitForAsync(() => probe.Ended.Contains(scheduled.Id), "the scheduled run to finish", Ct);
         Assert.DoesNotContain(slow.Run, probe.Ended);
 
@@ -344,6 +462,27 @@ public sealed class JobLoopTests
 
         probe.Release(slow.Run);
         await probe.WaitForAsync(() => probe.Ended.Contains(slow.Run), "the slow run to finish", Ct);
+    }
+
+    [Fact]
+    public async Task A_synchronously_blocking_job_doesnt_stop_the_loop()
+    {
+        await using var host = await StartAsync();
+        var probe = host.Services.GetRequiredService<JobLoopProbe>();
+        var queue = host.Services.GetRequiredService<IJobQueue>();
+        var blocking = await queue.QueueAsync<LoopSyncBlockingJob>(ct: Ct);
+        await probe.WaitForAsync(() => probe.Started.Any(s => s.Id == blocking.Run), "the synchronous run to start", Ct);
+        try
+        {
+            var quick = await queue.QueueAsync<LoopQuickJob>(ct: Ct);
+            await probe.WaitForAsync(() => probe.Ended.Contains(quick.Run), "the quick run to finish", Ct);
+            Assert.DoesNotContain(blocking.Run, probe.Ended);
+        }
+        finally
+        {
+            probe.ReleaseSynchronously();
+        }
+        await probe.WaitForAsync(() => probe.Ended.Contains(blocking.Run), "the synchronous run to finish", Ct);
     }
 
     [Fact]
@@ -435,47 +574,131 @@ public sealed class JobLoopTests
     }
 
     [Fact]
-    public async Task Taking_a_scheduled_slot_is_atomic_across_workers_and_skips_while_a_scheduled_run_is_queued()
+    public async Task A_run_waiting_for_a_retry_doesnt_skip_the_jobs_scheduled_slot()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Roles"] = "web" }, scheduledBlocking: true);
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var scheduler = host.Services.GetRequiredService<JobScheduler>();
+        await scheduler.QueueDueAsync(Ct);
+        var now = host.Clock.GetUtcNow();
+        host.Clock.Advance(TimeSpan.FromSeconds(2));
+
+        var retry = new JobRunRow(Guid.CreateVersion7(now), "test.loop.scheduledBlocking", "test.loop.scheduledBlocking",
+            JobRunTriggers.Schedule, JobRunStates.Queued, null, 1, now, null, null, null, null, null, null, now);
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            await session.Platform.InsertJobRunAsync(retry, Ct);
+            await session.CommitAsync(Ct);
+        }
+        await scheduler.QueueDueAsync(Ct);
+
+        Assert.Equal(2, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.job_runs WHERE job = 'test.loop.scheduledBlocking' AND trigger = 'schedule'"));
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.job_runs WHERE job = 'test.loop.scheduledBlocking' AND state = 'queued' AND attempts = 0"));
+    }
+
+    [Fact]
+    public async Task Taking_a_scheduled_slot_is_atomic_across_workers_whose_clocks_differ()
     {
         await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Roles"] = "web" });
         var storage = host.Services.GetRequiredService<IStorage>();
-        var now = host.Clock.GetUtcNow();
-        await using (var session = await storage.BeginAsync(Ct))
+        var nowA = host.Clock.GetUtcNow();
+        var nextA = nowA.AddMinutes(5);
+        var nowB = nextA;
+        await using (var setup = await storage.BeginAsync(Ct))
         {
-            await session.Platform.EnsureJobAsync("test.loop.slot", now.AddMinutes(-1), now, Ct);
-            await session.CommitAsync(Ct);
+            await setup.Platform.EnsureJobAsync("test.loop.slot", nowA.AddMinutes(-1), nowA, Ct);
+            await setup.CommitAsync(Ct);
         }
 
-        // Four workers see the same due slot at once: exactly one takes it.
-        Task<bool>[] attempts;
+        await using var a = await storage.BeginAsync(Ct);
+        Assert.True(await a.Platform.TakeScheduledSlotAsync("test.loop.slot", nowA, nextA, Ct));
+        var runA = new JobRunRow(Guid.CreateVersion7(nowA), "test.loop.slot", "test.loop.slot",
+            JobRunTriggers.Schedule, JobRunStates.Queued, null, 0, nowA, null, null, null, null, null, null, nowA);
+        await a.Platform.InsertJobRunAsync(runA, Ct);
+
+        Task<bool> b;
         using (ExecutionContext.SuppressFlow())
         {
-            attempts = [.. Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
+            b = Task.Run(async () =>
             {
                 await using var session = await storage.BeginAsync(Ct);
-                var taken = await session.Platform.TakeScheduledSlotAsync("test.loop.slot", now, now.AddMinutes(5), Ct);
+                var taken = await session.Platform.TakeScheduledSlotAsync("test.loop.slot", nowB, nowB.AddMinutes(5), Ct);
                 await session.CommitAsync(Ct);
                 return taken;
-            }, Ct))];
+            }, Ct);
         }
-        await Task.WhenAll(attempts);
-        Assert.Equal(1, attempts.Count(t => t.Result));
+        if (SqliteTestStorage.Selected)
+        {
+            await Task.Delay(500, Ct);
+        }
+        else
+        {
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+            while (await Database.ScalarAsync(host,
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE jobs SET next_run_at%'") == 0)
+            {
+                Assert.True(DateTime.UtcNow < deadline, "The second worker didn't wait for the jobs row.");
+                await Task.Delay(25, Ct);
+            }
+        }
+        await a.CommitAsync(Ct);
 
-        // With a scheduled run still queued, a due slot moves on and queues nothing.
-        await Database.ExecuteAsync(host, "UPDATE aronia.jobs SET next_run_at = $1 WHERE name = $2", now.AddMinutes(-1), "test.loop.slot");
-        var queued = new JobRunRow(Guid.CreateVersion7(now), "test.loop.slot", "test.loop.slot", JobRunTriggers.Schedule, JobRunStates.Queued,
-            null, 0, now, null, null, null, null, null, null, now);
-        await using (var session = await storage.BeginAsync(Ct))
+        Assert.False(await b.WaitAsync(TimeSpan.FromSeconds(15), Ct));
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.job_runs WHERE job = 'test.loop.slot' AND trigger = 'schedule'"));
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.jobs WHERE name = $1 AND next_run_at > $2", "test.loop.slot", nowB));
+    }
+
+    [Fact]
+    public async Task RunPendingAsync_and_RunDueAsync_return_without_a_slot_when_nothing_is_runnable()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Jobs:MaxConcurrent"] = "1" });
+        var probe = host.Services.GetRequiredService<JobLoopProbe>();
+        var scheduler = host.Services.GetRequiredService<JobScheduler>();
+        var slow = await host.Services.GetRequiredService<IJobQueue>().QueueAsync<LoopBlockingJob>(ct: Ct);
+        await probe.WaitForAsync(() => probe.Started.Any(s => s.Id == slow.Run), "the loop run to start", Ct);
+
+        Assert.Equal(0, await scheduler.RunPendingAsync(Ct).WaitAsync(TimeSpan.FromSeconds(3), Ct));
+        Assert.Equal(0, await scheduler.RunDueAsync(Ct).WaitAsync(TimeSpan.FromSeconds(3), Ct));
+
+        probe.Release(slow.Run);
+        await probe.WaitForAsync(() => probe.Ended.Contains(slow.Run), "the loop run to finish", Ct);
+    }
+
+    [Fact]
+    public async Task RunPendingAsync_and_RunDueAsync_inside_a_job_throw_and_say_to_queue_instead()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Roles"] = "web" });
+        var probe = host.Services.GetRequiredService<JobLoopProbe>();
+        var scheduler = host.Services.GetRequiredService<JobScheduler>();
+        await host.Services.GetRequiredService<IJobQueue>().QueueAsync<LoopCallsSchedulerJob>(ct: Ct);
+
+        Assert.Equal(1, await scheduler.RunPendingAsync(Ct));
+        var refused = probe.RefusedCalls;
+        Assert.Equal(2, refused.Count);
+        Assert.Contains(refused, r => r.Method == "RunPendingAsync");
+        Assert.Contains(refused, r => r.Method == "RunDueAsync");
+        Assert.All(refused, r =>
         {
-            await session.Platform.InsertJobRunAsync(queued, Ct);
-            await session.CommitAsync(Ct);
-        }
-        await using (var session = await storage.BeginAsync(Ct))
-        {
-            Assert.False(await session.Platform.TakeScheduledSlotAsync("test.loop.slot", now, now.AddMinutes(5), Ct));
-            await session.CommitAsync(Ct);
-        }
-        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.jobs WHERE name = $1 AND next_run_at > $2", "test.loop.slot", now));
+            Assert.NotEqual("no exception", r.Message);
+            Assert.Contains("IJobQueue", r.Message, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task A_slot_freed_by_a_direct_call_wakes_the_loop()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Roles"] = "web" });
+        var scheduler = host.Services.GetRequiredService<JobScheduler>();
+        await host.Services.GetRequiredService<IJobQueue>().QueueAsync<LoopQuickJob>(ct: Ct);
+        var woken = scheduler.Woken;
+        Assert.False(woken.IsCompleted);
+
+        Assert.Equal(1, await scheduler.RunPendingAsync(Ct));
+        Assert.True(woken.IsCompleted);
     }
 
     [Fact]

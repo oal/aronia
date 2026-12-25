@@ -555,7 +555,7 @@ internal static class WorkerLoop
 /// <summary>
 /// The jobs loop (the <c>worker</c> role, with <c>Aronia:Jobs:Enabled</c>): each turn queues due jobs and starts queued
 /// runs while slots are free, then waits for a run to end, a wake, or the interval. Stopping cancels the runs and waits
-/// for them to unwind.
+/// for them to unwind. Runs start on the thread pool, so a synchronously blocking job doesn't hold the loop.
 /// </summary>
 internal sealed partial class JobService(
     Aronia.Jobs.JobScheduler scheduler,

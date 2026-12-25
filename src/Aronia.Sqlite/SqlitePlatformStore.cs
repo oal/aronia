@@ -256,7 +256,7 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         (await WriteListAsync("""
             UPDATE jobs SET next_run_at = $3, updated_at = $2
             WHERE name = $1 AND next_run_at <= $2
-            RETURNING NOT EXISTS (SELECT 1 FROM job_runs WHERE job = $1 AND state = 'queued' AND trigger = 'schedule')
+            RETURNING NOT EXISTS (SELECT 1 FROM job_runs WHERE job = $1 AND state = 'queued' AND trigger = 'schedule' AND attempts = 0)
             """, r => r.GetBoolean(0), ct, Sql.Text(name), Sql.Time(now), Sql.Time(next)).ConfigureAwait(false)).FirstOrDefault();
 
     private const string RunColumns =
@@ -314,6 +314,9 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         WHERE NOT EXISTS (SELECT 1 FROM job_runs o WHERE o.concurrency_key = r.concurrency_key AND o.id <> r.id AND o.state = 'running' AND o.lease_until >= $1)
         ORDER BY r.not_before, r.id LIMIT 1
         """;
+
+    public async ValueTask<bool> HasRunnableJobRunAsync(TimeProvider clock, CancellationToken ct) =>
+        (await ListAsync(Claimable, r => r.GetGuid(0), ct, Sql.Time(clock.GetUtcNow())).ConfigureAwait(false)).Count > 0;
 
     public async ValueTask<JobRunRow?> ClaimJobRunAsync(TimeProvider clock, TimeSpan lease, CancellationToken ct)
     {
