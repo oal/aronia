@@ -67,6 +67,18 @@ describe("the demonstration's scenes", () => {
     for (const row of (await ask(host, "GET", "/redirects?site=main&origin=manual"))["items"] as Body[]) await ask(host, "GET", `/entries/${String((row["entry"] as Body)["id"])}`);
   });
 
+  it("answers the @ menu's entry search and find by type and site", async () => {
+    const host = demoHost().handler;
+    const search = await ask(host, "GET", `/entries/search?q=weekend&type=article&site=${journalSite}`);
+    const hits = search["items"] as Body[];
+    expect(hits.map((h) => (h["entry"] as Body)["title"])).toEqual(["A weekend in Bergen"]);
+    expect((hits[0]!.entry as Body)["url"]).toBe("/journal/a-weekend-in-bergen");
+    expect((await ask(host, "GET", `/entries/search?q=Snow&type=image&site=${journalSite}`))["items"]).toHaveLength(1);
+    expect((await ask(host, "GET", `/entries/search?q=Snow&type=article&site=${journalSite}`))["items"]).toEqual([]);
+    const find = await ask(host, "GET", `/entries?type=article&site=${journalSite}&sort=-updatedAt&limit=20`);
+    expect((find["items"] as Body[]).map((e) => e["title"])).toEqual(["A weekend in Bergen"]);
+  });
+
   it("opens every changeset it lists, each with its own review", async () => {
     const host = libraryWorld();
     for (const id of Object.keys(changesetRecords)) {

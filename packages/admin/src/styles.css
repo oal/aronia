@@ -4644,9 +4644,18 @@ img.ProseMirror-separator {
   font-size: var(--text-xs);
   color: var(--text-3);
   font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 .slash-item[data-active] .slash-hint {
   color: inherit;
+}
+.slash-badge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: 2px;
+  font-size: var(--text-xs);
 }
 .slash-to {
   margin-left: auto;
@@ -4661,6 +4670,11 @@ img.ProseMirror-separator {
   margin: 0;
   padding: var(--space-3);
   color: var(--text-3);
+}
+.slash-error {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--danger);
 }
 .slash-foot {
   margin: 0;

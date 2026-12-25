@@ -38,7 +38,7 @@ export const manifest: Json = {
         { key: "heading", kind: "text", label: "Heading", description: "Shown at the top of the article and in listings.", placeholder: "Give it a heading", required: true, localized: true, constraints: { maxLength: 120 } },
         { key: "summary", kind: "text", label: "Summary", description: "One or two sentences under the heading.", placeholder: "Say what it's about in a sentence or two", multiLine: true, nullable: true, localized: true, constraints: { maxLength: 300 } },
         { key: "author", kind: "ref", targets: ["author"], label: "Author", nullable: true, group: "Details" },
-        { key: "body", kind: "richText", label: "Text", placeholder: "Start writing, or type / for headings, lists and quotes", localized: true },
+        { key: "body", kind: "richText", label: "Text", placeholder: "Start writing, or type / to insert and @ to link an entry", localized: true },
       ],
     },
     { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
@@ -73,7 +73,7 @@ export const manifest: Json = {
     nb: {
       "article.heading:placeholder": "Gi den en overskrift",
       "article.summary:placeholder": "Si hva den handler om, i en setning eller to",
-      "article.body:placeholder": "Begynn å skrive, eller skriv / for overskrifter, lister og sitater",
+      "article.body:placeholder": "Begynn å skrive, eller skriv / for å sette inn og @ for å lenke til en oppføring",
       "group:Details": "Detaljer",
       image: "Bilde",
       document: "Dokument",

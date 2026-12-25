@@ -218,6 +218,7 @@ function LinkForm({
         targets={targets}
         model={ctx.model}
         changeset={ctx.changeset}
+        site={ctx.site ?? undefined}
         title={t("editor.link.pickTitle")}
         onPick={(entry) => {
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });

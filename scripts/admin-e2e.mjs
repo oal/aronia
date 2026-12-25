@@ -385,8 +385,8 @@ try {
   // labelled Shared, each site's preview address in the editor, the Changesets list by site, a guide published in Docs.
   if (runs("multisite")) files.push(...(await multisiteFlow({ browser, host, storageState: state, out: multisiteOut, dev: devToken, article: editor.article })));
   // 9v. Write mode: a new article written as one document (Enter between places, / in the text, /ban adding a banner
-  // to Sections and Escape back, the Author and Published on chips, the side's preview, Write and Canvas kept across a
-  // reload, publish; Norwegian and dark, phone); writemode.
+  // to Sections and Escape back, @ linking an entry, the Author and Published on chips, the side's preview, Write and
+  // Canvas kept across a reload, publish; Norwegian and dark, phone); writemode.
   if (runs("writemode")) files.push(...(await writemodeFlow({ browser, host, storageState: state, out: writemodeOut, dev: devToken })));
   // 9w. Statistics on counts posted through the collect endpoint: how to begin, To do with Dismiss and Undo, a page and a
   // redirect from findings, Pages with a page's chart, Searches, Missing pages, Sources, Home, the editor's Details and
