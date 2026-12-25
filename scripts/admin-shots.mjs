@@ -6411,12 +6411,13 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
         }),
       }))
       .catch(() => ({ line: 0, top: true, bottom: true, items: [] }));
+  /** Both frames at rest: the same places three times running, since a busy machine can pause a scroll for a moment. */
   const settle = async () => {
-    let last = "";
-    for (let i = 0; i < 20; i++) {
+    let [last, same] = ["", 0];
+    for (let i = 0; i < 40 && same < 2; i++) {
       await new Promise((r) => setTimeout(r, 150));
       const now = `${await scrollY(a.page, "before")}/${await scrollY(a.page, "after")}`;
-      if (now === last) return;
+      same = now === last ? same + 1 : 0;
       last = now;
     }
   };
@@ -6449,19 +6450,17 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
     await a.page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
     await a.page.mouse.wheel(0, dy);
     if (!atEnd(leadWas)) await until(`the ${side} frame didn't scroll with the wheel`, async () => (await scrollY(a.page, side)) !== from);
-    // The other starts to follow later, much later on a busy machine: a reading that has it off, or still at the end it
-    // was at, is taken again.
-    let reading;
-    for (const deadline = Date.now() + 15_000; ; ) {
-      await settle();
-      reading = await measure(side, dy);
-      const behind =
-        reading &&
-        (reading.off !== null
-          ? Math.abs(reading.off) > 4
-          : reading.why === "the other is at an end" && !atEnd(followWas) && (await scrollY(a.page, other)) === followFrom);
-      if (!behind || Date.now() > deadline) break;
+    // The other may start to follow much later on a busy machine, so that is waited for. Once it has moved and both are at
+    // rest they are read a single time: one that comes to rest at a wrong place and corrects itself afterwards is off.
+    const inPlace = async () => {
+      const now = await measure(side, dy);
+      return !now || (now.off !== null ? Math.abs(now.off) <= 4 : now.why !== "the other is at an end" || atEnd(followWas));
+    };
+    for (const deadline = Date.now() + 15_000; Date.now() < deadline; await new Promise((r) => setTimeout(r, 50))) {
+      if ((await scrollY(a.page, other)) !== followFrom || (await inPlace())) break;
     }
+    await settle();
+    const reading = await measure(side, dy);
     if (reading) measured.push(reading);
   };
   await a.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
