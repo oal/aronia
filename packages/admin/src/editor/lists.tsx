@@ -3,7 +3,7 @@
 // added item is an `insert` op with a key the form makes, a move a `move` op, a removal a `remove` op, and a value
 // inside an item a set at its path, so two people editing different items of one list don't collide. An item goes in
 // anywhere: before or after any other one, from the item's menu or an insert point between two items.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Menu, MenuItem, MenuTrigger, Popover, SubmenuTrigger, type Key } from "react-aria-components";
 import { Icon } from "../components/icons.js";
@@ -12,7 +12,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { isObject, type JsonObject } from "../model/diff.js";
 import { emptyValue, ordered, typeLabel, type FieldDef, type FieldOwner } from "../model/form.js";
 import { childPath, itemPath } from "../model/patch.js";
-import { useForm } from "./context.js";
+import { FormContext, sameFieldOwner, sameFormShared, useForm, type FormContextValue } from "./context.js";
 import { FieldProblems } from "./FieldProblems.js";
 import type { Appearance, FieldEditorProps } from "./registry.js";
 import { ListLine } from "./write/ListLine.js";
@@ -44,12 +44,14 @@ interface Item {
   key: string;
   type: string | null;
   fields: JsonObject;
+  /** The stored item, whose identity changes only when the item does (the form's lists share what didn't change). */
+  source: JsonValue;
 }
 
 function itemsOf(value: JsonValue | undefined): Item[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((v) =>
-    isObject(v) && typeof v["key"] === "string" ? [{ key: v["key"], type: typeof v["type"] === "string" ? v["type"] : null, fields: isObject(v["fields"]) ? v["fields"] : {} }] : [],
+    isObject(v) && typeof v["key"] === "string" ? [{ key: v["key"], type: typeof v["type"] === "string" ? v["type"] : null, fields: isObject(v["fields"]) ? v["fields"] : {}, source: v }] : [],
   );
 }
 
@@ -144,7 +146,8 @@ function ItemCard({
       </div>
       <FieldProblems id={problemsId} problems={problems} />
       <div className="item-body" id={bodyId} hidden={!open}>
-        {children}
+        {/* A folded item renders no fields: folding it takes them out of the tree, not just out of sight. */}
+        {open ? children : null}
       </div>
     </li>
   );
@@ -267,6 +270,89 @@ function ItemFields({ fields, owner, path, depth, appearance }: { fields: readon
   return <div className="form-fields">{shown.map((f) => <div key={f.key}>{ctx.renderField(f, owner, childPath(path, f.key), { depth, ...(appearance ? { appearance } : {}), quiet })}</div>)}</div>;
 }
 
+/** What an item's controls do, kept current by the list: read when a control is pressed, so a memoised item acts on the list as it is now. */
+interface RowActions {
+  toggle: (item: Item) => void;
+  move: (from: number, to: number, button: "up" | "down") => void;
+  remove: (index: number) => void;
+  insert: (kind: string | null, anchor: Anchor) => void;
+}
+
+interface ListItemProps {
+  ctx: FormContextValue;
+  item: Item;
+  p: FieldEditorProps;
+  index: number;
+  count: number;
+  open: boolean;
+  depth: number;
+  lang: string;
+  title: string;
+  subtitle: string | null;
+  kinds: readonly ItemKind[] | null;
+  fields: readonly FieldDef[];
+  owner: FieldOwner;
+  actions: { readonly current: RowActions };
+}
+
+function sameKinds(a: readonly ItemKind[] | null, b: readonly ItemKind[] | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a.length !== b.length) return false;
+  return a.every((k, i) => k.id === b[i]!.id && k.label === b[i]!.label);
+}
+
+/**
+ * One item of a keyed list. Memoised on its own stored value, its place and the form's shared state: a key press in
+ * another item leaves it untouched (its provider keeps the context it rendered with, which is equivalent because the
+ * shared state compared equal). The fields inside a folded item aren't rendered at all.
+ */
+const ListItem = memo(function ListItem({ ctx, item, p, index, count, open, depth, title, subtitle, kinds, fields, owner, actions }: ListItemProps) {
+  const path = itemPath(p.path, item.key);
+  return (
+    <FormContext.Provider value={ctx}>
+      <ItemCard
+        id={`${p.id}-${item.key}`}
+        path={path}
+        title={title}
+        subtitle={subtitle}
+        position={index + 1}
+        count={count}
+        readOnly={p.readOnly}
+        open={open}
+        onToggle={() => actions.current.toggle(item)}
+        onMove={(to, button) => actions.current.move(index, to, button)}
+        kinds={kinds}
+        onInsert={(where, kind) => actions.current.insert(kind, where === "before" ? { before: item.key } : { after: item.key })}
+        onRemove={() => actions.current.remove(index)}
+      >
+        <ItemFields fields={fields} owner={owner} path={path} depth={depth} {...(p.appearance === "place" ? { appearance: "block" as const } : {})} />
+      </ItemCard>
+    </FormContext.Provider>
+  );
+}, function sameListItem(a: ListItemProps, b: ListItemProps): boolean {
+  return (
+    a.item.key === b.item.key &&
+    a.item.source === b.item.source &&
+    a.index === b.index &&
+    a.count === b.count &&
+    a.open === b.open &&
+    a.depth === b.depth &&
+    a.lang === b.lang &&
+    a.title === b.title &&
+    a.subtitle === b.subtitle &&
+    a.fields === b.fields &&
+    sameFieldOwner(a.owner, b.owner) &&
+    sameKinds(a.kinds, b.kinds) &&
+    a.p.id === b.p.id &&
+    a.p.path === b.p.path &&
+    a.p.label === b.p.label &&
+    a.p.readOnly === b.p.readOnly &&
+    a.p.appearance === b.p.appearance &&
+    a.p.field === b.p.field &&
+    sameFormShared(a.ctx, b.ctx)
+  );
+});
+
 /** Shared by component lists and object lists: the items, and what adding one does. */
 function KeyedList({
   p,
@@ -290,7 +376,7 @@ function KeyedList({
   /** Inserts a new item of a kind (null: the one kind) at an anchor. */
   insert: (kind: string | null, anchor: Anchor) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const ctx = useForm();
   const list = useRef<HTMLOListElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -328,6 +414,26 @@ function KeyedList({
     ctx.announce(t("editor.list.moved", { name: nameOf(item), position: to + 1, count: items.length }));
     refocus(list.current, `${p.id}-${item.key}`, button);
   };
+  // The item's controls always see the list as it is now, even from an item that wasn't rendered again.
+  const actions = useRef<RowActions>(null!);
+  actions.current = {
+    move,
+    insert,
+    toggle: (item) =>
+      setCollapsed((was) => {
+        const next = new Set(was);
+        if (!next.delete(item.key)) next.add(item.key);
+        return next;
+      }),
+    remove: (i) => {
+      // Focus goes to the next item (or the one before, or Add), not to the page.
+      const item = items[i]!;
+      const next = items[i + 1] ?? items[i - 1];
+      ctx.op({ op: "remove", path: p.path, key: item.key });
+      ctx.announce(t("editor.list.removed", { name: nameOf(item) }));
+      refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
+    },
+  };
   return (
     <div className={`keyed-list${p.appearance === "place" ? " keyed-list-place" : ""}`} id={p.id} ref={root}>
       {items.length === 0 && emptyText ? <p className="muted">{emptyText}</p> : null}
@@ -342,38 +448,24 @@ function KeyedList({
         <ol className="item-list" ref={list} aria-label={p.label}>
           {items.map((item, i) => {
             const { title, subtitle } = describe(item);
-            const path = itemPath(p.path, item.key);
             return (
-              <ItemCard
+              <ListItem
                 key={item.key}
-                id={`${p.id}-${item.key}`}
-                path={path}
+                ctx={ctx}
+                item={item}
+                p={p}
+                index={i}
+                count={items.length}
+                open={!collapsed.has(item.key)}
+                depth={depth}
+                lang={lang}
                 title={title}
                 subtitle={subtitle}
-                position={i + 1}
-                count={items.length}
-                readOnly={p.readOnly}
-                open={!collapsed.has(item.key)}
-                onToggle={() =>
-                  setCollapsed((was) => {
-                    const next = new Set(was);
-                    if (!next.delete(item.key)) next.add(item.key);
-                    return next;
-                  })
-                }
-                onMove={(to, button) => move(i, to, button)}
                 kinds={kinds}
-                onInsert={(where, kind) => insert(kind, where === "before" ? { before: item.key } : { after: item.key })}
-                onRemove={() => {
-                  // Focus goes to the next item (or the one before, or Add), not to the page.
-                  const next = items[i + 1] ?? items[i - 1];
-                  ctx.op({ op: "remove", path: p.path, key: item.key });
-                  ctx.announce(t("editor.list.removed", { name: nameOf(item) }));
-                  refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
-                }}
-              >
-                <ItemFields fields={fieldsOf(item)} owner={ownerOf(item)} path={path} depth={depth} {...(p.appearance === "place" ? { appearance: "block" as const } : {})} />
-              </ItemCard>
+                fields={fieldsOf(item)}
+                owner={ownerOf(item)}
+                actions={actions}
+              />
             );
           })}
         </ol>

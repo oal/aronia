@@ -15,7 +15,7 @@ import { isObject, isRichText } from "../../model/diff.js";
 import { emptyValue, fieldLabel, groupLabel, typeDescription, typeLabel, type FieldDef, type TypeDef } from "../../model/form.js";
 import { topOf } from "../../model/patch.js";
 import { allowedComponents, writeLayout, type Place } from "../../model/writeMode.js";
-import { useForm } from "../context.js";
+import { useForm, useFormValueAt } from "../context.js";
 import { ElsewhereContext, within, type Elsewhere, type ElsewhereItem, type Origin } from "../elsewhere.js";
 import { FieldRow, idFor } from "../Form.js";
 import { defaultsOf, newItemKey, REVEAL_EVENT } from "../lists.js";
@@ -302,7 +302,6 @@ function Chips({
               key={field.key}
               field={field}
               name={nameOf(field)}
-              value={ctx.valueAt(field.key) ?? emptyValue(field)}
               open={open === field.key}
               buttonRef={(el) => {
                 if (el) buttons.current.set(field.key, el);
@@ -367,9 +366,10 @@ function ChipValue({ field, value }: { field: FieldDef; value: JsonValue }) {
   );
 }
 
-function Chip({ field, name, value, open, buttonRef, onPress }: { field: FieldDef; name: string; value: JsonValue; open: boolean; buttonRef: (el: HTMLButtonElement | null) => void; onPress: () => void }) {
+function Chip({ field, name, open, buttonRef, onPress }: { field: FieldDef; name: string; open: boolean; buttonRef: (el: HTMLButtonElement | null) => void; onPress: () => void }) {
   const { t } = useI18n();
   const ctx = useForm();
+  const value = useFormValueAt(field.key) ?? emptyValue(field);
   const empty = isEmpty(value);
   const attention = ctx.hasProblems(field.key) || ctx.heldAt(field.key).length > 0 || ctx.conflictAt(field.key) !== undefined || ctx.markerAt(field.key) !== undefined;
   const popover = `${idFor(field.key)}-chip`;

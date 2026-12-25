@@ -430,6 +430,16 @@ Required fields and constraints are marked from the manifest; they are hints, an
 Invariant fields carry a mark saying they are shared by every locale (the globe above), and editing one in any locale's
 form changes the invariant part.
 
+*As built (typing with many fields)*: a field's row (`FieldRow`) and a list's item (`ListItem`) are memoised, so a key
+press renders only the row it changes and what depends on it (the heading, slug, counts, state, preview and warnings),
+never the form around it. A row compares its own value (by identity: the edit buffer shares every branch it didn't
+change), its place, and the form's shared state (`sameFormShared`: model and UI language, read-only, read-only fields,
+translation, changed fields, on-page field, problems, conflicts, refused changes, markers, sys and rights). A row that
+doesn't render keeps its context, which is equivalent because that comparison said so; a component list's item body
+isn't rendered at all while it is collapsed (revealing it opens its items). An editor that reads a value other than its
+own field must subscribe to it (`useFormValueAt`), since another field's change won't render its row. Tests:
+`test/editor-render.test.tsx` counts editor renders and holds the shared state, list operations and collapsed items.
+
 ### Field editors
 
 | Kind | Editor |

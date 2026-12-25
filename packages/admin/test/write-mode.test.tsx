@@ -468,6 +468,8 @@ describe("write mode", () => {
     fireEvent.change(within(popover).getByLabelText("Published on"), { target: { value: "2026-10-01" } });
     await new Promise((r) => setTimeout(r, 50));
     expect(document.activeElement).toBe(done);
+    // The chip outside the popover shows the new value at once (it is a row of its own).
+    await waitFor(() => expect(document.querySelector('[data-chip="publishedOn"]')?.textContent).toContain("2026"));
   });
 
   it("offers no elsewhere item for a place the actor may not change", async () => {

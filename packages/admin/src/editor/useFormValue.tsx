@@ -16,6 +16,12 @@ import { FieldRow } from "./Form.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
 import type { EditorSession, EditorTarget, PlacedProblem, Warning } from "./session.js";
 
+/** A text standing for every warning on every field: equal only when the same warnings show at the same paths. */
+function problemsKey(byPath: ReadonlyMap<string, readonly Warning[]>): string {
+  if (byPath.size === 0) return "";
+  return [...byPath].map(([path, list]) => `${path}\u001d${list.map((w) => `${w.code}\u001f${w.message}`).join("\u001e")}`).join("\u001c");
+}
+
 let registry: EditorRegistry | null = null;
 
 /** The built-in editors (made on first use: the registry's modules and this one import each other). */
@@ -62,23 +68,32 @@ export function useFormValue({
   const { api, upload } = useApp();
   const access = useAccess();
   const titles = useRef(new Map<string, EntryTitle>());
+  const titlesApi = useMemo(
+    () => ({
+      get: (id: string) => titles.current.get(id),
+      remember: (id: string, title: EntryTitle) => {
+        titles.current.set(id, title);
+      },
+    }),
+    [],
+  );
   const values = session.values;
   const sys = session.sys;
   const titleField = type.titleField;
   const slugField = type.fields.find((f) => f.kind === "slug")?.key ?? null;
-  const slugValue = slugField ? values[slugField] : undefined;
-  const slugAuto =
-    slugField !== null &&
-    sys.firstPublishedAt === null &&
-    (typeof slugValue !== "string" || slugValue.length === 0 || (titleField !== null && typeof values[titleField] === "string" && slugValue === slugify(values[titleField] as string)));
+  const slugAuto = slugAutoOf(values, sys.firstPublishedAt, titleField, slugField);
 
   const set = useCallback(
     (path: string, value: JsonValue, unset = false) => {
+      // What the slug was following is read now, not when the row last rendered.
+      const auto = slugAutoOf(session.values, session.sys.firstPublishedAt, titleField, slugField);
       session.set(path, value, unset);
-      if (path === titleField && slugAuto && slugField && typeof value === "string") session.set(slugField, slugify(value));
+      if (path === titleField && auto && slugField && typeof value === "string") session.set(slugField, slugify(value));
     },
-    [session, titleField, slugAuto, slugField],
+    [session, titleField, slugField],
   );
+
+  const valueAt = useCallback((path: string): JsonValue | undefined => getAt(session.values, path, session.buffer.shape), [session]);
 
   // Problems on fields: the last write's warnings, and what the last check found in this locale.
   const fieldProblems = useMemo(() => {
@@ -117,6 +132,26 @@ export function useFormValue({
 
   const localizedTop = useMemo(() => new Set(type.fields.filter((f) => f.localized).map((f) => f.key)), [type]);
 
+  // Fields whose permission the actor lacks: kept while the access and the entry are the same, so a row's memo compare
+  // sees the same set.
+  const readOnlyFields = useMemo(
+    () =>
+      new Set([
+        ...(access.data?.sites.find((s) => s.site === sys.site)?.types.find((ty) => ty.type === type.key)?.readOnlyFields ?? []),
+        // A grant limited to locales writes the variant, not the fields every locale shares.
+        ...(type.localized && !writesShared(rightsFor(access.data, sys.site, type.key, sys.rights)) ? type.fields.filter((f) => !f.localized).map((f) => f.key) : []),
+      ]),
+    [access.data, type, sys.site, sys.rights],
+  );
+
+  // What a memoised row compares besides its own value. Problems and conflicts are made text so any change changes it;
+  // the rest are the identities the session replaces when they change.
+  const problems = problemsKey(fieldProblems);
+  const conflicts =
+    session.buffer.conflicts.size === 0
+      ? ""
+      : JSON.stringify(session.conflictList().map((c) => [c.path, c.mine, c.theirs ?? null, c.gone === true, c.unset === true, c.by ?? null]));
+
   const resolveMarker = useCallback(
     async (field: string, take: "mine" | "theirs") => {
       await session.serverWrite((baseRevision) =>
@@ -132,7 +167,19 @@ export function useFormValue({
     [api, session, target.entry, target.locale, target.changeset],
   );
 
-  return {
+  const patchPageRef = useRef(patchPage);
+  patchPageRef.current = patchPage;
+  const syncPageRef = useRef(syncPage);
+  syncPageRef.current = syncPage;
+  const patchPageStable = useCallback((path: string, previous: string, value: string) => patchPageRef.current?.(path, previous, value), []);
+  const syncPageStable = useCallback((path: string, value: string) => syncPageRef.current?.(path, value), []);
+  const hasPatchPage = patchPage !== undefined;
+  const hasSyncPage = syncPage !== undefined;
+
+  // One context object while the form's shared state is the same: a key press changes no shared state, so context
+  // consumers aren't rendered; each row's own subscription brings its value. When shared state does change, the new
+  // object renders every consumer again.
+  return useMemo((): FormContextValue => ({
     model,
     session,
     registry: editorRegistry(),
@@ -143,12 +190,8 @@ export function useFormValue({
     localized: type.localized,
     sharedHint: type.localized && sharedHint,
     readOnly,
-    readOnlyFields: new Set([
-      ...(access.data?.sites.find((s) => s.site === sys.site)?.types.find((ty) => ty.type === type.key)?.readOnlyFields ?? []),
-      // A grant limited to locales writes the variant, not the fields every locale shares.
-      ...(type.localized && !writesShared(rightsFor(access.data, sys.site, type.key, sys.rights)) ? type.fields.filter((f) => !f.localized).map((f) => f.key) : []),
-    ]),
-    valueAt: (path) => getAt(values, path, session.buffer.shape),
+    readOnlyFields,
+    valueAt,
     set,
     op: (op) => session.op(op),
     flush: () => void session.flush(),
@@ -159,24 +202,56 @@ export function useFormValue({
     conflictAt: (path) => session.conflictAt(path),
     heldAt: (path) => session.heldAt(path),
     renderField,
-    titles: {
-      get: (id) => titles.current.get(id),
-      remember: (id, title) => {
-        titles.current.set(id, title);
-      },
-    },
+    titles: titlesApi,
     announce,
     changed,
     isLocalized: (path) => type.localized && localizedTop.has(topOf(path)),
     translation,
     markerAt: (field) => session.markers.find((m) => m.field === field && (m.locale === null || target.locale === null || m.locale === target.locale)),
     resolveMarker,
-    ...(patchPage ? { patchPage } : {}),
-    ...(syncPage ? { syncPage } : {}),
+    ...(hasPatchPage ? { patchPage: patchPageStable } : {}),
+    ...(hasSyncPage ? { syncPage: syncPageStable } : {}),
     onPage,
-  };
+    reactive: { problems, conflicts, held: session.buffer.held, markers: session.markers, sys },
+  }), [
+    model,
+    session,
+    type,
+    sys,
+    target.locale,
+    target.changeset,
+    sharedHint,
+    readOnly,
+    readOnlyFields,
+    valueAt,
+    set,
+    slugAuto,
+    services,
+    announce,
+    changed,
+    translation,
+    onPage,
+    patchPageStable,
+    syncPageStable,
+    hasPatchPage,
+    hasSyncPage,
+    resolveMarker,
+    renderField,
+    titlesApi,
+    localizedTop,
+    problems,
+    conflicts,
+    session.buffer.held,
+    session.markers,
+  ]);
 }
 
+/** Whether the slug still follows the title (a new entry, its slug not edited by hand). */
+function slugAutoOf(values: { [key: string]: JsonValue | undefined }, firstPublishedAt: string | null, titleField: string | null, slugField: string | null): boolean {
+  if (slugField === null || firstPublishedAt !== null) return false;
+  const slugValue = values[slugField];
+  return typeof slugValue !== "string" || slugValue.length === 0 || (titleField !== null && typeof values[titleField] === "string" && slugValue === slugify(values[titleField] as string));
+}
 /** The session options a form of this type needs: its shape (single components) and where problems' pointers land. */
 export function sessionOptions(model: FormModel, type: TypeDef) {
   return {
