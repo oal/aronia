@@ -688,6 +688,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `FieldJson`, in `ReadModel.Follow` and in `ResolvedValueTests`. What a read fills in stays out of equality and of what
   `ToFields` writes. While a schema plan is pending keys are translated both ways (`ReadModel.ReadKey`, `Upgrade`).
   `TypedReadTests` compares with REST for the same selection: extend it with any new read.
+- A search's candidates on Postgres are chosen by one of two statements that must agree (`SearchSql.CutFirst` and `Joined`,
+  [docs/perf/search-cut.md](docs/perf/search-cut.md)): a change to what counts goes into both, and `SearchCandidateTests` holds them.
+  `CutFirst` leaves other types out by the search document's own `type`, so what renames a type key renames it there in the same transaction (`RenameTypeKeyAsync`, both providers).
 - Search documents trail publishing: the `SearchIndexer` (worker role) reads the event log. Tests call
   `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. Since M11-C it keeps `draft_search_documents` (each
   layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a
@@ -729,7 +732,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   layers, with programs that tie keys on purpose), `TreeFixTests`, `NavigationTests` (paging under change, cursor tampering) and `TreeBenchmark` (`ARONIA_PERF=1`, the
   shapes in docs/perf/v1-readiness.md, finding 3). The routes listing pages by (locale, entry id) through one index
   range; don't sort routes by path there.
-- `LatencyBenchmark` is the Query API latency harness: `ARONIA_PERF=1` (and `ARONIA_PERF_ENTRIES`, `ARONIA_PERF_SAMPLES`,
+- `LatencyBenchmark` is the Query API latency harness: `ARONIA_PERF=1` (and `ARONIA_PERF_ENTRIES`, `ARONIA_PERF_SAMPLES`, `ARONIA_PERF_PADDING`,
   `ARONIA_PERF_OUT`) runs it against a seeded read model; otherwise it is skipped. Record new numbers in docs/perf.
 - `AroniaTestHost.RestartAsync()` starts a new host over the same database (a deploy), and `RemoteAddress` sets the
   address requests come from (loopback by default; an unknown one isn't loopback).
@@ -919,6 +922,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `Aronia:PageCache:Megabytes` is set): it keeps what `Cache-Control` lets any shared cache keep and has no rule about content. What a page reads must be in
   `SiteReader.CacheTags`, and what a write changes in its event's tags, or a kept page goes stale. A page takes its ticket (`Begin`) before its first read. The follower
   only reads (`IEventLog.ReadTagsAsync`, both providers), so it is a site-only host's second loop. `PageCacheTests` call `FollowAsync` after a publish.
+  Requests that arrive while a page renders wait for it (`PageCache.Turn`; `createTagCache`'s renders in `packages/client/src/cache.ts`), and are only
+  ever given what the cache kept, never the render's answer: keep it so. `PageCacheRenderTests` and `cache-renders.test.ts` hold them with barriers
+  (`RenderGate`), without sleeps.
 - `samples/Example.Razor` is the sample site in Razor: the CMS, the admin and the site in one host, over `samples/Example.Cms`'
   model, database and blobs (`dotnet run --project samples/Example.Razor`, http://localhost:5190). A change to what
   `samples/web` shows is a change to both: `scripts/e2e-razor.sh` (checks in `scripts/razor-e2e.mjs`) fails on any difference in

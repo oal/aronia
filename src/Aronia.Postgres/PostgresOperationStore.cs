@@ -341,7 +341,8 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         await ExecuteAsync("DELETE FROM runs WHERE state IN ('succeeded', 'failed', 'cancelled') AND finished_at < $1", ct, Sql.Time(before)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, CancellationToken ct) =>
-        await ListAsync($"SELECT {RunColumns} FROM runs WHERE ($1::text IS NULL OR actor ->> 'id' = $1) ORDER BY created_at DESC, id DESC LIMIT $2",
+        // Cut first: no index gives this order, and each run's plan would be written out before the sort.
+        await ListAsync($"SELECT {RunColumns} FROM (SELECT * FROM runs WHERE ($1::text IS NULL OR actor ->> 'id' = $1) ORDER BY created_at DESC, id DESC LIMIT $2) r ORDER BY created_at DESC, id DESC",
             MapRun, ct, Sql.Text(actorId), Sql.Int(limit)).ConfigureAwait(false);
 
     private static NpgsqlParameter[] RunParameters(RunRow run) =>
