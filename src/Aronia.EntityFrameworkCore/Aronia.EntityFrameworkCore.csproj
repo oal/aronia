@@ -2,16 +2,17 @@
   <PropertyGroup>
     <RootNamespace>Aronia.EntityFrameworkCore</RootNamespace>
     <IsPackable>true</IsPackable>
-    <Description>EF Core beside Aronia: Ref&lt;T&gt; as a uuid column on your own entities, and published content as a read-only, typed query source you can join, filter and sort on in one SQL statement, on the same indexes the Query API uses.</Description>
+    <Description>EF Core beside Aronia, shared by Aronia.EntityFrameworkCore.Postgres and Aronia.EntityFrameworkCore.Sqlite (add the one for the host's storage): Ref&lt;T&gt; as a uuid column on your own entities, and published content as a read-only, typed query source you can join, filter and sort on in one SQL statement, on the same indexes the Query API uses.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
-    <ProjectReference Include="../Aronia.Postgres/Aronia.Postgres.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.EntityFrameworkCore.Postgres" />
+    <InternalsVisibleTo Include="Aronia.EntityFrameworkCore.Sqlite" />
     <InternalsVisibleTo Include="Aronia.IntegrationTests" />
   </ItemGroup>
 </Project>
