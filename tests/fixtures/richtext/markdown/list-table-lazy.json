@@ -1,5 +1,5 @@
 {
-  "description": "A table in a list keeps its body rows from bare continuation lines.",
+  "description": "A list item with column-like lines stays one paragraph.",
   "markdown": "- | a |\n| - |\n| 1 |",
   "doc": {
     "type": "doc",
@@ -14,45 +14,11 @@
             "type": "listItem",
             "content": [
               {
-                "type": "table",
+                "type": "paragraph",
                 "content": [
                   {
-                    "type": "tableRow",
-                    "content": [
-                      {
-                        "type": "tableHeader",
-                        "content": [
-                          {
-                            "type": "paragraph",
-                            "content": [
-                              {
-                                "type": "text",
-                                "text": "a"
-                              }
-                            ]
-                          }
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "type": "tableRow",
-                    "content": [
-                      {
-                        "type": "tableCell",
-                        "content": [
-                          {
-                            "type": "paragraph",
-                            "content": [
-                              {
-                                "type": "text",
-                                "text": "1"
-                              }
-                            ]
-                          }
-                        ]
-                      }
-                    ]
+                    "type": "text",
+                    "text": "| a | | - | | 1 |"
                   }
                 ]
               }

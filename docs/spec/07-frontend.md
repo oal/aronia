@@ -2247,8 +2247,10 @@ against it. TipTap's own export format is not the contract.
     the schema: ATX headings, paragraphs, hard breaks (`\` or two spaces at the end of a line; a soft break is a
     space), bullet and ordered lists (nested, with a start), block quotes and list items (a paragraph in a quote
     continues on a line without `>` and a paragraph in a list item on a line without the item's indentation, as
-    CommonMark's lazy continuation; a lazy line is paragraph text at every level below, and a blank line, a block of
-    its own, a table or a top-level directive ends it), fenced code with a language, thematic
+    CommonMark's lazy continuation; a lazy line is paragraph text at every level below, in lists as in quotes, and a
+    blank line or a block of its own ends it. A list marker indented less than an item's content still makes a nested
+    list when the open paragraph is the item's own, as `100. a` then `    - b`. A table or a top-level `:::directive`
+    straight after a quote or a list starts its own block), fenced code with a language, thematic
     breaks, pipe tables (the first row is the header), bold, italic, strike, inline code, links with titles,
     autolinks, `[text](aronia:<entry id>?<query>#<anchor>)` for an internal link, and directives for components (below).
     A **key link**, `[text](aronia:$routes)` or `[text](aronia:$routes#anchor)`, names the entry by a plan's key:

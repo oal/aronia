@@ -674,6 +674,9 @@ public static partial class Markdown
             _ => false,
         };
 
+        /// <summary>Whether the open paragraph is this sequence's own, not one inside a quote or a list.</summary>
+        public bool OwnParagraph => _state == TrailState.Paragraph;
+
         public void Add(Line line)
         {
             if (_pending is { } pending)
@@ -776,6 +779,12 @@ public static partial class Markdown
                             if (line.Lazy)
                             {
                                 list.Item.Add(line.From(LeadingSpace(line.Text)));
+                                return;
+                            }
+                            var part = line.From(LeadingSpace(line.Text));
+                            if (list.Item.OwnParagraph && ListMarkerOf(part.Text) is not null)
+                            {
+                                list.Item.Add(part);
                                 return;
                             }
                             _pending = line;
@@ -1101,7 +1110,7 @@ public static partial class Markdown
             return new JsonObject { ["type"] = type };
         }
 
-        public JsonArray ParseBlocks(Line[] lines, int depth, bool inQuote = false)
+        public JsonArray ParseBlocks(Line[] lines, int depth)
         {
             var blocks = new JsonArray();
             var i = 0;
@@ -1203,7 +1212,7 @@ public static partial class Markdown
                             break;
                         }
                         var node = Node("blockquote");
-                        var content = ParseBlocks([.. quoted], depth + 1, true);
+                        var content = ParseBlocks([.. quoted], depth + 1);
                         node["content"] = content.Count > 0 ? content : new JsonArray(Node("paragraph"));
                         blocks.Add((JsonNode)node);
                         continue;
@@ -1211,7 +1220,7 @@ public static partial class Markdown
                     var list = ListMarkerOf(line.Text);
                     if (list is not null && depth < MaxNesting)
                     {
-                        i = ParseList(lines, i, list, blocks, depth, inQuote);
+                        i = ParseList(lines, i, list, blocks, depth);
                         continue;
                     }
                     if (IsTableStart(lines, i))
@@ -1330,7 +1339,7 @@ public static partial class Markdown
             return node;
         }
 
-        private int ParseList(Line[] lines, int start, ListMarker first, JsonArray blocks, int depth, bool inQuote)
+        private int ParseList(Line[] lines, int start, ListMarker first, JsonArray blocks, int depth)
         {
             var items = new JsonArray();
             var i = start;
@@ -1379,8 +1388,10 @@ public static partial class Markdown
                             && !(depth == 0 && DirectiveOf(line.Text, out _) is not null))))
                     {
                         var part = line.From(LeadingSpace(line.Text));
-                        var lazyPart = part.Lazy ? part : part with { Lazy = true };
-                        itemLines.Add(inQuote ? lazyPart : part);
+                        // A list marker indented less than the item's content still starts a nested list when the open paragraph is the item's own.
+                        var nested = !part.Lazy && open.OwnParagraph && ListMarkerOf(part.Text) is not null;
+                        var lazyPart = nested || part.Lazy ? part : part with { Lazy = true };
+                        itemLines.Add(lazyPart);
                         open.Add(lazyPart);
                         i++;
                         continue;
@@ -1388,7 +1399,7 @@ public static partial class Markdown
                     break;
                 }
                 var item = Node("listItem");
-                var content = ParseBlocks([.. itemLines], depth + 1, inQuote);
+                var content = ParseBlocks([.. itemLines], depth + 1);
                 item["content"] = content.Count > 0 ? content : new JsonArray(Node("paragraph"));
                 items.Add((JsonNode)item);
                 var k = i;

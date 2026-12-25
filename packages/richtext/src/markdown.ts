@@ -594,6 +594,11 @@ class OpenParagraphTracker {
     return false;
   }
 
+  /** Whether the open paragraph is this sequence's own, not one inside a quote or a list. */
+  get ownParagraph(): boolean {
+    return this.state === "paragraph";
+  }
+
   add(line: Line): void {
     if (this.pending !== null) {
       const pending = this.pending;
@@ -662,6 +667,11 @@ class OpenParagraphTracker {
           if (list.item.open && (line.lazy || (listMarker(line.text) === null && !interruptsLine(line)))) {
             if (line.lazy) {
               list.item.add(lineFrom(line, leadingSpace(line.text)));
+              return;
+            }
+            const part = lineFrom(line, leadingSpace(line.text));
+            if (list.item.ownParagraph && listMarker(part.text) !== null) {
+              list.item.add(part);
               return;
             }
             this.pending = line;
@@ -778,7 +788,7 @@ class Parser {
     return node;
   }
 
-  parseBlocks(lines: readonly Line[], depth: number, inQuote = false): (BlockNode | MarkdownComponentNode)[] {
+  parseBlocks(lines: readonly Line[], depth: number): (BlockNode | MarkdownComponentNode)[] {
     const blocks: (BlockNode | MarkdownComponentNode)[] = [];
     let i = 0;
     while (i < lines.length) {
@@ -864,13 +874,13 @@ class Parser {
             break;
           }
           const node = this.node({ type: "blockquote" as const });
-          const content = this.parseBlocks(quoted, depth + 1, true) as BlockNode[];
+          const content = this.parseBlocks(quoted, depth + 1) as BlockNode[];
           blocks.push({ ...node, content: content.length > 0 ? content : [this.node({ type: "paragraph" })] });
           continue;
         }
         const list = listMarker(line.text);
         if (list !== null && depth < MARKDOWN_MAX_NESTING) {
-          i = this.parseList(lines, i, list, blocks, depth, inQuote);
+          i = this.parseList(lines, i, list, blocks, depth);
           continue;
         }
         if (isTableStart(lines, i)) {
@@ -960,7 +970,7 @@ class Parser {
     return content.length > 0 ? { ...node, content } : node;
   }
 
-  private parseList(lines: readonly Line[], start: number, first: ListMarker, blocks: (BlockNode | MarkdownComponentNode)[], depth: number, inQuote: boolean): number {
+  private parseList(lines: readonly Line[], start: number, first: ListMarker, blocks: (BlockNode | MarkdownComponentNode)[], depth: number): number {
     const items: ListItemNode[] = [];
     let i = start;
     let marker: ListMarker | null = first;
@@ -1004,8 +1014,10 @@ class Parser {
               !(depth === 0 && directiveOf(line.text).directive !== null)))
         ) {
           const part = lineFrom(line, leadingSpace(line.text));
-          const lazyPart = part.lazy ? part : { ...part, lazy: true };
-          itemLines.push(inQuote ? lazyPart : part);
+          // A list marker indented less than the item's content still starts a nested list when the open paragraph is the item's own.
+          const nested = !part.lazy && open.ownParagraph && listMarker(part.text) !== null;
+          const lazyPart = nested || part.lazy ? part : { ...part, lazy: true };
+          itemLines.push(lazyPart);
           open.add(lazyPart);
           i++;
           continue;
@@ -1013,7 +1025,7 @@ class Parser {
         break;
       }
       const item = this.node({ type: "listItem" as const });
-      const content = this.parseBlocks(itemLines, depth + 1, inQuote) as BlockNode[];
+      const content = this.parseBlocks(itemLines, depth + 1) as BlockNode[];
       items.push({ ...item, content: content.length > 0 ? content : [this.node({ type: "paragraph" })] });
       // The next item of the same list, possibly after blank lines.
       let k = i;
