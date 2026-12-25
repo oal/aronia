@@ -252,11 +252,12 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         // Only a job the scheduler registered keeps state (a row made here would have no schedule).
         await ExecuteAsync("UPDATE jobs SET state = $3, updated_at = $2 WHERE name = $1", ct, Sql.Text(name), Sql.Time(now), Sql.NullableJsonb(state)).ConfigureAwait(false);
 
+    // The + keeps the planner to the few queued runs, where the job's index has every run it ever had.
     public async ValueTask<bool> TakeScheduledSlotAsync(string name, DateTimeOffset now, DateTimeOffset? next, CancellationToken ct) =>
         (await WriteListAsync("""
             UPDATE jobs SET next_run_at = $3, updated_at = $2
             WHERE name = $1 AND next_run_at <= $2
-            RETURNING NOT EXISTS (SELECT 1 FROM job_runs WHERE job = $1 AND state = 'queued' AND trigger = 'schedule' AND attempts = 0)
+            RETURNING NOT EXISTS (SELECT 1 FROM job_runs WHERE +job = $1 AND state = 'queued' AND trigger = 'schedule' AND attempts = 0)
             """, r => r.GetBoolean(0), ct, Sql.Text(name), Sql.Time(now), Sql.Time(next)).ConfigureAwait(false)).FirstOrDefault();
 
     private const string RunColumns =
