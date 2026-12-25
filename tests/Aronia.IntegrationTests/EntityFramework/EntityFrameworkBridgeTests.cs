@@ -226,6 +226,167 @@ public sealed partial class EntityFrameworkBridgeTests
         Assert.Equal(2, await articles.CountAsync(d => d.Field(a => a.Author) != null, Ct));
     }
 
+    [Fact]
+    public async Task Boolean_fields_as_conditions_read_true_false_null_and_missing_in_every_form()
+    {
+        await using var host = await Hosts.StartAsync();
+        var names = new Dictionary<Guid, string>();
+        var rows = new (string Name, bool? Value, bool Missing)[]
+        {
+            ("true", true, false), ("false", false, false), ("null", null, false), ("missing", null, true),
+        };
+        var pageIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var articleIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var landingSchema = ContentSchema.From(Model.TestModel.Model).FindType("landingPage")!;
+        var articleSchema = ContentSchema.From(Model.TestModel.Model).FindType("article")!;
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            await using var transaction = await db.BeginAsync();
+            for (var i = 0; i < rows.Length; i++)
+            {
+                var (name, value, missing) = rows[i];
+                var pageId = Guid.NewGuid();
+                pageIds[name] = pageId;
+                names[pageId] = name;
+                var pageFields = new JsonObject
+                {
+                    ["slug"] = name, ["heading"] = name, ["publishedOn"] = "2027-03-01", ["readingMinutes"] = i + 1,
+                };
+                if (!missing)
+                {
+                    pageFields["featured"] = value is null ? null : JsonValue.Create(value.Value);
+                }
+                await InsertPublishedAsync(db, pageId, "landingPage", "main", "en", pageFields, name, landingSchema);
+
+                var articleId = Guid.NewGuid();
+                articleIds[name] = articleId;
+                names[articleId] = "a-" + name;
+                var articleFields = new JsonObject
+                {
+                    ["slug"] = "a-" + name, ["heading"] = "a-" + name, ["publishedOn"] = "2027-03-01",
+                    ["author"] = "00000000-0000-0000-0000-000000000001", ["readingMinutes"] = i + 1,
+                };
+                if (!missing)
+                {
+                    articleFields["memberPick"] = value is null ? null : JsonValue.Create(value.Value);
+                }
+                await InsertPublishedAsync(db, articleId, "article", "main", "en", articleFields, "a-" + name, articleSchema);
+            }
+            await transaction.CommitAsync(Ct);
+        }
+
+        await using var context = new ReadOnlyDb(EntityFrameworkTestOptions.For<ReadOnlyDb>(host));
+        var pageRefs = pageIds.Values.Select(id => new Ref<Model.LandingPage>(id)).ToArray();
+        var articleRefs = articleIds.Values.Select(id => new Ref<Model.Article>(id)).ToArray();
+        var pages = context.Published<Model.LandingPage>(Model.MainSite.Definition, "en").Where(d => pageRefs.Contains(d.Id));
+        var articles = context.Published<Model.Article>(Model.MainSite.Definition, "en").Where(d => articleRefs.Contains(d.Id));
+
+        static string[] SortedNames(params string[] values) => [.. values.Order(StringComparer.Ordinal)];
+
+        async Task AssertPages(IQueryable<PublishedDocument<Model.LandingPage>> query, params string[] expected) =>
+            Assert.Equal(SortedNames(expected), SortedNames([.. (await query.ToListAsync(Ct)).Select(d => names[d.Id.Id])]));
+
+        async Task AssertArticles(IQueryable<PublishedDocument<Model.Article>> query, params string[] expected) =>
+            Assert.Equal(SortedNames([.. expected.Select(n => "a-" + n)]), SortedNames([.. (await query.ToListAsync(Ct)).Select(d => names[d.Id.Id])]));
+
+        // bool: every form of the issue's table, over true, false, JSON null and a missing key.
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured)), "true");
+        await AssertPages(pages.Where(d => !d.Field(p => p.Featured)), "false");
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) == true), "true");
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) == false), "false");
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) != true), "false", "null", "missing");
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) != false), "true", "null", "missing");
+        var flag = false;
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) == flag), "false");
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) != flag), "true", "null", "missing");
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured).Equals(flag)), "false");
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) && true), "true");
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) || false), "true");
+        var yes = true;
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) & yes), "true");
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) ? true : false), "true");
+        await AssertPages(pages.Where(d => d.Field(p => p.ReadingMinutes) > 0 ? d.Field(p => p.Featured) : false), "true");
+        Assert.Equal(1, await pages.CountAsync(d => d.Field(p => p.Featured), Ct));
+        Assert.True(await pages.AnyAsync(d => d.Field(p => p.Featured), Ct));
+        Assert.False(await pages.AllAsync(d => d.Field(p => p.Featured), Ct));
+        await AssertPages(pages.Where(d => pages.Count(x => x.Id == d.Id && x.Field(p => p.Featured)) > 0), "true");
+        await AssertPages(pages.Where(d => pages.Any(x => x.Id == d.Id && x.Field(p => p.Featured))), "true");
+        await AssertPages(pages.Where(d => !pages.Any(x => x.Id == d.Id && x.Field(p => p.Featured))), "false", "null", "missing");
+        var groups = await pages.GroupBy(d => d.Locale).Select(g => new
+        {
+            True = g.Count(d => d.Field(p => p.Featured)),
+            False = g.Count(d => !d.Field(p => p.Featured)),
+        }).SingleAsync(Ct);
+        Assert.Equal((1, 1), (groups.True, groups.False));
+
+        // The SQL of the plain and the negated condition, and the value of a projection.
+        var plainSql = pages.Where(d => d.Field(p => p.Featured)).ToQueryString();
+        var negatedSql = pages.Where(d => !d.Field(p => p.Featured)).ToQueryString();
+        Assert.Contains(FieldSql("featured"), plainSql, StringComparison.Ordinal);
+        Assert.Contains(FieldSql("featured"), negatedSql, StringComparison.Ordinal);
+        Assert.DoesNotContain("::boolean", plainSql, StringComparison.Ordinal);
+        Assert.DoesNotContain("::boolean", negatedSql, StringComparison.Ordinal);
+        Assert.NotEqual(plainSql, negatedSql);
+        var valued = pages.Where(d => d.Id == pageRefs[0] || d.Id == pageRefs[1]);
+        var projected = await valued.Select(d => new { d.Id, Bare = d.Field(p => p.Featured), Negated = !d.Field(p => p.Featured) }).ToListAsync(Ct);
+        Assert.Equal((true, false), (projected.Single(x => x.Id.Id == pageRefs[0].Id).Bare, projected.Single(x => x.Id.Id == pageRefs[0].Id).Negated));
+        Assert.Equal((false, true), (projected.Single(x => x.Id.Id == pageRefs[1].Id).Bare, projected.Single(x => x.Id.Id == pageRefs[1].Id).Negated));
+        // The stored null/missing throws when materialized as a non-nullable bool, as any scalar does.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pages.Select(d => d.Field(p => p.Featured)).ToListAsync(Ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pages.Select(d => !d.Field(p => p.Featured)).ToListAsync(Ct));
+        var ones = await pages.Select(d => new { d.Id, Value = d.Field(p => p.Featured) ? 1 : 0 }).ToListAsync(Ct);
+        Assert.Equal(1, ones.Single(x => x.Id.Id == pageRefs[0].Id).Value);
+        Assert.Equal(0, ones.Single(x => x.Id.Id == pageRefs[1].Id).Value);
+        var ordered = (await pages.OrderBy(d => !d.Field(p => p.Featured)).Select(d => d.Id).ToListAsync(Ct)).Select(r => names[r.Id]).ToList();
+        Assert.Equal(["true", "false"], ordered.Take(2));
+        Assert.Equal(SortedNames("null", "missing"), SortedNames([.. ordered.Skip(2)]));
+
+        // bool?: the nullable forms, including ?? and projections of a missing value.
+        await AssertArticles(articles.Where(d => d.Field(p => p.MemberPick)!.Value), "true");
+        await AssertArticles(articles.Where(d => d.Field(p => p.MemberPick) == true), "true");
+        await AssertArticles(articles.Where(d => d.Field(p => p.MemberPick) == false), "false");
+        await AssertArticles(articles.Where(d => !d.Field(p => p.MemberPick) == true), "false");
+        await AssertArticles(articles.Where(d => d.Field(p => p.MemberPick) ?? false), "true");
+        await AssertArticles(articles.Where(d => d.Field(p => p.MemberPick) ?? true), "true", "null", "missing");
+        await AssertArticles(articles.Where(d => d.Field(p => p.MemberPick) == null), "null", "missing");
+        await AssertArticles(articles.Where(d => d.Field(p => p.MemberPick) != null), "true", "false");
+        await AssertArticles(articles.Where(d => d.Field(p => p.MemberPick).HasValue), "true", "false");
+        await AssertArticles(articles.Where(d => (d.Field(p => p.MemberPick) ?? false) && true), "true");
+        await AssertArticles(articles.Where(d => (d.Field(p => p.MemberPick) ?? false) || false), "true");
+        Assert.Throws<InvalidOperationException>(() => articles.Where(d => d.Field(p => p.MemberPick).GetValueOrDefault()).ToQueryString());
+        var picked = (await articles.Select(d => new
+        {
+            d.Id,
+            Negated = !d.Field(p => p.MemberPick),
+            And = (d.Field(p => p.MemberPick) ?? false) && true,
+            Or = (d.Field(p => p.MemberPick) ?? false) || false,
+            Pick = d.Field(p => p.MemberPick),
+        }).ToListAsync(Ct)).ToDictionary(x => names[x.Id.Id]);
+        Assert.Equal((true, false, true, true), (picked["a-true"].Pick!.Value, picked["a-true"].Negated, picked["a-true"].And, picked["a-true"].Or));
+        Assert.Equal((false, true, false, false), (picked["a-false"].Pick!.Value, picked["a-false"].Negated, picked["a-false"].And, picked["a-false"].Or));
+        Assert.Equal((null, null, false, false), (picked["a-null"].Pick, picked["a-null"].Negated, picked["a-null"].And, picked["a-null"].Or));
+        Assert.Equal((null, null, false, false), (picked["a-missing"].Pick, picked["a-missing"].Negated, picked["a-missing"].And, picked["a-missing"].Or));
+        // A ternary whose branches mix a stored boolean and a computed one.
+        var chosen = await pages.Select(d => new
+        {
+            d.Id,
+            Mixed = d.Field(p => p.Featured) == false ? d.Field(p => p.ReadingMinutes) == 1 : (bool?)d.Field(p => p.Featured),
+            Computed = d.Field(p => p.ReadingMinutes) > 0 ? (bool?)d.Field(p => p.Featured) : d.Field(p => p.ReadingMinutes) == 1,
+        }).ToListAsync(Ct);
+        var chosenByName = chosen.ToDictionary(x => names[x.Id.Id]);
+        Assert.Equal((true, true), (chosenByName["true"].Mixed, chosenByName["true"].Computed));
+        Assert.Equal((false, false), (chosenByName["false"].Mixed, chosenByName["false"].Computed));
+        Assert.Equal((null, null), (chosenByName["null"].Mixed, chosenByName["null"].Computed));
+        Assert.Equal((null, null), (chosenByName["missing"].Mixed, chosenByName["missing"].Computed));
+        // A stored boolean compared with a computed boolean.
+        await AssertPages(pages.Where(d => d.Field(p => p.Featured) == (d.Field(p => p.ReadingMinutes) == 1)), "true", "false");
+        var order = (await articles.OrderBy(d => !d.Field(p => p.MemberPick)).Select(d => d.Id).ToListAsync(Ct)).Select(r => names[r.Id]).ToList();
+        Assert.Equal(["a-true", "a-false"], order.Take(2));
+        Assert.Equal(SortedNames("a-null", "a-missing"), SortedNames([.. order.Skip(2)]));
+        var nullableGroups = await articles.GroupBy(d => d.Field(p => p.MemberPick)).Select(g => g.Key).ToListAsync(Ct);
+        Assert.Equal(new bool?[] { null, false, true }, nullableGroups.Order());
+    }
+
     private static Guid[] Sorted(params Guid[] ids) => [.. ids.Order()];
 
     private static Guid[] Sorted(List<Ref<Article>> refs) => [.. refs.Select(r => r.Id).Order()];
@@ -716,7 +877,31 @@ public sealed partial class EntityFrameworkBridgeTests
 
     private static string SeedActorJson => """{"kind":"system","id":"seed","client":null}""";
 
-    private static async Task InsertPublishedAsync(TestDb db, Guid id, string type, string? site, string locale, JsonObject fields, string? title)
+    [Fact]
+    public async Task A_boolean_filter_uses_its_field_index()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, SqliteIndexes);
+        await using var host = await Hosts.StartAsync();
+        await Database.ExecuteAsync(host, """
+            WITH e AS (
+                INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+                SELECT uuidv7(), 'landingPage', 'main', 'active', now(), '{"kind":"system","id":"seed"}'::jsonb FROM generate_series(1, 5000) RETURNING id)
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'main', id, 'en', 'landingPage',
+                   jsonb_build_object('fields', jsonb_build_object('heading', 'Seeded', 'publishedOn', '2027-03-01', 'featured', random() < 0.5)),
+                   'seed', now(), 'seed'
+            FROM e
+            """);
+        await Database.ExecuteAsync(host, "ANALYZE aronia.published_documents");
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        var direct = await ExplainAsync(db, pages.Where(d => d.Field(p => p.Featured)).Select(d => d.Id));
+        var compared = await ExplainAsync(db, pages.Where(d => d.Field(p => p.Featured) == true).Select(d => d.Id));
+        Assert.Contains("aronia_f_landingPage_featured", direct, StringComparison.Ordinal);
+        Assert.Contains("aronia_f_landingPage_featured", compared, StringComparison.Ordinal);
+    }
+
+    private static async Task InsertPublishedAsync(TestDb db, Guid id, string type, string? site, string locale, JsonObject fields, string? title, ContentTypeSchema? schema = null)
     {
         if (site is null)
         {
@@ -738,7 +923,7 @@ public sealed partial class EntityFrameworkBridgeTests
             ["sys"] = new JsonObject { ["title"] = title },
             ["fields"] = fields,
         }.ToJsonString();
-        var keys = DocumentSortKeys.ToJson(TypeOf(type), fields, title, locale);
+        var keys = DocumentSortKeys.ToJson(schema ?? TypeOf(type), fields, title, locale);
         if (site is null)
         {
             await db.ExecuteAsync(

@@ -9,7 +9,8 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Query;
-#pragma warning disable EF1001 // The bridge is Npgsql's (Validate): its postprocessor is the one it wraps.
+using Npgsql.EntityFrameworkCore.PostgreSQL.Query.Expressions.Internal;
+#pragma warning disable EF1001 // The bridge is Npgsql's (Validate): its postprocessor and function expression are the ones it wraps.
 using Npgsql.EntityFrameworkCore.PostgreSQL.Query.Internal;
 
 namespace Aronia.EntityFrameworkCore;
@@ -91,8 +92,24 @@ internal sealed class PostgresBridge(string schema) : BridgeProvider
     {
         private readonly NpgsqlQueryTranslationPostprocessorFactory _inner = new(dependencies, relationalDependencies);
 
-        public QueryTranslationPostprocessor Create(QueryCompilationContext queryCompilationContext) =>
-            DecimalGuard.Wrap(_inner.Create(queryCompilationContext), dependencies, queryCompilationContext, IsStoredDecimal);
+        public QueryTranslationPostprocessor Create(QueryCompilationContext queryCompilationContext)
+        {
+            // A stored boolean is jsonb; where SQL needs a boolean the guard compares it with jsonb true (the field's
+            // own expression, so its index still matches) rather than casting it.
+            var converter = JsonScalars.For(typeof(bool))!;
+            var jsonb = relationalDependencies.TypeMappingSource.FindMapping(typeof(string), "jsonb")!;
+            var booleanMapping = (RelationalTypeMapping)jsonb.WithComposedConverter(converter);
+            var nativeBoolean = relationalDependencies.TypeMappingSource.FindMapping(typeof(bool))!;
+            return BooleanGuard.Wrap(
+                DecimalGuard.Wrap(_inner.Create(queryCompilationContext), dependencies, queryCompilationContext, IsStoredDecimal),
+                dependencies, queryCompilationContext, relationalDependencies.SqlExpressionFactory, converter, booleanMapping, nativeBoolean,
+                storedBooleansAreNative: false,
+                extraFunction: (function, rewrite) => function is PgFunctionExpression { AggregatePredicate: { } predicate } aggregate
+                    ? new PgFunctionExpression(aggregate.Name, aggregate.Arguments, aggregate.ArgumentNames, aggregate.ArgumentSeparators,
+                        aggregate.IsAggregateDistinct, rewrite(predicate), aggregate.AggregateOrderings, aggregate.IsNullable,
+                        aggregate.ArgumentsPropagateNullability, aggregate.Type, aggregate.TypeMapping)
+                    : function);
+        }
 
         /// <summary>A decimal read from the stored <c>jsonb</c>: Field() on a decimal, or anything that took its type mapping.</summary>
         private static bool IsStoredDecimal(SqlExpression operand) => operand.TypeMapping?.Converter is StoredJsonDecimalConverter;

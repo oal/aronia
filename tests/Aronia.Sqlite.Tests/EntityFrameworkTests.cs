@@ -253,7 +253,7 @@ public sealed partial class EntityFrameworkTests
                 SELECT id, 'landingPage', 'main', 'active', '2027-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed","client":null}', 1 FROM seed;
             INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys)
                 SELECT 'main', id, 'en', 'landingPage',
-                       json_object('fields', json_object('heading', 'Seeded', 'summary', 's' || i, 'readingMinutes', i % 600, 'eventStart', '2027-01-01T00:00:00Z')),
+                       json_object('fields', json_object('heading', 'Seeded', 'summary', 's' || i, 'readingMinutes', i % 600, 'eventStart', '2027-01-01T00:00:00Z', 'featured', json(CASE WHEN i % 2 = 0 THEN 'true' ELSE 'false' END))),
                        'seed', '2027-01-01T00:00:00.000000Z', 'seed', json_object('sys.title', 'x', 'summary', 's' || i)
                 FROM seed;
             COMMIT;
@@ -295,6 +295,11 @@ public sealed partial class EntityFrameworkTests
 
         var ranged = await PlanAsync(db, pages.Where(d => d.Field(p => p.EventStart) > new DateTimeOffset(2028, 1, 1, 0, 0, 0, TimeSpan.Zero)).Select(d => d.Id));
         Assert.Contains("aronia_f_landingPage_eventStart (site_id=? AND locale=? AND <expr>>?)", ranged, StringComparison.Ordinal);
+
+        var flagged = await PlanAsync(db, pages.Where(d => d.Field(p => p.Featured)).Select(d => d.Id));
+        Assert.Contains("aronia_f_landingPage_featured (site_id=? AND locale=? AND <expr>=?)", flagged, StringComparison.Ordinal);
+        var flaggedTrue = await PlanAsync(db, pages.Where(d => d.Field(p => p.Featured) == true).Select(d => d.Id));
+        Assert.Contains("aronia_f_landingPage_featured (site_id=? AND locale=? AND <expr>=?)", flaggedTrue, StringComparison.Ordinal);
 
         var joined = await PlanAsync(db,
             from r in db.Reviews

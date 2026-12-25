@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Aronia.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query;
@@ -51,8 +52,21 @@ internal static class SqliteScalars
 {
     private static readonly ConcurrentDictionary<Type, RelationalTypeMapping> Converted = new();
 
+    private static readonly ConditionalWeakTable<IRelationalTypeMappingSource, RelationalTypeMapping> BooleanMappings = [];
+
+    /// <summary>
+    /// The converter that marks a boolean read from a stored field, as Postgres's jsonb converter does: SQLite's own
+    /// boolean mapping has none, and the guard needs to know which reads are content's. It changes no value.
+    /// </summary>
+    public static readonly ValueConverter<bool, bool> ContentBoolean = new(v => v, v => v);
+
     public static RelationalTypeMapping Mapping(Type clr, IRelationalTypeMappingSource mappings)
     {
+        if (clr == typeof(bool))
+        {
+            return BooleanMappings.GetValue(mappings,
+                m => (RelationalTypeMapping)m.FindMapping(typeof(bool))!.WithComposedConverter(ContentBoolean));
+        }
         ValueConverter? converter = clr switch
         {
             _ when clr == typeof(Slug) => new ValueConverter<Slug, string>(v => v.Value ?? "", s => new Slug(s)),

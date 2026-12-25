@@ -104,12 +104,25 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
         QueryTranslationPostprocessorDependencies dependencies,
         RelationalQueryTranslationPostprocessorDependencies relationalDependencies) : IQueryTranslationPostprocessorFactory
     {
-        public QueryTranslationPostprocessor Create(QueryCompilationContext queryCompilationContext) =>
+        public QueryTranslationPostprocessor Create(QueryCompilationContext queryCompilationContext)
+        {
             // The decimal guard first, so that what it names is said before what the text of the forms would say.
-            ContentTextGuard.Wrap(
+            var guarded = ContentTextGuard.Wrap(
                 DecimalGuard.Wrap(
                     new SqliteQueryTranslationPostprocessor(dependencies, relationalDependencies, (RelationalQueryCompilationContext)queryCompilationContext),
                     dependencies, queryCompilationContext, o => o.TypeMapping?.Converter is StoredDecimalConverter),
-                dependencies, queryCompilationContext);
+                dependencies, queryCompilationContext,
+                relationalDependencies.TypeMappingSource.FindMapping(typeof(string))!,
+                relationalDependencies.TypeMappingSource.FindMapping(typeof(decimal))!);
+            // SQLite's stored booleans are already 1/0, but a predicate on one is written as an equality so the
+            // field's index matches it.
+            return BooleanGuard.Wrap(
+                guarded,
+                dependencies, queryCompilationContext, relationalDependencies.SqlExpressionFactory,
+                SqliteScalars.ContentBoolean,
+                SqliteScalars.Mapping(typeof(bool), relationalDependencies.TypeMappingSource),
+                relationalDependencies.TypeMappingSource.FindMapping(typeof(bool))!,
+                storedBooleansAreNative: true);
+        }
     }
 }
