@@ -220,12 +220,13 @@ export class EditorSession {
    * and the paths around it follow); omitted or null tells every path's reader, since a state change may come with any
    * part of the draft changed (a save's answer, a refresh, Undo).
    */
-  private changed(changedAt?: string | null): void {
+  private changed(changedAt?: string | readonly string[] | null): void {
     this.followOthers();
     this.version++;
     for (const listener of this.listeners) listener();
+    const paths = typeof changedAt === "string" ? [changedAt] : Array.isArray(changedAt) ? changedAt : null;
     for (const [path, listeners] of this.valueListeners) {
-      if (typeof changedAt !== "string" || touchesPath(changedAt, path)) for (const listener of listeners) listener();
+      if (paths === null || paths.some((at) => touchesPath(at, path))) for (const listener of listeners) listener();
     }
   }
 
@@ -400,6 +401,17 @@ export class EditorSession {
     this.own(() => this.buffer.set(path, value, unset));
     this.schedule();
     this.changed(path);
+  }
+
+  /** Sets several values as one change (the title and the slug made from it): one notification, one autosave timer. */
+  setMany(changes: readonly { path: string; value: JsonValue; unset?: boolean }[]): void {
+    if (this.readOnly) return;
+    for (const c of changes) if (this.place?.closed && this.place.path === c.path) this.place = null;
+    this.own(() => {
+      for (const c of changes) this.buffer.set(c.path, c.value, c.unset ?? false);
+    });
+    this.schedule();
+    this.changed(changes.map((c) => c.path));
   }
 
   /** A list operation (insert, move, remove); written about a second later. */

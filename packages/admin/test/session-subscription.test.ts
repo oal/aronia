@@ -66,6 +66,23 @@ describe("EditorSession.subscribeValue", () => {
     session.dispose();
   });
 
+  it("tells every path a multi-field change touches, once for the form", () => {
+    const session = new EditorSession(api, { entry: "e1", locale: null, changeset: null }, entry(start()), { delay: 1e9 });
+    const heard: string[] = [];
+    session.subscribeValue("heading", () => heard.push("heading"));
+    session.subscribeValue("summary", () => heard.push("summary"));
+    session.subscribeValue("sections", () => heard.push("sections"));
+    let changes = 0;
+    session.subscribe(() => changes++);
+    session.setMany([{ path: "heading", value: "Title" }, { path: "summary", value: "From the title" }]);
+    expect(new Set(heard)).toEqual(new Set(["heading", "summary"]));
+    expect(changes).toBe(1);
+    expect(session.valueAt("heading")).toBe("Title");
+    expect(session.valueAt("summary")).toBe("From the title");
+    expect(session.valueAt("sections")).toEqual(start()["sections"]);
+    session.dispose();
+  });
+
   it("tells the whole path for a list operation and its ancestors", () => {
     const session = new EditorSession(api, { entry: "e1", locale: null, changeset: null }, entry(start()), { delay: 1e9 });
     const heard: string[] = [];

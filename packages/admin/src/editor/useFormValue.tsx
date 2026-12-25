@@ -87,8 +87,13 @@ export function useFormValue({
     (path: string, value: JsonValue, unset = false) => {
       // What the slug was following is read now, not when the row last rendered.
       const auto = slugAutoOf(session.values, session.sys.firstPublishedAt, titleField, slugField);
-      session.set(path, value, unset);
-      if (path === titleField && auto && slugField && typeof value === "string") session.set(slugField, slugify(value));
+      if (path === titleField && auto && slugField && typeof value === "string") {
+        // The title and the slug it writes are one change: one render, one autosave timer.
+        session.setMany([
+          { path, value, unset },
+          { path: slugField, value: slugify(value) },
+        ]);
+      } else session.set(path, value, unset);
     },
     [session, titleField, slugField],
   );
