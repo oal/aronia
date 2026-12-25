@@ -3,6 +3,7 @@
 // text also carries invisible stega marks, so clean a value (stegaClean) before comparing it, cutting it or using it
 // as a key.
 import { editableFor, type TemplateProps } from "@aronia-cms/astro";
+import FieldHint from "@aronia-cms/astro/FieldHint.astro";
 import RichText from "@aronia-cms/astro/RichText.astro";
 import type { Schema } from "../aronia.gen";
 
@@ -10,10 +11,17 @@ type Props = TemplateProps<Schema, "page">;
 
 const { entry } = Astro.props;
 const { heading, summary, body } = entry.fields;
-const editable = editableFor(Astro.locals.aronia.preview);
+const preview = Astro.locals.aronia.preview;
+const editable = editableFor(preview);
 ---
 <article>
-  <h1 {...editable(entry, "heading")}>{heading}</h1>
-  {summary !== null && <p class="summary" {...editable(entry, "summary")}>{summary}</p>}
+  <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
+  {(summary !== null || preview !== null) && (
+    <p class="summary" {...editable(entry, "summary")}>
+      {summary}
+      <FieldHint of={entry} field="summary" />
+    </p>
+  )}
   <RichText value={body} class="body" />
+  <FieldHint of={entry} field="body" />
 </article>

@@ -1885,15 +1885,15 @@ public static class SchemaPlanner
         return candidates.Count == 1 && removedFields.Count(r => !r.Retired && JsonNode.DeepEquals(Definition(r), shape)) == 1 ? candidates[0] : null;
     }
 
-    // A field's definition without what names it: its key and its own rename history.
+    // A field's definition without what names it: its key, its own rename history and editor metadata.
     private static JsonNode? Definition(FieldSchema field) =>
-        JsonSerializer.SerializeToNode(field.Manifest with { Key = "", RenamedFrom = null }, AroniaJson.Context.ManifestField);
+        JsonSerializer.SerializeToNode(field.Manifest with { Key = "", RenamedFrom = null, Label = null, Placeholder = null, ReadOnly = false }, AroniaJson.Context.ManifestField);
 
-    // What the read model's shape doesn't depend on (the admin's [Hidden], [Stega(false)]) is left out of the comparison.
+    // What the read model's shape doesn't depend on (the admin's [Hidden], [Stega(false)], labels, placeholders and [ReadOnly]) is left out of the comparison.
     private static bool SameShape(ObjectSchema a, ObjectSchema b) =>
         a.Fields.Count == b.Fields.Count && a.Fields.All(f => b.FindField(f.Key) is { } other &&
-            JsonNode.DeepEquals(JsonSerializer.SerializeToNode(f.Manifest with { Hidden = false, Stega = null }, AroniaJson.Context.ManifestField),
-                JsonSerializer.SerializeToNode(other.Manifest with { Hidden = false, Stega = null }, AroniaJson.Context.ManifestField)));
+            JsonNode.DeepEquals(JsonSerializer.SerializeToNode(f.Manifest with { Hidden = false, Stega = null, Label = null, Placeholder = null, ReadOnly = false }, AroniaJson.Context.ManifestField),
+                JsonSerializer.SerializeToNode(other.Manifest with { Hidden = false, Stega = null, Label = null, Placeholder = null, ReadOnly = false }, AroniaJson.Context.ManifestField)));
 
     private static string Tokens(ContentTypeSchema type) => "[" + string.Join(", ", type.Manifest.Route?.Tokens ?? ["parent", "slug"]) + "]";
 

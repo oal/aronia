@@ -451,8 +451,11 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
   each site named by the tags or the request's resolved site), and `Cache-Control` (`private, no-store` in preview, set on every response then;
   `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2), whatever the page set; otherwise TanStack
   Start's public value unless the page set `private` or `no-store`); one that read nothing is left
-  as it is, but for an error's `no-store` and the `Vary: Host` or `no-store` its site was picked with. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
-  page (`stream: true` streams, and then only the page's frontmatter tags it). A prerendered page gets the plain
+  as it is, but for an error's `no-store` and the `Vary: Host` or `no-store` its site was picked with. An empty 404 is
+  left to Astro's second pass (the 404 page): what the first pass read and the headers it put in
+  `Astro.locals.aronia.responseHeaders` are carried into that pass, whose `Cache-Tag` holds both. HTML is read whole
+  before the headers are set, so what components read while Astro streams still tags the page (`stream: true` streams,
+  and then only the page's frontmatter tags it). A prerendered page gets the plain
   client. Astro 7's own route cache isn't used: its memory provider answers before middleware runs (a preview request
   would get the published page) and purges exact tags only (no `s:{site}`).
 - The middleware works out the request's public URL once. Astro's `@astrojs/node` adapter builds `request.url` from the
@@ -481,10 +484,15 @@ passes its own preview `noIndex` keeps a template's `true` (`preview !== null ||
 - `resolvePage(Astro, { select?, shell? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
   as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
   { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
-  404, which Astro renders with `src/pages/404.astro`; an empty 410 for a gone path, marked in `Astro.locals.aronia` so
-  the middleware renders it with status 410 and the cache tags and headers kept: `src/pages/404.astro` when that page is
-  on-demand, or a short plain HTML body when it is prerendered, since Astro has no supported way to rewrite an on-demand
-  route to a prerendered one; a `404.astro` that fails is logged, and that answer is never cached). On a page it also sets `Astro.locals.aronia.page`; a redirect
+  404, which Astro renders with `src/pages/404.astro` in a second pass: the middleware carries the first pass's cache
+  tags, its `resolvePage` response headers (`Vary: Host`, `no-store` for an address that isn't the site's) and any
+  `private` or `no-store` `Cache-Control` into that pass, so the sent page carries the tags of everything read to
+  make it, in both passes; a `404.astro` that fails is logged and answered with a short plain `404` and
+  `Cache-Control: no-store`, without cache tags, and that answer is never cached; when `404.astro` is prerendered Astro
+  serves it itself, without cache tags, and with a `Cache-Control` only in preview, for a signed-in visitor or for a host that is no site's; an empty 410 for a gone path, marked in
+  `Astro.locals.aronia` so the middleware renders it with status 410 and the cache tags and headers kept:
+  `src/pages/404.astro` when that page is on-demand, or a short plain HTML body when it is prerendered, since Astro has
+  no supported way to rewrite an on-demand route to a prerendered one). On a page it also sets `Astro.locals.aronia.page`; a redirect
   and a 404 leave it null, and `pageOf(Astro.locals)` reads it (null where the middleware didn't run). `PageTemplate.astro`
   sets it from its `page` prop too, so a prerendered page built by the content layer has it. `defineTemplates<Schema>()({ page: { component, head } })` (one
   per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof
@@ -2024,12 +2032,62 @@ a focus, and the admin offers the editor.
 the hover rules say (its outline was transparent before), and with `open: "tap"` only the highlight is outlined
 (`data-aronia-taps` on `<html>`), as a touch leaves what it last touched hovered.
 
+### Field hints
+
+*Preview-only placeholders for empty fields.* A preview read that sends `Aronia-Hints: 1` gets `sys.hints` on each
+shaped entry document ([06](06-api.md#field-hints)): the label, placeholder and kind of its empty selected fields that
+declare a placeholder, keyed `{entryId}:{path}` (a shared component's own entry and path from its root; the same
+address rule as [visual editing](#visual-editing), without the locale). The adapter's helpers render a hint only in
+preview and only where the map has the path; outside preview, or when an older host sends no map, they render nothing,
+so published HTML is unchanged and carries no attribute, element or inline style.
+
+- **Helpers.** Core helpers resolve a field's typed path through the same scope `editable()`/`Edit`/`EditScope` use:
+  `@aronia-cms/react`'s `FieldHint` (`<FieldHint of={entry} field="heading" />`, or `of={edit}` in a component view),
+  `@aronia-cms/astro`'s `FieldHint.astro` (the same props; `of` carries `hintFor`'s map), and `Aronia.Razor`'s
+  `<span>` fragment from `@Hint(a => a.Heading)` on `PageTemplate<T>`/`ComponentView<T>` or
+  `@Hint(entry, a => a.Heading)` for an `EntryRead<T>` in a listing. Each renders one `<span class="aronia-hint"
+  data-aronia="{entry}:{locale}:{path}" data-aronia-hint data-kind="{kind}" role="note"
+  aria-label="{label}: {placeholder}">{placeholder}</span>`, with no `style` or script; tests pin those attributes in
+  `tests/fixtures/hints/render.json` and the samples and starters use them.
+- **Kinds.** `text` (null or `""`), `richText` (an empty document), `asset` (null), `components`/`component` (an empty
+  list or null); other kinds stay out, and `[Hidden]`, `[Retired]`, `[ReadOnly]` and fields the reader can't see get no
+  hint. A field with a visibility or a missing permission is absent from the document and never mistaken for empty;
+  write grants aren't consulted (clicking a field the form can't write still shows its refusal).
+- **Overlay.** The hint is a region like any other: clicking it focuses its field (`aronia:focus`), Alt-click copies the
+  `aronia get` command outside the pane, and a double-click or Enter edits a plain-text field in place from `""` (the
+  hint text is never its value; a commit non-empty removes the hint's markup and leaves the typed value, while Escape
+  or an empty commit restores the hint). `aronia:patch` hides a hint when the form types a value and restores it when
+  the value clears; a patch never treats a rich-text, asset or component hint as text, and an empty patch leaves a
+  hint as it is; the server's next render replaces either. In a comparison frame (`compare=1` in the link fragment,
+  sent by the admin's compare route) the overlay marks `<html data-aronia-compare>` and its injected sheet hides
+  `.aronia-hint`; a static picture (`static=1`) appends a plain `.aronia-hint{display:none!important}` sheet and
+  draws no stream or overlay. Hints add no preview protocol message or version.
+- **Style.** The overlay's injected sheet (inside `@layer aronia`) keeps `.aronia-hint` `display: inline-block;
+  max-width: 100%` in every state, so a hint being edited keeps its box and the page doesn't jump under the caret.
+  `:not([data-aronia-editing])` gives it the full-strength current text colour, italic, a dashed underline on text
+  hints and `-webkit-user-select: none; user-select: none`, so hint text doesn't pass for the site's prose or get
+  copied with it. The `asset` and `components` rule wins over it with a flex frame. While the element is being edited
+  in place (`data-aronia-editing`) the colour, italic, underline and selection style do not apply. The sheet reads the
+  site-overridable custom properties `--aronia-hint-color` (default `currentColor`), `--aronia-hint-border` (default
+  `currentColor`), `--aronia-hint-height` (default `8rem`) and `--aronia-hint-radius` (default `6px`). There is no
+  inline style; the site's CSP admits the overlay's style element as it does for outlines.
+- **Language.** The preview token's language (`preview.createToken` takes the person's shown language; the admin
+  includes it in its token key and remakes its tokens when the UI language changes) chooses labels and placeholders
+  with the per-key fallback to the model's `[Display]` text; a preview opened in a tab of its own shows hints too,
+  in the token's stored language.
+- **Tests.** `PreviewSiteTests` (Razor), `packages/react/test/hints.test.tsx`, `packages/astro/test/loader.test.ts`,
+  `packages/preview/test/hints.test.ts`, the admin's token tests and `e2e-admin.sh`'s `E2E_ONLY=hints` (preview
+  placeholders, click, in-place edit from empty, patch hide/restore, rich text focus, the own-tab preview, axe inside
+  the preview frame, compare and static frames without hints, Norwegian/dark/phone screenshots).
+
 ### Comparing two frames (M24)
 
 *M24.* The admin's compare route (planned, M24-A2) shows a changeset's page before and after in two frames side by side
 ([13](13-admin.md#comparing-on-the-pages-m24), [12](12-roadmap.md#comparing-a-changeset-on-its-pages-m24),
 [plan](../plans/m24-compare.md)). Like M23's `open`, it is a feature of protocol version 2, not a new version: an overlay that does
 this names `compare` in `aronia:ready`'s `features`, and without it each side sends exactly what it sends today.
+The admin's compare links carry `compare=1` in the fragment beside `static=1` for pictures, which the bootstrap keeps
+in the slot state; a comparison overlay hides field hints ([above](#field-hints)).
 
 - **The admin outlines** with `{ type: "aronia:outline", version, entries: [{ entry, paths?, blocks?, current?, currentPath? }],
   style, labels }`: the regions of each entry at those paths (the admin names the changed paths only; without `paths`, all of

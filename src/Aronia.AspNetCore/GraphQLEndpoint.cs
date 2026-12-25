@@ -206,7 +206,8 @@ internal static class GraphQLEndpoint
                 {
                     stega = true;
                 }
-                return scope;
+                // GraphQL has no sys.hints in its schema (docs/spec/06-api.md#field-hints); a GraphQL read carries none.
+                return scope with { Hints = false };
             }, context.RequestAborted, view)
             .ConfigureAwait(false);
         var mediaType = MediaType(context.Request);

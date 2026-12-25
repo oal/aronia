@@ -103,20 +103,23 @@ export interface SlotState {
   locale?: string | null;
   /**
    * The frame was loaded static (`static=1` in the link's fragment, M24): a picture of the page, so the bridge opens no
-   * stream and the overlay draws nothing and says nothing.
+   * stream and the overlay draws nothing and says nothing (and hides hints).
    */
   static?: boolean;
+  /** The frame compares two pages (`compare=1` in the link's fragment): its overlay hides hints. */
+  compare?: boolean;
 }
 
 function parseSlotState(raw: string): SlotState | null {
   try {
-    const parsed = JSON.parse(raw) as { slot?: unknown; secure?: unknown; locale?: unknown; static?: unknown } | null;
+    const parsed = JSON.parse(raw) as { slot?: unknown; secure?: unknown; locale?: unknown; static?: unknown; compare?: unknown } | null;
     if (parsed === null || typeof parsed !== "object") return null;
     return {
       slot: isPreviewSlot(parsed.slot) ? parsed.slot : null,
       secure: parsed.secure !== false,
       locale: isPreviewLocale(parsed.locale) ? parsed.locale : null,
       ...(parsed.static === true ? { static: true } : {}),
+      ...(parsed.compare === true ? { compare: true } : {}),
     };
   } catch {
     return null;

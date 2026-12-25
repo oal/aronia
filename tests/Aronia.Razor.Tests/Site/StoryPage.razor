@@ -7,13 +7,13 @@
 </PageHead>
 <article class="@Entry.Heading">
     <h1 @attributes="Edit(s => s.Heading)">@Entry.Heading</h1>
-    <p @attributes="Edit(s => s.Seo.Description)">@Entry.Intro</p>
+    <p @attributes="Edit(s => s.Seo.Description)">@Entry.Intro@Hint(s => s.Intro)</p>
     @if (Entry.InsideLine is { } inside)
     {
         <p class="inside">@inside</p>
     }
-    <Picture Source="Entry.Hero" Preset="card" Sizes="50vw" Priority Class="hero" />
-    <RichTextView Value="Entry.Body" Field="@nameof(Story.Body)" Class="body" />
+    <Picture Source="Entry.Hero" Preset="card" Sizes="50vw" Priority Class="hero" />@Hint(s => s.Hero)
+    <RichTextView Value="Entry.Body" Field="@nameof(Story.Body)" Class="body" />@Hint(s => s.Body)
     <ComponentItem Value="Entry.Fact" Field="@nameof(Story.Fact)" />
     <ComponentItem Value="Entry.Feature" Field="@nameof(Story.Feature)" />
     @if (Entry.Author?.Entry is { } author)

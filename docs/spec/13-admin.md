@@ -928,9 +928,12 @@ leaves open:
   the entry has a site and the actor may run `preview.createToken`. Check for problems opens the Problems tab (or the
   Form tab).
 - **The token** is made for the form's layer (`{ site, shared: true }`, or `{ site, changesets: [id] }`) when the pane
-  opens, and made again 45 seconds before it expires (preview tokens end with the session token that made them, 15
+  opens, in the admin's shown language (`language`; the query key includes it, so switching the UI language makes a
+  token again), and made again 45 seconds before it expires (preview tokens end with the session token that made them, 15
   minutes); the pane keeps the page it was showing (the overlay's `aronia:ready` names it), so a renewal doesn't take
-  the person back to the entry's page. The link is the preview URL's template with `{token}` and `path` (and, for a
+  the person back to the entry's page. Preview reads carry field hints for empty fields that declare a placeholder
+  (07's [Field hints](07-frontend.md#field-hints)); the pane shows them on the page, a comparison frame's link carries
+  `compare=1` and a picture's `static=1` so their overlays hide them. The link is the preview URL's template with `{token}` and `path` (and, for a
   site with a host per locale, `locale`: the chosen page's, else the form's, [07](07-frontend.md#the-admin-preview-pane)), plus
   `admin=<the admin page's origin>` in the fragment; **Open in a new tab** opens the same page without `admin`.
 - **The entry's page** is `sys.url` (the published route in the form's locale), else its place in the layer's tree

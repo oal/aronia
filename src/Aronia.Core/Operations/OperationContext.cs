@@ -131,6 +131,9 @@ public sealed class OperationContext
     /// <summary>Entries whose place grant limits were checked up front (a create, by its parent): their draft writes in this operation aren't asked again.</summary>
     internal HashSet<Guid> LimitChecked { get; } = [];
 
+    /// <summary>The layers whose draft-routes lock a batch projection has already chosen and taken, while it runs.</summary>
+    internal HashSet<Guid>? DraftRouteLocksDecided { get; set; }
+
     /// <summary>
     /// Field permissions (<c>[RequiresPermission]</c>) a patch used that a limited grant gives only somewhere: the next
     /// grant-limit check of the entry asks for them where it is (<see cref="Entries.EntryLimits.Take"/>).

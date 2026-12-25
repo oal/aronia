@@ -1,6 +1,6 @@
 // What a front end's component list gives each component's view (docs/spec/07-frontend.md#component-views): its fields, its
 // key, and `edit`, which already knows where the component is addressed. The React and Astro adapters render with these.
-import { componentScope, editableRef, entryScope, type EditableAttributes, type EditableEntry, type EditableScope } from "./editable.js";
+import { componentScope, editableRef, entryScope, type EditableAttributes, type EditableEntry, type EditableScope, type FieldHintMap } from "./editable.js";
 
 /** Values that have no fields of their own to open: they are edited whole. */
 type Whole = string | number | boolean | readonly unknown[] | { sys: unknown } | { type: "doc" } | { kind: "internal" | "external" } | { sha256: string } | { lat: number; lng: number };
@@ -23,6 +23,8 @@ export interface Edit<F = any> {
   readonly scope: EditableScope | null;
   /** Whether the page is in preview. */
   readonly active: boolean;
+  /** The page's hints (`sys.hints`), for `FieldHint` of this edit's field paths. */
+  readonly hints: FieldHintMap | null;
 }
 
 /** What a component's view gets, from a component list and from rich text alike. */
@@ -36,14 +38,23 @@ export interface ComponentViewProps<C extends { fields: object }> {
 /** The fields of `O`: an entry's, or those a parent's `edit` addresses. */
 type FieldsOf<O> = O extends Edit<infer F> ? F : O extends EditableEntry ? O["fields"] : never;
 
+/** A field path of an entry or an `edit` (`"headline"`, `"source.name"`), as `FieldHint` takes it. */
+export type HintPath<O> = O extends Edit<infer F> ? EditPath<F> : O extends EditableEntry ? EditPath<O["fields"]> : never;
+
+/** What `FieldHint` takes: the entry or `edit` the field is in, and its typed path. */
+export interface FieldHintProps<O extends EditableEntry | Edit> {
+  of: O;
+  field: HintPath<O>;
+}
+
 /** The fields of `O` (an entry, or a parent component's `edit`) that hold a `V`. */
 export type FieldHolding<O, V> = 0 extends 1 & FieldsOf<O>
   ? string
   : { [K in keyof FieldsOf<O> & string]: [NonNullable<FieldsOf<O>[K]>] extends [V] ? K : never }[keyof FieldsOf<O> & string];
 
-function editIn(scope: EditableScope | null, active: boolean): Edit {
+function editIn(scope: EditableScope | null, active: boolean, hints: FieldHintMap | null): Edit {
   const edit = (path: string): EditableAttributes => (active && scope ? { "data-aronia": editableRef(scope.entry, scope.locale, scope.prefix + path) } : {});
-  return Object.assign(edit, { scope, active });
+  return Object.assign(edit, { scope, active, hints });
 }
 
 /**
@@ -60,11 +71,12 @@ export function componentEdit(
 ): Edit {
   const parent = typeof of === "function" ? of.scope : of ? entryScope(of) : null;
   const on = typeof of === "function" ? of.active : active;
+  const hints = typeof of === "function" ? of.hints : (of as { sys?: { hints?: FieldHintMap | null } } | null | undefined)?.sys?.hints ?? null;
   if (sys?.ref) {
     const locale = sys.locale ?? parent?.locale;
-    return editIn(locale === undefined ? null : { entry: sys.ref, locale, prefix: "" }, on);
+    return editIn(locale === undefined ? null : { entry: sys.ref, locale, prefix: "" }, on, hints);
   }
-  return editIn(parent && field !== undefined ? componentScope(parent, field, key) : null, on);
+  return editIn(parent && field !== undefined ? componentScope(parent, field, key) : null, on, hints);
 }
 
 const warned = new Set<string>();

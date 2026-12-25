@@ -346,12 +346,12 @@ describe("the assistant in full screen", () => {
       parts: [{ call: { id: "c1", tool: "update_entry", input: { entry: ID, locale: "en", set: { heading: "Hi" } }, result: { entry: { id: ID, sys: { title: "Hi" } } }, wrote: { entry: ID, locale: "en" } } }, { say: "Done." }],
     });
     const { fake, tokens, router, panel } = await openWindow("shared", undefined, { turn: () => turnAnswer(script) });
-    expect(tokens).toEqual([{ site: "main", shared: true }]);
+    expect(tokens).toEqual([{ site: "main", shared: true, language: "en" }]);
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Make the heading shorter" } });
     fireEvent.click(screen.getByTestId("assistant-send"));
     await waitFor(() => expect((router.state.location.search as { layer?: string }).layer).toBe(CS));
     // A token for the changeset's stack, the frame at the same page, the bar naming the changeset.
-    await waitFor(() => expect(tokens.at(-1)).toEqual({ site: "main", changesets: [CS] }));
+    await waitFor(() => expect(tokens.at(-1)).toEqual({ site: "main", changesets: [CS], language: "en" }));
     await waitFor(() => expect(within(screen.getByRole("toolbar", { name: "Preview" })).getByText("Assistant: Make the heading shorter")).toBeTruthy());
     expect((router.state.location.search as { path?: string }).path).toBe("/news/hello");
     // The window stayed, with its conversation and the focus, and says what the changeset's preview shows.

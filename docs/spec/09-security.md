@@ -353,7 +353,8 @@ below). The principles below hold in both.
     site, at most 24 hours; since M24, a token for what is published only (M24-A1), and one for a published changeset's
     [version overlay](06-api.md#comparing-a-changeset-m24) (M24-B1), each under the same rules and reading no more than a reader of
     the changeset's versions already may; like every preview they read as a reader admitted to every visibility, with today's
-    visibility on both sides of a compare). Secrets are 24 random bytes, shown once; `api_tokens` keeps their SHA-256, a display
+    visibility on both sides of a compare). They also carry one language for their reads' labels and field hints: the
+    one `preview.createToken` was given, else the creator's stored `users.language`. Secrets are 24 random bytes, shown once; `api_tokens` keeps their SHA-256, a display
     prefix, scopes, expiry and last use (updated at most once a minute). `tokens.list` and `tokens.revoke` work on your
     own tokens, or everyone's with `tokens.manage`. A token can't carry a scope the token creating it lacks. A token
     can't mint tokens unless it has `tokens.manage` (a person signs in for that: the local identity, OIDC from M7), so
@@ -1219,7 +1220,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
 - **Who reads it.** Its rule is admitted as an entry's is (`VisibilityRule`). A preview reads every group's fields but
   never a `nobody` field (it shows what a member would see); the Authoring API, and a webhook's documents unless it
   has `visibility: public`, read every field. A response that carries a field with a visibility is `private`, as a
-  restricted entry's is.
+  restricted entry's is. A preview read's `sys.hints` (06) names only fields the document returned and the reader is
+  admitted to; a withheld field is never reported as empty.
 - **Left out everywhere a document is shaped**: entries, listings, trees, `resolve`, search hits, batch, GraphQL (the
   field is nullable in the SDL and the introspection, so `null` there), typed reads, expanded references and their
   stubs, field fallback, and a renamed field's deprecated alias. `where`, `sort` and a count's `by` naming it (REST, batch, GraphQL,

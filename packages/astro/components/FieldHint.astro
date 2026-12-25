@@ -1,0 +1,22 @@
+---
+// A placeholder hint on an empty field in preview (docs/spec/07-frontend.md#field-hints): its label and placeholder
+// from the read's `sys.hints`, addressed like `editable()` so the overlay focuses the field and edits plain text from
+// empty. Nothing outside preview, or when the read has no hint for the field: published HTML is unchanged.
+import { editableRef, hintFor, type EditableEntry, type Edit, type FieldHintProps } from "@aronia-cms/preview";
+import { isPreview } from "../dist/components.js";
+
+type Props<O extends EditableEntry | Edit = EditableEntry> = FieldHintProps<O>;
+
+const { of, field } = Astro.props as FieldHintProps<EditableEntry | Edit>;
+const found = isPreview(Astro.locals) ? hintFor(of, String(field)) : null;
+---
+{found && (
+  <span
+    class="aronia-hint"
+    data-aronia={editableRef(found.scope.entry, found.scope.locale, found.scope.prefix + String(field))}
+    data-aronia-hint
+    data-kind={found.hint.kind}
+    role="note"
+    aria-label={`${found.hint.label}: ${found.hint.placeholder}`}
+  >{found.hint.placeholder}</span>
+)}

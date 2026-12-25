@@ -191,7 +191,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `tokens.create` | Write | `POST /tokens` (201) |
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
-| `preview.createToken` | Write | `POST /preview-tokens` (201): the token, its `secret`, and `url`, the site's preview template (`sites.list`'s `preview`, the default locale's with a host per locale) with the token in it, left out when the site has no preview; `published` since M24-A1, `versions` since M24-B1 ([below](#comparing-a-changeset-m24)) |
+| `preview.createToken` | Write | `POST /preview-tokens` (201): the token, its `secret`, and `url`, the site's preview template (`sites.list`'s `preview`, the default locale's with a host per locale) with the token in it, left out when the site has no preview; `published` since M24-A1, `versions` since M24-B1 ([below](#comparing-a-changeset-m24)); optional `language` selects the language of the preview's field hints (one of the host's languages, else `usage`/`badInput`; default the creator's stored `users.language`, else the model's own) |
 | `runs.get` | Read | `GET /runs/{run}` |
 | `runs.list` | Read | `GET /runs` |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` (your own) |
@@ -2152,6 +2152,30 @@ into content. *Since M17-C*: a rich-text text node that held nothing but marks i
 (`Stega.MarkBefore`), a plain value's after it ([07](07-frontend.md#stega)). A shared component's fields (in a component
 field or in rich text) are marked with the shared entry's own address, `{sys.ref}:{sys.locale}:{path}` with the path
 from that entry's root, so a click opens the shared entry.
+
+### Field hints
+
+A preview read that sends `Aronia-Hints: 1` with its preview token gets `sys.hints` on every shaped entry
+document: an object keyed `{entryId}:{path}` (`{entryId}` its own, or a shared component's entry, with the path
+from that entry's root: `heading`, `seo.title`, `sections[k:7Hq2].headline`, `body[k:q].text`; no locale in
+the key) of `{ "label", "placeholder", "kind" }` (`kind`: `text`, `richText`, `asset` or `components`), for each
+selected field that is present in the document, empty, readable by the reader, not `[Hidden]`, `[Retired]`
+or `[ReadOnly]`, and declares a placeholder (`[Display(Placeholder)]` or a label file's
+`{type}.{field}:placeholder`, `{object}.{field}:placeholder`; same keys and fallback as the admin,
+[13](13-admin.md#languages)). Empty is null or `""` for unformatted text, an empty rich-text document, a
+null asset, a null component and an empty component list; whitespace and `[Format]` text are not empty.
+The language is the token's `language` (`preview.createToken` takes it, else the creator's stored
+`users.language`), else the model's own `[Display]` text; a missing translation falls back per key.
+
+Only a preview read can carry hints, and only when it asks: a published read, a read or visitor token and a
+preview that sends no header or a value other than `1` get exactly the answer they get without this feature,
+and a published document's body, ETag and cache tags never change. GraphQL leaves `sys.hints` out (its `Sys`
+has no such field; the endpoint ignores the header). A field withheld from the reader (visibility, a
+permission or personal-data gate where one applies, or a field only the applied model knows) is absent from
+the shaped document and is never reported as empty, top level or nested; write permissions don't filter
+hints. Hints add no cache tags. The response says `Aronia-Hints: on` and `Vary` names `Aronia-Hints` beside
+`Aronia-Stega` when both were asked for. Tests: `PreviewHintTests`, `HintMarkerTests`, the shared
+`tests/fixtures/hints` fixture.
 
 ### Caching
 

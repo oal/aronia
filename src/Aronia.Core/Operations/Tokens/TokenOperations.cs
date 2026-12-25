@@ -197,7 +197,7 @@ public sealed record RevokeToken : IOperation<TokenView>
 [OperationExample("Preview a published changeset as it was before it published", """{ "site": "main", "versions": { "changeset": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "side": "before" } }""")]
 [OperationReasons(NotFoundReason.Changeset, NotFoundReason.Site, ConflictReason.ChangesetNotOpen, ConflictReason.ChangesetNotPublished, RefusedReason.MissingPermission, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreatePreviewToken : IOperation<CreatedToken>
+public sealed record CreatePreviewToken : IOperation<CreatedToken>, IValidatableOperation
 {
     public required string Site { get; init; }
 
@@ -221,6 +221,20 @@ public sealed record CreatePreviewToken : IOperation<CreatedToken>
     public PreviewVersions? Versions { get; init; }
 
     public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>
+    /// The language of the field hints and labels the preview's reads carry (one of the host's languages, <c>en</c> or
+    /// <c>nb</c>), or null for the creator's stored language, else the model's own.
+    /// </summary>
+    public string? Language { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (Users.UiLanguages.Check(Language, "/language") is { } language)
+        {
+            yield return language;
+        }
+    }
 }
 
 /// <summary>A published changeset and the side of it a preview token reads: <c>after</c> (the versions it published) or <c>before</c> (the versions those replaced).</summary>
@@ -463,6 +477,13 @@ internal sealed class CreatePreviewTokenHandler(Content.IUrlSites? hosts = null)
 
     public async ValueTask<CreatedToken> Handle(CreatePreviewToken op, OperationContext ctx, CancellationToken ct)
     {
+        var language = op.Language ?? (ctx.Actor.Kind == ActorKind.User
+            ? (await ctx.Session.Identity.GetUserAsync(ctx.Actor.Id, ct).ConfigureAwait(false))?.Language
+            : null);
+        if (language is not null && !Users.UiLanguages.All.Contains(language))
+        {
+            language = null;
+        }
         if (op.Versions is { } pinned)
         {
             // A version overlay's rows go with its changeset: its lock, shared, comes before the token lock and anything
@@ -522,7 +543,7 @@ internal sealed class CreatePreviewTokenHandler(Content.IUrlSites? hosts = null)
                 {
                     ["changeset"] = changeset.Id.ToString(), ["side"] = versions.Side, ["overlay"] = overlay.LayerId.ToString(), ["schemaHash"] = overlay.SchemaHash,
                 },
-            }, now, ct).ConfigureAwait(false);
+            }, language, now, ct).ConfigureAwait(false);
         }
         if (!published && !op.Shared && (op.Changesets ?? []).Count == 0)
         {
@@ -550,11 +571,15 @@ internal sealed class CreatePreviewTokenHandler(Content.IUrlSites? hosts = null)
         {
             details["published"] = true;
         }
-        return await IssueAsync(op, ctx, details, now, ct).ConfigureAwait(false);
+        return await IssueAsync(op, ctx, details, language, now, ct).ConfigureAwait(false);
     }
 
-    private async ValueTask<CreatedToken> IssueAsync(CreatePreviewToken op, OperationContext ctx, JsonObject details, DateTimeOffset now, CancellationToken ct)
+    private async ValueTask<CreatedToken> IssueAsync(CreatePreviewToken op, OperationContext ctx, JsonObject details, string? language, DateTimeOffset now, CancellationToken ct)
     {
+        if (language is not null)
+        {
+            details["language"] = language;
+        }
         var expires = op.ExpiresAt ?? now.AddHours(1);
         if (expires <= now || expires > now + MaxLifetime)
         {

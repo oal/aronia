@@ -84,14 +84,17 @@ describe("the compare route", () => {
     const before = await frameOf("before");
     const after = await frameOf("after");
     const tokens = fake.calls.filter((c) => pathOf(c) === "/api/authoring/v1/preview-tokens").map((c) => c.body);
-    expect(tokens).toContainEqual({ site: "main", published: true });
-    expect(tokens).toContainEqual({ site: "main", changesets: [CS] });
+    expect(tokens).toContainEqual({ site: "main", published: true, language: "en" });
+    expect(tokens).toContainEqual({ site: "main", changesets: [CS], language: "en" });
     expect(new URL(before.src).searchParams.get("path")).toBe("/garden-talk-in-april");
     expect(new URL(after.src).searchParams.get("path")).toBe("/garden-talk-in-april");
     const slotOf = (iframe: HTMLIFrameElement) => /slot=([A-Za-z0-9]+)/.exec(new URL(iframe.src).hash)?.[1];
     expect(slotOf(before)).toMatch(/^[A-Za-z0-9]{12}b$/);
     expect(slotOf(after)).toMatch(/^[A-Za-z0-9]{12}a$/);
     expect(slotOf(before)!.slice(0, 12)).toBe(slotOf(after)!.slice(0, 12));
+    // Both frames are comparison frames: their overlays hide hints.
+    expect(new URL(before.src).hash).toMatch(/(^#|&)compare=1(&|$)/);
+    expect(new URL(after.src).hash).toMatch(/(^#|&)compare=1(&|$)/);
     // The shell leaves the route bare: no sections.
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
   });
@@ -606,8 +609,8 @@ describe("with several sites", () => {
     expect(new URL(after.src).origin).toBe("https://events.example.org");
     expect(new URL(after.src).searchParams.get("path")).toBe("/agenda");
     const tokens = fake.calls.filter((c) => pathOf(c) === "/api/authoring/v1/preview-tokens").map((c) => c.body);
-    expect(tokens).toContainEqual({ site: "events", published: true });
-    expect(tokens).toContainEqual({ site: "events", changesets: [CS] });
+    expect(tokens).toContainEqual({ site: "events", published: true, language: "en" });
+    expect(tokens).toContainEqual({ site: "events", changesets: [CS], language: "en" });
     expect(tokens).not.toContainEqual({ site: "main", published: true });
   });
 

@@ -15,7 +15,7 @@ public sealed class AddressFixtureTests
     /// <summary>An entry and a component with the same fields, so the fixtures' components nest in any order.</summary>
     private const string Fields = """
         [
-          { "key": "text", "kind": "text", "nullable": true },
+          { "key": "text", "kind": "text", "nullable": true, "placeholder": "Hint" },
           { "key": "source", "kind": "object", "nullable": true, "object": "Source" },
           { "key": "list", "kind": "components", "default": [], "components": ["part"] },
           { "key": "one", "kind": "component", "nullable": true, "components": ["part"] },
@@ -31,7 +31,7 @@ public sealed class AddressFixtureTests
             { "key": "page", "name": "Page", "kind": "entry", "fields": {{Fields}} },
             { "key": "part", "name": "Part", "kind": "component", "standalone": true, "fields": {{Fields}} }
           ],
-          "objects": [ { "name": "Source", "fields": [ { "key": "name", "kind": "text", "nullable": true } ] } ]
+          "objects": [ { "name": "Source", "fields": [ { "key": "name", "kind": "text", "nullable": true, "placeholder": "Hint" } ] } ]
         }
         """);
 
@@ -74,6 +74,48 @@ public sealed class AddressFixtureTests
 
         var marked = (string)(leaf["source"] is { } source ? source["name"] : leaf[(string)c["field"]!])!;
         Assert.Equal((bool?)c["unmarked"] == true ? null : (string?)c["address"], Stega.Decode(marked));
+    }
+
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Hint_key_is_the_entry_and_path_of_the_address_without_its_locale(string name)
+    {
+        var fixture = Fixture();
+        var c = fixture["cases"]!.AsArray().Single(c => (string?)c!["name"] == name)!;
+        var fields = new JsonObject
+        {
+            [(string)c["field"]! == "source.name" ? "source" : (string)c["field"]!] =
+                (string)c["field"]! == "source.name" ? new JsonObject { ["name"] = null } : null,
+        };
+        foreach (var place in c["in"]!.AsArray().Reverse())
+        {
+            var sys = place!["sys"]?.DeepClone() ?? new JsonObject { ["ref"] = null };
+            var key = (string)place["key"]!;
+            JsonNode held = (string)place["holds"]! switch
+            {
+                "list" => new JsonArray(new JsonObject { ["key"] = key, ["type"] = "part", ["sys"] = sys, ["fields"] = fields }),
+                "one" => new JsonObject { ["key"] = key, ["type"] = "part", ["sys"] = sys, ["fields"] = fields },
+                "richText" => new JsonObject
+                {
+                    ["type"] = "doc",
+                    ["content"] = new JsonArray(new JsonObject
+                    {
+                        ["type"] = "component",
+                        ["attrs"] = new JsonObject { ["key"] = key, ["componentType"] = "part", ["sys"] = sys, ["fields"] = fields },
+                    }),
+                },
+                var other => throw new InvalidOperationException($"The fixture '{name}' has an unknown place '{other}'."),
+            };
+            fields = new JsonObject { [(string)place["field"]!] = held };
+        }
+        var entry = Guid.Parse((string)fixture["entry"]!["id"]!);
+        var hints = HintMarker.Hints(Schema, Schema.FindType("page")!, fields, entry, Reader.Preview, null);
+        var address = (string)c["address"]!;
+        var first = address.IndexOf(':');
+        var second = address.IndexOf(':', first + 1);
+        var expected = address[..first] + ":" + address[(second + 1)..];
+        Assert.True(hints.ContainsKey(expected), $"{name}: expected {expected} in {hints.ToJsonString()}");
     }
 
     private static JsonNode Fixture()

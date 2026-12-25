@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using System.Text.Json.Nodes;
 
 namespace Aronia.Razor;
 
@@ -39,7 +40,7 @@ public sealed class PageView : ComponentBase
         builder.AddComponentParameter(4, nameof(LayoutView.ChildContent), (RenderFragment)(body =>
         {
             body.OpenComponent<CascadingValue<EditScope?>>(0);
-            body.AddComponentParameter(1, nameof(CascadingValue<>.Value), Request.Page is { } page ? new EditScope(page.Page.Id, page.Page.Locale, "") : null);
+            body.AddComponentParameter(1, nameof(CascadingValue<>.Value), Request.Page is { } page ? new EditScope(page.Page.Id, page.Page.Locale, "", page.Page.Document["sys"]?["hints"] as JsonObject) : null);
             body.AddComponentParameter(2, nameof(CascadingValue<>.IsFixed), true);
             body.AddComponentParameter(3, nameof(CascadingValue<>.ChildContent), (RenderFragment)(content =>
             {

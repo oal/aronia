@@ -197,13 +197,14 @@ internal static class PlanExecutor
             // publish holding it may be waiting for those entries, or for the lock that covers them all.
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
-        // The changeset: the open one the plan names, or a new one. A plan that publishes takes the changeset's lock
-        // before its entries too, so no write can add an entry to it between our lock and publishing it.
+        // The changeset: the open one the plan names, or a new one. A plan naming one that already exists takes its lock
+        // exclusively before any entry or placement lock, whatever the plan does, so it has the changeset to itself and
+        // its state is read under the lock (ADR 0022); publishing it in the steps' transaction relies on that too.
         ChangesetRow? existing = null;
         if (plan.Changeset?.Id is { } named)
         {
             existing = await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false);
-            if (existing is not null && plan.Publish)
+            if (existing is not null && !ctx.CreatedChangesets.Contains(named))
             {
                 existing = await ChangesetRules.LockAsync(ctx, named, exclusive: true, ct).ConfigureAwait(false);
             }
@@ -427,6 +428,11 @@ internal static class PlanExecutor
     public static async ValueTask<(List<PlanStepResult> Steps, IReadOnlyList<WriteWarning> Warnings)> ApplyStepsAsync(OperationContext ctx, PlanDocument plan, PlanNames names, Guid changesetId, int offset,
         int count, CancellationToken ct)
     {
+        // The chunk writes into its changeset, which may be shared with another plan or write: take its lock exclusively
+        // before any entry or placement lock, whatever its steps change, so it has the changeset to itself (ADR 0022).
+        // Its state is checked under the lock; a changeset that left the writable states between chunks refuses it.
+        var changeset = await ChangesetRules.LockAsync(ctx, changesetId, exclusive: true, ct).ConfigureAwait(false);
+        ChangesetRules.EnsureWritable(changeset);
         var chunk = plan with { Steps = [.. plan.Steps.Skip(offset).Take(count)] };
         Guid IdOf(string key) => names.IdOf(key);
         var keyless = KeylessIds(ctx, plan, offset, chunk.Steps.Count);

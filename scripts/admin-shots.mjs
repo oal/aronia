@@ -180,17 +180,19 @@ async function watch(context, { site = "main" } = {}) {
  * axe-core on the page as it is (injected through the debugger, which the page's CSP doesn't govern). WCAG 2.2's target
  * size (off in axe by default) runs too: a note everywhere, a failure where `strict` (M15-B's sweep of the key pages).
  */
-async function axeCheck(page, label, { strict = false } = {}) {
-  const results = await page.evaluate(async (source) => {
-    if (!window.axe) (0, eval)(source);
-    // Not into frames: the preview pane's frame is the site's page (the site's own checks cover it), and axe waits for
-    // a frame it isn't loaded in.
-    const run = await window.axe.run(document, { iframes: false, resultTypes: ["violations"], rules: { "target-size": { enabled: true } } });
-    return run.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 5).map((n) => n.target.join(" ")) }));
-  }, axeSource);
-  const serious = results.filter((v) => (v.impact === "serious" || v.impact === "critical") && (strict || v.id !== "target-size"));
-  for (const v of results.filter((r) => !serious.includes(r))) console.error(`  note: axe ${v.impact} ${v.id} on ${label}: ${v.help} (${v.nodes.join(", ")})`);
-  if (serious.length > 0) fail(`axe found serious or critical violations on ${label}: ${JSON.stringify(serious, null, 1)}`);
+async function axeCheck(page, label, { strict = false, frames = false } = {}) {
+  // Not into frames by default: the preview pane's frame is the site's page (the site's own checks cover it), and axe
+  // waits for a frame it isn't loaded in. Callers checking a preview frame pass `frames: true`.
+  for (const target of frames ? page.frames() : [page]) {
+    const results = await target.evaluate(async (source) => {
+      if (!window.axe) (0, eval)(source);
+      const run = await window.axe.run(document, { iframes: false, resultTypes: ["violations"], rules: { "target-size": { enabled: true } } });
+      return run.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 5).map((n) => n.target.join(" ")) }));
+    }, axeSource);
+    const serious = results.filter((v) => (v.impact === "serious" || v.impact === "critical") && (strict || v.id !== "target-size"));
+    for (const v of results.filter((r) => !serious.includes(r))) console.error(`  note: axe ${v.impact} ${v.id} on ${label}: ${v.help} (${v.nodes.join(", ")})`);
+    if (serious.length > 0) fail(`axe found serious or critical violations on ${label}: ${JSON.stringify(serious, null, 1)}`);
+  }
 }
 
 async function cspCheck(page, label, errors) {
@@ -2087,6 +2089,233 @@ export async function stegaFlow({ browser, host, storageState, out, dev, article
 }
 
 /**
+ * Preview hints (issue #239) in the browser: an empty article shows the placeholders of its empty fields on the page;
+ * clicking one focuses its field, double-click edits a plain-text field in place from empty (typing hides it and the
+ * form follows; Escape restores it; Enter saves the typed value), clearing restores it, a rich-text hint focuses its
+ * field; the same in Norwegian and dark and at a phone's width. A changeset compared on its pages and its static
+ * pictures carry the hint markup but hide it, and published pages have none. Screenshots go to `out`.
+ */
+export async function hintsFlow({ browser, host, storageState, out, dev, article, previewSite }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const fresh = await browser.newContext({ ...VIEWPORTS.desktop, storageState });
+  const freshPage = await fresh.newPage();
+  await freshPage.goto(`${host}/admin/`);
+  const asOla = caller(host, await sessionToken(freshPage));
+  await fresh.close();
+  const kit = flowKit({ browser, host, out, asDev, written });
+  const { open, check, shoot, until } = kit;
+  const MARK = /[\u2064\u200b\u200c\u200d\u2060]/g;
+  const clean = (text) => (text ?? "").replace(MARK, "").trim();
+  const editorUrl = (id) => `${host}/admin/entries/${id}?locale=en`;
+  const frameReady = async (page, what) => {
+    await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${what}: the preview didn't load`));
+    return page.frameLocator('[data-testid="preview-frame"]');
+  };
+  const headingInput = (page) => page.locator('[data-path="heading"] input');
+  const fieldOf = async (id) => (await asDev("GET", `entries/${id}?locale=en`)).fields;
+
+  // A published article whose shared draft empties its text, summary and rich text: it has a page to preview, and its
+  // empty fields declare placeholders.
+  const stamp = Date.now();
+  const made = await asDev("POST", "entries", {
+    type: "article", site: "main", locale: "en",
+    fields: {
+      slug: `hints-${stamp}`, heading: "Hints page", summary: "Temporary summary.", publishedOn: "2026-12-10",
+      body: md("Temporary text."), seo: { title: "Hints page", description: null, noIndex: false },
+    },
+  });
+  const id = made.entry.id;
+  await asDev("POST", `entries/${id}/publish`, {});
+  const publishedPath = (await asDev("GET", `entries/${id}?locale=en`)).sys.url ?? fail("the hints article has no published address");
+  await asDev("PATCH", `entries/${id}`, { locale: "en", set: { heading: "", summary: null, body: { type: "doc", attrs: { schemaVersion: 1 }, content: [] } } });
+  ok("an article whose draft fields are empty is ready to show hints");
+
+  // 1. English, light: the three places show their hints, with no inline style, and the page is axe and CSP clean.
+  const a = await open({ storageState, lang: "en", theme: "light" });
+  await a.context.addInitScript(() => {
+    window.__aroniaMessages = [];
+    window.addEventListener("message", (e) => {
+      if (typeof e.data === "object" && e.data !== null && String(e.data.type ?? "").startsWith("aronia:")) window.__aroniaMessages.push(JSON.stringify(e.data).slice(0, 1500));
+    });
+  });
+  await a.page.goto(editorUrl(id));
+  await headingInput(a.page).waitFor({ timeout: 15_000 });
+  const site = await frameReady(a.page, "the empty article");
+  const paneSrc = await a.page.locator('[data-testid="preview-frame"]').getAttribute("src");
+  const hint = (path) => site.locator(`.aronia-hint[data-aronia="${id}:en:${path}"]`);
+  for (const [path, text, kind, label] of [
+    ["heading", "Give it a heading", "text", "Heading: Give it a heading"],
+    ["summary", "Say what it's about in a sentence or two", "text", "Summary: Say what it's about in a sentence or two"],
+    ["body", "Start writing, or type / for headings, lists and quotes", "richText", "Text: Start writing, or type / for headings, lists and quotes"],
+  ]) {
+    await hint(path).waitFor({ timeout: 15_000 }).catch(() => fail(`the ${path} hint didn't show`));
+    const seen = await hint(path).evaluate((el) => ({ text: el.textContent, kind: el.getAttribute("data-kind"), aria: el.getAttribute("aria-label"), marker: el.hasAttribute("data-aronia-hint"), style: el.getAttribute("style") }));
+    if (seen.text !== text || seen.kind !== kind || seen.aria !== label || !seen.marker || seen.style !== null) fail(`the ${path} hint is ${JSON.stringify(seen)}, not ${JSON.stringify({ text, kind, label })}`);
+  }
+  if ((await site.locator(".aronia-hint [style], .aronia-hint[style]").count()) !== 0) fail("a hint carries an inline style");
+  const hintStyle = await hint("heading").evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { color: s.color, parentColor: el.parentElement ? getComputedStyle(el.parentElement).color : null, fontStyle: s.fontStyle, line: s.textDecorationLine, lineStyle: s.textDecorationStyle, userSelect: s.userSelect };
+  });
+  if (hintStyle.fontStyle !== "italic" || !hintStyle.line.includes("underline") || hintStyle.lineStyle !== "dashed" || hintStyle.userSelect !== "none" || hintStyle.color !== hintStyle.parentColor) {
+    fail(`a text hint isn't full-strength italic with a dashed underline and no selection: ${JSON.stringify(hintStyle)}`);
+  }
+  await until("the preview's overlay never heard the editable fields", async () => await site.locator("body").evaluate(() => (window.__aroniaMessages ?? []).some((m) => m.includes('"aronia:fields"'))), 40);
+  await check(a.page, a.errors, "field hints in the editor (en, light, desktop)");
+  await axeCheck(a.page, "field hints in the preview frame (en, light, desktop)", { frames: true });
+  await shoot(a.page, "hints-empty-en-light-desktop", { fullPage: true });
+  ok("the empty article's heading, summary and text show their placeholders; axe and CSP clean, in the preview frame too");
+
+  // 2. A click focuses the field; a double-click edits the heading in place from empty, and Escape puts the hint back
+  // without its text ever reaching the form or the draft.
+  await hint("heading").click();
+  await until("clicking the heading hint didn't focus its field", async () => await headingInput(a.page).evaluate((el) => el === document.activeElement), 40);
+  const afterHeading = site.locator("h1 + *").first();
+  const afterTop = await afterHeading.evaluate((el) => el.getBoundingClientRect().top);
+  await hint("heading").dblclick();
+  const editing = site.locator("[data-aronia-editing]");
+  await editing.waitFor({ state: "attached", timeout: 10_000 }).catch(() => fail("double-clicking the heading hint didn't edit it in place"));
+  if ((await editing.evaluate((el) => el.textContent)) !== "") fail("editing from a hint didn't start empty");
+  const editingBox = await hint("heading").evaluate((el) => el.getBoundingClientRect().height);
+  if (!(editingBox > 0)) fail(`the heading hint collapsed to ${editingBox}px while editing`);
+  const afterEditingTop = await afterHeading.evaluate((el) => el.getBoundingClientRect().top);
+  if (Math.abs(afterEditingTop - afterTop) > 0.5) fail(`the content after the heading moved from ${afterTop}px to ${afterEditingTop}px while editing`);
+  await a.page.keyboard.type("Nope", { delay: 25 });
+  await until("the form didn't follow the edit of the heading hint", async () => (await headingInput(a.page).inputValue()) === "Nope", 40);
+  await a.page.keyboard.press("Escape");
+  await until("Escape didn't restore the heading hint", async () => (await hint("heading").count()) === 1 && (await hint("heading").textContent()) === "Give it a heading", 40);
+  const cancelled = await fieldOf(id);
+  if (cancelled.heading === "Nope" || cancelled.heading === "Give it a heading") fail(`a cancelled edit changed the draft: ${JSON.stringify(cancelled.heading)}`);
+  ok("a click focused Heading; a double-click edited it in place from empty, and Escape restored the hint untouched");
+
+  // 3. Double-click, type and Enter: the form follows the typed value, the draft saves it and the hint leaves the page.
+  await hint("heading").dblclick();
+  await editing.waitFor({ state: "attached", timeout: 10_000 });
+  if ((await editing.evaluate((el) => el.textContent)) !== "") fail("the heading hint didn't start empty the second time");
+  const typed = "Hints work in preview";
+  await a.page.keyboard.type(typed, { delay: 25 });
+  await until("the form's Heading didn't follow the page edit", async () => (await headingInput(a.page).inputValue()) === typed, 40);
+  const editingStyle = await hint("heading").evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { editing: el.hasAttribute("data-aronia-editing"), fontStyle: s.fontStyle, line: s.textDecorationLine, userSelect: s.userSelect };
+  });
+  if (!editingStyle.editing || editingStyle.fontStyle === "italic" || editingStyle.line.includes("underline") || editingStyle.userSelect === "none") {
+    fail(`the hint's style stayed on the text while editing: ${JSON.stringify(editingStyle)}`);
+  }
+  await shoot(a.page, "hints-edit-heading-en-light-desktop", { fullPage: true });
+  await a.page.keyboard.press("Enter");
+  await until("the typed heading never reached the draft", async () => (await fieldOf(id)).heading === typed, 60);
+  await until("the page's heading didn't show the typed value and lose its hint", async () => clean(await site.locator("h1").first().textContent()) === typed && (await hint("heading").count()) === 0, 60);
+  if ((await site.locator("h1").first().locator("[data-aronia-hint]").count()) !== 0) fail("the heading still carries hint markup after a value was typed");
+  ok("typing on the hint hid it, the form followed, and Enter saved the heading");
+
+  // 4. Clearing the form restores the hint (no hint text is stored).
+  await headingInput(a.page).fill("");
+  await until("clearing Heading didn't restore its hint", async () => (await hint("heading").count()) === 1 && (await hint("heading").textContent()) === "Give it a heading", 40);
+  await until("clearing Heading didn't reach the draft", async () => (await fieldOf(id)).heading === "", 60);
+  const cleared = await fieldOf(id);
+  if (cleared.heading === "Give it a heading") fail("the hint text reached the draft");
+  await shoot(a.page, "hints-restored-en-light-desktop", { fullPage: true });
+
+  // 5. A rich-text hint focuses its field in the form (its text isn't editable as plain contenteditable).
+  await hint("body").click();
+  await until("clicking the rich-text hint didn't focus its field", async () => await a.page.locator('[data-testid="rich-text"][data-path="body"]').evaluate((el) => el.contains(document.activeElement)), 40);
+  await a.page.mouse.move(2, 2);
+  await check(a.page, a.errors, "field hints restored (en, light, desktop)");
+  ok("clearing Heading restored its hint; clicking the text hint focused the rich-text field");
+  await a.context.close();
+
+  // 6. Norwegian and dark, and a phone's preview sheet.
+  const b = await open({ storageState, lang: "nb", theme: "dark" });
+  await b.page.goto(editorUrl(id));
+  await headingInput(b.page).waitFor({ timeout: 15_000 });
+  const nbSite = await frameReady(b.page, "the empty article in Norwegian");
+  const nbHint = nbSite.locator(`.aronia-hint[data-aronia="${id}:en:heading"]`);
+  await nbHint.waitFor({ timeout: 15_000 }).catch(() => fail("the Norwegian heading hint didn't show"));
+  if ((await nbHint.textContent()) !== "Gi den en overskrift") fail(`the Norwegian hint reads ${JSON.stringify(await nbHint.textContent())}`);
+  await check(b.page, b.errors, "field hints (nb, dark, desktop)");
+  await axeCheck(b.page, "field hints in the preview frame (nb, dark, desktop)", { frames: true });
+  await shoot(b.page, "hints-empty-nb-dark-desktop", { fullPage: true });
+  await b.context.close();
+
+  const p = await open({ storageState, lang: "nb", theme: "dark", device: "phone" });
+  await p.page.goto(editorUrl(id));
+  await headingInput(p.page).waitFor({ timeout: 15_000 });
+  await p.page.getByRole("button", { name: /Forhåndsvisning|Preview/ }).first().click().catch(() => fail("the phone editor offers no preview button"));
+  const phoneSite = await frameReady(p.page, "the phone's empty article");
+  const phoneHint = phoneSite.locator(`.aronia-hint[data-aronia="${id}:en:heading"]`);
+  await phoneHint.waitFor({ timeout: 15_000 }).catch(() => fail("the phone's heading hint didn't show"));
+  if ((await phoneHint.textContent()) !== "Gi den en overskrift") fail(`the phone's Norwegian hint reads ${JSON.stringify(await phoneHint.textContent())}`);
+  await check(p.page, p.errors, "field hints (nb, dark, phone)");
+  await axeCheck(p.page, "field hints in the preview frame (nb, dark, phone)", { frames: true });
+  await shoot(p.page, "hints-empty-nb-dark-phone", { fullPage: true });
+  await p.context.close();
+  ok("the hints show in Norwegian and dark and at a phone's width, axe and CSP clean, in the preview frame too");
+
+  // 6b. A preview opened in a tab of its own (no admin origin, and no slot in its link) shows hints too.
+  const ownUrl = new URL(paneSrc ?? fail("the preview frame has no link"));
+  const ownHash = new URLSearchParams(ownUrl.hash.slice(1));
+  ownHash.delete("admin");
+  ownHash.delete("slot");
+  ownUrl.hash = ownHash.toString();
+  const ownContext = await browser.newContext({ ...VIEWPORTS.desktop, colorScheme: "light", locale: "en-US" });
+  await watch(ownContext);
+  const ownPage = await ownContext.newPage();
+  const ownErrors = [];
+  ownPage.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && ownErrors.push(m.text()));
+  ownPage.on("pageerror", (e) => ownErrors.push(String(e)));
+  await ownPage.goto(ownUrl.href);
+  const ownHint = ownPage.locator(`.aronia-hint[data-aronia="${id}:en:heading"]`);
+  await ownHint.waitFor({ timeout: 30_000 }).catch(() => fail("the preview opened in its own tab didn't show hints"));
+  if ((await ownHint.textContent()) !== "Give it a heading") fail(`the own-tab heading hint reads ${JSON.stringify(await ownHint.textContent())}`);
+  if (await ownPage.locator("html").evaluate((html) => html.hasAttribute("data-aronia-compare"))) fail("the own-tab preview was treated as a comparison");
+  await check(ownPage, ownErrors, "the preview in its own tab (en, light, desktop)");
+  await axeCheck(ownPage, "the preview in its own tab (en, light, desktop)", { frames: true });
+  await shoot(ownPage, "hints-own-tab-en-light-desktop", { fullPage: true });
+  await ownContext.close();
+  ok("a preview in a tab of its own shows hints too");
+
+  // 7. A comparison frame and a static picture hide the hint markup they carry; published pages carry none.
+  const compareChangeset = (await asOla("POST", "changesets", { title: "Hints in compare" })).id;
+  await asOla("PATCH", `entries/${article}`, { changeset: compareChangeset, locale: "en", set: { summary: "" } });
+  const cmp = await open({ storageState, lang: "en", theme: "light" });
+  await cmp.page.goto(`${host}/admin/changesets/${compareChangeset}/compare`);
+  await cmp.page.getByTestId("compare-view-pages").click({ timeout: 15_000 }).catch(() => {});
+  await cmp.page.locator('[data-testid="compare-frame-after"] [data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the compare route's After frame didn't load"));
+  const after = cmp.page.frameLocator('[data-testid="compare-frame-after"] [data-testid="preview-frame"]');
+  const compareHint = after.locator(`.aronia-hint[data-aronia="${article}:en:summary"]`);
+  await compareHint.waitFor({ state: "attached", timeout: 15_000 }).catch(() => fail("the comparison's After page didn't carry the empty summary's hint"));
+  const compareSeen = await after.locator("html").evaluate((html) => ({ marked: html.hasAttribute("data-aronia-compare"), hidden: [...document.querySelectorAll(".aronia-hint")].map((el) => getComputedStyle(el).display) }));
+  if (!compareSeen.marked || compareSeen.hidden.length === 0 || compareSeen.hidden.some((display) => display !== "none")) fail(`a comparison frame doesn't hide its hints: ${JSON.stringify(compareSeen)}`);
+  await check(cmp.page, cmp.errors, "the compare route with hints hidden (en, light, desktop)");
+  await shoot(cmp.page, "hints-compare-en-light-desktop", { fullPage: true });
+  await cmp.page.goto(`${host}/admin/changesets/${compareChangeset}`);
+  const picture = cmp.page.locator('[data-testid="page-picture-after"]').first();
+  await picture.waitFor({ timeout: 30_000 }).catch(() => fail("the changeset's page shows no After picture"));
+  const picFrame = cmp.page.frameLocator('[data-testid="page-picture-after"]').first();
+  await picFrame.locator("h1").first().waitFor({ timeout: 30_000 }).catch(() => fail("the static After picture didn't load"));
+  const pictureHint = picFrame.locator(`.aronia-hint[data-aronia="${article}:en:summary"]`);
+  await pictureHint.waitFor({ state: "attached", timeout: 15_000 }).catch(() => fail("the static picture's page didn't carry the empty summary's hint"));
+  const pictureSeen = await picFrame.locator("html").evaluate((html) => ({ marked: html.hasAttribute("data-aronia-static"), hidden: [...document.querySelectorAll(".aronia-hint")].map((el) => getComputedStyle(el).display) }));
+  if (pictureSeen.marked || pictureSeen.hidden.length === 0 || pictureSeen.hidden.some((display) => display !== "none")) fail(`a static picture doesn't hide its hints: ${JSON.stringify(pictureSeen)}`);
+  await shoot(cmp.page, "hints-picture-en-light-desktop", { fullPage: true });
+  await cmp.context.close();
+  await asOla("POST", `changesets/${compareChangeset}/abandon`, {});
+
+  for (const path of ["/", publishedPath]) {
+    const published = await (await fetch(`${previewSite}${path}`)).text();
+    if (published.includes("aronia-hint") || published.includes("data-aronia-hint")) fail(`the published page ${path} carries hint markup`);
+  }
+  // Its text back, so the lists of the flows after this one hold no entry with an empty title.
+  await asDev("PATCH", `entries/${id}`, { locale: "en", set: { heading: "Hints page", summary: "Temporary summary.", body: md("Temporary text.") } });
+  ok("comparison frames and static pictures carry hints hidden by their overlay's sheet; published pages carry none");
+  ok(`field hints work in the browser; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
  * M17-B in the browser: the page follows the form (docs/spec/07-frontend.md#editing-on-the-page). Typing in the
  * article's Heading changes the heading on the pane's page at once, while the autosave's write is held back (so before
  * any refresh could show it); released, the write lands and the refreshed page agrees. Then the same in Norwegian and
@@ -2241,7 +2470,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
     await context.addInitScript(() => {
       window.__aroniaMessages = [];
       window.addEventListener("message", (e) => {
-        if (typeof e.data === "object" && e.data !== null && String(e.data.type ?? "").startsWith("aronia:")) window.__aroniaMessages.push(JSON.stringify(e.data).slice(0, 300));
+        if (typeof e.data === "object" && e.data !== null && String(e.data.type ?? "").startsWith("aronia:")) window.__aroniaMessages.push(JSON.stringify(e.data).slice(0, 1500));
       });
     });
     const page = await context.newPage();
@@ -4738,7 +4967,7 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
     await context.addInitScript(() => {
       window.__aroniaMessages = [];
       window.addEventListener("message", (e) => {
-        if (typeof e.data === "object" && e.data !== null && String(e.data.type ?? "").startsWith("aronia:")) window.__aroniaMessages.push(JSON.stringify(e.data).slice(0, 300));
+        if (typeof e.data === "object" && e.data !== null && String(e.data.type ?? "").startsWith("aronia:")) window.__aroniaMessages.push(JSON.stringify(e.data).slice(0, 1500));
       });
     });
     const page = await context.newPage();

@@ -721,6 +721,35 @@ describe("stega marks in the admin's pane (M17-A)", () => {
   });
 });
 
+describe("field hints in preview", () => {
+  it("asks for hints on every preview read, including a tab of its own, and never on a published read", async () => {
+    const asked: (string | null)[] = [];
+    const hintCms: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname === "/api/query/v1/preview") {
+        if (request.headers.get("authorization") !== `Bearer ${token}`) return cms(input, init);
+        return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null });
+      }
+      if (!/^\/api\/query\/v1\/sites\/[^/]+$/.test(new URL(request.url).pathname)) asked.push(request.headers.get("aronia-hints"));
+      return cms(input, init);
+    };
+    const hintClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: hintCms });
+    const hintOptions = { baseUrl: "https://cms.example.com", fetch: hintCms };
+    const run = async (value?: string) => {
+      cookie = value;
+      await loadPage(hintClient, "/", hintOptions);
+    };
+    try {
+      await run(`aronia_preview=${token}; aronia_preview_admin=${encodeURIComponent("https://cms.example.com")}`);
+      await run(`aronia_preview=${token}`);
+      await run(undefined);
+    } finally {
+      cookie = undefined;
+    }
+    expect(asked).toEqual(["1", "1", null]);
+  });
+});
+
 describe("the cursor a page in preview was rendered at", () => {
   it("is the one before any of its loaders read, checked once per request", async () => {
     let cursor = 40;

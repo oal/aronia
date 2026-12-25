@@ -59,8 +59,8 @@ describe("comparing a published changeset", () => {
     const { fake } = open(at());
     const before = await iframeOf("before");
     const after = await iframeOf("after");
-    expect(tokenCalls(fake)).toContainEqual({ site: "main", versions: { changeset: CS, side: "before" } });
-    expect(tokenCalls(fake)).toContainEqual({ site: "main", versions: { changeset: CS, side: "after" } });
+    expect(tokenCalls(fake)).toContainEqual({ site: "main", versions: { changeset: CS, side: "before" }, language: "en" });
+    expect(tokenCalls(fake)).toContainEqual({ site: "main", versions: { changeset: CS, side: "after" }, language: "en" });
     expect(tokenCalls(fake).some((b) => (b as { published?: unknown }).published === true)).toBe(false);
     expect(new URL(before.src).searchParams.get("path")).toBe("/garden-talk-in-april");
     expect(new URL(after.src).searchParams.get("path")).toBe("/garden-talk-in-april");

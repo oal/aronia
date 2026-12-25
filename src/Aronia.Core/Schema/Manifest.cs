@@ -253,6 +253,15 @@ public sealed record ManifestField
     public ManifestConstraints? Constraints { get; init; }
     public bool BuiltIn { get; init; }
 
+    /// <summary>The field's default label (<c>[Display(Name)]</c>), when declared; translations are in the manifest's labels.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>The hint an empty field shows (<c>[Display(Placeholder)]</c>), when declared; translations are in the manifest's labels.</summary>
+    public string? Placeholder { get; init; }
+
+    /// <summary>The admin shows the field read-only (<c>[ReadOnly]</c>): it takes no edits, and preview hints leave it out.</summary>
+    public bool ReadOnly { get; init; }
+
     /// <summary><c>ref</c>, <c>refs</c> and <c>asset</c>: the type keys a reference may point to.</summary>
     public IReadOnlyList<string>? Targets { get; init; }
 

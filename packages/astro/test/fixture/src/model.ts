@@ -3,7 +3,7 @@ import type { RichText } from "@aronia-cms/richtext";
 
 export type Quote = Component<"quote", { text: string }>;
 export type Hero = Component<"hero", { headline: string; inner: Quote[] }>;
-export type Article = Entry<"article", { sections: (Hero | Quote)[]; box: Quote | null; body: RichText<Quote> }>;
+export type Article = Entry<"article", { hero: AssetStub<"image"> | null; sections: (Hero | Quote)[]; box: Quote | null; body: RichText<Quote> }>;
 export type Author = Entry<"author", { name: string | null }>;
 export type LandingPage = Entry<"landingPage", { heading: string; author: RefStub<"author"> | null; body: RichText<Quote>; hero: AssetStub<"image"> | null }>;
 export interface Tone {
@@ -61,8 +61,15 @@ export const article: Article = {
     firstPublishedAt: "",
     parent: null,
     requestedLocale: "en",
-  },
+    hints: {
+      "a1:heading": { label: "Heading", placeholder: "Give it a heading", kind: "text" },
+      "shared:text": { label: "Quotation", placeholder: "Say it", kind: "text" },
+      "a1:body[k:r].text": { label: "Quotation", placeholder: "Say it in the text", kind: "text" },
+      "a1:hero": { label: "Hero", placeholder: "Add a lead image", kind: "asset" },
+    },
+  } as Article["sys"],
   fields: {
+    hero: null,
     sections: [hero("h", "Hi", []), quote("q", { ref: "shared", locale: "nb" }), hero("n", "Outer", [quote("in"), left("deep")]), left("left")],
     box: quote("b"),
     body: {

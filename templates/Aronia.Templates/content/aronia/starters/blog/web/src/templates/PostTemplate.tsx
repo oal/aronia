@@ -1,7 +1,7 @@
 import { useLoaderData } from "@tanstack/react-router";
 import { shareImageOf, type JsonLdContext, type JsonLdInput } from "@aronia-cms/client";
 import { toPlainText } from "@aronia-cms/richtext";
-import { Image, RichText, stegaClean, useEditable, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
+import { FieldHint, Image, RichText, stegaClean, useEditable, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
 import type { Post, Schema } from "../aronia.gen";
 import { BoxView } from "../components/BoxView";
 import { EntryLink } from "../components/EntryLink";
@@ -23,8 +23,8 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
             <EntryLink to={category} /> · <PostDate value={publishedOn} locale={entry.locale} />
             {author !== null && <> · {author.sys.title}</>} · {minutes(entry)} min read
           </p>
-          <h1 {...editable(entry, "heading")}>{heading}</h1>
-          <p {...editable(entry, "summary")}>{summary}</p>
+          <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
+          <p {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
         </header>
         {hero !== null && (
           <figure className="wrap hero" {...editable(entry, "hero")}>
@@ -33,6 +33,7 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
           </figure>
         )}
         <RichText value={body} of={entry} field="body" className="text body" components={{ box: BoxView }} />
+        <FieldHint of={entry} field="body" />
         <footer className="text">
           {tags.length > 0 && (
             <p className="row tags">

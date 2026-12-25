@@ -1,0 +1,19 @@
+---
+import { readShell } from "../../../../dist/index.js";
+import { isAroniaError, isProblem, unwrap } from "@aronia-cms/client";
+import { shell } from "../shell";
+
+const { menu } = await readShell(Astro, shell);
+const name = isProblem(menu) ? unwrap<never>(menu) : menu.fields.name;
+try {
+  await Astro.locals.aronia.client.entry(`layout-${Astro.url.pathname}`);
+} catch (error) {
+  if (!isAroniaError(error, "not_found")) throw error;
+}
+---
+<html>
+  <body>
+    <header data-path={Astro.url.pathname}>{name}</header>
+    <main><slot /></main>
+  </body>
+</html>

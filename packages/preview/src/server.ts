@@ -281,11 +281,11 @@ export function clearPreviewCookie(options: Pick<PreviewOptions, "secureCookie">
  * page: kept in the slot state, it tells the bridge and the overlay to stay away.
  */
 export function bootstrapScript(basePath: string = PREVIEW_PATH, secureCookie = true): string {
-  return `(function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h),t=/(?:^#|&)static=1(?:&|$)/.test(h);history.replaceState(null,"",location.pathname+location.search);` +
+  return `(function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h),t=/(?:^#|&)static=1(?:&|$)/.test(h),r=/(?:^#|&)compare=1(?:&|$)/.test(h);history.replaceState(null,"",location.pathname+location.search);` +
     `var id=s?s[1]:"";if(!id){var c="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",b=new Uint8Array(16);crypto.getRandomValues(b);for(var i=0;i<16;i++)id+=c.charAt(b[i]%62);}` +
     `if(!m){document.body.textContent="This preview link has no token.";return;}` +
     `var q=new URLSearchParams(location.search),l=q.get("locale")||"";if(!/^[A-Za-z0-9-]{1,35}$/.test(l))l="";` +
-    `var st=JSON.stringify(t?{slot:id,secure:${secureCookie ? "true" : "false"},locale:l||null,static:true}:{slot:id,secure:${secureCookie ? "true" : "false"},locale:l||null});try{sessionStorage.setItem(${JSON.stringify(PREVIEW_SLOT_STORAGE)},st);}catch(e){}` +
+    `var st=JSON.stringify(t?{slot:id,secure:${secureCookie ? "true" : "false"},locale:l||null,static:true}:r?{slot:id,secure:${secureCookie ? "true" : "false"},locale:l||null,compare:true}:{slot:id,secure:${secureCookie ? "true" : "false"},locale:l||null});try{sessionStorage.setItem(${JSON.stringify(PREVIEW_SLOT_STORAGE)},st);}catch(e){}` +
     // Per frame (M24): two frames of one site in one tab share its sessionStorage; window.name is the frame's own. A name
     // the site gave the frame (not ours) is left alone, and that frame reads sessionStorage as before.
     `try{var w=window.name;if(!w||w.indexOf(${JSON.stringify(PREVIEW_SLOT_WINDOW_NAME)})===0)window.name=${JSON.stringify(PREVIEW_SLOT_WINDOW_NAME)}+st;}catch(e){}` +

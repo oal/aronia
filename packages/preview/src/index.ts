@@ -43,10 +43,10 @@ export {
   siteOfRequest,
 } from "./server.js";
 export type { PreviewOptions, PreviewSession, PreviewVersions, RequestResolvers, RequestSite, RequestSiteChoice, SiteSource } from "./server.js";
-export { componentScope, editableAttributes, editableComponentAttributes, editableRef, entryScope, parseEditableRef } from "./editable.js";
-export type { ComponentField, ComponentIn, EditableAttributes, EditableComponent, EditableEntry, EditableScope, FieldPath } from "./editable.js";
+export { componentScope, editableAttributes, editableComponentAttributes, editableRef, entryScope, hintFor, parseEditableRef } from "./editable.js";
+export type { ComponentField, ComponentIn, EditableAttributes, EditableComponent, EditableEntry, EditableScope, FieldHint, FieldHintKind, FieldHintMap, FieldPath } from "./editable.js";
 export { componentEdit, viewFor } from "./views.js";
-export type { ComponentViewProps, Edit, EditPath, FieldHolding } from "./views.js";
+export type { ComponentViewProps, Edit, EditPath, FieldHintProps, FieldHolding, HintPath } from "./views.js";
 export { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, withSlotParam, withoutSlotParam } from "./slot.js";
 export type { SlotState } from "./slot.js";
 export { PREVIEW_FEATURES, PREVIEW_PROTOCOL_VERSION, STATIC_FEATURES, describeStack, holdRefreshes, mountPreviewOverlay, pathWithin, readHighlight, readOpened, readPatch, readPoint, startPreviewBridge } from "./bridge.js";

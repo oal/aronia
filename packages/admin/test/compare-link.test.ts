@@ -76,6 +76,14 @@ describe("a static frame's link (M24)", () => {
     );
     expect(previewLink(template, "arp_abc", "/en", null, "SlotA1234")).not.toContain("static");
   });
+
+  it("adds compare=1 to a comparison frame's link, beside the admin's origin and the slot", () => {
+    const template = "https://www.example.com/__aronia/preview?x=1#token={token}";
+    expect(previewLink(template, "arp_abc", "/en", "https://cms.example.com", "SlotA1234", null, { compare: true })).toBe(
+      "https://www.example.com/__aronia/preview?x=1&path=%2Fen#token=arp_abc&admin=https%3A%2F%2Fcms.example.com&slot=SlotA1234&compare=1",
+    );
+    expect(previewLink(template, "arp_abc", "/en", null, "SlotA1234")).not.toContain("compare");
+  });
 });
 
 describe("the channel's blocks (M24)", () => {

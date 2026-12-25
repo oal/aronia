@@ -72,14 +72,8 @@ function FrontPage({ entry }: { entry: LandingPageEntry }) {
     <div className="front">
       <section className="front-intro">
         <div className="front-intro-inner">
-          <h1 className="front-name" {...editable(entry, "heading")}>
-            {heading}
-          </h1>
-          {summary !== null && (
-            <p className="front-line" {...editable(entry, "summary")}>
-              {summary}
-            </p>
-          )}
+          <h1 className="front-name" {...editable(entry, "heading")}>{heading}</h1>
+          {summary !== null && <p className="front-line" {...editable(entry, "summary")}>{summary}</p>}
           <div className="body prose" {...editable(entry, "body")}>
             <RichText value={body} />
           </div>

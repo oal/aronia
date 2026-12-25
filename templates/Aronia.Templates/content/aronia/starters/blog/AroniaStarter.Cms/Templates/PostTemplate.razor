@@ -17,8 +17,8 @@
             }
             · @Minutes min read
         </p>
-        <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading</h1>
-        <p @attributes="Edit(p => p.Summary)">@Entry.Summary</p>
+        <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading@Hint(p => p.Heading)</h1>
+        <p @attributes="Edit(p => p.Summary)">@Entry.Summary@Hint(p => p.Summary)</p>
     </header>
     @if (Entry.Hero is not null)
     {
@@ -31,6 +31,7 @@
         </figure>
     }
     <RichTextView Value="Entry.Body" Field="@nameof(Post.Body)" Class="text body" />
+    @Hint(p => p.Body)
     <footer class="text">
         @if (Entry.Tags.Count > 0)
         {

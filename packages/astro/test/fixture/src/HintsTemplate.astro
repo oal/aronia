@@ -1,0 +1,18 @@
+---
+import type { TemplateProps } from "../../../dist/index.js";
+import ComponentList from "../../../components/ComponentList.astro";
+import FieldHint from "../../../components/FieldHint.astro";
+import RichText from "../../../components/RichText.astro";
+import HintsQuote from "./HintsQuote.astro";
+import type { Schema } from "./model";
+
+type Props = TemplateProps<Schema, "article">;
+
+const { entry } = Astro.props;
+---
+<main><article>
+  <h1><FieldHint of={entry} field="heading" /></h1>
+  <div><FieldHint of={entry} field="hero" /></div>
+  <ComponentList items={entry.fields.sections} of={entry} field="sections" components={{ hero: null, quote: HintsQuote }} />
+  <RichText value={entry.fields.body} of={entry} field="body" components={{ quote: HintsQuote }} />
+</article></main>
