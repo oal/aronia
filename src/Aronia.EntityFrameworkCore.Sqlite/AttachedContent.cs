@@ -25,12 +25,16 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
     /// </summary>
     private static readonly ConditionalWeakTable<SQLitePCL.sqlite3, Known> Connections = [];
 
-    /// <summary>A connection string, with the directories a relative path in it is read from, to what it is opened with.</summary>
-    private static readonly ConcurrentDictionary<(string ConnectionString, string Directory, object? Data), string> Prepared = new();
+    /// <summary>
+    /// A connection string, with Aronia's file it is held against and the directories a relative path in it is read from,
+    /// to what it is opened with.
+    /// </summary>
+    private static readonly ConcurrentDictionary<(string Aronia, string ConnectionString, string Directory, object? Data), string> Prepared = new();
 
     private sealed class Known
     {
-        public bool MainChecked;
+        /// <summary>The file of Aronia's that the connection's own was last found not to be.</summary>
+        public string? MainCheckedAgainst;
         public string? File;
         public string? Attached;
         public long Generation;
@@ -106,7 +110,7 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
         var given = sqlite.ConnectionString;
         // Worked out once for each string: a connection is opened often, and the paths in it don't move. What a connection
         // really opened is checked again when it is new (Opened).
-        var key = (given, Environment.CurrentDirectory, AppDomain.CurrentDomain.GetData("DataDirectory"));
+        var key = (file, given, Environment.CurrentDirectory, AppDomain.CurrentDomain.GetData("DataDirectory"));
         if (!Prepared.TryGetValue(key, out var prepared))
         {
             var options = new SqliteConnectionStringBuilder(given);
@@ -185,16 +189,16 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
     private bool Attach(SqliteConnection connection, Known known)
     {
         var handle = connection.Handle!;
-        if (!known.MainChecked)
+        if (known.MainCheckedAgainst != file)
         {
             var main = SQLitePCL.raw.sqlite3_db_filename(handle, "main").utf8_to_string();
             if (!string.IsNullOrEmpty(main))
             {
                 RefuseOwnFile(main);
             }
-            known.MainChecked = true;
+            known.MainCheckedAgainst = file;
         }
-        var generation = ProcessLock.Generation;
+        var generation = ProcessLock.Generation(file);
         var attached = SQLitePCL.raw.sqlite3_db_readonly(handle, SqliteBridge.Schema);
         if (attached >= 0)
         {
@@ -203,7 +207,7 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
                 throw new InvalidOperationException($"Aronia: a database is attached to this connection as '{SqliteBridge.Schema}' for writing. The bridge attaches Aronia's file under that name, read-only; give yours another.");
             }
             var name = SQLitePCL.raw.sqlite3_db_filename(handle, SqliteBridge.Schema).utf8_to_string();
-            // As this bridge attached it, and no host has started since: the common case, without a look at the disk.
+            // As this bridge attached it, and no host has taken the file since: the common case, without a look at the disk.
             var mine = known.File == file && known.Attached == name;
             if (mine && known.Generation == generation)
             {
@@ -215,7 +219,15 @@ internal sealed class AttachedContent(string file) : IDbConnectionInterceptor, I
                 return true;
             }
             // Another host's context attached it, or the file may have been replaced while no host had it.
-            Execute(connection, $"DETACH {SqliteBridge.Schema}");
+            try
+            {
+                Execute(connection, $"DETACH {SqliteBridge.Schema}");
+            }
+            // A reader of this connection's is still on it. Our own file stays for now, and the next open tries again.
+            catch (SqliteException ex) when (ex.Message.Contains("is locked", StringComparison.Ordinal) && (mine || SqlitePaths.Same(name, file)))
+            {
+                return true;
+            }
         }
         if (!File.Exists(file) || !SqlitePaths.HasUriName(new SqliteConnectionStringBuilder(connection.ConnectionString)))
         {

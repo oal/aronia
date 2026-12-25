@@ -354,7 +354,7 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
             if (!_open)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                _process = await ProcessLock.TakeAsync(path, options.LockTimeout, () => DatabaseFile.Prepare(path), logger, ct).ConfigureAwait(false);
+                _process = await ProcessLock.TakeAsync(path, System.IO.Path.GetFullPath(options.Path), options.LockTimeout, () => DatabaseFile.Prepare(path), logger, ct).ConfigureAwait(false);
                 _open = true;
             }
         }
