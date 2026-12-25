@@ -592,7 +592,10 @@ makes its own gate script or lock.
   approves; an edit after the approval shows it dropped; approved again, it publishes; the connections page revokes
   Claude's connection, the passkeys page adds and removes one, and she signs out. The host runs on `http://localhost`
   (WebAuthn takes no IP address); ports `ARONIA_E2E_ADMIN_{PG,CMS,OIDC}_PORT` (55434, 5184, 3291); screenshots in
-  `artifacts/e2e-admin/shots`. The UI's own logic is tested with Vitest and Testing Library on happy-dom
+  `artifacts/e2e-admin/shots`. `ARONIA_E2E_ADMIN_SHARD=<part>` runs one of the parts its flows are split into
+  (`node scripts/admin-shots.mjs --parts` prints them), each with its own host, database and
+  `artifacts/e2e-admin/<part>/`, side by side when each gets its own ports (`ARONIA_E2E_ADMIN_{PG,CMS,OIDC,WEB,MODEL}_PORT`);
+  `ARONIA_E2E_PREBUILT=1` skips the script's builds. A run fails when a flow it takes never ran. The UI's own logic is tested with Vitest and Testing Library on happy-dom
   (`packages/admin/test`, against a fake host), and `AdminTests` checks what the host serves (`/admin`, assets, headers).
   `SignInBrowser.SignOutAsync(host, csrf)` signs a test browser out.
 - **The M7 end-to-end script** (`scripts/e2e-mcp.sh`, in CI) proves "Claude signs in as a user, edits into its

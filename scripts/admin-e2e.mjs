@@ -18,10 +18,10 @@
 // It reads E2E_HOST, E2E_INVITATION, E2E_APPROVAL, E2E_CHANGESET, E2E_DEV_TOKEN, E2E_USER_TOKEN, E2E_KARI_TOKEN and
 // E2E_STEP_UP_SECONDS from the environment. Screenshots go to <work dir>/shots and the tour's to
 // artifacts/admin-shots/m16 (m11-c before M16-B; the host's own pages' and M12-B's to m12-b, M12-B2's to m12-b2, M13-A's to m13-a, M17-A's to m17-a, the entry editor's to m12-a). Exits non-zero on the first failed check.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { caller, crossSiteFlow, editorFlow, fourEyesFlow, hintsFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, multisiteFlow, pageEditFlow, pageFollowsFlow, redirectsFlow, seed, sessionToken, statisticsFlow, stegaFlow, tour, editorTour, sectionsTour, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom } from "./admin-shots.mjs";
+import { caller, crossSiteFlow, editorFlow, fourEyesFlow, hintsFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, multisiteFlow, pageEditFlow, pageFollowsFlow, redirectsFlow, seed, sessionToken, statisticsFlow, stegaFlow, tour, editorTour, sectionsTour, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -75,21 +75,21 @@ const only = process.env.E2E_ONLY ?? null;
 const shard = process.env.ARONIA_E2E_ADMIN_SHARD || null;
 const part = new Set(shard ? (E2E_PARTS[shard] ?? []) : []);
 const ran = new Set();
-/**
- * Whether a flow runs: every one in a full pass; with a part, the part's own; with E2E_ONLY, when one of the named
- * milestones is asked for.
- */
-const runs = (flow, ...milestones) => {
+/** Whether a flow runs (`selected`). */
+const runs = (flow) => {
   if (!Object.hasOwn(E2E_FLOWS, flow)) fail(`${flow} isn't a flow of E2E_FLOWS`);
-  const yes = shard ? part.has(flow) : only === null || milestones.includes(only);
+  const yes = selected(flow, { shard, only });
   if (yes) ran.add(flow);
   return yes;
 };
-/** A full pass, or a part, must have run every one of its flows of this phase: none is skipped without a word. */
+/**
+ * Ends a pass: it must have run every flow of its phase that the run takes, and writes them down, for e2e-admin.sh to
+ * check that no pass was left out (`--ran`).
+ */
 const ranAll = (of) => {
-  if (only !== null && !shard) return;
-  const missing = Object.keys(E2E_FLOWS).filter((f) => (E2E_FLOWS[f].phase ?? "main") === of && (!shard || part.has(f)) && !ran.has(f));
+  const missing = Object.keys(E2E_FLOWS).filter((f) => (E2E_FLOWS[f].phase ?? "main") === of && selected(f, { shard, only }) && !ran.has(f));
   if (missing.length > 0) fail(`these flows never ran: ${missing.join(", ")}`);
+  appendFileSync(join(work, "ran.txt"), [...ran].map((f) => `${f}\n`).join(""));
 };
 const shots = join(work, "shots");
 mkdirSync(shots, { recursive: true });
@@ -122,7 +122,7 @@ if (phase === "four-eyes") {
   try {
     const passkeys = JSON.parse(readFileSync(join(work, "ola-passkeys.json"), "utf8"));
     const noraPasskeys = JSON.parse(readFileSync(join(work, "nora-passkeys.json"), "utf8"));
-    runs("four-eyes", "m15b");
+    runs("four-eyes");
     const files = await fourEyesFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m15bOut, dev: devToken, passkeys, noraPasskeys });
     writeFileSync(join(work, "shots-four-eyes.txt"), files.join("\n"));
     ranAll("four-eyes");
@@ -138,8 +138,8 @@ if (phase === "assistant") {
   try {
     const saved = JSON.parse(readFileSync(join(work, "tour.json"), "utf8"));
     const files = [];
-    if (runs("m22b", "m22b")) files.push(...(await m22bFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22bOut, dev: devToken, article: saved.article, live: assistantLive })));
-    if (runs("m22", "m22")) files.push(...(await m22Flow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22cOut, dev: devToken, article: saved.article, live: assistantLive })));
+    if (runs("m22b")) files.push(...(await m22bFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22bOut, dev: devToken, article: saved.article, live: assistantLive })));
+    if (runs("m22")) files.push(...(await m22Flow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m22cOut, dev: devToken, article: saved.article, live: assistantLive })));
     writeFileSync(join(work, "shots-assistant.txt"), files.join("\n"));
     ranAll("assistant");
   } catch (error) {
@@ -153,7 +153,7 @@ if (phase === "assistant") {
 if (phase === "cross-site") {
   try {
     const saved = JSON.parse(readFileSync(join(work, "tour.json"), "utf8"));
-    runs("cross-site", "m14a");
+    runs("cross-site");
     const files = await crossSiteFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m14aOut, dev: devToken, article: saved.article, previewSite: env("E2E_PREVIEW_SITE") });
     writeFileSync(join(work, "shots-cross-site.txt"), files.join("\n"));
     ranAll("cross-site");
@@ -231,7 +231,7 @@ try {
   if ((await page.evaluate(() => document.documentElement.lang)) !== "en") fail("<html lang> isn't en for an English browser");
   const seeded = await seed({ host, ola: await sessionToken(page), kari: kariToken, dev: devToken });
   // A part without the story only needs what the flows after it see: the sign-in and the seed, and Claude's edit published.
-  const story = shard === null || runs("story");
+  const story = runs("story");
   if (shard === null) ran.add("story");
   let olaPasskeys;
   let second;
@@ -347,7 +347,7 @@ try {
   await context.storageState({ path: state });
   writeFileSync(join(work, "tour.json"), JSON.stringify({ review: seeded.review, open: seeded.open }));
   // The tour runs in a full pass and with E2E_ONLY=m16 (M16-B: the frame, Home and the Content section).
-  const m16 = runs("m16", "m16");
+  const m16 = runs("m16");
   const files = !m16 ? [] : await tour({ browser, host, storageState: state, out: tourOut, review: seeded.review, open: seeded.open });
   // 9b. The host's own pages and the invitation email in their languages (M11-D), axe and CSP clean; since M16-D in the
   // m16 tour (host-…), with recovery, the device page, dark and phone.
@@ -357,8 +357,7 @@ try {
   const olaSession = await sessionToken(page);
   // The article most flows work on. In a part that doesn't own the flow it is set-up, with its screenshots kept apart
   // (other parts write the same names).
-  const editorOwned = shard === null || runs("editor");
-  if (shard === null) ran.add("editor");
+  const editorOwned = runs("editor");
   const needsArticle = editorOwned || [...part].some((f) => E2E_FLOWS[f].article);
   const editor = needsArticle
     ? await editorFlow({ browser, host, storageState: state, out: editorOwned ? editorOut : join(work, "setup-shots/m12-a"), ola: olaSession, kari: kariToken, dev: devToken, work, about: seeded.about })
@@ -374,7 +373,7 @@ try {
   if (m16) files.push(...(await sectionsTour({ browser, host, storageState: state, out: tourOut, dev: devToken, open: seeded.open, article: editor.article })));
   // 9d. M12-B: Add locale, translation mode and Copy, history with a diff and Restore, Discard, a conflict marker,
   // working in a changeset and the picker's Create new there; axe and CSP clean, screenshots in m12-b.
-  if (runs("m12b")) files.push(...(await m12bFlow({ browser, host, storageState: state, out: m12bOut, ola: olaSession, kari: kariToken, dev: devToken, article: editor.article, about: seeded.about })));
+  if (runs("m12b")) files.push(...(await m12bFlow({ browser, host, storageState: state, out: m12bOut, ola: olaSession, kari: kariToken, dev: devToken, article: editor.article, about: seeded.about, previewSite: env("E2E_PREVIEW_SITE") })));
   // 9e. M12-B2: the diff by the model's labels (history in both languages, restore, review), the layer switch's dialog
   // with a value refused in a closed changeset, and Create new's parent search; screenshots in m12-b2.
   if (runs("m12b2")) files.push(...(await m12b2Flow({ browser, host, storageState: state, out: m12b2Out, ola: olaSession, kari: kariToken, dev: devToken, article: editor.article })));
@@ -388,69 +387,69 @@ try {
   // 9h. M14-A: the Content section (the tree, keyboard and drag moves, Move to…, New child page, a type's list, delete
   // and restore, changeset mode, phone width) and the preview's carry-overs (an unpublished image, a client-side
   // navigation, two tabs on different layers); screenshots in m14-a.
-  if (runs("m14a", "m14a")) files.push(...(await m14aFlow({ browser, host, storageState: state, out: m14aOut, ola: olaSession, kari: kariToken, dev: devToken, work, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
+  if (runs("m14a")) files.push(...(await m14aFlow({ browser, host, storageState: state, out: m14aOut, ola: olaSession, kari: kariToken, dev: devToken, work, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
   // 9i. M14-B: the media library (thumbnails, search, a drop upload with progress and a refusal), the focal point by
   // keyboard, where used, the asset picker, global search (a search and a pasted path), the delete warning for pages
   // under a deleted one, phone width; screenshots in m14-b.
-  if (runs("m14b", "m14a", "m14b")) files.push(...(await m14bFlow({ browser, host, storageState: state, out: m14bOut, dev: devToken, work, article: editor.article })));
+  if (runs("m14b")) files.push(...(await m14bFlow({ browser, host, storageState: state, out: m14bOut, dev: devToken, work, article: editor.article })));
   // 9j. M15-A: the Changesets section (create, add and remove, schedule in a time zone and unschedule, publish after a
   // dry run), an agent's changeset reviewed, worked in, approved, dropped live and published, Request review from the
   // shared draft where approval is needed, shared-draft-only entries in the library and the tree; screenshots in m15-a.
-  if (runs("m15a", "m15a")) files.push(...(await m15aFlow({ browser, host, storageState: state, out: m15aOut, dev: devToken, passkeys: olaPasskeys })));
+  if (runs("m15a")) files.push(...(await m15aFlow({ browser, host, storageState: state, out: m15aOut, dev: devToken, passkeys: olaPasskeys })));
   // 9k. M15-B: People (list, invite in Norwegian, roles with configuration's read-only, a refusal, disable and enable),
   // the whole way in Norwegian as the person invited, reviewed and published in English, the schedule's zone names,
   // and the accessibility sweep (keyboard only, reflow at 320 and 640 px, reduced motion, target sizes); m15-b.
-  if (runs("m15b", "m15b")) files.push(...(await m15bFlow({ browser, host, storageState: state, out: m15bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys, article: editor.article, work })));
+  if (runs("m15b")) files.push(...(await m15bFlow({ browser, host, storageState: state, out: m15bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys, article: editor.article, work })));
   // 9l. M17-A: stega marks in the pane (the author card, not marked with editable(), found from its mark: hovered,
   // clicked to the author's Name, outlined from the form), none outside it, and a marked read beside the unmarked; m17-a.
-  if (runs("m17a", "m17a")) files.push(...(await stegaFlow({ browser, host, storageState: state, out: m17aOut, dev: devToken, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
+  if (runs("m17a")) files.push(...(await stegaFlow({ browser, host, storageState: state, out: m17aOut, dev: devToken, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
   // 9m. M17-B: the page follows the form (typing in Heading changes the pane's page while the autosave is held back,
   // then the refreshed page agrees; Norwegian and dark); m17-b.
-  if (runs("m17b", "m17b")) files.push(...(await pageFollowsFlow({ browser, host, storageState: state, out: m17bOut, dev: devToken, article: editor.article })));
+  if (runs("m17b")) files.push(...(await pageFollowsFlow({ browser, host, storageState: state, out: m17bOut, dev: devToken, article: editor.article })));
   // 9n. M17-C: editing on the page (the heading double-clicked and typed into in the pane, the form following with its
   // row marked, Enter committing; the summary with Ctrl+Enter; Escape cancelling; Norwegian and dark); m17-c.
-  if (runs("m17c", "m17c")) files.push(...(await pageEditFlow({ browser, host, storageState: state, out: m17cOut, dev: devToken, article: editor.article })));
+  if (runs("m17c")) files.push(...(await pageEditFlow({ browser, host, storageState: state, out: m17cOut, dev: devToken, article: editor.article })));
   // 9n'. Issue #239: preview placeholders for empty fields (an empty article's hints, click and in-place edit from empty,
   // Escape restores, typing saves, clearing restores, rich text focuses; Norwegian/dark/phone; hidden in comparison and
   // static frames and absent from published pages); hints.
-  if (runs("hints", "hints")) files.push(...(await hintsFlow({ browser, host, storageState: state, out: hintsOut, dev: devToken, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
+  if (runs("hints")) files.push(...(await hintsFlow({ browser, host, storageState: state, out: hintsOut, dev: devToken, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
   // 9o. M18-C: the System section (a filtered webhook made in the form, a delivery to a local receiver redelivered, a job
   // with input, a destructive job after stepping up, a parked event replayed; Norwegian and dark, phone, reflow); m18-c.
   // A part gets here sooner after the sign-in than a full pass does: m18c expects to be asked to step up.
   if (shard && part.has("m18c")) await sleep(Math.max(0, registeredAt + (stepUpSeconds + 1) * 1000 - Date.now()));
-  if (runs("m18c", "m18c")) files.push(...(await m18cFlow({ browser, host, storageState: state, out: m18cOut, dev: devToken, passkeys: olaPasskeys, flag: env("E2E_DEMO_FLAG") })));
+  if (runs("m18c")) files.push(...(await m18cFlow({ browser, host, storageState: state, out: m18cOut, dev: devToken, passkeys: olaPasskeys, flag: env("E2E_DEMO_FLAG") })));
   // 9p. M20-D: who may read a page (a section made members-only in a changeset from the editor, the tree's locks on the
   // pages it covers, the change as its own row on the changeset's page, then made public again: the editor asks first and
   // the reviewer's page highlights the widening; Norwegian and dark; a restricted asset marked in the library); m20-d.
-  if (runs("m20d", "m20d")) files.push(...(await m20dFlow({ browser, host, storageState: state, out: m20dOut, dev: devToken })));
+  if (runs("m20d")) files.push(...(await m20dFlow({ browser, host, storageState: state, out: m20dOut, dev: devToken })));
   // 9q. M21-B: grant limits (Liv invited from People as an author under one section; the tree and the editor show the
   // rest read-only with the reason, her section hers; dark); m21-b.
-  if (runs("m21b", "m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys })));
+  if (runs("m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys })));
   // 9r. M22-A: the full-screen preview (a changeset opened in full screen from its page, the site walked in the frame
   // with the address following and Back, the heading edited on the page into the changeset, the bar folded and kept
   // across a reload, an edit over a change made elsewhere, a refused edit kept past its page and resolved in the editor,
   // Exit back to the changeset; Norwegian and dark at phone width); m22-a.
-  if (runs("m22a", "m22a")) files.push(...(await m22aFlow({ browser, host, storageState: state, out: m22aOut, dev: devToken, article: editor.article })));
+  if (runs("m22a")) files.push(...(await m22aFlow({ browser, host, storageState: state, out: m22aOut, dev: devToken, article: editor.article })));
   // 9s. M23: the page's fields opened over the full-screen preview (beside the region, in a dialog without room, in a
   // drawer on a phone with a simulated keyboard; Escape's question, Undo, links, a held entry; Norwegian and dark); m23.
-  if (runs("m23", "m23")) files.push(...(await m23Flow({ browser, host, storageState: state, out: m23Out, dev: devToken })));
+  if (runs("m23")) files.push(...(await m23Flow({ browser, host, storageState: state, out: m23Out, dev: devToken })));
   // 9t. M24-A2: an open changeset compared on its pages (both frames, outlines, scrolling together, a Reviewed tick kept and
   // cleared by an edit, approved from the bar through step-up; flip mode at a phone's width with F, Norwegian and dark); m24.
-  if (runs("m24", "m24")) files.push(...(await m24Flow({ browser, host, storageState: state, out: m24Out, dev: devToken, page: seeded.about, passkeys: olaPasskeys })));
+  if (runs("m24")) files.push(...(await m24Flow({ browser, host, storageState: state, out: m24Out, dev: devToken, page: seeded.about, passkeys: olaPasskeys })));
   // 9u. Several sites: the switcher (Example and Docs), each site's tree, Content index and palette types, a shared author
   // labelled Shared, each site's preview address in the editor, the Changesets list by site, a guide published in Docs.
-  if (runs("multisite", "multisite")) files.push(...(await multisiteFlow({ browser, host, storageState: state, out: multisiteOut, dev: devToken, article: editor.article })));
+  if (runs("multisite")) files.push(...(await multisiteFlow({ browser, host, storageState: state, out: multisiteOut, dev: devToken, article: editor.article })));
   // 9v. Write mode: a new article written as one document (Enter between places, / in the text, /ban adding a banner
   // to Sections and Escape back, @ linking an entry, the Author and Published on chips, the side's preview, Write and
   // Canvas kept across a reload, publish; Norwegian and dark, phone); writemode.
-  if (runs("writemode", "writemode")) files.push(...(await writemodeFlow({ browser, host, storageState: state, out: writemodeOut, dev: devToken })));
+  if (runs("writemode")) files.push(...(await writemodeFlow({ browser, host, storageState: state, out: writemodeOut, dev: devToken })));
   // 9w. Statistics on counts posted through the collect endpoint: how to begin, To do with Dismiss and Undo, a page and a
   // redirect from findings, Pages with a page's chart, Searches, Missing pages, Sources, Home, the editor's Details and
   // Unpublish, All sites; Norwegian and dark, phone and 320 px; statistics.
-  if (runs("statistics", "statistics")) files.push(...(await statisticsFlow({ browser, host, storageState: state, out: statisticsOut, dev: devToken })));
+  if (runs("statistics")) files.push(...(await statisticsFlow({ browser, host, storageState: state, out: statisticsOut, dev: devToken })));
   // 9x. Redirects: the list with a renamed page's old address, an address followed step by step, a redirect made and published
   // from one that leads nowhere, filters, delete; Norwegian and dark, phone and 320 px; redirects.
-  if (runs("redirects", "redirects")) files.push(...(await redirectsFlow({ browser, host, storageState: state, out: redirectsOut, dev: devToken })));
+  if (runs("redirects")) files.push(...(await redirectsFlow({ browser, host, storageState: state, out: redirectsOut, dev: devToken })));
   writeFileSync(join(work, "shots.txt"), files.join("\n"));
 
   if (story) {
