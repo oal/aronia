@@ -40,6 +40,22 @@ public sealed class MoveUnderCreatedParentTests
     }
 
     [Fact]
+    public async Task A_move_that_publishing_the_parent_would_not_help_says_what_is_wrong_with_it()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var changeset = await Cs.CreateAsync(host);
+        var parent = await Entries.CreateAsync(host, Entries.LandingPage("parent", "Parent", "main", root).With("changeset", changeset));
+        var child = await Entries.CreateAsync(host, Entries.LandingPage("child", "Child", "main", parent).With("changeset", changeset));
+
+        foreach (var below in new[] { parent, child })
+        {
+            (await Routes.MoveAsync(host, parent, new JsonObject { ["parent"] = below, ["changeset"] = changeset }))
+                .Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+        }
+    }
+
+    [Fact]
     public async Task Moving_a_page_under_a_published_parent_in_a_changeset_still_works()
     {
         await using var host = await Routes.StartAsync();
