@@ -78,6 +78,7 @@ describe("a hint in the overlay", () => {
     const before = isHint(hint);
     dbl(hint);
     expect(hint.getAttribute("contenteditable")).toMatch(/plaintext-only|true/);
+    expect(hint.hasAttribute("data-aronia-editing")).toBe(true);
     expect(hint.textContent).toBe("");
     type(hint, "Hello");
     key(hint, { key: "Enter" });
@@ -91,6 +92,7 @@ describe("a hint in the overlay", () => {
     expect(hint.hasAttribute("class")).toBe(false);
     expect(hint.hasAttribute("role")).toBe(false);
     expect(hint.hasAttribute("aria-label")).toBe(false);
+    expect(hint.hasAttribute("data-aronia-editing")).toBe(false);
     expect(before[0]).toBe("aronia-hint");
   });
 
@@ -141,6 +143,33 @@ describe("a hint in the overlay", () => {
     expect(hint.hasAttribute("data-aronia-hint")).toBe(false);
   });
 
+  it("keeps a hint when a patch types nothing, and never patches rich-text, asset or component hints as text", () => {
+    const { parent } = frame();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields([
+      { path: "heading", label: "Heading", multiLine: false },
+      { path: "body", label: "Body", multiLine: false },
+      { path: "hero", label: "Hero", multiLine: false },
+      { path: "sections", label: "Sections", multiLine: false },
+    ]), parent);
+    for (const [path, text, kind] of [
+      ["body", "Write the story", "richText"],
+      ["hero", "Add a picture", "asset"],
+      ["sections", "Add a section", "components"],
+    ]) {
+      const hint = addHint(path, text, `e1:en:${path}`, kind);
+      const before = isHint(hint);
+      send({ type: "aronia:patch", version: PREVIEW_PROTOCOL_VERSION, entry: "e1", locale: "en", path, previous: "", value: "Typed" }, parent);
+      expect(hint.textContent).toBe(text);
+      expect(isHint(hint)).toEqual(before);
+    }
+    const textHint = addHint("heading", "Give it a heading");
+    const before = isHint(textHint);
+    send({ type: "aronia:patch", version: PREVIEW_PROTOCOL_VERSION, entry: "e1", locale: "en", path: "heading", previous: "", value: "" }, parent);
+    expect(textHint.textContent).toBe("Give it a heading");
+    expect(isHint(textHint)).toEqual(before);
+  });
+
   it("keeps the hint through an in-place edit then a patch clear", () => {
     const { parent } = frame();
     const hint = addHint();
@@ -161,19 +190,18 @@ describe("a hint in the overlay", () => {
 describe("hints in static and comparison frames", () => {
   const state = (extra: object) => JSON.stringify({ slot: "SlotA1234", secure: false, locale: null, ...extra });
 
-  it("a static frame marks the document and hides hints in its own sheet until unmounted", () => {
+  it("a static frame hides hints in its own sheet until unmounted", () => {
     sessionStorage.setItem("aronia:preview", state({ static: true }));
     const hint = addHint();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
-    expect(document.documentElement.hasAttribute("data-aronia-static")).toBe(true);
+    expect(document.documentElement.hasAttribute("data-aronia-static")).toBe(false);
     const sheet = [...document.head.querySelectorAll("style")].map((s) => s.textContent ?? "").join("\n");
-    expect(sheet).toContain("html[data-aronia-static] .aronia-hint{display:none!important}");
+    expect(sheet).toBe(".aronia-hint{display:none!important}");
     expect(document.getElementById("aronia-preview-badge")).toBeNull();
     expect(document.getElementById("aronia-regions")).toBeNull();
     expect(hint.isConnected).toBe(true);
     unmount();
     unmount = null;
-    expect(document.documentElement.hasAttribute("data-aronia-static")).toBe(false);
     expect([...document.head.querySelectorAll("style")]).toHaveLength(0);
   });
 
@@ -193,7 +221,12 @@ describe("hints in static and comparison frames", () => {
     expect(document.documentElement.hasAttribute("data-aronia-compare")).toBe(true);
     const sheet = [...document.head.querySelectorAll("style")].map((s) => s.textContent ?? "").join("\n");
     expect(sheet).toContain("html[data-aronia-compare] .aronia-hint{display:none!important}");
-    expect(sheet).toContain("--aronia-hint-color");
+    expect(sheet).toContain(".aronia-hint:not([data-aronia-editing])");
+    expect(sheet).toContain("color:var(--aronia-hint-color,currentColor)");
+    expect(sheet).toContain("text-decoration:underline dashed");
+    expect(sheet).toContain("user-select:none");
+    expect(sheet).not.toContain("data-aronia-static");
+    expect(sheet).not.toContain("70%");
     expect(opened).toBe(0);
     unmount();
     unmount = null;
@@ -219,8 +252,13 @@ describe("hints in static and comparison frames", () => {
         URLSearchParams,
         frame,
       );
-      return JSON.parse(stored.at(-1)!) as { static?: boolean; compare?: boolean };
+      return JSON.parse(stored.at(-1)!) as { slot?: string; static?: boolean; compare?: boolean };
     };
+    const own = run("#token=arp_abcdefghijklmnop");
+    expect(own.slot).toMatch(/^[A-Za-z0-9]{16}$/);
+    expect(own.compare).toBeUndefined();
+    expect(own.static).toBeUndefined();
+    expect(run("#token=arp_abcdefghijklmnop&compare=1").compare).toBe(true);
     expect(run("#token=arp_abcdefghijklmnop&slot=SlotA1234&compare=1").compare).toBe(true);
     expect(run("#token=arp_abcdefghijklmnop&slot=SlotA1234&compare=1").static).toBeUndefined();
     expect(run("#token=arp_abcdefghijklmnop&slot=SlotA1234&static=1").static).toBe(true);

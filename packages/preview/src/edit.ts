@@ -16,6 +16,7 @@
 
 import { parseEditableRef } from "./editable.js";
 import { cleanSelectedText, type MarkRegion } from "./marks.js";
+import { hideHint } from "./patch.js";
 import { hasStega, stegaSplit } from "./stega.js";
 
 type EditableRef = { entry: string; locale: string; path: string };
@@ -398,13 +399,7 @@ export class InPlaceEdit {
     }
     if (this.hintText !== null && !restored) {
       // A value is in the hint's span now: no longer a placeholder or a note for assistive tech.
-      const classes = (this.attributes.get("class") ?? "").split(/\s+/).filter((c) => c.length > 0 && c !== "aronia-hint");
-      if (classes.length > 0) element.setAttribute("class", classes.join(" "));
-      else element.removeAttribute("class");
-      element.removeAttribute("data-aronia-hint");
-      element.removeAttribute("data-kind");
-      element.removeAttribute("role");
-      element.removeAttribute("aria-label");
+      hideHint(element);
     }
     if (focused) element.blur();
     this.options.post(phase, value);

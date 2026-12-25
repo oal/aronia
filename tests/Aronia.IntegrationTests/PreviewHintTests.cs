@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.AspNetCore;
+using Aronia.GraphQL;
 using Aronia.Identity;
 using Aronia.IntegrationTests.GraphQL;
 using Aronia.Plans;
@@ -117,6 +118,28 @@ public sealed class PreviewHintTests
         var plainSite = await readers.OpenAsync(new ReadRequest { Site = "main", Locale = "en", PreviewToken = token }, cancellationToken: Ct);
         var plainEntry = await plainSite.EntryAsync<Article>(Ridge, cancellationToken: Ct);
         Assert.Null(plainEntry!.Document["sys"]?["hints"]);
+    }
+
+    [Fact]
+    public async Task GraphQL_never_carries_field_hints_even_when_its_request_asks()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var token = await TokenAsync(host);
+        var scopes = new List<Aronia.Query.ReadScope>();
+        host.Services.GetRequiredService<GraphQLExecutor>().ObserveReadScope = scopes.Add;
+        var graphql = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = $$"""{ entry(id: "{{Ridge}}", site: "main", locale: "en") { ... on Article { heading summary sys { title } } } }""",
+        }, Marked(token))).Expect(HttpStatusCode.OK);
+        Assert.Null(graphql.Header("Aronia-Hints"));
+        Assert.False(graphql.Json["data"]!["entry"]!["sys"]!.AsObject().ContainsKey("hints"));
+        Assert.NotEmpty(scopes);
+        Assert.All(scopes, scope => Assert.False(scope.Hints));
+
+        // The same preview read through REST does ask for and get hints.
+        var rest = (await host.Query.GetJson($"entries/{Ridge}?site=main&locale=en", Marked(token))).Expect(HttpStatusCode.OK);
+        Assert.Equal("on", rest.Header("Aronia-Hints"));
+        Assert.True(Hints(rest.Json).ContainsKey($"{Ridge}:summary"));
     }
 
     private static readonly Guid SeedNamespace = Guid.Parse("8a6d1f2c-3b4e-4a5d-9c7e-1f2b3c4d5e6f");

@@ -2049,22 +2049,26 @@ so published HTML is unchanged and carries no attribute, element or inline style
   `aronia get` command outside the pane, and a double-click or Enter edits a plain-text field in place from `""` (the
   hint text is never its value; a commit non-empty removes the hint's markup and leaves the typed value, while Escape
   or an empty commit restores the hint). `aronia:patch` hides a hint when the form types a value and restores it when
-  the value clears; the server's next render replaces either. In a comparison frame (`compare=1` in the link fragment,
+  the value clears; a patch never treats a rich-text, asset or component hint as text, and an empty patch leaves a
+  hint as it is; the server's next render replaces either. In a comparison frame (`compare=1` in the link fragment,
   sent by the admin's compare route) the overlay marks `<html data-aronia-compare>` and its injected sheet hides
-  `.aronia-hint`; a static picture (`static=1`) marks `<html data-aronia-static>` and its sheet hides them too, with
-  no stream or overlay drawn. Hints add no preview protocol message or version.
-- **Style.** The overlay's injected sheet (inside `@layer aronia`) gives `.aronia-hint` a muted colour and italic
-  weight, frames `asset` and `components` hints, and reads the site-overridable custom properties
-  `--aronia-hint-color`, `--aronia-hint-border`, `--aronia-hint-height` (default `8rem`) and `--aronia-hint-radius`.
-  There is no inline style; the site's CSP admits the overlay's style element as it does for outlines.
+  `.aronia-hint`; a static picture (`static=1`) appends a plain `.aronia-hint{display:none!important}` sheet and
+  draws no stream or overlay. Hints add no preview protocol message or version.
+- **Style.** The overlay's injected sheet (inside `@layer aronia`) gives `.aronia-hint:not([data-aronia-editing])`
+  the full-strength current text colour, italic, with a dashed underline on text hints and `user-select: none`, so
+  hint text doesn't pass for the site's prose or get copied with it. While the element is being edited in place
+  (`data-aronia-editing`) that style does not apply. It frames `asset` and `components` hints, and reads the
+  site-overridable custom properties `--aronia-hint-color` (default `currentColor`), `--aronia-hint-border` (default
+  `currentColor`), `--aronia-hint-height` (default `8rem`) and `--aronia-hint-radius` (default `6px`). There is no
+  inline style; the site's CSP admits the overlay's style element as it does for outlines.
 - **Language.** The preview token's language (`preview.createToken` takes the person's shown language; the admin
   includes it in its token key and remakes its tokens when the UI language changes) chooses labels and placeholders
-  with the per-key fallback to the model's `[Display]` text; a preview tab outside the admin uses the token's stored
-  language.
+  with the per-key fallback to the model's `[Display]` text; a preview opened in a tab of its own shows hints too,
+  in the token's stored language.
 - **Tests.** `PreviewSiteTests` (Razor), `packages/react/test/hints.test.tsx`, `packages/astro/test/loader.test.ts`,
   `packages/preview/test/hints.test.ts`, the admin's token tests and `e2e-admin.sh`'s `E2E_ONLY=hints` (preview
-  placeholders, click, in-place edit from empty, patch hide/restore, rich text focus, compare and static frames
-  without hints, Norwegian/dark/phone screenshots).
+  placeholders, click, in-place edit from empty, patch hide/restore, rich text focus, the own-tab preview, axe inside
+  the preview frame, compare and static frames without hints, Norwegian/dark/phone screenshots).
 
 ### Comparing two frames (M24)
 

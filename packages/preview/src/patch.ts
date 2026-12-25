@@ -108,7 +108,8 @@ function showHint(element: Element, hint: HintNode): void {
   element.setAttribute("data-aronia-hint", "");
 }
 
-function hideHint(element: Element): void {
+/** Strips a hint's class and attributes from its span, leaving a value (or a site's own classes) in place. */
+export function hideHint(element: Element): void {
   element.removeAttribute("data-aronia-hint");
   element.removeAttribute("data-kind");
   element.removeAttribute("role");

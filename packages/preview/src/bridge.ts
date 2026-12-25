@@ -451,7 +451,7 @@ export function readPatch(data: unknown): PatchMessage | null {
 // after a short delay (passing over doesn't flash) and fading in and out; a region holding others (a list, an item) is
 // outlined fainter, unless it is the one highlighted (as specific as the resting rule's transparent outline, or it wins). Transitions start a moment after mounting, so the outlines don't fade out on load. The badge's link
 // is the exception (`!important`): most sites colour every `a`, for their own background, not the badge's.
-const HIDE_HINTS_STYLE = "@layer aronia{html[data-aronia-static] .aronia-hint{display:none!important}}";
+const HIDE_HINTS_STYLE = ".aronia-hint{display:none!important}";
 
 const OVERLAY_STYLE = `@layer aronia{
 html[data-aronia-overlay] [data-aronia]{cursor:pointer;outline:var(--aronia-region-width,2px) var(--aronia-region-style,solid) transparent;outline-offset:var(--aronia-region-offset,4px)}
@@ -483,8 +483,8 @@ html[data-aronia-overlay] [data-aronia-editing],html[data-aronia-overlay] [data-
 #aronia-regions>.aronia-compare-outline[data-fallback][data-current]{background-color:transparent}
 #aronia-regions>.aronia-compare-label{outline:none;padding:.1em .45em;border-radius:3px;background:var(--aronia-compare-after-color,#0f766e);color:#fff;font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap}
 #aronia-regions>.aronia-compare-label[data-style=dashed]{background:var(--aronia-compare-before-color,#b45309)}
-.aronia-hint{display:inline-block;max-width:100%;color:var(--aronia-hint-color,color-mix(in srgb,currentColor 70%,transparent));font-style:italic}
-.aronia-hint[data-kind=asset],.aronia-hint[data-kind=components]{display:flex;align-items:center;justify-content:center;min-height:var(--aronia-hint-height,8rem);padding:.5em;border:1px dashed var(--aronia-hint-border,currentColor);border-radius:var(--aronia-hint-radius,6px);text-align:center}
+.aronia-hint:not([data-aronia-editing]){display:inline-block;max-width:100%;color:var(--aronia-hint-color,currentColor);font-style:italic;text-decoration:underline dashed;text-decoration-thickness:1px;text-underline-offset:.18em;user-select:none}
+.aronia-hint[data-kind=asset]:not([data-aronia-editing]),.aronia-hint[data-kind=components]:not([data-aronia-editing]){display:flex;align-items:center;justify-content:center;min-height:var(--aronia-hint-height,8rem);padding:.5em;border:1px dashed var(--aronia-hint-border,currentColor);border-radius:var(--aronia-hint-radius,6px);text-align:center;text-decoration:none}
 html[data-aronia-compare] .aronia-hint{display:none!important}
 #aronia-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (prefers-reduced-motion:reduce){#aronia-regions>div{transition:none!important}}
@@ -522,7 +522,6 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   // it is there (once, to an admin origin the host confirms), so the admin knows the site keeps its frames apart. Its
   // sheet hides the hints the page may have been rendered with (hints aren't in a picture).
   if (isStatic(doc)) {
-    root.setAttribute("data-aronia-static", "");
     const hide = doc.createElement("style");
     hide.textContent = HIDE_HINTS_STYLE;
     doc.head.appendChild(hide);
@@ -533,7 +532,6 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     }
     return () => {
       uninstall();
-      root.removeAttribute("data-aronia-static");
       hide.remove();
     };
   }

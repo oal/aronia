@@ -34,12 +34,12 @@ public sealed partial record Category : IPage<Category>
 [Page("page"), Localized, Display("Page", Description = "A page of text, such as About.")]
 public sealed partial record Page : IPage<Page>
 {
-    [Title, MaxLength(120)]
+    [Title, MaxLength(120), Display(Placeholder = "Give it a heading")]
     public required string Heading { get; init; }
 
-    [MaxLength(300), MultiLine]
+    [MaxLength(300), MultiLine, Display(Placeholder = "Say what it's about in a sentence or two")]
     public string? Summary { get; init; }
 
-    [Display("Text")]
+    [Display("Text", Placeholder = "Start writing, or type / for headings, lists and quotes")]
     public RichText Body { get; init; } = RichText.Empty;
 }

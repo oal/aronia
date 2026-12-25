@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:e35ceced990c6ef59c89f680b6aa145226c2dc16517b8f19130dac5e88bc3ed7",
+  "hash": "sha256:9fd3347ae9d08385b5f537b1863a6b53afef19132a69e9968766648c63a75715",
   "sites": [
     {
       "id": "main",
@@ -333,7 +333,8 @@
           "constraints": {
             "maxLength": 120
           },
-          "builtIn": false
+          "builtIn": false,
+          "placeholder": "Give it a heading"
         },
         {
           "key": "summary",
@@ -347,6 +348,7 @@
             "maxLength": 300
           },
           "builtIn": false,
+          "placeholder": "Say what it's about in a sentence or two",
           "multiLine": true
         },
         {
@@ -365,7 +367,8 @@
           },
           "constraints": {},
           "builtIn": false,
-          "label": "Text"
+          "label": "Text",
+          "placeholder": "Start writing, or type / for headings, lists and quotes"
         }
       ]
     },
@@ -718,8 +721,11 @@
       "menuItem.link": "Lenker til",
       "page": "Side",
       "page.body": "Tekst",
+      "page.body:placeholder": "Begynn \u00e5 skrive, eller skriv / for overskrifter, lister og bokser",
       "page.heading": "Overskrift",
+      "page.heading:placeholder": "Gi det en overskrift",
       "page.summary": "Sammendrag",
+      "page.summary:placeholder": "Si hva det handler om i en setning eller to",
       "page:description": "En side med tekst, for eksempel Om.",
       "photo": "Bilde",
       "photo.alt": "Alternativ tekst",

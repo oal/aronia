@@ -63,6 +63,9 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     private readonly DocumentValidator _validator;
     private readonly Aronia.Storage.IStorage? _storage;
 
+    /// <summary>Tests can watch the read scopes a document's root fields run with.</summary>
+    internal Action<ReadScope>? ObserveReadScope { get; set; }
+
     /// <summary>The most trusted documents kept parsed (and texts kept) before the caches start over.</summary>
     private const int TrustedCacheSize = 4_096;
 
@@ -329,6 +332,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 if (!scopes.TryGetValue(call.Site ?? "", out var scope))
                 {
                     scope = (await scopeFor(call.Site).ConfigureAwait(false)) with { Cache = cache, Budget = budget, View = view };
+                    ObserveReadScope?.Invoke(scope);
                     scopes[call.Site ?? ""] = scope;
                 }
                 sites.Add(scope.Site.Id);

@@ -56,11 +56,20 @@
   <data name="page.heading" xml:space="preserve">
     <value>Overskrift</value>
   </data>
+  <data name="page.heading:placeholder" xml:space="preserve">
+    <value>Gi det en overskrift</value>
+  </data>
   <data name="page.summary" xml:space="preserve">
     <value>Sammendrag</value>
   </data>
+  <data name="page.summary:placeholder" xml:space="preserve">
+    <value>Si hva det handler om i en setning eller to</value>
+  </data>
   <data name="page.body" xml:space="preserve">
     <value>Tekst</value>
+  </data>
+  <data name="page.body:placeholder" xml:space="preserve">
+    <value>Begynn å skrive, eller skriv / for overskrifter, lister og bokser</value>
   </data>
   <data name="post" xml:space="preserve">
     <value>Innlegg</value>

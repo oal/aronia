@@ -5,7 +5,7 @@
 import { editableRef, hintFor, type EditableEntry, type Edit, type FieldHintProps } from "@aronia-cms/preview";
 import { isPreview } from "../dist/components.js";
 
-type Props<O extends EditableEntry | Edit = EditableEntry, A = unknown, B = unknown> = FieldHintProps<O>;
+type Props<O extends EditableEntry | Edit = EditableEntry> = FieldHintProps<O>;
 
 const { of, field } = Astro.props as FieldHintProps<EditableEntry | Edit>;
 const found = isPreview(Astro.locals) ? hintFor(of, String(field)) : null;
