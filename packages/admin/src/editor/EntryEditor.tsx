@@ -10,7 +10,7 @@
 // form stays until the next entry is read. This page holds no rule.
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError, type ProblemError } from "@aronia-cms/client";
@@ -155,7 +155,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
         ? waitingFor(shown.target.entry, shown.target).map((form) => <WaitingNotice key={partKey(form.session.target)} form={form} />)
         : null}
       <EditorLayout pending={!loaded} editorKey={shown.key}>
-        <Editor key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} openedIn={shown.locale} onReload={reload} />
+        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} openedIn={shown.locale} onReload={reload} />
       </EditorLayout>
     </>
   );
@@ -1284,6 +1284,24 @@ function Editor({
     </FormContext.Provider>
   );
 }
+
+/**
+ * The form, kept across renders of the page around it (the breadcrumbs follow the title, which would otherwise render
+ * the whole form a second time on each key press). It subscribes to the session itself.
+ */
+const EditorForEntry = memo(Editor, function sameEditor(a, b) {
+  return (
+    a.initial === b.initial &&
+    a.type === b.type &&
+    a.model === b.model &&
+    a.target.entry === b.target.entry &&
+    a.target.locale === b.target.locale &&
+    a.target.changeset === b.target.changeset &&
+    a.focusField === b.focusField &&
+    a.openedIn === b.openedIn &&
+    a.onReload === b.onReload
+  );
+});
 
 /** A stable callback that always runs the latest `fn` (what the frame holds keeps working as the form re-renders). */
 function useLatest<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {

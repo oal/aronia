@@ -63,6 +63,29 @@ public sealed partial class CodegenTests
         Assert.DoesNotMatch(LooseType(), committed);
     }
 
+    [Fact]
+    public void A_model_in_the_global_namespace_generates_the_same_TypeScript()
+    {
+        const string usings = "using Aronia;\n";
+        const string declarations = """
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public sealed record Seo { public string? Title { get; init; } }
+            public enum Kind { Story, Guide }
+            [Page("article")] public sealed partial record Article : IPage<Article>
+            {
+                [Title] public required string Heading { get; init; }
+                public Seo Seo { get; init; } = new();
+                public Kind Kind { get; init; } = Kind.Story;
+            }
+            """;
+        var global = ModelCompiler.Manifest(usings + declarations);
+        var namespaced = ModelCompiler.Manifest(usings + "namespace Sample.Model;\n" + declarations);
+        Assert.Equal(
+            TypeScriptGenerator.Generate(ManifestLoader.Parse(namespaced, "namespaced")),
+            TypeScriptGenerator.Generate(ManifestLoader.Parse(global, "global")));
+    }
+
     [GeneratedRegex(@"\b(any|unknown)\b")]
     private static partial Regex LooseType();
 }

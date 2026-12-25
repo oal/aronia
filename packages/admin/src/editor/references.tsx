@@ -17,7 +17,7 @@ import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { isObject, isReference, type JsonObject } from "../model/diff.js";
 import { typeLabel } from "../model/form.js";
-import { useForm, type EntryTitle } from "./context.js";
+import { useForm, useFormValueAt, type EntryTitle } from "./context.js";
 import { EntryPicker, type Picked } from "./Picker.js";
 import type { FieldEditorProps } from "./registry.js";
 import { useUnfinished } from "./unfinished.js";
@@ -530,7 +530,7 @@ export function BlobEditor(p: FieldEditorProps) {
   const image = blob !== null && kindOf(blob.mediaType) === "image" && blob.mediaType !== "image/svg+xml";
   const large = useThumbnail(image ? blob.sha256 : null, blob?.mediaType ?? null, 1080);
   const titleField = ctx.model.types.get(ctx.entryType)?.titleField ?? null;
-  const titleValue = titleField ? ctx.valueAt(titleField) : undefined;
+  const titleValue = useFormValueAt(titleField);
   const alt = typeof titleValue === "string" ? titleValue : "";
   const upload = async (picked: File) => {
     setFailure(null);

@@ -7,5 +7,8 @@ dist/
 .vinxi/
 *.user
 .env
-data/
+**/data/blobs/
+**/data/backups/
+**/data/*.db
+**/data/*.db-*
 .astro/
