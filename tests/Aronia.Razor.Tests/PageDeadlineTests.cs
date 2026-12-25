@@ -5,11 +5,11 @@ using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
 using Aronia.Hosting;
-using Aronia.Postgres;
 using Aronia.Query;
 using Aronia.Razor.Tests.Site;
 using Aronia.Storage;
 using Aronia.Testing;
+using Aronia.TestStorage;
 
 namespace Aronia.Razor.Tests;
 
@@ -33,7 +33,7 @@ public sealed class PageDeadlineTests
             configuration: SiteHost.Public,
             more: cms =>
             {
-                cms.Services.AddSingleton<IStorage>(sp => new HangingStorage(sp.GetRequiredService<PostgresStorage>(), hang));
+                cms.Services.AddSingleton<IStorage>(sp => new HangingStorage(TestDb.StorageOf(sp), hang));
             }).SeededAsync();
 
     [Fact]
