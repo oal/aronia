@@ -354,7 +354,7 @@ every language mixes in one list.
   SQLite key refresh makes the keys in C# from the titles its one statement reads. A draft document that exists (not a tombstone) supplies the key, even when its title is null, empty or only
   ignorable characters (null, untitled, when its title has the empty key); only a missing draft document falls through to the published one. A changeset view's entry with no draft document has its title worked out in SQL,
   then its key made in C# before the title sort's page statement.
-- The startup marker is `system_keys.sort.keys` = `v{SortKeys.Version}:sys.title|type:field,…;…`, naming every type's sortable text fields (sorted).
+- The startup marker is `system_keys.sort.keys` = `v{SortKeys.Version}:sys.title|type:field,…;…|blankTitle=none`, naming every type's sortable text fields (sorted) and the title rule (#669).
   `SortKeysStartup` runs after the schema plan, in a transaction of its own, and compares the marker with the applied model's; when they differ it recomputes
   every row of the three tables in batches of 1 000 (reading each type's own title and sortable fields) and refreshes `entry_find_keys` in batches of 1 000. Postgres holds an
   advisory lock, so one host rebuilds and the next waits and finds the marker; SQLite's single writer takes turns likewise. Its commands have no timeout. An interrupted

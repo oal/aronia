@@ -29,11 +29,11 @@ export function titleFields(type: TitleType): string[] {
     .map((f) => f.key);
 }
 
-/** The title fields give: the `[Title]` field's text as it is, else the first other text field that isn't blank, else null. */
+/** The title fields give: the `[Title]` field's text as it is when it isn't blank, else null; without one, the first other text field that isn't blank, else null. */
 export function titleOf(type: TitleType, fields: JsonObject): string | null {
   if (type.titleField !== null) {
     const value = fields[type.titleField];
-    return typeof value === "string" ? value : null;
+    return typeof value === "string" && !isBlank(value) ? value : null;
   }
   for (const key of titleFields(type)) {
     const value = fields[key];

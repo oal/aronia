@@ -2308,8 +2308,6 @@ export async function hintsFlow({ browser, host, storageState, out, dev, article
     const published = await (await fetch(`${previewSite}${path}`)).text();
     if (published.includes("aronia-hint") || published.includes("data-aronia-hint")) fail(`the published page ${path} carries hint markup`);
   }
-  // Its text back, so the lists of the flows after this one hold no entry with an empty title.
-  await asDev("PATCH", `entries/${id}`, { locale: "en", set: { heading: "Hints page", summary: "Temporary summary.", body: md("Temporary text.") } });
   ok("comparison frames and static pictures carry hints hidden by their overlay's sheet; published pages carry none");
   ok(`field hints work in the browser; ${written.length} screenshots in ${out}`);
   return written;

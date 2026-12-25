@@ -49,6 +49,25 @@ public sealed class TitleFixtureTests
         Assert.Equal((string?)item["title"], EntryLoader.Title(schema, item["fields"]!.AsObject()));
     }
 
+    [Fact]
+    public void An_asset_with_a_blank_title_goes_by_its_file_name()
+    {
+        var manifest = new JsonObject
+        {
+            ["formatVersion"] = 1, ["hash"] = "sha256:asset-title",
+            ["sites"] = JsonNode.Parse("""[ { "id": "main", "locales": ["en"], "defaultLocale": "en", "urlStrategy": "localePrefix" } ]"""),
+            ["types"] = new JsonArray(new JsonObject
+            {
+                ["key"] = "image", ["name"] = "Image", ["kind"] = "asset", ["assetKind"] = "image", ["titleField"] = "title",
+                ["fields"] = new JsonArray(JsonNode.Parse("""{ "key": "title", "kind": "text" }"""), JsonNode.Parse("""{ "key": "blob", "kind": "blob" }""")),
+            }),
+        };
+        var type = ContentSchema.Parse(manifest.ToJsonString()).FindType("image")!;
+
+        Assert.Equal("photo.jpg", EntryLoader.Title(type, new JsonObject { ["title"] = " \t\n", ["blob"] = new JsonObject { ["name"] = "photo.jpg" } }));
+        Assert.Null(EntryLoader.Title(type, new JsonObject { ["title"] = "  ", ["blob"] = new JsonObject() }));
+    }
+
     private static JsonNode Load()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

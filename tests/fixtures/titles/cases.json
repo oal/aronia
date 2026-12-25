@@ -1,5 +1,5 @@
 {
-  "about": "An entry's title (sys.title): the [Title] field's text as it is; for a type without one, the first text field with a value that isn't blank (spaces, tabs and line breaks), among the text fields that aren't retired and that every reader gets (no visibility, no required permission), in the type's order; else null. An asset type's other fields never name it (the core names an asset without a title by its file). The core's EntryLoader.Title (TitleFixtureTests) and the admin's titleOf (title.test.ts) both run these. Fields are written as the manifest writes them.",
+  "about": "An entry's title (sys.title): the [Title] field's text as it is when it isn't blank (spaces, tabs and line breaks), else null (no other field stands in); for a type without one, the first text field with a value that isn't blank, among the text fields that aren't retired and that every reader gets (no visibility, no required permission), in the type's order; else null. An asset type's other fields never name it (the core names an asset without a title by its file). The core's EntryLoader.Title (TitleFixtureTests) and the admin's titleOf (title.test.ts) both run these. Fields are written as the manifest writes them.",
   "cases": [
     {
       "name": "the [Title] field",
@@ -23,7 +23,7 @@
       "title": "Ada"
     },
     {
-      "name": "a blank [Title] field stays blank: no other field stands in",
+      "name": "a blank [Title] field is no title: no other field stands in",
       "type": {
         "titleField": "name",
         "fields": [
@@ -41,7 +41,23 @@
         "lead": "A lead",
         "name": "  "
       },
-      "title": "  "
+      "title": null
+    },
+    {
+      "name": "the [Title] field is kept as it is, padding included",
+      "type": {
+        "titleField": "name",
+        "fields": [
+          {
+            "key": "name",
+            "kind": "text"
+          }
+        ]
+      },
+      "fields": {
+        "name": "  Padded "
+      },
+      "title": "  Padded "
     },
     {
       "name": "a missing [Title] field is no title",
