@@ -322,6 +322,15 @@ public sealed class EntityFrameworkBridgeTests
         Assert.Equal(1, await (from d in pages let price = d.Field(p => p.Price) where price == 19.9m select d).CountAsync(Ct));
         Assert.Equal(1, await pages.CountAsync(d => (d.Field(p => (decimal?)p.Price) ?? 0m) == 19.9m, Ct));
         Assert.Equal(19.9m, await pages.Select(d => d.Field(p => p.Price)).SingleAsync(Ct));
+        // No arithmetic or function on them either: SQLite would compute with floats, and Postgres fails in the database.
+        Assert.Throws<NotSupportedException>(() => pages.Select(d => d.Field(p => p.Price) * 3).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.Where(d => d.Field(p => p.Price) + 1m == 20.9m).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.Where(d => -d.Field(p => p.Price) == -19.9m).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.Where(d => d.Field(p => p.Price) % 2 == 1.9m).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.Where(d => (double)d.Field(p => p.Price) == 19.9).ToQueryString());
+        Assert.Equal(1, await pages.CountAsync(d => d.Field(p => (decimal?)p.Price) != null, Ct));
+        Assert.Single(await pages.Select(d => d.Field(p => p.Price)).Distinct().ToListAsync(Ct));
+        Assert.Equal(1, await pages.GroupBy(d => d.Field(p => p.Price)).Select(g => g.Count()).SingleAsync(Ct));
         // Other scalars still sort.
         Assert.Single(await pages.OrderBy(d => d.Field(p => p.ReadingMinutes)).ToListAsync(Ct));
 
