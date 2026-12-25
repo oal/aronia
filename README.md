@@ -31,7 +31,7 @@ Model content as C# records on PostgreSQL or SQLite, render in Razor or go headl
 Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) (plus Podman or Docker for PostgreSQL, and Node.js 22+ for JavaScript front ends).
 
 ```sh
-dotnet new install Aronia.Templates@0.1.0-preview.20
+dotnet new install Aronia.Templates@0.1.0-preview.21
 dotnet new aronia -n Example --frontend razor   # or tanstack (default), astro, none
 cd Example && aspire run                        # or: dotnet aronia dev
 ```
