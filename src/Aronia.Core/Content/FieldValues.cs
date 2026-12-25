@@ -561,6 +561,7 @@ public static class FieldValues
         }
     }
 
+    /// <summary>
     /// Why a text doesn't have a <c>[Format]</c> (docs/spec/04-schema.md#editor-and-query-metadata), or null when it does:
     /// <c>email</c> is one <c>@</c> with text on both sides, a dot in the domain and no whitespace; <c>url</c> an absolute
     /// <c>https</c> or <c>http</c> URL with a host; <c>color</c> <c>#rgb</c> or <c>#rrggbb</c> in hexadecimal. Linear in the text.

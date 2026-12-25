@@ -578,6 +578,34 @@ public sealed class StartingContentTests
     }
 
     [Fact]
+    public void A_type_derived_from_another_entry_type_has_its_own_or_none()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("thing")]
+            public partial record Thing : IEntry
+            {
+                public static StartingContent<Thing> StartingContent { get; } = StartingContent.For<Thing>().Set(t => t.Name, "Thing");
+                [Title] public required string Name { get; init; }
+            }
+            [Entry("own")]
+            public sealed partial record Own : Thing
+            {
+                public static new StartingContent<Own> StartingContent { get; } = StartingContent.For<Own>().Set(t => t.Name, "Own");
+            }
+            [Entry("none")]
+            public sealed partial record None : Thing;
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("""{"name":"Thing"}""", Manifest(run).FindType("thing")!.Manifest.StartingContent!.ToJsonString());
+        Assert.Equal("""{"name":"Own"}""", Manifest(run).FindType("own")!.Manifest.StartingContent!.ToJsonString());
+        Assert.Null(Manifest(run).FindType("none")!.Manifest.StartingContent);
+    }
+
+    [Fact]
     public void Reads_an_expression_bodied_property_and_named_arguments()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """

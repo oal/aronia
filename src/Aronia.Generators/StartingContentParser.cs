@@ -30,20 +30,21 @@ internal static class StartingContentParser
     public static ParsedStartingContent Parse(INamedTypeSymbol type, Compilation compilation, List<FieldModel> fields, List<FieldModel> computed,
         List<DiagnosticInfo> diagnostics)
     {
-        for (var baseType = type.BaseType; baseType is not null && baseType.SpecialType != SpecialType.System_Object; baseType = baseType.BaseType)
-        {
-            if (baseType.GetMembers("StartingContent").FirstOrDefault(m => m.IsStatic) is { } inherited)
-            {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent,
-                    inherited.Locations.FirstOrDefault() ?? type.Locations.FirstOrDefault(), type.Name,
-                    $"starting content is declared on the base type '{baseType.Name}'; declare the static StartingContent property on '{type.Name}' itself"));
-                return new ParsedStartingContent(null, LocationInfo.From(inherited.Locations.FirstOrDefault() ?? type.Locations.FirstOrDefault()), default);
-            }
-        }
         var members = type.GetMembers("StartingContent");
         var statics = members.Where(m => m.IsStatic).ToList();
         if (statics.Count == 0)
         {
+            // On an abstract base it would be for no type at all. A concrete base's is that type's own, and isn't inherited.
+            for (var baseType = type.BaseType; baseType is not null && baseType.SpecialType != SpecialType.System_Object; baseType = baseType.BaseType)
+            {
+                if (baseType.IsAbstract && baseType.GetMembers("StartingContent").FirstOrDefault(m => m.IsStatic) is { } inherited)
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent,
+                        inherited.Locations.FirstOrDefault() ?? type.Locations.FirstOrDefault(), type.Name,
+                        $"starting content is declared on the base type '{baseType.Name}'; declare the static StartingContent property on '{type.Name}' itself"));
+                    return new ParsedStartingContent(null, LocationInfo.From(inherited.Locations.FirstOrDefault() ?? type.Locations.FirstOrDefault()), default);
+                }
+            }
             // An instance field or property named StartingContent is just a content field.
             return new ParsedStartingContent(null, null, default);
         }
