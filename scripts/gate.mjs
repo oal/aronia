@@ -12,7 +12,7 @@ import {
   looksSeededSource, looksSeededMessage, displayNameFilter, missingRequiredTests, summarize, formatSummaryTable,
   testArguments, mayRunFullGate,
 } from "./gate-lib.mjs";
-const LOCK_FD = 9, DEFAULT_SLOTS = 3, DEFAULT_MIN_MEMORY = 16 * 1024 ** 3, DEFAULT_STOP_GRACE_MS = 60_000;
+const LOCK_FD = 9, DEFAULT_SLOTS = 3, DEFAULT_MIN_MEMORY = 16 * 1024 ** 3, DEFAULT_MIN_GROUP_MEMORY = 8 * 1024 ** 3, DEFAULT_STOP_GRACE_MS = 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const closeQuietly = (fd) => { try { if (fd !== null && fd !== undefined) fs.closeSync(fd); } catch { /* closed */ } };
 const lockStdio = (fd) => { const s = Array(LOCK_FD).fill("ignore"); s[2] = "pipe"; s[LOCK_FD] = fd; return s; };
@@ -225,19 +225,81 @@ function readMemory(options) {
   } catch { /* not Linux */ }
   return os.freemem();
 }
-const memoryOk = (ctx) => {
-  const min = ctx.options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
-  return min <= 0 || readMemory(ctx.options) >= min;
-};
+/**
+ * The folder of this process's control group and the mount it is in, or null. In a container with a cgroup namespace of its own (toolbox, distrobox) the
+ * path starts above the namespace's root ("/../../app.slice/…"), and so does the root of the host's mount: the levels between them are looked up.
+ */
+export function findMemoryGroup(mountinfo, cgroup) {
+  const own = /^0::(\/.*)$/m.exec(cgroup)?.[1];
+  if (!own) return null;
+  const split = (p) => { const parts = p.split("/").filter(Boolean); const ups = parts.filter((x) => x === "..").length; return { ups, names: parts.slice(ups) }; };
+  const { ups, names } = split(own);
+  for (const line of mountinfo.split("\n")) {
+    const [before, after] = line.split(" - ");
+    if (!after?.startsWith("cgroup2 ")) continue;
+    const fields = before.split(" "), mount = fields[4], root = split(fields[3]);
+    // The mount holds the group when its root is above it: by as many names in common, or by levels whose names the namespace hides.
+    if (root.ups === ups ? root.names.some((n, i) => names[i] !== n) : root.ups < ups || root.names.length > 0) continue;
+    let folders = [mount];
+    for (let level = ups; level < root.ups; level++) {
+      folders = folders.flatMap((f) => { try { return fs.readdirSync(f, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(f, d.name)); } catch { return []; } });
+    }
+    const rest = names.slice(root.names.length);
+    const found = folders.map((f) => path.join(f, ...rest)).filter((f) => fs.existsSync(path.join(f, "cgroup.procs")));
+    if (found.length === 1) return { mount, folder: found[0] };
+  }
+  return null;
+}
+/**
+ * What is left before a limit on this process's control group, or on one above it, slows it down (memory.high) or ends it (memory.max), and how much a step
+ * needs there: at the level that is shortest of it, or null without a limit. What the kernel can take back (files in its cache, reclaimable slab) doesn't
+ * count as used. The computer can have plenty free meanwhile: a desktop's memory guard (systemd-oomd) then ends whole sessions, the gate's among them.
+ */
+export function groupMemory({ mount, folder }) {
+  let shortest = null;
+  for (let f = folder; f.startsWith(mount); f = path.dirname(f)) {
+    try {
+      const read = (name) => fs.readFileSync(path.join(f, name), "utf8").trim();
+      const limit = Math.min(...["memory.high", "memory.max"].map((n) => (read(n) === "max" ? Infinity : Number(read(n)))));
+      if (Number.isFinite(limit)) {
+        const reclaimable = [...read("memory.stat").matchAll(/^(?:inactive_file|active_file|slab_reclaimable) (\d+)$/gm)].reduce((sum, m) => sum + Number(m[1]), 0);
+        const available = limit - Math.max(0, Number(read("memory.current")) - reclaimable);
+        // Half of a small limit: a step must be able to start where nothing else runs.
+        const min = Math.min(DEFAULT_MIN_GROUP_MEMORY, limit / 2);
+        if (!shortest || available - min < shortest.available - shortest.min) shortest = { available, min };
+      }
+    } catch { /* the root has no such files */ }
+    if (f === mount) break;
+  }
+  return shortest;
+}
+let ownGroup;
+export function readGroup(options = {}, read = (name) => fs.readFileSync(name, "utf8")) {
+  if (options.groupMemory) return options.groupMemory();
+  if (options.availableMemoryBytes) return null;
+  if (ownGroup === undefined) {
+    try { ownGroup = findMemoryGroup(read("/proc/self/mountinfo"), read("/proc/self/cgroup")); } catch { ownGroup = null; }
+  }
+  return ownGroup && groupMemory(ownGroup);
+}
+/** What a step waits for, or null when there is memory for it. */
+function memoryShortage(options) {
+  const min = options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
+  if (min <= 0) return null;
+  const available = readMemory(options);
+  if (available < min) return { available, min, where: "" };
+  const group = readGroup(options);
+  return group && group.available < group.min ? { ...group, where: " within this session's memory limit" } : null;
+}
+const memoryOk = (ctx) => !memoryShortage(ctx.options);
 async function waitForMemory(ctx, stepName) {
-  const min = ctx.options.minMemoryBytes ?? DEFAULT_MIN_MEMORY;
   let announced = false;
   while (!ctx.stop.stopped) {
-    const available = min <= 0 ? min : readMemory(ctx.options);
-    if (min <= 0 || available >= min) return true;
+    const shortage = memoryShortage(ctx.options);
+    if (!shortage) return true;
     if (!announced) {
       announced = true;
-      ctx.write(`Waiting for memory for ${stepName}: ${(available / 1024 ** 3).toFixed(1)} GB available, need ${(min / 1024 ** 3).toFixed(1)} GB\n`);
+      ctx.write(`Waiting for memory for ${stepName}: ${(shortage.available / 1024 ** 3).toFixed(1)} GB available${shortage.where}, need ${(shortage.min / 1024 ** 3).toFixed(1)} GB\n`);
     }
     await new Promise((resolve) => {
       let off = () => {};
