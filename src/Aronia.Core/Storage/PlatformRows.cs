@@ -321,8 +321,19 @@ public interface IPlatformStore
     /// <summary>Keeps a job's state for its next run (a job the scheduler registered; nothing otherwise).</summary>
     ValueTask SetJobStateAsync(string name, JsonObject? state, DateTimeOffset now, CancellationToken ct);
 
-    /// <summary>Moves a due job's schedule to <paramref name="next"/>; true when this caller took the slot (so it queues the run).</summary>
+    /// <summary>
+    /// Moves a due job's schedule to <paramref name="next"/>; true when this caller should queue the run: the slot was
+    /// due and no scheduled run of the job that has never been attempted (<c>state = 'queued'</c> and
+    /// <c>attempts = 0</c>) is waiting. A due slot with such a run moves the schedule on and returns false, so a slow
+    /// job's slots don't pile up; a run waiting for a retry (<c>attempts &gt; 0</c>) doesn't skip the slot.
+    /// </summary>
     ValueTask<bool> TakeScheduledSlotAsync(string name, DateTimeOffset now, DateTimeOffset? next, CancellationToken ct);
+
+    /// <summary>
+    /// Whether a run is runnable now under the same rules as <see cref="ClaimJobRunAsync"/> (a queued run that is due,
+    /// or a running run whose lease has expired, and whose concurrency key is free). A read: nothing is claimed.
+    /// </summary>
+    ValueTask<bool> HasRunnableJobRunAsync(TimeProvider clock, CancellationToken ct);
 
     ValueTask InsertJobRunAsync(JobRunRow run, CancellationToken ct);
 

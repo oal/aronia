@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Host;
 using Aronia.Cli.Output;
 
 namespace Aronia.Cli.Commands;
@@ -371,18 +372,14 @@ internal static class ContentCommands
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
             // The layer is the write target's, as for writes: --changeset, else aronia cs use, else an agent's own changeset.
-            var target = parse.GetValue(changeset) ?? (parse.GetValue(shared) ? "shared" : connection.Target);
-            if (target is null && connection.Context.IsAgent)
-            {
-                target = await ChangesetCommands.AgentChangesetAsync(connection, ct).ConfigureAwait(false);
-            }
+            var target = await ChangesetForReadAsync(connection, parse.GetValue(changeset), parse.GetValue(shared), ct).ConfigureAwait(false);
             // entries.whereUsed answers a page at a time: follow its cursor to the end.
             var items = new JsonArray();
             string? cursor = null;
             do
             {
                 var input = new JsonObject { ["entry"] = parse.GetValue(reference), ["limit"] = 200 };
-                if (target is not null and not "shared")
+                if (target is not null)
                 {
                     input["changeset"] = target;
                 }
@@ -495,7 +492,10 @@ internal static class ContentCommands
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
             var entry = parse.GetValue(reference)!;
-            var read = await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = entry }, new ExecOptions(), ct).ConfigureAwait(false);
+            var target = await ChangesetForReadAsync(connection, parse.GetValue(changeset), parse.GetValue(shared), ct).ConfigureAwait(false);
+            var readInput = new JsonObject { ["entry"] = entry };
+            Put(readInput, "changeset", target);
+            var read = await Exec.RunAsync(connection, "entries.get", readInput, new ExecOptions(), ct).ConfigureAwait(false);
             var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
             var manifestType = FieldValues.Type(schema, (string?)read.Data?["type"] ?? "");
             var input = new JsonObject { ["entry"] = entry, ["set"] = FieldValues.Parse(context, manifestType, parse.GetValue(fields) ?? [], parse.GetValue(markdown), parse.GetValue(html)) };
@@ -505,6 +505,20 @@ internal static class ContentCommands
             return Exec.Print(output(), result.Data, text: WriteText(result.Data));
         });
         return command;
+    }
+
+    /// <summary>
+    /// The changeset a read of a write's layer goes through: <c>--changeset</c>, none with <c>--shared</c>, the current
+    /// write target, else an agent's own open changeset. Null for the shared draft.
+    /// </summary>
+    internal static async Task<string?> ChangesetForReadAsync(Connection connection, string? changeset, bool shared, CancellationToken ct)
+    {
+        var target = changeset ?? (shared ? "shared" : connection.Target);
+        if (target is null && (await connection.MetaAsync(ct).ConfigureAwait(false)).Actor.Agent)
+        {
+            target = await ChangesetCommands.AgentChangesetAsync(connection, ct).ConfigureAwait(false);
+        }
+        return target is null or "shared" ? null : target;
     }
 
     private static Command Move(CliContext context, Func<CliOutput> output)

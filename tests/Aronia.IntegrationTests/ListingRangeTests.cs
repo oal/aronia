@@ -202,6 +202,81 @@ public sealed class ListingRangeTests
         Assert.DoesNotContain("jit", pages[1], StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Two or more <c>ancestor</c> terms raise Postgres' estimate past <c>jit_above_cost</c> (#710), so an ancestor
+    /// listing, its count and its preview-stack form all run without JIT, in the same batch as the listing.
+    /// </summary>
+    [Fact]
+    public async Task An_ancestor_listing_is_read_without_jit()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres' JIT.");
+        await using var host = await Hosts.StartAsync();
+        var schema = host.Services.GetRequiredService<QueryEngine>().Schema;
+        var store = host.Services.GetRequiredService<IStorage>().Query;
+        var database = new NpgsqlConnectionStringBuilder(host.ConnectionString).Database
+            ?? throw new InvalidOperationException("The test connection string names no database.");
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var a = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a", "A", site: "main", parent: root));
+        var b = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b", "B", site: "main", parent: root));
+        var types = schema.Types.Where(t => t.CanBeEntry).ToList();
+        var where = QueryParser.ParseWhere(new JsonObject
+        {
+            ["or"] = new JsonArray(
+                new JsonObject { ["ancestor"] = new JsonObject { ["eq"] = a } },
+                new JsonObject { ["ancestor"] = new JsonObject { ["eq"] = b } }),
+        }, types);
+        DocumentQuery Query(ReadSource source, bool count) => new(source, "main", ["en"], null, where,
+            QueryParser.ParseSort("-publishedAt", types), null, Limit)
+        {
+            Count = count,
+        };
+
+        var published = Query(ReadSource.Published, false);
+        Assert.Null(published.RangeTypes);
+        var sent = await PagesSentAsync(database, async () => await store.QueryDocumentsAsync(published, Ct));
+        Assert.Single(sent);
+        Assert.StartsWith("SELECT set_config('jit', 'off', true)", sent[0], StringComparison.Ordinal);
+
+        // The count beside it runs in the same batch, under the same setting.
+        var counted = await PagesSentAsync(database, async () => await store.QueryDocumentsAsync(Query(ReadSource.Published, true), Ct));
+        Assert.Single(counted);
+        Assert.StartsWith("SELECT set_config('jit', 'off', true)", counted[0], StringComparison.Ordinal);
+        Assert.Contains("count(*)", counted[0], StringComparison.Ordinal);
+
+        // A preview stack walks its tree the same way, and gets the same setting.
+        var stack = await PagesSentAsync(database, async () => await store.QueryDocumentsAsync(Query(new StackSource([StackSource.SharedLayer]), false), Ct));
+        Assert.Single(stack);
+        Assert.StartsWith("SELECT set_config('jit', 'off', true)", stack[0], StringComparison.Ordinal);
+
+        // Counts by value already run without JIT; keep it so.
+        var counts = await PagesSentAsync(database, async () =>
+            await store.CountValuesAsync(new ValueCountQuery(Query(ReadSource.Published, false), schema.FindType("landingPage")!.FindField("featured")!), Ct));
+        Assert.Single(counts);
+        Assert.Contains("SET LOCAL jit = off", counts[0], StringComparison.Ordinal);
+    }
+
+    private static async Task<List<string>> PagesSentAsync(string database, Func<Task> run)
+    {
+        var sent = new ConcurrentQueue<string>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Npgsql",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if ((activity.GetTagItem("db.namespace") ?? activity.GetTagItem("db.name")) is string name && name.Split('|')[0] == database
+                    && (activity.GetTagItem("db.query.text") ?? activity.GetTagItem("db.statement")) is string text
+                    && text.Contains("LIMIT", StringComparison.Ordinal) && text.Contains("published_documents", StringComparison.Ordinal))
+                {
+                    sent.Enqueue(text);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        await run();
+        return [.. sent];
+    }
+
     /// <summary>As many shared tags as pages, published over the same time, half of them in nb too.</summary>
     private static Task SeedSharedAsync(AroniaTestHost host) => LatencyBenchmark.ExecuteAsync(host, $$"""
         SET search_path = aronia;

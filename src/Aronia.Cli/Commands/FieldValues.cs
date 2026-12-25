@@ -14,6 +14,14 @@ namespace Aronia.Cli.Commands;
 /// </summary>
 internal static class FieldValues
 {
+    /// <summary>The field kinds <see cref="Value"/> has a rule for; a kind from a newer host is sent as text.</summary>
+    internal static readonly IReadOnlySet<string> KnownKinds = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "", "richText", "number", "boolean", "refs",
+        "list", "object", "objects", "components", "component", "link", "geo", "json", "asset",
+        "text", "slug", "enum", "date", "time", "instant", "decimal", "ref", "blob",
+    };
+
     /// <summary>The host's schema manifest (<c>schema.get</c>), cached by its hash.</summary>
     public static async Task<SchemaManifest> SchemaAsync(Connection connection, CancellationToken cancellationToken)
     {
@@ -90,7 +98,7 @@ internal static class FieldValues
         return set;
     }
 
-    private static JsonNode? Value(string kind, string text, bool markdown, bool html, string path)
+    internal static JsonNode? Value(string kind, string text, bool markdown, bool html, string path)
     {
         if (text.Length == 0)
         {
@@ -117,9 +125,10 @@ internal static class FieldValues
                 };
             case "refs":
                 return text.TrimStart().StartsWith('[') ? Json(text, path) : new JsonArray([.. text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(id => (JsonNode)id)]);
-            case "list" or "object" or "components" or "component" or "link" or "geo" or "json" or "asset":
+            case "list" or "object" or "objects" or "components" or "component" or "link" or "geo" or "json" or "asset":
                 var trimmed = text.TrimStart();
                 return trimmed.StartsWith('{') || trimmed.StartsWith('[') ? Json(text, path) : JsonValue.Create(text);
+            case "" or "text" or "slug" or "enum" or "date" or "time" or "instant" or "decimal" or "ref" or "blob":
             default:
                 return JsonValue.Create(text);
         }

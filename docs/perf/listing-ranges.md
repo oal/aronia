@@ -94,8 +94,56 @@ for each range × term: 4 ranges × 320 date terms took 22 ms, 24 ranges × 320 
 `ancestor` is a walk of the tree that every range makes, so it counts 8.
 
 **JIT** is off for merged statements. Their estimates are far above what they read: with 24 ranges and 50 `ancestor` terms at 20 000 pages (before
-the bounds) the statement took 84 s with JIT and about 1 s without. The one statement over every match has the same trouble with `ancestor` filters (0.6–3 s with
-JIT at 20 000 pages, under 0.2 s without); that is as it was and isn't changed here.
+the bounds) the statement took 84 s with JIT and about 1 s without. Listings filtered by an `ancestor` run without JIT too, merged or not
+(#710): see [Listings filtered by ancestor](#listings-filtered-by-ancestor-710) below.
+
+## Listings filtered by ancestor (#710)
+
+On Postgres a listing filtered by two or more `ancestor` terms had an estimate far above what it reads, past
+`jit_above_cost`. The statement was compiled for seconds, and with enough terms the read ended in `queryTimeout`.
+Ancestor-filtered listings now add `set_config('jit', 'off', true)` to the same batch, as merged listings do. The
+setting is local to the batch's transaction, which is the count's explicit transaction when there is one and the
+batch's implicit one otherwise. It never stays on the pooled connection. Measured on one connection outside a
+transaction: inside the batch `current_setting('jit')` was `off`, and the next statement saw `on` again.
+
+20 000 pages under 20 sections, half of them also in `nb`, with `BilingualTestModel` and `LatencyBenchmark.SeedAsync` /
+`SeedVariantsAsync`, then `ANALYZE`. 20 rows, newest first, anonymous. Planning plus execution is the median of 5 raw
+statements in ms; HTTP is the median of 5 requests in ms, with the statuses in 5 runs where any failed. Before is
+`main` at 36a8c789c; after is this branch. Machine load varied between runs, so compare JIT on with JIT off and HTTP
+before with HTTP after.
+
+| Listing | `ancestor` terms | JIT on | JIT off, after | HTTP before | HTTP after |
+|---|---|---|---|---|---|
+| no type, `en` | 1 | 12.3 | 11.0 | 13.3 | 24.8 |
+| | 2 | 288 | 26.0 | 322 | 38.2 |
+| | 10 | 1 249 | 88.5 | 1 128 | 101 |
+| | 50 | >5 000, timeout | 153 | 4 888 (1 of 5: 503 `queryTimeout`) | 150 |
+| `landingPage`, `nb` | 2 | 19.1 | 29.1 | 14.7 | 29.4 |
+| | 50 | >5 000, timeout | 201 | 3 170 | 201 |
+| no type, `nb` | 10 | 2 302 | 153 | 1 215 | 124 |
+| | 50 | >5 000, timeout | 152 | 5 008 (3 of 5: 503 `queryTimeout`) | 119 |
+| `landingPage`, `en` | 50 | 86.6 | 51.8 | 62.9 | 50.0 |
+
+The issue's base was `main` at 1a8f4b19e, before #688. There `landingPage` in `nb` with 2 terms was one statement and
+compiled (271 ms with JIT, 48 ms without). On this branch's base that query is merged: 2 ranges × 17 filter terms = 34,
+within the bound of 64. It was not compiled before this change either. 50 terms is 2 ranges × 401 filter terms, over
+the bound, so it stayed one statement and was compiled. `landingPage` in `en` is never compiled: its cost is 17 472,
+below `jit_above_cost` (100 000 by default).
+
+The estimate for no type in `en` went from 1 165 with one term to 673 227 with two, 3 342 880 with 10 and 16 656 180 with
+50. `landingPage` in `en` with 50 terms was estimated at 17 472.
+
+- **The count beside a listing** (`count=exact`) runs in the same batch, under the same setting. The count statement for
+  no type in `en` with two terms took 182 ms with JIT (compiled) and 13.7 ms without it.
+- **`entries/counts`** (`CountValuesAsync`) already ran with `SET LOCAL jit = off` before every count, so it had no
+  JIT problem and is unchanged. Its test now also covers an `ancestor` filter.
+- **Preview stacks filtered by `ancestor`** already ran with `SET LOCAL jit = off` since commit 431a37b1a. They now use
+  the same batch-local `set_config` as every other ancestor listing. HTTP with two terms was 29.4 ms after the change,
+  without JIT, and no explicit transaction is opened just for the setting.
+
+Tests: `ListingRangeTests.An_ancestor_listing_is_read_without_jit` checks the setting sent for a published listing,
+its count, a preview stack and value counts. `ReadConnectionTests.A_read_leaves_its_connection_as_it_found_it` checks
+that an ancestor listing and its count leave the pooled connection's settings unchanged.
 
 ## Worst cases of a merge
 
