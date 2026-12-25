@@ -54,7 +54,8 @@ const NOT_OFFERED: CreationTarget = { offered: false, possibleSites: [], site: n
 /**
  * What creating an entry of `type` from `place` offers and sends:
  *
- * - A type that may be shared never gets a site, and keeps the locale main sent.
+ * - A type that may be shared never gets a site. A localized one gets the place's (or the open form's) locale, else
+ *   the default locale of the place's site.
  * - A type that needs a site has as possible sites those it allows that the person can see. A reference in an entry
  *   of a site has only that entry's site (and is not offered if the type isn't allowed there, or once the site list has
  *   loaded without it; while it loads the entry's site is kept). From the palette with a site in the switcher, only
@@ -63,8 +64,7 @@ const NOT_OFFERED: CreationTarget = { offered: false, possibleSites: [], site: n
  *   site when it is still possible. No possible site: not offered.
  * - A required reference in a shared entry offers only types that may be shared.
  * - A localized entry in a site keeps the place's locale when it is created in the place's site and that site has it;
- *   otherwise it uses the created site's default. A reference uses the open form's locale under the same condition,
- *   and a shared type keeps main's locale.
+ *   otherwise it uses the created site's default. A reference uses the open form's locale under the same condition.
  */
 export function creationTarget(input: CreationInput): CreationTarget {
   const { type, place, sites, sitesLoaded = true, pickedSite = null } = input;

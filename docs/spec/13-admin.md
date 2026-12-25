@@ -190,7 +190,8 @@ cards and in the changeset site chips: the site's favicon, else its letters on i
 - **Types by site:** a type with `[AllowedIn]` (the manifest's `allowedSites`, `TypeDef.sites`) is offered only in
   its sites: the Content index, New page and New child page in the tree, and the palette's New … . One rule chooses
   where a new entry is offered, which site is sent and its locale (`creationTarget` in `model/create.ts`). A type
-  that may be shared is always created without a site, and keeps the locale main sent. A type that needs a site (a
+  that may be shared is always created without a site, in the place's or the open form's locale, else the default
+  locale of the place's site (the palette's locale is the default of the site last chosen). A type that needs a site (a
   page, a singleton, a redirect, or one with `[AllowedIn]`) is offered only where it has a possible site. From a type
   list or the palette under All sites, the possible sites are those the type allows that `sites.list` has; with a site
   chosen in the switcher, the palette offers only types allowed there. From a reference field on an entry of a site,
