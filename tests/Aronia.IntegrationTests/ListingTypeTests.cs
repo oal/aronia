@@ -17,12 +17,14 @@ public sealed class ListingTypeTests
     private static Task<AroniaTestHost> StartAsync() =>
         AroniaTestHost.StartAsync<BilingualTestModel>(cms => cms.AddSite<BilingualMainSite>().AddSite<DocsSite>());
 
+    /// <summary>In pages of more than one too: with one row a page, the cursor steps over a row that comes again.</summary>
     [Theory]
-    [InlineData("landingPage,landingPage")]
+    [InlineData("landingPage,landingPage", 1)]
+    [InlineData("landingPage,landingPage", 3)]
     // label is tag's former key.
-    [InlineData("tag,label")]
-    [InlineData("landingPage,tag,label,landingPage")]
-    public async Task A_type_named_twice_lists_its_entries_once(string types)
+    [InlineData("tag,label", 3)]
+    [InlineData("landingPage,tag,label,landingPage", 3)]
+    public async Task A_type_named_twice_lists_its_entries_once(string types, int limit)
     {
         // nb falls back to en, so the page is merged.
         await using var host = await StartAsync();
@@ -40,7 +42,7 @@ public sealed class ListingTypeTests
         string? cursor = null;
         do
         {
-            var page = (await host.Query.GetJson($"entries?site=main&locale=nb&type={types}&limit=1&count=exact" + (cursor is null ? "" : $"&cursor={cursor}")))
+            var page = (await host.Query.GetJson($"entries?site=main&locale=nb&type={types}&limit={limit}&count=exact" + (cursor is null ? "" : $"&cursor={cursor}")))
                 .Expect(HttpStatusCode.OK).Json;
             Assert.Equal(expected, (long)page["total"]!);
             seen.AddRange(page["items"]!.AsArray().Select(i => (string)i!["id"]!));

@@ -260,9 +260,9 @@ public sealed record DocumentQuery(
 
     /// <summary>
     /// The most index ranges (types × locales of the chain × scopes) a page is merged from. Planning grows with each, by about 0.15 ms on
-    /// Postgres, which only a large site gets back (docs/perf/listing-ranges.md).
+    /// Postgres (more behind a cursor), which a site of a thousand pages or more gets back (docs/perf/listing-ranges.md).
     /// </summary>
-    public const int MaxRanges = 12;
+    public const int MaxRanges = 8;
 
     /// <summary>
     /// The most ranges × filter terms (<see cref="FilterTerms"/>) a page is merged with. Every range has its own copy of the filter (on

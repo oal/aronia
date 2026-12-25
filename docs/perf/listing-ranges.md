@@ -8,7 +8,7 @@ already read their index.
 ## Before and after
 
 Pages with `en` documents and, for every other one, `nb` ones, Release, `nb` falling back to `en`, 20 rows, newest first. "Three"
-names three types that hold a third of the pages each (`landingPage`, `note`, `tag`: 6 ranges in `en`, 12 in `nb`). The deep cursor
+names three types that hold a third of the pages each (`landingPage`, `note`, `tag`: 6 ranges in `en`; the 12 in `nb` are over the bound now, so only SQLite's rows, from before it, show them). The deep cursor
 starts three quarters of the way down. Cores 0-7, runs in the order after, before, before, after, on a machine busy with other work
 (load average up to 59), so read blocks and steps first.
 
@@ -37,21 +37,33 @@ server's JIT setting, after is the merged one with JIT off, as the store runs th
 | | 1 000 | 0.46 → 0.44 | 0.10 → 0.36 | 641 → 25 |
 | | 20 000 | 18.9 → 0.59 | 0.23 → 0.49 | 12 041 → 38 |
 | | 100 000 | 90.2 → 0.76 | 0.31 → 0.62 | 60 133 → 41 |
-| three, `nb` | 100 | 0.29 → 1.13 | 0.15 → 0.94 | 65 → 129 |
-| | 1 000 | 1.28 → 1.12 | 0.20 → 0.94 | 641 → 107 |
-| | 20 000 | 55.1 → 1.87 | 0.36 → 1.53 | 12 071 → 147 |
-| | 100 000 | 363 → 2.00 | 0.41 → 1.55 | 60 071 → 152 |
-| three, `nb`, deep cursor | 100 | 0.37 → **2.51** | 0.19 → 2.15 | 65 → 147 |
-| | 1 000 | 1.36 → **2.37** | 0.18 → 1.98 | 641 → 167 |
-| | 20 000 | 73.9 → 2.63 | 0.40 → 2.18 | 12 071 → 197 |
-| | 100 000 | 591 → 5.27 | 0.45 → 4.36 | 60 071 → 200 |
 
 `en`, newest, is one range either way (0.1–0.2 ms, the same blocks).
 
 **What a small site pays is planning**: each range is a scan of `published_documents`, and Postgres weighs every index of it (21 with the test model) for each
 (about 0.1–0.15 ms a range). Nothing simple removes it: the shadowing probes are under a tenth of it, and a plan can't be kept, since
-it must be made with the request's values. One type costs at most 0.3 ms more; twelve ranges behind a cursor about 2 ms more, which a
-site of a few thousand pages gets back.
+it must be made with the request's values. One type costs at most 0.3 ms more; eight ranges cost 0.8 ms more, and 2–4 ms more behind a cursor.
+
+#### Several ranges and shared types
+
+Through the store, median ms, old statement → merged, interleaved in one run on a busy machine (load 20–39): compare within a row. `tag` is a shared
+type, `note` can be shared or a site's. The first page breaks even at about 1 000 pages.
+
+| `nb` listing | ranges | 100 pages | 1 000 | 20 000 |
+|---|---|---|---|---|
+| page type | 2 | 0.58 → 0.89 | 0.96 → 0.75 | 14.3 → 0.80 |
+| `tag` | 4 | 0.44 → 0.79 | 0.93 → 0.85 | 13.5 → 1.0 |
+| `note`, `tag` | 8 | 0.49 → 1.24 | 1.15 → 1.28 | 22.8 → 1.6 |
+| `note`, `tag`, cursor | 8 | 0.59 → 2.94 | 1.59 → 3.05 | 25.0 → 3.1 |
+| `note`, `tag`, `-title`, cursor | 8 | 0.64 → 4.04 | 1.71 → 4.71 | 24.6 → 4.1 |
+| three types, cursor (over the bound) | 12 | 0.71 → 5.21 | 1.93 → 4.61 | 36.7 → 4.7 |
+| three types, `-title`, cursor (over the bound) | 12 | 0.71 → 8.6 | 2.10 → 8.2 | 33.8 → 8.6 |
+
+A cursor on a title or a content field splits a range into more scans than one on `publishedAt`, since a document can have no value there: 8 ranges are
+20 scans descending and 28 ascending, against 16.
+
+**Shared documents** have no site, and Postgres takes `site_id = 'main'` out of an index's order but not `site_id IS NULL`. Their range therefore names
+`site_id` in its own order. Without that, 20 of 20 000 shared tags in `en` took 48 ms and 12 104 blocks; with it, 0.6 ms and 21.
 
 ### SQLite
 
@@ -77,8 +89,8 @@ Median ms through the store (statements kept prepared), and VM steps of the stat
 
 A merged statement's planning grows with its ranges and with the filter copied into each. Without a filter, at 100 pages: 4 ranges
 planned in 0.7 ms, 8 in 1.3, 12 in 2.1, 16 in 3.2, 24 in 3.6, against 0.2–0.3 ms for the one statement. With a filter, about 0.02 ms
-for each range × term: 4 ranges × 320 date terms took 22 ms, 24 ranges × 320 took 128 ms (300 kB of SQL). Hence at most **12 ranges**
-(three shared types with one fallback) and at most **64 ranges × terms** (16 terms for one shared type with one fallback). An
+for each range × term: 4 ranges × 320 date terms took 22 ms, 24 ranges × 320 took 128 ms (300 kB of SQL). Hence at most **8 ranges**
+(two shared types with one fallback, or four page types) and at most **64 ranges × terms** (16 terms for one shared type with one fallback). An
 `ancestor` is a walk of the tree that every range makes, so it counts 8.
 
 **JIT** is off for merged statements. Their estimates are far above what they read: with 24 ranges and 50 `ancestor` terms at 20 000 pages (before

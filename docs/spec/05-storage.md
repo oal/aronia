@@ -85,16 +85,17 @@ A listing has **two shapes**, chosen in one place (`DocumentQuery.RangeTypes`):
 - **Merged from index ranges:** published documents of the **types the request names**, sorted first by `publishedAt`, `title` or a
   content field (which an index gives in order). A range is one type (named twice, or by a former key too, it counts once), one locale of
   the fallback chain and one scope (the site's documents, the shared ones), read in the page's order and cut at its length; a cursor splits it
-  into the rows tied with the last one on the first sort key, those after its value and those without one, so each part is a seek. A later
+  into the rows tied with the last one on the first sort key, those after its value and those without one, so each part is a seek. On Postgres the
+  shared range's order starts with its (null) `site_id`: without it Postgres doesn't see the index's order, and reads and sorts the range whole. A later
   locale's range only gives entries with no document in an earlier locale (a key probe per row), and the filter and the reader judge the
   variant chosen, so a hidden or filtered variant never falls back to a later one. A later locale is read only up to the sort key of the row
   that filled the page from the earlier ones. Postgres merges the ranges in one statement, without JIT (its estimates are far above what the
   ranges read); SQLite runs a kept statement for each and orders the rows they give, since one statement over all of them would be too long
   to keep prepared.
 
-  There are **at most 12 ranges** (`MaxRanges`), and **at most 64 ranges × filter terms** (`MaxRangeTerms`; a term is a value of a comparison
+  There are **at most 8 ranges** (`MaxRanges`), and **at most 64 ranges × filter terms** (`MaxRangeTerms`; a term is a value of a comparison
   or an `and`, `or` or `not`, and an `ancestor` counts 8), since every range has its own copy of the filter. One type in a locale with one
-  fallback is 4 ranges (2 for pages and singletons), so it takes a filter of 16 terms; three shared types with one fallback are 12.
+  fallback is 4 ranges (2 for pages and singletons), so it takes a filter of 16 terms; two shared types with one fallback, or four page types, are 8.
 - **One statement over every match** for the rest: a listing that names no type (it covers types this host doesn't know yet, and planning
   one range for each of a model's types cost a small site more than it saved), preview stacks, `updatedAt`, `createdAt` and
   `firstPublishedAt` (no index), a field stored under different keys by type (an older host), named entries (webhook dispatch), more ranges or
@@ -107,7 +108,7 @@ A listing has **two shapes**, chosen in one place (`DocumentQuery.RangeTypes`):
 range that gives few rows of what it holds: a later locale whose entries have a variant earlier in the chain that the
 reader doesn't see or the filter doesn't match, or one translated whole but published long after the translation. It is
 read once to its end, with one key probe for each row the filter and reader keep: never more than the listing's matches
-once, and no repeated rounds. A small site pays for a merged page in planning (under half a millisecond more for one type, about 2 ms more for 12 ranges behind a cursor);
+once, and no repeated rounds. A small site pays for a merged page in planning (under half a millisecond more for one type, up to about 4 ms more for 8 ranges behind a cursor);
 what a large one gains is measured in [docs/perf/listing-ranges.md](../perf/listing-ranges.md).
 
 The engine names its source (`ReadSource`), and storage turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
