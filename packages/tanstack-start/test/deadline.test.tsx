@@ -261,6 +261,28 @@ describe("a page view's time limit", () => {
     expect([failed.status, failed.headers.get("Cache-Control")]).toEqual([503, "no-store"]);
   });
 
+  it("the time the visitor hook takes counts toward the page view's limit", async () => {
+    fresh();
+    const cms = fakeCms();
+    const client = createClient<Schema>({ baseUrl, site: "main", schema, fetch: cms.impl, timeoutMs: 5000, retries: 0 });
+    const handler = aroniaHandler({
+      baseUrl,
+      cache: null,
+      statistics: false,
+      deadlineMs: 20,
+      visitor: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return null;
+      },
+    });
+    let failure: unknown;
+    await handler(new Request("https://www.example.com/"), async () => {
+      failure = await loadPage(client, "/", { baseUrl, fetch: cms.impl }).catch((error: unknown) => error);
+      return new Response("late", { status: 500 });
+    });
+    expect(failure).toMatchObject({ code: "unavailable", reason: "deadline" });
+  });
+
   it("a visitor hook that throws answers 500, no-store, with the protective headers, never the cached public page", async () => {
     fresh();
     const cms = fakeCms();

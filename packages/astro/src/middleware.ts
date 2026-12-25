@@ -183,6 +183,9 @@ function isPrerenderedRefusal(error: unknown): boolean {
   return error instanceof Error && (error.name === "ForbiddenRewrite" || error.message.startsWith("Unexpectedly unable to find a component instance"));
 }
 
+/** The longest a JavaScript timer (and so a deadline) can be set for: 2^31 - 1 ms, about 24.8 days. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 /**
  * The Aronia middleware: export it from `src/middleware.ts` (`export const onRequest = aroniaMiddleware(cms);`, or in a
  * `sequence`). For a prerendered page (a static build) it only binds the client, as a visitor who isn't signed in, since
@@ -386,7 +389,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     // page keep it (same Request), so an error page's reads get only what is left, never a new wait.
     let deadline = requestDeadlines.get(request);
     if (deadline === undefined && deadlineMs > 0) {
-      deadline = Date.now() + deadlineMs;
+      deadline = Date.now() + Math.min(deadlineMs, MAX_TIMER_MS);
       requestDeadlines.set(request, deadline);
     }
     const requestDeadline = deadline ?? null;
@@ -500,14 +503,15 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       }
       if (missingRead === undefined && response.status === 404 && response.body === null) {
         const own = response.headers.get("Cache-Control");
-        const ownPrivate = own !== null && /\b(private|no-store)\b/i.test(own);
+        // With a preview cookie only the answer's own no-store stands: its own private could still be kept by the browser.
+        const ownPrivate = own !== null && (inPreview ? /\bno-store\b/i : /\b(private|no-store)\b/i).test(own);
         missing.set(request, {
           tags: [...tags.tags],
           headers: [...added],
           cacheControl: ownPrivate ? own : null,
         });
         // Astro may send this answer as it is (an endpoint's) or around a prerendered page, so what may not be shared says so here.
-        const unshared = added.get("Cache-Control") ?? (session ? "private, no-store" : signedIn ? "private, max-age=0" : null);
+        const unshared = added.get("Cache-Control") ?? (session ? "private, no-store" : signedIn || inPreview ? "private, max-age=0" : null);
         if (ownPrivate || unshared === null) return response;
         const headers = new Headers(response.headers);
         headers.set("Cache-Control", unshared);

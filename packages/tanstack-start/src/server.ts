@@ -633,6 +633,8 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       );
       return secured(request, capped(body), inPreview, null);
     };
+    // The page view starts here, so the time its visitor hook takes counts too.
+    const deadline = deadlineMs > 0 ? Date.now() + Math.min(deadlineMs, MAX_TIMER_MS) : null;
     // A visitor the hook names is read for privately: their request neither reads from nor fills the shared page cache.
     // The hook is always asked, even with a preview cookie: a valid preview still reads its token's stack, while the
     // hook's answer is what the page reads as when the token is refused and narrows how the answer may be cached.
@@ -645,7 +647,6 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       }
     }
     const signedIn = visitor !== null;
-    const deadline = deadlineMs > 0 ? Date.now() + Math.min(deadlineMs, MAX_TIMER_MS) : null;
     // The handler's site option reaches the cache's own budget as the site header, as withRequest's resolved site does.
     const render = options.site === undefined
       ? (r: Request) => renderSecured(r, next)

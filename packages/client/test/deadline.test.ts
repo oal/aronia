@@ -369,6 +369,52 @@ describe("a read's time limits", () => {
     }
   });
 
+  it("[timing] a late first answer fills the entry a newer, still waiting read made, and the newer answer replaces it", async () => {
+    const gates: ((origin: string) => void)[] = [];
+    const impl = (() => new Promise<Response>((resolve) => gates.push((origin) => resolve(json({ ...site, origin }))))) as typeof fetch;
+    const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, timeoutMs: 5000 });
+    const limited = () => root.withDeadline(Date.now() + 30).site();
+    // A CMS slower than the limit and no answer yet: two views give up, each on a read of its own, a third waits.
+    await expect(limited()).rejects.toMatchObject({ reason: "deadline" });
+    await expect(limited()).rejects.toMatchObject({ reason: "deadline" });
+    const third = root.withDeadline(Date.now() + 200).site();
+    await sleep(0);
+    expect(gates).toHaveLength(3);
+    // The second read answers late: the third view, still waiting at its limit, and every new one get that answer.
+    gates[1]!("https://second.example.com");
+    await sleep(0);
+    expect((await root.site()).origin).toBe("https://second.example.com");
+    // The first read answers later still, but it is older than what is kept.
+    gates[0]!("https://first.example.com");
+    await sleep(0);
+    expect((await root.site()).origin).toBe("https://second.example.com");
+    expect((await third).origin).toBe("https://second.example.com");
+    // The newest read's answer replaces it.
+    gates[2]!("https://third.example.com");
+    await sleep(0);
+    expect((await root.site()).origin).toBe("https://third.example.com");
+    expect(gates).toHaveLength(3);
+  });
+
+  it("site() answers with its own last good answer when a sites() list in flight takes the whole limit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const impl = ((input: RequestInfo | URL) =>
+        String(input).endsWith("/sites") ? new Promise<Response>(() => {}) : Promise.resolve(json(site))) as typeof fetch;
+      const root = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, timeoutMs: 5000 });
+      expect((await root.site()).id).toBe("main");
+      vi.setSystemTime(Date.now() + 61_000);
+      const list = root.sites().catch(() => {});
+      const view = root.withDeadline(Date.now() + 30).site();
+      await sleep(5);
+      vi.setSystemTime(Date.now() + 30);
+      expect((await view).id).toBe("main");
+      void list;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("[timing] a late answer does not replace a newer entry", async () => {
     const gates: (() => void)[] = [];
     const impl = (async () => {

@@ -30,7 +30,7 @@ retried (a static build or the Astro loader either). `createClient({ deadlineMs 
 for a timer is capped. When a caller gives up on a shared read at its deadline, new callers
 start a fresh read while those already waiting keep it. Giving up on a kept `site()`/`sites()` answer never drops the
 last good answer: if the limit runs out during a refresh and a good answer is within its day, that answer is returned,
-and a late answer fills the entry unless a newer one has. The adapters set one deadline per page view, 10 seconds by
+and a late answer fills the entry unless a newer read has answered. The adapters set one deadline per page view, 10 seconds by
 default.
 
 Aronia is pre-release: APIs may change without notice before 1.0. Documentation, the specification and the source

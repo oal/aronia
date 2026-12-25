@@ -298,6 +298,25 @@ describe("a page view's time limit", () => {
     }
   });
 
+  it("an empty 404 with a preview cookie is never public, whatever header it set itself", async () => {
+    const cms = fakeCms();
+    const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl, token: "aru_read", timeoutMs: 5000, retries: 0 });
+    // A limit too large for a timer is capped, so checking the token doesn't fail on it.
+    const middleware = aroniaMiddleware(client, { baseUrl: "https://cms.example.com", fetch: cms.impl, cache: null, statistics: false, deadlineMs: 1e13 });
+    const ask = async (token: string | null, own: string | null) => {
+      const context = contextFor(new Request("https://www.example.com/api/none", token === null ? {} : { headers: { cookie: `aronia_preview=${token}` } }));
+      const answer = (await middleware(context, async () => new Response(null, { status: 404, headers: own === null ? {} : { "Cache-Control": own } }))) as Response;
+      expect(answer.status).toBe(404);
+      return answer.headers.get("Cache-Control");
+    };
+    for (const own of [null, "public, max-age=60", "private, max-age=600"]) {
+      expect(await ask(VALID_PREVIEW, own)).toBe("private, no-store");
+      expect(await ask(EXPIRED_PREVIEW, own)).toBe("private, max-age=0");
+      expect(await ask(null, own)).toBe(own);
+    }
+    expect(await ask(EXPIRED_PREVIEW, "no-store")).toBe("no-store");
+  });
+
   it.each([
     ["a page read through Aronia", "read"],
     ["a route with its own public header", "route"],

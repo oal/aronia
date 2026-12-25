@@ -837,10 +837,14 @@ export const SITE_STALE_MS = 24 * 60 * 60_000;
 interface KeptSite {
   expires: number;
   value: Promise<unknown>;
-  good: { value: unknown; at: number } | null;
+  /** The newest answer there is, when it came, and which read gave it (reads are numbered in the order they started). */
+  good: { value: unknown; at: number; read: number } | null;
   /** Stops new callers joining the in-flight read this kept answer came from, once a caller gives up on it. */
   leave?: () => void;
 }
+
+/** Numbers the reads of kept answers in the order they start, so a late answer never replaces a newer one. */
+let siteReads = 0;
 
 /** Whether a failed read may pass: the host unreachable or timing out (status 0), a 5xx or a 429. */
 function passing(error: unknown): boolean {
@@ -1066,13 +1070,13 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
   };
 
   /** The last answer a kept site or sites entry had, if its day hasn't passed: what a blip or a spent limit answers with. */
-  const goodOf = <V>(entry: KeptSite | undefined): { value: V; at: number } | null =>
-    entry?.good != null && Date.now() - entry.good.at < SITE_STALE_MS ? { value: entry.good.value as V, at: entry.good.at } : null;
+  const goodOf = <V>(entry: KeptSite | undefined): { value: V; at: number; read: number } | null =>
+    entry?.good != null && Date.now() - entry.good.at < SITE_STALE_MS ? { ...entry.good, value: entry.good.value as V } : null;
 
   /**
    * What a caller does when its deadline runs out while it waits for a kept site or sites answer. With a good answer
    * within its day, that answer is returned and stands for a minute (then the host is asked again); the in-flight
-   * refresh is no longer joined by new callers, but a late answer still fills the entry unless a newer one has. With
+   * refresh is no longer joined by new callers, but a late answer still fills the entry unless a newer read has answered. With
    * no good answer, the entry is dropped and new callers start a fresh read.
    */
   const giveUpOn = <V>(key: string, entry: KeptSite): (() => { value: V } | null) => () => {
@@ -1123,28 +1127,34 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       if (kept !== undefined && kept.expires > now) {
         return await beforeDeadline(kept.value as Promise<T>, deadline, late, giveUpOn<T>(key, kept));
       }
-      if (deadline !== null && Date.now() >= deadline) throw late();
       const good = goodOf<T>(kept);
-      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good: good === null ? null : { value: good.value, at: good.at } };
+      if (deadline !== null && Date.now() >= deadline) {
+        // The wait for the list took the whole limit: the site's own last good answer still stands.
+        if (good !== null) return good.value;
+        throw late();
+      }
+      const read = ++siteReads;
+      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good };
       // The answer is kept for every visitor: its own request is not limited by this caller's deadline.
       const sharedDeadline = config.deadlineMs === null ? null : Date.now() + config.deadlineMs;
       const value = send_(query, options, sharedDeadline, (leave) => {
         entry.leave = leave;
       }).then(
         (answer) => {
-          // A late answer fills the entry unless a newer one has.
-          const current = sitesKept.get(key);
-          if (current === undefined || current === entry) {
-            entry.good = { value: answer, at: Date.now() };
-            entry.expires = Date.now() + SITE_CACHE_MS;
-            entry.value = Promise.resolve(answer);
-            if (current === undefined) sitesKept.set(key, entry);
+          // A late answer fills the entry unless a newer read has answered: one that is still waiting is no answer.
+          const current = sitesKept.get(key) ?? entry;
+          if (current.good === null || current.good.read <= read) {
+            current.good = { value: answer, at: Date.now(), read };
+            current.expires = Date.now() + SITE_CACHE_MS;
+            current.value = Promise.resolve(answer);
+            sitesKept.set(key, current);
           }
           return answer;
         },
         (error: unknown) => {
           // A blip: the last answer stands (the entry stays, so the host is asked again a minute later, not per request).
-          if (good !== null && passing(error) && Date.now() - good.at < SITE_STALE_MS) return good.value as T;
+          const last = goodOf<T>(entry);
+          if (last !== null && passing(error)) return last.value;
           if (sitesKept.get(key) === entry) sitesKept.delete(key);
           throw error;
         },

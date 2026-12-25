@@ -246,7 +246,7 @@ const { page, menu, related } = await cms.batch({
   callers no longer join it (they start a fresh read); those already waiting keep it. Giving up on a kept `site()` or
   `sites()` answer never drops the last good answer: if the limit runs out during a refresh and there is a good answer
   within its day (`SITE_STALE_MS`), that answer is returned, and stands for a minute (then the host is asked again);
-  a late answer fills the entry unless a newer one has, and a `/sites` list always slower than the limit still gives
+  a late answer fills the entry unless a newer read has answered, and a `/sites` list always slower than the limit still gives
   `site()` the last good answer. A timeout while reading the body is `unavailable`/`timeout` and is not retried either. `0` means no limit for
   `deadlineMs` on the client, on a call, on `loadPage`/`withRequest`, and for `withDeadline(0)` (`null` removes it too);
   a limit too large for a JavaScript timer is capped at 2^31 - 1 ms (about 24.8 days). `feed()` is not a page view:
@@ -1035,7 +1035,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   `SiteRequest.CancellationToken` is the page view's token, cancelled when the limit runs out or the visitor leaves;
   pass it to the app's own reads to ask them to stop, but stopping is cooperative (a plain Npgsql read given it can
   outlive the limit, as Npgsql waits for a cancellation request or its own command timeout), while the site's own
-  answer is bounded by the limit because the site's reads stop waiting at it. A request that carries a preview cookie
+  answer is bounded by the limit because the site's reads stop waiting at it. A page for a request that carries a preview cookie
   is never public: `private, no-store` for a valid preview, at least `private, max-age=0` for a refused one, and it
   never reads from or fills the page cache. Preview's routes and stream, the sitemap, robots.txt and statistics are
   not page views and are not limited by it. A database call already started may go on after the answer; the visitor
