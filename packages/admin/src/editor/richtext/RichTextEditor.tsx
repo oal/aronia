@@ -1,17 +1,20 @@
 // The rich-text field editor (docs/spec/13-admin.md#rich-text): TipTap on ProseMirror over Aronia' document format
-// (schema.ts, convert.ts), loaded as its own chunk when a form shows a rich-text field (lazy.tsx). The field is written
-// whole: every change the person makes is the field's new value, set through the form's edit buffer like any field
-// (sent about a second later, at once on blur), and the core decides (node limit, nesting, allowed nodes and marks,
-// links): a refusal shows on the field and the text stays as typed, held. A value from outside (a conflict's "take
-// theirs", a restore, another person's save taken in) replaces the editor's content without an undo step; the editor's
-// own value coming back (normalised by the core, or with a link's title read) leaves the text and the cursor alone.
+// (schema.ts, convert.ts), loaded as its own chunk when a form shows a rich-text field (lazy.tsx). The `/` menu inserts
+// blocks and components and the `@` menu links an entry (the same listbox, docs/spec/13-admin.md#the--menu). The field
+// is written whole: every change the person makes is the field's new value, set through the form's edit buffer like any
+// field (sent about a second later, at once on blur), and the core decides (node limit, nesting, allowed nodes and
+// marks, links): a refusal shows on the field and the text stays as typed, held. A value from outside (a conflict's
+// "take theirs", a restore, another person's save taken in) replaces the editor's content without an undo step; the
+// editor's own value coming back (normalised by the core, or with a link's title read) leaves the text and the cursor
+// alone.
 import { Extension, type Editor, type Range } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
-import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
+import { exitSuggestion, Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { EditorContent, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { JsonValue } from "@aronia-cms/client";
+import { useApp } from "../../app.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { canonical } from "../../model/diff.js";
 import { typeLabel } from "../../model/form.js";
@@ -23,6 +26,8 @@ import { componentKeys, fixPastedComponents, insertComponent, moveComponent } fr
 import { ComponentView, RichTextFieldContext } from "./ComponentView.js";
 import { useEntryTitle } from "../entryTitle.js";
 import { fromEditorNode, hasStructure, identityKey, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, type ComponentShape } from "./convert.js";
+import { useEntryLinkMenu, type EntryLinkEntry } from "./entryLinkMenu.js";
+import { ENTRY_LINK, ENTRY_LINK_PREFIXES, EXTERNAL_CHANGE } from "./entryLinks.js";
 import { RichIcon } from "./icons.js";
 import { LinkDialog, linkName, type LinkAttrs } from "./LinkDialog.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
@@ -34,7 +39,6 @@ import { PLACE_BACK_EVENT } from "./events.js";
 
 /** The `/` menu's plugin (one key: each editor has its own state under it). */
 const SLASH = new PluginKey("aroniaSlash");
-
 
 /** An item of the `/` menu in rich text: what choosing it does where the `/` was typed. */
 type SlashEntry = SlashItem & { run: (editor: Editor, range: Range) => void };
@@ -83,7 +87,7 @@ function slashEntries(own: readonly SlashEntry[], elsewhere: Elsewhere | null, p
 }
 
 /** A transaction that puts a value from outside into the editor (not the person's edit: not written back, not undone). */
-const EXTERNAL = "aroniaExternal";
+const EXTERNAL = EXTERNAL_CHANGE;
 
 /**
  * Which events a component's node view keeps from the editor: everything in its form (inputs, pickers, a rich-text
@@ -103,8 +107,14 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const ctx = useForm();
+  const { api } = useApp();
+  const editorRef = useRef<Editor | null>(null);
   const allowKey = `${canonical((p.field.allow as unknown as JsonValue) ?? null)}|${p.field.components.join(",")}`;
   const allowed = useMemo(() => allowedOf(p.field.allow, p.field.components), [allowKey]);
+  // The entry types an internal link may point at: those with an address (the link dialog's picker and `@` use these).
+  const targets = useMemo(() => [...ctx.model.types.values()].filter((ty) => ty.hasRoute).map((ty) => ty.key), [ctx.model]);
+  // The `@` menu: its search, dismissal and pending choice (entryLinkMenu.tsx).
+  const entryLinks = useEntryLinkMenu({ editorRef, api, ctx, i18n, targets, allowsLinks: allowed.marks.has("link") });
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [link, setLink] = useState<{ open: boolean; current: LinkAttrs | null; needsText: boolean }>({ open: false, current: null, needsText: false });
   // The latest props and handlers, read by the editor's callbacks (made once per editor).
@@ -114,6 +124,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const openLinkRef = useRef<() => void>(() => {});
   const elsewhere = useElsewhere();
   const menuId = `${useId().replace(/:/g, "")}-slash`;
+  const entryMenuId = `${useId().replace(/:/g, "")}-entry-link`;
   const hintId = `${p.id}-markdown`;
   // The `/` menu: its state, and what the editor's plugin calls (made once per editor, reading the latest).
   const [slash, setSlash] = useState<SlashState | null>(null);
@@ -251,11 +262,39 @@ export default function RichTextEditor(p: FieldEditorProps) {
         ];
       },
     });
+    // The `@` menu (docs/spec/13-admin.md#the--menu): links to entries this field may link to, searched as the entry
+    // picker searches. Off where links aren't allowed, in code, and in read-only fields.
+    const atMenu = Extension.create({
+      name: "aroniaEntryLinks",
+      priority: 999,
+      addProseMirrorPlugins() {
+        return [
+          Suggestion<EntryLinkEntry, EntryLinkEntry>({
+            editor: this.editor,
+            pluginKey: ENTRY_LINK,
+            char: "@",
+            allowSpaces: true,
+            allowedPrefixes: [...ENTRY_LINK_PREFIXES],
+            debounce: 250,
+            items: ({ query, signal }) => entryLinks.api.current.items(query, signal),
+            command: ({ editor: e, range, props: item }) => item.run(e, range),
+            allow: ({ editor: e }) => entryLinks.api.current.allow({ editor: e }),
+            shouldShow: ({ query, range, transaction }) => entryLinks.api.current.shouldShow({ query, range, transaction }),
+            render: () => ({
+              onStart: (props) => entryLinks.api.current.onStart(props),
+              onUpdate: (props) => entryLinks.api.current.onUpdate(props),
+              onExit: () => entryLinks.api.current.onExit(),
+              onKeyDown: ({ event }) => entryLinks.api.current.onKeyDown(event),
+            }),
+          }),
+        ];
+      },
+    });
     return richTextExtensions({
       allowed,
       componentView: allowed.components.length > 0 ? ReactNodeViewRenderer(ComponentView, { stopEvent, className: "rt-component-view" }) : null,
       placeholder: () => latest.current.p.placeholder ?? t("rt.placeholder"),
-      extra: [keys, paste, slashMenu],
+      extra: [keys, paste, slashMenu, atMenu],
     });
   }, [allowed, t]);
 
@@ -274,7 +313,14 @@ export default function RichTextEditor(p: FieldEditorProps) {
         lastOut.current = out;
         latest.current.p.onChange(out);
       },
-      onBlur: ({ event }) => {
+      onBlur: ({ event, editor: e }) => {
+        // A menu is driven from the text: when focus leaves the text (a click on the toolbar, elsewhere), it closes and
+        // a pending choice is canceled.
+        entryLinks.cancel();
+        if (!e.isDestroyed) {
+          if (SLASH.getState(e.state)?.active) exitSuggestion(e.view, SLASH);
+          if (ENTRY_LINK.getState(e.state)?.active) exitSuggestion(e.view, ENTRY_LINK);
+        }
         // Focus going to the toolbar or into a component's form stays in the field: written when it leaves.
         const next = event.relatedTarget;
         const root = (event.currentTarget as Element | null)?.closest(".rt");
@@ -284,6 +330,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
     },
     [extensions],
   );
+  editorRef.current = editor;
 
   openLinkRef.current = () => {
     const current = editor.isActive("link") ? (editor.getAttributes("link") as LinkAttrs) : null;
@@ -294,6 +341,14 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const labelId = `${p.id}-label`;
   const slashOpen = slash !== null;
   const slashActive = slash && slash.items.length > 0 ? slash.active : null;
+  const entryMenuOpen = entryLinks.menu !== null;
+  const entryMenuActive = entryLinks.menu && entryLinks.menu.items.length > 0 ? entryLinks.menu.active : null;
+  const menuOpen = slashOpen || entryMenuOpen;
+  const openMenu = slashOpen
+    ? { id: menuId, active: slashActive }
+    : entryMenuOpen
+      ? { id: entryMenuId, active: entryMenuActive }
+      : null;
   useEffect(() => {
     if (editor.isDestroyed) return;
     const attributes: { [name: string]: string } = {
@@ -305,14 +360,21 @@ export default function RichTextEditor(p: FieldEditorProps) {
       ...(p.describedBy || !p.readOnly ? { "aria-describedby": [p.describedBy, p.readOnly ? null : hintId].filter(Boolean).join(" ") } : {}),
       ...(p.invalid ? { "aria-invalid": "true" } : {}),
       ...(p.readOnly ? { "aria-readonly": "true" } : {}),
-      // The `/` menu is driven from the text: it names the listbox and its active option while it is open.
-      ...(slashOpen ? { "aria-controls": menuId, ...(slashActive !== null ? { "aria-activedescendant": slashOptionId(menuId, slashActive) } : {}) } : {}),
+      // The open menu is driven from the text: it names the listbox and its active option while it is open.
+      ...(openMenu ? { "aria-controls": openMenu.id, ...(openMenu.active !== null ? { "aria-activedescendant": slashOptionId(openMenu.id, openMenu.active) } : {}) } : {}),
     };
     editor.setOptions({ editorProps: { ...editor.options.editorProps, attributes } });
-  }, [editor, p.id, labelId, p.describedBy, p.invalid, p.readOnly, hintId, menuId, slashOpen, slashActive]);
+  }, [editor, p.id, labelId, p.describedBy, p.invalid, p.readOnly, hintId, menuId, entryMenuId, openMenu?.id, openMenu?.active]);
 
   useEffect(() => {
-    if (!editor.isDestroyed && editor.isEditable === p.readOnly) editor.setEditable(!p.readOnly, false);
+    if (editor.isDestroyed) return;
+    if (editor.isEditable === p.readOnly) editor.setEditable(!p.readOnly, false);
+    // A field that turns read-only has no menu or pending choice any more.
+    if (p.readOnly) {
+      entryLinks.cancel();
+      if (SLASH.getState(editor.state)?.active) exitSuggestion(editor.view, SLASH);
+      if (ENTRY_LINK.getState(editor.state)?.active) exitSuggestion(editor.view, ENTRY_LINK);
+    }
   }, [editor, p.readOnly]);
 
   // A value from outside replaces the content (kept out of the undo history); the editor's own value is left alone.
@@ -333,7 +395,6 @@ export default function RichTextEditor(p: FieldEditorProps) {
     equalityFn: (a, b) => canonical((a as unknown as JsonValue) ?? null) === canonical((b as unknown as JsonValue) ?? null),
   });
 
-  const targets = useMemo(() => [...ctx.model.types.values()].filter((ty) => ty.hasRoute).map((ty) => ty.key), [ctx.model]);
   const fieldInfo = useMemo(() => ({ path: p.path, label: p.label, readOnly: p.readOnly }), [p.path, p.label, p.readOnly]);
 
   const insert = (type: string) => {
@@ -357,7 +418,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
         className={`rt${p.readOnly ? " rt-readonly" : ""}${p.invalid ? " rt-invalid" : ""}${p.appearance ? ` rt-${p.appearance}` : ""}`}
         data-testid="rich-text"
         data-path={p.path}
-        data-slash-open={slashOpen ? "" : undefined}
+        data-slash-open={menuOpen ? "" : undefined}
       >
         {p.readOnly ? null : (
           <Toolbar
@@ -409,6 +470,26 @@ export default function RichTextEditor(p: FieldEditorProps) {
             rect={slash.rect}
             onActive={(active) => setSlash({ ...slash, active })}
             onPick={(item) => slash.choose(item)}
+          />
+        ) : null}
+        {entryLinks.menu ? (
+          <SlashMenu
+            id={entryMenuId}
+            label={t("at.label", { label: p.label })}
+            items={entryLinks.menu.items}
+            active={entryLinks.menu.active}
+            rect={entryLinks.menu.rect}
+            loading={
+              entryLinks.pending !== null && entryLinks.pending.refusal === null
+                ? t("at.linking")
+                : entryLinks.menu.loading
+                  ? t("at.searching")
+                  : undefined
+            }
+            error={entryLinks.pending?.refusal ?? entryLinks.menu.error ?? undefined}
+            empty={t("at.none")}
+            onActive={entryLinks.setActive}
+            onPick={(item) => entryLinks.menu?.choose(item)}
           />
         ) : null}
         <LinkDialog

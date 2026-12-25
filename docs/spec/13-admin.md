@@ -377,7 +377,8 @@ to the new page's heading either).
 
 A type marked **`[WriteMode]`** ([04](04-schema.md#editor-and-query-metadata)) opens as **one document** instead of a form beside the
 preview: for articles, guides and other entries that are mostly writing. The layout comes from the model alone, with no
-main field and no per-field roles:
+main field and no per-field roles. A new entry opens with its type's starting content ([03](03-content-model.md#starting-content))
+already in its places, read from the entry like any other value; the admin holds no rule of its own about it:
 
 - **Every field without a `Group` is a place in the flow**, in the form's order (`[Display(Order)]`, then declaration
   order; hidden fields left out). The first place, when it is a text field, is the **title** (large); a text field
@@ -503,12 +504,46 @@ and writes it with no converter, and `@aronia-cms/richtext`'s types check what i
   (`## and a space`), and a hint under the field while it has focus names the shortcuts the field allows (it is the
   text's description for screen readers too). In write mode the menu also
   offers other places ([Write mode](#write-mode)).
+- **The `@` menu**: `@` at the start of a text block or after a space, an opening bracket or a quote (across formatted
+  runs too; never inside an email address) opens a menu of the entries the field may link to: the link dialog's types
+  with an address, in the field's site and layer, searched as the person types (spaces included) with the picker's own
+  operation and including drafts they can read. It opens only on a typed change: moving the caret into old text,
+  pasting or an external change never opens it, so Enter in old text makes a new line. Each entry shows its title and,
+  under it, its type and address, so two with the same title are told apart. An entry without a title is labelled
+  Untitled; the word is never stored as text. Choosing replaces only `@` and its query with an ordinary internal link
+  mark, keeping the marks at `@` (bold stays bold), whose text is the entry's title in the form's locale (falling back
+  to the title listed), else the typed query, else the entry's address; an untitled entry with neither is not offered.
+  The title is read when choosing, never by filtering the search by locale, so untranslated entries are still found;
+  if that read takes longer than about 1.5 seconds the listed title is used. The choice waits as one pending choice:
+  the menu shows a waiting line, text typed beside it stays (the range's end is mapped with association -1), the
+  person's caret stays where they leave it, and before inserting the range must still hold exactly the `@query` it
+  was chosen with (an outside value, a restore or a deletion inserts nothing and is announced). Escape, the field
+  turning read-only, focus leaving the text, or another choice cancels it. The caret ends after the link, typing on
+  isn't linked, and one undo takes it back to what was typed; the insertion transaction doesn't reopen the menu (a
+  title such as "Dinner @ Oslo"). In a changeset an entry that exists only as a shared draft is marked **Shared
+  draft only** and added to the changeset first (as the picker does), with a refusal shown; adding has no timeout and
+  without it no link is inserted. A refusal belongs to its `@` and query: a new query or a new `@` clears it, and
+  Enter or Tab never choose from a list that isn't shown. Loading, no match and failure are shown and announced;
+  Enter is swallowed while searching. Escape closes the menu and leaves the text; after no match, writing on dismisses
+  the menu for that `@` for good and leaves the text plain. The menu also closes when focus leaves the text or the
+  field turns read-only, and insertion checks `isEditable`. It opens nowhere links aren't allowed: a field whose
+  `allow` has no `link` mark, code blocks, inline code and read-only fields. The hint under the field mentions `@`
+  where links are allowed.
 
-*As built (the `/` menu)*: `@tiptap/suggestion` (MIT, pinned at the other TipTap packages' version) drives
-`editor/slash.tsx`'s `SlashMenu`, a fixed `role="listbox"` the editable points at with `aria-controls` and
+*As built (the `/` menu and the `@` menu)*: `@tiptap/suggestion` (MIT, pinned at the other TipTap packages' version)
+drives `editor/slash.tsx`'s `SlashMenu`, a fixed `role="listbox"` the editable points at with `aria-controls` and
 `aria-activedescendant` (`aria-expanded` is not allowed on a `textbox`), announced through the form's announcer; the
 items are `richtext/slashItems.tsx`'s, from the same allowed set as the toolbar. Its position is set through CSSOM (the
-CSP). Tests: `test/richtext-editor.test.tsx` ("the / menu").
+CSP). The `@` menu is a second `Suggestion` over the same listbox: `richtext/entryLinks.ts` holds its search,
+prefixes, constants and link attributes, and `richtext/entryLinkMenu.tsx`'s `useEntryLinkMenu` holds its menu state and
+the pending choice (entry, exact source text, mapped range, refusal, title-read abort). It debounces typing (250 ms),
+aborts an older query's request, drops a late answer, uses `entries.search` with a query (else `entries.find` for the
+latest), limited to the linkable types, the form's site and its layer, with no locale filter. A shared-draft-only entry
+is added through `useAddToChangeset` before insertion; a failure shows in the menu and is announced. Its loading,
+no-match and error lines have `role="status"`/`role="alert"` and are announced too. In a field over the full-screen
+preview, the surface reads the menu marker in the capture phase so one Escape closes only the menu, for both `/` and
+`@`. Tests: `test/richtext-editor.test.tsx` ("the / menu", "the @ menu"), `test/entry-links.test.ts`,
+`test/write-mode.test.tsx` and `test/field-surface.test.tsx`.
 
 *As built (M13-A)*: rich-text editing is TipTap 3.35.0 (`@tiptap/core`, `react`, `pm`, `extensions` and one package
 per node and mark, all MIT, pinned exactly; no Pro extensions) in `packages/admin/src/editor/richtext/`, loaded as its
@@ -670,9 +705,11 @@ the site's tree a parent among the pages the manifest's tree rules allow (a pare
 child, and the child's parent types; "No parent (the site's root)" only when the child has no parent types), found with
 `entries.find` in the form's layer. `entries.create` writes where the form's edits go (the working changeset or the
 shared draft), with the form's site for pages and singletons and its locale for a localized type; the core checks every
-rule again and a refusal shows in the dialog. The new entry then opens in the dialog in the editor's own form (`editor/CreatedForm.tsx`, a second
-`EditorSession` and `useFormValue`, autosaving as the editor does); **Done** writes what is left and picks it. Once the
-entry exists, the dialog closes only through Done.
+rule again and a refusal shows in the dialog. The dialog sends only the title and slug it asked for: the fields the
+call leaves out come back filled from the type's starting content ([03](03-content-model.md#starting-content)), in the
+entry it reads straight after the create, with no rule of the admin's own. The new entry then opens in the dialog in the
+editor's own form (`editor/CreatedForm.tsx`, a second `EditorSession` and `useFormValue`, autosaving as the editor does);
+**Done** writes what is left and picks it. Once the entry exists, the dialog closes only through Done.
 
 *M12-B2*: each create attempt has its own idempotency key, kept while the input stays the same, so a retry after a
 lost answer doesn't make a second entry; when the create succeeded and reading the new entry failed, the dialog only

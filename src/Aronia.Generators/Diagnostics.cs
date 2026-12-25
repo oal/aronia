@@ -159,6 +159,10 @@ internal static class Diagnostics
         "ARN0040", "A retired field or type is still needed", "'{0}' is [Retired], so nobody can {1}, but {2}",
         Model, DiagnosticSeverity.Warning, true);
 
+    public static readonly DiagnosticDescriptor InvalidStartingContent = new(
+        "ARN0042", "Invalid starting content", "The starting content of '{0}' is invalid: {1}",
+        Model, DiagnosticSeverity.Error, true);
+
     public static readonly DiagnosticDescriptor MissingHandler = new(
         "ARN0101", "Operation has no handler", "The operation '{0}' ({1}) has no IOperationHandler implementation",
         Catalog, DiagnosticSeverity.Error, true);

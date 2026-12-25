@@ -568,6 +568,7 @@ svg text { font-family: var(--font-body); }
     <div class="fact a"><h3>References</h3><p><code>Ref&lt;T&gt;</code>, <code>Refs&lt;T&gt;</code> and <code>Link</code> are indexed on every save. A required reference always resolves in published content.</p></div>
     <div class="fact a"><h3>Assets</h3><p>Assets are entries with a content-addressed blob. The alt text is localized, and the file and focal point are invariant.</p></div>
     <div class="fact a"><h3>Sites</h3><p>Sites are declared in code: locales, fallback chains, URL strategy (a locale prefix, one locale, or a host per locale). Where each site is public (its origin, or one per locale, aliases and whether it may be indexed) comes from per-environment configuration, never the database; front ends read the origins from <code>GET /sites</code>. Shared entries are projected once per locale, and the site context is applied when they are read.</p></div>
+    <div class="fact a"><h3>Starting content</h3><p>One set of field values per type, declared in C# with a static <code>StartingContent&lt;T&gt;</code> property and recorded in the manifest. <code>entries.create</code> applies it only to the fields its input leaves out; plans, sync, copies, restores and added locales never do.</p></div>
   </div>
 </section>
 

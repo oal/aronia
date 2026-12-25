@@ -5,6 +5,7 @@
 // with an older overlay keeps what it had. With the units beside it: what a path opens, undoing, placing.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider } from "@tanstack/react-router";
+import type { Editor } from "@tiptap/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessOf, axeViolations, fakeHost, servicesFor, type Call, type Json } from "./harness.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
@@ -21,6 +22,7 @@ import { readVisible } from "../src/pages/preview/useVisible.js";
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
 const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e99";
+const LINK_TARGET = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e88";
 const ORIGIN = "https://www.example.com";
 const FEATURES = ["stega", "patch", "edit", "point", "open"];
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
@@ -50,6 +52,7 @@ const manifest: Json = {
         { key: "price", kind: "decimal", label: "Price", nullable: true },
         { key: "data", kind: "json", label: "Data", nullable: true },
         { key: "more", kind: "link", label: "Read more", nullable: true },
+        { key: "body", kind: "richText", label: "Text", localized: true },
       ],
     },
     { key: "banner", kind: "component", name: "Banner", label: "Banner", titleField: "headline", fields: [text("headline", "Headline", { required: true }), { key: "wide", kind: "boolean", label: "Wide" }, { key: "size", kind: "number", format: "int32", label: "Size", nullable: true }] },
@@ -75,10 +78,11 @@ const start = (): JsonObject => ({
   price: null,
   data: { rows: 2 },
   more: null,
+  body: { type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text: "Body text." }] }] },
 });
 const problem = (status: number, code: string, reason: string, more: object = {}) => ({ status, body: { type: "about:blank", title: "No", status, code, reason, detail: "The host said no.", ...more } as Json });
 
-const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "drafts.lease", "preview.createToken", "schema.get", "sites.list"];
+const operations = ["access.mine", "entries.find", "entries.get", "entries.search", "entries.update", "drafts.lease", "preview.createToken", "schema.get", "sites.list"];
 
 /** The manifest with an article's own fields changed. */
 function articleWith(changes: { [key: string]: { [key: string]: Json } }): Json {
@@ -133,6 +137,18 @@ function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[
       for (const at of body.unset ?? []) fields = setAt(fields, at, null);
       revision++;
       return { status: 200, body: { entry: entry(), warnings: options.warnings ?? [] } };
+    }
+    if (path === `${BASE}/entries/search` && call.method === "GET") {
+      return {
+        status: 200,
+        body: {
+          items: [{ entry: { id: LINK_TARGET, type: "article", locale: "en", title: "Another article", status: "published", site: "main", url: "/news/another", locales: ["en"], parent: null, updatedAt: "2026-11-20T08:00:00Z" }, score: 1, highlights: [] }],
+          next: null,
+        },
+      };
+    }
+    if (path === `${BASE}/entries/${LINK_TARGET}` && call.method === "GET") {
+      return { status: 200, body: { id: LINK_TARGET, type: "article", locale: "en", sys: { title: "Another article", url: "/news/another" }, fields: {} } };
     }
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: entry() };
     if (path === `${BASE}/entries/${AUTHOR}`)
@@ -361,6 +377,39 @@ describe("a field open over the page (M23)", () => {
     none();
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(getAt(site.fields(), "sections[k:a].headline")).toBe("Spring sale");
+  });
+
+  it("edits rich text over the page, and Escape closes the @ menu before the surface", async () => {
+    const { ask } = await open();
+    ask("body");
+    const surfaceEl = await screen.findByRole("dialog", { name: "Text" });
+    await waitFor(() => expect(surfaceEl.querySelector(".ProseMirror")).toBeTruthy());
+    const pm = surfaceEl.querySelector<HTMLElement & { editor?: Editor }>(".ProseMirror")!;
+    const editor = pm.editor!;
+    act(() => {
+      editor.commands.focus("end");
+      editor.commands.insertContent(" @another");
+    });
+    const listbox = await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+    expect(within(listbox).getByRole("option").textContent).toContain("Another article");
+    // Escape closes the menu only: the surface stays, with no question asked.
+    fireEvent.keyDown(pm, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    expect(screen.getByTestId("field-surface")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Keep your changes?" })).toBeNull();
+    expect(editor.state.doc.lastChild!.textContent).toBe("Body text. @another");
+    // Choosing from the menu inserts the link on the page's own editor session, replacing only the second @ and query.
+    act(() => {
+      editor.commands.insertContent(" @another");
+    });
+    await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+    fireEvent.keyDown(pm, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    const last = editor.state.doc.lastChild!;
+    expect(last.textContent).toBe("Body text. @another Another article");
+    expect(last.content.child(last.content.childCount - 1).text).toBe("Another article");
+    expect(last.content.child(last.content.childCount - 1).marks[0]!.type.name).toBe("link");
+    expect(screen.getByTestId("field-surface")).toBeTruthy();
   });
 
   it("asks for an Escape pressed on the page too", async () => {
