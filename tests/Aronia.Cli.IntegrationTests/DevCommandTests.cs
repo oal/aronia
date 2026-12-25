@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -369,6 +372,299 @@ public sealed class DevCommandTests
         }
     }
 
+    [Fact]
+    public async Task The_host_ready_check_accepts_only_the_host_with_this_runs_development_token()
+    {
+        await using var host = await SampleHost.StartAsync(listen: true);
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        var address = host.Address!.ToString().TrimEnd('/');
+
+        Assert.True(await DevCommand.AcceptsDevelopmentTokenAsync(http, address, AroniaTestHost.DevelopmentToken,
+            TestContext.Current.CancellationToken));
+        var wrongToken = await Assert.ThrowsAsync<CliProblemException>(() =>
+            DevCommand.AcceptsDevelopmentTokenAsync(http, address, "aru_dev_not_this_host", TestContext.Current.CancellationToken));
+        Assert.Equal(("conflict", "hostNotOurs"), (wrongToken.Problem.Code, wrongToken.Problem.Reason));
+        Assert.Contains("isn't the host this aronia dev run started", wrongToken.Problem.Message, StringComparison.Ordinal);
+
+        await using var fake = new FakeHttpServer();
+        var fakeAnswer = await Assert.ThrowsAsync<CliProblemException>(() =>
+            DevCommand.AcceptsDevelopmentTokenAsync(http, $"http://127.0.0.1:{fake.Port}", "aru_dev_not_this_host",
+                TestContext.Current.CancellationToken));
+        Assert.Equal(("conflict", "hostNotOurs"), (fakeAnswer.Problem.Code, fakeAnswer.Problem.Reason));
+    }
+
+    [Fact]
+    public async Task A_second_dev_is_refused_while_the_project_lock_is_held_with_or_without_reset()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-lock-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var database = MakeSqliteProject(project);
+            using (var stdout = new StringWriter())
+            using (var stderr = new StringWriter())
+            using (DevProjectLock.Acquire(project))
+            {
+                string[][] runs =
+                [
+                    ["dev", "--no-web", "--no-seed"],
+                    ["dev", "--reset", "--no-web"],
+                    ["dev", "--reset", "--dry-run", "--no-web"],
+                    ["dev", "--reset", "--no-web", "--confirm", "arc_1_0000000000000000_00000000000000000000000000000000"],
+                ];
+                foreach (var args in runs)
+                {
+                    var run = await RunDevAsync(project, configDir, terminal: false, input: "", args);
+                    Assert.Equal(5, run.Exit);
+                    var problem = run.Envelope["error"]!.AsObject();
+                    Assert.Equal(("conflict", "devAlreadyRunning"), ((string?)problem["code"], (string?)problem["reason"]));
+                    Assert.Contains("already running for this project", (string?)problem["message"], StringComparison.Ordinal);
+                    Assert.Contains("Stop it first", (string?)problem["message"], StringComparison.Ordinal);
+                    Assert.DoesNotContain("Host: ready", run.Error, StringComparison.Ordinal);
+                    Assert.Equal("old database", File.ReadAllText(database));
+                }
+            }
+            // The lock file stays behind, and an unlocked leftover file doesn't refuse the next run.
+            var again = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--dry-run", "--no-web");
+            Assert.Equal(0, again.Exit);
+            Assert.StartsWith("arc_", (string?)again.Envelope["meta"]!["confirmToken"], StringComparison.Ordinal);
+            Assert.Equal("old database", File.ReadAllText(database));
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_host_port_in_use_is_refused_with_and_without_reset_and_keeps_the_sqlite_database()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-port-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            var database = MakeSqliteProject(project, port);
+            foreach (var args in new[]
+            {
+                new[] { "dev", "--no-web", "--no-seed" },
+                ["dev", "--reset", "--no-web"],
+                ["dev", "--reset", "--dry-run", "--no-web"],
+            })
+            {
+                var run = await RunDevAsync(project, configDir, terminal: false, input: "", args);
+                Assert.Equal(1, run.Exit);
+                var problem = run.Envelope["error"]!.AsObject();
+                Assert.Equal(("usage", "portInUse"), ((string?)problem["code"], (string?)problem["reason"]));
+                Assert.Contains($"Port {port} is already in use", (string?)problem["message"], StringComparison.Ordinal);
+                Assert.Contains("Stop what is using", (string?)problem["hint"], StringComparison.Ordinal);
+                Assert.DoesNotContain("Reset:", run.Error, StringComparison.Ordinal);
+                Assert.DoesNotContain("Host: ready", run.Error, StringComparison.Ordinal);
+                Assert.Equal("old database", File.ReadAllText(database));
+            }
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_host_port_taken_between_the_confirmation_and_the_reset_is_refused_and_keeps_the_sqlite_database()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-port-confirm-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var port = FreePort();
+            var database = MakeSqliteProject(project, port);
+            var first = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--no-web");
+            Assert.Equal(6, first.Exit);
+            var token = (string?)first.Envelope["error"]!["details"]!["confirmToken"];
+            Assert.NotNull(token);
+            Assert.Equal("old database", File.ReadAllText(database));
+
+            using (var listener = new TcpListener(IPAddress.Loopback, port))
+            {
+                listener.Start();
+                var run = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--no-web", "--confirm", token);
+                Assert.Equal(1, run.Exit);
+                var problem = run.Envelope["error"]!.AsObject();
+                Assert.Equal(("usage", "portInUse"), ((string?)problem["code"], (string?)problem["reason"]));
+                Assert.Equal("old database", File.ReadAllText(database));
+            }
+
+            TcpListener? late = null;
+            try
+            {
+                using var stdout = new StringWriter();
+                using var stderr = new StringWriter();
+                var context = Context(project, configDir, terminal: true, new OnReadLine(() =>
+                {
+                    late = new TcpListener(IPAddress.Loopback, port);
+                    late.Start();
+                    return "y";
+                }), stdout, stderr);
+                var exit = await AroniaCli.RunAsync(["dev", "--reset", "--no-web"], context, TestContext.Current.CancellationToken);
+                Assert.Equal(1, exit);
+                Assert.Contains($"Port {port} is already in use", stderr.ToString(), StringComparison.Ordinal);
+                Assert.Contains("usage/portInUse", stderr.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain("Host: ready", stderr.ToString(), StringComparison.Ordinal);
+                Assert.Equal("old database", File.ReadAllText(database));
+            }
+            finally
+            {
+                late?.Stop();
+            }
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_server_answering_200_on_health_ready_isnt_the_host_and_never_reports_ready()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-fake-host-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            await using var server = new FakeHttpServer();
+            var database = MakeSqliteProject(project, server.Port);
+            foreach (var args in new[]
+            {
+                new[] { "dev", "--no-web", "--no-seed" },
+                ["dev", "--reset", "--no-web"],
+            })
+            {
+                var run = await RunDevAsync(project, configDir, terminal: false, input: "", args);
+                Assert.Equal(1, run.Exit);
+                var problem = run.Envelope["error"]!.AsObject();
+                Assert.Equal(("usage", "portInUse"), ((string?)problem["code"], (string?)problem["reason"]));
+                Assert.DoesNotContain("Host: ready", run.Error, StringComparison.Ordinal);
+                Assert.DoesNotContain("Host: ready", run.Out, StringComparison.Ordinal);
+                Assert.Equal("old database", File.ReadAllText(database));
+            }
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Reset_refuses_a_sqlite_database_whose_lock_is_held_by_another_process()
+    {
+        var python = FindOnPath("python3") ?? FindOnPath("python");
+        Assert.SkipWhen(python is null, "No python3 to hold a SQLite lock from another process.");
+        var project = Directory.CreateTempSubdirectory("aronia-dev-sqlite-lock-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var database = MakeSqliteProject(project);
+            var first = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--no-web");
+            Assert.Equal(6, first.Exit);
+            var token = (string?)first.Envelope["error"]!["details"]!["confirmToken"];
+            Assert.NotNull(token);
+
+            using var holder = new Process
+            {
+                StartInfo = new ProcessStartInfo(python!)
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                },
+            };
+            holder.StartInfo.ArgumentList.Add("-c");
+            holder.StartInfo.ArgumentList.Add("""
+                import sqlite3, sys, time
+                c = sqlite3.connect(sys.argv[1])
+                c.execute("BEGIN IMMEDIATE")
+                c.execute("CREATE TABLE IF NOT EXISTS holder (process INTEGER NOT NULL, host TEXT NOT NULL, since TEXT NOT NULL)")
+                print("ready", flush=True)
+                time.sleep(60)
+                """);
+            holder.StartInfo.ArgumentList.Add(database + "-lock");
+            Assert.True(holder.Start());
+            try
+            {
+                Assert.Equal("ready", await holder.StandardOutput.ReadLineAsync(TestContext.Current.CancellationToken));
+
+                var confirmed = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--no-web", "--confirm", token);
+                Assert.Equal(5, confirmed.Exit);
+                var problem = confirmed.Envelope["error"]!.AsObject();
+                Assert.Equal(("conflict", "databaseInUse"), ((string?)problem["code"], (string?)problem["reason"]));
+                Assert.Contains(database, (string?)problem["message"], StringComparison.Ordinal);
+                Assert.Contains("in use by another process", (string?)problem["message"], StringComparison.Ordinal);
+                Assert.Equal("old database", File.ReadAllText(database));
+
+                var dry = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--dry-run", "--no-web");
+                Assert.Equal(5, dry.Exit);
+                Assert.Equal(("conflict", "databaseInUse"),
+                    ((string?)dry.Envelope["error"]!["code"], (string?)dry.Envelope["error"]!["reason"]));
+                Assert.Equal("old database", File.ReadAllText(database));
+            }
+            finally
+            {
+                try
+                {
+                    holder.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                await holder.WaitForExitAsync(TestContext.Current.CancellationToken);
+            }
+            // Once the holder is gone, the lock file it left is not held.
+            var after = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--dry-run", "--no-web");
+            Assert.Equal(0, after.Exit);
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_port_in_time_wait_and_a_leftover_lock_file_dont_refuse_a_new_dev()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-timewait-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var port = FreePort();
+            var database = MakeSqliteProject(project, port);
+            using (var listener = new TcpListener(IPAddress.Loopback, port))
+            {
+                listener.Start();
+                using var client = new TcpClient();
+                await client.ConnectAsync(IPAddress.Loopback, port, TestContext.Current.CancellationToken);
+                using var accepted = await listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
+                // The server side closes first, so its end of the connection stays in TIME_WAIT on the host's port.
+                accepted.Close();
+                listener.Stop();
+            }
+            var run = await RunDevAsync(project, configDir, terminal: false, input: "", "dev", "--reset", "--dry-run", "--no-web");
+            Assert.Equal(0, run.Exit);
+            Assert.StartsWith("arc_", (string?)run.Envelope["meta"]!["confirmToken"], StringComparison.Ordinal);
+            Assert.Equal("old database", File.ReadAllText(database));
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
     private sealed record DevRun(int Exit, string Out, string Error)
     {
         public JsonObject Envelope => JsonNode.Parse(Out.Trim().Split('\n')[^1])!.AsObject();
@@ -388,22 +684,26 @@ public sealed class DevCommandTests
         return new DevRun(exit, stdout.ToString(), stderr.ToString());
     }
 
-    private static CliContext Context(string project, string configDir, bool terminal, string input, TextWriter stdout, TextWriter stderr, bool agent = false) => new()
+    private static CliContext Context(string project, string configDir, bool terminal, string input, TextWriter stdout, TextWriter stderr, bool agent = false) =>
+        Context(project, configDir, terminal, new StringReader(input), stdout, stderr, agent);
+
+    private static CliContext Context(string project, string configDir, bool terminal, TextReader input, TextWriter stdout, TextWriter stderr, bool agent = false) => new()
     {
         Out = stdout,
         Error = stderr,
         IsTerminal = terminal,
         IsInteractive = terminal,
-        In = new StringReader(input),
+        In = input,
         WorkingDirectory = project,
         ProcessPath = "/usr/local/bin/aronia",
         GetEnvironmentVariable = name => name switch { "ARONIA_CONFIG_DIR" => configDir, "ARONIA_AGENT" => agent ? "1" : "0", _ => null },
     };
 
-    private static string MakeSqliteProject(string folder)
+    private static string MakeSqliteProject(string folder, int? hostPort = null)
     {
-        File.WriteAllText(Path.Combine(folder, ProjectConfig.FileName), """
-            { "environments": { "local": { "url": "http://localhost:5180" } }, "dev": { "host": "Site.Cms", "storage": "sqlite" } }
+        var port = hostPort ?? FreePort();
+        File.WriteAllText(Path.Combine(folder, ProjectConfig.FileName), $$"""
+            { "environments": { "local": { "url": "http://127.0.0.1:{{port}}" } }, "dev": { "host": "Site.Cms", "storage": "sqlite" } }
             """);
         var host = Directory.CreateDirectory(Path.Combine(folder, "Site.Cms")).FullName;
         Directory.CreateDirectory(Path.Combine(host, "data"));
@@ -413,6 +713,108 @@ public sealed class DevCommandTests
         var file = Path.Combine(host, "data", "aronia.db");
         File.WriteAllText(file, "old database");
         return file;
+    }
+
+    private static int FreePort()
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var port = Random.Shared.Next(20_000, 30_000);
+            try
+            {
+                using var listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+                return port;
+            }
+            catch (SocketException exception) when (exception.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+            }
+        }
+        throw new InvalidOperationException("No free port between 20000 and 29999.");
+    }
+
+    private static string? FindOnPath(string name)
+    {
+        foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (var candidate in new[] { Path.Combine(directory, name), Path.Combine(directory, name + ".exe") })
+            {
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    private sealed class OnReadLine(Func<string?> readLine) : TextReader
+    {
+        public override string? ReadLine() => readLine();
+    }
+
+    /// <summary>A server on loopback that answers every request, including /health/ready, with 200.</summary>
+    private sealed class FakeHttpServer : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _loop;
+
+        public FakeHttpServer()
+        {
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _loop = Task.Run(LoopAsync);
+        }
+
+        public int Port { get; }
+
+        private async Task LoopAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                }
+                catch (Exception exception) when (exception is OperationCanceledException or SocketException or ObjectDisposedException)
+                {
+                    return;
+                }
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    {
+                        try
+                        {
+                            var stream = client.GetStream();
+                            var buffer = new byte[4096];
+                            _ = await stream.ReadAsync(buffer, _stop.Token);
+                            var response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                            await stream.WriteAsync(response, _stop.Token);
+                        }
+                        catch (Exception exception) when (exception is IOException or OperationCanceledException or SocketException)
+                        {
+                        }
+                    }
+                });
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            _listener.Stop();
+            try
+            {
+                await _loop;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            _stop.Dispose();
+        }
     }
 
     private static string WithHash(string skillMd, string reference)

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Cli.Commands;
 using Aronia.Cli.Output;
@@ -251,6 +252,191 @@ public sealed class DevPostgresTests : IAsyncLifetime
         {
             Directory.Delete(parent, recursive: true);
             Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_second_dev_is_refused_while_the_project_lock_is_held_and_leaves_postgres_and_the_database_alone()
+    {
+        var port = FreePort();
+        await EnsureAsync(port, "1");
+        await ExecuteAsync(port, "CREATE TABLE kept (id int); INSERT INTO kept VALUES (1)");
+        var parent = Directory.CreateTempSubdirectory("aronia-dev-project-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var project = MakeProject(parent, FreePort());
+            using (DevProjectLock.Acquire(project))
+            {
+                foreach (var args in new[]
+                {
+                    new[] { "dev", "--no-web", "--no-seed", "--pg-port", port.ToString() },
+                    ["dev", "--reset", "--no-web", "--no-seed", "--pg-port", port.ToString()],
+                    ["dev", "--reset", "--dry-run", "--no-web", "--pg-port", port.ToString()],
+                })
+                {
+                    using var runOut = new StringWriter();
+                    using var runErr = new StringWriter();
+                    var exit = await AroniaCli.RunAsync(args, DevContext(project, configDir, runOut, runErr), TestContext.Current.CancellationToken);
+                    Assert.Equal(5, exit);
+                    var problem = JsonNode.Parse(runOut.ToString().Trim().Split('\n')[^1])!.AsObject()["error"]!.AsObject();
+                    Assert.Equal(("conflict", "devAlreadyRunning"), ((string?)problem["code"], (string?)problem["reason"]));
+                    Assert.Contains("already running for this project", (string?)problem["message"], StringComparison.Ordinal);
+                    Assert.Equal(1L, await KeptAsync(port));
+                    Assert.Equal("true", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out.Trim());
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_host_port_in_use_with_or_without_reset_leaves_postgres_and_the_database_alone()
+    {
+        var port = FreePort();
+        await EnsureAsync(port, "1");
+        await ExecuteAsync(port, "CREATE TABLE kept (id int); INSERT INTO kept VALUES (1)");
+        var parent = Directory.CreateTempSubdirectory("aronia-dev-project-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var hostPort = FreePort();
+            var project = MakeProject(parent, hostPort);
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var first = await AroniaCli.RunAsync(["dev", "--reset", "--no-web", "--no-seed", "--pg-port", port.ToString()],
+                DevContext(project, configDir, stdout, stderr), TestContext.Current.CancellationToken);
+            Assert.Equal(6, first);
+            var token = (string?)JsonNode.Parse(stdout.ToString().Trim().Split('\n')[^1])!.AsObject()["error"]!["details"]!["confirmToken"];
+            Assert.NotNull(token);
+            Assert.Equal(1L, await KeptAsync(port));
+            Assert.Equal("true", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out.Trim());
+
+            await using var server = new FakeHttpServer(hostPort);
+            foreach (var args in new[]
+            {
+                new[] { "dev", "--reset", "--no-web", "--no-seed", "--pg-port", port.ToString(), "--confirm", token! },
+                ["dev", "--reset", "--no-web", "--no-seed", "--pg-port", port.ToString()],
+                ["dev", "--no-web", "--no-seed", "--pg-port", port.ToString()],
+            })
+            {
+                using var runOut = new StringWriter();
+                using var runErr = new StringWriter();
+                var exit = await AroniaCli.RunAsync(args, DevContext(project, configDir, runOut, runErr), TestContext.Current.CancellationToken);
+                Assert.Equal(1, exit);
+                var problem = JsonNode.Parse(runOut.ToString().Trim().Split('\n')[^1])!.AsObject()["error"]!.AsObject();
+                Assert.Equal(("usage", "portInUse"), ((string?)problem["code"], (string?)problem["reason"]));
+                Assert.Contains($"Port {hostPort} is already in use", (string?)problem["message"], StringComparison.Ordinal);
+                Assert.DoesNotContain("Host: ready", runErr.ToString(), StringComparison.Ordinal);
+                Assert.Equal(1L, await KeptAsync(port));
+                Assert.Equal("true", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out.Trim());
+            }
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    private string MakeProject(string parent, int hostPort)
+    {
+        var project = Directory.CreateDirectory(Path.Combine(parent, _name["aronia-dev-".Length..])).FullName;
+        File.WriteAllText(Path.Combine(project, Aronia.Cli.Config.ProjectConfig.FileName), $$"""
+            { "environments": { "local": { "url": "http://127.0.0.1:{{hostPort}}" } }, "dev": { "host": "Site.Cms" } }
+            """);
+        Directory.CreateDirectory(Path.Combine(project, "Site.Cms"));
+        return project;
+    }
+
+    private CliContext DevContext(string project, string configDir, TextWriter stdout, TextWriter stderr) => new()
+    {
+        Out = stdout,
+        Error = stderr,
+        IsTerminal = false,
+        WorkingDirectory = project,
+        ProcessPath = "/usr/local/bin/aronia",
+        GetEnvironmentVariable = name => name switch
+        {
+            "ARONIA_CONTAINER_CLI" => _runtime,
+            "ARONIA_CONFIG_DIR" => configDir,
+            "ARONIA_AGENT" => "0",
+            "ARONIA_DEV_HOST_NETWORK" => "1",
+            _ => null,
+        },
+    };
+
+    private static async Task<long> KeptAsync(int port)
+    {
+        await using var connection = new NpgsqlConnection($"Host=127.0.0.1;Port={port};Username=postgres;Password=postgres;Database=aronia;Pooling=false");
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = new NpgsqlCommand("SELECT count(*) FROM kept", connection);
+        return (long)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+    }
+
+    private sealed class FakeHttpServer : IAsyncDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _loop;
+
+        public FakeHttpServer(int port)
+        {
+            _listener = new TcpListener(IPAddress.Loopback, port);
+            _listener.Start();
+            _loop = Task.Run(LoopAsync);
+        }
+
+        private async Task LoopAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                }
+                catch (Exception exception) when (exception is OperationCanceledException or SocketException or ObjectDisposedException)
+                {
+                    return;
+                }
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    {
+                        try
+                        {
+                            var stream = client.GetStream();
+                            var buffer = new byte[4096];
+                            _ = await stream.ReadAsync(buffer, _stop.Token);
+                            var response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                            await stream.WriteAsync(response, _stop.Token);
+                        }
+                        catch (Exception exception) when (exception is IOException or OperationCanceledException or SocketException)
+                        {
+                        }
+                    }
+                });
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            _listener.Stop();
+            try
+            {
+                await _loop;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            _stop.Dispose();
         }
     }
 

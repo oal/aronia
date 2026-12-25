@@ -188,6 +188,14 @@ Then the loop is:
   second one another port, in `dev.pgPort` in its `aronia.json` or with `--pg-port`, and its host and front end other ports (`aronia.json`'s local URL and `dev.webPort`). Browsers keep cookies per host
   name, not per port, so in development the host puts its port in its sign-in cookies' names (`aronia_session_5280`,
   [09](09-security.md#identity)), and signing in to one doesn't sign you out of the other.
+- **Stop `aronia dev` before `--reset`.** One `aronia dev` runs per project at a time. It holds a lock file in the
+  user's temporary folder, named from the project's real path, so the system releases it when the process ends, even
+  after `kill -9`, and a leftover file never blocks a new run. While it runs, a second `aronia dev` for the same
+  project, with or without `--reset`, `--dry-run` or `--confirm`, is refused with `conflict`/`devAlreadyRunning`
+  before it deletes, starts, changes or stops anything, and says to stop the first one. A host port something else is
+  using is refused with `usage`/`portInUse` before the reset confirmation and checked again right before the reset; a
+  port in `TIME_WAIT` from a stopped dev doesn't count. For SQLite storage, `--reset` also refuses a database whose
+  `{file}-lock` is held by another process (`conflict`/`databaseInUse`).
 - **Replacing the starter's model.** A new project's site and page type have live seeded entries, so the first model
   change that removes or renames them is refused at startup. In development the error says that if `aronia dev` runs
   this database, `aronia dev --reset` starts over, losing all content, users, passkeys and tokens (staging and
@@ -294,7 +302,10 @@ As built (M6-B):
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
   and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
   host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
-  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume. Each child runs in a process
+  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume. Only a dev that passed the
+  project lock manages the project's Postgres container; a refused dev starts, changes and stops nothing. `Host: ready`
+  is printed only when `/health/ready` answers and `GET /api/authoring/v1/meta` accepts the development token made for
+  this run, so another server on the port never gets it. Each child runs in a process
   group of its own on Linux and macOS (through the CLI's hidden wrapper that calls `setpgid`): `aronia dev` gives the
   wrapper a stdin pipe it keeps open, and the wrapper gives the real child another that stays open and empty, so a child in the
   background group doesn't get SIGTTIN on the terminal, and a watcher that ends with its stdin (esbuild's, Tailwind's) keeps running. Stopping sends SIGTERM to each group (or to the wrapper before its group

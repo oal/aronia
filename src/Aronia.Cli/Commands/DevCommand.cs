@@ -66,11 +66,15 @@ internal static class DevCommand
                 Hint: $"Pass --reset too: {Invocation.Prefix} dev --reset."));
         }
         var web = !noWeb && config.DevWeb is { } w && Directory.Exists(w) ? w : null;
+        var name = "aronia-dev-" + new string([.. Path.GetFileName(config.Directory).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]);
+        var baseUrl = url.ToString().TrimEnd('/');
+        // One dev per project: the lock lives outside the project and the system releases it if this process ends, so a
+        // second dev (with or without --reset) stops here before starting, changing or stopping anything.
+        using var projectLock = DevProjectLock.Acquire(config.Directory);
+        CheckHostPortIsFree(url, baseUrl);
         // SQLite storage is a file the host opens itself: no container, and no runtime to need.
         var runtime = config.Sqlite ? null : ContainerRuntime(context);
         var pgPort = ResolvePgPort(pgPortOption, config);
-        var name = "aronia-dev-" + new string([.. Path.GetFileName(config.Directory).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]);
-        var baseUrl = url.ToString().TrimEnd('/');
         var token = "aru_dev_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var secret = "whsec_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var webUrl = $"http://localhost:{config.DevWebPort}";
@@ -82,6 +86,7 @@ internal static class DevCommand
             if (runtime is null)
             {
                 sqliteFile = SqliteDatabasePath(context, config);
+                DevSqliteLock.EnsureNotInUse(sqliteFile);
             }
             var facts = await DevReset.ProbeAsync(runtime, name, sqliteFile, cancellationToken).ConfigureAwait(false);
             if (await DevReset.AuthorizeAsync(context, output, log, facts, dryRun, confirm, cancellationToken).ConfigureAwait(false) is { } resetToken)
@@ -91,9 +96,16 @@ internal static class DevCommand
                 output.Result(facts.ToJson(), "Reset: dry run; nothing changed or started.");
                 return ExitCodes.Ok;
             }
+            // Time passed while the confirmation was answered: ask again before anything is deleted or started.
+            CheckHostPortIsFree(url, baseUrl);
+            if (sqliteFile is not null)
+            {
+                DevSqliteLock.EnsureNotInUse(sqliteFile);
+            }
         }
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var ownsContainer = false;
         var allChildren = new List<Process>();
         var activeChildren = new List<Process>();
         var hostGate = new object();
@@ -122,13 +134,20 @@ internal static class DevCommand
                 log.Note("Database: the host's SQLite file (no container)");
                 if (reset)
                 {
+                    CheckHostPortIsFree(url, baseUrl);
+                    DevSqliteLock.EnsureNotInUse(sqliteFile!);
                     ResetSqliteFile(log, sqliteFile!);
                 }
             }
             else
             {
                 log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
+                if (reset)
+                {
+                    CheckHostPortIsFree(url, baseUrl);
+                }
                 await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+                ownsContainer = true;
                 if (reset)
                 {
                     await ResetPostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
@@ -290,7 +309,7 @@ internal static class DevCommand
                     try
                     {
                         using var response = await http.GetAsync(new Uri(baseUrl + "/health/ready"), ct).ConfigureAwait(false);
-                        if (response.IsSuccessStatusCode)
+                        if (response.IsSuccessStatusCode && await AcceptsDevelopmentTokenAsync(http, baseUrl, token, ct).ConfigureAwait(false))
                         {
                             log.Note("Host: ready");
                             return;
@@ -332,6 +351,7 @@ internal static class DevCommand
             }
 
             log.Note($"Host: dotnet watch in {context.Display(host)} at {baseUrl}");
+            CheckHostPortIsFree(url, baseUrl);
             StartHost();
             await WaitForHostReadyAsync(stop.Token).ConfigureAwait(false);
 
@@ -519,7 +539,7 @@ internal static class DevCommand
             {
                 child.Dispose();
             }
-            if (runtime is not null)
+            if (runtime is not null && ownsContainer)
             {
                 await RunToEndAsync(runtime, ["stop", name], CancellationToken.None).ConfigureAwait(false);
             }
@@ -986,6 +1006,99 @@ internal static class DevCommand
     }
 
     private static string PortHint(int port) => $"Free port {port}, or use another one: {Invocation.Prefix} dev --pg-port <port> (or \"dev.pgPort\" in aronia.json).";
+
+    /// <summary>
+    /// Refuses a host port something else listens on, before a reset or a container is touched. The host's own port is
+    /// checked with <c>SO_REUSEADDR</c> on Unix, so connections in TIME_WAIT after a stopped dev don't count.
+    /// </summary>
+    internal static void CheckHostPortIsFree(Uri url, string baseUrl)
+    {
+        var port = url.Port;
+        foreach (var address in HostAddresses(url))
+        {
+            if (PortIsFree(address, port))
+            {
+                continue;
+            }
+            throw new CliProblemException(new CliProblem("usage", "portInUse",
+                $"Port {port} is already in use by something else, so the host can't listen at {baseUrl}.",
+                Hint: $"Stop what is using port {port}, or use another port for the local environment in aronia.json."));
+        }
+    }
+
+    private static IEnumerable<IPAddress> HostAddresses(Uri url)
+    {
+        if (url.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            yield return IPAddress.Loopback;
+            yield return IPAddress.IPv6Loopback;
+            yield break;
+        }
+        if (IPAddress.TryParse(url.Host.Trim('[', ']'), out var address))
+        {
+            yield return address;
+            yield break;
+        }
+        yield return IPAddress.Loopback;
+        yield return IPAddress.IPv6Loopback;
+    }
+
+    private static bool PortIsFree(IPAddress address, int port)
+    {
+        try
+        {
+            using var listener = new TcpListener(address, port);
+            if (!OperatingSystem.IsWindows())
+            {
+                listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            }
+            listener.Start();
+            listener.Stop();
+            return true;
+        }
+        catch (SocketException exception) when (exception.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            return false;
+        }
+        catch (SocketException)
+        {
+            // This process may not listen there (a privileged port, say), or the address family isn't available; the host may.
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Whether the server at <paramref name="baseUrl"/> is the host this run started: only that host was given
+    /// <paramref name="token"/> as its development token. A server that answers <c>/health/ready</c> without accepting
+    /// the token is something else on the port, never reported as ready.
+    /// </summary>
+    internal static async Task<bool> AcceptsDevelopmentTokenAsync(HttpClient http, string baseUrl, string token, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUrl + "/api/authoring/v1/meta"));
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode)
+        {
+            try
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                if (JsonNode.Parse(body) is JsonObject meta
+                    && (string?)meta["environment"] == "development"
+                    && meta["actor"] is JsonObject actor
+                    && (string?)actor["id"] == "local-developer")
+                {
+                    return true;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // Not the host's meta answer.
+            }
+        }
+        throw new CliProblemException(new CliProblem("conflict", "hostNotOurs",
+            $"The server at {baseUrl} answered /health/ready but isn't the host this aronia dev run started: it didn't accept this run's development token.",
+            Hint: "Something else is using the host's port. Stop it, then run aronia dev again."));
+    }
 
     private static async Task<bool> IsRunningAsync(string runtime, string name, CancellationToken cancellationToken)
     {
