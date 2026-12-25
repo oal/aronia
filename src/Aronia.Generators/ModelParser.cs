@@ -139,7 +139,10 @@ internal sealed record TypeModel(
     string? Description = null,
     EquatableArray<string> Visibility = default,
     bool WriteMode = false,
-    bool IsRecord = false)
+    bool IsRecord = false,
+    JObject? StartingContent = null,
+    LocationInfo? StartingContentLocation = null,
+    EquatableArray<StartingContentSite> StartingContentSites = default)
 {
     /// <summary>A page whose route pattern follows its tree parent.</summary>
     public bool IsTreePage => Kind == "page" && RouteTokens.Contains("parent");
@@ -485,6 +488,7 @@ internal static class ModelParser
         // Read before the diagnostics are copied into the model: what is wrong with it is among them.
         var visibility = ReadVisibility(type, kind, location, diagnostics);
         var writeMode = ReadWriteMode(type, kind, fields, diagnostics);
+        var startingContent = StartingContentParser.Parse(type, compilation, fields, computed, diagnostics);
 
         return new TypeModel(
             key,
@@ -525,7 +529,10 @@ internal static class ModelParser
             Description: display?.Description,
             Visibility: visibility.ToEquatableArray(),
             WriteMode: writeMode,
-            IsRecord: type.IsRecord);
+            IsRecord: type.IsRecord,
+            StartingContent: startingContent.Content,
+            StartingContentLocation: startingContent.Location,
+            StartingContentSites: startingContent.Sites);
     }
 
     /// <summary>
@@ -1629,6 +1636,12 @@ internal static class ModelParser
         {
             return known;
         }
+        if (type.GetMembers("StartingContent").FirstOrDefault(m => m.IsStatic) is { } starting)
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent,
+                starting.Locations.FirstOrDefault() ?? usedAt, type.Name,
+                "a plain object has no entries; put StartingContent on the entry or page type that holds it"));
+        }
 
         var constructible = !type.IsAbstract && !type.IsStatic &&
             type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal);
@@ -1760,7 +1773,7 @@ internal static class ModelParser
     }
 
     /// <summary>An enum member's key: its <c>[EnumKey]</c>, else its camelCase name.</summary>
-    private static string EnumMemberKey(IFieldSymbol member) =>
+    internal static string EnumMemberKey(IFieldSymbol member) =>
         member.GetAttributes()
             .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.EnumKeyAttribute" && a.ConstructorArguments.Length == 1)
             .Select(a => a.ConstructorArguments[0].Value as string)

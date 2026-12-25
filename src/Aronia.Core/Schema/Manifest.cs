@@ -191,6 +191,13 @@ public sealed record ManifestType
     /// <summary>The type's minimum visibility (<c>[Visibility]</c>): <c>signedIn</c> or group keys, any of which admits a reader. Absent for public.</summary>
     public IReadOnlyList<string>? Visibility { get; init; }
 
+    /// <summary>
+    /// Values a new entry starts with (the model's static <c>StartingContent</c> property, docs/spec/03-content-model.md#starting-content):
+    /// field values in input wire form, applied by <c>entries.create</c> only to the fields its input leaves out.
+    /// Absent when the type declares none.
+    /// </summary>
+    public JsonObject? StartingContent { get; init; }
+
     public IReadOnlyList<ManifestField> Fields { get; init; } = [];
 
     /// <summary>Values computed when the entry is published (<c>[Computed]</c>); absent when the type has none.</summary>

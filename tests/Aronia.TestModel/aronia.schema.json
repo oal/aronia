@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:fc5a6256f522aaaea5c4fd16eb99bcddb81c96a4e688cf47afd6656b179ef7bc",
+  "hash": "sha256:c8d349a9a267dc21042e6fbbd955ddb02367e90576722d0c507491e7f45f0065",
   "sites": [
     {
       "id": "canonical",
@@ -1522,6 +1522,185 @@
       ]
     },
     {
+      "key": "starter",
+      "name": "Starter",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "heading",
+      "route": null,
+      "startingContent": {
+        "summary": "Starting summary",
+        "body": {
+          "$markdown": "## Before you start\nFill in the details.\n\n:::starterBanner{#shared headline=\"Inline markdown banner\"}\n:::"
+        },
+        "tagline": "Starting tagline",
+        "blocks": [
+          {
+            "type": "starterBanner",
+            "fields": {
+              "headline": "Starting banner",
+              "answer": {
+                "$markdown": "## Starting answer\nIt works."
+              }
+            }
+          }
+        ],
+        "restricted": "Starting restricted"
+      },
+      "fields": [
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "body",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "components": ["starterBanner", "starterNotice"]
+        },
+        {
+          "key": "tagline",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "blocks",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["starterBanner", "starterNotice"],
+          "interface": "IStarterBlock"
+        },
+        {
+          "key": "restricted",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "requiresPermission": "SeoPermission"
+        }
+      ]
+    },
+    {
+      "key": "starterBanner",
+      "name": "StarterBanner",
+      "kind": "component",
+      "localized": false,
+      "titleField": "headline",
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "headline",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "answer",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "components": ["starterNotice"]
+        }
+      ]
+    },
+    {
+      "key": "starterNotice",
+      "name": "StarterNotice",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "text",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "secret",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "requiresPermission": "SeoPermission"
+        }
+      ]
+    },
+    {
       "key": "story",
       "name": "Story",
       "kind": "page",
@@ -1734,6 +1913,12 @@
       "name": "ISection",
       "kind": "component",
       "types": ["faq", "hero"],
+      "fields": []
+    },
+    {
+      "name": "IStarterBlock",
+      "kind": "component",
+      "types": ["starterBanner", "starterNotice"],
       "fields": []
     }
   ],

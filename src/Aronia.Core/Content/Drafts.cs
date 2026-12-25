@@ -57,7 +57,8 @@ public static partial class Drafts
     /// field in a list that list ops rebuild) applies on top of that value: outer paths come first, and the inner ones are
     /// resolved against what the outer ones write, so one addressing an item the outer value no longer has is refused.
     /// </summary>
-    public static IReadOnlyList<PreparedChange> Prepare(IFieldSet type, JsonObject snapshot, JsonObject? set, IReadOnlyList<string>? unset, ValueNormalizer? normalizer)
+    public static IReadOnlyList<PreparedChange> Prepare(IFieldSet type, JsonObject snapshot, JsonObject? set, IReadOnlyList<string>? unset, ValueNormalizer? normalizer,
+        IReadOnlySet<string>? freshKeysInFields = null)
     {
         var changes = new List<PreparedChange>();
         var touched = new HashSet<string>(StringComparer.Ordinal);
@@ -146,6 +147,11 @@ public static partial class Drafts
             var normalized = replacesItem ? normalizer!.NormalizeItem(field, known, pointer)
                 : normalizer is null ? FieldValues.Normalize(field, known, pointer)
                 : normalizer.Normalize(field, known, pointer);
+            // Starting content gets fresh component and item keys: any key sent in it is dropped before Assign makes new ones.
+            if (normalizer is not null && freshKeysInFields?.Contains(field.Key) == true)
+            {
+                ComponentKeys.Strip(normalizer.Schema, field, normalized);
+            }
             // Replacing an item by its path keeps its key.
             if (segments[^1].Key is { } key && normalized is JsonObject item && item["key"] is null)
             {

@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:fc5a6256f522aaaea5c4fd16eb99bcddb81c96a4e688cf47afd6656b179ef7bc). The model build writes it; don't edit it by hand.
+# manifest (sha256:c8d349a9a267dc21042e6fbbd955ddb02367e90576722d0c507491e7f45f0065). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -263,6 +263,9 @@ interface Page implements Entry {
 
 "Components of the interface ISection."
 union Section = Faq | Hero
+
+"Components of the interface IStarterBlock."
+union StarterBlock = StarterBanner | StarterNotice
 
 enum PageStatus {
   draft
@@ -971,6 +974,68 @@ type Settings implements Entry {
   newsPage: LandingPage
 }
 
+"Starter: the entry type 'starter'."
+type Starter implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  heading: String
+  summary: String
+  body: RichText
+  tagline: String
+  blocks: [StarterBlock!]!
+  restricted: String
+}
+
+input StarterWhere {
+  and: [StarterWhere!]
+  or: [StarterWhere!]
+  not: StarterWhere
+  id: EntryIdFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum StarterSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'starter' entries."
+type StarterConnection {
+  nodes: [Starter!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"StarterBanner: the component type 'starterBanner'."
+type StarterBanner {
+  key: String
+  headline: String
+  answer: RichText
+}
+
+"StarterNotice: the component type 'starterNotice'."
+type StarterNotice {
+  key: String
+  text: String
+  secret: String
+}
+
 "Story: the page type 'story'."
 type Story implements Entry & Page {
   id: ID!
@@ -1076,6 +1141,7 @@ enum EntryType {
   product
   redirect
   settings
+  starter
   story
   tag
 }
@@ -1246,6 +1312,8 @@ type Query {
   redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String): RedirectEntryConnection
   "The site's 'settings'."
   settings(site: String, locale: String): Settings
+  "A listing of 'starter' entries, filtered, sorted and paged."
+  starters(site: String, locale: String, where: StarterWhere, sort: [StarterSort!], first: Int, after: String): StarterConnection
   "A listing of 'story' entries, filtered, sorted and paged."
   stories(site: String, locale: String, where: StoryWhere, sort: [StorySort!], first: Int, after: String): StoryConnection
   "A listing of 'tag' entries, filtered, sorted and paged."

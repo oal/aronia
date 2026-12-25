@@ -2617,7 +2617,7 @@ export interface EntriesCreateInput {
   after?: string | null;
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   before?: string | null;
-  /** First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document, { "$markdown": "…" } (a directive writes a component: :::callout{tone=tip} … :::) or { "$html": "…" }; a reference takes an entry id; a component list takes [{ "type": "hero", "fields": { … } }]. */
+  /** First field values, keyed by field key (a draft may be incomplete; fields left out take the type's starting content, when it has one). A rich-text field takes a document, { "$markdown": "…" } (a directive writes a component: :::callout{tone=tip} … :::) or { "$html": "…" }; a reference takes an entry id; a component list takes [{ "type": "hero", "fields": { … } }]. */
   fields?: { [key: string]: JsonValue } | null;
   locale?: string | null;
   changeset?: string | null;
@@ -7317,7 +7317,7 @@ export interface AuthoringOperations {
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
   /** Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values. */
   "entries.addLocale": { input: EntriesAddLocaleInput; result: EntriesAddLocaleResult };
-  /** Create an entry, with an optional first set of field values in its shared draft. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out). */
+  /** Create an entry, with an optional first set of field values in its shared draft. Fields left out take the type's starting content, when it has one. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out). */
   "entries.create": { input: EntriesCreateInput; result: EntriesCreateResult };
   /** Delete an entry: unpublish every part and mark it deleted. Refused while published content requires it. Deleting moves nothing, so entries.restore reverses it. */
   "entries.delete": { input: EntriesDeleteInput; result: EntriesDeleteResult };
@@ -7393,7 +7393,7 @@ export interface AuthoringOperations {
   "passkeys.list": { input: PasskeysListInput; result: PasskeysListResult };
   /** Finish registering a passkey for yourself: the browser's answer to passkeys.beginRegistration's options (used once), checked by WebAuthn, with an optional name. */
   "passkeys.register": { input: PasskeysRegisterInput; result: PasskeysRegisterResult };
-  /** Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back. */
+  /** Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. Starting content declared on a type is not applied by plan steps: only entries.create applies it. A dry run is the real run, rolled back. */
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
   /** Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets. */
   "plans.check": { input: PlansCheckInput; result: PlansCheckResult };

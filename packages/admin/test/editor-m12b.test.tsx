@@ -36,7 +36,7 @@ const manifest: Json = {
         { key: "sections", kind: "components", components: ["hero"], label: "Sections", localized: true, default: [] },
       ],
     },
-    { key: "author", kind: "entry", name: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
+    { key: "author", kind: "entry", name: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }, { key: "bio", kind: "text", label: "Bio", nullable: true }] },
     {
       key: "page",
       kind: "page",
@@ -423,6 +423,33 @@ describe("the picker's Create new", () => {
     expect(calls(h, "PATCH", `${BASE}/entries/${AUTHOR}`)[0]!.body).toMatchObject({ set: { name: "Ingrid Berg" } });
     // Picked: the article's author is the new entry.
     await waitFor(() => expect(patches(h).some((p) => JSON.stringify(p.body).includes(AUTHOR))).toBe(true));
+  });
+
+  it("shows the starting content the core filled in on the created entry", async () => {
+    const AUTHOR = "01a24817-08d9-7964-bd5d-d2bfa23f89f8";
+    const created = {
+      id: AUTHOR,
+      type: "author",
+      locale: null,
+      sys: { ...(entryBody("en", {}, 1) as { sys: object }).sys, site: null, title: "Ingrid", locales: [] },
+      fields: { name: "Ingrid", bio: "Starting bio" },
+    };
+    const h = host(((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: { entry: created } };
+      if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") return { status: 200, body: created };
+      return undefined;
+    }));
+    await open(h);
+    const field = screen.getByText("Author").closest("[data-path]") as HTMLElement;
+    fireEvent.click(within(field).getByRole("button", { name: /Choose/ }));
+    const picker = await screen.findByTestId("entry-picker");
+    fireEvent.click(within(picker).getByRole("button", { name: "Create new…" }));
+    const step = await within(picker).findByTestId("create-step");
+    fireEvent.change(within(step).getByRole("textbox", { name: "Name" }), { target: { value: "Ingrid" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    const form = await within(picker).findByTestId("create-form");
+    expect(within(form).getByRole("textbox", { name: /^Bio/ })).toHaveProperty("value", "Starting bio");
   });
 
   it("places a tree page under a parent the manifest's tree rules allow, with the slug following the title", async () => {

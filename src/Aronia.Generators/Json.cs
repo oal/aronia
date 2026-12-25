@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace Aronia.Generators;
@@ -12,6 +13,14 @@ namespace Aronia.Generators;
 internal abstract class JNode
 {
     public abstract void Write(StringBuilder sb, int indent);
+
+    public abstract bool ValueEquals(JNode other);
+
+    public abstract int ValueHash();
+
+    public override bool Equals(object? obj) => obj is JNode other && ValueEquals(other);
+
+    public override int GetHashCode() => ValueHash();
 
     public string Render()
     {
@@ -28,6 +37,26 @@ internal sealed class JObject : JNode
 {
     private readonly List<KeyValuePair<string, JNode>> _properties = [];
 
+    public IReadOnlyList<KeyValuePair<string, JNode>> Properties => _properties;
+
+    public int Count => _properties.Count;
+
+    public bool Contains(string key) => _properties.Exists(p => p.Key == key);
+
+    public bool TryGet(string key, out JNode? value)
+    {
+        foreach (var property in _properties)
+        {
+            if (property.Key == key)
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+        value = null;
+        return false;
+    }
+
     public JObject Add(string key, JNode value)
     {
         _properties.Add(new KeyValuePair<string, JNode>(key, value));
@@ -39,6 +68,21 @@ internal sealed class JObject : JNode
     public JObject Add(string key, bool value) => Add(key, new JBool(value));
 
     public bool IsEmpty => _properties.Count == 0;
+
+    public override bool ValueEquals(JNode other) =>
+        other is JObject obj && obj._properties.Count == _properties.Count
+        && _properties.Zip(obj._properties, (a, b) => a.Key == b.Key && a.Value.ValueEquals(b.Value)).All(same => same);
+
+    public override int ValueHash()
+    {
+        var hash = 17;
+        foreach (var property in _properties)
+        {
+            hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(property.Key));
+            hash = unchecked(hash * 31 + property.Value.ValueHash());
+        }
+        return hash;
+    }
 
     public override void Write(StringBuilder sb, int indent)
     {
@@ -68,6 +112,26 @@ internal sealed class JObject : JNode
 internal sealed class JArray(IEnumerable<JNode> items) : JNode
 {
     private readonly List<JNode> _items = [.. items];
+
+    public IReadOnlyList<JNode> Items => _items;
+
+    public int Count => _items.Count;
+
+    public JNode this[int index] => _items[index];
+
+    public override bool ValueEquals(JNode other) =>
+        other is JArray array && array._items.Count == _items.Count
+        && _items.Zip(array._items, (a, b) => a.ValueEquals(b)).All(same => same);
+
+    public override int ValueHash()
+    {
+        var hash = 19;
+        foreach (var item in _items)
+        {
+            hash = unchecked(hash * 31 + item.ValueHash());
+        }
+        return hash;
+    }
 
     public override void Write(StringBuilder sb, int indent)
     {
@@ -110,7 +174,13 @@ internal sealed class JArray(IEnumerable<JNode> items) : JNode
 
 internal sealed class JString(string value) : JNode
 {
-    public override void Write(StringBuilder sb, int indent) => WriteString(sb, value);
+    public string Value { get; } = value;
+
+    public override bool ValueEquals(JNode other) => other is JString s && s.Value == Value;
+
+    public override int ValueHash() => StringComparer.Ordinal.GetHashCode(Value);
+
+    public override void Write(StringBuilder sb, int indent) => WriteString(sb, Value);
 
     public static void WriteString(StringBuilder sb, string value)
     {
@@ -142,6 +212,10 @@ internal sealed class JString(string value) : JNode
 
 internal sealed class JNumber(string raw) : JNode
 {
+    public string Raw { get; } = raw;
+
+    public double AsDouble => double.Parse(Raw, NumberStyles.Float, CultureInfo.InvariantCulture);
+
     public static JNumber From(long value) => new(value.ToString(CultureInfo.InvariantCulture));
 
     public static JNumber From(double value)
@@ -153,17 +227,31 @@ internal sealed class JNumber(string raw) : JNode
         return new JNumber(value.ToString("R", CultureInfo.InvariantCulture));
     }
 
-    public override void Write(StringBuilder sb, int indent) => sb.Append(raw);
+    public override bool ValueEquals(JNode other) => other is JNumber n && n.Raw == Raw;
+
+    public override int ValueHash() => StringComparer.Ordinal.GetHashCode(Raw);
+
+    public override void Write(StringBuilder sb, int indent) => sb.Append(Raw);
 }
 
 internal sealed class JBool(bool value) : JNode
 {
-    public override void Write(StringBuilder sb, int indent) => sb.Append(value ? "true" : "false");
+    public bool Value { get; } = value;
+
+    public override bool ValueEquals(JNode other) => other is JBool b && b.Value == Value;
+
+    public override int ValueHash() => Value ? 1 : 0;
+
+    public override void Write(StringBuilder sb, int indent) => sb.Append(Value ? "true" : "false");
 }
 
 internal sealed class JNull : JNode
 {
     public static readonly JNull Instance = new();
+
+    public override bool ValueEquals(JNode other) => other is JNull;
+
+    public override int ValueHash() => 0;
 
     public override void Write(StringBuilder sb, int indent) => sb.Append("null");
 }
