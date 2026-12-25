@@ -2,7 +2,7 @@
   <PropertyGroup>
     <RootNamespace>Aronia.Sqlite</RootNamespace>
     <IsPackable>true</IsPackable>
-    <Description>SQLite storage for Aronia (UseSqlite()): for small sites in one process. One file instead of a database server, with full-text search, backups made while the site runs and its own migrations. Replicas, vector search and the EF Core bridge need Aronia.Postgres.</Description>
+    <Description>SQLite storage for Aronia (UseSqlite()): for small sites in one process. One file instead of a database server, with full-text search, backups made while the site runs and its own migrations. Replicas and vector search need Aronia.Postgres.</Description>
     <PackageTags>aronia cms headless-cms sqlite aspnetcore</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
@@ -18,6 +18,7 @@
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.EntityFrameworkCore.Sqlite" />
     <InternalsVisibleTo Include="Aronia.Sqlite.Tests" />
     <InternalsVisibleTo Include="Aronia.IntegrationTests" />
     <InternalsVisibleTo Include="Aronia.TestStorage" />

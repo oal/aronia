@@ -1,23 +1,18 @@
-using Aronia.Postgres;
 using Aronia.Schema;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions.Infrastructure;
-using Microsoft.EntityFrameworkCore.Query;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Npgsql.EntityFrameworkCore.PostgreSQL.Query;
 
 namespace Aronia.EntityFrameworkCore;
 
-/// <summary>The bridge's options on a DbContext: the host's content model and the schema Aronia's tables live in.</summary>
-internal sealed class AroniaOptionsExtension(SchemaRegistry registry, string schema) : IDbContextOptionsExtension
+/// <summary>The bridge's options on a DbContext: the host's content model and what differs between storages.</summary>
+internal sealed class AroniaOptionsExtension(SchemaRegistry registry, BridgeProvider provider) : IDbContextOptionsExtension
 {
     public SchemaRegistry Registry { get; } = registry;
 
-    /// <summary>The Postgres schema of Aronia's tables (<see cref="PostgresStorageOptions.Schema"/>).</summary>
-    public string Schema { get; } = schema;
+    public BridgeProvider Provider { get; } = provider;
 
     public ContentTypes Types { get; } = new(registry);
 
@@ -25,26 +20,12 @@ internal sealed class AroniaOptionsExtension(SchemaRegistry registry, string sch
 
     public void ApplyServices(IServiceCollection services)
     {
-        // The decimal guard wraps Npgsql's postprocessor, whichever extension applied its services first (Npgsql's are
-        // TryAdd, so a registration already there is Npgsql's own and goes).
-        services.RemoveAll<IQueryTranslationPostprocessorFactory>();
-        new EntityFrameworkRelationalServicesBuilder(services)
-            .TryAdd<IQueryTranslationPostprocessorFactory, DecimalGuardFactory>()
-            .TryAdd<IRelationalTypeMappingSourcePlugin, RefTypeMappingPlugin>()
-            .TryAdd<IMethodCallTranslatorPlugin, FieldTranslatorPlugin>()
-            .TryAdd<IConventionSetPlugin, PublishedDocumentConventions>();
+        Provider.ApplyServices(services);
+        new EntityFrameworkRelationalServicesBuilder(services).TryAdd<IConventionSetPlugin, PublishedDocumentConventions>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IInterceptor, FieldRewriter>());
     }
 
-    public void Validate(IDbContextOptions options)
-    {
-        // The field expressions are Npgsql's (jsonb traversal): another provider would fail late and obscurely.
-        if (options.Extensions.OfType<RelationalOptionsExtension>().FirstOrDefault() is not { } provider
-            || provider.GetType().Assembly != typeof(NpgsqlSqlExpressionFactory).Assembly)
-        {
-            throw new InvalidOperationException("UseAronia() needs Npgsql: call UseNpgsql on the same DbContext options.");
-        }
-    }
+    public void Validate(IDbContextOptions options) => Provider.Validate(options);
 
     private sealed class ExtensionInfo(AroniaOptionsExtension extension) : DbContextOptionsExtensionInfo(extension)
     {
@@ -56,12 +37,12 @@ internal sealed class AroniaOptionsExtension(SchemaRegistry registry, string sch
 
         // The model (one entity type per content type) depends on the content model, so contexts over different ones
         // get different service providers and models.
-        public override int GetServiceProviderHashCode() => HashCode.Combine(Extension.Registry, Extension.Schema);
+        public override int GetServiceProviderHashCode() => HashCode.Combine(Extension.Registry, Extension.Provider.Key);
 
         public override bool ShouldUseSameServiceProvider(DbContextOptionsExtensionInfo other) =>
-            other is ExtensionInfo info && ReferenceEquals(info.Extension.Registry, Extension.Registry) && info.Extension.Schema == Extension.Schema;
+            other is ExtensionInfo info && ReferenceEquals(info.Extension.Registry, Extension.Registry) && info.Extension.Provider.Key == Extension.Provider.Key;
 
-        public override void PopulateDebugInfo(IDictionary<string, string> debugInfo) => debugInfo["Aronia:Schema"] = Extension.Schema;
+        public override void PopulateDebugInfo(IDictionary<string, string> debugInfo) => debugInfo["Aronia:Storage"] = Extension.Provider.Key;
     }
 }
 

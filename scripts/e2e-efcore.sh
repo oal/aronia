@@ -1,46 +1,61 @@
 #!/usr/bin/env bash
 # The end-to-end proof of Aronia.EntityFrameworkCore (docs/spec/10-platform.md, "EF Core beside Aronia"): an app made
 # from the packed template adds the packed bridge, migrates its own tables with dotnet ef, and reads published content
-# in the same statements while the content changes under it.
+# in the same statements while the content changes under it. It runs on Postgres, or with ARONIA_E2E_STORAGE=sqlite on
+# SQLite, where Aronia and the app each have a file and nothing starts a container; the app's code is the same but for
+# Storage.cs. The two runs have folders and ports of their own, so they can run at once.
 #
 #   1. Pack the NuGet packages the app uses (one shared version) into a local feed; `dotnet new aronia --frontend none`
 #      from it; write the app over the starter (scripts/e2e-efcore/: the content model, the host with its DbContext and
-#      a pooled one, the app's endpoints, the seed); add Aronia.EntityFrameworkCore and Microsoft.EntityFrameworkCore.Design.
+#      a pooled one, the app's endpoints, the seed); add the storage's bridge package and Microsoft.EntityFrameworkCore.Design.
 #   2. Build with zero warnings; `dotnet ef migrations add` holds the app's table only (nothing of Aronia's), and
-#      `dotnet ef database update` makes it, before Aronia's schema exists.
-#   3. Start the host (Postgres in Podman), seed it with the CLI, and over the app's HTTP endpoints: reviews joined to
+#      `dotnet ef database update` makes it, before Aronia's schema exists (on SQLite before Aronia's file exists, which stays
+#      unmade, and Aronia's file is refused as the app's).
+#   3. Start the host (on Postgres, in Podman), seed it with the CLI, and over the app's HTTP endpoints: reviews joined to
 #      published articles and left-joined to their shared authors; the Norwegian variant and the fallback chain; filters
 #      and sorts on fields on a pooled context, including a direct sort on a [Sortable] text field by its language
 #      key; JSON-null summaries; the entry as its C# type after its context is gone;
 #      decimals by equality; a type not allowed in a site; the refusals.
-#   4. Change content under the running app: an edit published, a changeset published, an article unpublished.
+#   4. Change content under the running app: an edit published, a changeset published, an article unpublished; a publish
+#      while the app holds a write transaction open, and publishes while the app writes.
 #   5. Rename a content field ([RenamedFrom]), add a content type, and restart: the plan applies, the app's EF model has no pending changes,
 #      and filters and entries read the renamed field.
 #   6. `dotnet ef dbcontext optimize`: the same reads on the compiled model.
 #
 # Everything it starts is stopped and removed on exit; it writes under artifacts/e2e-efcore only. Needs: podman (or
-# docker), dotnet, node, curl, and nuget.org (dotnet-ef and EF Core's design package). Ports: ARONIA_E2E_EF_PG_PORT
-# (55496) and ARONIA_E2E_EF_CMS_PORT (5260).
+# docker; not on SQLite), dotnet, node, curl, flock, and nuget.org (dotnet-ef and EF Core's design package). Ports:
+# ARONIA_E2E_EF_PG_PORT (55496) and ARONIA_E2E_EF_CMS_PORT (5260); on SQLite ARONIA_E2E_EF_SQLITE_CMS_PORT (5261).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
-WORK="$ROOT/artifacts/e2e-efcore"
-VERSION="0.1.0-e2e.$(date +%s)"
+STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
+case "$STORAGE" in
+  postgres) BRIDGE=Postgres; WORK="$ROOT/artifacts/e2e-efcore"; CMS_PORT="${ARONIA_E2E_EF_CMS_PORT:-5260}" ;;
+  sqlite) BRIDGE=Sqlite; WORK="$ROOT/artifacts/e2e-efcore-sqlite"; CMS_PORT="${ARONIA_E2E_EF_SQLITE_CMS_PORT:-5261}" ;;
+  *) echo "ARONIA_E2E_STORAGE is '$STORAGE': postgres or sqlite." >&2; exit 2 ;;
+esac
+BRIDGE_PACKAGE="Aronia.EntityFrameworkCore.$BRIDGE"
+VERSION="0.1.0-e2e.$(date +%s).$STORAGE"
 EF_VERSION="10.0.15"
 PG_PORT="${ARONIA_E2E_EF_PG_PORT:-55496}"
-CMS_PORT="${ARONIA_E2E_EF_CMS_PORT:-5260}"
 CMS="http://localhost:$CMS_PORT"
 PROJECT="$WORK/Shop"
 CONTAINER="aronia-e2e-efcore-pg-$$"
-CONTAINER_CLI="$(command -v podman || command -v docker)"
-CONNECTION="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=shop"
+CONTAINER_CLI=""
+[[ "$STORAGE" == postgres ]] && CONTAINER_CLI="$(command -v podman || command -v docker)"
+# The app's and Aronia's files on SQLite (the starter's data folder).
+DATA="$PROJECT/Shop.Cms/data"
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 export NUGET_PACKAGES="$WORK/nuget-packages" ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_AGENT=0
-export ConnectionStrings__aronia="$CONNECTION"
+if [[ "$STORAGE" == postgres ]]; then
+  export ConnectionStrings__aronia="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=shop"
+fi
 unset ContinuousIntegrationBuild
 
 CMS_PID=""
+HOLD_PID=""
+WRITER_PID=""
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -56,6 +71,16 @@ expect() {
 aronia() { (cd "$PROJECT" && dotnet aronia "$@"); }
 ef() { (cd "$PROJECT" && dotnet ef "$@" --project Shop.Cms --context ShopDb); }
 psql() { "$CONTAINER_CLI" exec "$CONTAINER" psql -U postgres -d shop -tAc "$1"; }
+# sqlite FILE SQL: the first column of each row, joined by commas.
+sqlite() {
+  node --no-warnings -e '
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1], { readOnly: true, timeout: 5000 });
+    console.log(db.prepare(process.argv[2]).all().map(row => Object.values(row)[0]).join(","));' "$1" "$2"
+}
+review_count() {
+  if [[ "$STORAGE" == sqlite ]]; then sqlite "$DATA/shop.db" "SELECT count(*) FROM reviews"; else psql "SELECT count(*) FROM shop.reviews"; fi
+}
 # get PATH OUT: GET from the app; fails on an HTTP error.
 get() {
   local status
@@ -86,8 +111,13 @@ stop_host() {
   [[ -n "$CMS_PID" ]] || return 0
   kill "$CMS_PID" 2>/dev/null || true
   wait "$CMS_PID" 2>/dev/null || true
-  # dotnet run starts the host as a child: stop it by its port's owner if it outlived the parent.
+  # dotnet run starts the host as a child: stop it too if it outlived the parent, and wait for it to be gone (on SQLite the
+  # next start takes the file, which one process owns).
   for pid in $(pgrep -f "$PROJECT/Shop.Cms/bin" || true); do kill "$pid" 2>/dev/null || true; done
+  for _ in $(seq 1 120); do
+    pgrep -f "$PROJECT/Shop.Cms/bin" >/dev/null || break
+    sleep 0.25
+  done
   CMS_PID=""
 }
 build() {
@@ -101,10 +131,17 @@ cleanup() {
   set +e
   stop_host
   (cd "$ROOT" && dotnet build-server shutdown >/dev/null 2>&1)
-  "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
+  [[ -n "$HOLD_PID$WRITER_PID" ]] && kill $HOLD_PID $WRITER_PID 2>/dev/null
+  [[ -n "$CONTAINER_CLI" ]] && "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
   [[ $status -ne 0 ]] && echo "Logs are in $WORK (cms.log, build.log, ef-*.log)." >&2
   exit $status
 }
+# Another process's host on a port would answer the checks below.
+PORTS=("$CMS_PORT")
+[[ "$STORAGE" == postgres ]] && PORTS+=("$PG_PORT")
+for port in "${PORTS[@]}"; do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_EF_*_PORT)"; fi
+done
 trap cleanup EXIT INT TERM
 
 rm -rf "$WORK"
@@ -112,17 +149,22 @@ mkdir -p "$WORK/feed" "$WORK/hive"
 cd "$ROOT"
 
 step "Packing the NuGet packages ($VERSION)"
+# Both storages' runs pack from the same source folders (their bin and obj): one at a time.
+exec 9>"$ROOT/artifacts/e2e-efcore.pack.lock"
+flock 9
 for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.Sqlite src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity \
-  src/Aronia.Mcp src/Aronia.Admin src/Aronia.Statistics src/Aronia.EntityFrameworkCore src/Aronia.Cli templates/Aronia.Templates; do
+  src/Aronia.Mcp src/Aronia.Admin src/Aronia.Statistics src/Aronia.EntityFrameworkCore \
+  src/Aronia.EntityFrameworkCore.Postgres src/Aronia.EntityFrameworkCore.Sqlite src/Aronia.Cli templates/Aronia.Templates; do
   build_retry "$ROOT" "$WORK/pack.log" env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" \
     || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
 done
-[[ -f "$WORK/feed/Aronia.EntityFrameworkCore.$VERSION.nupkg" ]] || fail "no Aronia.EntityFrameworkCore package"
+exec 9>&-
+[[ -f "$WORK/feed/Aronia.EntityFrameworkCore.$VERSION.nupkg" && -f "$WORK/feed/$BRIDGE_PACKAGE.$VERSION.nupkg" ]] || fail "no $BRIDGE_PACKAGE package"
 ok "$(ls "$WORK/feed" | wc -l) packages"
 
-step "dotnet new aronia -n Shop --frontend none, with the app written over the starter"
+step "dotnet new aronia -n Shop --frontend none --storage $STORAGE, with the app written over the starter"
 dotnet new install "$WORK/feed/Aronia.Templates.$VERSION.nupkg" --debug:custom-hive "$WORK/hive" >"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "installing the template failed"; }
-dotnet new aronia -n Shop --frontend none --cms-port "$CMS_PORT" -o "$PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia failed"; }
+dotnet new aronia -n Shop --frontend none --storage "$STORAGE" --cms-port "$CMS_PORT" -o "$PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia failed"; }
 cat >"$PROJECT/nuget.config" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
@@ -143,12 +185,13 @@ XML
 rm "$PROJECT/Shop.Model/StarterModel.cs"
 cp scripts/e2e-efcore/ShopModel.cs "$PROJECT/Shop.Model/"
 cp scripts/e2e-efcore/Program.cs scripts/e2e-efcore/ShopDb.cs scripts/e2e-efcore/ShopEndpoints.cs "$PROJECT/Shop.Cms/"
+cp "scripts/e2e-efcore/Storage.$BRIDGE.cs" "$PROJECT/Shop.Cms/Storage.cs"
 cp scripts/e2e-efcore/plan.yaml "$PROJECT/seed/plan.yaml"
-# The packages a developer adds: the bridge (at the Aronia version) and EF Core's design-time package for dotnet ef.
-sed -i 's|</ItemGroup>|  <PackageVersion Include="Aronia.EntityFrameworkCore" Version="$(AroniaVersion)" />\n    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="'"$EF_VERSION"'" />\n  </ItemGroup>|' "$PROJECT/Directory.Packages.props"
-sed -i 's|<PackageReference Include="Aronia.Media.NetVips" />|<PackageReference Include="Aronia.EntityFrameworkCore" />\n    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />|' "$PROJECT/Shop.Cms/Shop.Cms.csproj"
-grep -q "Aronia.EntityFrameworkCore" "$PROJECT/Shop.Cms/Shop.Cms.csproj" || fail "the host project doesn't reference the bridge"
-ok "Shop.Cms references Aronia and Aronia.EntityFrameworkCore $VERSION"
+# The packages a developer adds: the storage's bridge (at the Aronia version) and EF Core's design-time package for dotnet ef.
+sed -i 's|</ItemGroup>|  <PackageVersion Include="'"$BRIDGE_PACKAGE"'" Version="$(AroniaVersion)" />\n    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="'"$EF_VERSION"'" />\n  </ItemGroup>|' "$PROJECT/Directory.Packages.props"
+sed -i 's|<PackageReference Include="Aronia.Media.NetVips" />|<PackageReference Include="'"$BRIDGE_PACKAGE"'" />\n    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />|' "$PROJECT/Shop.Cms/Shop.Cms.csproj"
+grep -q "$BRIDGE_PACKAGE" "$PROJECT/Shop.Cms/Shop.Cms.csproj" || fail "the host project doesn't reference the bridge"
+ok "Shop.Cms references Aronia and $BRIDGE_PACKAGE $VERSION"
 
 step "Restoring the tools (aronia, dotnet-ef) and building"
 # The .NET CLI remembers where a tool's packages are, per user: kept here, so this run's folder isn't remembered after it is
@@ -159,6 +202,7 @@ mkdir -p "$DOTNET_CLI_HOME"
 build
 ok "the app builds with zero warnings"
 
+if [[ "$STORAGE" == postgres ]]; then
 step "Starting Postgres 18 ($CONTAINER on port $PG_PORT)"
 "$CONTAINER_CLI" run -d --name "$CONTAINER" --memory 1g -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=shop \
   -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
@@ -168,12 +212,20 @@ for _ in $(seq 1 60); do
 done
 "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d shop >/dev/null || fail "Postgres didn't start"
 ok "Postgres is ready"
+fi
 
 step "dotnet ef: the app's migration holds its own table only"
 ef migrations add Initial -o Migrations >"$WORK/ef-add.log" 2>&1 || { cat "$WORK/ef-add.log" >&2; fail "dotnet ef migrations add failed"; }
 MIGRATION="$(ls "$PROJECT"/Shop.Cms/Migrations/*_Initial.cs)"
-grep -q 'name: "reviews"' "$MIGRATION" && grep -q 'schema: "shop"' "$MIGRATION" || { cat "$MIGRATION" >&2; fail "the migration doesn't create shop.reviews"; }
-grep -q 'type: "uuid"' "$MIGRATION" || { cat "$MIGRATION" >&2; fail "Ref<Article> isn't a uuid column"; }
+grep -q 'name: "reviews"' "$MIGRATION" || { cat "$MIGRATION" >&2; fail "the migration doesn't create reviews"; }
+if [[ "$STORAGE" == sqlite ]]; then
+  REF_TYPE=TEXT; TABLE=reviews
+else
+  REF_TYPE=uuid; TABLE=shop.reviews
+  grep -q 'schema: "shop"' "$MIGRATION" || { cat "$MIGRATION" >&2; fail "reviews isn't in the shop schema"; }
+fi
+grep -qE "Article = .*type: \"$REF_TYPE\"" "$MIGRATION" || { cat "$MIGRATION" >&2; fail "Ref<Article> isn't a $REF_TYPE column"; }
+[[ "$(grep -c 'migrationBuilder.CreateTable(' "$MIGRATION")" == 1 ]] || { cat "$MIGRATION" >&2; fail "the migration creates more than the app's table"; }
 if grep -qiE "published|aronia" "$MIGRATION"; then
   grep -niE "published|aronia" "$MIGRATION" | head >&2
   fail "the migration names Aronia's published documents"
@@ -187,11 +239,22 @@ const s = require("fs").readFileSync(process.argv[1], "utf8");
 const blocks = s.split("modelBuilder.Entity(").filter(b => b.startsWith("\"Aronia.EntityFrameworkCore.PublishedDocument<"));
 console.log(blocks.filter(b => { const body = b.slice(0, b.indexOf("});")); return body.includes("b.ToTable((string)null);") && body.includes("b.ToView(null);"); }).length);' "$SNAPSHOT")"
 [[ "$entities" -gt 0 && "$entities" == "$unmapped" ]] || { cat "$SNAPSHOT" >&2; fail "the snapshot maps a published document to a table or view ($unmapped of $entities unmapped)"; }
-ok "the migration creates shop.reviews (Ref<Article> as uuid) and nothing of Aronia's; the snapshot's $entities published-document types map to no table"
+ok "the migration creates $TABLE (Ref<Article> as $REF_TYPE) and nothing of Aronia's; the snapshot's $entities published-document types map to no table"
 ef database update >"$WORK/ef-update.log" 2>&1 || { cat "$WORK/ef-update.log" >&2; fail "dotnet ef database update failed"; }
-[[ "$(psql "SELECT string_agg(table_schema || '.' || table_name, ',' ORDER BY table_name) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")" == "public.__EFMigrationsHistory,shop.reviews" ]] \
-  || fail "dotnet ef database update made more than the app's table: $(psql "SELECT string_agg(table_schema || '.' || table_name, ',') FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")"
-ok "dotnet ef database update made shop.reviews (and its history), before Aronia's schema exists"
+if [[ "$STORAGE" == sqlite ]]; then
+  [[ ! -e "$DATA/aronia.db" ]] || fail "dotnet ef made Aronia's file"
+  tables="$(sqlite "$DATA/shop.db" "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__EFMigrationsLock' ORDER BY name")"
+  [[ "$tables" == "__EFMigrationsHistory,reviews" ]] || fail "dotnet ef database update made more than the app's table: $tables"
+  ok "dotnet ef database update made reviews (and its history) in data/shop.db, before Aronia's file exists, and didn't make it"
+  if ef database update --connection "Data Source=$DATA/aronia.db" >"$WORK/ef-own.log" 2>&1; then cat "$WORK/ef-own.log" >&2; fail "dotnet ef migrated Aronia's own file"; fi
+  grep -q "is Aronia's own file" "$WORK/ef-own.log" || { cat "$WORK/ef-own.log" >&2; fail "Aronia's own file was refused for another reason"; }
+  [[ ! -e "$DATA/aronia.db" ]] || fail "refusing Aronia's file made it"
+  ok "Aronia's own file is refused as the app's, and stays unmade"
+else
+  tables="$(psql "SELECT string_agg(table_schema || '.' || table_name, ',' ORDER BY table_name) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")"
+  [[ "$tables" == "public.__EFMigrationsHistory,shop.reviews" ]] || fail "dotnet ef database update made more than the app's table: $tables"
+  ok "dotnet ef database update made shop.reviews (and its history), before Aronia's schema exists"
+fi
 ef migrations has-pending-model-changes >"$WORK/ef-pending.log" 2>&1 || { cat "$WORK/ef-pending.log" >&2; fail "the app's model has pending changes right after its migration"; }
 ok "no pending model changes"
 
@@ -203,7 +266,11 @@ id_of() { curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=$1" | json '$.ent
 HELLO="$(id_of /en/hello)"; PLANS="$(id_of /en/plans)"; OLDER="$(id_of /en/older)"
 KARI="$(curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=/en/hello" | json '$.entry.fields.author.id')"
 [[ -n "$HELLO" && -n "$PLANS" && -n "$OLDER" && -n "$KARI" ]] || fail "the seeded entries don't resolve"
-ok "seeded: three articles, an author, a product (Aronia's schema migrated beside shop.reviews)"
+if [[ "$STORAGE" == sqlite ]]; then
+  [[ -f "$DATA/aronia.db" ]] || fail "the host didn't make data/aronia.db"
+  [[ "$(sqlite "$DATA/aronia.db" "SELECT count(*) FROM sqlite_schema WHERE name IN ('reviews', '__EFMigrationsHistory')")" == 0 ]] || fail "Aronia's file has the app's tables"
+fi
+ok "seeded: three articles, an author, a product (Aronia's schema made beside the app's table)"
 for review in "$HELLO 5" "$PLANS 4" "$OLDER 3" "$(cat /proc/sys/kernel/random/uuid) 5"; do
   set -- $review
   curl -fsS -o /dev/null -H 'Content-Type: application/json' --data "{\"article\":\"$1\",\"rating\":$2}" "$CMS/shop/reviews" || fail "POST /shop/reviews failed"
@@ -223,6 +290,10 @@ expect "a filter and a sort on a field (pooled context)" \
 get "/shop/articles/sorted?locale=en" "$WORK/sorted.json"
 expect "a direct OrderBy on a [Sortable] text field uses the language key and puts missing text last" \
   'JSON.stringify($.map(a => [a.heading, a.lede])) === JSON.stringify([["Hello world","Chapter 2"],["A guide to plans","Chapter 10"],["An older one",null]])' "$WORK/sorted.json"
+get "/shop/articles/by-summary" "$WORK/by-summary.json"
+get "/shop/articles/by-summary?descending=true" "$WORK/by-summary-desc.json"
+expect "empty values sort last ascending" 'JSON.stringify($) === JSON.stringify(["A first article.", null, null])' "$WORK/by-summary.json"
+expect "and first descending" 'JSON.stringify($) === JSON.stringify([null, null, "A first article."])' "$WORK/by-summary-desc.json"
 get "/shop/articles/without-summary" "$WORK/without.json"
 expect "== null finds the summaries stored as JSON null" 'JSON.stringify($) === JSON.stringify([process.argv[2], process.argv[3]].sort())' "$WORK/without.json" "$PLANS" "$OLDER"
 get "/shop/articles/$HELLO" "$WORK/entry.json"
@@ -236,7 +307,9 @@ get "/shop/products?site=main&price=20" "$WORK/price20.json"
 ok "decimals compare by equality"
 [[ "$(curl -sS -o "$WORK/outlet.json" -w '%{http_code}' "$CMS/shop/products?site=outlet")" == "400" ]] || fail "products read in the outlet site"
 expect "a type not allowed in a site is refused" '$.detail.includes("isn'"'"'t allowed in the site")' "$WORK/outlet.json"
-for what in decimal-sort starts-with; do
+refused=(decimal-sort decimal-sum decimal-average decimal-arithmetic starts-with length)
+[[ "$STORAGE" == sqlite ]] && refused+=(text-form)
+for what in "${refused[@]}"; do
   get "/shop/refused/$what" "$WORK/refused-$what.json"
   expect "refused: $what" '$.refused === true' "$WORK/refused-$what.json"
 done
@@ -256,8 +329,47 @@ expect "a published changeset is read" 'JSON.stringify($) === JSON.stringify([pr
 confirmed unpublish "$OLDER"
 get "/shop/reviews" "$WORK/after-unpublish.json"
 expect "an unpublished article no longer joins" 'JSON.stringify($.map(r => r.heading)) === JSON.stringify(["Hello again","A guide to plans"])' "$WORK/after-unpublish.json"
-[[ "$(psql "SELECT count(*) FROM shop.reviews")" == "4" ]] || fail "the app's rows changed"
+[[ "$(review_count)" == "4" ]] || fail "the app's rows changed"
 ok "the app's own rows are untouched (4 reviews)"
+
+step "The CMS writes while the app writes"
+# A write transaction of the app's, held open with content read inside it.
+curl -sS -X POST -o "$WORK/hold.json" -w '%{http_code}' --max-time 90 "$CMS/shop/hold" >"$WORK/hold.status" &
+HOLD_PID=$!
+holding() { [[ "$(curl -fsS "$CMS/shop/hold" | json '$.holding')" == "true" ]]; }
+for _ in $(seq 1 100); do
+  holding && break
+  sleep 0.1
+done
+holding || fail "the app's transaction didn't start"
+aronia set "$HELLO" heading="Hello while writing" --shared >/dev/null
+confirmed publish "$HELLO"
+holding || fail "the publish waited for the app's transaction"
+ok "a draft and a publish went through while the app held a write transaction"
+curl -fsS -o /dev/null -X POST "$CMS/shop/hold/release"
+wait "$HOLD_PID"; HOLD_PID=""
+[[ "$(cat "$WORK/hold.status")" == "200" ]] || { cat "$WORK/hold.json" >&2; fail "the app's transaction failed"; }
+# The app writing all the time, reviews of entries that aren't published, while the CMS publishes.
+(
+  while [[ ! -e "$WORK/stop-writing" ]]; do
+    curl -fsS -o /dev/null -H 'Content-Type: application/json' --data "{\"article\":\"$(cat /proc/sys/kernel/random/uuid)\",\"rating\":1}" "$CMS/shop/reviews" \
+      || { touch "$WORK/write-failed"; break; }
+    echo >>"$WORK/written"
+  done
+) &
+WRITER_PID=$!
+for heading in "Hello once" "Hello twice" "Hello again"; do
+  aronia set "$HELLO" heading="$heading" --shared >/dev/null
+  confirmed publish "$HELLO"
+done
+touch "$WORK/stop-writing"
+wait "$WRITER_PID"; WRITER_PID=""
+[[ ! -e "$WORK/write-failed" && -s "$WORK/written" ]] || fail "a write of the app's failed while the CMS published"
+written="$(wc -l <"$WORK/written")"
+# The four from before, the held transaction's and the writer's.
+[[ "$(review_count)" == "$((5 + written))" ]] || fail "the app's writes are lost: $(review_count) reviews, not $((5 + written))"
+get "/shop/reviews" "$WORK/after-writing.json"
+expect "both went through ($written reviews written while three edits were published)" '$[0].heading === "Hello again"' "$WORK/after-writing.json"
 
 step "A content field renamed ([RenamedFrom]) and a content type added: the plan applies, the app's EF model doesn't change"
 stop_host
@@ -311,4 +423,4 @@ expect "a sorted [Sortable] text field on the compiled model" \
   'JSON.stringify($.map(a => [a.heading, a.lede])) === JSON.stringify([["Hello again","Chapter 2"],["A guide to plans","Chapter 10"]])' "$WORK/compiled-sorted.json"
 
 step "Done"
-ok "Aronia.EntityFrameworkCore works end to end from the packed packages"
+ok "$BRIDGE_PACKAGE works end to end from the packed packages"

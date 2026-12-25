@@ -42,3 +42,10 @@ both. A test for one storage alone says why, and where the other one's is.
   history and users don't.
 - `Aronia.Testing` depends on both providers, so a site's tests can run on the storage the site uses.
 - The provider is new. Its suites, stress and crash harnesses pass, and no production site has run on it.
+
+## Since 2026-12-25
+
+The EF Core bridge is no longer Postgres's alone (issue 685). On SQLite an app keeps its tables in a file of its own and
+the bridge attaches Aronia's to the app's connections, read-only, so that the app's write transactions don't take Aronia's
+write lock ([10](../spec/10-platform.md#on-sqlite-storage)). Vector search and a database user that may only read stay
+Postgres's. The bridge is one more thing that is written twice.

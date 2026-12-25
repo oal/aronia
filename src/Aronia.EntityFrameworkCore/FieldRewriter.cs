@@ -12,8 +12,8 @@ namespace Aronia.EntityFrameworkCore;
 /// <summary>
 /// Rewrites <c>d.Field(x =&gt; x.Property)</c> before EF Core compiles the query: the property becomes its field key
 /// (checked against the schema), and the call one EF Core can translate (<see cref="AroniaFunctions"/>). It refuses
-/// string functions on text fields (the expression is <c>jsonb</c>, not <c>text</c>); range comparisons and sorts on
-/// decimals are refused on the translated SQL (<see cref="DecimalGuardFactory"/>), which every LINQ shape reaches.
+/// string functions on text fields (on Postgres the expression is <c>jsonb</c>, not <c>text</c>, and every storage answers alike); range comparisons and sorts on
+/// decimals are refused on the translated SQL (<see cref="DecimalGuard"/>), which every LINQ shape reaches.
 /// </summary>
 internal sealed class FieldRewriter : IQueryExpressionInterceptor
 {
@@ -29,6 +29,12 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
 
     private sealed class Visitor(AroniaOptionsExtension bridge) : ExpressionVisitor
     {
+        private static readonly HashSet<Type> ScalarTypes =
+        [
+            typeof(string), typeof(Slug), typeof(bool), typeof(int), typeof(long), typeof(double), typeof(decimal), typeof(DateOnly),
+            typeof(TimeOnly), typeof(DateTimeOffset),
+        ];
+
         private static readonly MethodInfo SortKeyMethod = typeof(AroniaFunctions).GetMethod(nameof(AroniaFunctions.SortKey))!;
         private static readonly ConcurrentDictionary<Type, PropertyInfo> SortKeysProperties = new();
         // One view for the whole compile: every field resolved here reads the same model.
@@ -72,7 +78,7 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
                 throw new NotSupportedException(
                     $"{entryType.Name}.{property.Name}: Field() reads the property as its own type ({property.PropertyType.Name}), not as {valueType.Name}.");
             }
-            if (method == ScalarMethod && JsonScalars.For(underlying) is null)
+            if (method == ScalarMethod && !ScalarTypes.Contains(underlying))
             {
                 throw new NotSupportedException($"{entryType.Name}.{property.Name}: Field() doesn't read {underlying.Name} values.");
             }
@@ -120,6 +126,18 @@ internal sealed class FieldRewriter : IQueryExpressionInterceptor
                 static type => type.GetProperty("SortKeys", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!));
             var valueType = fieldCall.Method.GetGenericArguments()[0];
             return Expression.Call(SortKeyMethod.MakeGenericMethod(valueType), sortKeys, Expression.Constant(resolved.Key));
+        }
+
+        /// <summary>A text's length is a string function too: refused whether or not the storage could answer it.</summary>
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (node.Member.DeclaringType == typeof(string) && node.Expression is { } operand
+                && Resolve(StripConvert(operand)) is { Field.Kind: FieldKind.Text or FieldKind.Slug } r)
+            {
+                throw new NotSupportedException(
+                    $"{r.EntryType.Name}.{r.Property.Name}: {node.Member.Name} doesn't apply to Field(), which reads the stored JSON value.");
+            }
+            return base.VisitMember(node);
         }
 
         /// <summary>Refuses a text field in string functions.</summary>

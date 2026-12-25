@@ -250,7 +250,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.Core/Media/BlobStore.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
   expect("src/Aronia.AspNetCore/X.cs", ["e2e-sqlite", "e2e-mcp"]);
   expect("src/Aronia.Postgres/X.cs", ["e2e-sync", "e2e-efcore"]);
-  expect("src/Aronia.Sqlite/X.cs", ["e2e-sqlite", "e2e-template-sqlite"]);
+  expect("src/Aronia.Sqlite/X.cs", ["e2e-sqlite", "e2e-template-sqlite", "e2e-efcore-sqlite"]);
   expect("src/Aronia.Identity/X.cs", ["e2e-mcp", "e2e-admin"]);
   expect("src/Aronia.Mcp/X.cs", ["e2e-mcp", "e2e-admin"]);
   expect("src/Aronia.Admin/X.cs", ["e2e-admin"]);
@@ -262,13 +262,15 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.Razor/SitePages.cs", ["e2e-razor", "e2e-template-sqlite"]);
   expect("src/Aronia.Razor.Analyzers/X.cs", ["e2e-razor", "e2e-template-sqlite"]);
   expect("packages/razor/src/x.ts", ["e2e-razor", "e2e-template-sqlite"]);
-  expect("src/Aronia.EntityFrameworkCore/X.cs", ["e2e-efcore"]);
+  expect("src/Aronia.EntityFrameworkCore/X.cs", ["e2e-efcore", "e2e-efcore-sqlite"]);
+  expect("src/Aronia.EntityFrameworkCore.Postgres/X.cs", ["e2e-efcore"]);
+  expect("src/Aronia.EntityFrameworkCore.Sqlite/X.cs", ["e2e-efcore-sqlite"]);
   expect("src/Aronia.Cli/CliContext.cs", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template", "cli-aot-publish"]);
   expect("packages/aronia-cms/package.json", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"]);
   expect("packaging/homebrew/x", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"]);
   expect("samples/web/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-sqlite"]);
-  expect("src/Aronia.Statistics/Aronia.Statistics.csproj", ["e2e-aot", "e2e-template", "e2e-efcore"]);
-  expect("src/Aronia.Core/packages.lock.json", ["e2e-sqlite", "e2e-mcp", "e2e-aot", "e2e-template", "e2e-efcore"]);
+  expect("src/Aronia.Statistics/Aronia.Statistics.csproj", ["e2e-aot", "e2e-template", "e2e-efcore", "e2e-efcore-sqlite"]);
+  expect("src/Aronia.Core/packages.lock.json", ["e2e-sqlite", "e2e-mcp", "e2e-aot", "e2e-template", "e2e-efcore", "e2e-efcore-sqlite"]);
   expect("src/Aronia.Statistics/X.cs");
   expect("src/Aronia.Search.Vector/X.cs");
   expect("src/Aronia.Blobs.S3/X.cs");
@@ -288,8 +290,8 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("scripts/site-browser.mjs", ["e2e-razor", "e2e-template", "e2e-template-sqlite"]);
   expect("scripts/pack-npm.mjs", ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"]);
   expect("scripts/build-retry.sh", ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
-    "e2e-sqlite", "e2e-efcore", "e2e-template", "e2e-template-sqlite", "e2e-aot"]);
-  expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore"]);
+    "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", "e2e-template", "e2e-template-sqlite", "e2e-aot"]);
+  expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore", "e2e-efcore-sqlite"]);
   expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);
   for (const file of ["Directory.Build.props", "global.json", "nuget.config", "Aronia.slnx", "pnpm-lock.yaml", "pnpm-workspace.yaml",
     "package.json", "tsconfig.base.json", "src/EmbeddedUi.targets", "scripts/build-embedded-ui.mjs", "scripts/gate.mjs", "unclassified/new.xyz"]) {
@@ -1152,6 +1154,7 @@ exit 1`);
 test("other E2E scripts refuse a busy port before setting their cleanup trap", async (t) => {
   const cases = [
     { script: "scripts/e2e-aot.sh", variable: "ARONIA_E2E_AOT_CMS_PORT" },
+    { script: "scripts/e2e-efcore.sh", variable: "ARONIA_E2E_EF_CMS_PORT" },
     { script: "scripts/e2e-razor.sh", variable: "ARONIA_E2E_RAZOR_PORT" },
     { script: "scripts/e2e-sqlite.sh", variable: "ARONIA_E2E_SQLITE_CMS_PORT" },
     { script: "scripts/e2e-testing.sh", variable: "ARONIA_E2E_TESTING_CMS_PORT" },

@@ -23,12 +23,15 @@
     <PackageVersion Include="HotChocolate.Types.Mutable" Version="16.7.8" />
     <PackageVersion Include="Npgsql" Version="10.0.4" />
     <!-- SQLite storage (Aronia.Sqlite): the native library by its own version, since the one Microsoft.Data.Sqlite brings has a published advisory -->
-    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.14" />
+    <PackageVersion Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <!-- and Snowball's stemmers in C# (MIT, no dependencies), as Postgres has them in C. Another version can stem differently: the search documents are then built again (SearchText.Version) -->
     <PackageVersion Include="libstemmer.net" Version="2.2.3" />
     <!-- EF Core beside Aronia (Aronia.EntityFrameworkCore): the host's own DbContext; the core stays ORM-free (ADR 0009) -->
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <!-- The shared bridge and the SQLite one: the EF Core version Npgsql's package resolves -->
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="10.0.15" />
     <!-- Images (Aronia.Media.NetVips): NetVips is MIT; libvips (LGPL-2.1) is loaded dynamically from NetVips.Native -->
     <PackageVersion Include="NetVips" Version="3.1.0" />
     <PackageVersion Include="NetVips.Native" Version="8.17.1" />
