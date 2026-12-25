@@ -13,8 +13,9 @@ export interface CreationSite {
 /**
  * Where a new entry is created from.
  *
- * `locale` is the open form's locale for a reference, and for a type list or the palette the locale main sent (kept
- * only for a type that may be shared).
+ * `locale` is the open form's locale for a reference, and for a type list, the page tree, statistics or the palette
+ * the locale that came with that place (a type list's filter, a finding's locale, or the site's default). It is kept
+ * for an entry in a site only when the entry is created in `site` and that site has it.
  *
  * `site` is the open entry's site for a reference (null for a shared entry), and the site the switcher is on for a
  * type list or the palette (null under All sites).
@@ -56,12 +57,14 @@ const NOT_OFFERED: CreationTarget = { offered: false, possibleSites: [], site: n
  * - A type that may be shared never gets a site, and keeps the locale main sent.
  * - A type that needs a site has as possible sites those it allows that the person can see. A reference in an entry
  *   of a site has only that entry's site (and is not offered if the type isn't allowed there, or once the site list has
- *   loaded without it; while it loads the entry's site is kept). One possible site is used; else the switcher's site
- *   when it is possible; else the create step asks, using the picked site when it is still possible. No possible site:
- *   not offered.
+ *   loaded without it; while it loads the entry's site is kept). From the palette with a site in the switcher, only
+ *   types allowed in that site are offered (a type list opened for a type with one possible site still uses it). One
+ *   possible site is used; else the switcher's site when it is possible; else the create step asks, using the picked
+ *   site when it is still possible. No possible site: not offered.
  * - A required reference in a shared entry offers only types that may be shared.
- * - A localized entry in a site uses the open form's locale when the site has it, else the site's default. A type list or
- *   the palette has no open form, so it always uses the created site's default.
+ * - A localized entry in a site keeps the place's locale when it is created in the place's site and that site has it;
+ *   otherwise it uses the created site's default. A reference uses the open form's locale under the same condition,
+ *   and a shared type keeps main's locale.
  */
 export function creationTarget(input: CreationInput): CreationTarget {
   const { type, place, sites, sitesLoaded = true, pickedSite = null } = input;
@@ -73,6 +76,9 @@ export function creationTarget(input: CreationInput): CreationTarget {
     const locale = type.localized ? (place.locale ?? sites.find((s) => s.id === place.site)?.defaultLocale ?? null) : null;
     return { offered: true, possibleSites: [], site: null, ask: false, locale };
   }
+
+  // With a site in the switcher the palette offers only types allowed there.
+  if (place.from === "palette" && place.site !== null && !allowedIn(type, place.site)) return NOT_OFFERED;
 
   let possibleSites: string[];
   if (isReference && place.site !== null) {
@@ -105,7 +111,11 @@ export function creationTarget(input: CreationInput): CreationTarget {
       const kept = place.locale !== null && (target === undefined || target.locales.includes(place.locale)) ? place.locale : null;
       locale = kept ?? target?.defaultLocale ?? place.locale ?? null;
     } else {
-      locale = target?.defaultLocale ?? null;
+      const kept =
+        place.site !== null && site === place.site && place.locale !== null && (target === undefined || target.locales.includes(place.locale))
+          ? place.locale
+          : null;
+      locale = kept ?? target?.defaultLocale ?? null;
     }
   }
 

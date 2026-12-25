@@ -22,9 +22,9 @@ import type { Entry } from "./session.js";
 const ROOT = "-root";
 
 /**
- * Where a new entry is made when no form is open (the Content section, the palette): the model, the site the switcher
- * is on (null under All sites), the layer, and the locale main sent for a type that may be shared. A type that needs a
- * site takes its site and locale from creationTarget, never from this locale.
+ * Where a new entry is made when no form is open (the Content section, the tree, statistics, the palette): the model,
+ * the site the switcher is on (null under All sites), the layer, and the locale the place carries. creationTarget
+ * decides whether that locale is kept for an entry in a site, and which site it is created in.
  */
 export interface CreateScope {
   model: FormModel;

@@ -447,7 +447,8 @@ describe("global search", () => {
     await screen.findByRole("navigation", { name: "Sections" });
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "new " } });
-    await waitFor(() => expect(options(palette).map((o) => o.textContent)).toEqual(expect.arrayContaining(["New quote", "New author", "New guide"])));
+    await waitFor(() => expect(options(palette).map((o) => o.textContent)).toEqual(expect.arrayContaining(["New quote", "New author"])));
+    expect(options(palette).map((o) => o.textContent)).not.toContain("New guide");
     fireEvent.change(input, { target: { value: "new quote" } });
     await waitFor(() => expect(options(palette).map((o) => o.textContent)).toContain("New quote"));
     fireEvent.keyDown(input, { key: "Enter" });

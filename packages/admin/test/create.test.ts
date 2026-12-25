@@ -102,17 +102,35 @@ const cases: Case[] = [
     expected: { offered: true, possibleSites: ["main", "docs", "other"], site: "main", ask: true, locale: null },
   },
   {
-    name: "localized page from the palette under All sites uses the picked site's default locale",
+    name: "localized page from the palette under All sites uses the picked site's default locale, not the place's",
     type: page(true),
-    place: palette(null),
+    place: palette(null, "en"),
     pickedSite: "docs",
     expected: { offered: true, possibleSites: ["main", "docs", "other"], site: "docs", ask: true, locale: "nb" },
   },
   {
-    name: "localized page from a type list with no open form ignores the list's locale",
+    name: "localized page from a type list keeps the list's locale when created in that site and it has it",
     type: page(true),
     place: list("main", "nb"),
+    expected: { offered: true, possibleSites: ["main", "docs", "other"], site: "main", ask: false, locale: "nb" },
+  },
+  {
+    name: "localized page from a type list falls back to that site's default when it lacks the list's locale",
+    type: page(true),
+    place: list("main", "de"),
     expected: { offered: true, possibleSites: ["main", "docs", "other"], site: "main", ask: false, locale: "en" },
+  },
+  {
+    name: "localized page from a type list doesn't keep the list's locale when created in another site",
+    type: limited(["docs"], true),
+    place: list("main", "en"),
+    expected: { offered: true, possibleSites: ["docs"], site: "docs", ask: false, locale: "nb" },
+  },
+  {
+    name: "localized page from the palette in a chosen site keeps the place's locale when the site has it",
+    type: page(true),
+    place: palette("docs", "en"),
+    expected: { offered: true, possibleSites: ["main", "docs", "other"], site: "docs", ask: false, locale: "en" },
   },
   {
     name: "page from a type list whose switcher site is not visible asks instead",
@@ -121,9 +139,21 @@ const cases: Case[] = [
     expected: { offered: true, possibleSites: ["main", "docs", "other"], site: "main", ask: true, locale: null },
   },
   {
-    name: "type allowed in one visible site uses it even when the switcher is on another",
+    name: "type list opened for a type with one possible site still uses that site",
+    type: limited(["docs"], true),
+    place: list("main", "en"),
+    expected: { offered: true, possibleSites: ["docs"], site: "docs", ask: false, locale: "nb" },
+  },
+  {
+    name: "palette with a site in the switcher doesn't offer a type allowed only in another site",
     type: limited(["docs"], true),
     place: palette("main", "en"),
+    expected: notOffered,
+  },
+  {
+    name: "palette with a site in the switcher offers a type allowed there and uses that site",
+    type: limited(["docs"], true),
+    place: palette("docs", "nb"),
     expected: { offered: true, possibleSites: ["docs"], site: "docs", ask: false, locale: "nb" },
   },
   {

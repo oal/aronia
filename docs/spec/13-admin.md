@@ -192,14 +192,17 @@ cards and in the changeset site chips: the site's favicon, else its letters on i
   where a new entry is offered, which site is sent and its locale (`creationTarget` in `model/create.ts`). A type
   that may be shared is always created without a site, and keeps the locale main sent. A type that needs a site (a
   page, a singleton, a redirect, or one with `[AllowedIn]`) is offered only where it has a possible site. From a type
-  list or the palette, the possible sites are those the type allows that `sites.list` has. From a reference field on an
-  entry of a site, only that entry's site is possible, for every type that needs a site: the type is not offered when
-  it isn't allowed there, or once the site list has loaded without that site, and while the list loads the entry's site
-  is kept. One possible site is used. When several are possible, the switcher's site is used if it is one of them, else
-  the create step asks for the site in a site field (`picker.create.site`). A required reference in a shared entry
-  offers only types that may be shared. The locale of an entry in a site is the open form's locale when the site has
-  it, else the created site's default locale; a type list or the palette has no open form, so it uses the created
-  site's default locale. The core refuses the rest as before.
+  list or the palette under All sites, the possible sites are those the type allows that `sites.list` has; with a site
+  chosen in the switcher, the palette offers only types allowed there. From a reference field on an entry of a site,
+  only that entry's site is possible, for every type that needs a site: the type is not offered when it isn't allowed
+  there, or once the site list has loaded without that site, and while the list loads the entry's site is kept. One
+  possible site is used. When several are possible, the switcher's site is used if it is one of them, else the create
+  step asks for the site in a site field (`picker.create.site`). A required reference in a shared entry offers only
+  types that may be shared. A localized entry in a site keeps the place's locale when it is created in the place's
+  site and that site has it: a type list, the page tree, statistics and the palette bring their own locale, and under
+  All sites there is no place site, so the created site's default locale is used. A reference field keeps the open
+  form's locale when the created site has it. Otherwise the created site's default locale is used. The core refuses
+  the rest as before.
 - **Shared entries under a site limit** ([09](09-security.md#grant-limits-m21)): a grant limited to a site never
   changes an entry of no site. The core says so in `entries.get`'s `sys.rights` (empty lists for such an actor), and the
   editor opens the entry read-only with **Shared across sites** and the reason (`editor-shared-read-only`) instead of
@@ -718,8 +721,8 @@ child, and the child's parent types; "No parent (the site's root)" only when the
 shared draft), with the site a page, singleton, redirect or type with `[AllowedIn]` belongs to and the locale for a
 localized type; the core checks every rule again and a refusal shows in the dialog. The site and locale come from the
 rule described under [Types by site](#where-things-are): one possible site is used, else the switcher's or open
-entry's site when allowed, else the create step asks (`picker.create.site`), and the locale is the open form's when
-the created site has it, else that site's default. The dialog sends only the title and slug it
+entry's site when allowed, else the create step asks (`picker.create.site`), and the locale is the place's or open
+form's when the created site has it, else that site's default. The dialog sends only the title and slug it
 asked for: the fields the call leaves out come back filled from the type's starting content
 ([03](03-content-model.md#starting-content)), in the
 entry it reads straight after the create, with no rule of the admin's own. The new entry then opens in the dialog in the

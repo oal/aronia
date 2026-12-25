@@ -3,11 +3,14 @@
 // manifest's tree rules allow, focus and an announcement after), New child page with the allowed types, the actions'
 // dry runs and confirm tokens, deleted pages, changeset mode, the type lists' sorts, filters and paging, and the
 // singletons opened directly. The admin holds no rules: these check what it sends and how it shows what comes back.
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { readForm } from "../src/model/form.js";
+import { ContentTree } from "../src/pages/content/ContentTree.js";
 import { canPlace, childTypesFor, contentGroups, mayPlace, moveInput, type Placed } from "../src/pages/content/rules.js";
-import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
+import { StoryRouter } from "../testing/StoryRouter.js";
+import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
+import { accessOf, axeViolations, fakeHost, renderAt, servicesFor, type Answer, type Call, type Json } from "./harness.js";
 
 afterEach(() => {
   cleanup();
@@ -565,6 +568,61 @@ describe("the page tree", () => {
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "story", site: "main", parent: ids.news, locale: "en", target: "shared", fields: { title: "Big news", slug: "big-news" } }));
     await screen.findByRole("heading", { level: 1, name: /Big news|Untitled/ });
+  });
+
+  it("keeps a chosen locale that isn't the site's default when creating a page from the tree", async () => {
+    const madeId = "0195f3b0-0000-7000-8000-0000000000af";
+    const made: Json = {
+      id: madeId,
+      type: "section",
+      locale: "nb",
+      sys: {
+        site: "main",
+        version: null,
+        revision: 1,
+        status: "unpublished",
+        title: "Norsk side",
+        url: null,
+        locales: ["en", "nb"],
+        createdAt: "2026-11-29T10:00:00Z",
+        updatedAt: "2026-11-29T10:00:00Z",
+        publishedAt: null,
+        firstPublishedAt: null,
+        parent: null,
+        leases: [],
+      },
+      fields: { title: "Norsk side", slug: "norsk-side" },
+    };
+    const h = host((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: { entry: made } };
+      if (path === `${BASE}/entries/${madeId}` && call.method === "GET") return { status: 200, body: made };
+      return undefined;
+    });
+    render(
+      <FakeAdmin services={servicesFor(h)} queries={testQueryClient()}>
+        <StoryRouter path="/content">
+          <ContentTree model={readForm(manifest, "en")} site="main" locale="nb" search={{}} />
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "New page" }));
+    const dialog = await screen.findByTestId("new-entry-dialog");
+    const section = await within(dialog).findByRole("radio", { name: /Section/ });
+    fireEvent.click(section);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    const step = await screen.findByTestId("create-step");
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Norsk side" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toMatchObject({
+        type: "section",
+        site: "main",
+        locale: "nb",
+        target: "shared",
+        fields: { title: "Norsk side", slug: "norsk-side" },
+      }),
+    );
   });
 
   it("deletes after a dry run, with the confirm token it gave", async () => {
