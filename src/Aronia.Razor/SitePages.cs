@@ -28,7 +28,7 @@ namespace Aronia.Razor;
 /// of everything read while it rendered, so it is rendered whole before anything is sent.
 /// </summary>
 internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap map, SiteReaders readers, ReadScopes scopes, SiteOrigins origins, SchemaRegistry registry,
-    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, MediaOptions media, PageCache cache, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
+    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, MediaOptions media, PageCache cache, TimeProvider clock, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
 {
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
 
@@ -81,20 +81,73 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
             return;
         }
+        PageRender? render = null;
         if (KeyOf(context, request) is { } key)
         {
             var view = request.Site.Scope.View ?? registry.View;
-            if (cache.Find(key, view) is { } kept)
+            var (kept, mine) = await KeptOrRenderAsync(context, key, view).ConfigureAwait(false);
+            if (kept is not null)
             {
                 request.Kept = kept;
                 await SendAsync(context, kept).ConfigureAwait(false);
                 return;
             }
+            render = mine;
             if (HttpMethods.IsGet(context.Request.Method) && cache.Begin() is { } ticket)
             {
                 request.Keeping = new PageKeeping(key, ticket, view, new Dictionary<string, StringValues>(context.Response.Headers, StringComparer.OrdinalIgnoreCase));
+                request.Render = render;
             }
         }
+        try
+        {
+            await ResolveAndAnswerAsync(context, request, target).ConfigureAwait(false);
+        }
+        finally
+        {
+            // A render whose page is kept ends where that is decided (Keepable); any other ends here.
+            if (render is { Held: false })
+            {
+                cache.End(render, again: context.RequestAborted.IsCancellationRequested);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The kept page a request is answered with, if there is one, also one that another request renders while this one waits: after a publish,
+    /// everyone who asks for a page at once would render it (docs/spec/07-frontend.md#the-page-cache). Otherwise the request renders the page
+    /// itself, and for those waiting when it was given the render.
+    /// </summary>
+    private async ValueTask<(KeptPage? Kept, PageRender? Render)> KeptOrRenderAsync(HttpContext context, PageKey key, SchemaView view)
+    {
+        DateTimeOffset? until = null;
+        while (true)
+        {
+            if (cache.Find(key, view) is { } kept)
+            {
+                return (kept, null);
+            }
+            // Only a GET's page is kept, so only a GET renders for others or waits.
+            if (!HttpMethods.IsGet(context.Request.Method))
+            {
+                return default;
+            }
+            var (lead, wait) = cache.Turn(key, view);
+            if (wait is null)
+            {
+                return (null, lead);
+            }
+            // One bound for all the renders a request waits for.
+            until ??= clock.GetUtcNow() + PageCache.MostWait;
+            if (!await cache.WaitAsync(wait, until.Value - clock.GetUtcNow(), context.RequestAborted).ConfigureAwait(false))
+            {
+                return (cache.Find(key, view), null);
+            }
+        }
+    }
+
+    private async Task ResolveAndAnswerAsync(HttpContext context, SiteRequest request, RequestTarget target)
+    {
         var path = PathOf(context.Request);
         var resolved = await request.Site.ResolveAsync(path, context.RequestAborted).ConfigureAwait(false);
         if (resolved is ResolvedNothing && pageEndpoints.Split(path.Path) is var (parent, name) && await EndpointAsync(context, request, RequestedPath.OfServer(parent, ParentOf(path.Written)), name).ConfigureAwait(false))
@@ -488,6 +541,10 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (keep is not null)
         {
             // The app's middleware may add to the headers as the response starts (a session's cookie, say), so what they came to decides.
+            if (request.Render is { } held)
+            {
+                held.Held = true;
+            }
             response.OnCompleted(() =>
             {
                 keep();
@@ -498,12 +555,23 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             response.StatusCode = StatusCodes.Status304NotModified;
             response.ContentType = null;
-            return;
         }
-        response.ContentType ??= Html;
-        response.ContentLength = html.Length;
+        else
+        {
+            response.ContentType ??= Html;
+            response.ContentLength = html.Length;
+        }
+        if (keep is not null)
+        {
+            // Started before the body is written, so those who wait for this page don't wait for a slow visitor to take it.
+            await response.StartAsync(context.RequestAborted).ConfigureAwait(false);
+            if (response.HasStarted)
+            {
+                keep();
+            }
+        }
         // In a page endpoint the body goes to the endpoint's buffer, which a HEAD request measures and doesn't send.
-        if (!HttpMethods.IsHead(context.Request.Method) || request.PageEndpoint is not null)
+        if (!unchanged && (!HttpMethods.IsHead(context.Request.Method) || request.PageEndpoint is not null))
         {
             await body.WriteAsync(html, context.RequestAborted).ConfigureAwait(false);
             if (response.HasStarted)
@@ -604,13 +672,24 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var page = new KeptPage(html.ToArray(), own, etag, tags, keeping.View, request.Page!.Page.Id, request.Page.Page.Locale);
         headers[PageCache.Header] = "miss";
         var asked = false;
+        var render = request.Render;
         return () =>
         {
-            if (!asked && PageCache.CoversVary(headers.Vary.ToString(), vary + ",origin") && Lifetime(headers) is { } lifetime)
+            if (asked)
             {
-                cache.Keep(keeping.Key, keeping.Ticket, page, lifetime);
+                return;
             }
             asked = true;
+            var kept = false;
+            var stale = false;
+            if (PageCache.CoversVary(headers.Vary.ToString(), vary + ",origin") && Lifetime(headers) is { } lifetime)
+            {
+                kept = cache.Keep(keeping.Key, keeping.Ticket, page, lifetime, out stale);
+            }
+            if (render is not null)
+            {
+                cache.End(render, again: kept || stale);
+            }
         };
     }
 

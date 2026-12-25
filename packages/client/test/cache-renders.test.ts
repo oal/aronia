@@ -1,0 +1,222 @@
+// One render of a page for everyone who asks for it at once (docs/spec/07-frontend.md#the-page-cache).
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTagCache, type TagCache } from "../src/index.js";
+
+const PAGE = { "Cache-Tag": "e:1,r:main:en" };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** A render that is held until released, and counts its calls. `answer` gets the call's number from 1. */
+function held(answer: (n: number) => Response = (n) => new Response(`v${n}`, { headers: PAGE }), holds: (n: number) => boolean = (n) => n === 1) {
+  const gates = new Map<number, { release(): void; fail(error: unknown): void }>();
+  const state = {
+    renders: 0,
+    release: (n = 1) => gates.get(n)!.release(),
+    fail: (error: unknown, n = 1) => gates.get(n)!.fail(error),
+    render: async (): Promise<Response> => {
+      const n = ++state.renders;
+      if (holds(n)) await new Promise<void>((release, fail) => gates.set(n, { release, fail }));
+      return answer(n);
+    },
+  };
+  return state;
+}
+
+/** Lets everything that can run, run: the cache does no I/O of its own. */
+const settle = async () => {
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+};
+
+const ask = (cache: TagCache, render: () => Promise<Response>, url = "https://www.example.com/news", init: RequestInit = {}) =>
+  cache.handle(new Request(url, init), render);
+
+async function texts(responses: Promise<Response>[]): Promise<string[]> {
+  return Promise.all((await Promise.all(responses)).map((r) => r.text()));
+}
+
+describe("renders shared by requests at once", () => {
+  it("renders once for everyone who asks at once, and answers the others from the cache", async () => {
+    const cache = createTagCache();
+    const page = held();
+    const all = Array.from({ length: 64 }, () => ask(cache, page.render));
+    await settle();
+    expect(page.renders).toBe(1);
+    page.release();
+    const responses = await Promise.all(all);
+    expect(page.renders).toBe(1);
+    expect(responses.map((r) => r.headers.get("X-Aronia-Cache"))).toEqual(["miss", ...Array(63).fill("hit")]);
+    expect(await Promise.all(responses.map((r) => r.text()))).toEqual(Array(64).fill("v1"));
+  });
+
+  it("shares only at the same host and key, and never a HEAD or a bypass", async () => {
+    const cache = createTagCache({ bypass: (r) => r.headers.has("cookie") });
+    const page = held(undefined, () => true);
+    const all = [
+      ask(cache, page.render),
+      ask(cache, page.render, "https://www.example.com/other"),
+      ask(cache, page.render, "https://www.example.com/news?page=2"),
+      ask(cache, page.render, "https://old.example.com/news"),
+      ask(cache, page.render, "https://www.example.com/news", { method: "HEAD" }),
+      ask(cache, page.render, "https://www.example.com/news", { headers: { cookie: "preview=1" } }),
+    ];
+    await settle();
+    expect(page.renders).toBe(6);
+    for (let n = 1; n <= 6; n++) page.release(n);
+    await Promise.all(all);
+  });
+
+  it("waits for a tracked URL's render of the same page", async () => {
+    const cache = createTagCache();
+    const page = held();
+    const first = ask(cache, page.render);
+    const campaign = ask(cache, page.render, "https://www.example.com/news?utm_source=mail");
+    await settle();
+    page.release();
+    expect(await texts([first, campaign])).toEqual(["v1", "v1"]);
+  });
+
+  it("shares each variant's render once it knows what a page varies on", async () => {
+    const cache = createTagCache();
+    const nb = { headers: { "accept-language": "nb" } };
+    const en = { headers: { "accept-language": "en" } };
+    let renders = 0;
+    const render = (request: Request) => {
+      renders++;
+      return new Response(request.headers.get("accept-language"), { headers: { ...PAGE, Vary: "Accept-Language" } });
+    };
+    const all = [en, nb, en, nb, en].map((init) => cache.handle(new Request("https://www.example.com/v", init), render));
+    expect(await texts(all)).toEqual(["en", "nb", "en", "nb", "en"]);
+    expect(renders).toBe(2);
+  });
+
+  it("gives nobody a render that began before a purge", async () => {
+    const cache = createTagCache();
+    let version = "old";
+    const gate = held((n) => new Response(n === 1 ? "old" : version, { headers: PAGE }));
+    const first = ask(cache, gate.render);
+    const before = [1, 2, 3].map(() => ask(cache, gate.render));
+    await settle();
+    version = "new";
+    cache.purge(["e:1"]);
+    const after = ask(cache, gate.render);
+    await settle();
+    gate.release();
+    expect(await (await first).text()).toBe("old");
+    expect(await texts([...before, after])).toEqual(["new", "new", "new", "new"]);
+    // The stale render's place was taken by one for all of them.
+    expect(gate.renders).toBe(2);
+    expect(cache.size).toBe(1);
+  });
+
+  it.each([
+    ["a private page", { headers: { ...PAGE, "Cache-Control": "private" } }],
+    ["a no-store page", { headers: { ...PAGE, "Cache-Control": "no-store" } }],
+    ["a cookie", { headers: { ...PAGE, "Set-Cookie": "session=1" } }],
+    ["an error", { status: 500, headers: PAGE }],
+    ["no tags", {}],
+    // Five bytes, over a quarter of the cache.
+    ["a body over the limit", { headers: PAGE }, 8],
+  ] as [string, ResponseInit, number?][])("never gives a waiter %s, and doesn't make the next ones wait", async (_name, init, maxBytes) => {
+    const cache = createTagCache(maxBytes === undefined ? {} : { maxBytes });
+    const page = held((n) => new Response(`for ${n}`, init));
+    const all = [1, 2, 3, 4].map(() => ask(cache, page.render));
+    await settle();
+    expect(page.renders).toBe(1);
+    page.release();
+    expect(await texts(all)).toEqual(["for 1", "for 2", "for 3", "for 4"]);
+    expect(page.renders).toBe(4);
+
+    // The next burst renders side by side: all are under way before any ends.
+    const next = held(undefined, () => true);
+    const burst = [1, 2, 3].map(() => ask(cache, next.render));
+    await settle();
+    expect(next.renders).toBe(3);
+    for (let n = 1; n <= 3; n++) next.release(n);
+    await Promise.all(burst);
+  });
+
+  it("releases those waiting for an uncacheable page before its body is read", async () => {
+    const cache = createTagCache();
+    let renders = 0;
+    const render = async () => {
+      const n = ++renders;
+      // The first response's body never ends.
+      return new Response(n === 1 ? new ReadableStream() : "mine", { headers: { ...PAGE, "Cache-Control": "private" } });
+    };
+    const first = ask(cache, render);
+    const second = ask(cache, render);
+    await first;
+    expect(await (await second).text()).toBe("mine");
+  });
+
+  it("waits again after a page is kept where one couldn't be", async () => {
+    const cache = createTagCache();
+    await ask(cache, async () => new Response("no", { status: 404, headers: PAGE }));
+    await ask(cache, async () => new Response("yes", { headers: PAGE }));
+    cache.purge(["e:1"]);
+    const page = held();
+    const all = [1, 2].map(() => ask(cache, page.render));
+    await settle();
+    expect(page.renders).toBe(1);
+    page.release();
+    await Promise.all(all);
+  });
+
+  it("goes on without a render that fails, each rendering its own", async () => {
+    const cache = createTagCache();
+    const page = held();
+    const first = ask(cache, page.render);
+    const others = [1, 2, 3].map(() => ask(cache, page.render));
+    await settle();
+    const failed = expect(first).rejects.toThrow("the template failed");
+    page.fail(new Error("the template failed"));
+    await failed;
+    expect((await texts(others)).sort()).toEqual(["v2", "v3", "v4"]);
+  });
+
+  it("lets one of the others take over when the first visitor leaves", async () => {
+    const cache = createTagCache();
+    const leaving = new AbortController();
+    const page = held();
+    const first = ask(cache, page.render, undefined, { signal: leaving.signal });
+    const others = [1, 2, 3].map(() => ask(cache, page.render));
+    await settle();
+    const failed = expect(first).rejects.toThrow();
+    leaving.abort();
+    page.fail(leaving.signal.reason);
+    await failed;
+    expect(await texts(others)).toEqual(["v2", "v2", "v2"]);
+    expect(page.renders).toBe(2);
+  });
+
+  it("goes on without a slow render, and lets a later request take its place", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const cache = createTagCache();
+    const page = held(undefined, (n) => n <= 4);
+    const first = ask(cache, page.render);
+    const others = [1, 2, 3].map(() => ask(cache, page.render));
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(page.renders).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(page.renders).toBe(4);
+    const later = ask(cache, page.render);
+    expect(await (await later).text()).toBe("v5");
+    for (let n = 1; n <= 4; n++) page.release(n);
+    await Promise.all([first, ...others]);
+  });
+
+  it("shares a render of a new address after many addresses that couldn't be kept", async () => {
+    const cache = createTagCache({ maxEntries: 2 });
+    for (let i = 0; i < 10_000; i++) await ask(cache, async () => new Response(null, { status: 404 }), `https://www.example.com/${i}`);
+    const page = held(undefined, () => true);
+    const all = [1, 2].map(() => ask(cache, page.render, "https://www.example.com/fresh"));
+    await settle();
+    expect(page.renders).toBe(1);
+    page.release(1);
+    await settle();
+    await Promise.all(all);
+  });
+});

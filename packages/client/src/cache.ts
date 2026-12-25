@@ -46,6 +46,39 @@ const MAX_SHARED_HOSTS = 64;
 /** The most purged tags remembered for renders under way; past it those renders aren't kept. */
 const MAX_PURGED = 20_000;
 
+/** The longest a request waits for another's render of its page before it renders the page itself. */
+const MAX_WAIT_MS = 2_000;
+
+/** How many refusals are remembered: a table of a fixed size, so no address a visitor makes up takes memory. */
+const REFUSALS = 4096;
+
+/** A render that others wait for: they are never given its response, only what the cache kept. */
+interface Render {
+  since: number;
+  /** Resolves with whether to look for the page again (and render it if it isn't there), or for each to go on alone. */
+  ended: Promise<boolean>;
+  end: (again: boolean) => void;
+}
+
+/** What `ended` says, or false when it hasn't within `ms`. */
+function within(ended: Promise<boolean>, ms: number): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    void ended.then((again) => {
+      clearTimeout(timer);
+      resolve(again);
+    });
+  });
+}
+
+/** FNV-1a, never 0 (which an empty place has). */
+function hashOf(text: string, seed: number): number {
+  let hash = seed;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16_777_619);
+  return (hash | 1) >>> 0;
+}
+
 /**
  * Whether a host name is a machine's rather than a site's: an IP address (a pod's, a load balancer's health check) or
  * `localhost` (and `*.localhost`).
@@ -122,6 +155,10 @@ export interface TagCache {
   /**
    * Serves a GET from the cache, or renders it with `render` and keeps it when it is cacheable (200, tagged, public,
    * no `Vary: *`). A HEAD is answered from a kept GET without a body, or rendered and never kept.
+   *
+   * GETs for a page that isn't kept, at the same host and key, share one render: the others wait for it, at most two
+   * seconds, and are answered from the cache if the page was kept; else each renders its own. A page whose last render
+   * couldn't be kept isn't waited for.
    */
   handle(request: Request, render: (request: Request) => Response | Promise<Response>): Promise<Response>;
   /** Drops every page tagged with one of the tags (`s:{site}`: every page of the site). Returns how many went. */
@@ -263,6 +300,40 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
     return false;
   }
 
+  /** The renders others may wait for, by host and key; gone when they end. */
+  const renders = new Map<string, Render>();
+  const refused = new Uint32Array(REFUSALS);
+  const seed = (Math.random() * 0x1_0000_0000) >>> 0;
+
+  const isRefused = (flight: string): boolean => {
+    const hash = hashOf(flight, seed);
+    return refused[hash % REFUSALS] === hash;
+  };
+
+  function unrefuse(flight: string): void {
+    const hash = hashOf(flight, seed);
+    if (refused[hash % REFUSALS] === hash) refused[hash % REFUSALS] = 0;
+  }
+
+  /** Makes this request's render the one others wait for. A render that has run too long gives up its place. */
+  function lead(flight: string): Render {
+    let resolve!: (again: boolean) => void;
+    const render: Render = {
+      since: now(),
+      ended: new Promise<boolean>((r) => (resolve = r)),
+      end: (again) => {
+        if (renders.get(flight) === render) renders.delete(flight);
+        if (!again) {
+          const hash = hashOf(flight, seed);
+          refused[hash % REFUSALS] = hash;
+        }
+        resolve(again);
+      },
+    };
+    renders.set(flight, render);
+    return render;
+  }
+
   function drop(key: string): void {
     const page = pages.get(key);
     if (!page) return;
@@ -356,6 +427,18 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
     return withHeader(response, full, budgetTags(full, site ? [site] : [], maxTags));
   }
 
+  /** A kept page's response, which moves it last in the eviction order (the Map keeps insertion order). */
+  function serve(key: string, hit: CachedPage, head: boolean): Response {
+    pages.delete(key);
+    pages.set(key, hit);
+    const variants = byPath.get(hit.path);
+    variants?.delete(key);
+    variants?.add(key);
+    const headers = new Headers(hit.headers);
+    headers.set("X-Aronia-Cache", "hit");
+    return new Response(head ? null : hit.body.slice(0), { status: hit.status, headers });
+  }
+
   return {
     async handle(request, render) {
       const head = request.method === "HEAD";
@@ -364,33 +447,42 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
       }
       const url = new URL(request.url);
       const base = keyOf(url);
-      const key = fullKey(base, varyByKey.get(base) ?? [], request);
-      const hit = pages.get(key);
-      // A page of an origin, asked for on another host: rendered (an alias answers with its redirect), and the kept page
-      // stays. A host that rendered the page itself (a proxy that rewrites Host, a host the CMS doesn't know) is
-      // remembered for the ttl, so it is served from the cache from then on.
       const host = url.host.toLowerCase();
-      if (hit && hit.origin !== null && !onOrigin(url, hit.origin) && !isProbeHost(url.hostname) && !((sharedHosts.get(host) ?? 0) > now())) {
-        const response = await render(request);
-        if (!head && response.status === 200) {
-          if (sharedHosts.size >= MAX_SHARED_HOSTS) sharedHosts.clear();
-          sharedHosts.set(host, now() + ttl);
+      let leading: Render | undefined;
+      let flight = "";
+      let until: number | undefined;
+      // The kept page, else another request's render of it to wait for, else this request renders.
+      for (;;) {
+        const key = fullKey(base, varyByKey.get(base) ?? [], request);
+        const hit = pages.get(key);
+        // A page of an origin, asked for on another host: rendered (an alias answers with its redirect), and the kept page
+        // stays. A host that rendered the page itself (a proxy that rewrites Host, a host the CMS doesn't know) is
+        // remembered for the ttl, so it is served from the cache from then on.
+        if (hit && hit.origin !== null && !onOrigin(url, hit.origin) && !isProbeHost(url.hostname) && !((sharedHosts.get(host) ?? 0) > now())) {
+          const response = await render(request);
+          if (!head && response.status === 200) {
+            if (sharedHosts.size >= MAX_SHARED_HOSTS) sharedHosts.clear();
+            sharedHosts.set(host, now() + ttl);
+          }
+          return capped(response, request);
         }
-        return capped(response, request);
+        if (hit && now() - hit.storedAt < ttl) return serve(key, hit, head);
+        if (hit) drop(key);
+        if (head) break;
+        flight = `${host}\n${key}`;
+        if (isRefused(flight)) break;
+        const other = renders.get(flight);
+        if (other === undefined || now() - other.since >= MAX_WAIT_MS) {
+          leading = lead(flight);
+          break;
+        }
+        // One bound for all the renders a request waits for.
+        until ??= now() + MAX_WAIT_MS;
+        if (!(await within(other.ended, until - now()))) break;
       }
-      if (hit && now() - hit.storedAt < ttl) {
-        // Refresh its place in the eviction order (the Map keeps insertion order).
-        pages.delete(key);
-        pages.set(key, hit);
-        const variants = byPath.get(hit.path);
-        variants?.delete(key);
-        variants?.add(key);
-        const headers = new Headers(hit.headers);
-        headers.set("X-Aronia-Cache", "hit");
-        return new Response(head ? null : hit.body.slice(0), { status: hit.status, headers });
-      }
-      if (hit) drop(key);
       const ticket = head ? 0 : beginRender();
+      /** Whether those who wait should look again: the page was kept, or may be another time. */
+      let again = false;
       try {
         const response = await render(request);
         const fullTags = parseTags(response);
@@ -407,6 +499,8 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           response.headers.has("Set-Cookie") ||
           /\b(private|no-store)\b/i.test(cacheControl)
         ) {
+          // The app's own 304 to a conditional request says nothing about whether the page can be kept.
+          again = response.status === 304;
           return withHeader(response, fullTags, shippedTags);
         }
         const storeKey = fullKey(base, vary, request);
@@ -422,7 +516,9 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         // Both the full set (for precise purges) and the tags the response carries (so purge("x:{site}") drops it).
         const tags = [...new Set([...fullTags, ...shippedTags])];
         const pageSite = siteOf(fullTags) ?? siteOf(shippedTags);
-        if (body.byteLength <= maxBytes / 4 && !purgedSince(ticket, tags, pageSite) && (pages.has(storeKey) || makeRoom(url.pathname))) {
+        const stale = purgedSince(ticket, tags, pageSite);
+        again = stale;
+        if (body.byteLength <= maxBytes / 4 && !stale && (pages.has(storeKey) || makeRoom(url.pathname))) {
           const stored = new Headers(response.headers);
           if (shippedTags.length > 0) stored.set(tagHeader, shippedTags.join(","));
           else stored.delete(tagHeader);
@@ -442,10 +538,18 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
             queried: url.search.length > 1 && base !== keyOf(new URL(url.pathname, url)),
             origin: response.headers.get(ORIGIN_HEADER),
           });
+          unrefuse(flight);
+          unrefuse(`${host}\n${storeKey}`);
+          again = true;
         }
         return new Response(body.slice(0), { status: response.status, headers: fresh });
+      } catch (error) {
+        // A render that failed because its visitor left is another's to try.
+        again = request.signal.aborted;
+        throw error;
       } finally {
         if (!head) endRender();
+        leading?.end(again);
       }
     },
     purge(tags) {
@@ -480,6 +584,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
       byTag.clear();
       byPath.clear();
       varyByKey.clear();
+      refused.fill(0);
       bytes = 0;
     },
   };
