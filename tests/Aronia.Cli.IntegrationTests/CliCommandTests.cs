@@ -589,6 +589,53 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Cs_commands_follow_an_agent_token_and_the_current_target_without_an_agent_environment()
+    {
+        await using var host = await SampleHost.StartAsync();
+        async Task<string> MakeTokenAsync(bool agent)
+        {
+            var created = await host.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken
+            {
+                Name = agent ? "Claude" : "Person",
+                Client = "aronia-agent",
+                Agent = agent,
+                Scopes = ["content:read", "content:write"],
+            });
+            return created.Secret!;
+        }
+
+        using var cli = new CliSession(host, agent: false);
+        cli.Variables["ARONIA_TOKEN"] = await MakeTokenAsync(agent: true);
+        Assert.False(cli.CreateContext(new StringWriter(), new StringWriter()).IsAgent);
+        var created = await cli.RunAsync("create", "landingPage", "slug=cs-token-agent", "heading=Token agent", "--site", "main");
+        var entry = (string)created.Ok().Data!["entry"]!["id"]!;
+        var own = (string)created.Envelope["meta"]!["changeset"]!;
+        Assert.Equal(own, (string?)(await cli.RunAsync("cs", "show")).Ok().Data!["id"]);
+        Assert.Contains((await cli.RunAsync("cs", "diff")).Ok().Data!["entries"]!.AsArray(), e => (string?)e!["entry"] == entry);
+        Assert.True((bool)(await cli.RunAsync("cs", "validate")).Ok().Data!["valid"]!);
+        Assert.Equal([own], (await cli.RunAsync("cs", "preview", "--site", "main")).Ok().Data!["changesets"]!.AsArray().Select(c => (string?)c));
+
+        // A marker with an ordinary token doesn't make the CLI look for an agent's changeset.
+        using var marked = new CliSession(host, agent: true);
+        marked.Variables["ARONIA_TOKEN"] = await MakeTokenAsync(agent: false);
+        Assert.True(marked.CreateContext(new StringWriter(), new StringWriter()).IsAgent);
+        var refused = await marked.RunAsync("cs", "show");
+        Assert.Equal(("usage", "noChangeset"), ((string?)refused.Problem["code"], (string?)refused.Problem["reason"]));
+        Assert.Equal("Name the changeset, or make one the write target first.", (string?)refused.Problem["message"]);
+        Assert.Empty((await marked.RunAsync("cs", "preview", "--site", "main")).Ok().Data!["changesets"]!.AsArray());
+        Assert.DoesNotContain(marked.Requests, r => r.Contains("/changesets?kind=agent", StringComparison.Ordinal));
+
+        // A current target wins over the agent's own changeset, and neither command asks for one.
+        var target = (string)(await cli.RunAsync("cs", "new", "Target", "--use")).Ok().Data!["id"]!;
+        Assert.NotEqual(own, target);
+        var before = cli.Requests.Count;
+        Assert.Equal(target, (string?)(await cli.RunAsync("cs", "show")).Ok().Data!["id"]);
+        Assert.Equal([target], (await cli.RunAsync("cs", "preview", "--site", "main")).Ok().Data!["changesets"]!.AsArray().Select(c => (string?)c));
+        Assert.Equal(own, (string?)(await cli.RunAsync("cs", "show", own)).Ok().Data!["id"]);
+        Assert.DoesNotContain(cli.Requests.Skip(before), r => r.Contains("/changesets?kind=agent", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Upload_jobs_and_webhooks_verbs_wrap_their_operations()
     {
         await using var host = await SampleHost.StartAsync();

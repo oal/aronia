@@ -203,7 +203,7 @@ internal static class ChangesetCommands
         {
             var ids = parse.GetValue(changesets) is { Length: > 0 } given ? given
                 : connection.Target is { } t && t != "shared" ? [t]
-                : connection.Context.IsAgent && await AgentChangesetAsync(connection, ct).ConfigureAwait(false) is { } own ? [own] : [];
+                : await OwnAgentChangesetAsync(connection, ct).ConfigureAwait(false) is { } own ? [own] : [];
             var data = await PreviewLinkAsync(connection, ids, parse.GetValue(site), !parse.GetValue(noShared), ct).ConfigureAwait(false);
             return Exec.Print(output(), data, text: (string?)data["url"] ?? $"preview token: {data["token"]}\n(the site has no preview address on the host: set Aronia:Sites:{data["site"]}:PreviewUrl, or its Origin, for a link)");
         });
@@ -405,14 +405,24 @@ internal static class ChangesetCommands
         {
             return target;
         }
-        if (connection.Context.IsAgent && await AgentChangesetAsync(connection, ct).ConfigureAwait(false) is { } own)
+        if (await OwnAgentChangesetAsync(connection, ct).ConfigureAwait(false) is { } own)
         {
             return own;
         }
+        var agent = (await connection.MetaAsync(ct).ConfigureAwait(false)).Actor.Agent;
         throw new CliProblemException(new CliProblem("usage", "noChangeset",
-            connection.Context.IsAgent ? "Name the changeset: you have no open agent changeset (your writes create one), and no write target is set." : "Name the changeset, or make one the write target first.",
+            agent ? "Name the changeset: you have no open agent changeset (your writes create one), and no write target is set." : "Name the changeset, or make one the write target first.",
             Hint: $"List them with {Invocation.Prefix} cs ls.", Fix: Invocation.Fix("cs ls")));
     }
+
+    /// <summary>
+    /// The signed-in agent's own open changeset, or null. Whether the caller is an agent comes from the host's actor
+    /// (the token), never from the environment's agent marker.
+    /// </summary>
+    internal static async Task<string?> OwnAgentChangesetAsync(Connection connection, CancellationToken ct) =>
+        (await connection.MetaAsync(ct).ConfigureAwait(false)).Actor.Agent
+            ? await AgentChangesetAsync(connection, ct).ConfigureAwait(false)
+            : null;
 
     /// <summary>
     /// The signed-in agent's own changeset, while it is still open (or in review): the one its writes go to. Only agent
