@@ -28,9 +28,9 @@ internal static partial class TypeScriptGenerator
     };
 
     /// <summary>
-    /// Words TypeScript reserves for declarations: ECMAScript keywords and literals, strict-mode reserved words,
-    /// await/as and the predefined type names. A declared type, object, enum or generated Fields/Entry name can't
-    /// be one; property and enum member names can.
+    /// Words refused as declarations: ECMAScript keywords and literals, strict-mode reserved words, await and as,
+    /// the predefined type names, and the type-level words infer, intrinsic, keyof, readonly and unique. A declared
+    /// type, object, enum or generated Fields/Entry name can't be one; property and enum member names can.
     /// </summary>
     private static readonly HashSet<string> ReservedWords = new(StringComparer.Ordinal)
     {
@@ -39,9 +39,7 @@ internal static partial class TypeScriptGenerator
         "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with",
         "implements", "interface", "let", "package", "private", "protected", "public", "static", "yield", "await", "as",
         "any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "unknown", "undefined",
-        "abstract", "accessor", "asserts", "constructor", "declare", "from", "get", "global", "infer", "intrinsic",
-        "is", "keyof", "module", "namespace", "of", "out", "override", "readonly", "require", "satisfies", "set", "type",
-        "unique", "using",
+        "infer", "intrinsic", "keyof", "readonly", "unique",
     };
 
     /// <summary>Generates the module.</summary>
@@ -529,14 +527,14 @@ internal static partial class TypeScriptGenerator
     private static void CheckNames(SchemaManifest manifest)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var declared = manifest.Types
-            .Concat((manifest.Objects ?? []).Select(o => new ManifestType { Key = o.Name, Name = o.Name, Kind = "object" }))
-            .Concat((manifest.Enums ?? []).Select(e => new ManifestType { Key = e.Name, Name = e.Name, Kind = "object" }));
-        foreach (var type in declared)
+        var declared = manifest.Types.Select(t => (Type: t, NameIsKey: false))
+            .Concat((manifest.Objects ?? []).Select(o => (Type: new ManifestType { Key = o.Name, Name = o.Name, Kind = "object" }, NameIsKey: true)))
+            .Concat((manifest.Enums ?? []).Select(e => (Type: new ManifestType { Key = e.Name, Name = e.Name, Kind = "object" }, NameIsKey: true)));
+        foreach (var (type, nameIsKey) in declared)
         {
             if (!IdentifierPattern().IsMatch(type.Name))
             {
-                throw NameProblem(type, $"its name '{type.Name}' isn't a valid TypeScript identifier");
+                throw NameProblem(type, nameIsKey, $"its name '{type.Name}' isn't a valid TypeScript identifier");
             }
             string[] own = type.Kind switch
             {
@@ -548,23 +546,25 @@ internal static partial class TypeScriptGenerator
             {
                 if (ReservedNames.Contains(name))
                 {
-                    throw NameProblem(type, $"'{name}' is a name the generated module declares itself");
+                    throw NameProblem(type, nameIsKey, $"'{name}' is a name the generated module declares itself");
                 }
                 if (ReservedWords.Contains(name))
                 {
-                    throw NameProblem(type, $"'{name}' is a TypeScript reserved word");
+                    throw NameProblem(type, nameIsKey, $"'{name}' is a TypeScript reserved word");
                 }
                 if (!seen.Add(name))
                 {
-                    throw NameProblem(type, $"'{name}' is declared twice");
+                    throw NameProblem(type, nameIsKey, $"'{name}' is declared twice");
                 }
             }
         }
     }
 
-    private static CliProblemException NameProblem(ManifestType type, string why) =>
+    private static CliProblemException NameProblem(ManifestType type, bool nameIsKey, string why) =>
         new(new CliProblem("usage", "nameCollision", $"Can't generate a TypeScript type for '{type.Key}': {why}.",
-            Hint: $"Rename the C# type {type.Name}; its persistent key ('{type.Key}') stays the same."));
+            Hint: nameIsKey
+                ? $"Rename the C# type {type.Name}; an enum or plain object's key is its name."
+                : $"Rename the C# type {type.Name}; its persistent key ('{type.Key}') stays the same."));
 
     private static string Union(IEnumerable<string> members)
     {

@@ -70,12 +70,70 @@ public sealed class TypingRuleTests
     [InlineData("number")]
     [InlineData("null")]
     [InlineData("true")]
+    [InlineData("as")]
+    [InlineData("intrinsic")]
     public void A_type_named_a_TypeScript_reserved_word_is_refused(string name)
     {
         var manifest = new SchemaManifest { FormatVersion = 1, Hash = "sha256:0", Types = [new ManifestType { Key = "t", Name = name, Kind = "entry" }] };
         var e = Assert.Throws<CliProblemException>(() => TypeScriptGenerator.Generate(manifest));
         Assert.Equal("nameCollision", e.Problem.Reason);
         Assert.Contains($"'{name}' is a TypeScript reserved word", e.Problem.Message, StringComparison.Ordinal);
+        Assert.Contains("its persistent key ('t') stays the same", e.Problem.Hint, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("abstract")]
+    [InlineData("accessor")]
+    [InlineData("asserts")]
+    [InlineData("constructor")]
+    [InlineData("declare")]
+    [InlineData("from")]
+    [InlineData("get")]
+    [InlineData("global")]
+    [InlineData("is")]
+    [InlineData("module")]
+    [InlineData("namespace")]
+    [InlineData("of")]
+    [InlineData("out")]
+    [InlineData("override")]
+    [InlineData("require")]
+    [InlineData("satisfies")]
+    [InlineData("set")]
+    [InlineData("type")]
+    [InlineData("using")]
+    public void A_type_named_a_contextual_word_TypeScript_allows_is_accepted(string name)
+    {
+        var entry = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Types = [new ManifestType { Key = "t", Name = name, Kind = "entry" }],
+        });
+        Assert.Contains($"export type {name} = Aronia.Entry<\"t\", {name}Fields, Locale>;", entry, StringComparison.Ordinal);
+
+        var component = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Types = [new ManifestType { Key = "t", Name = name, Kind = "component", Standalone = true }],
+        });
+        Assert.Contains($"export type {name}Entry = Aronia.Entry<\"t\", {name}Fields, Locale>;", component, StringComparison.Ordinal);
+
+        var enumType = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Enums = [new ManifestEnum { Name = name, Values = ["a"] }],
+        });
+        Assert.Contains($"export type {name} = \"a\";", enumType, StringComparison.Ordinal);
+
+        var objectType = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Objects = [new ManifestObject { Name = name }],
+        });
+        Assert.Contains($"export interface {name} {{", objectType, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -87,11 +145,15 @@ public sealed class TypingRuleTests
         var enumError = Assert.Throws<CliProblemException>(() => TypeScriptGenerator.Generate(enumManifest));
         Assert.Equal("nameCollision", enumError.Problem.Reason);
         Assert.Contains($"'{name}' is a TypeScript reserved word", enumError.Problem.Message, StringComparison.Ordinal);
+        Assert.Contains("an enum or plain object's key is its name", enumError.Problem.Hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("stays the same", enumError.Problem.Hint, StringComparison.Ordinal);
 
         var objectManifest = new SchemaManifest { FormatVersion = 1, Hash = "sha256:0", Objects = [new ManifestObject { Name = name }] };
         var objectError = Assert.Throws<CliProblemException>(() => TypeScriptGenerator.Generate(objectManifest));
         Assert.Equal("nameCollision", objectError.Problem.Reason);
         Assert.Contains($"'{name}' is a TypeScript reserved word", objectError.Problem.Message, StringComparison.Ordinal);
+        Assert.Contains("an enum or plain object's key is its name", objectError.Problem.Hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("stays the same", objectError.Problem.Hint, StringComparison.Ordinal);
     }
 
     [Fact]

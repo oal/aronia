@@ -82,10 +82,10 @@ The M1 slice, for the [field kinds the manifest has today](04-schema.md#what-thi
 - Per content type, `export type Article = Aronia.Entry<"article", ArticleFields, Locale>` and an `ArticleFields`
   interface with one documented property per field (title field, required, constraints, default). The packages are
   imported as namespaces (`import type * as Aronia from "@aronia-cms/client"`, `* as AroniaRichText from
-  "@aronia-cms/richtext"`), so a content type can be called anything except the module's own names (`Schema`,
+  "@aronia-cms/richtext"`), so a content type can't be one of the module's own names (`Schema`,
   `PageType`, `EntryType`, `TypeKey`, `AnyComponent`, `AnyStandaloneComponent`, `AnyEmbeddedComponent`, `SiteId`,
-  `Locale`, `ResolveResult`, `Aronia`, `AroniaRichText`), be a TypeScript reserved word, or have no two declared names
-  (types, `…Fields`, `…Entry`, plain objects) clash; codegen refuses those with `nameCollision`. Property names and
+  `Locale`, `ResolveResult`, `Aronia`, `AroniaRichText`) or a TypeScript reserved word; no two declared names
+  (types, `…Fields`, `…Entry`, plain objects) may clash. Codegen refuses each with `nameCollision`. Property names and
   enum members may be reserved words.
 - Kinds map to `string` (`text`, `slug`, and `decimal`, which is precision-safe as a string), `number`, `boolean`,
   `Aronia.IsoDate`, `Aronia.IsoTime`, `Aronia.IsoInstant` (strings with a phantom brand that keeps them apart),

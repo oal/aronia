@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -42,63 +42,54 @@ internal static class CSharpNames
     }
 
     /// <summary>
-    /// A type as generated C# writes it: globally qualified, every namespace and type segment escaped when it is a
-    /// keyword, and built-in types as their aliases.
+    /// A type as generated C# writes it: Roslyn's fully qualified display name, with every identifier part Roslyn
+    /// doesn't escape (contextual keywords such as <c>partial</c>) passed through <see cref="Identifier"/>.
     /// </summary>
     public static string FullName(ITypeSymbol type, bool includeNullableReferenceTypeModifier = false)
     {
-        if (type is INamedTypeSymbol nullable && nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T && nullable.TypeArguments.Length == 1)
+        var format = includeNullableReferenceTypeModifier ? NullableFullyQualifiedFormat : SymbolDisplayFormat.FullyQualifiedFormat;
+        var sb = new StringBuilder();
+        foreach (var part in type.ToDisplayParts(format))
         {
-            return FullName(nullable.TypeArguments[0], includeNullableReferenceTypeModifier) + "?";
+            var text = part.ToString();
+            sb.Append(IsIdentifierPart(part.Kind) && text.IndexOf('@') < 0 ? Identifier(text) : text);
         }
-        var text = type switch
-        {
-            INamedTypeSymbol named when Alias(named) is { } alias => alias,
-            IArrayTypeSymbol array => FullName(array.ElementType, includeNullableReferenceTypeModifier) + "[" + new string(',', array.Rank - 1) + "]",
-            IPointerTypeSymbol pointer => FullName(pointer.PointedAtType, includeNullableReferenceTypeModifier) + "*",
-            ITypeParameterSymbol parameter => Identifier(parameter.Name),
-            INamedTypeSymbol named => Named(named, includeNullableReferenceTypeModifier),
-            _ => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-        };
-        return includeNullableReferenceTypeModifier && type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated
-            ? text + "?"
-            : text;
+        return sb.ToString();
     }
 
-    private static string Named(INamedTypeSymbol type, bool includeNullableReferenceTypeModifier)
-    {
-        var ns = Namespace(type.ContainingNamespace);
-        var containing = new List<string>();
-        for (var current = type.ContainingType; current is not null; current = current.ContainingType)
-        {
-            containing.Insert(0, Identifier(current.Name));
-        }
-        containing.Add(Identifier(type.Name));
-        var text = "global::" + (ns.Length > 0 ? ns + "." : "") + string.Join(".", containing);
-        return type.IsGenericType
-            ? text + "<" + string.Join(", ", type.TypeArguments.Select(a => FullName(a, includeNullableReferenceTypeModifier))) + ">"
-            : text;
-    }
+    private static readonly SymbolDisplayFormat NullableFullyQualifiedFormat =
+        SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    private static string? Alias(INamedTypeSymbol type) => type.SpecialType switch
+    /// <summary>
+    /// The parts of a type's display name that are declared identifiers. Keywords such as <c>int</c> and
+    /// <c>global</c>, punctuation, spaces and literals are written as Roslyn gives them.
+    /// </summary>
+    private static bool IsIdentifierPart(SymbolDisplayPartKind kind) => kind switch
     {
-        SpecialType.System_Object => "object",
-        SpecialType.System_Void => "void",
-        SpecialType.System_Boolean => "bool",
-        SpecialType.System_Char => "char",
-        SpecialType.System_SByte => "sbyte",
-        SpecialType.System_Byte => "byte",
-        SpecialType.System_Int16 => "short",
-        SpecialType.System_UInt16 => "ushort",
-        SpecialType.System_Int32 => "int",
-        SpecialType.System_UInt32 => "uint",
-        SpecialType.System_Int64 => "long",
-        SpecialType.System_UInt64 => "ulong",
-        SpecialType.System_Decimal => "decimal",
-        SpecialType.System_Single => "float",
-        SpecialType.System_Double => "double",
-        SpecialType.System_String => "string",
-        _ => null,
+        SymbolDisplayPartKind.AliasName or
+        SymbolDisplayPartKind.ClassName or
+        SymbolDisplayPartKind.ConstantName or
+        SymbolDisplayPartKind.DelegateName or
+        SymbolDisplayPartKind.EnumMemberName or
+        SymbolDisplayPartKind.EnumName or
+        SymbolDisplayPartKind.ErrorTypeName or
+        SymbolDisplayPartKind.EventName or
+        SymbolDisplayPartKind.ExtensionMethodName or
+        SymbolDisplayPartKind.FieldName or
+        SymbolDisplayPartKind.InterfaceName or
+        SymbolDisplayPartKind.LabelName or
+        SymbolDisplayPartKind.LocalName or
+        SymbolDisplayPartKind.MethodName or
+        SymbolDisplayPartKind.ModuleName or
+        SymbolDisplayPartKind.NamespaceName or
+        SymbolDisplayPartKind.ParameterName or
+        SymbolDisplayPartKind.PropertyName or
+        SymbolDisplayPartKind.RangeVariableName or
+        SymbolDisplayPartKind.RecordClassName or
+        SymbolDisplayPartKind.RecordStructName or
+        SymbolDisplayPartKind.StructName or
+        SymbolDisplayPartKind.TypeParameterName => true,
+        _ => false,
     };
 
     /// <summary>A type's simple name without its namespace or <c>@</c>, for generated member names.</summary>
