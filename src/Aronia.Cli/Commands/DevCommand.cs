@@ -43,12 +43,16 @@ internal static class DevCommand
             noWeb, noSeed, reset, dryRun, confirm, pgPort,
         };
         command.SetAction((parse, cancellationToken) => CliRunner.RunAsync(output(), () =>
-            RunAsync(context, output(), root, parse.GetValue(noWeb), parse.GetValue(noSeed), parse.GetValue(reset), parse.GetValue(dryRun), parse.GetValue(confirm), parse.GetValue(pgPort), cancellationToken), cancellationToken));
+            RunAsync(context, output(), root, parse.GetValue(noWeb), parse.GetValue(noSeed), parse.GetValue(reset), parse.GetValue(dryRun), parse.GetValue(confirm), parse.GetValue(pgPort),
+                context.DevHostNotOursWait, cancellationToken), cancellationToken));
         return command;
     }
 
+    internal const string DevRunVariable = "ARONIA_DEV_RUN";
+    internal const string DevRunHeader = "Aronia-Dev-Run";
+
     private static async Task<int> RunAsync(CliContext context, CliOutput output, Func<Command> root, bool noWeb, bool noSeed, bool reset, bool dryRun,
-        string? confirm, int? pgPortOption, CancellationToken cancellationToken)
+        string? confirm, int? pgPortOption, TimeSpan hostNotOursWait, CancellationToken cancellationToken)
     {
         // aronia dev is a log for a person whoever runs it (an agent included): its notes and the processes' output go
         // to stderr as text, and only its final result goes to stdout in the output contract.
@@ -69,13 +73,18 @@ internal static class DevCommand
         var name = "aronia-dev-" + new string([.. Path.GetFileName(config.Directory).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]);
         var baseUrl = url.ToString().TrimEnd('/');
         // One dev per project: the lock lives outside the project and the system releases it if this process ends, so a
-        // second dev (with or without --reset) stops here before starting, changing or stopping anything.
-        using var projectLock = DevProjectLock.Acquire(config.Directory);
+        // second dev (with or without --reset) stops here before starting, changing or stopping anything. On Postgres a
+        // second lock on the container's name keeps two projects with the same folder name from sharing (and stopping)
+        // one container.
+        var lockDirectory = DevLockDirectory.For(context);
+        using var projectLock = DevProjectLock.Acquire(config.Directory, lockDirectory, log);
+        using DevProjectLock? containerLock = config.Sqlite || projectLock is null ? null : DevProjectLock.AcquireContainer(name, lockDirectory, log);
         CheckHostPortIsFree(url, baseUrl);
         // SQLite storage is a file the host opens itself: no container, and no runtime to need.
         var runtime = config.Sqlite ? null : ContainerRuntime(context);
         var pgPort = ResolvePgPort(pgPortOption, config);
         var token = "aru_dev_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        var devRun = "dev_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var secret = "whsec_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var webUrl = $"http://localhost:{config.DevWebPort}";
 
@@ -146,10 +155,11 @@ internal static class DevCommand
                 {
                     CheckHostPortIsFree(url, baseUrl);
                 }
-                await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
-                ownsContainer = true;
+                await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token, () => ownsContainer = true).ConfigureAwait(false);
                 if (reset)
                 {
+                    // Starting or taking over the container may pull an image and wait: ask again before the reset.
+                    CheckHostPortIsFree(url, baseUrl);
                     await ResetPostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
                     log.Note("Database: reset to an empty database.");
                 }
@@ -159,7 +169,7 @@ internal static class DevCommand
             only = initialState == OnlySiteState.SingleSite ? initial : null;
             var manifestUnreadable = initialState == OnlySiteState.Unreadable;
             Dictionary<string, string> HostEnvironmentFor((string Id, string? Locale)? site) =>
-                HostEnvironment(runtime is null ? null : pgPort, token, baseUrl, web is null ? null : webUrl, secret, site?.Id, site?.Locale);
+                HostEnvironment(runtime is null ? null : pgPort, token, baseUrl, web is null ? null : webUrl, secret, site?.Id, site?.Locale, devRun);
 
             void StartHost()
             {
@@ -264,6 +274,7 @@ internal static class DevCommand
             {
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
                 var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(10);
+                Stopwatch? notOursSince = null;
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -309,19 +320,33 @@ internal static class DevCommand
                     try
                     {
                         using var response = await http.GetAsync(new Uri(baseUrl + "/health/ready"), ct).ConfigureAwait(false);
-                        if (response.IsSuccessStatusCode && await AcceptsDevelopmentTokenAsync(http, baseUrl, token, ct).ConfigureAwait(false))
+                        if (response.IsSuccessStatusCode)
                         {
-                            log.Note("Host: ready");
-                            return;
+                            if (await IsOurHostAsync(response, http, baseUrl, token, devRun, ct).ConfigureAwait(false))
+                            {
+                                log.Note("Host: ready");
+                                return;
+                            }
+                            notOursSince ??= Stopwatch.StartNew();
+                            if (notOursSince.Elapsed >= hostNotOursWait)
+                            {
+                                throw HostNotOurs(baseUrl, response, notOursSince.Elapsed);
+                            }
+                        }
+                        else
+                        {
+                            notOursSince = null;
                         }
                     }
                     catch (HttpRequestException)
                     {
                         // Not listening yet (it builds first).
+                        notOursSince = null;
                     }
                     catch (TaskCanceledException) when (!ct.IsCancellationRequested)
                     {
                         // Timed out; try again.
+                        notOursSince = null;
                     }
                     await Task.Delay(1000, ct).ConfigureAwait(false);
                 }
@@ -807,7 +832,7 @@ internal static class DevCommand
     /// (the front end's URL, or the host's own when it renders the site itself, so GET /sites gives front ends their absolute
     /// URLs and previews open there), wired as Aspire does.
     /// </summary>
-    internal static Dictionary<string, string> HostEnvironment(int? pgPort, string token, string baseUrl, string? webUrl, string secret, string? site = null, string? locale = null)
+    internal static Dictionary<string, string> HostEnvironment(int? pgPort, string token, string baseUrl, string? webUrl, string secret, string? site = null, string? locale = null, string? devRun = null)
     {
         var environment = new Dictionary<string, string>
         {
@@ -819,6 +844,10 @@ internal static class DevCommand
             ["Aronia__Authoring__DevelopmentToken"] = token,
             ["Aronia__Media__BaseUrl"] = baseUrl,
         };
+        if (devRun is not null)
+        {
+            environment[DevRunVariable] = devRun;
+        }
         if (pgPort is not null)
         {
             environment["ConnectionStrings__aronia"] = $"Host=127.0.0.1;Port={pgPort};Username=postgres;Password=postgres;Database=aronia";
@@ -951,7 +980,7 @@ internal static class DevCommand
     /// Postgres in its container, started and answering on <paramref name="port"/>: the project's own container when it was set
     /// up for this port and network, otherwise a new one over the same volume. A port something else listens on is refused.
     /// </summary>
-    internal static async Task EnsurePostgresAsync(CliContext context, string runtime, string name, int port, CancellationToken cancellationToken)
+    internal static async Task EnsurePostgresAsync(CliContext context, string runtime, string name, int port, CancellationToken cancellationToken, Action? onContainerTaken = null)
     {
         var hostNetwork = await UsesHostNetworkAsync(context, runtime, cancellationToken).ConfigureAwait(false);
         var portText = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -976,6 +1005,9 @@ internal static class DevCommand
         {
             CheckPortIsFree(port);
         }
+        // This run now starts or takes over the container: it owns it before the wait for Postgres, so Ctrl+C or a
+        // timeout while it starts still stops it on the way out.
+        onContainerTaken?.Invoke();
         await StartPostgresAsync(runtime, name, port, hostNetwork, create: exists != 0, cancellationToken).ConfigureAwait(false);
     }
 
@@ -1068,36 +1100,65 @@ internal static class DevCommand
     }
 
     /// <summary>
-    /// Whether the server at <paramref name="baseUrl"/> is the host this run started: only that host was given
-    /// <paramref name="token"/> as its development token. A server that answers <c>/health/ready</c> without accepting
-    /// the token is something else on the port, never reported as ready.
+    /// Whether the server at <paramref name="baseUrl"/> accepts <paramref name="token"/> as this run's development
+    /// token: a host on an older Aronia package still proves it is ours this way, since it has no
+    /// <c>Aronia-Dev-Run</c> header. A refusal (or a failed request) is only false, never proof that the server is
+    /// someone else's: a host can have its own development token configured.
     /// </summary>
     internal static async Task<bool> AcceptsDevelopmentTokenAsync(HttpClient http, string baseUrl, string token, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUrl + "/api/authoring/v1/meta"));
-        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (response.IsSuccessStatusCode)
+        try
         {
-            try
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUrl + "/api/authoring/v1/meta"));
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
             {
-                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                if (JsonNode.Parse(body) is JsonObject meta
-                    && (string?)meta["environment"] == "development"
-                    && meta["actor"] is JsonObject actor
-                    && (string?)actor["id"] == "local-developer")
-                {
-                    return true;
-                }
+                return false;
             }
-            catch (System.Text.Json.JsonException)
-            {
-                // Not the host's meta answer.
-            }
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return JsonNode.Parse(body) is JsonObject meta
+                && (string?)meta["environment"] == "development"
+                && meta["actor"] is JsonObject actor
+                && (string?)actor["id"] == "local-developer";
         }
-        throw new CliProblemException(new CliProblem("conflict", "hostNotOurs",
-            $"The server at {baseUrl} answered /health/ready but isn't the host this aronia dev run started: it didn't accept this run's development token.",
-            Hint: "Something else is using the host's port. Stop it, then run aronia dev again."));
+        catch (System.Text.Json.JsonException)
+        {
+            // Not the host's meta answer.
+            return false;
+        }
+        catch (HttpRequestException)
+        {
+            return false;
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Timed out; the caller asks again.
+            return false;
+        }
+    }
+
+    /// <summary>Whether a <c>/health/ready</c> response carries this run's <c>ARONIA_DEV_RUN</c> value.</summary>
+    internal static bool HasDevRunHeader(HttpResponseMessage response, string devRun) =>
+        response.Headers.TryGetValues(DevRunHeader, out var values)
+        && values.Any(value => string.Equals(value, devRun, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether the server that answered <c>/health/ready</c> is the host this run started: its response has this run's
+    /// <c>Aronia-Dev-Run</c> header, or (for an older host package without the header) it accepts this run's
+    /// development token. Anything else is not ours, which the caller waits out before refusing.
+    /// </summary>
+    internal static async Task<bool> IsOurHostAsync(HttpResponseMessage health, HttpClient http, string baseUrl, string token, string devRun, CancellationToken cancellationToken) =>
+        HasDevRunHeader(health, devRun) || await AcceptsDevelopmentTokenAsync(http, baseUrl, token, cancellationToken).ConfigureAwait(false);
+
+    private static CliProblemException HostNotOurs(string baseUrl, HttpResponseMessage response, TimeSpan waited)
+    {
+        var header = response.Headers.TryGetValues(DevRunHeader, out var values) ? string.Join(", ", values) : null;
+        var seen = header is null ? $"no {DevRunHeader} header" : $"{DevRunHeader}: {header} instead of this run's value";
+        var seconds = waited.TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        return new CliProblemException(new CliProblem("conflict", "hostNotOurs",
+            $"The server at {baseUrl} kept answering /health/ready with 200 for {seconds} seconds, but it isn't the host this {Invocation.Prefix} dev run started: its answer had {seen}, and it didn't accept this run's development token.",
+            Hint: $"Something else is using the host's port. Stop it, then run {Invocation.Prefix} dev again."));
     }
 
     private static async Task<bool> IsRunningAsync(string runtime, string name, CancellationToken cancellationToken)

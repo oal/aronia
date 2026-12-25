@@ -233,6 +233,7 @@ public sealed class DevPostgresTests : IAsyncLifetime
                 {
                     "ARONIA_CONTAINER_CLI" => _runtime,
                     "ARONIA_CONFIG_DIR" => configDir,
+                    "ARONIA_DEV_LOCK_DIR" => Path.Combine(configDir, "dev-locks"),
                     "ARONIA_AGENT" => "0",
                     _ => null,
                 },
@@ -266,7 +267,7 @@ public sealed class DevPostgresTests : IAsyncLifetime
         try
         {
             var project = MakeProject(parent, FreePort());
-            using (DevProjectLock.Acquire(project))
+            using (DevProjectLock.Acquire(project, Path.Combine(configDir, "dev-locks"), null))
             {
                 foreach (var args in new[]
                 {
@@ -344,6 +345,304 @@ public sealed class DevPostgresTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task A_host_port_taken_after_postgres_starts_is_refused_before_the_reset_and_keeps_the_data()
+    {
+        var port = FreePort();
+        var hostPort = FreePort();
+        await EnsureAsync(port, "1");
+        await ExecuteAsync(port, "CREATE TABLE kept (id int); INSERT INTO kept VALUES (1)");
+        var parent = Directory.CreateTempSubdirectory("aronia-dev-project-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        var runtimeDir = Directory.CreateTempSubdirectory("aronia-dev-runtime-").FullName;
+        TcpListener? listener = null;
+        Task? gate = null;
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            var project = MakeProject(parent, hostPort);
+            using var firstOut = new StringWriter();
+            using var firstErr = new StringWriter();
+            var first = await AroniaCli.RunAsync(["dev", "--reset", "--no-web", "--no-seed", "--pg-port", port.ToString()],
+                DevContext(project, configDir, firstOut, firstErr), ct);
+            Assert.Equal(6, first);
+            var token = (string?)JsonNode.Parse(firstOut.ToString().Trim().Split('\n')[^1])!.AsObject()["error"]!["details"]!["confirmToken"];
+            Assert.NotNull(token);
+
+            var started = Path.Combine(runtimeDir, "started");
+            var confirmed = Path.Combine(runtimeDir, "confirmed");
+            var wrapper = WriteWrapper(runtimeDir, _runtime,
+                $"for arg in \"$@\"; do case \"$arg\" in *\"SELECT 'listening'\"*) if [ ! -f {Quote(started)} ]; then : > {Quote(started)}; while [ ! -f {Quote(confirmed)} ]; do sleep 0.01; done; fi;; esac; done");
+            gate = Task.Run(async () =>
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+                while (!File.Exists(started))
+                {
+                    if (DateTime.UtcNow > deadline)
+                    {
+                        throw new TimeoutException("The container runtime never reached the readiness query.");
+                    }
+                    await Task.Delay(10, ct);
+                }
+                listener = new TcpListener(IPAddress.Loopback, hostPort);
+                listener.Start();
+                await File.WriteAllTextAsync(confirmed, "1", ct);
+            }, ct);
+
+            using var runOut = new StringWriter();
+            using var runErr = new StringWriter();
+            var exit = await AroniaCli.RunAsync(
+                ["dev", "--reset", "--no-web", "--no-seed", "--pg-port", port.ToString(), "--confirm", token!],
+                DevContext(project, configDir, runOut, runErr, wrapper), ct);
+            await gate;
+            Assert.Equal(1, exit);
+            var problem = JsonNode.Parse(runOut.ToString().Trim().Split('\n')[^1])!.AsObject()["error"]!.AsObject();
+            Assert.Equal(("usage", "portInUse"), ((string?)problem["code"], (string?)problem["reason"]));
+            Assert.Contains($"Port {hostPort} is already in use", (string?)problem["message"], StringComparison.Ordinal);
+            // The run took over the container, so it stopped it; the reset never happened and the data is still there.
+            Assert.Equal("false", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out.Trim());
+            await EnsureAsync(port, "1");
+            Assert.Equal(1L, await KeptAsync(port));
+        }
+        finally
+        {
+            listener?.Stop();
+            if (gate is not null)
+            {
+                try
+                {
+                    await gate;
+                }
+                catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+                {
+                }
+            }
+            Directory.Delete(parent, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+            Directory.Delete(runtimeDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Cancelling_while_postgres_starts_stops_the_container_it_started()
+    {
+        var port = FreePort();
+        var hostPort = FreePort();
+        var parent = Directory.CreateTempSubdirectory("aronia-dev-project-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        var runtimeDir = Directory.CreateTempSubdirectory("aronia-dev-runtime-").FullName;
+        int? sleeperPid = null;
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            var project = MakeProject(parent, hostPort);
+            var started = Path.Combine(runtimeDir, "started");
+            var wrapper = WriteWrapper(runtimeDir, _runtime,
+                $"if [ ! -f {Quote(started)} ]; then for arg in \"$@\"; do case \"$arg\" in *\"SELECT 'listening'\"*) echo $$ > {Quote(started)}; exec sleep 30;; esac; done; fi");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var dev = AroniaCli.RunAsync(["dev", "--no-web", "--no-seed", "--pg-port", port.ToString()],
+                DevContext(project, configDir, stdout, stderr, wrapper), cts.Token);
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            while (!File.Exists(started))
+            {
+                if (dev.IsCompleted)
+                {
+                    Assert.Fail($"aronia dev ended before Postgres was starting:\n{stderr}\n{stdout}");
+                }
+                if (DateTime.UtcNow > deadline)
+                {
+                    Assert.Fail($"aronia dev never reached the Postgres readiness wait:\n{stderr}\n{stdout}");
+                }
+                await Task.Delay(10, ct);
+            }
+            sleeperPid = int.Parse((await File.ReadAllTextAsync(started, ct)).Trim());
+            await cts.CancelAsync();
+            Assert.Equal(0, await dev.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None));
+            Assert.Equal("false", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out.Trim());
+        }
+        finally
+        {
+            if (sleeperPid is { } pid)
+            {
+                try
+                {
+                    using var sleeper = Process.GetProcessById(pid);
+                    sleeper.Kill(entireProcessTree: true);
+                    await sleeper.WaitForExitAsync(CancellationToken.None);
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+            Directory.Delete(parent, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+            Directory.Delete(runtimeDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task An_already_running_container_is_taken_over_and_stopped_at_the_end()
+    {
+        var port = FreePort();
+        var hostPort = FreePort();
+        await EnsureAsync(port, "1");
+        await ExecuteAsync(port, "CREATE TABLE kept (id int); INSERT INTO kept VALUES (1)");
+        var parent = Directory.CreateTempSubdirectory("aronia-dev-project-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            var project = MakeProject(parent, hostPort);
+            WriteFakeHost(project);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var output = TextWriter.Synchronized(stdout);
+            var error = TextWriter.Synchronized(stderr);
+            string Log()
+            {
+                lock (error)
+                {
+                    return stdout + "\n" + stderr;
+                }
+            }
+            var dev = AroniaCli.RunAsync(["dev", "--no-web", "--no-seed", "--pg-port", port.ToString()],
+                DevContext(project, configDir, output, error), cts.Token);
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(120);
+            while (!dev.IsCompleted && !Log().Contains("Running. Press Ctrl+C", StringComparison.Ordinal))
+            {
+                if (DateTime.UtcNow > deadline)
+                {
+                    Assert.Fail($"Timed out waiting for aronia dev to be ready:\n{Log()}");
+                }
+                await Task.Delay(100, ct);
+            }
+            Assert.Contains("Running. Press Ctrl+C", Log(), StringComparison.Ordinal);
+            Assert.Contains("Host: ready", Log(), StringComparison.Ordinal);
+            await cts.CancelAsync();
+            Assert.Equal(0, await dev.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None));
+            Assert.Equal("false", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out.Trim());
+            await EnsureAsync(port, "1");
+            Assert.Equal(1L, await KeptAsync(port));
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Two_projects_with_the_same_folder_name_dont_share_a_container()
+    {
+        var port = FreePort();
+        await EnsureAsync(port, "1");
+        await ExecuteAsync(port, "CREATE TABLE kept (id int); INSERT INTO kept VALUES (1)");
+        var parentA = Directory.CreateTempSubdirectory("aronia-dev-a-").FullName;
+        var parentB = Directory.CreateTempSubdirectory("aronia-dev-b-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            var first = MakeProject(parentA, FreePort());
+            var second = MakeProject(parentB, FreePort());
+            Assert.Equal(Path.GetFileName(first), Path.GetFileName(second));
+            var lockDirectory = Path.Combine(configDir, "dev-locks");
+            using (DevProjectLock.Acquire(first, lockDirectory, null))
+            using (DevProjectLock.AcquireContainer(_name, lockDirectory, null))
+            {
+                foreach (var args in new[]
+                {
+                    new[] { "dev", "--reset", "--no-web", "--no-seed", "--pg-port", port.ToString() },
+                    ["dev", "--no-web", "--no-seed", "--pg-port", port.ToString()],
+                    ["dev", "--reset", "--dry-run", "--no-web", "--pg-port", port.ToString()],
+                })
+                {
+                    using var runOut = new StringWriter();
+                    using var runErr = new StringWriter();
+                    var exit = await AroniaCli.RunAsync(args, DevContext(second, configDir, runOut, runErr), ct);
+                    Assert.Equal(5, exit);
+                    var problem = JsonNode.Parse(runOut.ToString().Trim().Split('\n')[^1])!.AsObject()["error"]!.AsObject();
+                    Assert.Equal(("conflict", "devAlreadyRunning"), ((string?)problem["code"], (string?)problem["reason"]));
+                    Assert.Contains(_name, (string?)problem["message"], StringComparison.Ordinal);
+                    Assert.Contains("Stop it first", (string?)problem["message"], StringComparison.Ordinal);
+                    Assert.Contains("no setting for the container's name", (string?)problem["hint"], StringComparison.Ordinal);
+                    Assert.Contains("rename this project's folder", (string?)problem["hint"], StringComparison.Ordinal);
+                    Assert.Equal(1L, await KeptAsync(port));
+                    Assert.Equal("true", (await RunAsync("container", "inspect", "-f", "{{.State.Running}}", _name)).Out.Trim());
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(parentA, recursive: true);
+            Directory.Delete(parentB, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    private static string WriteWrapper(string folder, string runtime, string body)
+    {
+        var path = Path.Combine(folder, "runtime.sh");
+        File.WriteAllText(path, $"#!/bin/sh\n{body}\nexec {Quote(runtime)} \"$@\"\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        return path;
+    }
+
+    private static string Quote(string value) => "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+
+    private static void WriteFakeHost(string project)
+    {
+        File.WriteAllText(Path.Combine(project, "aronia.json"), $$"""
+            { "environments": { "local": { "url": "http://127.0.0.1:{{FreePort()}}" } }, "model": "Model", "dev": { "host": "Site.Cms" } }
+            """);
+        var model = Directory.CreateDirectory(Path.Combine(project, "Model")).FullName;
+        File.WriteAllText(Path.Combine(model, "aronia.schema.json"), """
+            { "formatVersion": 1, "hash": "sha256:test", "sites": [{ "id": "main", "locales": ["en"], "defaultLocale": "en", "urlStrategy": "singleLocale" }], "types": [] }
+            """);
+        File.Copy(Repo.PathOf("global.json"), Path.Combine(project, "global.json"));
+        File.WriteAllText(Path.Combine(project, "Site.Cms", "Site.Cms.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <OutputType>Exe</OutputType>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+              </PropertyGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(project, "Site.Cms", "Program.cs"), """
+            using System.Net;
+            using System.Text;
+            var listener = new HttpListener();
+            listener.Prefixes.Add(args[1] + "/");
+            listener.Start();
+            var devRun = Environment.GetEnvironmentVariable("ARONIA_DEV_RUN");
+            while (true)
+            {
+                var context = await listener.GetContextAsync();
+                if (context.Request.Url!.AbsolutePath == "/health/ready")
+                {
+                    context.Response.StatusCode = 200;
+                    if (devRun is not null)
+                    {
+                        context.Response.Headers["Aronia-Dev-Run"] = devRun;
+                    }
+                    await context.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes("Healthy"));
+                }
+                else
+                {
+                    context.Response.StatusCode = 404;
+                }
+                context.Response.Close();
+            }
+            """);
+    }
+
     private string MakeProject(string parent, int hostPort)
     {
         var project = Directory.CreateDirectory(Path.Combine(parent, _name["aronia-dev-".Length..])).FullName;
@@ -354,17 +653,20 @@ public sealed class DevPostgresTests : IAsyncLifetime
         return project;
     }
 
-    private CliContext DevContext(string project, string configDir, TextWriter stdout, TextWriter stderr) => new()
+    private CliContext DevContext(string project, string configDir, TextWriter stdout, TextWriter stderr, string? runtime = null) => new()
     {
         Out = stdout,
         Error = stderr,
         IsTerminal = false,
+        IsInteractive = false,
+        In = new StringReader(""),
         WorkingDirectory = project,
         ProcessPath = "/usr/local/bin/aronia",
         GetEnvironmentVariable = name => name switch
         {
-            "ARONIA_CONTAINER_CLI" => _runtime,
+            "ARONIA_CONTAINER_CLI" => runtime ?? _runtime,
             "ARONIA_CONFIG_DIR" => configDir,
+            "ARONIA_DEV_LOCK_DIR" => Path.Combine(configDir, "dev-locks"),
             "ARONIA_AGENT" => "0",
             "ARONIA_DEV_HOST_NETWORK" => "1",
             _ => null,

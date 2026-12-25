@@ -184,18 +184,33 @@ Then the loop is:
   MCP host's sign-in in development without an identity provider shows the sign-in page with "Continue as the local
   developer" beside the passkey button (straight through when `Aronia:Identity:BuiltInUsers` is false), and
   invitation and recovery emails go to the host's log when the worker's job sends them (the development sender).
-- **Two projects at once.** Each project's `aronia dev` names its Postgres container after its directory; give the
-  second one another port, in `dev.pgPort` in its `aronia.json` or with `--pg-port`, and its host and front end other ports (`aronia.json`'s local URL and `dev.webPort`). Browsers keep cookies per host
-  name, not per port, so in development the host puts its port in its sign-in cookies' names (`aronia_session_5280`,
-  [09](09-security.md#identity)), and signing in to one doesn't sign you out of the other.
+- **Two projects at once.** Each project's `aronia dev` names its Postgres container after its directory,
+  `aronia-dev-<folder>`. Two projects whose folders have the same name would share it, so Postgres takes a second
+  lock on the container's name as well as the project lock; the second is refused with
+  `conflict`/`devAlreadyRunning`, a message that names the container and says to stop the other dev, and nothing is
+  changed in the container or its data. There is no setting for the container's name: rename one folder to give it a
+  container of its own. Two projects with different folder names can run together: give the second another port, in
+  `dev.pgPort` in its `aronia.json` or with `--pg-port`, and its host and front end other ports (`aronia.json`'s local
+  URL and `dev.webPort`). Browsers keep cookies per host name, not per port, so in development the host puts its port
+  in its sign-in cookies' names (`aronia_session_5280`, [09](09-security.md#identity)), and signing in to one doesn't
+  sign you out of the other.
 - **Stop `aronia dev` before `--reset`.** One `aronia dev` runs per project at a time. It holds a lock file in the
-  user's temporary folder, named from the project's real path, so the system releases it when the process ends, even
-  after `kill -9`, and a leftover file never blocks a new run. While it runs, a second `aronia dev` for the same
-  project, with or without `--reset`, `--dry-run` or `--confirm`, is refused with `conflict`/`devAlreadyRunning`
-  before it deletes, starts, changes or stops anything, and says to stop the first one. A host port something else is
-  using is refused with `usage`/`portInUse` before the reset confirmation and checked again right before the reset; a
-  port in `TIME_WAIT` from a stopped dev doesn't count. For SQLite storage, `--reset` also refuses a database whose
-  `{file}-lock` is held by another process (`conflict`/`databaseInUse`).
+  user's local application data, in `aronia/dev` (`ARONIA_DEV_LOCK_DIR` moves it for tests and scripts), named from
+  the project's real path, so the system releases it when the process ends, even after `kill -9`, and a leftover file
+  never blocks a new run. Only a real sharing violation reports `conflict`/`devAlreadyRunning`; when the lock folder
+  can't be made or written, dev warns and goes on with the port check alone. While a lock is held, a second
+  `aronia dev` for the same project, with or without `--reset`, `--dry-run` or `--confirm`, is refused before it
+  deletes, starts, changes or stops anything, and says to stop the first one. A host port something else is using is
+  refused with `usage`/`portInUse` before the reset confirmation and checked again after the confirmation and, on
+  Postgres, after the container is started or taken over and before it resets; a port in `TIME_WAIT` from a stopped
+  dev doesn't count. For SQLite storage, `--reset` also refuses a database whose `{file}-lock` is held by another
+  process (`conflict`/`databaseInUse`). `Host: ready` is printed only for the host this run started: `aronia dev`
+  sets `ARONIA_DEV_RUN` for the host, and `/health/ready` returns it in the `Aronia-Dev-Run` header whatever its
+  status is (the host reads the variable from the environment itself, not from configuration); a host that returns
+  this run's value, or an older host package that accepts this run's development token, is ours. A 503 or a failed
+  request is not fatal, and a 200 that isn't ours is not fatal at once: when `/health/ready` has kept answering 200
+  for 10 seconds without being ours, dev ends with `conflict`/`hostNotOurs`, saying what it saw and to stop what uses
+  the port.
 - **Replacing the starter's model.** A new project's site and page type have live seeded entries, so the first model
   change that removes or renames them is refused at startup. In development the error says that if `aronia dev` runs
   this database, `aronia dev --reset` starts over, losing all content, users, passkeys and tokens (staging and
@@ -303,9 +318,14 @@ As built (M6-B):
   and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
   host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
   `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume. Only a dev that passed the
-  project lock manages the project's Postgres container; a refused dev starts, changes and stops nothing. `Host: ready`
-  is printed only when `/health/ready` answers and `GET /api/authoring/v1/meta` accepts the development token made for
-  this run, so another server on the port never gets it. Each child runs in a process
+  project lock (and, on Postgres, the container's lock) manages the project's Postgres container; a refused dev
+  starts, changes and stops nothing. It takes ownership of the container just before it starts or takes over it, so
+  Ctrl+C or a timeout while Postgres starts still stops it, and an already running container with no other dev using
+  it is taken over and stopped at the end. `Host: ready` is printed only when `/health/ready` answers and the answer
+  is from the host this run started: its `Aronia-Dev-Run` header has this run's `ARONIA_DEV_RUN` value, or (for an
+  older host package) `GET /api/authoring/v1/meta` accepts the development token made for this run. A server that
+  answers 200 without either is waited out for 10 seconds and then refused with `conflict`/`hostNotOurs`. Each child
+  runs in a process
   group of its own on Linux and macOS (through the CLI's hidden wrapper that calls `setpgid`): `aronia dev` gives the
   wrapper a stdin pipe it keeps open, and the wrapper gives the real child another that stays open and empty, so a child in the
   background group doesn't get SIGTTIN on the terminal, and a watcher that ends with its stdin (esbuild's, Tailwind's) keeps running. Stopping sends SIGTERM to each group (or to the wrapper before its group

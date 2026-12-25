@@ -373,24 +373,30 @@ public sealed class DevCommandTests
     }
 
     [Fact]
-    public async Task The_host_ready_check_accepts_only_the_host_with_this_runs_development_token()
+    public async Task The_host_is_ours_by_its_dev_run_header_or_by_accepting_this_runs_development_token()
     {
         await using var host = await SampleHost.StartAsync(listen: true);
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
         var address = host.Address!.ToString().TrimEnd('/');
+        var ct = TestContext.Current.CancellationToken;
 
-        Assert.True(await DevCommand.AcceptsDevelopmentTokenAsync(http, address, AroniaTestHost.DevelopmentToken,
-            TestContext.Current.CancellationToken));
-        var wrongToken = await Assert.ThrowsAsync<CliProblemException>(() =>
-            DevCommand.AcceptsDevelopmentTokenAsync(http, address, "aru_dev_not_this_host", TestContext.Current.CancellationToken));
-        Assert.Equal(("conflict", "hostNotOurs"), (wrongToken.Problem.Code, wrongToken.Problem.Reason));
-        Assert.Contains("isn't the host this aronia dev run started", wrongToken.Problem.Message, StringComparison.Ordinal);
+        Assert.True(await DevCommand.AcceptsDevelopmentTokenAsync(http, address, AroniaTestHost.DevelopmentToken, ct));
+        // A refused token is not proof that the server is foreign (a project can configure its own token).
+        Assert.False(await DevCommand.AcceptsDevelopmentTokenAsync(http, address, "aru_dev_not_this_host", ct));
 
-        await using var fake = new FakeHttpServer();
-        var fakeAnswer = await Assert.ThrowsAsync<CliProblemException>(() =>
-            DevCommand.AcceptsDevelopmentTokenAsync(http, $"http://127.0.0.1:{fake.Port}", "aru_dev_not_this_host",
-                TestContext.Current.CancellationToken));
-        Assert.Equal(("conflict", "hostNotOurs"), (fakeAnswer.Problem.Code, fakeAnswer.Problem.Reason));
+        await using var ours = new FakeHttpServer { DevRun = "dev_this_run" };
+        using (var ready = await http.GetAsync(new Uri($"http://127.0.0.1:{ours.Port}/health/ready"), ct))
+        {
+            Assert.True(await DevCommand.IsOurHostAsync(ready, http, $"http://127.0.0.1:{ours.Port}", "aru_dev_not_this_host", "dev_this_run", ct));
+            Assert.False(await DevCommand.IsOurHostAsync(ready, http, $"http://127.0.0.1:{ours.Port}", "aru_dev_not_this_host", "dev_another_run", ct));
+        }
+
+        await using var oldHost = new FakeHttpServer { AcceptedToken = "aru_dev_old_package" };
+        using (var ready = await http.GetAsync(new Uri($"http://127.0.0.1:{oldHost.Port}/health/ready"), ct))
+        {
+            Assert.True(await DevCommand.IsOurHostAsync(ready, http, $"http://127.0.0.1:{oldHost.Port}", "aru_dev_old_package", "dev_this_run", ct));
+            Assert.False(await DevCommand.IsOurHostAsync(ready, http, $"http://127.0.0.1:{oldHost.Port}", "aru_dev_not_this_host", "dev_this_run", ct));
+        }
     }
 
     [Fact]
@@ -401,9 +407,8 @@ public sealed class DevCommandTests
         try
         {
             var database = MakeSqliteProject(project);
-            using (var stdout = new StringWriter())
-            using (var stderr = new StringWriter())
-            using (DevProjectLock.Acquire(project))
+            var lockDirectory = Path.Combine(configDir, "dev-locks");
+            using (DevProjectLock.Acquire(project, lockDirectory, null))
             {
                 string[][] runs =
                 [
@@ -429,6 +434,127 @@ public sealed class DevCommandTests
             Assert.Equal(0, again.Exit);
             Assert.StartsWith("arc_", (string?)again.Envelope["meta"]!["confirmToken"], StringComparison.Ordinal);
             Assert.Equal("old database", File.ReadAllText(database));
+            // The locks are under the folder this run was given, not the machine's temporary folder.
+            Assert.NotEmpty(Directory.GetFiles(lockDirectory, "aronia-dev-*.lock"));
+            Assert.All(Directory.GetFiles(lockDirectory, "aronia-dev-*.lock"), path => Assert.StartsWith(Path.GetFullPath(lockDirectory), path, StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_lock_folder_is_local_application_data_under_aronia_dev_unless_overridden()
+    {
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "aronia", "dev");
+        var plain = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = "." };
+        Assert.Equal(local, DevLockDirectory.For(plain));
+        var chosen = new CliContext
+        {
+            Out = TextWriter.Null,
+            Error = TextWriter.Null,
+            IsTerminal = false,
+            WorkingDirectory = ".",
+            GetEnvironmentVariable = name => name == DevLockDirectory.Variable ? "/somewhere/else" : null,
+        };
+        Assert.Equal("/somewhere/else", DevLockDirectory.For(chosen));
+    }
+
+    [Fact]
+    public async Task An_unusable_lock_folder_warns_and_dev_goes_on_with_the_port_check()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-nolock-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            var port = FreePort();
+            var database = MakeSqliteProject(project, port);
+            var lockFile = Path.Combine(configDir, "not-a-folder");
+            File.WriteAllText(lockFile, "in the way");
+            using (var stdout = new StringWriter())
+            using (var stderr = new StringWriter())
+            {
+                var context = new CliContext
+                {
+                    Out = stdout,
+                    Error = stderr,
+                    IsTerminal = false,
+                    IsInteractive = false,
+                    In = new StringReader(""),
+                    WorkingDirectory = project,
+                    ProcessPath = "/usr/local/bin/aronia",
+                    GetEnvironmentVariable = name => name switch
+                    {
+                        "ARONIA_CONFIG_DIR" => configDir,
+                        "ARONIA_DEV_LOCK_DIR" => lockFile,
+                        "ARONIA_AGENT" => "0",
+                        _ => null,
+                    },
+                };
+                var exit = await AroniaCli.RunAsync(["dev", "--reset", "--dry-run", "--no-web"], context, TestContext.Current.CancellationToken);
+                Assert.Equal(0, exit);
+                Assert.Contains("couldn't use the dev lock", stderr.ToString(), StringComparison.Ordinal);
+                Assert.Contains("continuing without the lock", stderr.ToString(), StringComparison.Ordinal);
+                Assert.Equal("old database", File.ReadAllText(database));
+            }
+
+            using (var listener = new TcpListener(IPAddress.Loopback, port))
+            {
+                listener.Start();
+                using var stdout = new StringWriter();
+                using var stderr = new StringWriter();
+                var context = new CliContext
+                {
+                    Out = stdout,
+                    Error = stderr,
+                    IsTerminal = false,
+                    IsInteractive = false,
+                    In = new StringReader(""),
+                    WorkingDirectory = project,
+                    ProcessPath = "/usr/local/bin/aronia",
+                    GetEnvironmentVariable = name => name switch
+                    {
+                        "ARONIA_CONFIG_DIR" => configDir,
+                        "ARONIA_DEV_LOCK_DIR" => lockFile,
+                        "ARONIA_AGENT" => "0",
+                        _ => null,
+                    },
+                };
+                var exit = await AroniaCli.RunAsync(["dev", "--reset", "--dry-run", "--no-web"], context, TestContext.Current.CancellationToken);
+                Assert.Equal(1, exit);
+                var problem = JsonNode.Parse(stdout.ToString().Trim().Split('\n')[^1])!.AsObject()["error"]!.AsObject();
+                Assert.Equal(("usage", "portInUse"), ((string?)problem["code"], (string?)problem["reason"]));
+                Assert.Contains("couldn't use the dev lock", stderr.ToString(), StringComparison.Ordinal);
+                Assert.Equal("old database", File.ReadAllText(database));
+            }
+        }
+        finally
+        {
+            Directory.Delete(project, recursive: true);
+            Directory.Delete(configDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task The_dev_lock_refusal_uses_the_runs_own_command_name()
+    {
+        var project = Directory.CreateTempSubdirectory("aronia-dev-command-").FullName;
+        var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
+        try
+        {
+            MakeSqliteProject(project);
+            var lockDirectory = Path.Combine(configDir, "dev-locks");
+            using (DevProjectLock.Acquire(project, lockDirectory, null))
+            {
+                var run = await RunDevWithCommandAsync(project, configDir, terminal: false, input: "", "npx aronia-cms", "dev", "--no-web", "--no-seed");
+                Assert.Equal(5, run.Exit);
+                var problem = run.Envelope["error"]!.AsObject();
+                Assert.Equal(("conflict", "devAlreadyRunning"), ((string?)problem["code"], (string?)problem["reason"]));
+                Assert.Contains("npx aronia-cms dev is already running for this project", (string?)problem["message"], StringComparison.Ordinal);
+                Assert.Contains("run npx aronia-cms dev again", (string?)problem["message"], StringComparison.Ordinal);
+            }
         }
         finally
         {
@@ -684,10 +810,19 @@ public sealed class DevCommandTests
         return new DevRun(exit, stdout.ToString(), stderr.ToString());
     }
 
-    private static CliContext Context(string project, string configDir, bool terminal, string input, TextWriter stdout, TextWriter stderr, bool agent = false) =>
-        Context(project, configDir, terminal, new StringReader(input), stdout, stderr, agent);
+    private static async Task<DevRun> RunDevWithCommandAsync(string project, string configDir, bool terminal, string input, string command, params string[] args)
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var context = Context(project, configDir, terminal, input, stdout, stderr, agent: false, command);
+        var exit = await AroniaCli.RunAsync(args, context, TestContext.Current.CancellationToken);
+        return new DevRun(exit, stdout.ToString(), stderr.ToString());
+    }
 
-    private static CliContext Context(string project, string configDir, bool terminal, TextReader input, TextWriter stdout, TextWriter stderr, bool agent = false) => new()
+    private static CliContext Context(string project, string configDir, bool terminal, string input, TextWriter stdout, TextWriter stderr, bool agent = false, string? command = null) =>
+        Context(project, configDir, terminal, new StringReader(input), stdout, stderr, agent, command);
+
+    private static CliContext Context(string project, string configDir, bool terminal, TextReader input, TextWriter stdout, TextWriter stderr, bool agent = false, string? command = null) => new()
     {
         Out = stdout,
         Error = stderr,
@@ -696,7 +831,14 @@ public sealed class DevCommandTests
         In = input,
         WorkingDirectory = project,
         ProcessPath = "/usr/local/bin/aronia",
-        GetEnvironmentVariable = name => name switch { "ARONIA_CONFIG_DIR" => configDir, "ARONIA_AGENT" => agent ? "1" : "0", _ => null },
+        GetEnvironmentVariable = name => name switch
+        {
+            "ARONIA_CONFIG_DIR" => configDir,
+            "ARONIA_DEV_LOCK_DIR" => Path.Combine(configDir, "dev-locks"),
+            "ARONIA_AGENT" => agent ? "1" : "0",
+            "ARONIA_COMMAND" => command,
+            _ => null,
+        },
     };
 
     private static string MakeSqliteProject(string folder, int? hostPort = null)
@@ -753,7 +895,10 @@ public sealed class DevCommandTests
         public override string? ReadLine() => readLine();
     }
 
-    /// <summary>A server on loopback that answers every request, including /health/ready, with 200.</summary>
+    /// <summary>
+    /// A server on loopback that answers /health/ready (200, or a queued status, with the given dev run header) and
+    /// /api/authoring/v1/meta (200 for the accepted token, else 401).
+    /// </summary>
     private sealed class FakeHttpServer : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
@@ -768,6 +913,10 @@ public sealed class DevCommandTests
         }
 
         public int Port { get; }
+
+        public string? DevRun { get; init; }
+
+        public string? AcceptedToken { get; init; }
 
         private async Task LoopAsync()
         {
@@ -789,9 +938,37 @@ public sealed class DevCommandTests
                         try
                         {
                             var stream = client.GetStream();
-                            var buffer = new byte[4096];
-                            _ = await stream.ReadAsync(buffer, _stop.Token);
-                            var response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                            var buffer = new byte[8192];
+                            var read = await stream.ReadAsync(buffer, _stop.Token);
+                            var lines = Encoding.ASCII.GetString(buffer, 0, read).Split("\r\n");
+                            var path = lines[0].Split(' ') is { Length: > 1 } parts ? parts[1].Split('?')[0] : "/";
+                            var authorization = lines.FirstOrDefault(line => line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))?.Split(':', 2)[1].Trim();
+                            int status;
+                            string body;
+                            string? header = null;
+                            string? contentType = null;
+                            if (path == "/health/ready")
+                            {
+                                status = 200;
+                                body = "Healthy";
+                                header = DevRun is null ? null : $"Aronia-Dev-Run: {DevRun}\r\n";
+                            }
+                            else if (path == "/api/authoring/v1/meta" && AcceptedToken is not null && authorization == "Bearer " + AcceptedToken)
+                            {
+                                status = 200;
+                                body = """{"environment":"development","actor":{"id":"local-developer"}}""";
+                                contentType = "application/json";
+                            }
+                            else
+                            {
+                                status = 404;
+                                body = "";
+                            }
+                            var response = Encoding.ASCII.GetBytes(
+                                $"HTTP/1.1 {status} {(status == 200 ? "OK" : status == 404 ? "Not Found" : "Status")}\r\n" +
+                                (contentType is null ? "" : $"Content-Type: {contentType}\r\n") +
+                                header +
+                                $"Content-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}");
                             await stream.WriteAsync(response, _stop.Token);
                         }
                         catch (Exception exception) when (exception is IOException or OperationCanceledException or SocketException)

@@ -84,6 +84,12 @@ internal sealed class CliContext
     /// <summary>Delay before a watched file is read after it changed, so a writer can finish.</summary>
     public TimeSpan WatchDebounce { get; init; } = TimeSpan.FromMilliseconds(150);
 
+    /// <summary>
+    /// How long <c>aronia dev</c> lets <c>/health/ready</c> succeed without the server being the host this run started
+    /// before it refuses with <c>hostNotOurs</c>. Tests shorten it.
+    /// </summary>
+    public TimeSpan DevHostNotOursWait { get; init; } = TimeSpan.FromSeconds(10);
+
     public static CliContext FromConsole() => new()
     {
         Out = Console.Out,

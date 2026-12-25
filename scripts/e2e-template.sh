@@ -67,7 +67,7 @@ STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
 no_containers() { [[ "$1" == rm || "${2:-}" == rm ]]; }
 if [[ "$STORAGE" == sqlite ]]; then CONTAINER_CLI=no_containers; else CONTAINER_CLI="$(command -v podman || command -v docker)"; fi
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-export NUGET_PACKAGES="$WORK/nuget-packages" ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_AGENT=0
+export NUGET_PACKAGES="$WORK/nuget-packages" ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_DEV_LOCK_DIR="$WORK/aronia-dev-locks" ARONIA_AGENT=0
 [[ "$CONTAINER_CLI" == *podman ]] && export ASPIRE_CONTAINER_RUNTIME=podman
 
 APPHOST_PID=""
