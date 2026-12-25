@@ -317,7 +317,9 @@ the file, then gives up. What opens the database by itself, such as the sample's
 - **Backup.** The job `storage.backup` copies the database while the site runs (`aronia jobs run storage.backup` makes one now) and checks the copy.
   It is on by default outside development. A copy on the same disk helps against mistakes, not against losing the disk: copy the backup folder and
   the uploads (`blobs/`) to another machine as well. Don't copy `aronia.db` itself while the host runs: the newest commits are in the log. A
-  snapshot of the whole file system at one moment is fine.
+  snapshot of the whole file system at one moment is fine. A host that stopped cleanly has moved the log into `aronia.db`, also while the
+  [EF Core bridge](10-platform.md#on-sqlite-storage)'s pooled connections of the app's still hold the file; if something was still reading it, it says
+  so in its log, and `aronia.db-wal` goes with the copy.
 - **Restore.** Stop the host, copy a backup to `aronia.db`, start the host. Remove `aronia.db-wal`, `aronia.db-shm` and `aronia.db-journal` first, whichever are there: they belong to the
   database you replace, and can ruin the copy. If you forget the first two, the host moves the old log aside (to `aronia.db-wal-replaced`, kept for 30 days) when the
   file is a copy it made. A journal, which only another tool or a first start that was cut off leaves, it can't tell from the copy's own. In an environment other than the one

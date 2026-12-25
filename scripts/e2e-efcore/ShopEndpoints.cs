@@ -130,6 +130,9 @@ public static class ShopEndpoints
                     "decimal-sort" => products.OrderBy(d => d.Field(x => x.Price)).ToQueryString(),
                     "decimal-sum" => products.Sum(d => d.Field(x => x.Price)).ToString(CultureInfo.InvariantCulture),
                     "decimal-average" => products.Average(d => d.Field(x => x.Price)).ToString(CultureInfo.InvariantCulture),
+                    "decimal-arithmetic" => products.Select(d => d.Field(x => x.Price) * 3).ToQueryString(),
+                    // SQLite only: the app's rating as a decimal is other text than the price (CAST 20 is "20", EF Core writes "20.0").
+                    "text-form" => db.Reviews.Where(r => products.Any(d => d.Field(x => x.Price) == r.Rating)).ToQueryString(),
                     "length" => articles.Where(d => d.Field(a => a.Heading).Length > 3).ToQueryString(),
                     "starts-with" => articles.Where(d => d.Field(a => a.Heading).StartsWith("Hello")).ToQueryString(),
                     _ => throw new ArgumentOutOfRangeException(nameof(what)),

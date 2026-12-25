@@ -1069,8 +1069,10 @@ what differs.
   filters and comparisons compare as the Query API's `where` and use the `aronia_f_{type}_{field}` indexes. A
   stored JSON null and a missing key both read as null (`== null`, `!= value`). It takes scalar fields (text, slug,
   number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
-  `<`, `>`, sorts, `Min`, `Max`, `Sum` and `Average` on it are refused, as the Query API refuses them; the check runs on the translated
-  SQL, so a `let`, `??`, `CompareTo` or `Order()` that reaches one is refused too) and reference fields, which read
+  `<`, `>`, sorts, `Min`, `Max`, `Sum` and `Average` on it are refused, as the Query API refuses them, and so is any arithmetic,
+  cast or function in SQL (SQLite would compute with a float: 19.9 * 3 = 59.699999999999996); selecting it, null checks,
+  `Count`, `Distinct` and `GroupBy` stay. The check runs on the translated SQL, so a `let`, `??`, `CompareTo` or `Order()` that
+  reaches one is refused too. Read the value and compute in memory) and reference fields, which read
   as the target's `Ref<T>` (for joins; not indexed). The value is the stored JSON, not text: string functions
   (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) and `.Length` are refused, while `Contains` on a
   collection works.
@@ -1117,20 +1119,35 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   the bridge fails; there is no other way of attaching.
 - **The connection.** SQLite attaches read-only only on a connection opened with a `file:` name, so the bridge gives the
   connection string one before the connection opens. A `SqliteConnection` the app opened itself with a plain path can
-  read the app's own tables only: the first query over content is refused.
+  read the app's own tables only: the first query over content is refused, as it is after an interceptor of the app's has
+  changed the connection string back to a plain path.
 - **Before the host's first start** there is no file of Aronia's. The app and `dotnet ef` work without it (the bridge
   neither makes nor changes it), and `Published<T>` says that there is no published content yet.
 - **Aronia's own file is refused** as the app's database.
+- **A file replaced while the host is stopped** (a restore) is read by the next host of the same process too: each host
+  that takes the file again makes the bridge attach it anew to the pooled connections.
+- **The bridge's SQL generator.** `Field()` is written by it; a `ReplaceService` of `IQuerySqlGeneratorFactory` is refused
+  by name when a query reads a field.
 - **The same as on Postgres:** references, `Published<T>`, the fallback chain, the reader's visibility, `Field`, sorting
   a `[Sortable]` text field by its language key, key history and the refusals. Ids, dates and instants are compared as
-  text, so the bridge writes parameters as Aronia stores them. Empty content fields sort last ascending and first
-  descending, as in the Query API.
+  text, so the bridge writes parameters and constants as Aronia stores them. Empty values that come from content (a field,
+  or a published document's column that a join leaves empty, however computed: `??`, `?:`, arithmetic, `Max`, a subquery,
+  either side of a union) sort last ascending and first descending, as in the Query API and on Postgres.
+- **Content values never meet other text.** SQLite compares ids, instants, decimals and times as text, and the app's own
+  `Guid`, `DateTimeOffset`, `DateTime`, `decimal` and `TimeOnly` columns are written as EF Core writes them (uppercase ids,
+  `20.0`, another instant format), so `r.At == d.PublishedAt` would be false and `!=` true. Where the two would meet in SQL
+  the query is refused when it compiles (`NotSupportedException`, naming both): a comparison, a join, `Contains` over a
+  subquery, a list of columns or the app's JSON collection, `Union`/`Intersect`/`Except`, `??`, `?:`, the setter of
+  `ExecuteUpdate`, the predicate of `ExecuteDelete`, two content values of different forms (`PublishedAt` and a date-time
+  field), and a cast, `ToString()` or function on such a content value (an id's text is the same, so it stays). Read the
+  content value first and pass it to the query as a variable (it is then written as the other side is), or read both and
+  compare in memory. Text that is the same on both still works: strings, booleans, numbers, `DateOnly` and `Ref<T>`
+  columns. A converter of your own that writes Aronia's form compares. The check is on the type mappings in the
+  translated SQL, so it covers query shapes no one listed; raw SQL isn't checked, nor is what you save with
+  `SaveChanges` (it writes the value you read in your column's own form).
 - **What differs:**
   - The app's own columns keep SQLite's order: empty values first ascending.
   - A text field that isn't `[Sortable]` compares byte by byte, not by a database collation.
-  - The app's own `DateTimeOffset`, `decimal` and `Guid` columns, and a `TimeOnly` with a fraction of a second, are
-    written as EF Core writes them, not as content fields are. Don't compare such a column with a content field in SQL;
-    a value from the app's code is converted and compares, and a `Ref<T>` column joins.
   - A table is looked up in the app's file first, then in `aronia`. A name the app's file lacks (in raw SQL, or before a
     migration) can read one of Aronia's tables, never write it.
 - **Limits:**

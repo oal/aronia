@@ -110,7 +110,7 @@ does, ranks and excerpts. A query never reaches FTS5 as its own syntax.
   part of `IStorage` because a provider then couldn't do without it.
 - EF Core can't provide this storage. The [bridge](../spec/10-platform.md#on-sqlite-storage) for a site's own `DbContext` reads a SQLite site's documents (`Aronia.EntityFrameworkCore.Sqlite`):
   the app's tables are in another file, Aronia's is attached to the app's connections read-only, and the field expressions are `DocumentSql`'s, written by a SQL generator of the bridge's
-  (EF Core's own JSON operators wouldn't use the fields' indexes).
+  (EF Core's own JSON operators wouldn't use the fields' indexes). The app's ids, times and decimals are other text than content's, so queries that would compare them are refused when they compile.
 
 ## A crash that belongs to a runtime build
 

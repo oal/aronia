@@ -307,7 +307,9 @@ get "/shop/products?site=main&price=20" "$WORK/price20.json"
 ok "decimals compare by equality"
 [[ "$(curl -sS -o "$WORK/outlet.json" -w '%{http_code}' "$CMS/shop/products?site=outlet")" == "400" ]] || fail "products read in the outlet site"
 expect "a type not allowed in a site is refused" '$.detail.includes("isn'"'"'t allowed in the site")' "$WORK/outlet.json"
-for what in decimal-sort decimal-sum decimal-average starts-with length; do
+refused=(decimal-sort decimal-sum decimal-average decimal-arithmetic starts-with length)
+[[ "$STORAGE" == sqlite ]] && refused+=(text-form)
+for what in "${refused[@]}"; do
   get "/shop/refused/$what" "$WORK/refused-$what.json"
   expect "refused: $what" '$.refused === true' "$WORK/refused-$what.json"
 done
