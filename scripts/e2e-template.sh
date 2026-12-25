@@ -59,6 +59,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
 ONLY="${ARONIA_E2E_TPL_ONLY:-}"
 # The parts, in the order a whole run does them: the part's name, its block of ports, and the passes it runs.
@@ -387,13 +388,7 @@ only_a_file() {
 # What every part starts from: the browser, the packages, the template and the test's own NuGet configuration.
 prepare() {
   step "Playwright and headless Chromium ($PLAYWRIGHT)"
-  if [[ "$(node -p "require('$PLAYWRIGHT/node_modules/playwright-core/package.json').version" 2>/dev/null)" != "$PLAYWRIGHT_VERSION" ]]; then
-    mkdir -p "$PLAYWRIGHT"
-    [[ -f "$PLAYWRIGHT/package.json" ]] || echo '{"private":true}' >"$PLAYWRIGHT/package.json"
-    (cd "$PLAYWRIGHT" && flock "$PLAYWRIGHT/.lock" npm install --no-audit --no-fund --no-save "playwright-core@$PLAYWRIGHT_VERSION") >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core failed"; }
-  fi
-  mkdir -p "$PLAYWRIGHT"
-  PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers" flock "$PLAYWRIGHT/.lock" node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
+  e2e_playwright "$PLAYWRIGHT" "$PLAYWRIGHT_VERSION" >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing Playwright failed"; }
   ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
   step "The NuGet packages and the npm packages (scripts/e2e-pack.sh)"

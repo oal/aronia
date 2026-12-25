@@ -67,7 +67,7 @@ const ADMIN_PORTS = ["ARONIA_E2E_ADMIN_PG_PORT", "ARONIA_E2E_ADMIN_CMS_PORT", "A
   "ARONIA_E2E_ADMIN_WEB_PORT", "ARONIA_E2E_ADMIN_MODEL_PORT"];
 /**
  * The parts of e2e-admin.sh (E2E_PARTS in admin-shots.mjs; gate.test.mjs holds the two together) and their seconds. Nightly,
- * e2e-aot.sh runs the script whole, which empties every part's folder: it takes all their name locks.
+ * e2e-aot.sh runs the script whole, which writes the same screenshots (artifacts/admin-shots): it takes all their name locks.
  */
 export const ADMIN_PARTS = { story: 180, article: 190, content: 180, people: 180, changesets: 180, fields: 190 };
 const ADMIN_STEPS = Object.keys(ADMIN_PARTS).map((part) => `e2e-admin-${part}`);
@@ -186,7 +186,7 @@ export const SELECTION_ROWS = [
   [/^scripts\/e2e-razor\.sh$/, ["e2e-razor"], "e2e-razor"],
   [/^scripts\/e2e-cli-dist\.sh$/, ["e2e-cli-dist"], "e2e-cli-dist"],
   [/^scripts\/e2e-efcore\.sh$|^scripts\/e2e-efcore\//, ["e2e-efcore", "e2e-efcore-sqlite"], "e2e-efcore"],
-  [/^scripts\/e2e-template\.sh$/, [...TEMPLATE_STEPS, "e2e-template-sqlite"], ...TEMPLATE_STEPS],
+  [/^scripts\/e2e-template\.sh$/, [...TEMPLATE_STEPS, "e2e-template-sqlite"], "e2e-template"],
   [/^scripts\/e2e-aot\.sh$/, ["e2e-aot"], "e2e-aot"],
   [/^scripts\/mcp-claude\.mjs$/, ["e2e-mcp", ...ADMIN_STEPS, "e2e-aot"], "MCP helper"],
   [/^scripts\/(admin-e2e|admin-shots|assistant-model)\.mjs$/, [...ADMIN_STEPS, "e2e-aot"], "admin E2E helper"],

@@ -35,7 +35,7 @@ function templatePrefix(aux) {
   const root = path.join(aux, "root");
   fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
   fs.mkdirSync(path.join(aux, "home"), { recursive: true });
-  fs.copyFileSync(path.join(repoRoot, "scripts/build-retry.sh"), path.join(root, "scripts/build-retry.sh"));
+  for (const name of ["build-retry.sh", "prebuilt.sh"]) fs.copyFileSync(path.join(repoRoot, "scripts", name), path.join(root, "scripts", name));
   const file = path.join(root, "scripts/prefix.sh");
   fs.writeFileSync(file, source.slice(0, cut));
   return { file, root, home: path.join(aux, "home") };
@@ -1854,7 +1854,7 @@ test("e2e-aot's admin run is nightly's: named when left out, and a pass without 
   assert.equal(aot.env.ARONIA_E2E_AOT_ADMIN, "0");
   assert.equal(nightly.env.ARONIA_E2E_AOT_ADMIN, "1");
   assert.ok(nightly.runs.includes("scripts/e2e-admin.sh") && !aot.runs.includes("scripts/e2e-admin.sh"));
-  // The whole script empties the folders of its parts.
+  // The whole script writes the same screenshots as its parts.
   for (const part of Object.keys(ADMIN_PARTS)) {
     const [lock] = STEPS.find((s) => s.name === `e2e-admin-${part}`).nameLocks;
     assert.ok(lock && nightly.nameLocks.includes(lock), part);

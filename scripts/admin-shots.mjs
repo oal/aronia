@@ -5361,6 +5361,12 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
 
   const start = async (options, keyboard = false) => {
     const a = await open({ storageState, ...options });
+    // Marks a page whose overlay has the admin's fields (a timer: this listener is there before the overlay's own).
+    await a.context.addInitScript(() =>
+      window.addEventListener("message", (e) => {
+        if (e.data?.type === "aronia:fields" && e.data.entry !== "-") setTimeout(() => document.documentElement.setAttribute("data-e2e-fields", ""), 0);
+      }),
+    );
     // The on-screen keyboard as iOS gives it: only the visual viewport gets smaller.
     if (keyboard)
       await a.context.addInitScript(() => {
@@ -5388,19 +5394,11 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     const gone = (what) => surface.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail(what));
     return { ...a, site, surface, named, kind, gone };
   };
-  /**
-   * The first thing done on a page just opened: the overlay may not have heard yet which fields there are, so it is done
-   * again until it has worked.
-   */
-  const opens = async (what, act, opened) => {
-    for (const deadline = Date.now() + 20_000; ; ) {
-      await act();
-      for (let i = 0; i < 40; i++) {
-        if (await opened()) return;
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      if (Date.now() > deadline) fail(what);
-    }
+  /** The first thing done on a page just opened: once, as a person would, when the overlay has heard which fields there are. */
+  const opens = async (v, what, act, opened) => {
+    await v.site.locator("html[data-e2e-fields]").waitFor({ state: "attached", timeout: 20_000 }).catch(() => fail(`${what}: the admin never told the page its fields`));
+    await act();
+    await until(what, opened);
   };
   const open1 = (v) => async () => (await v.surface.count()) === 1;
   /** Waits until a box stops changing, and gives it. */
@@ -5422,7 +5420,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
 
   // 1. Desktop: the photo's field beside it.
   const a = await start({});
-  await opens("double-clicking the lead image opened nothing", () => photo(a).dblclick({ position: { x: 60, y: 60 } }), open1(a));
+  await opens(a, "double-clicking the lead image opened nothing", () => photo(a).dblclick({ position: { x: 60, y: 60 } }), open1(a));
   ok(`double-clicking the lead image opens its field (${await a.kind()})`);
   let outline;
   await until(
@@ -5446,7 +5444,6 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await link.click({ modifiers: ["Alt"] });
   await until("Alt-click on the section's link opened no field", () => a.surface.count().then((n) => n === 1), 20);
   const boxes = async () => ({ surface: await a.surface.boundingBox(), region: await link.boundingBox() });
-  if ((await a.kind()) !== "popover") fail(`the section's link opened a ${await a.kind()}, not a popover`);
   let beside;
   await until(
     () => `the popover covers its region: ${JSON.stringify(beside)}`,
@@ -5455,6 +5452,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
       return overlap(beside.surface, beside.region) === 0;
     },
   );
+  if ((await a.kind()) !== "popover") fail(`the section's link opened a ${await a.kind()}, not a popover`);
   await shoot(a.page, "link-en-light-desktop");
   await a.site.locator("html").evaluate(() => window.scrollBy(0, -120));
   let moved;
@@ -5550,7 +5548,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   // Something typed that isn't a value yet: Done asks, and nothing is lost unasked.
   const button = a.site.locator(".sections a.button");
   await button.scrollIntoViewIfNeeded();
-  await opens("Alt-click on the section's link opened no field", () => button.click({ modifiers: ["Alt"] }), open1(a));
+  await opens(a, "Alt-click on the section's link opened no field", () => button.click({ modifiers: ["Alt"] }), open1(a));
   await a.surface.getByRole("radio").last().check();
   const href = a.surface.locator('input[type="url"]');
   await href.fill("javascript:");
@@ -5613,7 +5611,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   // 2. A window without room beside the photo: a dialog.
   const small = await start({ viewport: { width: 900, height: 620 } });
   await photo(small).scrollIntoViewIfNeeded();
-  await opens("double-clicking the lead image in a small window opened nothing", () => photo(small).dblclick({ position: { x: 60, y: 60 } }), open1(small));
+  await opens(small, "double-clicking the lead image in a small window opened nothing", () => photo(small).dblclick({ position: { x: 60, y: 60 } }), open1(small));
   await until(async () => `a region that fills the window opened a ${await small.kind()}, not a dialog`, async () => (await small.kind()) === "dialog", 20);
   await small.page.waitForTimeout(500);
   await shoot(small.page, "dialog-en-light");
@@ -5628,7 +5626,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   const frame = p.page.getByTestId("preview-frame");
   const offer = p.page.getByTestId("fs-edit-other");
   await photo(p).scrollIntoViewIfNeeded();
-  await opens("a tap on the photo offered nothing in the bar", () => photo(p).tap(), async () => (await offer.count()) === 1);
+  await opens(p, "a tap on the photo offered nothing in the bar", () => photo(p).tap(), async () => (await offer.count()) === 1);
   if ((await p.surface.count()) !== 0) fail("one tap opened a field on a phone");
   const says = (await offer.textContent())?.trim();
   await p.page.waitForTimeout(300);
@@ -5762,7 +5760,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   // 4. Norwegian and dark, with less motion, on both; a phone on its side.
   const nb = await start({ lang: "nb", theme: "dark", reducedMotion: "reduce" });
   await quote(nb).scrollIntoViewIfNeeded();
-  await opens("Alt-click on the quote opened no field (nb, dark)", () => quote(nb).click({ modifiers: ["Alt"] }), open1(nb));
+  await opens(nb, "Alt-click on the quote opened no field (nb, dark)", () => quote(nb).click({ modifiers: ["Alt"] }), open1(nb));
   await nb.page.getByTestId("field-surface-widen").click();
   await nb.page.waitForTimeout(500);
   await shoot(nb.page, "whole-list-nb-dark-desktop");
@@ -5772,7 +5770,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     const n = name === "phone" ? await start({ lang: "nb", theme: "dark", reducedMotion: "reduce", ...options }, true) : await start({ lang: "nb", theme: "dark", ...options, touch: true }, true);
     const button = n.page.getByTestId("fs-edit-other");
     await photo(n).scrollIntoViewIfNeeded();
-    await opens(`a tap offered nothing (${name}, nb, dark)`, () => photo(n).tap(), () => button.isVisible());
+    await opens(n, `a tap offered nothing (${name}, nb, dark)`, () => photo(n).tap(), () => button.isVisible());
     await button.tap();
     await n.surface.waitFor({ timeout: 10_000 });
     if ((await n.kind()) !== "drawer") fail(`${name}: opened a ${await n.kind()}`);
@@ -5787,7 +5785,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await asDev("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
   const h = await start({ theme: "dark" });
   await body(h).scrollIntoViewIfNeeded();
-  await opens("a held entry's field didn't open to be read", () => body(h).locator("p").first().dblclick(), open1(h));
+  await opens(h, "a held entry's field didn't open to be read", () => body(h).locator("p").first().dblclick(), open1(h));
   await h.page.getByTestId("field-surface-why").waitFor({ timeout: 5_000 }).catch(() => fail("a held entry's field doesn't say why it can't be changed"));
   await h.page.waitForTimeout(400);
   await shoot(h.page, "held-en-dark-desktop");
@@ -6637,12 +6635,19 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
       return { scrollY: window.scrollY, sticky: Math.round(br.top), title: Math.round(tr.top), hits };
     })
     .catch(() => ({ missing: true }));
-  // The overlay measures its boxes again in a later frame: read until the heading has one.
-  let sticky;
-  for (const deadline = Date.now() + 15_000; ; await new Promise((r) => setTimeout(r, 100))) {
-    sticky = await scrolledToBox();
-    if ((sticky.hits > 0 && sticky.sticky <= 120 && sticky.scrollY >= 1000) || Date.now() > deadline) break;
-  }
+  // At rest at the top first, with its outlines drawn; then one scroll and one reading two frames later, since the outline
+  // must follow in the scroll's own frames, not catch up afterwards.
+  let resting;
+  await until("the article's outlines never came to rest at the top of the page", async () => {
+    const now = await siteOf(a.page, "after").locator("html").evaluate(() => {
+      const boxes = [...document.querySelectorAll("#aronia-regions > .aronia-compare-outline")].map((o) => o.getBoundingClientRect()).map((r) => [r.top, r.left, r.width, r.height]);
+      return window.scrollY === 0 && boxes.length > 0 ? JSON.stringify(boxes) : null;
+    }).catch(() => null);
+    const same = now !== null && now === resting;
+    resting = now;
+    return same;
+  });
+  const sticky = await scrolledToBox();
   if (sticky.missing) fail("the article shows no fact box to outline");
   if (sticky.scrollY < 1000 || sticky.sticky > 120) fail(`the fact box isn't sticky after scrolling (top ${sticky.sticky}, scroll ${sticky.scrollY})`);
   if (sticky.hits === 0) fail(`the sticky fact box's heading lost its outline after scrolling (top ${sticky.title})`);
