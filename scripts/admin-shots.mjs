@@ -2172,10 +2172,16 @@ export async function hintsFlow({ browser, host, storageState, out, dev, article
   // without its text ever reaching the form or the draft.
   await hint("heading").click();
   await until("clicking the heading hint didn't focus its field", async () => await headingInput(a.page).evaluate((el) => el === document.activeElement), 40);
+  const afterHeading = site.locator("h1 + *").first();
+  const afterTop = await afterHeading.evaluate((el) => el.getBoundingClientRect().top);
   await hint("heading").dblclick();
   const editing = site.locator("[data-aronia-editing]");
   await editing.waitFor({ state: "attached", timeout: 10_000 }).catch(() => fail("double-clicking the heading hint didn't edit it in place"));
   if ((await editing.evaluate((el) => el.textContent)) !== "") fail("editing from a hint didn't start empty");
+  const editingBox = await hint("heading").evaluate((el) => el.getBoundingClientRect().height);
+  if (!(editingBox > 0)) fail(`the heading hint collapsed to ${editingBox}px while editing`);
+  const afterEditingTop = await afterHeading.evaluate((el) => el.getBoundingClientRect().top);
+  if (Math.abs(afterEditingTop - afterTop) > 0.5) fail(`the content after the heading moved from ${afterTop}px to ${afterEditingTop}px while editing`);
   await a.page.keyboard.type("Nope", { delay: 25 });
   await until("the form didn't follow the edit of the heading hint", async () => (await headingInput(a.page).inputValue()) === "Nope", 40);
   await a.page.keyboard.press("Escape");

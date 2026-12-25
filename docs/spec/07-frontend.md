@@ -2054,10 +2054,12 @@ so published HTML is unchanged and carries no attribute, element or inline style
   sent by the admin's compare route) the overlay marks `<html data-aronia-compare>` and its injected sheet hides
   `.aronia-hint`; a static picture (`static=1`) appends a plain `.aronia-hint{display:none!important}` sheet and
   draws no stream or overlay. Hints add no preview protocol message or version.
-- **Style.** The overlay's injected sheet (inside `@layer aronia`) gives `.aronia-hint:not([data-aronia-editing])`
-  the full-strength current text colour, italic, with a dashed underline on text hints and `user-select: none`, so
-  hint text doesn't pass for the site's prose or get copied with it. While the element is being edited in place
-  (`data-aronia-editing`) that style does not apply. It frames `asset` and `components` hints, and reads the
+- **Style.** The overlay's injected sheet (inside `@layer aronia`) keeps `.aronia-hint` `display: inline-block;
+  max-width: 100%` in every state, so a hint being edited keeps its box and the page doesn't jump under the caret.
+  `:not([data-aronia-editing])` gives it the full-strength current text colour, italic, a dashed underline on text
+  hints and `-webkit-user-select: none; user-select: none`, so hint text doesn't pass for the site's prose or get
+  copied with it. The `asset` and `components` rule wins over it with a flex frame. While the element is being edited
+  in place (`data-aronia-editing`) the colour, italic, underline and selection style do not apply. The sheet reads the
   site-overridable custom properties `--aronia-hint-color` (default `currentColor`), `--aronia-hint-border` (default
   `currentColor`), `--aronia-hint-height` (default `8rem`) and `--aronia-hint-radius` (default `6px`). There is no
   inline style; the site's CSP admits the overlay's style element as it does for outlines.

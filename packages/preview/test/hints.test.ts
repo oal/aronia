@@ -221,10 +221,13 @@ describe("hints in static and comparison frames", () => {
     expect(document.documentElement.hasAttribute("data-aronia-compare")).toBe(true);
     const sheet = [...document.head.querySelectorAll("style")].map((s) => s.textContent ?? "").join("\n");
     expect(sheet).toContain("html[data-aronia-compare] .aronia-hint{display:none!important}");
+    expect(sheet).toContain(".aronia-hint{display:inline-block;max-width:100%}");
+    expect(sheet).toContain(".aronia-hint[data-kind=asset],.aronia-hint[data-kind=components]{display:flex");
     expect(sheet).toContain(".aronia-hint:not([data-aronia-editing])");
     expect(sheet).toContain("color:var(--aronia-hint-color,currentColor)");
     expect(sheet).toContain("text-decoration:underline dashed");
-    expect(sheet).toContain("user-select:none");
+    expect(sheet).toContain("-webkit-user-select:none;user-select:none");
+    expect(sheet).not.toContain(":not([data-aronia-editing]){display:inline-block");
     expect(sheet).not.toContain("data-aronia-static");
     expect(sheet).not.toContain("70%");
     expect(opened).toBe(0);

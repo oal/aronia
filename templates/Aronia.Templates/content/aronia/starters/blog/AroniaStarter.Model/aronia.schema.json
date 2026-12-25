@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:9fd3347ae9d08385b5f537b1863a6b53afef19132a69e9968766648c63a75715",
+  "hash": "sha256:f7cdaf05cbfe92924848a498e0ecdd5e002f93fa90e9572850d0a19aee136b09",
   "sites": [
     {
       "id": "main",
@@ -721,7 +721,7 @@
       "menuItem.link": "Lenker til",
       "page": "Side",
       "page.body": "Tekst",
-      "page.body:placeholder": "Begynn \u00e5 skrive, eller skriv / for overskrifter, lister og bokser",
+      "page.body:placeholder": "Begynn \u00e5 skrive, eller skriv / for overskrifter, lister og sitater",
       "page.heading": "Overskrift",
       "page.heading:placeholder": "Gi det en overskrift",
       "page.summary": "Sammendrag",
