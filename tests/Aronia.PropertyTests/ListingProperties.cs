@@ -38,8 +38,10 @@ public sealed class ListingProperties
 
     private sealed record Item(Guid Id, string Type, string? Site, IReadOnlyList<Variant> Variants);
 
-    /// <summary><c>Empty</c> is how many types without documents the host has beside these, for a listing of all types.</summary>
-    private sealed record Listing(string Locale, string[]? Types, string Sort, string? Where, string[]? Visibility, int Limit, int Empty);
+    private sealed record Listing(string Locale, string[]? Types, string Sort, string? Where, string[]? Visibility, int Limit);
+
+    /// <summary>A filter of many terms, which only a listing of few ranges is merged with.</summary>
+    private static readonly string Many = """{"or":[{"summary":{"eq":"alpha"}},""" + string.Join(",", Enumerable.Range(0, 16).Select(i => $$$"""{"summary":{"eq":"none{{{i}}}"}}""")) + "]}";
 
     private static readonly Gen<string?> Word = Gen.Frequency((1, Gen.Const((string?)null)), (5, Gen.OneOfConst<string?>("alpha", "beta", "gamma", "delta 2", "delta 10")));
 
@@ -57,20 +59,22 @@ public sealed class ListingProperties
 
     private static readonly Gen<Listing> ListingOf = Gen.Select(
         Gen.OneOfConst(Locales),
-        Gen.OneOfConst<string[]?>(null, ["landingPage"], ["note"], ["landingPage", "note"], ["note", "author"]),
+        // Repeats among them, and more ranges than are merged.
+        Gen.OneOfConst<string[]?>(null, ["landingPage"], ["note"], ["landingPage", "note"], ["note", "author"], ["landingPage", "landingPage"],
+            ["note", "note", "author"], ["landingPage", "note", "author"]),
         Gen.OneOfConst("-publishedAt", "publishedAt", "title", "-title", "summary", "-summary", "readingMinutes", "-readingMinutes",
             "summary,-publishedAt", "-summary,title", "-publishedAt,title", "-updatedAt"),
         Gen.OneOfConst<string?>(null, null, """{"summary":{"eq":"alpha"}}""", """{"summary":{"ne":"beta"}}""", """{"summary":{"exists":false}}""",
-            """{"locale":{"eq":"en"}}""", """{"publishedAt":{"gte":"2027-01-01T00:00:02Z"}}""", """{"readingMinutes":{"gte":2}}"""),
+            """{"locale":{"eq":"en"}}""", Many, """{"publishedAt":{"gte":"2027-01-01T00:00:02Z"}}""", """{"readingMinutes":{"gte":2}}"""),
         Gen.OneOfConst<string[]?>(null, ["public"], ["public", "members"]),
-        // The Query API's largest limit among them, and more types than a page is merged over.
-        Gen.Select(Gen.OneOfConst(1, 2, 3, 5, 500), Gen.OneOfConst(0, 0, 15, 60)),
-        (locale, types, sort, where, visibility, size) => new Listing(locale, types, sort, where, visibility, size.Item1, types is null ? size.Item2 : 0))
+        // The Query API's largest limit among them.
+        Gen.OneOfConst(1, 2, 3, 5, 500),
+        (locale, types, sort, where, visibility, limit) => new Listing(locale, types, sort, where, visibility, limit))
         // A field sorts or filters only the types that have it.
         .Where(l => (!l.Sort.Contains("readingMinutes", StringComparison.Ordinal) && l.Where?.Contains("readingMinutes", StringComparison.Ordinal) != true)
-                || l.Types is ["landingPage"])
+                || l.Types is ["landingPage"] or ["landingPage", "landingPage"])
         .Where(l => !l.Sort.Contains("summary", StringComparison.Ordinal) || (l.Types is not null && !l.Types.Contains("author")))
-        .Where(l => l.Where?.Contains("summary", StringComparison.Ordinal) != true || l.Types is ["landingPage"]);
+        .Where(l => l.Where?.Contains("summary", StringComparison.Ordinal) != true || l.Types is ["landingPage"] or ["landingPage", "landingPage"]);
 
     [Fact]
     public async Task A_listing_is_the_chosen_variants_in_order()
@@ -92,6 +96,27 @@ public sealed class ListingProperties
             + "\n" + string.Join("\n", s.Item2.Select(l => $"{l} [{string.Join(",", l.Types ?? [])}] [{string.Join(",", l.Visibility ?? [])}]")));
     }
 
+    /// <summary>
+    /// A later locale is read up to the key of the row that filled the page from the earlier ones, so one tied with that row, and before it by id,
+    /// is still on the page. Random entries take some forty samples to meet this.
+    /// </summary>
+    [Theory]
+    [InlineData("-publishedAt", 3)]
+    [InlineData("publishedAt", 1)]
+    public async Task A_later_locale_ties_with_the_row_that_fills_the_page(string sort, int first)
+    {
+        await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<MainSite>().AddSite<FallbackChainSite>().AddSite<FallbackRedirectSite>());
+        var schema = host.Services.GetRequiredService<QueryEngine>().Schema;
+        await using var db = await TestDb.OpenAsync(host);
+        static Item Of(int id, string locale, int at) =>
+            new(Guid.Parse($"01990000-0000-7000-8000-00000000000{id}"), "note", Site, [new Variant(locale, "public", null, null, null, at, at)]);
+        // Three nb entries, so that the third fills a page of two, and an en one tied with it that comes first by id.
+        Item[] entries = [Of(4, "nb", first), Of(2, "nb", 2), Of(3, "nb", 2), Of(1, "en", 2)];
+        await SeedAsync(db, entries);
+
+        await CompareAsync(host.Services.GetRequiredService<IStorage>().Query, schema, entries, new Listing("nb", ["note"], sort, null, null, 2));
+    }
+
     private static async Task CompareAsync(IQueryStore store, ContentSchema schema, Item[] entries, Listing listing)
     {
         var types = (listing.Types ?? []).Select(t => schema.FindType(t)!).ToList();
@@ -101,13 +126,14 @@ public sealed class ListingProperties
         var query = new DocumentQuery(ReadSource.Published, Site, chain, listing.Types, where, sort, listing.Visibility, listing.Limit)
         {
             SiteScopedOnly = types.Count > 0 && types.All(t => t.SiteScoped),
-            StoredTypes = listing.Types is null ? [.. Types, .. Enumerable.Range(0, listing.Empty).Select(i => $"empty{i}")] : null,
         };
         // The statement over all matches, for the same listing: naming every entry takes that shape.
         var whole = query with { EntryIds = [.. entries.Select(e => e.Id), Guid.Empty] };
-        var ranges = (listing.Types?.Length ?? Types.Length + listing.Empty) * chain.Count * (query.SiteScopedOnly ? 1 : 2);
-        Assert.Equal(listing.Sort == "-updatedAt" || (chain.Count == 1 && listing.Where is not null && !query.SiteScopedOnly) || ranges > DocumentQuery.MaxRanges,
-            query.RangeTypes is null);
+        var ranges = (listing.Types?.Distinct().Count() ?? 0) * chain.Count * (query.SiteScopedOnly ? 1 : 2);
+        // The long filter has an or and seventeen comparisons; the others are one comparison.
+        var terms = listing.Where == Many ? 18 : listing.Where is null ? 0 : 1;
+        Assert.Equal(listing.Types is null || listing.Sort == "-updatedAt" || (chain.Count == 1 && listing.Where is not null && !query.SiteScopedOnly)
+            || ranges > DocumentQuery.MaxRanges || ranges * terms > DocumentQuery.MaxRangeTerms, query.RangeTypes is null);
         Assert.Null(whole.RangeTypes);
 
         var expected = Expected(entries, listing, chain);
@@ -182,6 +208,7 @@ public sealed class ListingProperties
         """{"summary":{"eq":"alpha"}}""" => variant.Summary == "alpha",
         """{"summary":{"ne":"beta"}}""" => variant.Summary != "beta",
         """{"summary":{"exists":false}}""" => variant.Summary is null,
+        _ when where == Many => variant.Summary == "alpha",
         """{"locale":{"eq":"en"}}""" => variant.Locale == "en",
         """{"publishedAt":{"gte":"2027-01-01T00:00:02Z"}}""" => variant.PublishedAt >= 2,
         _ => variant.Minutes >= 2,

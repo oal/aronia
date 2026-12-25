@@ -53,18 +53,29 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
 
     public static (string Page, string? Count, SqliteParameter[] Parameters) Compile(SqliteDb db, DocumentQuery query) => new QuerySql(db, query).Compile();
 
+    /// <summary>The count of a listing's matches by itself, for a page that is merged from ranges.</summary>
+    public static (string Sql, SqliteParameter[] Parameters) CompileCount(SqliteDb db, DocumentQuery query)
+    {
+        var sql = new QuerySql(db, query);
+        var (sites, rest) = sql.Conditions();
+        var count = sql.Count(PreviewStack.Documents(query.Source), $"({string.Join(" OR ", sites)}){rest}");
+        return (count, [.. sql._parameters]);
+    }
+
+    private string Count(string documents, string conditions)
+    {
+        _whole = true;
+        var count = $"SELECT count(*) FROM {From(documents, conditions)} WHERE {Filter()}";
+        _whole = false;
+        return count;
+    }
+
     private (string Page, string? Count, SqliteParameter[] Parameters) Compile()
     {
         var documents = PreviewStack.Documents(query.Source);
         var (sites, rest) = Conditions();
         var conditions = $"({string.Join(" OR ", sites)}){rest}";
-        string? count = null;
-        if (query.Count)
-        {
-            _whole = true;
-            count = $"SELECT count(*) FROM {From(documents, conditions)} WHERE {Filter()}";
-            _whole = false;
-        }
+        var count = query.Count ? Count(documents, conditions) : null;
         var filter = Filter();
         var keys = query.Sort.Select(Sort).ToList();
         var order = Order(keys);

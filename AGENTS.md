@@ -634,7 +634,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
 - A listing has two shapes ([05](docs/spec/05-storage.md#read-model-query-api), [numbers](docs/perf/listing-ranges.md)): merged from index ranges (published,
-  sorted by something an index gives), or one statement over every match. `DocumentQuery.RangeTypes` chooses; each provider's `QuerySql` has one of each
+  named types, sorted by something an index gives, within `MaxRanges` and `MaxRangeTerms`), or one statement over every match. `DocumentQuery.RangeTypes` chooses; each provider's `QuerySql` has one of each
   (`Merged`, `ReadRanges`). A change to how listings read is a change to both shapes on both providers: `ListingProperties` holds them to each other and to
   an in-memory reference, `ListingRangeTests` and the SQLite `ListingTests` count blocks and steps.
 - Reads that don't need each other's answers go in one round trip: `IQueryStore.TogetherAsync` (one batch on one connection on Postgres, in order on

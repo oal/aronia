@@ -144,7 +144,7 @@ public sealed class ListingTests
             """);
         var query = Query(host, "landingPage", "-publishedAt") with
         {
-            Chain = locale == "nb" ? ["nb", "en"] : ["en"], Types = null, StoredTypes = ["landingPage", "article", "newsPage"], SiteScopedOnly = false, Limit = 20,
+            Chain = locale == "nb" ? ["nb", "en"] : ["en"], Types = ["landingPage", "article", "newsPage"], SiteScopedOnly = false, Limit = 20,
         };
         if (deep)
         {
