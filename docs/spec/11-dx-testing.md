@@ -377,7 +377,7 @@ Tests with a tight time bound (`[Trait("Timing", "true")]`, `[timing]` in a Vite
 of their own (`timing-*`), which run one test at a time, beside no other step of the same gate. A step never holds a slot while it waits for another.
 
 The E2E steps run side by side, beside the suites, longest first (a step's own time and that of the steps that wait for it). They have a queue of
-their own, since a suite keeps far more of the machine busy than a script does: one at once for each ten CPU threads, at least one and at most four
+their own, since a suite keeps far more of the machine busy than a script does: one at once for each five CPU threads, at least one and at most eight
 (`ARONIA_GATE_E2E_SLOTS`), across the clone's worktrees. What makes that safe is that they share nothing they write. The gate sets
 `ARONIA_E2E_PREBUILT=1` on an E2E row, which says that the gate's own steps have restored, built and `pnpm build`-ed the tree (and the `playwright`
 step has installed the shared browser): the script skips those, checks that what it runs is there, and writes nothing that another step reads. A
@@ -386,6 +386,11 @@ workspace, since packing rewrites the packages' manifests. `scripts/prebuilt.sh`
 builds for itself. A script that doesn't read the variable yet (the gate looks) runs alone, as the timing and load steps do; a step that runs alone
 starts only when nothing else runs, so it comes last. Rows that need the same thing that only one can use (a fixed container name, a work folder)
 name a lock.
+
+The two longest scripts run as parts, a step each: the admin's by its flows (`e2e-admin-<part>`, `E2E_PARTS` in `scripts/admin-shots.mjs`) and the
+template's by its passes (`e2e-template-<part>`, `PARTS` in `scripts/e2e-template.sh`). Each script fails when a flow or a pass is in no part, and the
+gate's tests fail when a part has no step. `e2e-pack` packs the NuGet and npm packages once for the template's parts and both EF Core runs; a
+folder packed from another tree is refused.
 
 `e2e-aot`'s admin browser run is nightly: `--full` and `--all` publish the native host, check its APIs and images and run `e2e-mcp.sh` on it, and
 the last line names `e2e-aot's admin browser run` among what was left to nightly. The two have different result keys, so a full gate's pass is never

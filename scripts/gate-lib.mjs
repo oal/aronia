@@ -65,6 +65,12 @@ export const PLAYWRIGHT_VERSION = "1.65.0";
 const MCP_PORTS = ["ARONIA_E2E_MCP_PG_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_MCP_OIDC_PORT"];
 const ADMIN_PORTS = ["ARONIA_E2E_ADMIN_PG_PORT", "ARONIA_E2E_ADMIN_CMS_PORT", "ARONIA_E2E_ADMIN_OIDC_PORT",
   "ARONIA_E2E_ADMIN_WEB_PORT", "ARONIA_E2E_ADMIN_MODEL_PORT"];
+/**
+ * The parts of e2e-admin.sh (E2E_PARTS in admin-shots.mjs; gate.test.mjs holds the two together) and their seconds. Nightly,
+ * e2e-aot.sh runs the script whole, which empties every part's folder: it takes all their name locks.
+ */
+export const ADMIN_PARTS = { story: 180, article: 190, content: 180, people: 180, changesets: 180, fields: 190 };
+const ADMIN_STEPS = Object.keys(ADMIN_PARTS).map((part) => `e2e-admin-${part}`);
 const dotnetTest = (project, sqlite = false) =>
   row(`dotnet-test-${project}${sqlite ? "-sqlite" : ""}`, `dotnet test tests/${project} --no-build`, {
     kind: "dotnet-test", project, dotnetTest: true, propertySuite: project === "Aronia.PropertyTests",
@@ -111,8 +117,8 @@ export const STEPS = [
   e2eRow("m1", "e2e-m1.sh", ["ARONIA_E2E_PG_PORT", "ARONIA_E2E_CMS_PORT", "ARONIA_E2E_WEB_PORT", "ARONIA_E2E_PROD_PORT",
     "ARONIA_E2E_PROD_WEB_PORT", "ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT"], { seconds: 100, browser: true }),
   e2eRow("mcp", "e2e-mcp.sh", MCP_PORTS, { seconds: 30 }),
-  // e2e-aot.sh runs e2e-admin.sh nightly, into the same folders under artifacts/: the name lock keeps the two apart.
-  e2eRow("admin", "e2e-admin.sh", ADMIN_PORTS, { seconds: 950, browser: true, nameLocks: ["e2e-admin-work"] }),
+  ...Object.entries(ADMIN_PARTS).map(([part, seconds]) => e2eRow(`admin-${part}`, "e2e-admin.sh", ADMIN_PORTS,
+    { seconds, browser: true, env: { ARONIA_E2E_ADMIN_SHARD: part }, nameLocks: [`e2e-admin-${part}`] })),
   e2eRow("sync", "e2e-sync.sh", ["ARONIA_E2E_SYNC_PG_PORT", "ARONIA_E2E_SYNC_PROD_PORT", "ARONIA_E2E_SYNC_DEV_PORT", "ARONIA_E2E_SYNC_STAGING_PORT"], { seconds: 90 }),
   e2eRow("testing", "e2e-testing.sh", ["ARONIA_E2E_TESTING_PG_PORT", "ARONIA_E2E_TESTING_CMS_PORT", "ARONIA_E2E_TESTING_WEB_PORT"], { seconds: 50, browser: true }),
   e2eRow("razor", "e2e-razor.sh", ["ARONIA_E2E_RAZOR_PG_PORT", "ARONIA_E2E_RAZOR_PORT", "ARONIA_E2E_RAZOR_SITE_PORT", "ARONIA_E2E_RAZOR_WEB_PORT"], { seconds: 200, browser: true }),
@@ -128,7 +134,7 @@ export const STEPS = [
   // The admin's browser run on the native binary is nightly's (effectiveStep).
   e2eRow("aot", "e2e-aot.sh", ["ARONIA_E2E_AOT_PG_PORT", "ARONIA_E2E_AOT_CMS_PORT", ...MCP_PORTS, ...ADMIN_PORTS], {
     seconds: 250, browser: true, runs: ["e2e-mcp.sh"], env: { ARONIA_E2E_AOT_ADMIN: "0" },
-    nightly: { env: { ARONIA_E2E_AOT_ADMIN: "1" }, runs: ["scripts/e2e-admin.sh"], nameLocks: ["e2e-admin-work"] },
+    nightly: { env: { ARONIA_E2E_AOT_ADMIN: "1" }, runs: ["scripts/e2e-admin.sh"], nameLocks: ADMIN_STEPS },
     nightlyPart: "e2e-aot's admin browser run",
   }),
   row("stress-load", "scripts/stress/stress.sh load", { kind: "e2e", exclusive: true, nightlyOnly: true, script: "scripts/stress/stress.sh",
@@ -153,10 +159,10 @@ export const SELECTION_ROWS = [
   [/^src\/Aronia\.Core\/(Hosting\/EnvironmentState\.cs|Media\/BlobStore\.cs)$/, ["e2e-sync"], "environment state and blobs"],
   [/^src\/Aronia\.Postgres\//, ["e2e-sync", "e2e-efcore"], "Postgres"],
   [/^src\/Aronia\.Sqlite\//, ["e2e-sqlite", "e2e-template-sqlite", "e2e-efcore-sqlite"], "SQLite"],
-  [/^src\/Aronia\.(Identity|Mcp)\//, ["e2e-mcp", "e2e-admin"], "identity/MCP"],
-  [/^src\/Aronia\.(Admin(?:\.Demo)?|Assistant)\//, ["e2e-admin"], "admin/assistant"],
-  [/^packages\/admin\//, ["e2e-admin"], "admin package"],
-  [/^packages\/(preview|client|react|richtext|tanstack-start)\//, ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE_STEPS], "shared front-end packages"],
+  [/^src\/Aronia\.(Identity|Mcp)\//, ["e2e-mcp", ...ADMIN_STEPS], "identity/MCP"],
+  [/^src\/Aronia\.(Admin(?:\.Demo)?|Assistant)\//, [...ADMIN_STEPS], "admin/assistant"],
+  [/^packages\/admin\//, [...ADMIN_STEPS], "admin package"],
+  [/^packages\/(preview|client|react|richtext|tanstack-start)\//, [...ADMIN_STEPS, "e2e-razor", "e2e-testing", ...TEMPLATE_STEPS], "shared front-end packages"],
   [/^(packages\/astro\/|templates\/|src\/Aronia\.Aspire\.Hosting\/)/, [...TEMPLATE_STEPS, "e2e-template-sqlite"], "astro/template/Aspire"],
   [/^packages\/testing\//, ["e2e-testing"], "testing package"],
   [/^(src\/Aronia\.Razor[^/]*\/|packages\/razor\/)/, ["e2e-razor", "e2e-template-sqlite"], "Razor"],
@@ -164,7 +170,7 @@ export const SELECTION_ROWS = [
   [/^src\/Aronia\.EntityFrameworkCore\.Postgres\//, ["e2e-efcore"], "EF Core on Postgres"],
   [/^src\/Aronia\.EntityFrameworkCore\.Sqlite\//, ["e2e-efcore-sqlite"], "EF Core on SQLite"],
   [/^(src\/Aronia\.Cli\/|packages\/aronia-cms\/|packaging\/)/, ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE_STEPS], "CLI/packaging"],
-  [/^samples\//, ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-sqlite"], "samples"],
+  [/^samples\//, [...ADMIN_STEPS, "e2e-razor", "e2e-testing", "e2e-sqlite"], "samples"],
   [/^src\/.+\.csproj$|^src\/.+\/packages(?:\.aot)?\.lock\.json$/, ["e2e-aot", ...TEMPLATE_STEPS, "e2e-efcore", "e2e-efcore-sqlite"], "project/lock files"],
   [/^src\/Aronia\.(Statistics|Search\.Vector|Blobs\.[^/]+|Media\.[^/]+|Testing)\//, [], "no extra E2E"],
   [/^src\/Aronia\//, [], "metapackage"],
@@ -173,7 +179,7 @@ export const SELECTION_ROWS = [
   [/^scripts\/(perf|stress)\//, [], "measuring and stress scripts"],
   [/^scripts\/e2e-m1\.sh$/, ["e2e-m1"], "e2e-m1"],
   [/^scripts\/e2e-mcp\.sh$/, ["e2e-mcp", "e2e-aot"], "e2e-mcp (used by e2e-aot)"],
-  [/^scripts\/e2e-admin\.sh$/, ["e2e-admin", "e2e-aot"], "e2e-admin (used by e2e-aot)"],
+  [/^scripts\/e2e-admin\.sh$/, [...ADMIN_STEPS, "e2e-aot"], "e2e-admin (used by e2e-aot)"],
   [/^scripts\/e2e-sync\.sh$/, ["e2e-sync"], "e2e-sync"],
   [/^scripts\/e2e-sqlite\.sh$/, ["e2e-sqlite"], "e2e-sqlite"],
   [/^scripts\/e2e-testing\.sh$/, ["e2e-testing"], "e2e-testing"],
@@ -182,15 +188,15 @@ export const SELECTION_ROWS = [
   [/^scripts\/e2e-efcore\.sh$|^scripts\/e2e-efcore\//, ["e2e-efcore", "e2e-efcore-sqlite"], "e2e-efcore"],
   [/^scripts\/e2e-template\.sh$/, [...TEMPLATE_STEPS, "e2e-template-sqlite"], ...TEMPLATE_STEPS],
   [/^scripts\/e2e-aot\.sh$/, ["e2e-aot"], "e2e-aot"],
-  [/^scripts\/mcp-claude\.mjs$/, ["e2e-mcp", "e2e-admin", "e2e-aot"], "MCP helper"],
-  [/^scripts\/(admin-e2e|admin-shots|assistant-model)\.mjs$/, ["e2e-admin", "e2e-aot"], "admin E2E helper"],
+  [/^scripts\/mcp-claude\.mjs$/, ["e2e-mcp", ...ADMIN_STEPS, "e2e-aot"], "MCP helper"],
+  [/^scripts\/(admin-e2e|admin-shots|assistant-model)\.mjs$/, [...ADMIN_STEPS, "e2e-aot"], "admin E2E helper"],
   [/^scripts\/razor-e2e\.mjs$/, ["e2e-razor"], "Razor E2E helper"],
   [/^scripts\/site-browser\.mjs$/, ["e2e-razor", ...TEMPLATE_STEPS, "e2e-template-sqlite"], "site browser helper"],
   [/^scripts\/pack-cli-npm\.mjs$/, ["e2e-cli-dist"], "CLI packaging helper"],
   [/^scripts\/e2e-pack\.sh$/, [...TEMPLATE_STEPS, "e2e-template-sqlite", "e2e-efcore", "e2e-efcore-sqlite"], "E2E packing"],
   [/^scripts\/pack-npm\.mjs$/, ["e2e-cli-dist", ...TEMPLATE_STEPS, "e2e-template-sqlite"], "npm packaging helper"],
   [/^scripts\/packaging\.mjs$/, ["e2e-cli-dist"], "packaging helper"],
-  [/^scripts\/(build-retry|prebuilt)\.sh$/, ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
+  [/^scripts\/(build-retry|prebuilt)\.sh$/, ["e2e-m1", "e2e-mcp", ...ADMIN_STEPS, "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
     "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", ...TEMPLATE_STEPS, "e2e-template-sqlite", "e2e-aot"], "E2E shell helpers"],
   [/^scripts\/admin-demo-shots\.(sh|mjs)$/, ["admin-demo-shots"], "demo shots helper"],
 ];
@@ -221,8 +227,8 @@ export function runsAlone(step, readFile) {
   const builds = (step.runs || []).find((file) => !READS_PREBUILT.test(readFile(file)));
   return builds ? `${builds} doesn't read ARONIA_E2E_PREBUILT, so it builds into the tree others read` : null;
 }
-/** How many E2E steps run at once: each takes 15 to 30 % of a 32-thread machine, beside three suites that take half of it. */
-export const e2eSlotsFor = (cpus) => Math.max(1, Math.min(4, Math.floor(cpus / 10)));
+/** How many E2E steps run at once: each keeps about 5 of 32 threads busy, beside three suites that take half of them. */
+export const e2eSlotsFor = (cpus) => Math.max(1, Math.min(8, Math.floor(cpus / 5)));
 const sortDeep = (v) => Array.isArray(v) ? v.map(sortDeep)
   : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortDeep(v[k])])) : v;
 /** The arguments a .NET test step adds: its own filter and a retry's together, and what goes to the runner itself last. */

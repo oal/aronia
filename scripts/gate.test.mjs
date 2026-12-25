@@ -10,7 +10,7 @@ import {
   STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
   looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
   SELECTION_ROWS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
-  testArguments, mayRunFullGate, TIMING_PACKAGES, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, TEMPLATE_PARTS, PLAYWRIGHT_VERSION,
+  testArguments, mayRunFullGate, TIMING_PACKAGES, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, TEMPLATE_PARTS, ADMIN_PARTS, PLAYWRIGHT_VERSION,
 } from "./gate-lib.mjs";
 import {
   runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
@@ -235,18 +235,19 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   const BASE = new Set(["build", "pnpm-install", "pnpm-build", ...STEPS.filter((s) => s.kind === "dotnet-test").map((s) => s.name),
     "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "timing-npm", "e2e-m1", "gate-tests", "playwright"]);
   const allNames = STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort();
+  const ADMIN = Object.keys(ADMIN_PARTS).map((part) => `e2e-admin-${part}`);
   const TEMPLATE = Object.keys(TEMPLATE_PARTS).map((part) => `e2e-template-${part}`);
   const expect = (file, steps = []) => {
     const extras = steps.some((s) => /^e2e-(template|efcore)/.test(s)) ? [...steps, "e2e-pack"] : steps; // what they test
     const got = selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort();
     assert.deepEqual(got, [...new Set([...BASE, ...extras])].sort(), `selection for ${file}`);
   };
-  expect("packages/admin/src/App.tsx", ["e2e-admin", "storybook", "admin-demo-shots"]);
-  expect("packages/preview/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
-  expect("packages/client/src/y.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
-  expect("packages/react/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
-  expect("packages/richtext/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
-  expect("packages/tanstack-start/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE]);
+  expect("packages/admin/src/App.tsx", [...ADMIN, "storybook", "admin-demo-shots"]);
+  expect("packages/preview/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
+  expect("packages/client/src/y.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
+  expect("packages/react/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
+  expect("packages/richtext/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
+  expect("packages/tanstack-start/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", ...TEMPLATE]);
   expect("src/Aronia.Core/Content/X.cs", ["e2e-sqlite", "e2e-mcp"]);
   expect("src/Aronia.Core/Sync/SyncFiles.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
   expect("src/Aronia.Core/Hosting/EnvironmentState.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
@@ -254,10 +255,10 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.AspNetCore/X.cs", ["e2e-sqlite", "e2e-mcp"]);
   expect("src/Aronia.Postgres/X.cs", ["e2e-sync", "e2e-efcore"]);
   expect("src/Aronia.Sqlite/X.cs", ["e2e-sqlite", "e2e-template-sqlite", "e2e-efcore-sqlite"]);
-  expect("src/Aronia.Identity/X.cs", ["e2e-mcp", "e2e-admin"]);
-  expect("src/Aronia.Mcp/X.cs", ["e2e-mcp", "e2e-admin"]);
-  expect("src/Aronia.Admin/X.cs", ["e2e-admin"]);
-  expect("src/Aronia.Assistant/X.cs", ["e2e-admin"]);
+  expect("src/Aronia.Identity/X.cs", ["e2e-mcp", ...ADMIN]);
+  expect("src/Aronia.Mcp/X.cs", ["e2e-mcp", ...ADMIN]);
+  expect("src/Aronia.Admin/X.cs", [...ADMIN]);
+  expect("src/Aronia.Assistant/X.cs", [...ADMIN]);
   expect("packages/astro/src/x.ts", [...TEMPLATE, "e2e-template-sqlite"]);
   expect("templates/Aronia.Templates/content/x", [...TEMPLATE, "e2e-template-sqlite"]);
   expect("src/Aronia.Aspire.Hosting/X.cs", [...TEMPLATE, "e2e-template-sqlite"]);
@@ -271,7 +272,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.Cli/CliContext.cs", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE, "cli-aot-publish"]);
   expect("packages/aronia-cms/package.json", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE]);
   expect("packaging/homebrew/x", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE]);
-  expect("samples/web/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-sqlite"]);
+  expect("samples/web/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "e2e-sqlite"]);
   expect("src/Aronia.Statistics/Aronia.Statistics.csproj", ["e2e-aot", ...TEMPLATE, "e2e-efcore", "e2e-efcore-sqlite"]);
   expect("src/Aronia.Core/packages.lock.json", ["e2e-sqlite", "e2e-mcp", "e2e-aot", ...TEMPLATE, "e2e-efcore", "e2e-efcore-sqlite"]);
   expect("src/Aronia.Statistics/X.cs");
@@ -285,15 +286,15 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
     ".github/workflows/ci.yml", "deploy/kitchensink/cms.Dockerfile", "scripts/perf/perf.sh", "scripts/stress/crash.sh"]) expect(file);
   expect("scripts/e2e-m1.sh", ["e2e-m1"]);
   expect("scripts/e2e-mcp.sh", ["e2e-mcp", "e2e-aot"]);
-  expect("scripts/e2e-admin.sh", ["e2e-admin", "e2e-aot"]);
+  expect("scripts/e2e-admin.sh", [...ADMIN, "e2e-aot"]);
   expect("scripts/e2e-aot.sh", ["e2e-aot"]);
-  expect("scripts/mcp-claude.mjs", ["e2e-mcp", "e2e-admin", "e2e-aot"]);
-  expect("scripts/admin-shots.mjs", ["e2e-admin", "e2e-aot"]);
+  expect("scripts/mcp-claude.mjs", ["e2e-mcp", ...ADMIN, "e2e-aot"]);
+  expect("scripts/admin-shots.mjs", [...ADMIN, "e2e-aot"]);
   expect("scripts/razor-e2e.mjs", ["e2e-razor"]);
   expect("scripts/site-browser.mjs", ["e2e-razor", ...TEMPLATE, "e2e-template-sqlite"]);
   expect("scripts/pack-npm.mjs", ["e2e-cli-dist", ...TEMPLATE, "e2e-template-sqlite"]);
   expect("scripts/e2e-pack.sh", [...TEMPLATE, "e2e-template-sqlite", "e2e-efcore", "e2e-efcore-sqlite"]);
-  expect("scripts/build-retry.sh", ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
+  expect("scripts/build-retry.sh", ["e2e-m1", "e2e-mcp", ...ADMIN, "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
     "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", ...TEMPLATE, "e2e-template-sqlite", "e2e-aot"]);
   expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore", "e2e-efcore-sqlite"]);
   expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);
@@ -305,10 +306,10 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   const docNames = docs.selected.map((i) => i.step.name);
   for (const n of ["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Cli.IntegrationTests",
     "dotnet-test-Aronia.Razor.Tests", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"]) assert.ok(docNames.includes(n), `docs keeps ${n}`);
-  assert.ok(!docNames.includes("e2e-admin") && !docNames.includes("pnpm-test") && !docNames.includes("storybook"));
+  assert.ok(!docNames.includes("e2e-admin-story") && !docNames.includes("pnpm-test") && !docNames.includes("storybook"));
   assert.ok(docs.excluded.length > 10 && docs.excluded.every((e) => e.reason.includes("left to nightly")));
   const mixed = selectSteps({ changedFiles: ["README.md", "src/Aronia.Core/Content/X.cs"] }).selected.map((i) => i.step.name);
-  assert.ok(mixed.includes("e2e-sqlite") && mixed.includes("e2e-mcp") && !mixed.includes("e2e-admin"));
+  assert.ok(mixed.includes("e2e-sqlite") && mixed.includes("e2e-mcp") && !mixed.includes("e2e-admin-story"));
 });
 
 test("selection: --all, --nightly, --only, dependency closure and refused combinations", () => {
@@ -1500,7 +1501,7 @@ test("--no-renames: a renamed source file still selects its old path's steps", a
     root: repo, env: {}, stdout: out.stream, stderr: err.stream, versions, sharedDir: path.join(aux, "shared"),
   });
   assert.equal(plan.exitCode, 0, err.text);
-  assert.match(out.text, /e2e-admin: selected/);
+  assert.match(out.text, /e2e-admin-story: selected/);
   assert.match(out.text, /e2e-sqlite: left out/);
 });
 
@@ -1751,7 +1752,7 @@ test("a step waiting for another's name lock holds no place in the E2E queue", a
 });
 
 test("the E2E queue's length follows the CPU count", () => {
-  assert.deepEqual([4, 8, 16, 24, 32, 64].map(e2eSlotsFor), [1, 1, 1, 2, 3, 4]);
+  assert.deepEqual([4, 8, 16, 24, 32, 64].map(e2eSlotsFor), [1, 1, 3, 4, 6, 8]);
 });
 
 test("every E2E row is told the tree is built, and this branch's scripts skip their builds then", () => {
@@ -1779,7 +1780,6 @@ test("scripts that run beside others keep what they write apart", () => {
   }
   assert.match(read("e2e-aot.sh"), /export ARONIA_E2E_MCP_WORK="\$WORK\/mcp"/, "e2e-aot and e2e-mcp each have a work folder");
   assert.match(read("e2e-cli-dist.sh"), /^node "\$PACK_ROOT\/scripts\/pack-npm\.mjs"/m, "the packing rewrites package.json, so it works on a copy");
-  assert.ok(STEPS.find((s) => s.name === "e2e-admin").nameLocks.includes("e2e-admin-work"), "nightly's e2e-aot runs the admin's script too");
 });
 
 test("a Playwright that can't be installed stops the script, called with || too", (t) => {
@@ -1810,6 +1810,19 @@ test("the gate runs every part of the template's script, once packed, each in po
   assert.match(pack.command, /--check --npm artifacts\/e2e-pack \|\| scripts\/e2e-pack\.sh artifacts\/e2e-pack/);
 });
 
+test("the gate runs every part of the admin's script", () => {
+  const read = (file) => fs.readFileSync(path.join(repoRoot, file), "utf8"), text = read("scripts/admin-shots.mjs");
+  const table = text.slice(text.indexOf("export const E2E_PARTS = {"), text.indexOf("};", text.indexOf("export const E2E_PARTS = {")));
+  const parts = [...table.matchAll(/^  (\S+): \[/gm)].map((m) => m[1]);
+  assert.ok(parts.length > 3);
+  assert.deepEqual(Object.keys(ADMIN_PARTS), parts);
+  for (const part of parts) {
+    const step = STEPS.find((s) => s.name === `e2e-admin-${part}`);
+    assert.equal(step.env.ARONIA_E2E_ADMIN_SHARD, part);
+    assert.equal(runsAlone(step, read), null, part);
+  }
+});
+
 test("a row for part of a script is one line, with what it needs before it", () => {
   const part = e2eRow("template-part", "e2e-template.sh", [], { needs: ["e2e-template-pack"], env: { ARONIA_E2E_TPL_ONLY: "razor" } });
   assert.deepEqual(part.deps, ["pnpm-build", "e2e-template-pack"]);
@@ -1822,7 +1835,11 @@ test("e2e-aot's admin run is nightly's: named when left out, and a pass without 
   assert.equal(aot.env.ARONIA_E2E_AOT_ADMIN, "0");
   assert.equal(nightly.env.ARONIA_E2E_AOT_ADMIN, "1");
   assert.ok(nightly.runs.includes("scripts/e2e-admin.sh") && !aot.runs.includes("scripts/e2e-admin.sh"));
-  assert.ok(nightly.nameLocks.includes("e2e-admin-work"));
+  // The whole script empties the folders of its parts.
+  for (const part of Object.keys(ADMIN_PARTS)) {
+    const [lock] = STEPS.find((s) => s.name === `e2e-admin-${part}`).nameLocks;
+    assert.ok(lock && nightly.nameLocks.includes(lock), part);
+  }
   assert.deepEqual(effectiveStep(nightly, { nightly: true }), nightly);
   for (const mode of [{ all: true }, { changedFiles: ["scripts/e2e-aot.sh"] }, { only: "e2e-aot" }]) {
     assert.equal(selectSteps(mode).selected.find((i) => i.step.name === "e2e-aot").step.env.ARONIA_E2E_AOT_ADMIN, "0", JSON.stringify(mode));
