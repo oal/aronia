@@ -23,9 +23,9 @@ public sealed class TemplateDataFolderTests
         ".gitignore",
     ];
 
-    private static readonly string[] Excluded = ["data/blobs/**", "data/backups/**", "data/aronia.db*"];
+    private static readonly string[] Excluded = ["data/blobs/**", "data/backups/**", "data/*.db", "data/*.db-*"];
 
-    private static readonly string[] Ignored = ["**/data/blobs/", "**/data/backups/", "**/data/aronia.db*"];
+    private static readonly string[] Ignored = ["**/data/blobs/", "**/data/backups/", "**/data/*.db", "**/data/*.db-*"];
 
     private static readonly string[] HostWrites =
     [
@@ -36,6 +36,8 @@ public sealed class TemplateDataFolderTests
         "data/aronia.db-lock",
         "data/aronia.db-wal-replaced",
         "data/aronia.db-before-upgrade-3-to-5",
+        "data/site.db",
+        "data/site.db-wal",
         "data/blobs/ab/cd/blob.bin",
         "data/blobs/transforms/ab/cd/hash.avif",
         "data/backups/aronia-20260101T000000Z.db",
@@ -130,10 +132,11 @@ public sealed class TemplateDataFolderTests
                 </Project>
                 """);
             Directory.CreateDirectory(Path.Combine(host, "Data"));
-            File.WriteAllText(Path.Combine(host, "Data", "ShopDb.cs"), "namespace Host.Data; public sealed class ShopDb;");
+            File.WriteAllText(Path.Combine(host, "Data", "ShopDb.cs"), "namespace Host.Data; public sealed partial class ShopDb;");
+            File.WriteAllText(Path.Combine(host, "Data", "Shop.DbContext.cs"), "namespace Host.Data; public sealed partial class ShopDb { public const int Two = 2; }");
             File.WriteAllText(Path.Combine(host, "Program.cs"), """
                 using Host.Data;
-                _ = typeof(ShopDb);
+                _ = ShopDb.Two;
                 var app = WebApplication.CreateBuilder(args).Build();
                 app.Run();
                 """);

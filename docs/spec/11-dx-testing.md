@@ -91,7 +91,7 @@ Example/
   `Example.Cms/data/aronia.db`, uploads beside it, ignored by git ([02](02-architecture.md#sqlite-storage)). Nothing in it names or needs Postgres: the host references
   `Aronia.Sqlite` and the packages it uses instead of the metapackage, `aronia.json` has `"dev": { "storage": "sqlite" }`, so the AppHost and `aronia dev`
   start no container, and its tests run on SQLite too. The host project excludes and `.gitignore` ignores only what Aronia writes under `data/`
-  (`data/blobs/**`, `data/backups/**`, `data/aronia.db*`), so a `Data/` folder of C# code (a `DbContext` and its migrations, say) stays in the build and in git.
+  (`data/blobs/**`, `data/backups/**`, `data/*.db`, `data/*.db-*`), so a `Data/` folder of C# code (a `DbContext` and its migrations, say) stays in the build and in git, but for folders in it named as those two. What a host is told to write elsewhere under `data/` (`Aronia:Email:Directory`, say) needs a line of its own in both.
 - **Ports.** `--cms-port` (default 5180) and `--web-port` (default 5181) set the two local ports where the template
   writes them: `aronia.json` (the local environment's URL and `dev.webPort`), the host's launch profile,
   `.mcp.json` and the front end's `ARONIA_URL` in development. After that `aronia.json` is where they live: `aronia dev` and
