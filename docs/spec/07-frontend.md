@@ -2249,11 +2249,11 @@ against it. TipTap's own export format is not the contract.
     continues on a line without `>` and a paragraph in a list item on a line without the item's indentation, as
     CommonMark's lazy continuation; a lazy line is paragraph text at every level below, in lists as in quotes, and a
     blank line or a block of its own ends it. A line indented four or more spaces, but less than a list item's
-    content, is the item's own content while the item is at its own level: its own paragraph, fence or table, or a
-    list that directly follows its own content. This covers list markers and their later items, fences up to their
-    closing line, headings and rules, as `100. a` then `    - b`; it does not apply when the item's content begins
-    with a container or when the open paragraph is in a quote. A table or a top-level `:::directive` straight after a
-    quote or a list starts its own block), fenced code with a language, thematic
+    content, is the item's own content, including list markers and their later items, fences up to their closing
+    line, headings and rules. A line with its own `>` continues the item's quote and is never lazy. The rule does not
+    apply when the item's content begins with a container, or when a line without `>` would continue a paragraph
+    inside the item's quote; which list is open does not matter. A table or a top-level `:::directive` straight after
+    a quote or a list starts its own block), fenced code with a language, thematic
     breaks, pipe tables (the first row is the header), bold, italic, strike, inline code, links with titles,
     autolinks, `[text](aronia:<entry id>?<query>#<anchor>)` for an internal link, and directives for components (below).
     A **key link**, `[text](aronia:$routes)` or `[text](aronia:$routes#anchor)`, names the entry by a plan's key:
