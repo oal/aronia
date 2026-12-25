@@ -258,6 +258,86 @@ public sealed record DocumentQuery(
     /// <summary>Only site-scoped documents of the site (pages, singletons): the listing can use the index on (site, locale, …) as is.</summary>
     public bool SiteScopedOnly { get; init; }
 
+    /// <summary>
+    /// The most index ranges (types × locales of the chain × scopes) a page is merged from. Planning grows with each, by about 0.15 ms on
+    /// Postgres (more behind a cursor), which a site of a thousand pages or more gets back (docs/perf/listing-ranges.md).
+    /// </summary>
+    public const int MaxRanges = 8;
+
+    /// <summary>
+    /// The most ranges × filter terms (<see cref="FilterTerms"/>) a page is merged with. Every range has its own copy of the filter (on
+    /// Postgres up to nine, one for each part of a cursor's order and of a later locale's bound), so this bounds the statement's size.
+    /// </summary>
+    public const int MaxRangeTerms = 64;
+
+    /// <summary>
+    /// The named types whose index ranges a page is merged from: one range per type, locale of the chain and scope (the site's documents, the
+    /// shared ones), each in the page's order and cut at its length. A type named twice (or by a former key too) has its ranges once. Null where
+    /// storage reads the listing as one statement over all of them: a listing that names no type (it covers types this host doesn't know, and too
+    /// many of those it does), a preview stack, named entries, a sort no index gives, more ranges than <see cref="MaxRanges"/>, a filter beyond
+    /// <see cref="MaxRangeTerms"/>, or one locale with a filter over both scopes. That one statement names both scopes in one condition, so no
+    /// index gives it in order and the planner reads a filter's index where a filter matches little; ranges in order would be read through for it.
+    /// </summary>
+    public IReadOnlyList<string>? RangeTypes
+    {
+        get
+        {
+            if (Source is not PublishedSource || EntryIds is not null || Types is not { Count: > 0 } || Sort is not [var first, ..] || !HasIndex(first)
+                || (Chain.Count == 1 && Where is not null && !SiteScopedOnly))
+            {
+                return null;
+            }
+            List<string> types = [.. Types.Distinct(StringComparer.Ordinal)];
+            var ranges = types.Count * Chain.Count * (SiteScopedOnly ? 1 : 2);
+            return ranges <= MaxRanges && (Where is null || (long)ranges * FilterTerms(Where) <= MaxRangeTerms) ? types : null;
+        }
+    }
+
+    /// <summary>
+    /// What a filter adds to a statement, for <see cref="MaxRangeTerms"/>: a term for each value of a comparison and for each <c>and</c>,
+    /// <c>or</c> and <c>not</c>, and <see cref="AncestorTerms"/> for an ancestor, which is a walk of the tree.
+    /// </summary>
+    private static int FilterTerms(Predicate filter)
+    {
+        var terms = 0;
+        var open = new Stack<Predicate>([filter]);
+        while (open.TryPop(out var predicate))
+        {
+            switch (predicate)
+            {
+                case Comparison comparison:
+                    terms += Math.Max(1, comparison.Values.Count) * (comparison.Field.System == SystemField.Ancestor ? AncestorTerms : 1);
+                    break;
+                case AllOf all:
+                    terms++;
+                    all.Items.ToList().ForEach(open.Push);
+                    break;
+                case AnyOf any:
+                    terms++;
+                    any.Items.ToList().ForEach(open.Push);
+                    break;
+                case NotPredicate not:
+                    terms++;
+                    open.Push(not.Item);
+                    break;
+            }
+        }
+        return terms;
+    }
+
+    private const int AncestorTerms = 8;
+
+    /// <summary>
+    /// Whether an index gives a type's documents in the order of a sort: publication time, the title, and a content field (sortable ones have an
+    /// index) under one stored key. The other system dates have none, so each range would be read whole and sorted.
+    /// </summary>
+    private static bool HasIndex(SortKey key) => key.Field.System switch
+    {
+        SystemField.PublishedAt or SystemField.Title => true,
+        null => key.Field.AppliedKeysByType is null,
+        _ => false,
+    };
+
     /// <summary>Only these entries' documents (a webhook dispatch's batch, <see cref="QueryEngine.DeliveryDocumentsAsync"/>); null for every entry.</summary>
     public IReadOnlyCollection<Guid>? EntryIds { get; init; }
 

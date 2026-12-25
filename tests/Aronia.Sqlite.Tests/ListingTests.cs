@@ -36,28 +36,37 @@ public sealed class ListingTests
 
     private static Task<DocumentPage> ListAsync(SqliteHost host, DocumentQuery query) => host.Storage.Query.QueryDocumentsAsync(query, Ct).AsTask();
 
-    private static async Task<List<string>> PlanAsync(SqliteHost host, DocumentQuery query)
+    /// <summary>The page's statements as the store runs them, and what each reads: a listing merged from index ranges has one per range.</summary>
+    private static async Task<(IReadOnlyList<(string Sql, int Steps)> Statements, int Items, List<string> Plan)> ReadAsync(SqliteHost host, DocumentQuery query)
     {
         await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        ManyPagesTests.Steps(session.Db);
+        var types = query.RangeTypes;
         var (page, _, parameters) = QuerySql.Compile(session.Db, query);
-        return session.Db.List("EXPLAIN QUERY PLAN " + page, r => r.GetString(3), parameters);
+        var items = types is null ? session.Db.List(page, r => r.GetString(0), parameters) : QuerySql.ReadRanges(session.Db, query, types, r => r.GetString(0));
+        var statements = ManyPagesTests.Steps(session.Db).Where(s => s.Value > 0).Select(s => (s.Key, s.Value)).ToList();
+        var plan = statements.SelectMany(s => session.Db.List("EXPLAIN QUERY PLAN " + s.Key, r => r.GetString(3),
+            // Which values are bound changes no plan.
+            [.. Enumerable.Range(0, 64).Select(_ => Sql.Text("[]"))])).ToList();
+        return (statements, items.Count, plan);
     }
 
     [Theory]
     [InlineData("landingPage", "-publishedAt", null, "published_documents_listing (site_id=? AND type=? AND locale=?)")]
-    [InlineData("landingPage", "title", null, "published_documents_title (site_id=? AND type=? AND locale=?)")]
+    [InlineData("landingPage", "title", null, "published_documents_title (site_id=? AND type=? AND locale=? AND <expr>>?)")]
     [InlineData("landingPage", "-publishedAt", """{ "parent": "01990000-0000-7000-8000-000000000001" }""", "published_documents_parent (site_id=? AND locale=? AND <expr>=?)")]
     [InlineData("article", "publishedOn", null, "aronia_f_article_publishedOn (site_id=? AND locale=? AND <expr>>?)")]
     [InlineData("article", "-publishedOn", """{ "publishedOn": { "gte": "2027-02-01" } }""", "aronia_f_article_publishedOn (site_id=? AND locale=? AND <expr>>?)")]
     public async Task A_listing_reads_its_index_in_order(string type, string sort, string? where, string index)
     {
         await using var host = await SqliteHost.StartAsync();
-        var plan = await PlanAsync(host, Query(host, type, sort, where));
+        var (_, _, plan) = await ReadAsync(host, Query(host, type, sort, where));
 
         Assert.Contains(plan, step => step.EndsWith(index, StringComparison.Ordinal));
-        // And every other part of the listing the same index.
+        // And every other range of the listing the same index; the statement that orders the rows the ranges gave reads them by their rows.
         var name = index[..index.IndexOf(' ', StringComparison.Ordinal)];
-        Assert.All(plan.Where(step => step.StartsWith("SEARCH", StringComparison.Ordinal)), step => Assert.Contains(name, step, StringComparison.Ordinal));
+        Assert.All(plan.Where(step => step.StartsWith("SEARCH", StringComparison.Ordinal) && !step.Contains("rowid=?", StringComparison.Ordinal)),
+            step => Assert.Contains(name, step, StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -87,20 +96,64 @@ public sealed class ListingTests
                 json_object('sys', json_object('updatedAt', printf('2027-01-01T00:00:00.%07d+00:00', i)), 'fields', {fields}) FROM n
             """);
         var cut = new DocumentFieldCut(new Dictionary<string, IReadOnlyList<string>?> { ["landingPage"] = ["f1"] });
-        async Task<(int Steps, int Items)> ReadAsync(string sort)
+        async Task<(int Steps, int Items)> CutAsync(string sort)
         {
-            var query = Query(host, "landingPage", sort) with { Chain = fallback ? ["nb", "en"] : ["en"], Limit = 5, Fields = cut };
-            await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
-            var (page, _, parameters) = QuerySql.Compile(session.Db, query);
-            ManyPagesTests.Steps(session.Db);
-            var items = session.Db.List(page, r => r.GetString(5), parameters);
-            return (ManyPagesTests.Steps(session.Db).Values.Sum(), items.Count);
+            var (statements, items, _) = await ReadAsync(host, Query(host, "landingPage", sort) with { Chain = fallback ? ["nb", "en"] : ["en"], Limit = 5, Fields = cut });
+            return (statements.Sum(x => x.Steps), items);
         }
-        var oldest = await ReadAsync("updatedAt");
-        var newest = await ReadAsync("-updatedAt");
+        var oldest = await CutAsync("updatedAt");
+        var newest = await CutAsync("-updatedAt");
 
         Assert.Equal((6, 6), (oldest.Items, newest.Items));
         Assert.True(newest.Steps < oldest.Steps * 3 / 2, $"{newest.Steps} steps newest first, {oldest.Steps} oldest first, over {Pages} pages");
+    }
+
+    /// <summary>
+    /// A page of a listing that falls back between locales, or covers several types, is merged from the index ranges it is in, and a cursor
+    /// starts a range: what it costs doesn't grow with the site. Postgres' counterpart is <c>ListingRangeTests</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("nb", false)]
+    [InlineData("nb", true)]
+    [InlineData("en", false)]
+    [InlineData("en", true)]
+    public async Task A_page_of_a_merged_listing_costs_what_it_holds(string locale, bool deep)
+    {
+        var small = await MergedStepsAsync(400, locale, deep);
+        var large = await MergedStepsAsync(3200, locale, deep);
+
+        Assert.True(large < small * 3 / 2, $"{small} steps over 400 pages, {large} over 3200");
+    }
+
+    private static async Task<int> MergedStepsAsync(int pages, string locale, bool deep)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var id = "printf('01990000-0000-7000-8000-%012d', i)";
+        var numbers = $"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {pages})";
+        var at = "printf('2027-01-01T00:%02d:%02d.000000Z', i / 60, i % 60)";
+        await WriteAsync(host,
+            $"""
+            {numbers} INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+            SELECT {id}, 'landingPage', 'main', 'active', '2027-01-01T00:00:00.000000Z', (SELECT created_by FROM entries LIMIT 1), 1 FROM n
+            """,
+            // Every page in English, every fifth in Norwegian too.
+            $"""
+            {numbers} INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, schema_hash, published_at, etag, doc)
+            SELECT 'main', {id}, l, 'landingPage', 'public', 'x', {at}, 'x', json_object('fields', json_object())
+            FROM n, (SELECT 'en' AS l UNION ALL SELECT 'nb') WHERE l = 'en' OR i % 5 = 0
+            """);
+        var query = Query(host, "landingPage", "-publishedAt") with
+        {
+            Chain = locale == "nb" ? ["nb", "en"] : ["en"], Types = ["landingPage", "article", "newsPage"], SiteScopedOnly = false, Limit = 20,
+        };
+        if (deep)
+        {
+            var cursor = pages / 4;
+            query = query with { After = new([$"2027-01-01T00:{cursor / 60:D2}:{cursor % 60:D2}.000000Z"], Guid.Parse($"01990000-0000-7000-8000-{cursor:D12}")) };
+        }
+        var (statements, items, _) = await ReadAsync(host, query);
+        Assert.Equal(21, items);
+        return statements.Sum(s => s.Steps);
     }
 
     [Fact]
