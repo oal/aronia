@@ -19,7 +19,7 @@ internal sealed record LabelFile(string Language, string Path, EquatableArray<La
 /// <summary>
 /// The model's label translations (docs/spec/13-admin.md#languages): <c>Labels.{language}.resx</c> files in the model
 /// project, which the Aronia build passes to the generator as additional files. Keys name what they translate:
-/// <c>{type}</c> and <c>{type}:description</c>; <c>{type}.{field}</c>, <c>{type}.{field}:description</c> and <c>{type}.{field}:placeholder</c> (a plain
+/// <c>{type}</c> and <c>{type}:description</c>; <c>{type}.{field}</c>, <c>{type}.{field}:description</c> and <c>{type}.{field}:placeholder</c> (a computed value's key the same, without a placeholder; a plain
 /// object's fields by their path in the type, <c>{type}.{field}.{field}</c>, or once for every use as
 /// <c>{object}.{field}</c>); <c>group:{name}</c>; <c>{enum}.{member}</c>; <c>visibility:{group}</c> and <c>visibility:{group}:description</c>; <c>site:{id}</c>. A key the model doesn't have is an error, and
 /// a default text (<c>[Display]</c>) a language doesn't translate a warning. The translations go into the manifest's
@@ -147,14 +147,17 @@ internal static class LabelFiles
         var known = new HashSet<string>(StringComparer.Ordinal);
         var defaults = new SortedSet<string>(StringComparer.Ordinal);
 
-        void AddFields(string root, IEnumerable<FieldModel> fields, ImmutableStackSet visited, bool withDefaults)
+        void AddFields(string root, IEnumerable<FieldModel> fields, ImmutableStackSet visited, bool withDefaults, bool computed = false)
         {
             foreach (var field in fields)
             {
                 var key = root + "." + field.Key;
                 known.Add(key);
                 known.Add(key + DescriptionSuffix);
-                known.Add(key + PlaceholderSuffix);
+                if (!computed)
+                {
+                    known.Add(key + PlaceholderSuffix);
+                }
                 if (withDefaults && field.Editor is { } editor)
                 {
                     if (editor.Label is not null)
@@ -200,6 +203,7 @@ internal static class LabelFiles
                 }
             }
             AddFields(type.Key, type.Fields, ImmutableStackSet.Empty, withDefaults: !type.BuiltIn);
+            AddFields(type.Key, type.Computed, ImmutableStackSet.Empty, withDefaults: !type.BuiltIn, computed: true);
         }
         foreach (var obj in objects)
         {
