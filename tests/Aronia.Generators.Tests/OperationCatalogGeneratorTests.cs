@@ -42,6 +42,41 @@ public sealed class OperationCatalogGeneratorTests
     }
 
     [Fact]
+    public void Keyword_names_in_the_catalog_compile()
+    {
+        var run = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(), """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Aronia.Operations;
+
+            namespace Shop.@class;
+
+            [OperationCatalog]
+            public static partial class @event;
+
+            public enum @object { @class }
+
+            [Operation("greetings.say", Effect = Effect.Read, Scope = "greetings:read")]
+            [OperationReasons(@object.@class)]
+            public sealed record @class(string Name) : IOperation<string>;
+
+            internal sealed class Greeter : IOperationHandler<@class, string>
+            {
+                public ValueTask<string> Handle(@class op, OperationContext ctx, CancellationToken ct) => ValueTask.FromResult(op.Name);
+            }
+            """);
+
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal(["event.Catalog.g.cs"], run.HintNames);
+        var catalog = run.Source("event.Catalog.g.cs");
+        Assert.Contains("namespace Shop.@class;", catalog, StringComparison.Ordinal);
+        Assert.Contains("partial class @event", catalog, StringComparison.Ordinal);
+        Assert.Contains("OperationDescriptor.Create<global::Shop.@class.@class, string, global::Shop.@class.Greeter>", catalog, StringComparison.Ordinal);
+        Assert.Contains("ReasonRef.From(global::Shop.@class.@object.@class)", catalog, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Binds_operations_to_handlers_with_metadata_and_http_projection()
     {
         var run = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(), Header + """

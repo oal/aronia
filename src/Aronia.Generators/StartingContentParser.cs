@@ -384,7 +384,7 @@ internal static class StartingContentParser
                 return null;
             }
             var enumMembers = enumType.GetMembers().OfType<IFieldSymbol>().Where(f => f.IsConst && f.HasConstantValue).ToList();
-            var member = enumMembers.FirstOrDefault(f => Convert.ToInt64(f.ConstantValue, CultureInfo.InvariantCulture) == Convert.ToInt64(enumValue, CultureInfo.InvariantCulture));
+            var member = enumMembers.FirstOrDefault(f => ModelParser.EnumValue(f.ConstantValue) == ModelParser.EnumValue(enumValue));
             if (member is null)
             {
                 Report(expression, $"must be one of: {string.Join(", ", enumMembers.Select(f => $"\"{ModelParser.EnumMemberKey(f)}\""))}");

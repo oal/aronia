@@ -480,6 +480,83 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Set_reads_and_writes_the_entries_changeset_and_history_lists_its_checkpoints()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+
+        var changeset = (string)(await cli.RunAsync("cs", "new", "Launch")).Ok().Data!["id"]!;
+        var created = await cli.RunAsync("create", "landingPage", "slug=draft", "heading=Draft", "--site", "main", "-c", changeset);
+        var id = (string)created.Ok().Data!["entry"]!["id"]!;
+        Assert.Equal("Draft", (string?)(await cli.RunAsync("get", id, "-c", changeset)).Ok().Data!["fields"]!["heading"]);
+
+        // --changeset reads the entry in the layer it writes to.
+        var set = await cli.RunAsync("set", id, "heading=Edited", "-c", changeset);
+        Assert.Equal(changeset, (string?)set.Ok().Data!["target"]!["changeset"]!["id"]);
+        Assert.Equal("Edited", (string?)set.Data!["entry"]!["fields"]!["heading"]);
+
+        // The current write target does the same.
+        (await cli.RunAsync("cs", "use", changeset)).Ok();
+        var second = (string)(await cli.RunAsync("create", "landingPage", "slug=second", "heading=Second", "--site", "main"))
+            .Ok().Data!["entry"]!["id"]!;
+        var setSecond = await cli.RunAsync("set", second, "heading=Edited second");
+        Assert.Equal(changeset, (string?)setSecond.Ok().Data!["target"]!["changeset"]!["id"]);
+        Assert.Equal("Edited second", (string?)setSecond.Data!["entry"]!["fields"]!["heading"]);
+
+        // --shared reads the shared draft, where the entry does not exist.
+        var shared = await cli.RunAsync("set", second, "heading=Shared", "--shared");
+        Assert.Equal(2, shared.Exit);
+        Assert.Equal(("not_found", "entry"), ((string?)shared.Problem["code"], (string?)shared.Problem["reason"]));
+
+        // A checkpoint in the changeset is listed and read there.
+        var saved = (await cli.RunAsync("checkpoint", id, "-c", changeset, "--note", "Saved in Launch")).Ok().Data!["versions"]!.AsArray();
+        var checkpoint = (string)saved.Single(v => (string?)v!["locale"] == "en")!["id"]!;
+        var history = (await cli.RunAsync("history", id, "-c", changeset)).Ok();
+        var listed = history.Data!["items"]!.AsArray();
+        Assert.Contains(listed, v => (string?)v!["id"] == checkpoint && (string?)v["reason"] == "save" && (string?)v["note"] == "Saved in Launch");
+        Assert.All(listed, v => Assert.Equal(changeset, (string?)v!["changeset"]));
+        Assert.Equal("Edited", (string?)(await cli.RunAsync("history", id, checkpoint)).Ok().Data!["fields"]!["heading"]);
+
+        // An agent with no write target reads its own open changeset for an entry it created there.
+        using var agent = new CliSession(host, agent: true);
+        await agent.LoginAsync(agent: true);
+        var agentCreated = await agent.RunAsync("create", "landingPage", "slug=third", "heading=Third", "--site", "main");
+        var agentId = (string)agentCreated.Ok().Data!["entry"]!["id"]!;
+        var ownChangeset = (string)agentCreated.Envelope["meta"]!["changeset"]!;
+        var agentSet = await agent.RunAsync("set", agentId, "heading=Agent edited");
+        Assert.Equal(ownChangeset, (string?)agentSet.Ok().Data!["target"]!["changeset"]!["id"]);
+        Assert.Equal("Agent edited", (string?)agentSet.Data!["entry"]!["fields"]!["heading"]);
+        var agentNamed = await agent.RunAsync("set", agentId, "heading=Agent named", "-c", ownChangeset);
+        Assert.Equal("Agent named", (string?)agentNamed.Ok().Data!["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task Set_and_refs_follow_an_agent_token_without_an_agent_environment()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var response = await host.Authoring.PostAsync(new Uri("tokens", UriKind.Relative), new StringContent(new JsonObject
+        {
+            ["name"] = "Claude", ["client"] = "Claude", ["agent"] = true, ["scopes"] = new JsonArray("content:read", "content:write"),
+        }.ToJsonString(), System.Text.Encoding.UTF8, "application/json"), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var agentToken = (string)JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["secret"]!;
+        using var cli = new CliSession(host, agent: false);
+        cli.Variables["ARONIA_TOKEN"] = agentToken;
+        Assert.False(cli.CreateContext(new StringWriter(), new StringWriter()).IsAgent);
+
+        var created = await cli.RunAsync("create", "landingPage", "slug=token-agent", "heading=Token agent", "--site", "main");
+        var id = (string)created.Ok().Data!["entry"]!["id"]!;
+        var ownChangeset = (string)created.Envelope["meta"]!["changeset"]!;
+        Assert.Equal(ownChangeset, (string?)created.Data!["target"]!["changeset"]!["id"]);
+
+        var set = await cli.RunAsync("set", id, "heading=Edited by token agent");
+        Assert.Equal(ownChangeset, (string?)set.Ok().Data!["target"]!["changeset"]!["id"]);
+        Assert.Equal("Edited by token agent", (string?)set.Data!["entry"]!["fields"]!["heading"]);
+        Assert.Empty((await cli.RunAsync("refs", id)).Ok().Data!["items"]!.AsArray());
+    }
+
+    [Fact]
     public async Task Upload_jobs_and_webhooks_verbs_wrap_their_operations()
     {
         await using var host = await SampleHost.StartAsync();

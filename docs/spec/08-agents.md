@@ -225,6 +225,8 @@ its own and running it again is the retry), and `env status|adopt` (the database
 - **Write target.** Writes go to the current target (`cs use`), or to `--changeset <id>` or `--shared`. With none
   set, the CLI writes to the shared draft when a person runs it, and to the actor's per-client changeset when it
   reports `agent: true` ([09 Security](09-security.md#effective-rights)). Every write result says which target it used.
+  A command that reads an entry before writing it (`set`) reads it in the same layer it writes to, so entries created in
+  a changeset can be edited there.
   The `cs` commands that take a changeset act on the current target when none is named, and for an agent without one
   on its own open changeset (`cs show`, `cs publish`, `cs preview`, …); `cs list` is `cs ls`.
 - `cs ls` lists the changesets still under way, most recently updated first (`changesets.list` with `finished=false`:
@@ -236,8 +238,8 @@ its own and running it again is the retry), and `env status|adopt` (the database
   added, removed or reordered, conflict markers with both values, a created entry's fields without a before, and
   deleted, restored, unpublished (per locale) and moved entries said so, a move with its parent before and after. JSON
   output is `changesets.diff`'s result as it is.
-- `field=value` parses by the field's kind from the schema (numbers, booleans, refs, JSON for objects).
-  `field=@file` reads a file. Field names are checked against the type, with suggestions. As built: rich text takes
+- `field=value` parses by the field's kind from the schema (numbers, booleans, references as ids, JSON for objects,
+  lists and lists of plain objects). `field=@file` reads a file. Field names are checked against the type, with suggestions. As built: rich text takes
   Markdown (sent as `{ "$markdown" }`) unless the value is JSON, a `.md` file is Markdown, a `.html`/`.htm` file is
   HTML (sent as `{ "$html" }`) and `--markdown`/`--html` force that format even when the value looks like JSON,
   `refs` take comma-separated ids, an empty value is null, and a path (`seo.title=…`) is passed to `entries.update` as

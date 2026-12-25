@@ -321,9 +321,20 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         // Only a job the scheduler registered keeps state (a row made here would have no schedule).
         await ExecuteAsync("UPDATE jobs SET state = $3, updated_at = $2 WHERE name = $1", ct, Sql.Text(name), Sql.Time(now), Sql.NullableJsonb(state)).ConfigureAwait(false);
 
-    public async ValueTask<bool> TakeScheduledSlotAsync(string name, DateTimeOffset now, DateTimeOffset? next, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE jobs SET next_run_at = $3, updated_at = $2 WHERE name = $1 AND next_run_at <= $2",
-            ct, Sql.Text(name), Sql.Time(now), Sql.Time(next)).ConfigureAwait(false) == 1;
+    // Two statements on purpose: the UPDATE locks the jobs row and moves the slot; the check for a waiting scheduled run
+    // then runs with a fresh snapshot, which sees a run another worker inserted before it committed (it held this row).
+    public async ValueTask<bool> TakeScheduledSlotAsync(string name, DateTimeOffset now, DateTimeOffset? next, CancellationToken ct)
+    {
+        var moved = await ExecuteAsync("UPDATE jobs SET next_run_at = $3, updated_at = $2 WHERE name = $1 AND next_run_at <= $2",
+            ct, Sql.Text(name), Sql.Time(now), Sql.Time(next)).ConfigureAwait(false);
+        if (moved == 0)
+        {
+            return false;
+        }
+        return !(await ListAsync(
+            "SELECT EXISTS (SELECT 1 FROM job_runs WHERE job = $1 AND state = 'queued' AND trigger = 'schedule' AND attempts = 0)",
+            r => r.GetBoolean(0), ct, Sql.Text(name)).ConfigureAwait(false))[0];
+    }
 
     private const string RunColumns =
         "id, job, concurrency_key, trigger, state, actor::text, attempts, not_before, lease_until, started_at, heartbeat_at, finished_at, result::text, error, created_at, input::text, key";
@@ -378,6 +389,11 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
 
     private const string Claimable = "((r.state = 'queued' AND r.not_before <= $1) OR (r.state = 'running' AND r.lease_until < $1))";
     private const string KeyFree = "NOT EXISTS (SELECT 1 FROM job_runs o WHERE o.concurrency_key = r.concurrency_key AND o.id <> r.id AND o.state = 'running' AND o.lease_until >= $1)";
+
+    public async ValueTask<bool> HasRunnableJobRunAsync(TimeProvider clock, CancellationToken ct) =>
+        (await ListAsync($"""
+            SELECT EXISTS (SELECT 1 FROM job_runs r WHERE {Claimable} AND {KeyFree})
+            """, r => r.GetBoolean(0), ct, Sql.Time(clock.GetUtcNow())).ConfigureAwait(false))[0];
 
     // Claims are serialised per concurrency key: a candidate is locked, then the key's advisory lock is taken (held to
     // commit), and the claim re-checks the key on a fresh snapshot. Without the advisory lock two workers could claim two

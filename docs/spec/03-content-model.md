@@ -742,10 +742,15 @@ comes due.
   - **Reading:** `entries.versions` (`GET /entries/{id}/versions?locale=&kind=&changeset=&limit=&cursor=`) lists an
     entry's versions newest first (by time, then number), each with its part (`locale`, null for the invariant part;
     `locale=invariant` filters to it), kind, reason, note, layer, actor, time, parents and whether it is what the part
-    publishes now. `entries.getVersion` (`GET /entries/{id}/versions/{version}`) returns one with the part's fields
+    publishes now. With `changeset`, `entries.versions` reads the entry in that changeset's layer, so an entry created
+    there is found. `entries.getVersion` (`GET /entries/{id}/versions/{version}`) returns one with the part's fields
     read through the key history into the current shape, references expanded to stubs as `entries.get`'s fields are
-    (a conflict marker's base side reads this way). `entries.get` with `id@version` still reads published
-    versions only, as the whole entry at the time.
+    (a conflict marker's base side reads this way), and reads the entry in the layer of the version. Both check the
+    entry first: an entry the actor may not read, or one created in a changeset the read doesn't reach
+    (`entries.versions` without that changeset, or `entries.getVersion` without a version of it in that changeset), is
+    `not_found`/`entry` whatever version is asked for. `entries.versions` with an unknown changeset is
+    `not_found`/`changeset`. `entries.get` with `id@version` still reads published versions only, as the whole entry at
+    the time.
   - **Restore:** `entries.restoreVersion` (`POST /entries/{id}/versions/{version}/restore`, optional `fields`,
     `baseRevision`, `changeset`/`target`) writes the version's values for its part as one patch through
     `entries.update`'s path, so forking, field permissions, validation, conflict checks and the undo call are the
@@ -892,7 +897,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   allowed type. **Sites:** a site-scoped entry may point to entries of its own site and to shared entries; a shared
   entry is served in every site, so it may point to a site-scoped entry only with an optional reference or a link
   (which resolves only where that site is read), never a required one (a required field's reference or a shared
-  component). Anything else is refused when written (`validation`/`crossSite`). The reference index (`reference_index`) holds rows for every version and for each shared draft's
+  component). Anything else is refused when written (`validation`/`crossSite`); the hint for a shared entry names the target's site and says to set `site`, and suggests pointing to a shared entry only when the target's type can be shared. The reference index (`reference_index`) holds rows for every version and for each shared draft's
   changed fields; `entries.whereUsed` reads it in both directions. A tree page with live children can't stop being
   live in their locale (`liveChildren`).
 

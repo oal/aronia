@@ -21,9 +21,12 @@ public static class ReferenceResolver
     /// site and to shared entries. A shared entry is served in every site, so it may point to a site-scoped entry only
     /// with an optional reference or a link (null where that site isn't the one read), never a required one.
     /// </param>
-    public static ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, CancellationToken ct, Guid? layer = null, string? siteId = null) =>
-        ResolveAsync(store, pending, null, ct, layer, siteId);
+    public static ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, ContentSchema schema, CancellationToken ct, Guid? layer = null, string? siteId = null) =>
+        ResolveAsync(store, pending, schema, null, ct, layer, siteId);
 
+    /// <param name="schema">
+    /// The content model, for what a type may be: a target's type can be shared only if it may belong to no site.
+    /// </param>
     /// <param name="known">
     /// Heads read beforehand of entries nobody else can change meanwhile (a plan's locked entries, <see cref="Plans.PlanEntries"/>):
     /// the targets among them aren't read again. Only entries that exist are in it; the others are read.
@@ -32,7 +35,7 @@ public static class ReferenceResolver
     /// Whether the actor reads a site (a site limit narrows reading, docs/spec/09-security.md#grant-limits-m21); null for every one. A reference refused
     /// for what its target in another site is, is refused as one to an entry that doesn't exist when they don't.
     /// </param>
-    internal static async ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, IReadOnlyDictionary<Guid, EntryHead>? known, CancellationToken ct,
+    internal static async ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, ContentSchema schema, IReadOnlyDictionary<Guid, EntryHead>? known, CancellationToken ct,
         Guid? layer = null, string? siteId = null, Func<string?, bool>? reads = null)
     {
         if (pending.Count == 0)
@@ -60,7 +63,7 @@ public static class ReferenceResolver
         }
         foreach (var reference in pending)
         {
-            Check(reference, heads, layer, siteId, reads);
+            Check(reference, heads, schema, layer, siteId, reads);
         }
     }
 
@@ -68,7 +71,7 @@ public static class ReferenceResolver
     /// Checks one pending reference against <paramref name="heads"/> and fills in the target's type; the rule
     /// <see cref="ResolveAsync"/> applies to each, on its own so a check can collect every problem.
     /// </summary>
-    internal static void Check(PendingReference reference, IReadOnlyDictionary<Guid, EntryHead> heads, Guid? layer, string? siteId, Func<string?, bool>? reads = null)
+    internal static void Check(PendingReference reference, IReadOnlyDictionary<Guid, EntryHead> heads, ContentSchema schema, Guid? layer, string? siteId, Func<string?, bool>? reads = null)
     {
         var id = Guid.Parse((string)reference.Node["id"]!);
         ProblemException Missing() => Invalid(reference, $"points to '{id}', which doesn't exist", "Point it to an existing entry, or restore the target first.");
@@ -97,8 +100,12 @@ public static class ReferenceResolver
             var message = siteId is not null
                 ? $"points to '{id}' in the site '{targetSite}', but the entry belongs to the site '{siteId}'"
                 : $"is required, so it can't point to '{id}' in the site '{targetSite}' from a shared entry, which every site serves";
-            throw unseen ? Missing() : Fail.Validation(ValidationReason.CrossSite, "A reference crosses sites", $"'{reference.FieldKey}' {message}.",
-                siteId is not null ? "Point it to an entry of the same site, or to a shared entry." : "Point it to a shared entry, or make the field optional.",
+            var hint = siteId is not null
+                ? "Point it to an entry of the same site, or to a shared entry."
+                : schema.FindType(head.Type)?.MayBelongToNoSite == true
+                    ? $"Create the entry in the site '{targetSite}' (set `site`), point it to a shared entry, or make the field optional."
+                    : $"Create the entry in the site '{targetSite}' (set `site`), or make the field optional.";
+            throw unseen ? Missing() : Fail.Validation(ValidationReason.CrossSite, "A reference crosses sites", $"'{reference.FieldKey}' {message}.", hint,
                 [new ProblemError(reference.Pointer, "crossSite", $"'{reference.FieldKey}' {message}")]);
         }
         if ((string?)reference.Node["type"] is { } given && given != head.Type)
