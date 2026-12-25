@@ -222,6 +222,30 @@ public sealed class PageDeadlineTests
     }
 
     [Fact]
+    public async Task A_lock_held_on_the_SQLite_file_still_answers_the_page_at_the_limit()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "A file lock held by another connection is the SQLite storage's own case.");
+        var hang = new HangSwitch();
+        await using var host = await ProductionAsync(hang);
+        var path = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(host.ConnectionString).DataSource;
+        await using var writer = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False;Default Timeout=1");
+        await writer.OpenAsync(TestContext.Current.CancellationToken);
+        await using (var begin = writer.CreateCommand())
+        {
+            begin.CommandText = "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;";
+            await begin.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        var started = Stopwatch.StartNew();
+        var reply = await host.GetAsync("/en/jam");
+        started.Stop();
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(8), $"the answer took {started.Elapsed}");
+        // WAL lets a reader read beside a writer (a 200), and if the exclusive lock blocks it, the page's
+        // 300 ms limit answers the error page (503). Either way, never a hang.
+        Assert.True(reply.Status is HttpStatusCode.OK or HttpStatusCode.ServiceUnavailable, $"status {reply.Status}");
+    }
+
+    [Fact]
     public async Task A_PageTimeout_too_large_for_a_timer_is_capped_and_the_page_still_answers()
     {
         var hang = new HangSwitch();
