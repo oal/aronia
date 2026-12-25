@@ -29,10 +29,17 @@
     <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
     <RuntimeIdentifier Condition="'$(PublishFor)' != ''">$(PublishFor)</RuntimeIdentifier>
     <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
-    <!-- Listing the platforms would otherwise make every restore download their runtime packs. -->
-    <EnableRuntimePackDownload Condition="'$(RuntimeIdentifier)' == '' And '$(SelfContained)' != 'true'">false</EnableRuntimePackDownload>
-    <EnableAppHostPackDownload Condition="'$(RuntimeIdentifier)' == '' And '$(SelfContained)' != 'true'">false</EnableAppHostPackDownload>
   </PropertyGroup>
+  <!--
+    Listing the platforms would otherwise make every restore download their runtime packs. A target, since the SDK may name the platform
+    itself after this file was read (PublishSelfContained, PublishSingleFile).
+  -->
+  <Target Name="NoRuntimePacks" BeforeTargets="ProcessFrameworkReferences" Condition="'$(RuntimeIdentifier)' == '' And '$(PublishAot)' != 'true'">
+    <PropertyGroup>
+      <EnableRuntimePackDownload>false</EnableRuntimePackDownload>
+      <EnableAppHostPackDownload>false</EnableAppHostPackDownload>
+    </PropertyGroup>
+  </Target>
   <ItemGroup>
     <ProjectReference Include="../Example.Model/Example.Model.csproj" />
     <ProjectReference Include="../../src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />

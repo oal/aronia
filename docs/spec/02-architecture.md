@@ -665,7 +665,7 @@ host will run on, not the one that builds it (`linux-arm64`, `linux-musl-x64`, `
   from nuget.org or a source that has them. A `publish --no-restore` after a restore without it fails.
 - The output folder has the platform in it (`bin/Release/net10.0/linux-x64/publish/`); `-o` names your own.
 - The property sets `RuntimeIdentifier` in the host's project. Don't use `-r` instead with locked restore: it reaches every
-  referenced project, and their lock files have no section for the platform.
+  referenced project, and their lock files have no section for the platform. Without one, `-r` compiles the host ahead too.
 - [Native AOT](#native-aot) takes precedence: a project with `PublishAot` is left as it was.
 
 The project lines are these, and a site made before the template had them adds them to its host project:
@@ -689,8 +689,12 @@ Listing them makes every restore, a plain one too, download their runtime packs 
 only for a publish that names a platform, add, as the samples' hosts do:
 
 ```xml
-<EnableRuntimePackDownload Condition="'$(RuntimeIdentifier)' == '' And '$(SelfContained)' != 'true'">false</EnableRuntimePackDownload>
-<EnableAppHostPackDownload Condition="'$(RuntimeIdentifier)' == '' And '$(SelfContained)' != 'true'">false</EnableAppHostPackDownload>
+<Target Name="NoRuntimePacks" BeforeTargets="ProcessFrameworkReferences" Condition="'$(RuntimeIdentifier)' == '' And '$(PublishAot)' != 'true'">
+  <PropertyGroup>
+    <EnableRuntimePackDownload>false</EnableRuntimePackDownload>
+    <EnableAppHostPackDownload>false</EnableAppHostPackDownload>
+  </PropertyGroup>
+</Target>
 ```
 
 Without a lock section or locked restore, `-p:PublishFor=` works as is, but its restore writes the platform's section into the lock
