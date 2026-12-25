@@ -180,42 +180,49 @@ public sealed class M10DFixTests
         var json = (await Database.ScalarTextAsync(host, "SELECT doc::text FROM aronia.published_documents WHERE entry_id = $1", template))!;
         var schema = host.Services.GetRequiredService<SchemaRegistry>().View.Schema;
         var storage = host.Services.GetRequiredService<IStorage>();
-        await using var session = await storage.BeginAsync(Ct);
-        var content = session.Content;
+        await using var reading = await storage.BeginAsync(Ct);
+        var content = reading.Content;
         var entry = (await content.GetEntryAsync(template, Ct))!;
         var part = Assert.Single(await content.GetPartsAsync(template, Ct));
         var version = Assert.Single(await content.GetVersionsAsync([part.PublishedVersionId!.Value], Ct));
         var placement = (await content.GetPlacementAsync(template, Ct))!;
         var route = Assert.Single(await content.GetEntryRoutesAsync(template, Ct));
-        content.DeferWrites();
+        await reading.CommitAsync(Ct);
         var ids = new List<string> { template.ToString() };
-        for (var i = 1; i < count; i++)
+        // A hundred to a transaction: a long one would hold back the event log for every test on the server.
+        foreach (var batch in Enumerable.Range(1, count - 1).Chunk(100))
         {
-            var (id, versionId, slug) = (Guid.CreateVersion7(), Guid.CreateVersion7(), $"page-{i}");
-            var data = (JsonObject)version.Data.DeepClone();
-            (data["slug"], data["heading"]) = (slug, slug);
-            var document = JsonNode.Parse(json)!.AsObject();
-            var (sys, fields) = (document["sys"]!.AsObject(), document["fields"]!.AsObject());
-            (document["id"], sys["version"], sys["title"]) = (id.ToString(), versionId.ToString(), slug);
-            sys["url"] = ((string)sys["url"]!).Replace("page-0", slug, StringComparison.Ordinal);
-            (fields["slug"], fields["heading"]) = (slug, slug);
-
-            await content.InsertEntryAsync(entry with { Id = id }, Ct);
-            // The part is made before its version and then points at it, as publishing writes them.
-            await content.InsertPartAsync(part with { EntryId = id, PublishedVersionId = null }, Ct);
-            await content.InsertVersionAsync(version with { Id = versionId, EntryId = id, Data = data }, Ct);
-            await content.UpdatePartAsync(part with { EntryId = id, PublishedVersionId = versionId }, Ct);
-            // Keys after the template's ("V"), one per page: siblings never share one.
-            await content.UpsertPlacementAsync(placement with { EntryId = id, SortKey = $"b{i:D8}1", TreePath = $"{placement.TreePath[..^36]}{id}" }, Ct);
-            await content.InsertEntryRouteAsync(route with { EntryId = id, Path = route.Path.Replace("page-0", slug, StringComparison.Ordinal) }, Ct);
-            await content.UpsertPublishedDocumentAsync(new PublishedDocumentRow("main", id, "en", "landingPage", document.ToJsonString(), [$"e:{id}"],
-                version.SchemaHash, part.PublishedAt!.Value)
+            await using var session = await storage.BeginAsync(Ct);
+            content = session.Content;
+            content.DeferWrites();
+            foreach (var i in batch)
             {
-                SortKeysJson = DocumentSortKeys.ToJson(schema, schema, "landingPage", fields, slug, "en"),
-            }, Ct);
-            ids.Add(id.ToString());
+                var (id, versionId, slug) = (Guid.CreateVersion7(), Guid.CreateVersion7(), $"page-{i}");
+                var data = (JsonObject)version.Data.DeepClone();
+                (data["slug"], data["heading"]) = (slug, slug);
+                var document = JsonNode.Parse(json)!.AsObject();
+                var (sys, fields) = (document["sys"]!.AsObject(), document["fields"]!.AsObject());
+                (document["id"], sys["version"], sys["title"]) = (id.ToString(), versionId.ToString(), slug);
+                sys["url"] = ((string)sys["url"]!).Replace("page-0", slug, StringComparison.Ordinal);
+                (fields["slug"], fields["heading"]) = (slug, slug);
+
+                await content.InsertEntryAsync(entry with { Id = id }, Ct);
+                // The part is made before its version and then points at it, as publishing writes them.
+                await content.InsertPartAsync(part with { EntryId = id, PublishedVersionId = null }, Ct);
+                await content.InsertVersionAsync(version with { Id = versionId, EntryId = id, Data = data }, Ct);
+                await content.UpdatePartAsync(part with { EntryId = id, PublishedVersionId = versionId }, Ct);
+                // Keys after the template's ("V"), one per page: siblings never share one.
+                await content.UpsertPlacementAsync(placement with { EntryId = id, SortKey = $"b{i:D8}1", TreePath = $"{placement.TreePath[..^36]}{id}" }, Ct);
+                await content.InsertEntryRouteAsync(route with { EntryId = id, Path = route.Path.Replace("page-0", slug, StringComparison.Ordinal) }, Ct);
+                await content.UpsertPublishedDocumentAsync(new PublishedDocumentRow("main", id, "en", "landingPage", document.ToJsonString(), [$"e:{id}"],
+                    version.SchemaHash, part.PublishedAt!.Value)
+                {
+                    SortKeysJson = DocumentSortKeys.ToJson(schema, schema, "landingPage", fields, slug, "en"),
+                }, Ct);
+                ids.Add(id.ToString());
+            }
+            await session.CommitAsync(Ct);
         }
-        await session.CommitAsync(Ct);
         return ids;
     }
 
