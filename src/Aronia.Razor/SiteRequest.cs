@@ -85,6 +85,13 @@ public sealed class SiteRequest
     public HttpContext HttpContext => _context ?? throw Unopened();
 
     /// <summary>
+    /// The page view's token: cancelled when the visitor leaves or the page's time limit runs out
+    /// (<see cref="RazorSiteOptions.PageTimeout"/>). The site's own reads are given it already; pass it to a read of
+    /// the app's own, such as a DbContext query, so it stops at the limit too.
+    /// </summary>
+    public CancellationToken CancellationToken => PageDeadline.Current(HttpContext)?.Token ?? HttpContext.RequestAborted;
+
+    /// <summary>
     /// The page's canonical URL, with the endpoint's name after it in a page endpoint; null on a page without one. Where the
     /// page's <see cref="PageHead"/> gives one (<see cref="PageHead.Canonical"/>), that is the one from when the head is
     /// rendered: in the head's own content, for <c>og:url</c>, and in the structured data.

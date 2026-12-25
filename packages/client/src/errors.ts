@@ -110,6 +110,20 @@ export class RestrictedError extends AroniaError {
   }
 }
 
+/**
+ * A read that ran out of its deadline (the page view's time limit, or the client's `deadlineMs`/`withDeadline`): an
+ * AroniaError with status 0, code `unavailable` and reason `deadline`. The site can tell it apart with `isDeadlineError`
+ * and answer as it does for a CMS that can't be reached (a 503, say).
+ */
+export class DeadlineError extends AroniaError {
+  override readonly name: string = "DeadlineError";
+}
+
+/** True when `error` is a DeadlineError: a read that ran out of its total time limit, not a single attempt's timeout. */
+export function isDeadlineError(error: unknown): error is DeadlineError {
+  return error instanceof DeadlineError;
+}
+
 /** The error a problem throws: a RestrictedError for `restricted`, an AroniaError otherwise. */
 export function problemError(problem: ProblemDetails, options?: { cause?: unknown; cacheTags?: readonly string[] }): AroniaError {
   return problem.reason === "restricted" ? new RestrictedError(problem, options) : new AroniaError(problem, options);

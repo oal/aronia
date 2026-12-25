@@ -22,6 +22,10 @@ With `contentSecurity`, give the router its nonce: `createRouter({ routeTree, ss
 Who may show the site in a frame is `frameAncestors: ["https://partner.example.com"]`, with or without `contentSecurity`.
 Outside development the server starts only with `ARONIA_URL`, the CMS's address, or with `aroniaHandler({ baseUrl })`.
 
+One time limit covers a whole page view: `aroniaHandler({ deadlineMs: 10_000 })` is the default (10 seconds, `0` turns it off) and shares one deadline between every `loadPage` and `withRequest` of that request, retries included. A read that runs out throws a `DeadlineError` (`unavailable`/`deadline`), late reads fail at once, and the error answer is `no-store` and never cached. Preview's routes and stream, statistics, the revalidate endpoint and change feeds are not limited.
+
+For members-only content, `aroniaHandler({ visitor: (request) => … })` is the hook Astro has: it returns `{ groups }` for a signed-in visitor or `null` otherwise. A signed-in visitor's request neither reads from nor fills the shared page cache, and `loadPage`/`withRequest` read for that visitor unless they name one themselves.
+
 The quickest start is the project template, which sets up the catch-all route, templates and preview:
 `dotnet new install Aronia.Templates` and `dotnet new aronia --frontend tanstack`.
 

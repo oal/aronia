@@ -159,6 +159,16 @@ interface CachedPage {
   origin: string | null;
 }
 
+/** Options for one request through the page cache. */
+export interface TagCacheHandleOptions {
+  /**
+   * The latest this request may wait for another request's render (epoch milliseconds), such as a page view's deadline.
+   * Past it, or at it, the request stops waiting and renders the page itself (its reads then fail at once if its own
+   * page limit has run out). Default: no limit beyond the cache's own two seconds.
+   */
+  deadline?: number | null;
+}
+
 export interface TagCache {
   /**
    * Serves a GET from the cache, or renders it with `render` and keeps it when it is cacheable (200, tagged, public,
@@ -170,7 +180,7 @@ export interface TagCache {
    * for at most two renders and two seconds in all, then renders alone. A page whose last render couldn't be kept isn't
    * waited for, and with `ttlMs: 0`, where nothing is answered from the cache, none is.
    */
-  handle(request: Request, render: (request: Request) => Response | Promise<Response>): Promise<Response>;
+  handle(request: Request, render: (request: Request) => Response | Promise<Response>, options?: TagCacheHandleOptions): Promise<Response>;
   /** Drops every page tagged with one of the tags (`s:{site}`: every page of the site). Returns how many went. */
   purge(tags: readonly string[]): number;
   /** How many pages are kept. */
@@ -450,11 +460,12 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
   }
 
   return {
-    async handle(request, render) {
+    async handle(request, render, handleOptions) {
       const head = request.method === "HEAD";
       if ((request.method !== "GET" && !head) || options.bypass?.(request)) {
         return capped(await render(request), request);
       }
+      const deadline = handleOptions?.deadline ?? null;
       const url = new URL(request.url);
       const base = keyOf(url);
       const host = url.host.toLowerCase();
@@ -490,8 +501,8 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         }
         // Renders that keep nothing would otherwise have those left take turns, one render after another.
         if (waited++ === MOST_RENDERS_WAITED) break;
-        // The two seconds are for all of its waiting, not for each render.
-        until ??= now() + MAX_WAIT_MS;
+        // The two seconds are for all of its waiting, not for each render; a page view's deadline can cut it shorter.
+        until ??= deadline === null ? now() + MAX_WAIT_MS : Math.min(now() + MAX_WAIT_MS, deadline);
         if (!(await within(other.ended, until - now()))) break;
       }
       const ticket = head ? 0 : beginRender();

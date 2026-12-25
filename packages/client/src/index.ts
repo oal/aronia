@@ -9,6 +9,7 @@ export {
   QUERY_API_PATH,
   MAX_BATCH,
   DEFAULT_TREE_NODES,
+  DEFAULT_DEADLINE_MS,
   visitorHeader,
 } from "./client.js";
 export type {
@@ -65,7 +66,7 @@ export { isDevelopment } from "./env.js";
 export { checkedFrameAncestors, contentSecurityPolicy, localImages, policyDirectives, secureHeaders, withImagesFrom } from "./security.js";
 export type { ContentSecurity, PolicyOptions, SecureHeadersOptions } from "./security.js";
 export type { AlternateLink, BaseOptions, CanonicalOptions, SiteOrigin, SitemapOptions } from "./seo.js";
-export { AroniaError, RestrictedError, isAroniaError, isRestrictedError, problemError, toProblem, codeForStatus } from "./errors.js";
+export { AroniaError, DeadlineError, RestrictedError, isAroniaError, isDeadlineError, isRestrictedError, problemError, toProblem, codeForStatus } from "./errors.js";
 export type { JsonValue, ProblemCode, ProblemDetails, ProblemError, ProblemFix } from "./errors.js";
 export type * from "./types.js";
 export { snippetParts } from "./search.js";
@@ -75,4 +76,4 @@ export { verifyWebhook, signWebhook, parseRevalidation, handleRevalidate, create
 export type { ReplayGuard } from "./revalidate.js";
 export type { RevalidatePayload, RevalidateHandlerOptions, VerifyOptions } from "./revalidate.js";
 export { budgetTags, createTagCache, defaultCacheKey, isProbeHost, uncachedError, ENTRY_HEADER, ORIGIN_HEADER, SITE_HEADER } from "./cache.js";
-export type { TagCache, TagCacheOptions } from "./cache.js";
+export type { TagCache, TagCacheHandleOptions, TagCacheOptions } from "./cache.js";

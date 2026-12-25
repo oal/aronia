@@ -112,6 +112,15 @@ public sealed class RazorSiteOptions
     public bool SecurePreviewCookies { get; set; } = true;
 
     /// <summary>
+    /// The most a page view may take (docs/spec/07-frontend.md#the-razor-front-end-m19): from the request to its answer,
+    /// every read the page makes shares it (the site, what is at the path, and the template's own reads). When it runs
+    /// out, the visitor gets the site's error page with status 503 and <c>Retry-After: 1</c>, and a read that starts
+    /// after it fails at once. Default ten seconds; <see cref="TimeSpan.Zero"/> turns it off. Preview's routes and
+    /// stream, the sitemap, robots.txt and statistics aren't page views and aren't limited by it.
+    /// </summary>
+    public TimeSpan PageTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
     /// The culture a page renders in (docs/spec/07-frontend.md#words-the-site-writes): the request's <c>CurrentCulture</c> and
     /// <c>CurrentUICulture</c> while its template, layout and components render, so <c>IStringLocalizer</c> and <c>.resx</c> files
     /// speak the page's locale and numbers and dates are written its way. By default the culture named as the locale is
@@ -177,6 +186,10 @@ public static class RazorSiteExtensions
         }
         var options = new RazorSiteOptions(typeof(TApp));
         configure?.Invoke(options);
+        if (options.PageTimeout < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options.PageTimeout), options.PageTimeout, "Aronia: PageTimeout is the most a page view may take; zero turns it off.");
+        }
         if (options.ContentSecurity is { } allow)
         {
             // A source that isn't one fails the start, not the first page.
