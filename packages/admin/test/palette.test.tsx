@@ -368,6 +368,63 @@ describe("global search", () => {
     );
   });
 
+  const localizedSites: Json[] = [
+    { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main", nb: "Hoved" } },
+    { id: "docs", locales: ["en", "nb"], defaultLocale: "nb", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs", labels: { en: "Docs", nb: "Dokumentasjon" } },
+  ];
+
+  it("uses the chosen site's default locale for a page from the palette under All sites", async () => {
+    const h = siteHost({ served: localizedSites });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new page");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Site/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Docs" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Docs page" } });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "No parent (the site's root)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({
+        type: "page",
+        site: "docs",
+        locale: "nb",
+        target: "shared",
+        fields: { title: "Docs page", slug: "docs-page" },
+      }),
+    );
+  });
+
+  it("uses the only allowed site's default locale for a localized type from the palette under All sites, without asking", async () => {
+    const localizedGuide: Json = {
+      key: "localGuide",
+      kind: "entry",
+      name: "Local guide",
+      label: "Local guide",
+      localized: true,
+      titleField: "title",
+      allowedSites: ["docs"],
+      fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }],
+    };
+    const h = siteHost({ served: localizedSites, extraTypes: [localizedGuide] });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new local guide");
+    expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Hei" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({
+        type: "localGuide",
+        site: "docs",
+        locale: "nb",
+        target: "shared",
+        fields: { title: "Hei" },
+      }),
+    );
+  });
+
   it("asks for the site under All sites when the type is allowed in several", async () => {
     const h = siteHost();
     renderAt("/admin/", h);
@@ -390,8 +447,7 @@ describe("global search", () => {
     await screen.findByRole("navigation", { name: "Sections" });
     const { palette, input } = await openPalette();
     fireEvent.change(input, { target: { value: "new " } });
-    await waitFor(() => expect(options(palette).map((o) => o.textContent)).toEqual(expect.arrayContaining(["New quote", "New author"])));
-    expect(options(palette).map((o) => o.textContent)).not.toContain("New guide");
+    await waitFor(() => expect(options(palette).map((o) => o.textContent)).toEqual(expect.arrayContaining(["New quote", "New author", "New guide"])));
     fireEvent.change(input, { target: { value: "new quote" } });
     await waitFor(() => expect(options(palette).map((o) => o.textContent)).toContain("New quote"));
     fireEvent.keyDown(input, { key: "Enter" });

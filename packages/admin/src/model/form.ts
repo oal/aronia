@@ -417,27 +417,6 @@ export function needsSite(type: TypeDef): boolean {
   return type.kind === "page" || type.hasRoute || type.singleton || type.redirects === true || type.sites != null;
 }
 
-/**
- * Whether a reference in an entry of `site` (null: a shared entry) may point at an entry of `type`: an entry in a site
- * points at entries of its own site or shared ones, and a shared entry points at a site's entry only when the reference
- * isn't required (`ReferenceResolver.Check`, `crossSite` in the core).
- */
-export function referenceTargetAllowed(type: TypeDef, site: string | null, required: boolean): boolean {
-  if (site !== null) return allowedIn(type, site);
-  return !required || !needsSite(type);
-}
-
-/**
- * The sites an entry of the type may be created in, among the sites the person can see: the visible sites it is
- * allowed in. A type whose entries may be shared has none. While the host's site list is empty, the open entry's site
- * is kept when the type allows it.
- */
-export function creatableSites(type: TypeDef, siteIds: readonly string[], current: string | null): string[] {
-  if (!needsSite(type)) return [];
-  if (siteIds.length === 0) return current !== null && allowedIn(type, current) ? [current] : [];
-  return siteIds.filter((id) => allowedIn(type, id));
-}
-
 export function parentTypesFor(model: FormModel, child: TypeDef): string[] {
   if (!child.tree) return [];
   return [...model.types.values()]

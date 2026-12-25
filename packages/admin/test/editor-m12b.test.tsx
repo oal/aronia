@@ -805,6 +805,63 @@ describe("creating references to types limited to sites", () => {
     });
   });
 
+  const thirdSite: Json = {
+    id: "third",
+    locales: ["en"],
+    defaultLocale: "en",
+    urlStrategy: "localePrefixExceptDefault",
+    origin: null,
+    aliases: [],
+    indexable: false,
+    label: "Third",
+    labels: { en: "Third" },
+  };
+
+  for (const [name, served] of [
+    ["only docs", [siteItems[1]!]],
+    ["docs and third", [siteItems[1]!, thirdSite]],
+  ] as const) {
+    it(`doesn't offer Create new for an [AllowedIn] type in an entry of main when sites.list is ${name}`, async () => {
+      const h = sitesHost(entryBody("en", enFields(), 3), { sites: [...served] });
+      renderAt(`/admin/entries/${ID}?locale=en`, h);
+      await screen.findByRole("textbox", { name: /^Heading/ });
+      choose("Author");
+      const picker = await screen.findByTestId("entry-picker");
+      expect(within(picker).queryByRole("button", { name: "Create new…" })).toBeNull();
+    });
+
+    it(`doesn't offer Create new for a page in an entry of main when sites.list is ${name}`, async () => {
+      const h = sitesHost(entryBody("en", enFields(), 3), { sites: [...served] });
+      renderAt(`/admin/entries/${ID}?locale=en`, h);
+      await screen.findByRole("textbox", { name: /^Heading/ });
+      choose("Related page");
+      const picker = await screen.findByTestId("entry-picker");
+      expect(within(picker).queryByRole("button", { name: "Create new…" })).toBeNull();
+    });
+  }
+
+  it("never falls back to another site when the site list changes under an open create dialog", async () => {
+    let resolveSites: (items: Json[]) => void = () => undefined;
+    const sitesReady = new Promise<Json[]>((resolve) => {
+      resolveSites = resolve;
+    });
+    const h = sitesHost(entryBody("en", enFields(), 3), { sitesReady });
+    renderAt(`/admin/entries/${ID}?locale=en`, h);
+    await screen.findByRole("textbox", { name: /^Heading/ });
+    choose("Author");
+    const picker = await screen.findByTestId("entry-picker");
+    fireEvent.click(within(picker).getByRole("button", { name: "Create new…" }));
+    const step = await within(picker).findByTestId("create-step");
+    expect(within(step).queryByRole("button", { name: /Site/ })).toBeNull();
+    // The site list now loads without main: the type is no longer offered and never falls back to docs.
+    await act(async () => {
+      resolveSites([siteItems[1]!]);
+    });
+    await waitFor(() => expect(within(picker).queryByRole("button", { name: "Create" })).toBeNull());
+    expect(within(picker).queryByRole("button", { name: /Site/ })).toBeNull();
+    expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")).toBe(false);
+  });
+
   it("keeps the form's locale when the created site has it", async () => {
     const sharedNote: Json = {
       id: ID,

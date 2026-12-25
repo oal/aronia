@@ -15,9 +15,10 @@ import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../components/sha
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import type { ReferenceScope } from "../model/create.js";
 import { typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { CreatedForm } from "./CreatedForm.js";
-import { CreateStep, creatableTypes, type ReferenceScope } from "./CreateEntry.js";
+import { CreateStep, creatableTypes } from "./CreateEntry.js";
 import type { Entry } from "./session.js";
 
 type Found = AuthoringResult<"entries.find">["items"][number];
@@ -136,9 +137,9 @@ function PickerBody({
 }) {
   const { t } = useI18n();
   const access = useAccess();
-  const { sites } = useSite();
+  const { sites, ready } = useSite();
   const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef }>({ kind: "search" });
-  const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference, sites.map((s) => s.id)) : [];
+  const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference, sites, ready) : [];
   const heading = (
     <Heading slot="title" className="dialog-title">
       {step.kind === "search" ? title : t("picker.create.heading")}
@@ -150,6 +151,7 @@ function PickerBody({
         {heading}
         <CreateStep
           types={creatable}
+          reference={reference}
           onBack={() => setStep({ kind: "search" })}
           onCreated={(entry, type) => {
             onCreated();

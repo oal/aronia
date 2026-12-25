@@ -12,7 +12,8 @@ import { mayRun, useAccess, useApp, useSite } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, SelectField, TextInputField } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
-import { creatableSites, fieldLabel, needsSite, parentTypesFor, referenceTargetAllowed, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { creationTarget, type CreationPlace, type CreationSite, type ReferenceScope } from "../model/create.js";
+import { fieldLabel, parentTypesFor, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { siteLabelOf } from "../model/site.js";
 import { isValidSlug, slugify } from "../model/slug.js";
 import { FormContext } from "./context.js";
@@ -20,7 +21,11 @@ import type { Entry } from "./session.js";
 
 const ROOT = "-root";
 
-/** Where a new entry is made when no form is open (the Content section): the model, the site, the layer and the locale. */
+/**
+ * Where a new entry is made when no form is open (the Content section, the palette): the model, the site the switcher
+ * is on (null under All sites), the layer, and the locale main sent for a type that may be shared. A type that needs a
+ * site takes its site and locale from creationTarget, never from this locale.
+ */
 export interface CreateScope {
   model: FormModel;
   site: string | null;
@@ -42,54 +47,28 @@ export interface FixedParent {
   label: string;
 }
 
-/** Where a reference that may create its target sits: the open entry's site (null for a shared entry) and whether the reference is required. */
-export interface ReferenceScope {
-  site: string | null;
-  required: boolean;
-}
-
 /**
  * The types Create new offers: the field's (every type when it names none), when this person may create entries at all,
- * and only those the reference may point at (see `referenceTargetAllowed`); the core decides the rest.
+ * and only those a reference in `reference` may point at (creationTarget decides); the core decides the rest.
  */
 export function creatableTypes(
   model: FormModel,
   targets: readonly string[],
   access: ReturnType<typeof useAccess>["data"],
   reference?: ReferenceScope,
-  siteIds: readonly string[] = [],
+  sites: readonly CreationSite[] = [],
+  sitesLoaded = true,
 ): TypeDef[] {
   if (!mayRun(access, "entries.create")) return [];
   const keys = targets.length > 0 ? targets : [...model.types.keys()];
+  const place: CreationPlace = reference
+    ? { from: "reference", site: reference.site, locale: null, required: reference.required }
+    : { from: "typeList", site: null, locale: null };
   return keys.flatMap((key) => {
     const type = model.types.get(key);
     if (!type) return [];
-    if (reference) {
-      if (!referenceTargetAllowed(type, reference.site, reference.required)) return [];
-      if (type.sites != null && siteIds.length > 0 && creatableSites(type, siteIds, reference.site).length === 0) return [];
-    }
-    return [type];
+    return creationTarget({ type, place, sites, sitesLoaded }).offered ? [type] : [];
   });
-}
-
-/**
- * The locale a new entry starts in: the form's locale when the entry's site has it, or always for a shared entry;
- * otherwise the site's default locale (for a shared entry, the form's site's default, as on main).
- */
-function creationLocale(
-  type: TypeDef,
-  entrySite: string | null,
-  formSite: string | null,
-  formLocale: string | null,
-  sites: readonly { id: string; locales: readonly string[]; defaultLocale: string }[],
-): string | null {
-  if (!type.localized) return null;
-  if (entrySite !== null) {
-    const target = sites.find((s) => s.id === entrySite);
-    const kept = formLocale !== null && (target === undefined || target.locales.includes(formLocale)) ? formLocale : null;
-    return kept ?? target?.defaultLocale ?? formLocale ?? null;
-  }
-  return formLocale ?? sites.find((s) => s.id === formSite)?.defaultLocale ?? null;
 }
 
 /** A page a new one can go under: its id and how it is named in the list. */
@@ -220,6 +199,8 @@ export function CreateStep({
   scope,
   parent: fixedParent,
   title: given = "",
+  from = "typeList",
+  reference,
 }: {
   types: readonly TypeDef[];
   onCreated: (entry: Entry, type: TypeDef) => void;
@@ -230,12 +211,16 @@ export function CreateStep({
   parent?: FixedParent | undefined;
   /** The title to begin with (a search that found nothing). */
   title?: string | undefined;
+  /** Where a scope outside a form comes from: a type list or the palette. */
+  from?: "typeList" | "palette" | undefined;
+  /** Where a reference field that opened this sits: its entry's site and the reference's requiredness. */
+  reference?: ReferenceScope | undefined;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
   const form = useCreateScope(scope);
-  const { sites } = useSite();
+  const { sites, ready } = useSite();
   const model = form.model;
   const [typeKey, setTypeKey] = useState(types[0]?.key ?? "");
   const type = model.types.get(typeKey) ?? types[0];
@@ -250,20 +235,19 @@ export function CreateStep({
   /** The entry made, once entries.create answered (a failed read after it doesn't make another). */
   const [made, setMade] = useState<{ id: string; locale: string | null; type: TypeDef } | null>(null);
   const attempt = useRef<{ key: string; input: string } | null>(null);
-  // Which site the entry goes in: a type with [AllowedIn], a page, a singleton or a redirect always needs one. The
-  // only possible site is used; else the open entry's or switcher's site when the type allows it; else the site is
-  // chosen in the dialog.
-  const siteIds = type ? creatableSites(type, sites.map((s) => s.id), form.site) : [];
-  const oneSite = type && needsSite(type) && siteIds.length === 1 ? (siteIds[0] ?? null) : null;
-  const currentSite = form.site !== null && siteIds.includes(form.site) ? form.site : null;
-  const askSite = type !== undefined && needsSite(type) && oneSite === null && currentSite === null && siteIds.length > 1;
-  const chosenSite = askSite ? (pickedSite !== null && siteIds.includes(pickedSite) ? pickedSite : (siteIds[0] ?? null)) : null;
-  const entrySite = !type || !needsSite(type) ? null : (oneSite ?? currentSite ?? chosenSite);
+  const place: CreationPlace =
+    scope !== undefined
+      ? { from, site: form.site, locale: form.locale }
+      : { from: "reference", site: form.site, locale: form.locale, required: reference?.required ?? false };
+  // Where the entry goes and in which locale: creationTarget decides for every way in (a type list, the palette, or a
+  // reference field on an entry); the core is still the judge.
+  const target = type ? creationTarget({ type, place, sites, sitesLoaded: ready, pickedSite }) : null;
+  const entrySite = target?.offered ? target.site : null;
+  const locale = target?.offered ? target.locale : null;
   const titleDef = type?.titleField ? type.fields.find((f) => f.key === type.titleField && f.kind === "text") : undefined;
   const slugDef = type?.fields.find((f) => f.kind === "slug");
   const slugValue = slug ?? slugify(title);
   const slugInvalid = slugValue.length > 0 && !isValidSlug(slugValue);
-  const locale = type ? creationLocale(type, entrySite, form.site, form.locale, sites) : null;
   const parentTypes = useMemo(() => (type ? parentTypesFor(model, type) : []), [model, type]);
   const rootAllowed = type ? type.tree && type.parentTypes === null : false;
   useEffect(() => {
@@ -271,9 +255,12 @@ export function CreateStep({
     setError(null);
   }, [typeKey]);
   useEffect(() => {
+    if (pickedSite !== null && target && !target.possibleSites.includes(pickedSite)) setPickedSite(null);
+  }, [pickedSite, target]);
+  useEffect(() => {
     setParent(null);
   }, [typeKey, entrySite]);
-  if (!type) return <p className="muted">{t("picker.create.noTypes")}</p>;
+  if (!type || !target?.offered) return <p className="muted">{t("picker.create.noTypes")}</p>;
   const needsParent = type.tree && parent === null;
   const locked = made !== null;
 
@@ -324,7 +311,7 @@ export function CreateStep({
         ) : (
           <p className="muted">{t("picker.create.of", { type: typeLabel(model, type.key) })}</p>
         )}
-        {askSite && entrySite !== null ? (
+        {target.ask && entrySite !== null ? (
           <SelectField
             label={t("picker.create.site")}
             value={entrySite}
@@ -332,7 +319,7 @@ export function CreateStep({
               setPickedSite(value);
               setError(null);
             }}
-            options={siteIds.map((id) => ({ id, label: siteLabelOf(sites, id, i18n.lang) }))}
+            options={target.possibleSites.map((id) => ({ id, label: siteLabelOf(sites, id, i18n.lang) }))}
           />
         ) : null}
         {titleDef ? <TextInputField label={fieldLabel(model, { type: type.key }, titleDef)} value={title} onChange={setTitle} /> : null}

@@ -18,6 +18,7 @@ export function NewEntryDialog({
   parent,
   heading,
   title,
+  from = "typeList",
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -29,6 +30,8 @@ export function NewEntryDialog({
   heading: string;
   /** The title to begin with (a search that found nothing). */
   title?: string | undefined;
+  /** Where the dialog was opened from: a type list or the command palette. */
+  from?: "typeList" | "palette" | undefined;
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -59,6 +62,7 @@ export function NewEntryDialog({
             <CreateStep
               types={[type]}
               scope={scope}
+              from={from}
               parent={parent}
               title={title}
               onBack={() => (types.length > 1 ? setChosen(null) : onClose())}
