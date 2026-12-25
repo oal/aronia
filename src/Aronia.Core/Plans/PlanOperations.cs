@@ -38,6 +38,11 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
     /// </summary>
     public IEnumerable<ProblemError> Validate()
     {
+        // The changeset is made as a step of this operation, whose own input nothing validates (changesets.create refuses the same).
+        if (Plan.Changeset is { } changeset && string.IsNullOrWhiteSpace(changeset.Title))
+        {
+            yield return new ProblemError("/plan/changeset/title", "badInput", "'title' can't be empty");
+        }
         foreach (var (step, index) in Plan.Steps.Select((s, i) => (s, i)))
         {
             foreach (var (name, target) in new[]
