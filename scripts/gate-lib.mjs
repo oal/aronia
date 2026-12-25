@@ -55,7 +55,7 @@ const timingTest = (project, sqlite = false) => {
   return { ...suite, name: suite.name.replace("dotnet-test-", "timing-"), filter: "Timing=true", timing: true,
     exclusive: true, runSettings: "xUnit.MaxParallelThreads=1" };
 };
-export const TIMING_PACKAGES = ["@aronia-cms/admin", "@aronia-cms/preview", "@aronia-cms/richtext"];
+export const TIMING_PACKAGES = ["@aronia-cms/admin", "@aronia-cms/astro", "@aronia-cms/client", "@aronia-cms/preview", "@aronia-cms/richtext", "@aronia-cms/tanstack-start"];
 const NATIVE_CLI = "src/Aronia.Cli/obj/Release/net10.0/linux-x64/native";
 
 export const STEPS = [

@@ -781,7 +781,7 @@ public sealed class TypedReadTests : IDisposable
         Assert.Contains("more than 3 references deep", Refused(typeof(Essay), "Author", "Company", "Founder", "Company"), StringComparison.Ordinal);
         Assert.Contains("isn't a content type", Refused(typeof(string), "Length"), StringComparison.Ordinal);
         // A read checks what it is given the same way.
-        var site = readers.Open(new ReadScope(ReadSource.Published, ReadingSite.Definition, Reader.Anonymous));
+        var site = readers.Open(new ReadScope(ReadSource.Published, ReadingSite.Definition, Reader.Anonymous), cancellationToken: Ct);
         await Assert.ThrowsAsync<ArgumentException>(() => site.EntryAsync<Essay>(Id("ridge"), ["Writer"], Ct));
         await Assert.ThrowsAsync<ArgumentException>(() => site.Query<Essay>().Include("Writer").ToListAsync(Ct));
     }
@@ -1495,7 +1495,7 @@ public sealed class TypedReadTests : IDisposable
 
         // SummaryLength's inputs are public; NoteLength's input Note is signed-in only, and still the returned document
         // only carries the computed output, so it isn't marked restricted (as REST select=noteLength isn't).
-        var computed = readers.Open(await MemberScopeAsync(), "en");
+        var computed = readers.Open(await MemberScopeAsync(), "en", cancellationToken: Ct);
         var typed = await computed.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.NoteLength }).ToListAsync(Ct);
         Assert.Equal(12, Assert.Single(typed).Value.NoteLength);
         Assert.False(computed.Personal);
@@ -1505,7 +1505,7 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(rest.Body!.ToJsonString(), typed[0].Document.ToJsonString());
 
         // Naming the restricted field itself still returns it and marks the answer personal.
-        var explicitNote = readers.Open(await MemberScopeAsync(), "en");
+        var explicitNote = readers.Open(await MemberScopeAsync(), "en", cancellationToken: Ct);
         var withNote = await explicitNote.Query<Essay>().Where("id", Id("ridge"))
             .Select(e => new { e.NoteLength, e.Note }).ToListAsync(Ct);
         Assert.Equal((12, "Bring a map."), (withNote[0].Value.NoteLength, withNote[0].Value.Note));
@@ -1710,7 +1710,7 @@ public sealed class TypedReadTests : IDisposable
         async Task<ReadScope> MemberScopeAsync() => await scopes.CreateAsync(scopes.Site("main"),
             new QueryAccess(Reader.WithGroups(["members"]), ReadSource.Published, Personal: false), false, Ct);
         var readers = host.Services.GetRequiredService<SiteReaders>();
-        var reader = readers.Open(await MemberScopeAsync(), "en");
+        var reader = readers.Open(await MemberScopeAsync(), "en", cancellationToken: Ct);
         var typed = await reader.Query<Essay>().Where("id", Id("ridge")).Select(e => new { e.AuthorId }).ToListAsync(Ct);
         var rest = await host.Services.GetRequiredService<QueryEngine>().EntryAsync(await MemberScopeAsync(), Id("ridge"), "en", "authorId", Ct);
         Assert.False(rest.Restricted);

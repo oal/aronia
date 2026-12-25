@@ -141,11 +141,12 @@ internal static class QueryEndpoints
     };
 
     /// <summary>The events that can change what a preview token shows, and whether any is new since a cursor: what its stream reports, and its check.</summary>
-    internal static async Task<Aronia.Storage.StackEvents> StackEventsAsync(HttpContext context, Aronia.Storage.TokenRow row, string? since = null)
+    internal static async Task<Aronia.Storage.StackEvents> StackEventsAsync(HttpContext context, Aronia.Storage.TokenRow row, string? since = null, CancellationToken cancellationToken = default)
     {
+        var stopping = cancellationToken.CanBeCanceled ? cancellationToken : context.RequestAborted;
         var changesets = (row.Details["changesets"] as JsonArray ?? []).Select(c => Guid.TryParse((string?)c, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToList();
-        await using var session = await context.RequestServices.GetRequiredService<Aronia.Storage.IStorage>().BeginReadAsync(context.RequestAborted).ConfigureAwait(false);
-        return await session.Platform.GetStackEventsAsync(changesets, since, context.RequestAborted).ConfigureAwait(false);
+        await using var session = await context.RequestServices.GetRequiredService<Aronia.Storage.IStorage>().BeginReadAsync(stopping).ConfigureAwait(false);
+        return await session.Platform.GetStackEventsAsync(changesets, since, stopping).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -254,7 +255,7 @@ internal static class QueryEndpoints
     }
 
     /// <summary>The preview token's row; refuses a token that isn't one, or is unknown, expired or revoked.</summary>
-    internal static async Task<Aronia.Storage.TokenRow> PreviewTokenAsync(HttpContext context, string token)
+    internal static async Task<Aronia.Storage.TokenRow> PreviewTokenAsync(HttpContext context, string token, CancellationToken cancellationToken = default)
     {
         if (token.Length == 0)
         {
@@ -264,7 +265,7 @@ internal static class QueryEndpoints
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, "The token isn't valid on the Query API.", "Send the preview token: 'Authorization: Bearer arp_…'.");
         }
-        var row = await context.RequestServices.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>().AuthenticateQueryTokenAsync(token, context.RequestAborted).ConfigureAwait(false);
+        var row = await context.RequestServices.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>().AuthenticateQueryTokenAsync(token, cancellationToken.CanBeCanceled ? cancellationToken : context.RequestAborted).ConfigureAwait(false);
         if (row.Kind != Aronia.Operations.Tokens.TokenKinds.Preview)
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, $"This is a {row.Kind} token, not a preview token.", "Create a preview link (preview.createToken, aronia cs preview).");

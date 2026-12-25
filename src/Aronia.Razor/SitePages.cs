@@ -57,6 +57,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     public async Task PageAsync(HttpContext context)
     {
         var request = context.RequestServices.GetRequiredService<SiteRequest>();
+        var (deadline, ownsDeadline) = PageDeadline.Start(context, options.PageTimeout);
         try
         {
             var target = await OpenAsync(context, request).ConfigureAwait(false);
@@ -65,12 +66,30 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
         catch (Exception exception) when (Handles(context, exception))
         {
-            await FailAsync(context, request, exception).ConfigureAwait(false);
+            await FailAsync(context, request, AsPageTimeout(exception, deadline)).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (ownsDeadline)
+            {
+                deadline?.Dispose();
+            }
         }
     }
 
+    /// <summary>A read cancelled because the page view's own time limit ran out is a <see cref="PageTimeoutException"/>, not a visitor who left.</summary>
+    private static Exception AsPageTimeout(Exception exception, PageDeadline? deadline) =>
+        exception is PageTimeoutException ? exception
+        : deadline is { Expired: true } && exception is OperationCanceledException ? new PageTimeoutException(deadline.Limit, exception)
+        : exception;
+
+    /// <summary>The token the page's reads take: the page view's deadline (or the visitor's leaving), else the request's.</summary>
+    private static CancellationToken ReadToken(HttpContext context) =>
+        PageDeadline.Current(context)?.Token ?? context.RequestAborted;
+
     private async Task AnswerAsync(HttpContext context, SiteRequest request, RequestTarget target)
     {
+        var token = ReadToken(context);
         if (target.Redirect is { } origin)
         {
             Redirect(context, request, origin, StatusCodes.Status308PermanentRedirect);
@@ -85,7 +104,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (KeyOf(context, request) is { } key)
         {
             var view = request.Site.Scope.View ?? registry.View;
-            var (kept, mine) = await KeptOrRenderAsync(context, key, view).ConfigureAwait(false);
+            var (kept, mine) = await KeptOrRenderAsync(context, key, view, token).ConfigureAwait(false);
             if (kept is not null)
             {
                 request.Kept = kept;
@@ -118,7 +137,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// everyone who asks for a page at once would render it (docs/spec/07-frontend.md#the-page-cache). Otherwise the request renders the page
     /// itself, and for those waiting when it was given the render.
     /// </summary>
-    private async ValueTask<(KeptPage? Kept, PageRender? Render)> KeptOrRenderAsync(HttpContext context, PageKey key, SchemaView view)
+    private async ValueTask<(KeptPage? Kept, PageRender? Render)> KeptOrRenderAsync(HttpContext context, PageKey key, SchemaView view, CancellationToken token)
     {
         // Only a GET's page is kept, so only a GET renders for others or waits.
         if (!HttpMethods.IsGet(context.Request.Method))
@@ -141,7 +160,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             }
             // The two seconds are for all of its waiting, not for each render.
             until ??= clock.GetUtcNow() + PageCache.MostWait;
-            if (!await cache.WaitAsync(wait, until.Value - clock.GetUtcNow(), context.RequestAborted).ConfigureAwait(false))
+            if (!await cache.WaitAsync(wait, until.Value - clock.GetUtcNow(), token).ConfigureAwait(false))
             {
                 return (cache.Find(key, view), null);
             }
@@ -285,6 +304,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         // What the app puts in it is the app's to call cacheable: it sets Cache-Control itself, before or while it renders (Finish
         // keeps to the visitor what was read with their groups).
         request.CacheControl = "no-store";
+        var (deadline, ownsDeadline) = PageDeadline.Start(context, options.PageTimeout);
         try
         {
             var target = await OpenAsync(context, request, named: true).ConfigureAwait(false);
@@ -298,7 +318,14 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
         catch (Exception exception) when (Handles(context, exception))
         {
-            await FailAsync(context, request, exception).ConfigureAwait(false);
+            await FailAsync(context, request, AsPageTimeout(exception, deadline)).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (ownsDeadline)
+            {
+                deadline?.Dispose();
+            }
         }
     }
 
@@ -308,8 +335,14 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     public async Task<RequestTarget> OpenAsync(HttpContext context, SiteRequest request, bool named = false)
     {
+        var token = ReadToken(context);
         var url = UrlOf(context.Request);
-        var preview = await PreviewRoutes.SessionAsync(context).ConfigureAwait(false);
+        // The reads themselves are given the visitor's token, never the page's deadline: Npgsql runs its cancellation
+        // callbacks synchronously, and a database that never answers would keep them waiting. The deadline only bounds
+        // how long the page waits for them.
+        var requestAborted = context.RequestAborted;
+        request.PreviewPresented = PreviewRoutes.TokenIn(context) is not null;
+        var preview = await PageDeadline.Within(PreviewRoutes.SessionAsync(context, requestAborted), token).ConfigureAwait(false);
         var site = Site(url, preview, out var known);
         if (preview is not null && preview.Site != site.Id)
         {
@@ -319,7 +352,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var target = !known ? new RequestTarget(null, Unknown: true, OffOrigin: true)
             : HostRules.Target(site, address, url is null ? null : origins.Match(url), url, preview is null ? null : PreviewRules.RequestedLocale(url ?? Nowhere, Header(context.Request)), preview is not null);
         var locale = target.Locale ?? (named && site.PathsNameLocale ? site.LocaleOfPath(context.Request.Path.Value ?? "/") : null);
-        var scope = await scopes.CreateAsync(new ReadRequest
+        var scope = await PageDeadline.Within(scopes.CreateAsync(new ReadRequest
         {
             Site = site.Id,
             VisitorGroups = preview is null && options.VisitorGroups is { } groups ? await groups(context).ConfigureAwait(false) : null,
@@ -329,8 +362,12 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             // Hints are for any preview (a tab of its own shows them too); nothing outside one.
             Hints = preview is not null,
             AssetUrls = _urls,
-        }, context.RequestAborted).ConfigureAwait(false);
-        var reader = readers.Open(scope with { RateKeys = RateLimiting.CountedKeys(context) }, locale, map.Current.Includes);
+        }, requestAborted).AsTask(), token).ConfigureAwait(false);
+        // The reader's own token is the limit alone (not the visitor leaving), so a read it stops throws
+        // PageTimeoutException, which Blazor does not take for a cancelled component.
+        var pageDeadline = PageDeadline.Current(context);
+        var reader = readers.Open(scope with { RateKeys = RateLimiting.CountedKeys(context) }, locale, map.Current.Includes,
+            pageDeadline?.Deadline ?? CancellationToken.None, pageDeadline?.Limit ?? TimeSpan.Zero, requestAborted);
         request.Open(context, reader, address, preview, target.OffOrigin, sitePerRequest: options.Site is null && registry.ServedSites.Count > 1);
         request.RequestedLocale = locale;
         return target;
@@ -513,6 +550,16 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             // What a Blazor app's script would read; a site has none. It is added, so a second render would fail on it.
             response.Headers.Remove("blazor-enhanced-nav");
         }
+        // Whoever's read it was: once the page view's limit has expired by the time rendering ends, the answer is the
+        // 503 error page, never a half-rendered page. The error page's own render (a 500 status) is not cut again.
+        if (status < 500 && PageDeadline.Current(context) is { Expired: true } ended)
+        {
+            if (ended.RequestLeft)
+            {
+                throw new OperationCanceledException(context.RequestAborted);
+            }
+            throw new PageTimeoutException(ended.Limit);
+        }
         if (request.NothingFound && status is not (StatusCodes.Status404NotFound or StatusCodes.Status410Gone))
         {
             if (request.PageEndpoint is not null)
@@ -614,7 +661,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     private PageKey? KeyOf(HttpContext context, SiteRequest request)
     {
-        if (!cache.Enabled || request.Preview is not null || request.OffOrigin || request.Site.Personal || context.User.Identity?.IsAuthenticated == true
+        if (!cache.Enabled || request.Preview is not null || request.PreviewPresented || request.OffOrigin || request.Site.Personal || context.User.Identity?.IsAuthenticated == true
             || context.Response.Headers is var early && (early.SetCookie.Count > 0 || KeptFromOthers(early.CacheControl.ToString()) || !PageCache.IsNeutral(early.Vary.ToString()))
             || !origins.Configured || UrlOf(context.Request) is not { } url || origins.Match(url) is not { Alias: false } match || match.Site.Id != request.Site.Scope.Site.Id
             || !url.IsDefaultPort && !(Uri.TryCreate(request.Address.OriginOf(match.Locale ?? match.Site.DefaultLocale), UriKind.Absolute, out var origin) && origin.Port == url.Port))
@@ -769,12 +816,15 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             return status < 500 && KeptFromOthers(own) ? own : "no-store";
         }
-        return shared ? OneVisitors
+        var answer = shared ? OneVisitors
             : own.Length > 0 && (KeptFromOthers(own) || request.CacheControl is not null) ? own
             : request.CacheControl is { } policy ? policy
             : request.Site.Personal ? OneVisitors
             : !tagged || LeavesTheSite(response) ? "no-store"
             : options.CacheControl;
+        // A request that carried a preview cookie that was refused is never public: at most private, max-age=0
+        // (no-store is stronger and stays), whatever the template set.
+        return request.PreviewPresented && !answer.Contains("no-store", StringComparison.OrdinalIgnoreCase) ? OneVisitors : answer;
     }
 
     /// <summary>How an answer read with a visitor's groups is kept: by their browser alone.</summary>
@@ -791,9 +841,14 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     private static bool LeavesTheSite(HttpResponse response) =>
         response.Headers.Location is [{ } location] && Uri.TryCreate(location, UriKind.Absolute, out var url) && UrlOf(response.HttpContext.Request) is { } here && SameHost(url, here);
 
-    /// <summary>Whether an exception gets the site's answer: not one of a visitor who left, nor one too late to answer.</summary>
-    private static bool Handles(HttpContext context, Exception exception) =>
-        !context.Response.HasStarted && !(exception is OperationCanceledException && context.RequestAborted.IsCancellationRequested);
+    /// <summary>
+    /// Whether an exception gets the site's answer: not one of a visitor who left (a cancellation, or the page's
+    /// timeout at the same moment), nor one too late to answer.
+    /// </summary>
+    internal static bool Handles(HttpContext context, Exception exception) =>
+        !context.Response.HasStarted
+        && !(exception is OperationCanceledException && context.RequestAborted.IsCancellationRequested)
+        && !(exception is PageTimeoutException && context.RequestAborted.IsCancellationRequested);
 
     private async Task FailAsync(HttpContext context, SiteRequest request, Exception exception)
     {
@@ -865,10 +920,10 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
     }
 
-    /// <summary>500, or 503 while the database is restarting or out of reach: crawlers and caches come back later.</summary>
+    /// <summary>500, or 503 while the database is restarting or out of reach, or the page view ran out of its time: crawlers and caches come back later.</summary>
     private int StatusOf(HttpContext context, Exception exception)
     {
-        if (!storage.IsUnavailable(exception) && exception is not ProblemException { Problem.Code: ProblemCode.Unavailable })
+        if (exception is not PageTimeoutException && !storage.IsUnavailable(exception) && exception is not ProblemException { Problem.Code: ProblemCode.Unavailable })
         {
             return StatusCodes.Status500InternalServerError;
         }

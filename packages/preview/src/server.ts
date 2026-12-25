@@ -899,7 +899,7 @@ export function redirectOfRequest(
 /** `previewSessionOf` for a request: its cookies, and the slot it names (`requestedPreviewSlot`). */
 export function previewSessionOfRequest(
   request: Request,
-  options: Pick<PreviewOptions, "baseUrl" | "fetch">,
+  options: Pick<PreviewOptions, "baseUrl" | "fetch" | "timeoutMs">,
 ): Promise<{ token: string; session: PreviewSession } | null> {
   return previewSessionOf(request.headers.get("cookie"), { ...options, slot: requestedPreviewSlot(request), selector: readsPreviewSelector(request) });
 }

@@ -59,7 +59,7 @@ Example/
 - As built (M10-C1): `--frontend astro` writes `web/` as the Astro starter instead (the template's `web-astro/`,
   renamed): `output: "server"` on `@astrojs/node` (`npm run build && npm start`), `src/middleware.ts` exporting
   `aroniaMiddleware(cms)`, the catch-all `src/pages/[...path].astro` (`resolvePage`, the template registry,
-  `pageHead`/`seoHead`), `src/pages/404.astro`, a layout with `SeoHead` and `AroniaPreview`, the `page` template with
+  `pageHead`/`seoHead`), `src/pages/404.astro` and `src/pages/500.astro` (the error page, on demand, which reads nothing as reading from the CMS may be what failed), a layout with `SeoHead` and `AroniaPreview`, the `page` template with
   `editableFor` and `RichText`, `App.Locals` typed in `src/env.d.ts`, and `astro check` on TypeScript 6 (`npm run
   typecheck`; `@astrojs/check` doesn't run on TypeScript 7 yet). `aronia.json` names it as it names the TanStack
   front end (codegen into `web/src/aronia.gen.ts`, preview on port 5181, `dev.web`); the AppHost runs it with

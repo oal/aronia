@@ -33,6 +33,16 @@
             await gate.PassAsync(Request.HttpContext);
             _passed = true;
         }
+        // A template's own read given the page's token (?own-token), and an app's own wait given it (?raw-token), whose
+        // OperationCanceledException Blazor ignores.
+        if (Request.HttpContext.Request.Query.ContainsKey("own-token"))
+        {
+            await Site.Query<Story>().Take(1).ToListAsync(Request.CancellationToken);
+        }
+        if (Request.HttpContext.Request.Query.ContainsKey("raw-token"))
+        {
+            await Task.Delay(Timeout.Infinite, Request.CancellationToken);
+        }
         if (Entry.Heading == "Search")
         {
             _found = Request.HttpContext.Request.Query["mode"].FirstOrDefault() is { Length: > 0 } mode

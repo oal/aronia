@@ -19,9 +19,14 @@
         <a rel="next" href="?after=@Uri.EscapeDataString(next)">More</a>
     }
 }
+@if (_caught)
+{
+    <p id="caught">The stories took too long.</p>
+}
 
 @code {
     private EntryPage<Story>? _stories;
+    private bool _caught;
 
     // What was read after the first render counts: it is asked when the page is done.
     protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
@@ -57,6 +62,22 @@
             return;
         }
         var stories = Site.Query<Story>().OrderBy(s => s.Rank).Take(2);
-        _stories = await (query["after"].FirstOrDefault() is { } cursor ? stories.After(cursor) : stories).ToPageAsync();
+        var reading = (query["after"].FirstOrDefault() is { } cursor ? stories.After(cursor) : stories).ToPageAsync();
+        if (query.ContainsKey("caught"))
+        {
+            // A template that catches the page's time limit itself and goes on: its answer is still not kept.
+            try
+            {
+                _stories = await reading;
+            }
+            catch (Aronia.Reading.PageTimeoutException)
+            {
+                _caught = true;
+            }
+        }
+        else
+        {
+            _stories = await reading;
+        }
     }
 }
