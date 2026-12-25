@@ -78,8 +78,12 @@ with the type and field keys inlined (manifest identifiers), so the partial expr
 `published_documents_listing` apply; with a fallback chain it reads `DISTINCT ON (entry_id)` over the chain's locales
 first, then filters and sorts. Keyset predicates expand to `(k1 after v1) OR (k1 = v1 AND k2 after v2) … OR (… AND id >
 last)` with Postgres's null placement, so index scans serve both directions. A test checks with `EXPLAIN` that the
-listing, sorted and containment filters use their indexes. The engine names its source (`ReadSource`), and storage
-turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
+listing, sorted and containment filters use their indexes. **A listing is sorted and cut before its documents are
+written out:** the statement orders and limits the rows, and only then turns the page's documents into the answer (whole,
+or cut to a selection's fields). A sort no index gives (a preview stack, `updatedAt`, a fallback chain) still reads every
+match to order it, but doesn't write out every match's document. Both providers do this.
+
+The engine names its source (`ReadSource`), and storage turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
 
 **Preview reads** run the same queries over the published rows plus the stack's layers, taking the highest-priority
 row per entry (the sketch; the built form follows):

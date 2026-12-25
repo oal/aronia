@@ -1,12 +1,14 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Search;
 using Aronia.Testing;
+using Aronia.TestModel;
 
 namespace Aronia.IntegrationTests;
 
@@ -32,7 +34,7 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
     {
         Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the latency harness (docs/perf/m4.md).");
         var ct = TestContext.Current.CancellationToken;
-        await using var host = await Hosts.StartAsync();
+        await using var host = await AroniaTestHost.StartAsync<BilingualTestModel>(cms => cms.AddSite<BilingualMainSite>().AddSite<DocsSite>());
         var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
         var drafted = new List<string>();
         for (var i = 0; i < 20; i++)
@@ -42,6 +44,7 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
         }
         var seeded = Stopwatch.StartNew();
         _sections = await SeedAsync(host, Guid.Parse(root), Size, Sections, ct);
+        await SeedVariantsAsync(host, ct);
         await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(ct);
         await ExecuteAsync(host, "ANALYZE", ct);
         var seedTime = seeded.Elapsed;
@@ -71,6 +74,12 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
             ("listing: newest 20", () => "entries?site=main&type=landingPage&limit=20&select=heading", null),
             ("listing: filtered and sorted on an indexed field", () => $"entries?site=main&type=landingPage&where[readingMinutes][gte]={random.Next(0, 590)}&sort=readingMinutes&limit=20&select=heading", null),
             ("listing: children of a section", () => $"entries?site=main&type=landingPage&where[parent]={SectionId(random.Next(1, Sections + 1))}&sort=title&limit=20&select=heading", null),
+            // nb falls back to en: half the pages have an nb variant, so each listing merges the two locales.
+            ("listing in nb: newest 20", () => "entries?site=main&locale=nb&type=landingPage&limit=20", null),
+            ("listing in nb: newest 20, selected", () => "entries?site=main&locale=nb&type=landingPage&limit=20&select=heading", null),
+            ("listing over all types: newest 20", () => "entries?site=main&limit=20", null),
+            // No index gives this order.
+            ("listing: recently updated 20", () => "entries?site=main&type=landingPage&sort=-updatedAt&limit=20&select=heading", null),
             ("tree: root, depth 1", () => "sites/main/tree?depth=1&select=heading", null),
             ("batch: resolve + listing", () => "batch?q=" + batch.Replace("PATH", Uri.EscapeDataString(AnyPage()), StringComparison.Ordinal), null),
             ("search: a common and a rare word", () => $"search?site=main&q=page%20{random.Next(1, Size + 1)}&limit=10&select=heading", null),
@@ -78,6 +87,7 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
             ("preview resolve (a drafted page)", () => $"sites/main/resolve?path=/real-{random.Next(0, 10)}", token),
             ("preview listing: filtered and sorted", () => $"entries?site=main&type=landingPage&where[readingMinutes][gte]={random.Next(0, 590)}&sort=readingMinutes&limit=20&select=heading", token),
             ("preview listing: newest 20", () => "entries?site=main&type=landingPage&limit=20&select=heading", token),
+            ("preview listing in nb: newest 20", () => "entries?site=main&locale=nb&type=landingPage&limit=20&select=heading", token),
             ("overlapping stack: resolve (a merged page)", () => $"sites/main/resolve?path=/real-{random.Next(0, 5)}", stack),
             ("overlapping stack: resolve (a page)", () => $"sites/main/resolve?path={Uri.EscapeDataString(AnyPage())}", stack),
             ("overlapping stack: listing filtered and sorted", () => $"entries?site=main&type=landingPage&where[readingMinutes][gte]={random.Next(0, 590)}&sort=readingMinutes&limit=20&select=heading", stack),
@@ -171,7 +181,7 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
                 FROM seed_pages p, LATERAL (SELECT jsonb_build_object(
                     'id', p.id, 'type', 'landingPage', 'locale', 'en',
                     'sys', jsonb_build_object('site', 'main', 'version', p.id, 'status', 'published', 'title', p.title, 'url', p.path,
-                        'createdAt', '2027-01-01T00:00:00Z', 'updatedAt', '2027-01-01T00:00:00Z', 'publishedAt', '2027-01-01T00:00:00Z',
+                        'createdAt', '2027-01-01T00:00:00Z', 'updatedAt', timestamptz '2027-01-01T00:00:00Z' - make_interval(secs => (p.n * 7919) % 100003), 'publishedAt', '2027-01-01T00:00:00Z',
                         'firstPublishedAt', '2027-01-01T00:00:00Z', 'parent', p.parent, 'requestedLocale', 'en'),
                     'fields', jsonb_build_object('slug', CASE WHEN p.section = 0 THEN 's' || p.n ELSE 'p' || (p.n - {sectionCount}) END, 'heading', p.title,
                         'summary', CASE WHEN p.n % 7 = 0 THEN NULL ELSE 'A summary of ' || p.title END, 'readingMinutes', p.n % 600,
@@ -192,6 +202,22 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
         return [.. ids];
     }
 
+    /// <summary>
+    /// An nb variant of every other seeded page (its document and route), so that a read in nb, which falls back to en, has both
+    /// locales to choose between.
+    /// </summary>
+    internal static Task SeedVariantsAsync(AroniaTestHost host, CancellationToken ct) => ExecuteAsync(host, """
+        SET search_path = aronia;
+        INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, doc, schema_hash, published_at, etag, parent_id, sort_key)
+            SELECT d.site_id, d.entry_id, 'nb', d.type, d.visibility, v.doc, d.schema_hash, d.published_at, md5(v.doc::text), d.parent_id, d.sort_key
+            FROM published_documents d,
+            LATERAL (SELECT jsonb_set(jsonb_set(jsonb_set(d.doc, '{locale}', '"nb"'), '{sys,requestedLocale}', '"nb"'),
+                '{fields,heading}', to_jsonb('Side ' || (d.doc -> 'fields' ->> 'heading'))) AS doc) v
+            WHERE d.locale = 'en' AND d.doc -> 'sys' ->> 'url' ~ '^/s[0-9]+/p[0-9]*[02468]$';
+        INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+            SELECT site_id, 'nb', doc -> 'sys' ->> 'url', entry_id, 'canonical', now() FROM published_documents WHERE locale = 'nb' AND doc -> 'sys' ->> 'url' ~ '^/s[0-9]+/p[0-9]*[02468]$';
+        """, ct);
+
     internal static async Task ExecuteAsync(AroniaTestHost host, string sql, CancellationToken ct)
     {
         await using var connection = new NpgsqlConnection(host.ConnectionString);
@@ -199,6 +225,33 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
         await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 600 };
         await command.ExecuteNonQueryAsync(ct);
     }
+}
+
+/// <summary>The test model with a Norwegian locale on the main site, which falls back to English.</summary>
+internal sealed class BilingualTestModel : IContentModel
+{
+    private static readonly Lazy<ContentModel> Built = new(() =>
+    {
+        var manifest = JsonNode.Parse(TestModel.TestModel.Model.ManifestJson)!.AsObject();
+        var main = manifest["sites"]!.AsArray().Single(site => (string?)site!["id"] == "main")!;
+        main["locales"] = new JsonArray("en", "nb");
+        main["urlStrategy"] = "localePrefixExceptDefault";
+        var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
+        manifest["hash"] = hash;
+        var sites = TestModel.TestModel.Model.Sites.Select(site => site.Id == "main" ? Main : site).ToList();
+        return new ContentModel(manifest.ToJsonString(), hash, TestModel.TestModel.Model.Types, sites);
+    });
+
+    private static SiteDefinition Main => new("main", ["en", "nb"], UrlStrategy.LocalePrefixExceptDefault,
+        new Dictionary<string, IReadOnlyList<string>> { ["en"] = [], ["nb"] = ["en"] });
+
+    public static ContentModel Model => Built.Value;
+}
+
+/// <summary>The main site of <see cref="BilingualTestModel"/>.</summary>
+internal sealed class BilingualMainSite : ISite
+{
+    public static SiteDefinition Definition => BilingualTestModel.Model.Sites.Single(site => site.Id == "main");
 }
 
 /// <summary>
