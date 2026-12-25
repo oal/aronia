@@ -253,8 +253,11 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         await ExecuteAsync("UPDATE jobs SET state = $3, updated_at = $2 WHERE name = $1", ct, Sql.Text(name), Sql.Time(now), Sql.NullableJsonb(state)).ConfigureAwait(false);
 
     public async ValueTask<bool> TakeScheduledSlotAsync(string name, DateTimeOffset now, DateTimeOffset? next, CancellationToken ct) =>
-        await ExecuteAsync("UPDATE jobs SET next_run_at = $3, updated_at = $2 WHERE name = $1 AND next_run_at <= $2",
-            ct, Sql.Text(name), Sql.Time(now), Sql.Time(next)).ConfigureAwait(false) == 1;
+        (await WriteListAsync("""
+            UPDATE jobs SET next_run_at = $3, updated_at = $2
+            WHERE name = $1 AND next_run_at <= $2
+            RETURNING NOT EXISTS (SELECT 1 FROM job_runs WHERE job = $1 AND state = 'queued' AND trigger = 'schedule')
+            """, r => r.GetBoolean(0), ct, Sql.Text(name), Sql.Time(now), Sql.Time(next)).ConfigureAwait(false)).FirstOrDefault();
 
     private const string RunColumns =
         "id, job, concurrency_key, trigger, state, actor, attempts, not_before, lease_until, started_at, heartbeat_at, finished_at, result, error, created_at, input, key";

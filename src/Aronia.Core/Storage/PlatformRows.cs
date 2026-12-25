@@ -321,7 +321,11 @@ public interface IPlatformStore
     /// <summary>Keeps a job's state for its next run (a job the scheduler registered; nothing otherwise).</summary>
     ValueTask SetJobStateAsync(string name, JsonObject? state, DateTimeOffset now, CancellationToken ct);
 
-    /// <summary>Moves a due job's schedule to <paramref name="next"/>; true when this caller took the slot (so it queues the run).</summary>
+    /// <summary>
+    /// Moves a due job's schedule to <paramref name="next"/>; true when this caller should queue the run: the slot was
+    /// due and no scheduled run of the job is waiting to start. A due slot with a scheduled run still queued moves the
+    /// schedule on and returns false, so a slow job's slots don't pile up.
+    /// </summary>
     ValueTask<bool> TakeScheduledSlotAsync(string name, DateTimeOffset now, DateTimeOffset? next, CancellationToken ct);
 
     ValueTask InsertJobRunAsync(JobRunRow run, CancellationToken ct);

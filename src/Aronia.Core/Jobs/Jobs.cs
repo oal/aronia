@@ -274,7 +274,7 @@ public sealed class JobOptions
     /// <summary>How long a claimed run's lease lasts between heartbeats (default 1 minute).</summary>
     public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(1);
 
-    /// <summary>The most runs one worker runs at once (default 4).</summary>
+    /// <summary>The most runs in progress at once in this process (default 4).</summary>
     public int MaxConcurrent { get; set; } = 4;
 }
 
@@ -331,6 +331,9 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
     public JobRegistration? Find(string name) => _jobs.GetValueOrDefault(name);
 
     private TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // One worker's slots for the whole process: the loop's runs and direct RunPendingAsync calls share them.
+    private readonly SemaphoreSlim _slots = new(Math.Max(1, options.MaxConcurrent));
 
     /// <summary>Completes when a run is queued in this process (the loop then runs it without waiting for its interval).</summary>
     public Task Woken => Volatile.Read(ref _wake).Task;
@@ -438,8 +441,60 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         new(Guid.CreateVersion7(now), job.Definition.Name, job.ConcurrencyKey, trigger, JobRunStates.Queued, actor, 0, now, null, null, null, null, null, null, now);
 
     /// <summary>
-    /// Runs queued runs until none is runnable, at most <see cref="JobOptions.MaxConcurrent"/> at once. Returns how many
-    /// finished (succeeded, failed or requeued for a retry).
+    /// One turn of the worker loop: starts the next runnable run if a slot is free (at most
+    /// <see cref="JobOptions.MaxConcurrent"/> runs are in progress in this process, across every caller), and returns
+    /// its task. Null when nothing is runnable, every slot is taken, or this host doesn't take work now.
+    /// </summary>
+    public Task<Task?> StartNextAsync(CancellationToken cancellationToken = default) => StartNextAsync(false, cancellationToken);
+
+    private async Task<Task?> StartNextAsync(bool waitForSlot, CancellationToken cancellationToken)
+    {
+        if (!AcceptsWork || !await AllowedAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+        if (waitForSlot)
+        {
+            await _slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else if (!_slots.Wait(0))
+        {
+            return null;
+        }
+        try
+        {
+            await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            var run = await session.Platform.ClaimJobRunAsync(clock, options.Lease, cancellationToken).ConfigureAwait(false);
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            if (run is null)
+            {
+                _slots.Release();
+                return null;
+            }
+            return RunInSlotAsync(run, cancellationToken);
+        }
+        catch
+        {
+            _slots.Release();
+            throw;
+        }
+    }
+
+    private async Task RunInSlotAsync(JobRunRow run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ExecuteAsync(run, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _slots.Release();
+        }
+    }
+
+    /// <summary>
+    /// Runs queued runs until none is runnable, at most <see cref="JobOptions.MaxConcurrent"/> at once in the process.
+    /// Returns how many finished (succeeded, failed or requeued for a retry).
     /// </summary>
     public async Task<int> RunPendingAsync(CancellationToken cancellationToken = default)
     {
@@ -450,19 +505,12 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             return 0;
         }
         var running = new List<Task>();
-        var max = Math.Max(1, options.MaxConcurrent);
         while (!cancellationToken.IsCancellationRequested)
         {
-            JobRunRow? run = null;
-            if (running.Count < max && AcceptsWork)
+            var started = await StartNextAsync(waitForSlot: true, cancellationToken).ConfigureAwait(false);
+            if (started is not null)
             {
-                await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-                run = await session.Platform.ClaimJobRunAsync(clock, options.Lease, cancellationToken).ConfigureAwait(false);
-                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            if (run is not null)
-            {
-                running.Add(ExecuteAsync(run, cancellationToken));
+                running.Add(started);
                 continue;
             }
             if (running.Count == 0)

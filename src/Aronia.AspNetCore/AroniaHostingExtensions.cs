@@ -525,14 +525,24 @@ internal sealed partial class SearchIndexService(
 internal static class WorkerLoop
 {
     /// <summary>Waits; false when the host is stopping.</summary>
-    public static async Task<bool> WaitAsync(TimeSpan interval, TimeProvider clock, Aronia.Storage.IWakeSignals signals, string channel, Task? local, CancellationToken stoppingToken)
+    public static async Task<bool> WaitAsync(TimeSpan interval, TimeProvider clock, Aronia.Storage.IWakeSignals signals, string channel, Task? local, CancellationToken stoppingToken,
+        IReadOnlyCollection<Task>? also = null)
     {
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         try
         {
             var delay = Task.Delay(interval, clock, wait.Token);
             var signal = signals.WaitAsync(channel, wait.Token);
-            await Task.WhenAny(local is null ? [delay, signal] : [delay, signal, local]).ConfigureAwait(false);
+            var waits = new List<Task>(2 + (local is null ? 0 : 1) + (also?.Count ?? 0)) { delay, signal };
+            if (local is not null)
+            {
+                waits.Add(local);
+            }
+            if (also is not null)
+            {
+                waits.AddRange(also);
+            }
+            await Task.WhenAny(waits).ConfigureAwait(false);
         }
         finally
         {
@@ -542,7 +552,11 @@ internal static class WorkerLoop
     }
 }
 
-/// <summary>The jobs loop (the <c>worker</c> role, with <c>Aronia:Jobs:Enabled</c>): queues due jobs and runs queued runs.</summary>
+/// <summary>
+/// The jobs loop (the <c>worker</c> role, with <c>Aronia:Jobs:Enabled</c>): each turn queues due jobs and starts queued
+/// runs while slots are free, then waits for a run to end, a wake, or the interval. Stopping cancels the runs and waits
+/// for them to unwind.
+/// </summary>
 internal sealed partial class JobService(
     Aronia.Jobs.JobScheduler scheduler,
     IOptions<AroniaHostOptions> options,
@@ -558,25 +572,61 @@ internal sealed partial class JobService(
         {
             return;
         }
-        while (!stoppingToken.IsCancellationRequested)
+        var running = new List<Task>();
+        try
         {
-            var woken = scheduler.Woken;
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                await scheduler.RunDueAsync(stoppingToken).ConfigureAwait(false);
-                log.Succeeded();
+                var woken = scheduler.Woken;
+                try
+                {
+                    for (var i = running.Count - 1; i >= 0; i--)
+                    {
+                        if (running[i].IsCompleted)
+                        {
+                            var done = running[i];
+                            running.RemoveAt(i);
+                            await done.ConfigureAwait(false);
+                        }
+                    }
+                    await scheduler.QueueDueAsync(stoppingToken).ConfigureAwait(false);
+                    while (await scheduler.StartNextAsync(stoppingToken).ConfigureAwait(false) is { } run)
+                    {
+                        running.Add(run);
+                    }
+                    log.Succeeded();
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    log.Failed(ex);
+                }
+                if (!await WorkerLoop.WaitAsync(scheduler.Options.Interval, clock, signals, Aronia.Storage.WakeChannels.Jobs, woken, stoppingToken, running)
+                    .ConfigureAwait(false))
+                {
+                    break;
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        }
+        finally
+        {
+            foreach (var run in running)
             {
-                return;
-            }
-            catch (Exception ex)
-            {
-                log.Failed(ex);
-            }
-            if (!await WorkerLoop.WaitAsync(scheduler.Options.Interval, clock, signals, Aronia.Storage.WakeChannels.Jobs, woken, stoppingToken).ConfigureAwait(false))
-            {
-                return;
+                try
+                {
+                    await run.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    // The host is stopping and the run saw its token.
+                }
+                catch (Exception ex)
+                {
+                    log.Failed(ex);
+                }
             }
         }
     }
