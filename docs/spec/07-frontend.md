@@ -1248,7 +1248,7 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
   what the cache kept: a page that turns out not to be cacheable (`private`, a cookie, an error) is its own visitor's, and the others render their own.
   A page read before a publish isn't kept, so those waiting render it again, one for all of them. A request waits for at most two renders (the one it
   found and one that took it over) and two seconds in all, then renders alone. They go on without a render that fails, or that has run
-  two seconds (a later request then takes its place); when its visitor leaves, one of them takes it over. A page whose last render couldn't be kept isn't
+  two seconds (a later request then takes its place); when its visitor leaves, the page isn't kept (it may lack what their leaving canceled) and one of them takes it over. A page whose last render couldn't be kept isn't
   waited for. A campaign link waits, and never renders for others; previews, visitors with groups, signed-in users, `HEAD` requests and other host
   names never wait.
 - **Publishing** drops the pages that read what changed, on every host, usually within milliseconds: each host follows the event log. It is at most about two seconds where
@@ -2468,7 +2468,7 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   renders are under way, bounded (20 000 tags); when that is full, the renders under way are refused rather than
   keeping a possibly stale page. GETs that arrive while another renders the page at the same host and key wait for it, at most two renders and two
   seconds in all (none with `ttlMs: 0`), and
-  are answered only by what the cache kept: an answer that can't be kept (not 200, untagged, `private`, `no-store`, a cookie, too large) is never
+  are answered only by what the cache kept: an answer that can't be kept (not 200, untagged, `private`, `no-store`, a cookie, too large, its visitor left) is never
   another's, and releases them as soon as its headers say so. They render their own when the render fails or is slow (a later request takes a slow one's
   place), one of them takes over when its visitor leaves or a purge made it stale, and a page whose last render couldn't be kept isn't waited for.
   `HEAD` requests and bypassed ones never wait. Nothing is kept per key once a render ends (refusals are hashes in a table of fixed size). A kept page's

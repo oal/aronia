@@ -532,7 +532,9 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         const pageSite = siteOf(fullTags) ?? siteOf(shippedTags);
         const stale = purgedSince(ticket, tags, pageSite);
         again = stale;
-        if (body.byteLength <= maxBytes / 4 && !stale && (pages.has(storeKey) || makeRoom(url.pathname))) {
+        // A visitor who left may have canceled something the page needed, and the app rendered on without it.
+        const left = request.signal.aborted;
+        if (body.byteLength <= maxBytes / 4 && !stale && !left && (pages.has(storeKey) || makeRoom(url.pathname))) {
           const stored = new Headers(response.headers);
           if (shippedTags.length > 0) stored.set(tagHeader, shippedTags.join(","));
           else stored.delete(tagHeader);

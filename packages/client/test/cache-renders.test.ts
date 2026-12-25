@@ -237,6 +237,22 @@ describe("renders shared by requests at once", () => {
     expect(page.renders).toBe(2);
   });
 
+  it("doesn't keep what was rendered for a visitor who left", async () => {
+    const cache = createTagCache();
+    const leaving = new AbortController();
+    // The app swallows the canceled read, and answers 200 without what it would have shown.
+    const page = held((n) => new Response(n === 1 ? "partial" : `v${n}`, { headers: PAGE }));
+    const first = ask(cache, page.render, undefined, { signal: leaving.signal });
+    const others = [1, 2, 3].map(() => ask(cache, page.render));
+    await settle();
+    leaving.abort();
+    page.release();
+    await first;
+    expect(await texts(others)).toEqual(["v2", "v2", "v2"]);
+    expect(await texts([ask(cache, page.render)])).toEqual(["v2"]);
+    expect(page.renders).toBe(2);
+  });
+
   it("goes on without a slow render, and lets a later request take its place", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const cache = createTagCache();

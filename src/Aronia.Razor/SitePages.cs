@@ -657,13 +657,14 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// What keeps a finished page once its response has started; null for a page that isn't kept. A page is, if any shared cache may keep it, for as
     /// long as its <c>Cache-Control</c> says, and nothing it read was purged meanwhile. Not one that sets a cookie, has a <c>nonce</c> (the header
     /// that names it is new in every answer), varies by something its key doesn't have, shows search results (the search index follows a
-    /// publish later than its purge does), or where a read threw.
+    /// publish later than its purge does), or where a read threw. Nor one whose visitor left meanwhile: what a template awaited with their token was
+    /// canceled, which Blazor lets pass, and the page lacks it.
     /// </summary>
     private Action? Keepable(HttpContext context, SiteRequest request, PageKeeping keeping, ReadOnlyMemory<byte> html, string varies)
     {
         var headers = context.Response.Headers;
         var before = keeping.Before.TryGetValue("Vary", out var early) ? early.ToString() : "";
-        if (context.Response.StatusCode != StatusCodes.Status200OK || request.Site.Personal || request.Site.Searched || request.Site.Failed || !request.Site.Cacheable || !PageCache.CoversVary(varies, before)
+        if (context.RequestAborted.IsCancellationRequested || context.Response.StatusCode != StatusCodes.Status200OK || request.Site.Personal || request.Site.Searched || request.Site.Failed || !request.Site.Cacheable || !PageCache.CoversVary(varies, before)
             || Lifetime(headers) is null || request.Site.CacheTags is not { Count: > 0 } tags || PageCache.HasNonce(html.Span))
         {
             return null;

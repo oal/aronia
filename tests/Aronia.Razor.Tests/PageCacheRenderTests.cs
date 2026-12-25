@@ -380,6 +380,25 @@ public sealed class PageCacheRenderTests
     }
 
     [Fact]
+    public async Task What_a_visitors_leaving_cut_short_is_kept_for_nobody()
+    {
+        await using var started = await StartAsync();
+        // The default hold is canceled as the visitor leaves. Blazor lets that pass, and the page renders on without what came after it.
+        using var client = new HttpClient(started.Host.CreateHandler());
+        using var leaving = new CancellationTokenSource();
+        var leader = Task.Run(() => client.GetAsync("https://www.example.com/en/gated", leaving.Token));
+        await UntilAsync(() => started.Gate.Renders == 1);
+        var waiters = await WaitersAsync(started);
+        await leaving.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => leader);
+        Assert.All(await Task.WhenAll(waiters), r => Assert.Contains("All of it", r.Text, StringComparison.Ordinal));
+        Assert.Equal(2, started.Gate.Renders);
+        Assert.Contains("All of it", (await Get(started)).Text, StringComparison.Ordinal);
+        Ended(started);
+    }
+
+    [Fact]
     public async Task A_slow_render_is_gone_on_without()
     {
         await using var started = await StartAsync();

@@ -11,6 +11,10 @@
 {
     <p>@found results</p>
 }
+@if (_passed)
+{
+    <p id="passed">All of it</p>
+}
 @if (_read is { } read)
 {
     <p id="read">@read</p>
@@ -19,6 +23,7 @@
 @code {
     private int? _found;
     private string? _read;
+    private bool _passed;
 
     protected override async Task OnInitializedAsync()
     {
@@ -26,6 +31,7 @@
         if (Request.HttpContext.RequestServices.GetService<RenderGate>() is { } gate)
         {
             await gate.PassAsync(Request.HttpContext);
+            _passed = true;
         }
         if (Entry.Heading == "Search")
         {
