@@ -758,7 +758,11 @@ comes due.
     `baseRevision`, `changeset`/`target`) writes the version's values for its part as one patch through
     `entries.update`'s path, so forking, field permissions, validation, conflict checks and the undo call are the
     same as for any edit. Fields the version doesn't hold (added since) and placement stay as they are; a singleton's
-    key never changes. Restoring is a draft write: nothing is published or changed in place.
+    key never changes. Restoring is a draft write: nothing is published or changed in place. It checks the entry and
+    the actor's site in the layer the write goes to first, answering `not_found`/`entry` for any failure there as
+    for an id that doesn't exist, whatever version or fields are named; then the version (`not_found`/`version`), then
+    the fields (`usage`/`unknownField`). `entries.diff`, `entries.replacePart` and `entries.update` keep the same
+    order, and a dry run answers as the call does.
 
 ## Sharing fields between types
 

@@ -459,14 +459,13 @@ internal sealed class RestoreVersionHandler : IOperationHandler<RestoreVersion, 
 {
     public async ValueTask<EntryWriteResult> Handle(RestoreVersion op, OperationContext ctx, CancellationToken ct)
     {
-        // Versions are immutable and an entry's type never changes, so both are read before the write takes its locks.
-        var head = await ctx.Content.GetEntryAsync(op.Entry.Id, ct).ConfigureAwait(false);
-        var type = head is null ? null : ctx.Schema.FindType(head.Type);
-        if (head is null || type is null)
-        {
-            throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{op.Entry.Id}'.");
-        }
-        var version = await Checkpoints.GetAsync(ctx, head.Id, op.Version, ct).ConfigureAwait(false);
+        // The target layer decides whether the entry is there (one created in a changeset exists only there), so it is
+        // resolved first. The entry, then its version, then the fields are checked: a site or entry refusal says
+        // nothing about the version or the fields.
+        var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
+        var type = loaded.Type;
+        var version = await Checkpoints.GetAsync(ctx, loaded.Entry.Id, op.Version, ct).ConfigureAwait(false);
         var invariant = version.Locale == PartRow.Invariant;
         var part = type.Part(invariant);
         var held = Checkpoints.ReadFields(ctx, type, version, defaults: false);
