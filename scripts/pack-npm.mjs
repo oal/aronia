@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Packs the @aronia-cms/* npm packages at one version (docs/spec/02-architecture.md, "One version for everything"): every
 // package's version is stamped with the version given, the same one `dotnet pack -p:Version=` stamps on the NuGet
-// packages and the template pins, and `pnpm pack` turns each `workspace:*` dependency into that version. The
-// package.json files are restored afterwards, so no tracked file changes. Each package gets the repository's LICENSE
+// packages and the template pins, and each `workspace:` dependency becomes that version (here, as `pnpm pack` would, so
+// that a copy of the tree without node_modules packs too: scripts/e2e-pack.sh). The package.json files are restored
+// afterwards, so no tracked file changes. Each package gets the repository's LICENSE
 // (MPL-2.0) for the pack and loses it again. Nothing is packed while a package has no `dist` or one of its source maps
 // doesn't carry its sources (`inlineSources` in its tsconfig.build.json): only `dist` is published, so a map pointing
 // at `src/` would point at nothing. The CLI's wrapper (`aronia-cms`) gets its platform packages as optional
@@ -54,6 +55,14 @@ try {
     json.version = version;
     if (json.name === "aronia-cms") {
       json.optionalDependencies = Object.fromEntries(Object.keys(PLATFORMS).map((key) => [`@aronia-cms/cli-${key}`, version]));
+    }
+    for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
+      for (const [name, range] of Object.entries(json[field] ?? {})) {
+        if (!range.startsWith("workspace:")) continue;
+        const prefix = { "workspace:*": "", "workspace:^": "^", "workspace:~": "~" }[range];
+        if (prefix === undefined) throw new Error(`${json.name}: ${name} is "${range}"; only workspace:*, workspace:^ and workspace:~ are stamped`);
+        json[field][name] = prefix + version;
+      }
     }
     writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
   }

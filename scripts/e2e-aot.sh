@@ -19,6 +19,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 PG_PORT="${ARONIA_E2E_AOT_PG_PORT:-55451}"
 CMS_PORT="${ARONIA_E2E_AOT_CMS_PORT:-5202}"
 CONTAINER="aronia-e2e-aot-pg-$$"
@@ -61,13 +62,22 @@ mkdir -p "$WORK"
 cd "$ROOT"
 
 step "Publishing the sample host as native AOT"
-build_retry "$ROOT" "$WORK/publish.log" bash -c 'rm -rf samples/Example.Cms/obj/Release/net10.0/linux-x64/native && exec dotnet publish samples/Example.Cms -p:ExampleAot=true -warnaserror -o "$1"' _ "$WORK/host" \
+publish_args aot
+# The native compiler runs again, so that its warnings show.
+NATIVE=samples/Example.Cms/obj/Release/net10.0/linux-x64/native
+if prebuilt; then NATIVE=artifacts/e2e-build/aot/obj/Example.Cms/release/native; fi
+build_retry "$ROOT" "$WORK/publish.log" bash -c 'rm -rf "$1" && exec dotnet publish samples/Example.Cms -p:ExampleAot=true -warnaserror -o "$2" "${@:3}"' _ "$NATIVE" "$WORK/host" "${PUBLISH_ARGS[@]}" \
   || { tail -30 "$WORK/publish.log" >&2; fail "the AOT publish failed"; }
+[[ -d "$NATIVE" ]] || fail "the native compiler's output isn't at $NATIVE, so an old one wasn't removed and its warnings may be missing"
 if grep -E '(warning|error) IL[0-9]{4}' "$WORK/publish.log" >&2; then fail "the AOT publish has trim or AOT warnings"; fi
 BINARY="$WORK/host/Example.Cms"
 [[ -x "$BINARY" && ! -e "$WORK/host/Example.Cms.dll" ]] || fail "the publish isn't a native binary"
-build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
-  || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
+if prebuilt; then
+  require_built src/Aronia.Cli/bin/Debug/net10.0/aronia.dll
+else
+  build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
+fi
 ok "$(du -h "$BINARY" | cut -f1) binary, no trim or AOT warnings"
 
 step "Starting it and seeding it with the CLI"
@@ -146,6 +156,8 @@ CMS_PID=""
 export ARONIA_E2E_HOST_BINARY="$BINARY"
 if [[ "$STORAGE" == postgres ]]; then
   step "Sign-in, OAuth and MCP: scripts/e2e-mcp.sh on the binary"
+  # In the gate, e2e-mcp.sh may be running by itself at the same time: a work folder of this script's own.
+  if prebuilt; then export ARONIA_E2E_MCP_WORK="$WORK/mcp"; fi
   scripts/e2e-mcp.sh
 fi
 if [[ "${ARONIA_E2E_AOT_ADMIN:-1}" != 0 ]]; then

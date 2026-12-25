@@ -14,8 +14,10 @@ using Aronia.Content;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
+using Aronia.Schema;
 using Aronia.Storage;
 using Aronia.Testing;
+using Aronia.PropertyTests;
 using Aronia.TestModel;
 using Aronia.TestStorage;
 
@@ -166,6 +168,64 @@ public sealed class M10DFixTests
     private static HashSet<string> Upserted(IEnumerable<(JsonArray Items, TimeSpan Took)> pages) =>
         [.. pages.SelectMany(p => p.Items).Where(i => (string?)i!["kind"] == "upsert").Select(i => (string)i!["id"]!)];
 
+    /// <summary>
+    /// <paramref name="count"/> published landing pages below <paramref name="parent"/>: one the product publishes, and copies of
+    /// its rows written through the storage contract a hundred to a transaction, so both storages hold what publishing them would
+    /// (the store fills a document's parent, sort key and visibility from the placement and entry, and the find keys at commit).
+    /// Creating them one operation at a time took most of the test's time and proved nothing about the feed.
+    /// </summary>
+    private static async Task<List<string>> PublishedChildrenAsync(AroniaTestHost host, Guid parent, int count)
+    {
+        var template = await PublishedPageAsync(host, "page-0", parent);
+        var json = (await Database.ScalarTextAsync(host, "SELECT doc::text FROM aronia.published_documents WHERE entry_id = $1", template))!;
+        var schema = host.Services.GetRequiredService<SchemaRegistry>().View.Schema;
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using var reading = await storage.BeginAsync(Ct);
+        var content = reading.Content;
+        var entry = (await content.GetEntryAsync(template, Ct))!;
+        var part = Assert.Single(await content.GetPartsAsync(template, Ct));
+        var version = Assert.Single(await content.GetVersionsAsync([part.PublishedVersionId!.Value], Ct));
+        var placement = (await content.GetPlacementAsync(template, Ct))!;
+        var route = Assert.Single(await content.GetEntryRoutesAsync(template, Ct));
+        await reading.CommitAsync(Ct);
+        var ids = new List<string> { template.ToString() };
+        // A hundred to a transaction: a long one would hold back the event log for every test on the server.
+        foreach (var batch in Enumerable.Range(1, count - 1).Chunk(100))
+        {
+            await using var session = await storage.BeginAsync(Ct);
+            content = session.Content;
+            content.DeferWrites();
+            foreach (var i in batch)
+            {
+                var (id, versionId, slug) = (Guid.CreateVersion7(), Guid.CreateVersion7(), $"page-{i}");
+                var data = (JsonObject)version.Data.DeepClone();
+                (data["slug"], data["heading"]) = (slug, slug);
+                var document = JsonNode.Parse(json)!.AsObject();
+                var (sys, fields) = (document["sys"]!.AsObject(), document["fields"]!.AsObject());
+                (document["id"], sys["version"], sys["title"]) = (id.ToString(), versionId.ToString(), slug);
+                sys["url"] = ((string)sys["url"]!).Replace("page-0", slug, StringComparison.Ordinal);
+                (fields["slug"], fields["heading"]) = (slug, slug);
+
+                await content.InsertEntryAsync(entry with { Id = id }, Ct);
+                // The part is made before its version and then points at it, as publishing writes them.
+                await content.InsertPartAsync(part with { EntryId = id, PublishedVersionId = null }, Ct);
+                await content.InsertVersionAsync(version with { Id = versionId, EntryId = id, Data = data }, Ct);
+                await content.UpdatePartAsync(part with { EntryId = id, PublishedVersionId = versionId }, Ct);
+                // Keys after the template's ("V"), one per page: siblings never share one.
+                await content.UpsertPlacementAsync(placement with { EntryId = id, SortKey = $"b{i:D8}1", TreePath = $"{placement.TreePath[..^36]}{id}" }, Ct);
+                await content.InsertEntryRouteAsync(route with { EntryId = id, Path = route.Path.Replace("page-0", slug, StringComparison.Ordinal) }, Ct);
+                await content.UpsertPublishedDocumentAsync(new PublishedDocumentRow("main", id, "en", "landingPage", document.ToJsonString(), [$"e:{id}"],
+                    version.SchemaHash, part.PublishedAt!.Value)
+                {
+                    SortKeysJson = DocumentSortKeys.ToJson(schema, schema, "landingPage", fields, slug, "en"),
+                }, Ct);
+                ids.Add(id.ToString());
+            }
+            await session.CommitAsync(Ct);
+        }
+        return ids;
+    }
+
     [Fact]
     public async Task The_feed_names_a_large_moved_subtree_a_page_at_a_time()
     {
@@ -173,18 +233,16 @@ public sealed class M10DFixTests
         var root = await PublishedPageAsync(host, "home");
         var docs = await PublishedPageAsync(host, "docs", root);
         const int Pages = 5000;
-        var changeset = (await host.ExecuteAsync(new CreateChangeset { Title = "Many" })).Id;
-        var children = new List<string>();
-        for (var i = 0; i < Pages; i++)
-        {
-            children.Add((await CreateInAsync(host, changeset, $"page-{i}", docs)).ToString());
-        }
-        await host.ExecuteAsync(new PublishChangeset { Changeset = changeset });
+        var children = await PublishedChildrenAsync(host, docs, Pages);
+        // The copies are what publishing writes: the property suite's storage invariants hold for every one.
+        await new Invariants(host.ConnectionString, [.. children.Select(Guid.Parse), root, docs]).CheckAsync();
         var since = await M10C2FixTests.FeedEndAsync(host, "main");
 
         // One slug change moves every page below: one event naming 5000 descendants.
         await host.ExecuteAsync(new UpdateEntry { Entry = new EntryRef(docs), Set = new JsonObject { ["slug"] = "guides" } });
         await host.ExecuteAsync(new PublishEntry { Entry = new EntryRef(docs) });
+        var payload = (await Database.ScalarTextAsync(host, "SELECT payload::text FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1 ORDER BY position DESC LIMIT 1", docs))!;
+        Assert.Equal(children.Order(), JsonNode.Parse(payload)!["moved"]!.AsArray().Select(id => (string)id!).Order());
 
         const int Limit = 100;
         var pages = await FeedPagesAsync(host, since, Limit, p => Upserted(p).Count > Pages);

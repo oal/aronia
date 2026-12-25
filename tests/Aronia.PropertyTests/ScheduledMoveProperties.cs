@@ -179,7 +179,7 @@ public sealed class ScheduledMoveProperties
     [Fact]
     public async Task What_would_fail_when_it_is_due_is_refused_before()
     {
-        await Program.SampleAsync(
+        await Lanes.RunAsync(Iterations, programs => Program.SampleAsync(
             async program =>
             {
                 await using var host = program.Deeper
@@ -188,9 +188,9 @@ public sealed class ScheduledMoveProperties
                 await new Runner(host, program.Deeper ? "/c/" : "/").RunAsync(program.Steps);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Iterations,
+            iter: programs,
             threads: 1,
-            print: program => (program.Deeper ? "Products below /c\n" : "") + string.Join("\n", program.Steps.Select((step, i) => $"{i}: {Print(step)}")));
+            print: program => (program.Deeper ? "Products below /c\n" : "") + string.Join("\n", program.Steps.Select((step, i) => $"{i}: {Print(step)}"))));
     }
 
     private static string Print(ScheduleStep step) => step switch

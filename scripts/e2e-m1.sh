@@ -29,6 +29,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 PG_PORT="${ARONIA_E2E_PG_PORT:-55432}"
 CMS_PORT="${ARONIA_E2E_CMS_PORT:-5181}"
 WEB_PORT="${ARONIA_E2E_WEB_PORT:-3181}"
@@ -128,12 +129,16 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 cd "$ROOT"
 
-step "Building the .NET solution and the npm packages"
-build_retry "$ROOT" "$WORK/build.log" dotnet build Aronia.slnx -nologo -v q -clp:ErrorsOnly \
-  || { cat "$WORK/build.log" >&2; fail "the solution didn't build"; }
-pnpm install --frozen-lockfile --silent
-pnpm --filter "./packages/*" build >/dev/null
-ok "built"
+if prebuilt; then
+  require_built samples/Example.Cms/bin/Debug/net10.0/Example.Cms.dll src/Aronia.Cli/bin/Debug/net10.0/aronia.dll samples/web/dist/server/server.js
+else
+  step "Building the .NET solution and the npm packages"
+  build_retry "$ROOT" "$WORK/build.log" dotnet build Aronia.slnx -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/build.log" >&2; fail "the solution didn't build"; }
+  pnpm install --frozen-lockfile --silent
+  pnpm --filter "./packages/*" build >/dev/null
+  ok "built"
+fi
 
 step "Starting Postgres 18 ($CONTAINER on port $PG_PORT)"
 "$CONTAINER_CLI" rm -f "$CONTAINER" >/dev/null 2>&1 || true
@@ -262,7 +267,7 @@ QUERY="$(node -e 'console.log(encodeURIComponent(require(process.cwd() + "/sampl
 ok "a production host runs the registered document, refuses the same text sent ad hoc (403) and an unregistered id (404)"
 
 step "Building and starting the TanStack Start front end at $WEB"
-pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the front end didn't build"; }
+prebuilt || pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the front end didn't build"; }
 (
   cd samples/web
   NODE_ENV=production ARONIA_URL="$CMS" exec node node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js \
@@ -306,12 +311,7 @@ expect_missing "$WORK/prod-sitemap.xml" 'spring-2027-for-dealers' "the sitemap l
 
 step "Statistics: a browser reads a page and searches, a bot fetches the page twice (issue 254)"
 export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
-if [[ "$(node -p "require('$PLAYWRIGHT/node_modules/playwright-core/package.json').version" 2>/dev/null)" != "$PLAYWRIGHT_VERSION" ]]; then
-  mkdir -p "$PLAYWRIGHT"
-  [[ -f "$PLAYWRIGHT/package.json" ]] || echo '{"private":true}' >"$PLAYWRIGHT/package.json"
-  (cd "$PLAYWRIGHT" && npm install --no-audit --no-fund --no-save "playwright-core@$PLAYWRIGHT_VERSION") >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core failed"; }
-fi
-node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
+e2e_playwright "$PLAYWRIGHT" "$PLAYWRIGHT_VERSION" >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core and headless Chromium failed"; }
 READ="/journal/2026/layering-for-autumn-hikes"
 E2E_WEB="$PROD_WEB" E2E_READ="$READ" E2E_PLAYWRIGHT="$PLAYWRIGHT" node --input-type=module -e '
 import { createRequire } from "node:module";
@@ -698,8 +698,11 @@ mkdir -p "$WORK/Example.Model"
 # Add a field after PublishedOn in the copy of the Article type.
 sed -i 's#^\(    public required DateOnly PublishedOn { get; init; }\)$#\1\n\n    [Range(1, 120)]\n    public int ReadingMinutes { get; init; } = 5;#' "$WORK/Example.Model/Article.cs"
 grep -q "ReadingMinutes" "$WORK/Example.Model/Article.cs" || fail "couldn't add the field to the copy of Article.cs"
-# The copy's manifest is meant to change, so the CI stale-manifest check is off for this one build.
-build_retry "$ROOT" "$WORK/model-build.log" dotnet build "$WORK/Example.Model/Example.Model.csproj" -nologo -v q -clp:ErrorsOnly -p:AroniaVerifyManifest=false \
+# The copy's manifest is meant to change, so the CI stale-manifest check is off for this one build. The copy references the
+# model libraries in src/: built already, they are used as they are, since other steps read them.
+REFERENCES=()
+if prebuilt; then REFERENCES=(-p:BuildProjectReferences=false); fi
+build_retry "$ROOT" "$WORK/model-build.log" dotnet build "$WORK/Example.Model/Example.Model.csproj" -nologo -v q -clp:ErrorsOnly -p:AroniaVerifyManifest=false "${REFERENCES[@]}" \
   || { cat "$WORK/model-build.log" >&2; fail "the changed model didn't build"; }
 grep -q '"key": "readingMinutes"' "$WORK/Example.Model/aronia.schema.json" || fail "the build didn't add readingMinutes to the manifest"
 ok "building the changed model rewrote its manifest with readingMinutes"

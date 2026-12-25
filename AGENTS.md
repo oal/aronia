@@ -253,7 +253,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `packages/admin/testing/fixtures.ts` (a page's host: `changesetHost`, `assetHost`, `peopleHost`, `settingsHost`,
   `schemaHost`). `test/story-coverage.test.ts` fails on a `.tsx` exporting a component that no stories file beside it
   imports or names in a `// Covers: a.tsx, b.tsx` line (its allow-list says why for the few exceptions), and
-  `test/stories.test.tsx` renders every story in English/light and Norwegian/dark with axe (a story can't fix its own
+  the `test/stories*.test.tsx` files (shares of `test/stories.tsx`, run beside each other) render every story in English/light and Norwegian/dark with axe (a story can't fix its own
   language: `<html lang>` follows the run). Tokens live on `:root` in `styles.css` with the dark values twice
   (`data-theme` and the media query); `test/tokens.test.ts` checks them, `pages.css` and AA contrast. The design system as built (tokens, the named rules, the frame and layouts, how to add a component) is
   [packages/admin/DESIGN.md](packages/admin/DESIGN.md) (sidecar `packages/admin/.impeccable/design.json`); keep it in step with `styles.css`. Its hashed files are served under `/admin/static/` (Vite's
@@ -328,7 +328,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   - **A review** starts on the quick check's result (`scripts/gate.sh --plan` in any worktree with the same content) and runs only its own probing tests.
   - **Approved branches: one full gate together.** Whoever coordinates (never an implementer or a reviewer) merges the approved branches, 4–8 if there are
     as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh --full` there: every suite on both storages, the timing tests one at a time, and the E2E
-    scripts of the changed paths. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
+    scripts of the changed paths, side by side. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
     a time in this clone. A batch of one is fine when nothing else is approved or it can't wait; that is the coordinator's
     choice, after the review. An implementer never renames a branch to `gate/…` to run a full gate on it.
   - **When the batch fails:** find the branch it comes from. Fix it in the batch if it's small, else take that branch out. Then run the quick check and the steps that
@@ -337,6 +337,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     `src/` or `packages/` folder gets a row in `scripts/gate-lib.mjs`; a path no row knows runs every E2E script in the full gate.
   - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`,
     `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
+  - **E2E scripts run side by side in a gate**, so they share nothing they write. The gate sets `ARONIA_E2E_PREBUILT=1`: the script then skips the builds the
+    gate has done and writes only under its own `artifacts/` folders (a publish goes to `artifacts/e2e-build/<name>`). `scripts/prebuilt.sh` holds the contract;
+    by hand, without the variable, a script builds for itself. A new or changed script follows it: one that doesn't read the variable runs alone.
+    A step that needs what only one can use takes a `nameLocks` entry in its row (`e2eRow` in `scripts/gate-lib.mjs`). `e2e-aot`'s admin browser run is nightly
+    only, so a release's `--all` goes without it on purpose; `scripts/e2e-aot.sh` by hand runs it too.
   - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another; an interrupted quick
     check may simply be run again. The queue is what keeps the worktrees of this clone from
     overloading the machine.
@@ -907,11 +912,16 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   expression (`[obj.ToJson()]`; use `new JsonArray(…)`); the `AotJsonTests` find that in the compiled assemblies, and the publish does. `scripts/e2e-aot.sh` is the proof: the sample host
   published with `-p:ExampleAot=true` (`PublishAot` can't be global in this repository), checked on its own (ports 55451 and 5202,
   `ARONIA_E2E_AOT_*`), then under `e2e-mcp.sh` and `e2e-admin.sh`, which run a published host named by `ARONIA_E2E_HOST_BINARY`
-  (`ARONIA_E2E_AOT_ADMIN=0` skips the browser). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
+  (`ARONIA_E2E_AOT_ADMIN=0` skips the browser, as `--full` and `--all` do; the gate's nightly run has it). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
+- `scripts/e2e-pack.sh` packs what `e2e-template.sh` and `e2e-efcore.sh` test (the NuGet packages and npm tarballs, at one
+  `0.1.0-e2e.*` version) into a folder; `ARONIA_E2E_PACKED=<folder>` makes them use it instead of packing, and refuses one from
+  another commit or tree, a half-finished one or a changed one (`--check`). It packs a copy of the tree in one parallel
+  `dotnet pack` (`artifacts/e2e-pack` by default), so nothing lands in the tree's `bin/` and `obj/`. `ARONIA_E2E_PREBUILT=1`
+  (the tree is built) also leaves out `pnpm install` and `pnpm build`. A new project under `src/` is packed with no change here.
 - `scripts/e2e-efcore.sh` is the EF Core bridge's proof, on Postgres and, with `ARONIA_E2E_STORAGE=sqlite`, on SQLite
   (`artifacts/e2e-efcore-sqlite`, no container, port 5261 by `ARONIA_E2E_EF_SQLITE_CMS_PORT`; the app differs only in
-  `Storage.Postgres.cs`/`Storage.Sqlite.cs`, and the two can run at once, packing one at a time): it packs the packages the app
-  uses into `artifacts/e2e-efcore/feed`, runs `dotnet new aronia --frontend none` and writes the app in
+  `Storage.Postgres.cs`/`Storage.Sqlite.cs`, and the two can run at once, and beside the template's parts): it takes the packages
+  from `e2e-pack.sh`, runs `dotnet new aronia --frontend none` and writes the app in
   `scripts/e2e-efcore/` over the starter (a model with localized articles, a shared author and a product allowed in one
   of two sites; the host with `ShopDb` and a pooled `ReadDb`; the app's endpoints; the seed), then `dotnet ef migrations
   add` and `database update` (the migration holds the app's table only; the snapshot lists the published-document types
@@ -921,8 +931,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   optimize`. It needs nuget.org (dotnet-ef, EF Core's design package) and ports 55496 and 5260 (`ARONIA_E2E_EF_*`). A
   change to the bridge's surface changes the app's endpoints there. Both runs also publish while the app writes; the SQLite
   one checks that `dotnet ef` neither makes nor takes Aronia's file.
-- `scripts/e2e-template.sh` is the M6 proof: it packs every NuGet package (one `0.1.0-e2e.*` version) into
-  `artifacts/e2e-template/feed` and the npm packages as tarballs, runs `dotnet new aronia` from the packed template (a
+- `scripts/e2e-template.sh` is the M6 proof: it takes the packages from `e2e-pack.sh` (packing them into its work folder
+  unless `ARONIA_E2E_PACKED` names one), runs `dotnet new aronia` from the packed template (a
   private template hive), wires the project to the feed and tarballs (a `nuget.config` with the user's package cache as
   a read-only fallback, npm `overrides`; packages land in `artifacts/e2e-template/nuget-packages`), builds and tests it,
   starts the AppHost (`aspire run --detach` with `ARONIA_E2E_ASPIRE=<aspire CLI>`; install one into a scratch path with
@@ -978,6 +988,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   fences' `example=…`): change both.
 - The Razor starter is in the template's `AroniaStarter.Cms` (`App.razor`, `Layouts`, `Templates`, `wwwroot`; left out of the other front ends).
   `ARONIA_E2E_TPL_ONLY=razor scripts/e2e-template.sh` proves it alone, in about a minute.
+- The template E2E's parts: `ARONIA_E2E_TPL_ONLY` is `tanstack` (with the dotted name and the skills), `astro`, `razor`,
+  `blog-razor`, `blog-tanstack`, `blog-astro`, `blog-none` or `blog` (the four). Parts run at the same time as each other and as
+  the EF Core runs, each with its own work folder (`artifacts/e2e-template-parts/<part>`), ports (blocks of 10 from 6180 and
+  15180, 100 higher on SQLite), volumes and containers. `PARTS` in the script is the table: a `pass_*` function, or a front end
+  of the template's, that is in no part fails the script.
 - The blog starter (`--starter blog`, with any front end) is the template's `starters/blog/`, laid over the rest by a second source in `template.json`:
   it holds only files that differ, and a base file it replaces must be in the base source's `(blog)` excludes. Shared files differ by `//#if (blog)`.
   The same site is written three times (`AroniaStarter.Cms`, `web`, `web-astro`): a change to what it shows is a change to all three. `web-shared/` (the
@@ -1029,6 +1044,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   edit, connections, passkeys, sign-out. The host runs on `http://localhost` (WebAuthn takes no IP address). Ports
   55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. Since M14-A it restarts the
   host after the main pass with its preview site on `http://127.0.0.1` (another site) for `crossSiteFlow`;
+  `ARONIA_E2E_ADMIN_SHARD=<part>` runs one of six parts (`node scripts/admin-shots.mjs --parts`), each with its own host,
+  database and `artifacts/e2e-admin/<part>/`, side by side when each gets its own `ARONIA_E2E_ADMIN_*_PORT`s;
+  `ARONIA_E2E_PREBUILT=1` skips the builds. The table is `E2E_FLOWS`/`E2E_PARTS` in `admin-shots.mjs`: a new flow goes in
+  exactly one part (the run fails otherwise), with what it needs from earlier flows (its comment says how).
   `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, palette and delete warning
   into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, `m18c`: the System section into `artifacts/admin-shots/m18-c/`, or `m22a`/`m22b`/`m22`: the full screen, the assistant's panel and the assistant in full screen on the scripted model on port 3293, into `artifacts/admin-shots/m22-*/`, or `m23`: fields opened over the full screen, on a desktop and an emulated phone, into `artifacts/admin-shots/m23/`, or `multisite`: the sample's two sites (the switcher, types and previews by site, the Changesets list by site, a guide published in Docs, whose preview address is `127.0.0.1`), into `artifacts/admin-shots/multisite/`) skips the other milestones' flows while iterating (never as the gate).
   The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,

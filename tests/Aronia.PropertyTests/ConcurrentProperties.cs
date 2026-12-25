@@ -31,16 +31,16 @@ public sealed class ConcurrentProperties
     [Fact]
     public async Task Concurrent_moves_renames_and_mount_changes_keep_routes_valid()
     {
-        await RoutePrograms.Rounds.SampleAsync(
+        await Lanes.RunAsync(Math.Max(3, Iterations / 2), programs => RoutePrograms.Rounds.SampleAsync(
             async rounds =>
             {
                 await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
                 await new RouteRunner(host).RunConcurrentAsync(rounds);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Math.Max(3, Iterations / 2),
+            iter: programs,
             threads: 1,
-            print: rounds => string.Join("\n", rounds.Select((r, i) => $"{i}: {string.Join(" | ", r.Select(c => c.ToString()))}")));
+            print: rounds => string.Join("\n", rounds.Select((r, i) => $"{i}: {string.Join(" | ", r.Select(c => c.ToString()))}"))));
     }
 
     /// <summary>
@@ -50,7 +50,7 @@ public sealed class ConcurrentProperties
     [Fact]
     public async Task Concurrent_first_section_renames_and_heading_publishes_keep_drafted_routes()
     {
-        await RoutePrograms.LayerRace.SampleAsync(
+        await Lanes.RunAsync(Math.Max(4, Iterations / 2), programs => RoutePrograms.LayerRace.SampleAsync(
             async race =>
             {
                 await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
@@ -68,8 +68,8 @@ public sealed class ConcurrentProperties
                     ]);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Math.Max(4, Iterations / 2),
+            iter: programs,
             threads: 1,
-            print: race => $"{race.Section} -> {race.Renamed}, page {race.Page}, publish first: {race.PublishFirst}");
+            print: race => $"{race.Section} -> {race.Renamed}, page {race.Page}, publish first: {race.PublishFirst}"));
     }
 }

@@ -409,16 +409,16 @@ public sealed class RouteProperties
     [Fact]
     public async Task Moves_renames_and_mounts_keep_routes_unique_canonical_and_resolvable()
     {
-        await RoutePrograms.Program.SampleAsync(
+        await Lanes.RunAsync(Iterations, programs => RoutePrograms.Program.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
                 await new RouteRunner(host).RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Iterations,
+            iter: programs,
             threads: 1,
-            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}"))));
     }
 
     /// <summary>
@@ -429,16 +429,16 @@ public sealed class RouteProperties
     public async Task Changeset_layers_keep_the_paths_their_drafts_imply()
     {
         // At least 60 programs (about 20 seconds): fewer let a stale layer route through on most runs.
-        await RoutePrograms.LayerProgram.SampleAsync(
+        await Lanes.RunAsync(Math.Max(60, Iterations), programs => RoutePrograms.LayerProgram.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
                 await new RouteRunner(host).RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Math.Max(60, Iterations),
+            iter: programs,
             threads: 1,
-            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}"))));
     }
 
     /// <summary>
@@ -449,16 +449,16 @@ public sealed class RouteProperties
     [Fact]
     public async Task Routes_hold_on_a_site_with_a_host_per_locale()
     {
-        await RoutePrograms.TwoLocaleProgram.SampleAsync(
+        await Lanes.RunAsync(Math.Max(5, Iterations / 2), programs => RoutePrograms.TwoLocaleProgram.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<HostsSite>());
                 await new RouteRunner(host, "hosts").RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Math.Max(5, Iterations / 2),
+            iter: programs,
             threads: 1,
-            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}"))));
     }
 
     /// <summary>
@@ -468,16 +468,16 @@ public sealed class RouteProperties
     [Fact]
     public async Task Routes_hold_on_a_site_in_redirect_mode()
     {
-        await RoutePrograms.TwoLocaleProgram.SampleAsync(
+        await Lanes.RunAsync(Math.Max(5, Iterations / 2), programs => RoutePrograms.TwoLocaleProgram.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackRedirectSite>());
                 await new RouteRunner(host, "fallbackredirect").RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Math.Max(5, Iterations / 2),
+            iter: programs,
             threads: 1,
-            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}"))));
     }
 
     /// <summary>
@@ -487,48 +487,48 @@ public sealed class RouteProperties
     [Fact]
     public async Task Fallback_addresses_lead_to_the_page_on_a_three_locale_chain()
     {
-        await RoutePrograms.FallbackProgram.SampleAsync(
+        await Lanes.RunAsync(Math.Max(5, Iterations / 2), programs => RoutePrograms.FallbackProgram.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackChainSite>());
                 await new RouteRunner(host, "fallbackchain", locales: ["en", "nb", "nn"]).RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Math.Max(5, Iterations / 2),
+            iter: programs,
             threads: 1,
-            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}"))));
     }
 
     /// <summary>The same old fallback addresses in redirect fallback mode, where they redirect before the fallback does.</summary>
     [Fact]
     public async Task Fallback_addresses_lead_to_the_page_in_redirect_mode()
     {
-        await RoutePrograms.FallbackProgram.SampleAsync(
+        await Lanes.RunAsync(Math.Max(5, Iterations / 2), programs => RoutePrograms.FallbackProgram.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<FallbackPropertyModel>(cms => cms.AddSite<FallbackRedirectSite>());
                 await new RouteRunner(host, "fallbackredirect").RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Math.Max(5, Iterations / 2),
+            iter: programs,
             threads: 1,
-            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}"))));
     }
 
     /// <summary>A category's reference prefix and the hidden fallback story below it, renamed together in one changeset and in two publishes.</summary>
     [Fact]
     public async Task Prefix_fallback_addresses_lead_to_the_page()
     {
-        await RoutePrograms.PrefixFallbackProgram.SampleAsync(
+        await Lanes.RunAsync(Math.Max(5, Iterations / 2), programs => RoutePrograms.PrefixFallbackProgram.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<PrefixFallbackPropertyModel>(cms => cms.AddSite<PrefixFallbackSite>());
                 await new RouteRunner(host, "prefixfallback", locales: ["en", "nb"]).RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Math.Max(5, Iterations / 2),
+            iter: programs,
             threads: 1,
-            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}"))));
     }
 
     /// <summary>The narrowed program CsCheck found at af974f1db; a younger fallback must not cover an older one's old address.</summary>
@@ -556,7 +556,7 @@ public sealed class RouteProperties
     [Fact]
     public async Task Moves_by_a_person_limited_to_a_subtree_stay_inside_it()
     {
-        await RoutePrograms.LimitedProgram.SampleAsync(
+        await Lanes.RunAsync(Iterations, programs => RoutePrograms.LimitedProgram.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>(), configuration: new Dictionary<string, string?>
@@ -566,9 +566,9 @@ public sealed class RouteProperties
                 await new RouteRunner(host, limitedMover: true).RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Iterations,
+            iter: programs,
             threads: 1,
-            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}"))));
     }
 
     /// <summary>
