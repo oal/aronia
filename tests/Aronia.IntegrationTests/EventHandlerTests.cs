@@ -567,6 +567,8 @@ public sealed class EventHandlerTests
     [Fact]
     public async Task A_handler_type_the_model_does_not_have_warns_once_at_startup()
     {
+        // The first host of a model also starts one that makes its database template, which would warn too: let that be over.
+        await (await StartAsync(cms => cms.AddEventHandler<MissingTypeHandler>())).DisposeAsync();
         var logs = new CapturingLoggerProvider();
         await using var host = await StartAsync(cms =>
         {
