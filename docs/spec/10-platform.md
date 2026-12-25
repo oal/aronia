@@ -1141,7 +1141,8 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   field), and a cast, `ToString()` or function on a content value (an id's text is the same, so it stays). Read the
   content value first and pass it to the query as a variable (it is then written as the other side is), or read both and
   compare in memory. Text that is the same on both still works: strings, booleans, numbers, `DateOnly` and `Ref<T>`
-  properties, one in a JSON column (`ToJson()`) too. A converter of your own on a `DateTimeOffset`, `decimal`, `TimeOnly`
+  properties, one in a JSON column (`ToJson()`) too, as long as the column has no converter of your own (the check doesn't
+  look at those types' converters). A converter of your own on a `DateTimeOffset`, `decimal`, `TimeOnly`
   or `Guid` column that writes Aronia's form compares; a `DateTime` column doesn't, whatever its converter writes, since
   it meets an instant only through a cast.
   - What is content is told by where a value comes from: a field, or a column traced through subqueries, unions and inline
