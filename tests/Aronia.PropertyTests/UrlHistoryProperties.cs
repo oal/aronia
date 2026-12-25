@@ -109,31 +109,35 @@ public sealed class UrlHistoryProperties
     [Fact]
     public async Task Every_url_leads_to_the_page_that_had_it_last()
     {
-        await Program.SampleAsync(
+        await Lanes.RunAsync(Iterations, programs => Program.SampleAsync(
             async program =>
             {
                 await using var host = await AroniaTestHost.StartAsync<TwoTypesBelowACategory>(cms => cms.AddSite<MainSite>());
                 await new Runner(host).RunAsync(program);
             },
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Iterations,
+            iter: programs,
             threads: 1,
-            print: program => string.Join("\n", program.Select((step, i) => $"{i}: {string.Join("; ", step.Select(c => c.ToString()))}")));
+            print: program => string.Join("\n", program.Select((step, i) => $"{i}: {string.Join("; ", step.Select(c => c.ToString()))}"))));
     }
 
-    [Fact]
-    public async Task A_manual_prefix_keeps_answering_through_a_rename()
+    /// <summary>A class of its own, so that it runs beside the property above.</summary>
+    public sealed class ManualPrefixes
     {
-        await ManualProgram.SampleAsync(
-            async program =>
-            {
-                await using var host = await AroniaTestHost.StartAsync<TwoTypesBelowACategory>(cms => cms.AddSite<MainSite>());
-                await new Runner(host).RunAsync(program);
-            },
-            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Iterations,
-            threads: 1,
-            print: program => string.Join("\n", program.Select((step, i) => $"{i}: {string.Join("; ", step.Select(c => c.ToString()))}")));
+        [Fact]
+        public async Task A_manual_prefix_keeps_answering_through_a_rename()
+        {
+            await Lanes.RunAsync(Iterations, programs => ManualProgram.SampleAsync(
+                async program =>
+                {
+                    await using var host = await AroniaTestHost.StartAsync<TwoTypesBelowACategory>(cms => cms.AddSite<MainSite>());
+                    await new Runner(host).RunAsync(program);
+                },
+                seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+                iter: programs,
+                threads: 1,
+                print: program => string.Join("\n", program.Select((step, i) => $"{i}: {string.Join("; ", step.Select(c => c.ToString()))}"))));
+        }
     }
 
     /// <summary>The test model with legal pages below a category too, at the products' prefix, and stories right below their mount, where a product's slug is below its category.</summary>
