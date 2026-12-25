@@ -760,20 +760,21 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         var root = await Routes.PageAsync(host, "home");
         const int Each = SmallLockTable.OneByOne + 30;
         var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", 12 * Each + editors);
-        var changesets = new List<Guid>();
-        for (var n = 0; n < 12; n++)
+        var changesets = new Guid[12];
+        // Set-up, not what is measured: a few changesets are filled at once, each by one writer.
+        await Parallel.ForAsync(0, changesets.Length, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = Ct }, async (n, _) =>
         {
             var changeset = await host.ExecuteAsync(new CreateChangeset { Title = $"Many {n}" });
             foreach (var page in pages[(n * Each)..((n + 1) * Each)])
             {
                 await host.ExecuteAsync(new UpdateEntry { Entry = page, Changeset = changeset.Id, Set = new JsonObject { ["summary"] = $"Round {n}" } });
             }
-            changesets.Add(changeset.Id);
-        }
+            changesets[n] = changeset.Id;
+        });
 
         var publishes = Task.WhenAll(Enumerable.Range(0, 2).Select(p => Task.Run(async () =>
         {
-            for (var n = p; n < changesets.Count; n += 2)
+            for (var n = p; n < changesets.Length; n += 2)
             {
                 await host.ExecuteAsync(new PublishChangeset { Changeset = changesets[n] });
             }
@@ -785,8 +786,8 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await publishes;
 
         var (fewest, longest) = (edits.Min(e => e.Saves), edits.Max(e => e.Longest));
-        output.WriteLine($"{changesets.Count} publishes in {all.TotalMilliseconds:F0} ms; {editors} editors{(samePage ? " of one page" : "")}, {edits.Sum(e => e.Saves)} saves, the fewest {fewest}, the longest {longest.TotalMilliseconds:F0} ms");
-        Assert.True(fewest >= changesets.Count / 2, $"An editor saved {fewest} times in {changesets.Count} publishes.");
+        output.WriteLine($"{changesets.Length} publishes in {all.TotalMilliseconds:F0} ms; {editors} editors{(samePage ? " of one page" : "")}, {edits.Sum(e => e.Saves)} saves, the fewest {fewest}, the longest {longest.TotalMilliseconds:F0} ms");
+        Assert.True(fewest >= changesets.Length / 2, $"An editor saved {fewest} times in {changesets.Length} publishes.");
         Assert.True(longest < all / 3, $"A save waited {longest.TotalMilliseconds:F0} ms of {all.TotalMilliseconds:F0}.");
     }
 
