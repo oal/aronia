@@ -48,7 +48,7 @@ server's JIT setting, after is the merged one with JIT off, as the store runs th
 
 `en`, newest, is one range either way (0.1–0.2 ms, the same blocks).
 
-**What a small site pays is planning**: each range is a scan of `published_documents`, and Postgres weighs its 21 indexes for each
+**What a small site pays is planning**: each range is a scan of `published_documents`, and Postgres weighs every index of it (21 with the test model) for each
 (about 0.1–0.15 ms a range). Nothing simple removes it: the shadowing probes are under a tenth of it, and a plan can't be kept, since
 it must be made with the request's values. One type costs at most 0.3 ms more; twelve ranges behind a cursor about 2 ms more, which a
 site of a few thousand pages gets back.
@@ -81,14 +81,14 @@ for each range × term: 4 ranges × 320 date terms took 22 ms, 24 ranges × 320 
 (three shared types with one fallback) and at most **64 ranges × terms** (16 terms for one shared type with one fallback). An
 `ancestor` is a walk of the tree that every range makes, so it counts 8.
 
-**JIT** is off for merged statements. Their estimates are far above what they read: with ancestor filters at 20 000 pages, ranges took
-0.1–80 s with JIT and under 1 s without. The one statement over every match has the same trouble with `ancestor` filters (0.6–3 s with
+**JIT** is off for merged statements. Their estimates are far above what they read: with 24 ranges and 50 `ancestor` terms at 20 000 pages (before
+the bounds) the statement took 84 s with JIT and about 1 s without. The one statement over every match has the same trouble with `ancestor` filters (0.6–3 s with
 JIT at 20 000 pages, under 0.2 s without); that is as it was and isn't changed here.
 
 ## Worst cases of a merge
 
 A later locale whose entries are shadowed, hidden or filtered out is read once to its end, with a key probe per row the filter and
-reader keep. Measured with 30 000 pages all translated (before the bounds, on the same statements): `nb` all members only for an
+reader keep. Measured with 30 000 pages all translated, one type: `nb` all members only for an
 anonymous reader 359 → 109 ms but 30 051 → 50 727 blocks, and a filter matching nothing 283 → 130 ms but 30 051 → 101 226 blocks.
 SQLite: 377 → 136 ms and 11 350 272 → 1 550 119 steps for the first.
 
