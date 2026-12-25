@@ -99,7 +99,9 @@ public sealed class FieldValueCommandTests
         Assert.All(textOnly, kind => Assert.Contains(kind, kinds));
         Assert.All(seen, kind => Assert.Contains(kind, kinds));
         Assert.All(kinds, kind => Assert.Contains(kind, seen));
-        // A kind the CLI has no rule for is an error rather than silently sent as text.
-        Assert.Throws<InvalidOperationException>(() => FieldValues.Value("notAKind", "x", markdown: false, html: false, path: "x"));
+        Assert.All(kinds, kind => Assert.Contains(kind, FieldValues.KnownKinds));
+        // A kind from a newer host is sent as text, for the host to decide.
+        var unknown = FieldValues.Value("notAKind", "x", markdown: false, html: false, path: "x");
+        Assert.True(unknown is JsonValue textValue && textValue.TryGetValue<string>(out var text) && text == "x", unknown?.ToJsonString());
     }
 }

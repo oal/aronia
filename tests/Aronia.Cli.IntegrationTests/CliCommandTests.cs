@@ -532,6 +532,31 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Set_and_refs_follow_an_agent_token_without_an_agent_environment()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var response = await host.Authoring.PostAsync(new Uri("tokens", UriKind.Relative), new StringContent(new JsonObject
+        {
+            ["name"] = "Claude", ["client"] = "Claude", ["agent"] = true, ["scopes"] = new JsonArray("content:read", "content:write"),
+        }.ToJsonString(), System.Text.Encoding.UTF8, "application/json"), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var agentToken = (string)JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["secret"]!;
+        using var cli = new CliSession(host, agent: false);
+        cli.Variables["ARONIA_TOKEN"] = agentToken;
+        Assert.False(cli.CreateContext(new StringWriter(), new StringWriter()).IsAgent);
+
+        var created = await cli.RunAsync("create", "landingPage", "slug=token-agent", "heading=Token agent", "--site", "main");
+        var id = (string)created.Ok().Data!["entry"]!["id"]!;
+        var ownChangeset = (string)created.Envelope["meta"]!["changeset"]!;
+        Assert.Equal(ownChangeset, (string?)created.Data!["target"]!["changeset"]!["id"]);
+
+        var set = await cli.RunAsync("set", id, "heading=Edited by token agent");
+        Assert.Equal(ownChangeset, (string?)set.Ok().Data!["target"]!["changeset"]!["id"]);
+        Assert.Equal("Edited by token agent", (string?)set.Data!["entry"]!["fields"]!["heading"]);
+        Assert.Empty((await cli.RunAsync("refs", id)).Ok().Data!["items"]!.AsArray());
+    }
+
+    [Fact]
     public async Task Upload_jobs_and_webhooks_verbs_wrap_their_operations()
     {
         await using var host = await SampleHost.StartAsync();

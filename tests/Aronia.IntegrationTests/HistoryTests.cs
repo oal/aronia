@@ -231,9 +231,15 @@ public sealed class HistoryTests
         Assert.Equal("Saved in Draft", (string?)item["note"]);
         Assert.All(listed, v => Assert.Equal(changeset, (string?)v!["changeset"]));
 
-        // The version read takes the layer of the version it reads.
+        // The version read takes the layer of the version it reads, and a version it doesn't have says no more than before.
         var read = (await host.Authoring.GetJson($"entries/{id}/versions/{version}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("Ola", (string?)read["fields"]!["name"]);
+        (await host.Authoring.GetJson($"entries/{id}/versions/{Guid.CreateVersion7()}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+
+        // An unknown changeset is not found once the entry is found.
+        var published = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        (await host.Authoring.GetJson($"entries/{published}/versions?changeset={Guid.CreateVersion7()}"))
+            .Problem(HttpStatusCode.NotFound, "not_found", "changeset");
     }
 
     [Fact]
@@ -256,9 +262,24 @@ public sealed class HistoryTests
 
         var token = await host.Services.IssueUserTokenAsync("main-reader@example.com", "Main reader", ["admin"], Ct);
         using var reader = host.CreateAuthoringClient(token);
-        // The entry is in the docs site: the changeset doesn't show it to a reader limited to main.
-        (await reader.GetJson($"entries/{id}/versions?changeset={changeset}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
-        (await reader.GetJson($"entries/{id}/versions/{version}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        // The entry is in the docs site: the changeset doesn't show it to a reader limited to main, and a bogus version
+        // and a bogus changeset answer as the real ones do.
+        var listed = (await reader.GetJson($"entries/{id}/versions?changeset={changeset}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        var listedUnknown = (await reader.GetJson($"entries/{id}/versions?changeset={Guid.CreateVersion7()}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        Assert.Equal((string?)listed["detail"], (string?)listedUnknown["detail"]);
+        var read = (await reader.GetJson($"entries/{id}/versions/{version}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        var readUnknown = (await reader.GetJson($"entries/{id}/versions/{Guid.CreateVersion7()}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        Assert.Equal((string?)read["detail"], (string?)readUnknown["detail"]);
+    }
+
+    [Fact]
+    public async Task A_missing_entry_is_not_found_before_its_versions_are_looked_up()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = Guid.CreateVersion7();
+        (await host.Authoring.GetJson($"entries/{id}/versions")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        (await host.Authoring.GetJson($"entries/{id}/versions?changeset={Guid.CreateVersion7()}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        (await host.Authoring.GetJson($"entries/{id}/versions/{Guid.CreateVersion7()}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
     }
 
     [Fact]

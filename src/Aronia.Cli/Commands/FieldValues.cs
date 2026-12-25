@@ -14,6 +14,14 @@ namespace Aronia.Cli.Commands;
 /// </summary>
 internal static class FieldValues
 {
+    /// <summary>The field kinds <see cref="Value"/> has a rule for; a kind from a newer host is sent as text.</summary>
+    internal static readonly IReadOnlySet<string> KnownKinds = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "", "richText", "number", "boolean", "refs",
+        "list", "object", "objects", "components", "component", "link", "geo", "json", "asset",
+        "text", "slug", "enum", "date", "time", "instant", "decimal", "ref", "blob",
+    };
+
     /// <summary>The host's schema manifest (<c>schema.get</c>), cached by its hash.</summary>
     public static async Task<SchemaManifest> SchemaAsync(Connection connection, CancellationToken cancellationToken)
     {
@@ -121,9 +129,8 @@ internal static class FieldValues
                 var trimmed = text.TrimStart();
                 return trimmed.StartsWith('{') || trimmed.StartsWith('[') ? Json(text, path) : JsonValue.Create(text);
             case "" or "text" or "slug" or "enum" or "date" or "time" or "instant" or "decimal" or "ref" or "blob":
-                return JsonValue.Create(text);
             default:
-                throw new InvalidOperationException($"Field kind '{kind}' has no CLI field value rule.");
+                return JsonValue.Create(text);
         }
     }
 

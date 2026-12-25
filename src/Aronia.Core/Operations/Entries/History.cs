@@ -309,11 +309,11 @@ internal sealed class ListVersionsHandler : IOperationHandler<ListVersions, Vers
 {
     public async ValueTask<VersionList> Handle(ListVersions op, OperationContext ctx, CancellationToken ct)
     {
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true, layer: op.Changeset).ConfigureAwait(false);
         if (op.Changeset is { } changeset)
         {
             await ChangesetRules.GetAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
-        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true, layer: op.Changeset).ConfigureAwait(false);
         string? part = null;
         if (op.Locale is { } locale)
         {
@@ -370,8 +370,30 @@ internal sealed class GetVersionHandler : IOperationHandler<GetVersion, VersionV
 {
     public async ValueTask<VersionView> Handle(GetVersion op, OperationContext ctx, CancellationToken ct)
     {
-        var version = await Checkpoints.GetAsync(ctx, op.Entry.Id, op.Version, ct).ConfigureAwait(false);
-        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true, layer: version.ChangesetId).ConfigureAwait(false);
+        var reference = op.Entry with { Version = null };
+        LoadedEntry loaded;
+        try
+        {
+            loaded = await EntryLoader.LoadAsync(ctx, reference, lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.NotFound && ex.Problem.Reason == "entry")
+        {
+            // An entry created in a changeset exists only there. The entry is checked first: only a version of this
+            // entry in the changeset it was created in is read there; every other failure keeps not_found/entry.
+            var head = await ctx.Content.GetEntryAsync(op.Entry.Id, ct).ConfigureAwait(false);
+            if (head?.CreatedIn is not { } createdIn || !(ctx.ReadsEverySite || ctx.Actor.ReadsSite(head.SiteId)))
+            {
+                throw;
+            }
+            var candidate = (await ctx.Content.GetVersionsAsync([op.Version], ct).ConfigureAwait(false))
+                .FirstOrDefault(v => v.EntryId == head.Id);
+            if (candidate?.ChangesetId != createdIn)
+            {
+                throw;
+            }
+            loaded = await EntryLoader.LoadAsync(ctx, reference, lockEntry: false, ct, includeDeleted: true, layer: createdIn).ConfigureAwait(false);
+        }
+        var version = await Checkpoints.GetAsync(ctx, loaded.Entry.Id, op.Version, ct).ConfigureAwait(false);
         var current = loaded.AllParts.Select(p => p.Part.PublishedVersionId).OfType<Guid>().ToHashSet();
         var names = await ActorNames.LoadAsync(ctx, [version.Actor.Id], ct).ConfigureAwait(false);
         var fields = Checkpoints.ReadFields(ctx, loaded.Type, version, defaults: true);
