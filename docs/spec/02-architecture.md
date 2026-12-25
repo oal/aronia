@@ -647,28 +647,54 @@ first: one that is still running can answer a listing that waited for the rewrit
 
 ## Starting faster: ReadyToRun
 
-Most of a host's start is the runtime compiling code it is about to run. The hosts the template and the samples make are therefore
+Most of a host's start is the runtime compiling code it is about to run. The hosts the template and the samples make can be
 published with [ReadyToRun](https://learn.microsoft.com/dotnet/core/deploying/ready-to-run), compiled ahead for one platform: the
-published host is ready in about two thirds of the time, for larger assemblies ([numbers](../perf/v1.md#readytorun)). It is a few lines in the
-host's project, so `dotnet publish -c Release` does it with no flags. A build, `dotnet run`, `aronia dev` and tests are as before.
+published host is ready in about two thirds of the time, for larger assemblies ([numbers](../perf/v1.md#readytorun)). Naming the
+platform turns it on:
 
-A publish that compiles ahead is for one platform, which settles what it can run on:
+```sh
+dotnet publish -c Release -p:PublishFor=linux-x64
+```
 
-| Published on | `dotnet publish -c Release` writes | |
-|---|---|---|
-| Linux, x64 or arm64 | a ReadyToRun host for that processor, with only its native libraries | for musl (Alpine) or the other processor, pass `-r linux-musl-x64`, `-r linux-arm64`, … |
-| macOS, Windows | the portable output, as before, which runs anywhere with the runtime and isn't compiled ahead | `-r linux-x64` compiles ahead for Linux |
+A publish without it is portable, and runs wherever the runtime does. With it the output has only that platform's native libraries
+and **runs only there**: `linux-x64` output doesn't start on arm64, or on Alpine, whose C library is musl. Name the platform the
+host will run on, not the one that builds it (`linux-arm64`, `linux-musl-x64`, `linux-musl-arm64`, …). A build, `dotnet run`,
+`aronia dev` and tests are as before.
 
-`-p:PublishReadyToRun=false` gives the portable output on Linux too. A Docker build that publishes inside the image needs nothing:
-the platform is the image's.
-
-- The project names `linux-x64` and `linux-arm64` as its `RuntimeIdentifiers`, so its `packages.lock.json` has a section for each, the
-  same on every machine; commit them. The projects it references have none, which is why the project chooses the platform itself:
-  `-r` on the command line reaches every referenced project, and a locked restore then refuses their lock files.
-- The first restore downloads the compiler and both platforms' runtime packs from nuget.org, about 120 MB.
+- Where restore is a step of its own (a Dockerfile), give it the property too: it fetches the compiler and the runtime packs,
+  from nuget.org or a source that has them. A `publish --no-restore` after a restore without it fails.
+- The output folder has the platform in it (`bin/Release/net10.0/linux-x64/publish/`); `-o` names your own.
+- The property sets `RuntimeIdentifier` in the host's project. Don't use `-r` instead with locked restore: it reaches every
+  referenced project, and their lock files have no section for the platform.
 - [Native AOT](#native-aot) takes precedence: a project with `PublishAot` is left as it was.
 
-A site made before the template had these lines copies them from a new one's host project.
+The project lines are these, and a site made before the template had them adds them to its host project:
+
+```xml
+<PropertyGroup>
+  <RuntimeIdentifier Condition="'$(PublishFor)' != ''">$(PublishFor)</RuntimeIdentifier>
+  <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != '' And '$(PublishAot)' != 'true'">true</PublishReadyToRun>
+</PropertyGroup>
+```
+
+**With a locked restore** (the template's `ContinuousIntegrationBuild=true`), `packages.lock.json` needs a section for the platform,
+or the restore fails with `NU1004`. List the platforms you publish for, run `dotnet restore` and commit the lock file; musl and
+arm64 are platforms of their own, so each is listed:
+
+```xml
+<RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
+```
+
+Listing them makes every restore, a plain one too, download their runtime packs (hundreds of megabytes unpacked). To fetch them
+only for a publish that names a platform, add, as the samples' hosts do:
+
+```xml
+<EnableRuntimePackDownload Condition="'$(RuntimeIdentifier)' == '' And '$(SelfContained)' != 'true'">false</EnableRuntimePackDownload>
+<EnableAppHostPackDownload Condition="'$(RuntimeIdentifier)' == '' And '$(SelfContained)' != 'true'">false</EnableAppHostPackDownload>
+```
+
+Without a lock section or locked restore, `-p:PublishFor=` works as is, but its restore writes the platform's section into the lock
+file and the next plain restore takes it out again.
 
 ## Native AOT
 

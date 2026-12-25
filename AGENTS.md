@@ -227,10 +227,13 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   from configuration an `IUnencryptedConnections` (the startup warning, [09](docs/spec/09-security.md#unencrypted-connections)).
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
-- The hosts' projects (the samples' and the template's) publish with ReadyToRun
-  ([02](docs/spec/02-architecture.md#starting-faster-readytorun)): each sets `RuntimeIdentifier` itself when publishing on
-  Linux, and only its own lock file has `linux-x64`/`linux-arm64` sections. A change to the three blocks is a change to all.
-  `-r` on the command line reaches the referenced projects and rewrites their lock files: don't commit that.
+- A host publish is portable unless it names its platform: `-p:PublishFor=linux-x64` (restore and publish both) sets
+  `RuntimeIdentifier` in the host's project and compiles ahead with ReadyToRun, and the output runs only there (musl and arm64 are
+  other platforms) ([02](docs/spec/02-architecture.md#starting-faster-readytorun); Razor sample 724 → 493 ms to ready on a quiet machine, [numbers](docs/perf/v1.md#readytorun)). The samples'
+  lock files have `linux-x64` and `linux-arm64` sections, so their hosts list both in `RuntimeIdentifiers` (another platform in a
+  locked restore must be listed too) and turn runtime pack downloads off without a platform. The template lists none, so a plain
+  restore there is as before. A change to these lines is a change to the three projects. `-r` on the command line reaches the
+  referenced projects and rewrites their lock files: don't commit that.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
   packages build to `dist/` with `tsc`, the front end with Vite) and `pnpm test` (typecheck + Vitest in each
   project; it needs `pnpm build` first, because the front end typechecks against the packages' `dist/`). Commit

@@ -25,9 +25,12 @@ COPY packages/admin/src/brand/ packages/admin/src/brand/
 COPY --from=admin /src/packages/admin/dist/ packages/admin/dist/
 COPY samples/Example.Model/ samples/Example.Model/
 COPY samples/Example.Cms/ samples/Example.Cms/
-# The publish compiles the host ahead (ReadyToRun) for the platform the image is built for: the host's project does it.
-RUN dotnet restore samples/Example.Cms/Example.Cms.csproj $BUILD_PROPS
-RUN dotnet publish samples/Example.Cms/Example.Cms.csproj -c Release -o /app --no-restore $BUILD_PROPS
+# PublishFor compiles the host ahead (ReadyToRun) for the image's platform; restore and publish both take it. TARGETARCH is
+# the builder's (amd64 or arm64), and dpkg answers where the builder sets none.
+ARG TARGETARCH
+RUN arch=${TARGETARCH:-$(dpkg --print-architecture)}; [ "$arch" = arm64 ] || arch=x64; \
+    dotnet restore samples/Example.Cms/Example.Cms.csproj -p:PublishFor=linux-$arch $BUILD_PROPS && \
+    dotnet publish samples/Example.Cms/Example.Cms.csproj -c Release -o /app --no-restore -p:PublishFor=linux-$arch $BUILD_PROPS
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
