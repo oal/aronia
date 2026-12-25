@@ -196,7 +196,9 @@ internal sealed class QuerySql
             select.Append(", ").Append(key.Expression).Append("::text");
         }
         var order = string.Join(", ", keys.Select(k => k.Expression + (k.Descending ? " DESC" : " ASC")).Append("d.entry_id ASC"));
-        var page = $"{select} FROM {from} WHERE {filter} AND {keyset} ORDER BY {order} LIMIT {limit}";
+        // Sorted and cut first, then written out: Postgres makes a statement's select list before it sorts, so a sort no index
+        // gives would otherwise write out, and detoast, every matching document to return a page.
+        var page = $"{select} FROM (SELECT d.* FROM {from} WHERE {filter} AND {keyset} ORDER BY {order} LIMIT {limit}) d ORDER BY {order}";
         return (page, count, sql.Parameters);
     }
 

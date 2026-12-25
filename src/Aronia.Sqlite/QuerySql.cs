@@ -78,19 +78,25 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         var page = $"d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}" + string.Concat(keys.Select(k => ", " + k.Text));
         var parts = query.Chain.Count == 1 ? Parts(keys) : [new("true")];
         var stack = query.Source is StackSource && query.Chain.Count == 1;
+        // The rows are sorted and cut first, and the page's documents written out after: SQLite makes a row's result columns
+        // before it knows the row stays among the first ones, so a sort no index gives would cut every document it goes through.
+        const string row = "d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.sort_keys, d.doc, d.head, d.published_at";
+        string all;
         if (query.Chain.Count > 1 || (!stack && sites.Count == 1 && parts.Count == 1))
         {
-            return (Select(page, From(documents, conditions), parts[0]), count, [.. _parameters]);
+            all = Select(row, From(documents, conditions), parts[0]);
         }
-        // Each side of a stack, the site's documents and the shared ones, and each part of the order are in order and limited on
-        // their own, so each reads its index from where the page starts.
-        const string row = "d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.sort_keys, d.doc, d.head, d.published_at";
-        var sides = sites.Select(site => From(stack ? "published_documents" : documents, site + rest + (stack ? " AND " + PreviewStack.Untouched : ""))).ToList();
-        if (stack)
+        else
         {
-            sides.Add(From("stack_own_documents", conditions));
+            // Each side of a stack, the site's documents and the shared ones, and each part of the order are in order and limited on
+            // their own, so each reads its index from where the page starts.
+            var sides = sites.Select(site => From(stack ? "published_documents" : documents, site + rest + (stack ? " AND " + PreviewStack.Untouched : ""))).ToList();
+            if (stack)
+            {
+                sides.Add(From("stack_own_documents", conditions));
+            }
+            all = string.Join(" UNION ALL ", sides.SelectMany(side => parts.Select(part => $"SELECT * FROM ({Select(row, side, part)})")));
         }
-        var all = string.Join(" UNION ALL ", sides.SelectMany(side => parts.Select(part => $"SELECT * FROM ({Select(row, side, part)})")));
         return ($"SELECT {page} FROM ({all}) d ORDER BY {order} LIMIT {limit}", count, [.. _parameters]);
     }
 

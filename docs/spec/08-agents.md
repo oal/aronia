@@ -174,10 +174,10 @@ Aronia enforces every rule in the domain core.
 | Read | `get <ref> [--select] [--locale] [--version] [--changeset] [--path <field>]`, `find <type> [--where] [--sort]`, `tree [<ref>] [--depth]`, `resolve <url>`, `refs <ref> [--in\|--out]`, `redirects ls\|check <address>`, `history <ref> [<version>]`, `diff <ref> [--from] [--to]`, `search <q>`, `types`, `type <name>` (fields, constraints, and the C# file and line that defines it), `whoami` |
 | Write | `create <type> [--parent] [--locale] field=value…`, `set <ref> field=value… [field=@file] [--markdown]`, `component add\|set\|move\|remove <ref> <field> [--key] [--after\|--before]`, `move <ref> --parent [--before\|--after]`, `locale add <ref> <locale> [--from <locale>]`, `delete <ref>`, `restore <ref>`, `publish <ref>`, `unpublish <ref>`, `checkpoint <ref> [--note]`, `restore-version <ref> <version> [--field]` |
 | Changesets | `cs new <title>`, `cs ls [--all] [--state]`, `cs show`, `cs diff [--limit] [--cursor] [--all]`, `cs use <id>\|shared` (current write target for this repository), `cs add <ref> [--from shared]` (fork into the changeset), `cs validate`, `cs review`, `cs approve` (opens the browser for a passkey), `cs schedule --at`, `cs publish`, `cs abandon`, `cs preview` (a preview URL) |
-| Plans | `apply <plan> [--dry-run] [--no-publish]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]`, `sync files [--from <env>] [--limit <n>] [--dry-run]` |
+| Plans | `apply <plan> [--dry-run] [--no-publish] [--title <text>] [--description <text>]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]`, `sync files [--from <env>] [--limit <n>] [--dry-run]` |
 | Platform | `jobs ls\|show\|run <name> [--allow-destructive]`, `webhooks ls\|test <id>\|deliveries <id>`, `env status\|adopt` |
 | Schema | `schema status\|plan\|apply\|prune\|pull`, `codegen [--watch] [--graphql] [--graphql-documents <glob>]`, `graphql register\|ls` |
-| Dev | `dev`, `doctor`, `seed [--no-publish]`, `reset` (refused on any environment that isn't `development` or `test`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
+| Dev | `dev`, `doctor`, `seed [--no-publish] [--title <text>] [--description <text>]`, `reset` (refused on any environment that isn't `development` or `test`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
 | Access | `login`, `logout`, `token create`, `users`, `roles`, `connections`, `clients` |
 
 - **Built (M5-B):** `codegen` ([07 Frontend](07-frontend.md#codegen)); `get` (with `--select`, `--path`, `--full`),
@@ -661,7 +661,10 @@ publish: true
   `@texts` (its internal links as key links) and with directives for components, and the E2E script seeds through it. `--no-publish` on
   `apply` and `seed` sets the plan's `publish` to false: its changeset stays open, for a site where publishing needs a
   person's approval (a plan that publishes is refused there, `refused`/`approvalRequired`, and nothing of it is kept;
-  the hint names the flag), to be reviewed (`aronia cs review`) and published by a person.
+  the hint names the flag), to be reviewed (`aronia cs review`) and published by a person. `--title` and `--description` on both
+  replace the plan's `changeset.title` and `changeset.description`, so a plan applied again and again can say what changed each
+  time; the skill tells agents to. They are part of the plan sent: a run that failed midway resumes only with the same ones, and an
+  open changeset named by `changeset.id` keeps its own.
 - **As built (M6-A): `$asset`.** `{ $asset: "@files/hero.jpg", alt: "…", type?: "image" }` in a field value: the CLI
   resolves the path with the file-reference rule (relative, inside the plan's folder or the `--files` folder, symbolic
   links included), hashes
