@@ -1069,14 +1069,21 @@ what differs.
   filters and comparisons compare as the Query API's `where` and use the `aronia_f_{type}_{field}` indexes. A
   stored JSON null and a missing key both read as null (`== null`, `!= value`). A boolean field used where SQL needs a
   boolean (a condition, `!`, `&&`/`||`, a `?:` test or result, `Count(f)`/`Any(f)`/`All(f)`/`g.Count(f)`, the operands of a
-  comparison with a computed condition, `p.Value`, `p ?? true`, `p ?? false`) is compared with JSON true or false in a pass
-  over the translated SQL: PostgreSQL writes `NULLIF(…) = 'true'::jsonb` instead of casting the field, so
-  `aronia_f_{type}_{field}` still matches; SQLite writes the stored `1`/`0`. A null or missing value matches neither
-  `== true` nor `== false`, `!f` as a filter matches `f == false` (null left out), and `p ?? true`/`p ?? false` mean what C#
-  says. A projection of a plain stored boolean stays the stored value; a negated projection is null for a null or missing
-  value (so materializing a non-nullable `bool` throws, as selecting any missing scalar does), and
-  `p.GetValueOrDefault()` isn't translated by EF Core (use `p ?? false`). Full boolean expressions (`&&`, `||`, `!`, `?:`
-  results including a projection) are SQL booleans; a plain `Select(f)`, a sort or a grouping reads the stored value.
+  comparison with a computed condition, `p.Value`, `p ?? true`, `p ?? false`) is made a proper SQL boolean in a pass over
+  the translated SQL. In a filter position (the root of WHERE, JOIN ON, HAVING, an aggregate FILTER or a searched CASE
+  test, and what AND/OR reach from there) a bare stored `f` becomes `NULLIF(…) = 'true'::jsonb` (SQLite
+  `aronia_field(…) = 1`) and a bare `!f` becomes `= 'false'` (SQLite `= 0`), a plain equality that keeps the field's
+  `aronia_f_{type}_{field}` index. Everywhere else SQL needs a boolean on Postgres (under NOT, beside a computed boolean, in
+  a mixed CASE, COALESCE, IN or set operation, or a setter into an app column) the field goes through the built-in
+  `jsonb_eq(value, 'true'::jsonb)`, which EF Core sees as nullable and which does not propagate nullability from its
+  arguments, so EF Core applies its own null handling; a rewritten COALESCE or CASE also takes the boolean type mapping.
+  SQLite changes nothing else about booleans, since its stored form is already its boolean. A null or missing value matches
+  neither `== true` nor `== false`; `!f` as a filter matches `f == false` (null left out), `All(f)` is true over null or
+  missing rows (they match neither `f` nor `!f`), and `p ?? true`/`p ?? false` mean what C# says. A projection of a plain
+  stored boolean stays the stored value; a negated projection is null for a null or missing value (so materializing a
+  non-nullable `bool` throws, as selecting any missing scalar does), and `p.GetValueOrDefault()` isn't translated by
+  EF Core (use `p ?? false`). Full boolean expressions (`&&`, `||`, `!`, `?:` results including a projection) are SQL
+  booleans; a plain `Select(f)`, a sort or a grouping reads the stored value.
   It takes scalar fields (text, slug,
   number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
   `<`, `>`, sorts, `Min`, `Max`, `Sum` and `Average` on it are refused, as the Query API refuses them, and so is any arithmetic,
@@ -1154,12 +1161,18 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   field), and a cast, `ToString()` or function on a content value (an id's text is the same, so it stays). Read the
   content value first and pass it to the query as a variable (it is then written as the other side is), or read both and
   compare in memory. Text that is the same on both still works: strings, booleans, numbers, `DateOnly` and `Ref<T>`
-  properties, one in a JSON column (`ToJson()`) too. A converter of your own on a `DateTimeOffset`, `decimal`, `TimeOnly`
-  or `Guid` column that writes Aronia's form compares; a converter on a `bool`, `DateOnly` or `string` column that changes
-  its form is refused, as is a `DateTime` column, whatever its converter writes, since it meets an instant only through a
-  cast. A collection parameter compared with both content and the app's own columns
-  (`ats.Any(v => v == r.At && v == d.PublishedAt)`) is refused too: one parameter list has one form, so one of the two
-  comparisons would silently miss. Compare each with `ats.Contains(…)` on its own, or read the value first.
+  properties, one in a JSON column (`ToJson()`) too, and a computed string or date from an unconverted column (`Trim`,
+  `Substring`, concatenation, `AddDays`) is the provider's ordinary form and compares. A converter of your own on a
+  `DateTimeOffset`, `decimal`, `TimeOnly` or `Guid` column that writes Aronia's form compares; any converter on a
+  `string` column is refused, as is a `bool` or `DateOnly` converter that changes the form, and a `DateTime` column,
+  whatever its converter writes, since it meets an instant only through a cast. A collection parameter or an inline list
+  (`new[] { … }`) has one form for all its values: a list compared with both content and the app's own columns
+  (`ats.Any(v => v == r.At && v == d.PublishedAt)`) is refused, since one of the two comparisons would silently miss.
+  Compare each side with `ats.Contains(…)` on its own, or read the value first. Refusal only happens when it matters: a
+  statement that reads no content is left alone, and a computed string or date from an unconverted column is not
+  refused. A converted `bool` column is refused against computed booleans too, in comparisons, CASE results and setters;
+  a `bool` column without a converter, or one that writes `1`/`0`, is allowed. A decimal setter is allowed only when the
+  target column uses EF Core's own decimal mapping.
   - What is content is told by where a value comes from: a field, or a column traced through subqueries, unions and inline
     tables to a published document. Where that can't be told, it counts as content. The app's own values are left as they
     are, converters included, and a statement that reads no content isn't checked at all. In a query that does read it,

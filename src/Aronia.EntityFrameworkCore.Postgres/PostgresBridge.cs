@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Aronia.Postgres;
 using Aronia.Schema;
 using Microsoft.EntityFrameworkCore;
@@ -102,13 +103,41 @@ internal sealed class PostgresBridge(string schema) : BridgeProvider
             var nativeBoolean = relationalDependencies.TypeMappingSource.FindMapping(typeof(bool))!;
             return BooleanGuard.Wrap(
                 DecimalGuard.Wrap(_inner.Create(queryCompilationContext), dependencies, queryCompilationContext, IsStoredDecimal),
-                dependencies, queryCompilationContext, relationalDependencies.SqlExpressionFactory, converter, booleanMapping, nativeBoolean,
+                dependencies, queryCompilationContext, relationalDependencies.SqlExpressionFactory,
+                expression => (Nullable.GetUnderlyingType(expression.Type) ?? expression.Type) == typeof(bool)
+                    && ReferenceEquals(expression.TypeMapping?.Converter, converter),
+                booleanMapping, nativeBoolean,
                 storedBooleansAreNative: false,
                 extraFunction: (function, rewrite) => function is PgFunctionExpression { AggregatePredicate: { } predicate } aggregate
                     ? new PgFunctionExpression(aggregate.Name, aggregate.Arguments, aggregate.ArgumentNames, aggregate.ArgumentSeparators,
                         aggregate.IsAggregateDistinct, rewrite(predicate), aggregate.AggregateOrderings, aggregate.IsNullable,
                         aggregate.ArgumentsPropagateNullability, aggregate.Type, aggregate.TypeMapping)
-                    : function);
+                    : function,
+                extraExpression: (node, visit, filter, toBoolean) =>
+                {
+                    if (node is not PgAnyExpression any)
+                    {
+                        return null;
+                    }
+                    var item = (SqlExpression)visit(any.Item);
+                    var array = (SqlExpression)visit(any.Array);
+                    if ((Nullable.GetUnderlyingType(item.Type) ?? item.Type) == typeof(bool))
+                    {
+                        var itemContent = ReferenceEquals(item.TypeMapping?.Converter, converter);
+                        var elementContent = ReferenceEquals(array.TypeMapping?.ElementTypeMapping?.Converter, converter);
+                        if (!itemContent && elementContent && array is SqlParameterExpression parameter
+                            && relationalDependencies.TypeMappingSource.FindMapping(parameter.Type) is { } nativeArray)
+                        {
+                            // The item became a SQL boolean, so the array parameter must be a boolean array too.
+                            array = parameter.ApplyTypeMapping(nativeArray);
+                        }
+                        else if (itemContent && !elementContent)
+                        {
+                            item = toBoolean(item);
+                        }
+                    }
+                    return any.Update(item, array);
+                });
         }
 
         /// <summary>A decimal read from the stored <c>jsonb</c>: Field() on a decimal, or anything that took its type mapping.</summary>

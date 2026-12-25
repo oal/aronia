@@ -2,47 +2,203 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using Microsoft.EntityFrameworkCore.Storage;
-using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
-#pragma warning disable EF1001 // The guard rebuilds a SQL function expression with metadata only; its SQL is unchanged.
+#pragma warning disable EF1001 // The guard rebuilds EF Core's SQL expression tree in place.
 
 namespace Aronia.EntityFrameworkCore;
 
 /// <summary>
-/// Turns a boolean field read from a JSON document into a real SQL boolean wherever SQL needs one (a condition,
-/// <c>NOT</c>, <c>AND</c>/<c>OR</c>, the test or result of a <c>CASE</c>, and the side of a comparison with a
-/// computed boolean). On Postgres <c>Field()</c> gives <c>jsonb</c>, which a boolean operator or condition refuses
-/// (42804) or compares with a boolean (42883): the pass writes <c>&lt;value&gt; = 'true'::jsonb</c> instead of a cast, so
-/// the read still matches the field's index expression. Comparisons between two stored booleans, projections of a
-/// plain stored boolean, sorts and groupings are left as they are.
+/// Makes a stored boolean usable as a SQL boolean. In a filter position (a WHERE, JOIN ON, HAVING, aggregate FILTER
+/// or searched CASE test, and its AND/OR operands) a bare stored field is compared plainly with true or false, which
+/// keeps the field's index expression. On Postgres, everywhere else SQL needs a boolean (under NOT, beside a computed
+/// boolean, in a mixed CASE/COALESCE/IN/set operation, or set into an app column), the stored jsonb value is passed
+/// through the built-in <c>jsonb_eq(value, 'true'::jsonb)</c> function, which EF Core sees as nullable and whose
+/// arguments do not propagate nullability, so EF Core's own null handling applies. SQLite's stored booleans are already
+/// SQLite's 1/0, so only the filter-position rewrite runs there. A statement that reads no content is left alone.
 /// </summary>
 internal static class BooleanGuard
 {
     public static QueryTranslationPostprocessor Wrap(QueryTranslationPostprocessor inner, QueryTranslationPostprocessorDependencies dependencies,
-        QueryCompilationContext context, ISqlExpressionFactory sql, ValueConverter contentConverter, RelationalTypeMapping contentMapping,
-        RelationalTypeMapping booleanMapping, bool storedBooleansAreNative,
-        Func<SqlFunctionExpression, Func<SqlExpression, SqlExpression>, SqlExpression>? extraFunction = null) =>
-        new Postprocessor(inner, dependencies, context, sql, contentConverter, contentMapping, booleanMapping, storedBooleansAreNative, extraFunction);
+        QueryCompilationContext context, ISqlExpressionFactory sql, Func<SqlExpression, bool> isContentBoolean,
+        RelationalTypeMapping contentMapping, RelationalTypeMapping booleanMapping, bool storedBooleansAreNative,
+        Func<SqlFunctionExpression, Func<SqlExpression, SqlExpression>, SqlExpression>? extraFunction = null,
+        Func<Expression, Func<Expression, Expression>, Func<SqlExpression, SqlExpression>, Func<SqlExpression, SqlExpression>, Expression?>? extraExpression = null) =>
+        new Postprocessor(inner, dependencies, context, sql, isContentBoolean, contentMapping, booleanMapping, storedBooleansAreNative, extraFunction, extraExpression);
 
     private sealed class Postprocessor(QueryTranslationPostprocessor inner, QueryTranslationPostprocessorDependencies dependencies,
-        QueryCompilationContext context, ISqlExpressionFactory sql, ValueConverter contentConverter, RelationalTypeMapping contentMapping,
-        RelationalTypeMapping booleanMapping, bool storedBooleansAreNative,
-        Func<SqlFunctionExpression, Func<SqlExpression, SqlExpression>, SqlExpression>? extraFunction)
+        QueryCompilationContext context, ISqlExpressionFactory sql, Func<SqlExpression, bool> isContentBoolean,
+        RelationalTypeMapping contentMapping, RelationalTypeMapping booleanMapping, bool storedBooleansAreNative,
+        Func<SqlFunctionExpression, Func<SqlExpression, SqlExpression>, SqlExpression>? extraFunction,
+        Func<Expression, Func<Expression, Expression>, Func<SqlExpression, SqlExpression>, Func<SqlExpression, SqlExpression>, Expression?>? extraExpression)
         : QueryTranslationPostprocessor(dependencies, context)
     {
         public override Expression Process(Expression query)
         {
             var processed = inner.Process(query);
-            return new Rewriter(sql, contentConverter, contentMapping, booleanMapping, storedBooleansAreNative, extraFunction).Visit(processed);
+            var rewriter = new Rewriter(sql, isContentBoolean, contentMapping, booleanMapping, storedBooleansAreNative, extraFunction, extraExpression);
+            return new StatementRewriter(rewriter).Visit(processed)!;
         }
     }
 
-    private sealed class Rewriter(ISqlExpressionFactory sql, ValueConverter contentConverter, RelationalTypeMapping contentMapping,
-        RelationalTypeMapping booleanMapping, bool storedBooleansAreNative,
-        Func<SqlFunctionExpression, Func<SqlExpression, SqlExpression>, SqlExpression>? extraFunction) : SqlExpressionVisitor
+    private sealed class StatementRewriter(Rewriter rewriter) : ExpressionVisitor
     {
+        public override Expression? Visit(Expression? node)
+        {
+            switch (node)
+            {
+                case ShapedQueryExpression shaped:
+                    return shaped.Update(Rewrite(shaped.QueryExpression), new SplitRewriter(rewriter).Visit(shaped.ShaperExpression));
+                case SqlExpression or UpdateExpression or DeleteExpression:
+                    return Rewrite(node);
+                default:
+                    return base.Visit(node);
+            }
+        }
+
+        private Expression Rewrite(Expression statement) => rewriter.RewriteStatement(statement);
+
+        private sealed class SplitRewriter(Rewriter rewriter) : ExpressionVisitor
+        {
+            protected override Expression VisitExtension(Expression node)
+            {
+                if (node is RelationalSplitCollectionShaperExpression split)
+                {
+                    var select = (SelectExpression)rewriter.RewriteStatement(split.SelectExpression);
+                    return split.Update(split.ParentIdentifier, split.ChildIdentifier, select, Visit(split.InnerShaper));
+                }
+                return base.VisitExtension(node);
+            }
+        }
+    }
+
+    private sealed class Rewriter(ISqlExpressionFactory sql, Func<SqlExpression, bool> isContentBoolean, RelationalTypeMapping contentMapping,
+        RelationalTypeMapping booleanMapping, bool storedBooleansAreNative,
+        Func<SqlFunctionExpression, Func<SqlExpression, SqlExpression>, SqlExpression>? extraFunction,
+        Func<Expression, Func<Expression, Expression>, Func<SqlExpression, SqlExpression>, Func<SqlExpression, SqlExpression>, Expression?>? extraExpression) : SqlExpressionVisitor
+    {
+        private readonly Dictionary<string, TableExpressionBase> _tables = new(StringComparer.Ordinal);
+
         private static bool IsBooleanType(Type type) => (Nullable.GetUnderlyingType(type) ?? type) == typeof(bool);
 
-        private bool IsContentBoolean(SqlExpression expression)
+        protected override Expression VisitExtension(Expression extensionExpression)
+        {
+            if (extraExpression?.Invoke(extensionExpression, node => Visit(node)!, Filter, VisitBoolean) is { } extra)
+            {
+                return extra;
+            }
+            return base.VisitExtension(extensionExpression);
+        }
+
+        private sealed class ContentScan : ExpressionVisitor
+        {
+            public bool Found { get; private set; }
+
+            protected override Expression VisitExtension(Expression node)
+            {
+                switch (node)
+                {
+                    case FromSqlExpression from when from.Sql.Contains("published_documents", StringComparison.Ordinal):
+                    case SqlFunctionExpression { Name: "aronia_field" or "aronia_reference" or "aronia_sort_key" }:
+                        Found = true;
+                        break;
+                }
+                return Found ? node : base.VisitExtension(node);
+            }
+        }
+
+        public Expression RewriteStatement(Expression statement)
+        {
+            var scan = new ContentScan();
+            scan.Visit(statement);
+            return scan.Found ? Visit(statement) : statement;
+        }
+
+        private static SqlExpression UnwrapBoolean(SqlExpression expression)
+        {
+            while (expression is SqlUnaryExpression { OperatorType: ExpressionType.Convert } convert
+                && IsBooleanType(convert.Type) && IsBooleanType(convert.Operand.Type))
+            {
+                expression = convert.Operand;
+            }
+            return expression;
+        }
+
+        private bool IsStoredLeaf(SqlExpression expression)
+        {
+            expression = UnwrapBoolean(expression);
+            return isContentBoolean(expression)
+                && expression is ColumnExpression or SqlFunctionExpression { Name: "NULLIF" or "aronia_field" };
+        }
+
+        private SqlExpression ToBoolean(SqlExpression expression)
+        {
+            if (storedBooleansAreNative)
+            {
+                return expression;
+            }
+            return expression switch
+            {
+                SqlConstantExpression { Value: bool value } => new SqlConstantExpression(value, booleanMapping),
+                SqlParameterExpression parameter => parameter.ApplyTypeMapping(booleanMapping),
+                _ => JsonbEq(expression),
+            };
+        }
+
+        /// <summary>The Postgres comparison whose operands are jsonb but whose result is a real SQL boolean.</summary>
+        private SqlExpression JsonbEq(SqlExpression expression) =>
+            new SqlFunctionExpression(null, null, "jsonb_eq",
+                [expression, sql.Constant(true, contentMapping)],
+                true, null, [false, false], true, typeof(bool), booleanMapping);
+
+        /// <summary>A plain equality in the field's own stored form, as the field's index has it.</summary>
+        private SqlExpression StoredEqual(SqlExpression expression, bool value) =>
+            new SqlBinaryExpression(ExpressionType.Equal, UnwrapBoolean(expression), sql.Constant(value, contentMapping), typeof(bool), booleanMapping);
+
+        /// <summary>A boolean constant or parameter beside a stored boolean, in the stored boolean's mapping.</summary>
+        private SqlExpression StoredConstant(SqlExpression expression) => expression switch
+        {
+            SqlConstantExpression { Value: bool value } => new SqlConstantExpression(value, contentMapping),
+            SqlParameterExpression parameter when parameter.TypeMapping?.Converter is null => parameter.ApplyTypeMapping(contentMapping),
+            _ => expression,
+        };
+
+        private SqlExpression BooleanBinary(ExpressionType operatorType, SqlExpression left, SqlExpression right) =>
+            operatorType == ExpressionType.AndAlso ? sql.AndAlso(left, right)
+            : operatorType == ExpressionType.OrElse ? sql.OrElse(left, right)
+            : new SqlBinaryExpression(operatorType, left, right, typeof(bool), booleanMapping);
+
+        private SqlExpression BooleanUnary(ExpressionType operatorType, SqlExpression operand, Type type) =>
+            new SqlUnaryExpression(operatorType, operand, type, booleanMapping);
+
+        /// <summary>A boolean-valued expression in a context SQL requires a boolean in.</summary>
+        private SqlExpression VisitBoolean(SqlExpression expression)
+        {
+            var visited = (SqlExpression)Visit(expression);
+            return IsContentBooleanExpression(visited) ? ToBoolean(visited) : visited;
+        }
+
+        /// <summary>
+        /// A predicate in filter position: its AND/OR operands are in filter position too; a bare stored field or its
+        /// negation is a plain equality; anything else is rewritten as a SQL boolean.
+        /// </summary>
+        private SqlExpression Filter(SqlExpression expression)
+        {
+            if (IsStoredLeaf(expression))
+            {
+                return StoredEqual(expression, true);
+            }
+            if (expression is SqlUnaryExpression { OperatorType: ExpressionType.Not } negation && IsStoredLeaf(negation.Operand))
+            {
+                return StoredEqual(negation.Operand, false);
+            }
+            if (expression is SqlBinaryExpression { OperatorType: ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.And or ExpressionType.Or } binary
+                && IsBooleanType(binary.Type))
+            {
+                return BooleanBinary(binary.OperatorType, Filter(binary.Left), Filter(binary.Right));
+            }
+            return VisitBoolean(expression);
+        }
+
+        private bool IsContentBooleanExpression(SqlExpression expression)
         {
             if (!IsBooleanType(expression.Type))
             {
@@ -51,280 +207,343 @@ internal static class BooleanGuard
             // Boolean operations and comparisons are SQL booleans, whatever mapping their result took.
             if (expression is SqlBinaryExpression { OperatorType: ExpressionType.Equal or ExpressionType.NotEqual or ExpressionType.LessThan
                 or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual
-                or ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.And or ExpressionType.Or }
+                or ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.And or ExpressionType.Or or ExpressionType.ExclusiveOr }
                 || expression is SqlUnaryExpression { OperatorType: ExpressionType.Not or ExpressionType.Equal or ExpressionType.NotEqual }
                 || expression is ExistsExpression or InExpression or LikeExpression)
             {
                 return false;
             }
-            return ReferenceEquals(expression.TypeMapping?.Converter, contentConverter);
+            return isContentBoolean(expression);
         }
 
-        /// <summary>A SQL boolean expression with EF's own boolean type mapping, whatever it was built from.</summary>
-        private SqlExpression Boolean(SqlExpression expression) => sql.ApplyTypeMapping(expression, booleanMapping);
+        protected override Expression VisitAtTimeZone(AtTimeZoneExpression e) =>
+            e.Update((SqlExpression)Visit(e.Operand), (SqlExpression)Visit(e.TimeZone));
 
-        /// <summary>
-        /// The same expression with EF Core told it is never null, so its nullability processor keeps SQL's three-valued
-        /// result for the comparison instead of compensating a missing value to false or true in a projection or order.
-        /// The SQL is unchanged, and the field's index expression still matches.
-        /// </summary>
-        private static SqlExpression NonNull(SqlExpression expression) => expression switch
+        protected override Expression VisitCollate(CollateExpression e) =>
+            e.Update((SqlExpression)Visit(e.Operand));
+
+        protected override Expression VisitColumn(ColumnExpression e)
         {
-            SqlFunctionExpression { IsNullable: true } function => new SqlFunctionExpression(function.Instance, function.Schema, function.Name,
-                function.Arguments!, false, function.InstancePropagatesNullability, function.ArgumentsPropagateNullability!,
-                function.IsBuiltIn, function.Type, function.TypeMapping),
-            SqlFunctionExpression function => function,
-            CaseExpression choice => choice.Update(choice.Operand,
-                choice.WhenClauses.Select(w => new CaseWhenClause(w.Test, NonNull(w.Result))).ToList(),
-                choice.ElseResult is { } other ? NonNull(other) : null),
-            _ => expression,
-        };
-
-        /// <summary>A stored JSON boolean compared with <paramref name="value"/>, a SQL boolean in the field's own form.</summary>
-        private SqlExpression StoredComparison(SqlExpression expression, bool value) =>
-            Boolean(sql.Equal(NonNull(expression), sql.Constant(value, contentMapping)));
-
-        /// <summary>A value where SQL needs a boolean: a stored JSON boolean becomes <c>value = 'true'::jsonb</c>.</summary>
-        private SqlExpression Condition(SqlExpression expression) =>
-            IsContentBoolean(expression) ? StoredComparison(expression, true) : expression;
-
-        /// <summary>The branches of a boolean CASE or COALESCE, in one type: if any is a SQL boolean, all are.</summary>
-        private bool NeedsBooleanResults(IReadOnlyList<SqlExpression> results) =>
-            results.Any(IsContentBoolean) && results.Any(r => IsBooleanType(r.Type) && !IsContentBoolean(r));
-
-        protected override Expression VisitAtTimeZone(AtTimeZoneExpression atTimeZoneExpression) =>
-            atTimeZoneExpression.Update((SqlExpression)Visit(atTimeZoneExpression.Operand), (SqlExpression)Visit(atTimeZoneExpression.TimeZone));
-
-        protected override Expression VisitCollate(CollateExpression collateExpression) =>
-            collateExpression.Update((SqlExpression)Visit(collateExpression.Operand));
-
-        protected override Expression VisitColumn(ColumnExpression columnExpression) => columnExpression;
-
-        protected override Expression VisitCrossApply(CrossApplyExpression crossApplyExpression) =>
-            crossApplyExpression.Update((TableExpressionBase)Visit(crossApplyExpression.Table));
-
-        protected override Expression VisitCrossJoin(CrossJoinExpression crossJoinExpression) =>
-            crossJoinExpression.Update((TableExpressionBase)Visit(crossJoinExpression.Table));
-
-        protected override Expression VisitDelete(DeleteExpression deleteExpression) =>
-            deleteExpression.Update((TableExpression)Visit(deleteExpression.Table), (SelectExpression)Visit(deleteExpression.SelectExpression));
-
-        protected override Expression VisitDistinct(DistinctExpression distinctExpression) =>
-            distinctExpression.Update((SqlExpression)Visit(distinctExpression.Operand));
-
-        protected override Expression VisitExcept(ExceptExpression exceptExpression) =>
-            exceptExpression.Update((SelectExpression)Visit(exceptExpression.Source1), (SelectExpression)Visit(exceptExpression.Source2));
-
-        protected override Expression VisitExists(ExistsExpression existsExpression) =>
-            existsExpression.Update((SelectExpression)Visit(existsExpression.Subquery));
-
-        protected override Expression VisitFromSql(FromSqlExpression fromSqlExpression) =>
-            fromSqlExpression.Update(Visit(fromSqlExpression.Arguments));
-
-        protected override Expression VisitIn(InExpression inExpression)
-        {
-            var item = (SqlExpression)Visit(inExpression.Item);
-            var subquery = inExpression.Subquery is { } s ? (SelectExpression)Visit(s) : null;
-            var values = inExpression.Values?.Select(v => (SqlExpression)Visit(v)).ToList();
-            var valuesParameter = inExpression.ValuesParameter is { } p ? (SqlParameterExpression)Visit(p) : null;
-            return inExpression.Update(item, subquery, values, valuesParameter);
+            if (!IsBooleanType(e.Type) || !_tables.TryGetValue(e.TableAlias, out var table))
+            {
+                return e;
+            }
+            RelationalTypeMapping? mapping = table switch
+            {
+                SelectExpression select when select.Projection.FirstOrDefault(p => p.Alias == e.Name) is { } projection
+                    => projection.Expression.TypeMapping,
+                SetOperationBase set => SetProjectionMapping(set, e.Name),
+                _ => null,
+            };
+            return mapping is not null && !ReferenceEquals(mapping, e.TypeMapping)
+                ? new ColumnExpression(e.Name, e.TableAlias, e.Column, e.Type, mapping, e.IsNullable)
+                : e;
         }
 
-        protected override Expression VisitIntersect(IntersectExpression intersectExpression) =>
-            intersectExpression.Update((SelectExpression)Visit(intersectExpression.Source1), (SelectExpression)Visit(intersectExpression.Source2));
-
-        protected override Expression VisitJsonScalar(JsonScalarExpression jsonScalarExpression) =>
-            jsonScalarExpression.Update((SqlExpression)Visit(jsonScalarExpression.Json));
-
-        protected override Expression VisitLike(LikeExpression likeExpression) =>
-            likeExpression.Update(
-                (SqlExpression)Visit(likeExpression.Match),
-                (SqlExpression)Visit(likeExpression.Pattern),
-                likeExpression.EscapeChar is { } escape ? (SqlExpression)Visit(escape) : null);
-
-        protected override Expression VisitOrdering(OrderingExpression orderingExpression) =>
-            orderingExpression.Update((SqlExpression)Visit(orderingExpression.Expression));
-
-        protected override Expression VisitOuterApply(OuterApplyExpression outerApplyExpression) =>
-            outerApplyExpression.Update((TableExpressionBase)Visit(outerApplyExpression.Table));
-
-        protected override Expression VisitProjection(ProjectionExpression projectionExpression) =>
-            projectionExpression.Update((SqlExpression)Visit(projectionExpression.Expression));
-
-        protected override Expression VisitRowNumber(RowNumberExpression rowNumberExpression) =>
-            rowNumberExpression.Update(
-                rowNumberExpression.Partitions.Select(p => (SqlExpression)Visit(p)).ToList(),
-                rowNumberExpression.Orderings.Select(o => (OrderingExpression)Visit(o)).ToList());
-
-        protected override Expression VisitRowValue(RowValueExpression rowValueExpression) =>
-            rowValueExpression.Update(rowValueExpression.Values.Select(v => (SqlExpression)Visit(v)).ToList());
-
-        protected override Expression VisitScalarSubquery(ScalarSubqueryExpression scalarSubqueryExpression) =>
-            scalarSubqueryExpression.Update((SelectExpression)Visit(scalarSubqueryExpression.Subquery));
-
-        protected override Expression VisitSqlConstant(SqlConstantExpression sqlConstantExpression) => sqlConstantExpression;
-
-        protected override Expression VisitSqlFragment(SqlFragmentExpression sqlFragmentExpression) => sqlFragmentExpression;
-
-        protected override Expression VisitSqlParameter(SqlParameterExpression sqlParameterExpression) => sqlParameterExpression;
-
-        protected override Expression VisitTable(TableExpression tableExpression) => tableExpression;
-
-        protected override Expression VisitUnion(UnionExpression unionExpression) =>
-            unionExpression.Update((SelectExpression)Visit(unionExpression.Source1), (SelectExpression)Visit(unionExpression.Source2));
-
-        protected override Expression VisitUpdate(UpdateExpression updateExpression)
+        private RelationalTypeMapping? SetProjectionMapping(SetOperationBase set, string name)
         {
-            var select = (SelectExpression)Visit(updateExpression.SelectExpression);
-            var setters = updateExpression.ColumnValueSetters
-                .Select(s => new ColumnValueSetter((ColumnExpression)Visit(s.Column), (SqlExpression)Visit(s.Value)))
-                .ToList();
-            return updateExpression.Update(select, setters);
+            var at = set.Source1.Projection.ToList().FindIndex(p => p.Alias == name);
+            if (at < 0)
+            {
+                return null;
+            }
+            var left = set.Source1.Projection[at].Expression;
+            var right = at < set.Source2.Projection.Count ? set.Source2.Projection[at].Expression : null;
+            if (!IsBooleanType(left.Type))
+            {
+                return left.TypeMapping;
+            }
+            var leftContent = IsContentBooleanExpression(left);
+            var rightContent = right is not null && IsContentBooleanExpression(right);
+            if (right is not null && !leftContent && !rightContent)
+            {
+                return booleanMapping;
+            }
+            return left.TypeMapping ?? right?.TypeMapping;
         }
 
-        protected override Expression VisitValues(ValuesExpression valuesExpression)
+        protected override Expression VisitCrossApply(CrossApplyExpression e) =>
+            e.Update((TableExpressionBase)Visit(e.Table));
+
+        protected override Expression VisitCrossJoin(CrossJoinExpression e) =>
+            e.Update((TableExpressionBase)Visit(e.Table));
+
+        protected override Expression VisitDelete(DeleteExpression e) =>
+            e.Update((TableExpression)Visit(e.Table), (SelectExpression)Visit(e.SelectExpression));
+
+        protected override Expression VisitDistinct(DistinctExpression e) =>
+            e.Update((SqlExpression)Visit(e.Operand));
+
+        protected override Expression VisitExcept(ExceptExpression e)
         {
-            var rows = (valuesExpression.RowValues ?? []).Select(r => (RowValueExpression)Visit(r)).ToList();
-            var parameter = valuesExpression.ValuesParameter is { } p ? (SqlParameterExpression)Visit(p) : null;
-            return valuesExpression.Update(rows, parameter);
+            var (left, right) = Reconcile((SelectExpression)Visit(e.Source1), (SelectExpression)Visit(e.Source2));
+            return e.Update(left, right);
         }
 
-        protected override Expression VisitTableValuedFunction(TableValuedFunctionExpression tableValuedFunctionExpression) =>
-            tableValuedFunctionExpression.Update(tableValuedFunctionExpression.Arguments.Select(a => (SqlExpression)Visit(a)).ToList());
+        protected override Expression VisitExists(ExistsExpression e) =>
+            e.Update((SelectExpression)Visit(e.Subquery));
 
-        protected override Expression VisitSelect(SelectExpression selectExpression)
+        protected override Expression VisitFromSql(FromSqlExpression e) =>
+            e.Update(Visit(e.Arguments));
+
+        protected override Expression VisitIn(InExpression e)
         {
-            var tables = selectExpression.Tables.Select(t => (TableExpressionBase)Visit(t)).ToList();
-            var projections = selectExpression.Projection.Select(p => (ProjectionExpression)Visit(p)).ToList();
-            var groupBy = selectExpression.GroupBy.Select(g => (SqlExpression)Visit(g)).ToList();
-            var orderings = selectExpression.Orderings.Select(o => (OrderingExpression)Visit(o)).ToList();
-            var predicate = selectExpression.Predicate is { } p ? Condition((SqlExpression)Visit(p)) : null;
-            var having = selectExpression.Having is { } h ? Condition((SqlExpression)Visit(h)) : null;
-            var limit = selectExpression.Limit is { } l ? (SqlExpression)Visit(l) : null;
-            var offset = selectExpression.Offset is { } o ? (SqlExpression)Visit(o) : null;
-            return selectExpression.Update(tables, predicate, groupBy, having, projections, orderings, offset, limit);
+            var item = (SqlExpression)Visit(e.Item);
+            var subquery = e.Subquery is { } s ? (SelectExpression)Visit(s) : null;
+            var values = e.Values?.Select(v => (SqlExpression)Visit(v)).ToList();
+            var valuesParameter = e.ValuesParameter is { } p ? (SqlParameterExpression)Visit(p) : null;
+            if (!storedBooleansAreNative && IsBooleanType(item.Type))
+            {
+                var itemContent = IsContentBooleanExpression(item);
+                var projections = subquery?.Projection.Select(p => p.Expression).ToList() ?? [];
+                var projectionContents = projections.Select(IsContentBooleanExpression).ToList();
+                var valueContents = values?.Select(v => IsBooleanType(v.Type) && IsContentBooleanExpression(v)).ToList() ?? [];
+                var anyContent = itemContent || projectionContents.Any(c => c) || valueContents.Any(c => c);
+                var anyNative = !itemContent || projectionContents.Any(c => !c) || valueContents.Any(c => !c);
+                if (anyContent && anyNative)
+                {
+                    if (itemContent)
+                    {
+                        item = ToBoolean(item);
+                    }
+                    if (values is not null && valueContents is not null)
+                    {
+                        values = values.Select((v, i) => valueContents[i] ? ToBoolean(v) : v).ToList();
+                    }
+                    if (subquery is not null && projectionContents.Any(c => c))
+                    {
+                        var rewritten = subquery.Projection
+                            .Select((p, i) => projectionContents[i] ? p.Update(ToBoolean(p.Expression)) : p)
+                            .ToList();
+                        subquery = subquery.Update(subquery.Tables, subquery.Predicate, subquery.GroupBy, subquery.Having,
+                            rewritten, subquery.Orderings, subquery.Offset, subquery.Limit);
+                    }
+                }
+            }
+            return e.Update(item, subquery, values, valuesParameter);
         }
 
-        protected override Expression VisitInnerJoin(InnerJoinExpression innerJoinExpression)
+        protected override Expression VisitIntersect(IntersectExpression e)
         {
-            var table = (TableExpressionBase)Visit(innerJoinExpression.Table);
-            var predicate = Condition((SqlExpression)Visit(innerJoinExpression.JoinPredicate));
-            return innerJoinExpression.Update(table, predicate);
+            var (left, right) = Reconcile((SelectExpression)Visit(e.Source1), (SelectExpression)Visit(e.Source2));
+            return e.Update(left, right);
         }
 
-        protected override Expression VisitLeftJoin(LeftJoinExpression leftJoinExpression)
+        protected override Expression VisitJsonScalar(JsonScalarExpression e) =>
+            e.Update((SqlExpression)Visit(e.Json));
+
+        protected override Expression VisitLike(LikeExpression e) =>
+            e.Update((SqlExpression)Visit(e.Match), (SqlExpression)Visit(e.Pattern), e.EscapeChar is { } escape ? (SqlExpression)Visit(escape) : null);
+
+        protected override Expression VisitOrdering(OrderingExpression e) =>
+            e.Update((SqlExpression)Visit(e.Expression));
+
+        protected override Expression VisitOuterApply(OuterApplyExpression e) =>
+            e.Update((TableExpressionBase)Visit(e.Table));
+
+        protected override Expression VisitProjection(ProjectionExpression e) =>
+            e.Update((SqlExpression)Visit(e.Expression));
+
+        protected override Expression VisitRowNumber(RowNumberExpression e) =>
+            e.Update(e.Partitions.Select(p => (SqlExpression)Visit(p)).ToList(), e.Orderings.Select(o => (OrderingExpression)Visit(o)).ToList());
+
+        protected override Expression VisitRowValue(RowValueExpression e) =>
+            e.Update(e.Values.Select(v => (SqlExpression)Visit(v)).ToList());
+
+        protected override Expression VisitScalarSubquery(ScalarSubqueryExpression e) =>
+            e.Update((SelectExpression)Visit(e.Subquery));
+
+        protected override Expression VisitSqlConstant(SqlConstantExpression e) => e;
+
+        protected override Expression VisitSqlFragment(SqlFragmentExpression e) => e;
+
+        protected override Expression VisitSqlParameter(SqlParameterExpression e) => e;
+
+        protected override Expression VisitTable(TableExpression e) => e;
+
+        protected override Expression VisitUnion(UnionExpression e)
         {
-            var table = (TableExpressionBase)Visit(leftJoinExpression.Table);
-            var predicate = Condition((SqlExpression)Visit(leftJoinExpression.JoinPredicate));
-            return leftJoinExpression.Update(table, predicate);
+            var (left, right) = Reconcile((SelectExpression)Visit(e.Source1), (SelectExpression)Visit(e.Source2));
+            return e.Update(left, right);
         }
 
-        protected override Expression VisitRightJoin(RightJoinExpression rightJoinExpression)
+        protected override Expression VisitUpdate(UpdateExpression e)
         {
-            var table = (TableExpressionBase)Visit(rightJoinExpression.Table);
-            var predicate = Condition((SqlExpression)Visit(rightJoinExpression.JoinPredicate));
-            return rightJoinExpression.Update(table, predicate);
+            var select = (SelectExpression)Visit(e.SelectExpression);
+            var setters = e.ColumnValueSetters.Select(setter =>
+            {
+                var column = (ColumnExpression)Visit(setter.Column);
+                var value = IsBooleanType(setter.Column.Type)
+                    ? VisitBooleanForColumn(setter.Value)
+                    : (SqlExpression)Visit(setter.Value);
+                return new ColumnValueSetter(column, value);
+            }).ToList();
+            return e.Update(select, setters);
         }
 
-        protected override Expression VisitSqlUnary(SqlUnaryExpression sqlUnaryExpression)
+        private SqlExpression VisitBooleanForColumn(SqlExpression value) =>
+            storedBooleansAreNative ? (SqlExpression)Visit(value) : VisitBoolean(value);
+
+        protected override Expression VisitValues(ValuesExpression e)
         {
-            var operand = (SqlExpression)Visit(sqlUnaryExpression.Operand);
-            switch (sqlUnaryExpression.OperatorType)
+            if (e.RowValues is not { } rowValues)
+            {
+                return e.ValuesParameter is null ? e : e.Update(null!, (SqlParameterExpression?)Visit(e.ValuesParameter));
+            }
+            var rows = rowValues.Select(r => (RowValueExpression)Visit(r)).ToList();
+            var parameter = e.ValuesParameter is { } p ? (SqlParameterExpression)Visit(p) : null;
+            return e.Update(rows, parameter);
+        }
+
+        protected override Expression VisitTableValuedFunction(TableValuedFunctionExpression e) =>
+            e.Update(e.Arguments.Select(a => (SqlExpression)Visit(a)).ToList());
+
+        protected override Expression VisitSelect(SelectExpression e)
+        {
+            var tables = e.Tables.Select(t => (TableExpressionBase)Visit(t)).ToList();
+            foreach (var table in tables)
+            {
+                var source = table is JoinExpressionBase join ? join.Table : table;
+                if (source.Alias is { } alias)
+                {
+                    _tables[alias] = source;
+                }
+            }
+            var projections = e.Projection.Select(p => (ProjectionExpression)Visit(p)).ToList();
+            var groupBy = e.GroupBy.Select(g => (SqlExpression)Visit(g)).ToList();
+            var orderings = e.Orderings.Select(o => (OrderingExpression)Visit(o)).ToList();
+            var predicate = e.Predicate is { } p ? Filter(p) : null;
+            var having = e.Having is { } h ? Filter(h) : null;
+            var limit = e.Limit is { } l ? (SqlExpression)Visit(l) : null;
+            var offset = e.Offset is { } o ? (SqlExpression)Visit(o) : null;
+            return e.Update(tables, predicate, groupBy, having, projections, orderings, offset, limit);
+        }
+
+        protected override Expression VisitInnerJoin(InnerJoinExpression e)
+        {
+            var table = (TableExpressionBase)Visit(e.Table);
+            return e.Update(table, Filter(e.JoinPredicate));
+        }
+
+        protected override Expression VisitLeftJoin(LeftJoinExpression e)
+        {
+            var table = (TableExpressionBase)Visit(e.Table);
+            return e.Update(table, Filter(e.JoinPredicate));
+        }
+
+        protected override Expression VisitRightJoin(RightJoinExpression e)
+        {
+            var table = (TableExpressionBase)Visit(e.Table);
+            return e.Update(table, Filter(e.JoinPredicate));
+        }
+
+        protected override Expression VisitSqlUnary(SqlUnaryExpression e)
+        {
+            switch (e.OperatorType)
             {
                 case ExpressionType.Not:
-                    // NOT of a stored boolean is "= false": NULL stays NULL, so a missing value is left out as in
-                    // "f == false", while a SQL NOTEqual would compensate NULL to true under EF's null semantics.
-                    return IsContentBoolean(operand)
-                        ? StoredComparison(operand, false)
-                        : Boolean(sqlUnaryExpression.Update(operand));
-                case ExpressionType.Convert when IsBooleanType(sqlUnaryExpression.Type) && IsContentBoolean(operand):
-                    // A lift to bool? is the same stored boolean: dropping EF's type annotation keeps it jsonb.
-                    return operand;
+                    if (storedBooleansAreNative)
+                    {
+                        return e.Update((SqlExpression)Visit(e.Operand));
+                    }
+                    return BooleanUnary(ExpressionType.Not, VisitBoolean(e.Operand), e.Type);
+                case ExpressionType.Convert when IsBooleanType(e.Type):
+                    {
+                        var operand = (SqlExpression)Visit(e.Operand);
+                        return IsContentBooleanExpression(operand) ? operand : e.Update(operand);
+                    }
                 default:
-                    return sqlUnaryExpression.Update(operand);
+                    return e.Update((SqlExpression)Visit(e.Operand));
             }
         }
 
-        protected override Expression VisitSqlBinary(SqlBinaryExpression sqlBinaryExpression)
+        protected override Expression VisitSqlBinary(SqlBinaryExpression e)
         {
-            switch (sqlBinaryExpression.OperatorType)
+            switch (e.OperatorType)
             {
-                case ExpressionType.AndAlso or ExpressionType.OrElse
-                    or ExpressionType.And or ExpressionType.Or when IsBooleanType(sqlBinaryExpression.Type):
+                case ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.And or ExpressionType.Or or ExpressionType.ExclusiveOr
+                    when IsBooleanType(e.Type):
                     {
-                        var left = Condition((SqlExpression)Visit(sqlBinaryExpression.Left));
-                        var right = Condition((SqlExpression)Visit(sqlBinaryExpression.Right));
-                        return Boolean(sqlBinaryExpression.Update(left, right));
+                        if (storedBooleansAreNative)
+                        {
+                            return e.Update((SqlExpression)Visit(e.Left), (SqlExpression)Visit(e.Right));
+                        }
+                        return BooleanBinary(e.OperatorType, VisitBoolean(e.Left), VisitBoolean(e.Right));
                     }
                 case ExpressionType.Equal or ExpressionType.NotEqual:
                     {
-                        var left = (SqlExpression)Visit(sqlBinaryExpression.Left);
-                        var right = (SqlExpression)Visit(sqlBinaryExpression.Right);
-                        var leftContent = IsContentBoolean(left);
-                        var rightContent = IsContentBoolean(right);
-                        // A stored boolean compared with a computed one has to become a SQL boolean too.
-                        if (leftContent && !rightContent && IsBooleanType(right.Type))
+                        var left = (SqlExpression)Visit(e.Left);
+                        var right = (SqlExpression)Visit(e.Right);
+                        if (!storedBooleansAreNative)
                         {
-                            left = Condition(left);
+                            var leftContent = IsContentBooleanExpression(left);
+                            var rightContent = IsContentBooleanExpression(right);
+                            if (leftContent && !rightContent && IsBooleanType(right.Type))
+                            {
+                                left = ToBoolean(left);
+                            }
+                            else if (rightContent && !leftContent && IsBooleanType(left.Type))
+                            {
+                                right = ToBoolean(right);
+                            }
                         }
-                        else if (rightContent && !leftContent && IsBooleanType(left.Type))
+                        else
                         {
-                            right = Condition(right);
+                            // Keep "field = 1" through EF's nullability pass instead of letting it simplify it to "field".
+                            if (IsContentBooleanExpression(left) && !IsContentBooleanExpression(right) && IsBooleanType(right.Type))
+                            {
+                                right = StoredConstant(right);
+                            }
+                            else if (IsContentBooleanExpression(right) && !IsContentBooleanExpression(left) && IsBooleanType(left.Type))
+                            {
+                                left = StoredConstant(left);
+                            }
                         }
-                        return Boolean(sqlBinaryExpression.Update(left, right));
+                        return new SqlBinaryExpression(e.OperatorType, left, right, typeof(bool), booleanMapping);
                     }
                 default:
                     {
-                        var left = (SqlExpression)Visit(sqlBinaryExpression.Left);
-                        var right = (SqlExpression)Visit(sqlBinaryExpression.Right);
-                        var updated = sqlBinaryExpression.Update(left, right);
-                        return IsBooleanType(updated.Type) ? Boolean(updated) : updated;
+                        var left = (SqlExpression)Visit(e.Left);
+                        var right = (SqlExpression)Visit(e.Right);
+                        var updated = e.Update(left, right);
+                        return IsBooleanType(updated.Type)
+                            ? new SqlBinaryExpression(e.OperatorType, left, right, updated.Type, booleanMapping)
+                            : updated;
                     }
             }
         }
 
-        protected override Expression VisitSqlFunction(SqlFunctionExpression sqlFunctionExpression)
+        protected override Expression VisitSqlFunction(SqlFunctionExpression e)
         {
-            var instance = sqlFunctionExpression.Instance is { } i ? (SqlExpression)Visit(i) : null;
-            var arguments = (sqlFunctionExpression.Arguments ?? []).Select(a => (SqlExpression)Visit(a)).ToList();
-            var visited = sqlFunctionExpression.Update(instance, arguments);
-            if (!storedBooleansAreNative && IsBooleanType(visited.Type) && visited.Name.Equals("COALESCE", StringComparison.OrdinalIgnoreCase)
-                && visited.Arguments is { } coalesced && NeedsBooleanResults(coalesced))
+            var instance = e.Instance is { } i ? (SqlExpression)Visit(i) : null;
+            var arguments = e.Arguments?.Select(a => (SqlExpression)Visit(a)).ToList();
+            var visited = e.Update(instance, arguments!);
+            if (!storedBooleansAreNative && IsBooleanType(visited.Type)
+                && visited.Name.Equals("COALESCE", StringComparison.OrdinalIgnoreCase)
+                && visited.Arguments is { } coalesced)
             {
-                visited = visited.Update(visited.Instance, coalesced.Select(a => IsContentBoolean(a) ? Condition(a) : a).ToList());
+                var contents = coalesced.Select(IsContentBooleanExpression).ToList();
+                // Convert every stored argument and let COALESCE itself be a SQL boolean, so what is around it
+                // sees its real nullability too.
+                visited = new SqlFunctionExpression(visited.Instance, visited.Schema, visited.Name,
+                    coalesced.Select((a, i) => contents[i] ? ToBoolean(a) : a).ToList(),
+                    visited.IsNullable, visited.InstancePropagatesNullability, visited.ArgumentsPropagateNullability!,
+                    visited.IsBuiltIn, typeof(bool), booleanMapping);
             }
-            return extraFunction?.Invoke(visited, e => Condition((SqlExpression)Visit(e))) is { } extra ? extra : visited;
+            return extraFunction?.Invoke(visited, Filter) is { } extra ? extra : visited;
         }
 
-        protected override Expression VisitCase(CaseExpression caseExpression)
+        protected override Expression VisitCase(CaseExpression e)
         {
-            var operand = caseExpression.Operand is { } o ? (SqlExpression)Visit(o) : null;
-            var clauses = new List<CaseWhenClause>(caseExpression.WhenClauses.Count);
-            foreach (var clause in caseExpression.WhenClauses)
+            var operand = e.Operand is { } o ? (SqlExpression)Visit(o) : null;
+            var clauses = new List<CaseWhenClause>(e.WhenClauses.Count);
+            foreach (var clause in e.WhenClauses)
             {
-                var test = (SqlExpression)Visit(clause.Test);
-                // A searched CASE (no operand) tests a condition; a simple one compares its operand with each test.
-                if (operand is null)
-                {
-                    test = Condition(test);
-                }
-                else if (IsBooleanType(operand.Type))
-                {
-                    var operandContent = IsContentBoolean(operand);
-                    var testContent = IsContentBoolean(test);
-                    if (operandContent && !testContent && IsBooleanType(test.Type))
-                    {
-                        operand = Condition(operand);
-                    }
-                    else if (testContent && !operandContent && IsBooleanType(operand.Type))
-                    {
-                        test = Condition(test);
-                    }
-                }
+                var test = e.Operand is null ? Filter(clause.Test) : (SqlExpression)Visit(clause.Test);
                 clauses.Add(new CaseWhenClause(test, (SqlExpression)Visit(clause.Result)));
             }
-            var elseResult = caseExpression.ElseResult is { } e ? (SqlExpression)Visit(e) : null;
-            if (!storedBooleansAreNative && IsBooleanType(caseExpression.Type))
+            var elseResult = e.ElseResult is { } other ? (SqlExpression)Visit(other) : null;
+            if (!storedBooleansAreNative && IsBooleanType(e.Type))
             {
                 var results = new List<SqlExpression>(clauses.Count + (elseResult is null ? 0 : 1));
                 results.AddRange(clauses.Select(c => c.Result));
@@ -332,17 +551,58 @@ internal static class BooleanGuard
                 {
                     results.Add(elseResult);
                 }
-                if (NeedsBooleanResults(results))
+                if (results.All(r => r is SqlConstantExpression { Value: null } or SqlParameterExpression))
                 {
-                    clauses = clauses.Select(c => new CaseWhenClause(c.Test, IsContentBoolean(c.Result) ? Condition(c.Result) : c.Result)).ToList();
-                    if (elseResult is not null && IsContentBoolean(elseResult))
+                    // A boolean CASE of only NULL (or null parameters) has no type of its own in Postgres.
+                    return sql.Convert(e.Update(operand, clauses, elseResult), typeof(bool), booleanMapping);
+                }
+                if (results.Any(IsContentBooleanExpression))
+                {
+                    clauses = clauses.Select(c => new CaseWhenClause(c.Test,
+                        IsContentBooleanExpression(c.Result) ? ToBoolean(c.Result) : c.Result)).ToList();
+                    if (elseResult is not null && IsContentBooleanExpression(elseResult))
                     {
-                        elseResult = Condition(elseResult);
+                        elseResult = ToBoolean(elseResult);
                     }
-                    return Boolean(caseExpression.Update(operand, clauses, elseResult));
                 }
             }
-            return caseExpression.Update(operand, clauses, elseResult);
+            return e.Update(operand, clauses, elseResult);
+        }
+
+        private (SelectExpression Left, SelectExpression Right) Reconcile(SelectExpression left, SelectExpression right)
+        {
+            if (storedBooleansAreNative)
+            {
+                return (left, right);
+            }
+            for (var i = 0; i < left.Projection.Count && i < right.Projection.Count; i++)
+            {
+                var l = left.Projection[i].Expression;
+                var r = right.Projection[i].Expression;
+                if (!IsBooleanType(l.Type) || !IsBooleanType(r.Type))
+                {
+                    continue;
+                }
+                var lc = IsContentBooleanExpression(l);
+                var rc = IsContentBooleanExpression(r);
+                if (lc && !rc)
+                {
+                    left = ReplaceProjection(left, i, ToBoolean(l));
+                }
+                else if (rc && !lc)
+                {
+                    right = ReplaceProjection(right, i, ToBoolean(r));
+                }
+            }
+            return (left, right);
+        }
+
+        private static SelectExpression ReplaceProjection(SelectExpression select, int index, SqlExpression expression)
+        {
+            var projections = select.Projection.ToList();
+            projections[index] = projections[index].Update(expression);
+            return select.Update(select.Tables, select.Predicate, select.GroupBy, select.Having, projections,
+                select.Orderings, select.Offset, select.Limit);
         }
     }
 }
