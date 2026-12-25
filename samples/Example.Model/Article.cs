@@ -15,6 +15,15 @@ public sealed partial record Article : IPage<Article>
         .Segment(a => a.PublishedOn, "yyyy")
         .Slug();
 
+    public static StartingContent<Article> StartingContent { get; } = StartingContent.For<Article>()
+        .Markdown(a => a.Body, """
+            ## Overview
+            Start with what the reader will learn.
+
+            ## Details
+            Then the details that back it up.
+            """);
+
     [Title, MaxLength(120), Display("Heading", Description = "Shown at the top of the article and in listings.", Placeholder = "Give it a heading")]
     public required string Heading { get; init; }
 

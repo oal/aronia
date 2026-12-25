@@ -8,9 +8,9 @@ using Aronia.Problems;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("create_entry", Assistant = true, Title = "Create an entry", Description = "Create an entry of a content type with its fields. It lands in your per-client changeset unless you name a changeset or target shared. Rich-text fields take { \"$markdown\": \"…\" } or { \"$html\": \"…\" }.")]
+[McpTool("create_entry", Assistant = true, Title = "Create an entry", Description = "Create an entry of a content type with its fields. Fields you leave out take the type's starting content. It lands in your per-client changeset unless you name a changeset or target shared. Rich-text fields take { \"$markdown\": \"…\" } or { \"$html\": \"…\" }.")]
 [Operation("entries.create", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
-    Summary = "Create an entry, with an optional first set of field values in its shared draft. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out).")]
+    Summary = "Create an entry, with an optional first set of field values in its shared draft. Fields left out take the type's starting content, when it has one. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out).")]
 [HttpEndpoint("POST", "entries", SuccessStatus = 201)]
 [OperationExample("An article in the main site", """{ "type": "article", "site": "main", "locale": "en", "fields": { "slug": "hello", "heading": "Hello", "publishedOn": "2027-03-01", "author": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" } }""")]
 [OperationExample("An author, into a changeset", """{ "type": "author", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "fields": { "name": "Kari Nordmann" } }""")]
@@ -42,8 +42,8 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     /// <summary>Place the page right before this sibling (see <see cref="After"/>).</summary>
     public EntryRef? Before { get; init; }
 
-    /// <summary>First field values, keyed by field key. Drafts may be incomplete.</summary>
-    [Description("First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document, { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }].")]
+    /// <summary>First field values, keyed by field key. Drafts may be incomplete. Fields left out take the type's starting content, when it has one.</summary>
+    [Description("First field values, keyed by field key (a draft may be incomplete; fields left out take the type's starting content, when it has one). A rich-text field takes a document, { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }].")]
     public JsonObject? Fields { get; init; }
 
     /// <summary>

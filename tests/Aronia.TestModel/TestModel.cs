@@ -226,6 +226,63 @@ public sealed partial record LegalPage : IPage<LegalPage>
     public required string Heading { get; init; }
 }
 
+/// <summary>The components a Starter's blocks and rich text may hold.</summary>
+public interface IStarterBlock : IComponent;
+
+/// <summary>One component in Starter's starting list and rich text.</summary>
+[Component("starterBanner")]
+public sealed partial record StarterBanner : IStarterBlock
+{
+    [Title]
+    public required string Headline { get; init; }
+
+    public RichText<StarterNotice> Answer { get; init; } = RichText<StarterNotice>.Empty;
+}
+
+/// <summary>Allowed in Starter's fields but not used by its starting content, with a restricted field.</summary>
+[Component("starterNotice")]
+public sealed partial record StarterNotice : IStarterBlock
+{
+    public required string Text { get; init; }
+
+    [RequiresPermission<SeoPermission>]
+    public string? Secret { get; init; }
+}
+
+/// <summary>A type with starting content (issue 242): plain values, a rich text document, a component list and a field with a permission.</summary>
+[Entry("starter"), Localized]
+public sealed partial record Starter : IEntry
+{
+    public static StartingContent<Starter> StartingContent { get; } = StartingContent.For<Starter>()
+        .Set(s => s.Summary, "Starting summary")
+        .Markdown(s => s.Body, """
+            ## Before you start
+            Fill in the details.
+
+            :::starterBanner{#shared headline="Inline markdown banner"}
+            :::
+            """)
+        .Set(s => s.Tagline, "Starting tagline")
+        .Set(s => s.Blocks, [new StarterBanner { Headline = "Starting banner", Answer = StartingMarkdown.From("## Starting answer\nIt works.") }])
+        .Set(s => s.Restricted, "Starting restricted");
+
+    [Title]
+    public required string Heading { get; init; }
+
+    public string? Summary { get; init; }
+
+    public RichText<IStarterBlock> Body { get; init; } = RichText<IStarterBlock>.Empty;
+
+    [Invariant]
+    public string? Tagline { get; init; }
+
+    [Invariant]
+    public Components<IStarterBlock> Blocks { get; init; } = [];
+
+    [RequiresPermission<SeoPermission>]
+    public string? Restricted { get; init; }
+}
+
 /// <summary>A shared, localized entry with an invariant component list (for the property suite).</summary>
 [Entry("note"), Localized]
 public sealed partial record Note : IEntry

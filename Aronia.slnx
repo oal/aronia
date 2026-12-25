@@ -21,6 +21,8 @@
     <Project Path="src/Aronia.Assistant/Aronia.Assistant.csproj" />
     <Project Path="src/Aronia.Statistics/Aronia.Statistics.csproj" />
     <Project Path="src/Aronia.EntityFrameworkCore/Aronia.EntityFrameworkCore.csproj" />
+    <Project Path="src/Aronia.EntityFrameworkCore.Postgres/Aronia.EntityFrameworkCore.Postgres.csproj" />
+    <Project Path="src/Aronia.EntityFrameworkCore.Sqlite/Aronia.EntityFrameworkCore.Sqlite.csproj" />
     <Project Path="src/Aronia.Testing/Aronia.Testing.csproj" />
     <Project Path="src/Aronia.Cli/Aronia.Cli.csproj" />
     <Project Path="src/Aronia.Aspire.Hosting/Aronia.Aspire.Hosting.csproj" />

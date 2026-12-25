@@ -5298,6 +5298,18 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await a.page.waitForTimeout(400);
   await shoot(a.page, "formatted-text-en-light-desktop");
   await check(a.page, a.errors, "formatted text over the page (en, light)", { strict: true });
+  // One Escape closes only the open menu (the / and @ menus), not the field and not with its question: in a real
+  // browser the menu's marker is gone before the surface's handler runs unless it reads it on the way down.
+  for (const typed of [" /", " @"]) {
+    await a.page.keyboard.type(typed, { delay: 15 });
+    const menu = a.page.getByTestId("slash-menu");
+    await menu.waitFor({ timeout: 10_000 }).catch(() => fail(`${typed.trim()} over the page didn't open its menu`));
+    await a.page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail(`Escape didn't close the ${typed.trim()} menu over the page`));
+    if ((await a.surface.count()) !== 1) fail(`Escape in the ${typed.trim()} menu closed the field over the page`);
+    if ((await a.page.getByTestId("field-surface-question").count()) !== 0) fail(`Escape in the ${typed.trim()} menu asked about the field`);
+  }
+  ok("one Escape closes the / and @ menus in a field over the page without closing or asking");
   await a.page.keyboard.press("Control+End");
   await a.page.keyboard.type(" Put it back on at the top.", { delay: 15 });
   await until(async () => `the formatted text typed over the page was never saved: ${plain((await read()).fields.body)}`, async () => plain((await read()).fields.body).includes("Put it back on at the top."));
@@ -6926,11 +6938,12 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
 }
 
 /**
- * Write mode (`[WriteMode]`, docs/spec/13-admin.md#write-mode): a new article written as one document. The heading,
- * Enter to the summary, Enter to the text; `/` for a heading in the text; `/ban` adding a banner to Sections from the
- * text and Escape back to where the writing was; the Author and Published on chips; the side's preview; the Write and
- * Canvas switch remembered across a reload; published from the header. Then the document in Norwegian and dark, and at a
- * phone's width in both. Axe and the CSP on each. Screenshots in artifacts/admin-shots/writemode/.
+ * Write mode (`[WriteMode]`, docs/spec/13-admin.md#write-mode, and the `/` and `@` menus): a new article written as one
+ * document. The heading, Enter to the summary, Enter to the text; `/` for a heading in the text; `/ban` adding a banner
+ * to Sections from the text and Escape back to where the writing was; `@` linking an entry from the text; the Author
+ * and Published on chips; the side's preview; the Write and Canvas switch remembered across a reload; published from
+ * the header. Then the document and its `@` menu in Norwegian and dark, and at a phone's width in both. Axe and the CSP
+ * on each. Screenshots in artifacts/admin-shots/writemode/.
  */
 export async function writemodeFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
@@ -6949,6 +6962,7 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
     return opened;
   };
   const author = (await asDev("GET", "entries?type=author&limit=50")).items.find((a) => a.title === "Ingrid Berg") ?? fail("no author Ingrid Berg");
+  const linked = (await asDev("GET", "entries?type=landingPage&limit=50")).items.find((e) => e.title === "Opening hours") ?? fail("no page Opening hours");
   const focused = (page) => page.evaluate(() => {
     const el = document.activeElement;
     return { path: el?.closest("[data-path]")?.getAttribute("data-path") ?? null, prose: el?.classList.contains("ProseMirror") ?? false, tag: el?.tagName ?? null };
@@ -7030,6 +7044,19 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
   if ((await a.page.locator('[data-path="body"] .ProseMirror').innerText()).includes("/ban")) fail("/ban stayed in the text");
   ok("/ban added a banner to Sections from the text, and Escape went back into the text");
 
+  // 4b. `@` in the text: the entries this field may link to, filtered with a space in the query, and Enter inserting an
+  // ordinary internal link with the entry's title.
+  await a.page.keyboard.type("@opening hours");
+  const entryMenu = a.page.getByRole("listbox", { name: /Link to an entry in Text/ });
+  await entryMenu.waitFor({ timeout: 10_000 }).catch(async () => fail(`@ in the text didn't open the entry menu: ${await a.page.getByTestId("slash-menu").innerText().catch(() => "(no menu)")}`));
+  await entryMenu.getByRole("option", { name: /Opening hours/ }).first().waitFor({ timeout: 15_000 }).catch(async () => fail(`@opening hours didn't find Opening hours: ${await entryMenu.innerText().catch(() => "")}`));
+  await check(a.page, a.errors, "the @ menu (en, light, desktop)");
+  await shoot(a.page, "at-en-light-desktop");
+  await a.page.keyboard.press("Enter");
+  await entryMenu.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("the @ menu stayed open after Enter"));
+  await a.page.locator('[data-path="body"] .ProseMirror a.rt-link-internal', { hasText: "Opening hours" }).waitFor({ timeout: 5_000 }).catch(() => fail("@opening hours didn't insert an internal link with the entry's title"));
+  ok("@ opened the entries menu, found Opening hours and Enter inserted an internal link");
+
   // 5. The chips: Author from the picker, Published on typed.
   const chips = a.page.getByRole("group", { name: "About this article" });
   await chips.getByRole("button", { name: "Add Author" }).click();
@@ -7056,6 +7083,8 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
   const blocks = (f.body?.content ?? []).map((n) => n.type);
   if (f.heading !== "Planting garlic in autumn" || f.summary !== "Cloves in by October, a harvest in July." || f.slug !== "planting-garlic-in-autumn") fail(`the stored heading, summary and slug: ${JSON.stringify([f.heading, f.summary, f.slug])}`);
   if (!blocks.includes("heading") || blocks.filter((b) => b === "paragraph").length < 1) fail(`the stored text's blocks: ${blocks.join(", ")}`);
+  const storedLink = (f.body?.content ?? []).flatMap((n) => n.content ?? []).flatMap((n) => n.marks ?? []).find((m) => m.type === "link");
+  if (storedLink?.attrs?.kind !== "internal" || storedLink.attrs.ref?.id !== linked.id) fail(`the stored @ link: ${JSON.stringify(storedLink ?? null)}`);
   if (f.sections?.length !== 1 || f.sections[0].type !== "hero" || f.sections[0].fields.headline !== "Order garlic for autumn") fail(`the stored sections: ${JSON.stringify(f.sections)}`);
   if (f.author?.id !== author.id || f.publishedOn !== "2026-10-01") fail(`the stored author and date: ${JSON.stringify([f.author, f.publishedOn])}`);
   ok("the Author and Published on chips set their fields; everything written was saved as the fields it belongs to");
@@ -7122,6 +7151,19 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
     await check(b.page, b.errors, `a chip open (${label})`);
     await shoot(b.page, `chip-${label}`);
     await b.page.keyboard.press("Escape");
+    // The `@` menu in this language, theme and width: its entries, type and address, found by a query with a space.
+    await b.page.locator('[data-path="body"] .ProseMirror p').first().click();
+    await b.page.keyboard.press("End");
+    await b.page.keyboard.type(" @opening hours");
+    const menuLabel = v.lang === "nb" ? /Lenk til en oppføring i Tekst/ : /Link to an entry in Text/;
+    const variantMenu = b.page.getByRole("listbox", { name: menuLabel });
+    await variantMenu.waitFor({ timeout: 10_000 }).catch(async () => fail(`${label}: @ didn't open the entry menu: ${await b.page.getByTestId("slash-menu").innerText().catch(() => "(no menu)")}`));
+    await variantMenu.getByRole("option", { name: /Opening hours/ }).first().waitFor({ timeout: 15_000 }).catch(async () => fail(`${label}: @opening hours didn't find the page: ${await variantMenu.innerText().catch(() => "")}`));
+    await check(b.page, b.errors, `the @ menu (${label})`);
+    await shoot(b.page, `at-${label}`);
+    await b.page.keyboard.press("Escape");
+    await variantMenu.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail(`${label}: the @ menu stayed open after Escape`));
+    if (!(await b.page.locator('[data-path="body"] .ProseMirror').innerText()).includes("@opening hours")) fail(`${label}: Escape didn't leave what was typed`);
     await b.context.close();
   }
   ok(`write mode is axe and CSP clean in English and Norwegian, light and dark, desktop and phone; ${written.length} screenshots in ${out}`);

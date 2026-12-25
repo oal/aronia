@@ -423,6 +423,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             node.Add("writeMode", true);
         }
+        if (type.StartingContent is not null)
+        {
+            node.Add("startingContent", type.StartingContent);
+        }
         node.Add("fields", new JArray(type.Fields.Select(f => BuildField(f, objects, enums))));
         if (type.Computed.Count > 0)
         {

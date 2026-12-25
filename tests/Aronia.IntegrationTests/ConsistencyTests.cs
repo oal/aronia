@@ -190,6 +190,7 @@ public sealed partial class ConsistencyTests
         {
             JsonObject o => new JsonObject(o.Where(p => p.Key is not ("dryRun" or "traceId")).Select(p => KeyValuePair.Create(p.Key, Walk(p.Value, p.Key)))),
             JsonArray a => new JsonArray([.. a.Select(i => Walk(i, null))]),
+            JsonValue v when key == "key" && v.GetValueKind() == System.Text.Json.JsonValueKind.String && ComponentKey().IsMatch(v.GetValue<string>()) => JsonValue.Create("<key>"),
             JsonValue v when v.GetValueKind() == System.Text.Json.JsonValueKind.String => JsonValue.Create(Name(v.GetValue<string>(), key)),
             _ => n?.DeepClone(),
         };
@@ -204,7 +205,7 @@ public sealed partial class ConsistencyTests
                 }
                 return name;
             }
-            return GuidInText().Replace(text, m => names.TryGetValue(m.Value, out var known) ? known : names[m.Value] = $"<{names.Count}>");
+            return ComponentKeyInPath().Replace(GuidInText().Replace(text, m => names.TryGetValue(m.Value, out var known) ? known : names[m.Value] = $"<{names.Count}>"), "[k:<key>]");
         }
         return Walk(node, null);
     }
@@ -214,6 +215,12 @@ public sealed partial class ConsistencyTests
 
     [GeneratedRegex(@"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}")]
     private static partial Regex GuidInText();
+
+    [GeneratedRegex(@"^[A-Za-z0-9]{4}\z")]
+    private static partial Regex ComponentKey();
+
+    [GeneratedRegex(@"\[k:[A-Za-z0-9]{4}\]")]
+    private static partial Regex ComponentKeyInPath();
 
     // Values round-trip, for every field kind.
 

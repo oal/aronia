@@ -17,6 +17,7 @@ import { textLikeType, writeLayout } from "../src/model/writeMode.js";
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
 const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e99";
+const TARGET = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e88";
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const url = (call: Call) => new URL(call.path, "https://cms.example.com");
 const pathOf = (call: Call) => url(call).pathname;
@@ -53,7 +54,7 @@ const manifest: Json = {
   labels: { nb: { article: "Artikkel", "group:Details": "Detaljer", "article.heading:placeholder": "Gi den en overskrift" } },
 };
 
-const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "entries.whereUsed", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "entries.publish"];
+const operations = ["access.mine", "entries.find", "entries.get", "entries.search", "entries.update", "entries.whereUsed", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "entries.publish"];
 
 const doc = (...content: Json[]): Json => ({ type: "doc", attrs: { schemaVersion: 1 }, content });
 
@@ -103,8 +104,8 @@ const ingrid: Json = {
 const authorUse: Json = { from: { id: ID, type: "article", sys: { title: "Hello", url: "/news/hello" } }, to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } }, locale: "en", path: "author", kind: "ref", required: false, published: true, draft: false, changeset: null };
 
 /** `uses` holds back the answer of which pages use the author, `sites` the sites' (and with them whether there is a preview). */
-function host({ readOnlyFields = [], uses, sitesRead, warnings = [] }: { readOnlyFields?: string[]; uses?: Promise<void>; sitesRead?: Promise<void>; warnings?: Json[] } = {}) {
-  let fields = start();
+function host({ readOnlyFields = [], uses, sitesRead, warnings = [], fields: initial = {} }: { readOnlyFields?: string[]; uses?: Promise<void>; sitesRead?: Promise<void>; warnings?: Json[]; fields?: { [key: string]: Json } } = {}) {
+  let fields = { ...start(), ...initial };
   let revision = 2;
   const sites: Json = [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true, publishApproval: null, readOnlyFields }] }];
   return fakeHost(async (call) => {
@@ -120,6 +121,18 @@ function host({ readOnlyFields = [], uses, sitesRead, warnings = [] }: { readOnl
     }
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, ...(readOnlyFields.length > 0 ? { sites } : {}) }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/entries/search` && call.method === "GET") {
+      return {
+        status: 200,
+        body: {
+          items: [{ entry: { id: TARGET, type: "article", locale: "en", title: "Another article", status: "published", site: "main", url: "/news/another", locales: ["en"], parent: null, updatedAt: "2026-11-20T08:00:00Z" }, score: 1, highlights: [] }],
+          next: null,
+        },
+      };
+    }
+    if (path === `${BASE}/entries/${TARGET}` && call.method === "GET") {
+      return { status: 200, body: { id: TARGET, type: "article", locale: "en", sys: { title: "Another article", url: "/news/another" }, fields: {} } };
+    }
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article(url(call).searchParams.get("locale") ?? "en", fields, revision) };
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
       const patch = (call.body ?? {}) as { set?: { [path: string]: JsonValue }; ops?: ListOp[] };
@@ -173,6 +186,12 @@ const body = (): { dom: HTMLElement; editor: Editor } => {
 };
 
 describe("the layout", () => {
+  it("shows the starting content the core filled in as ordinary field values", async () => {
+    const h = host({ fields: { summary: "Starting summary", body: doc({ type: "paragraph", content: [{ type: "text", text: "Before you start" }] }) } });
+    await open(h);
+    expect(screen.getByRole("textbox", { name: "Summary" })).toHaveProperty("value", "Starting summary");
+    expect(body().dom.textContent).toContain("Before you start");
+  });
   it("makes the first text field the title and the next the subtitle, every grouped (or built-in) field a chip, and labels the places after the first long one", () => {
     const model = readForm(manifest, "en");
     const layout = writeLayout(model.types.get("article")!);
@@ -379,6 +398,41 @@ describe("write mode", () => {
     await waitFor(() => expect(ops()).toHaveLength(2));
     expect(ops()[0]).toMatchObject({ op: "insert", path: "sections", after: "s1", value: { type: "banner" } });
     expect(ops()[1]).toMatchObject({ op: "insert", path: "sections", value: { type: "quote", fields: { text: "W" } } });
+  });
+
+  it("links an entry with @ in write mode and Escape closes the menu, keeping the text and the document", async () => {
+    const fake = host();
+    await open(fake);
+    const { dom, editor } = body();
+    act(() => {
+      editor.commands.focus("end");
+      editor.commands.insertContent(" @another");
+    });
+    const listbox = await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+    expect(within(listbox).getAllByRole("option")).toHaveLength(1);
+    const inside = within(listbox).getByRole("option");
+    expect(inside.textContent).toContain("Another article");
+    expect(inside.textContent).toContain("Article · /news/another");
+    fireEvent.keyDown(dom, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    const last = editor.state.doc.lastChild!;
+    expect(last.textContent).toBe("Some text. Another article");
+    const link = last.content.child(last.content.childCount - 1);
+    expect(link.text).toBe("Another article");
+    expect(link.marks.find((m) => m.type.name === "link")!.attrs).toMatchObject({
+      kind: "internal",
+      ref: { id: TARGET, type: "article", sys: { title: "Another article", url: "/news/another" } },
+    });
+
+    // Escape closes the @ menu without leaving the write document, and leaves what was typed.
+    act(() => {
+      editor.commands.insertContent(" @ban");
+    });
+    await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+    fireEvent.keyDown(dom, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    expect(screen.getByTestId("write-document")).toBeTruthy();
+    expect(editor.state.doc.lastChild!.textContent).toBe("Some text. Another article @ban");
   });
 
   it("goes from the text to another place by the / menu, and Escape brings the caret back where it was", async () => {

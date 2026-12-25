@@ -1,0 +1,21 @@
+{
+  "about": "Starting content values the generator (ARN0042) and the core's manifest check both refuse. Each case has the C# expression for .Set(field, …), the same value as manifest JSON, and text both diagnostics contain.",
+  "cases": [
+    { "name": "text over MaxLength", "field": "Short", "csharp": "\"123456\"", "json": "123456", "error": "the maximum is 5" },
+    { "name": "text under MinLength", "field": "Longer", "csharp": "\"a\"", "json": "a", "error": "the minimum is 2" },
+    { "name": "pattern", "field": "Patterned", "csharp": "\"ABC\"", "json": "ABC", "error": "doesn't match the pattern ^[a-z]+$" },
+    { "name": "text format", "field": "Email", "csharp": "\"nope\"", "json": "nope", "error": "isn't an email address" },
+    { "name": "number maximum", "field": "Score", "csharp": "11", "json": 11, "error": "the maximum is 10" },
+    { "name": "number minimum", "field": "Score", "csharp": "-1", "json": -1, "error": "the minimum is 0" },
+    { "name": "decimal maximum", "field": "Amount", "csharp": "10.1m", "json": "10.1", "error": "the maximum is 10" },
+    { "name": "decimal minimum", "field": "Amount", "csharp": "-0.1m", "json": "-0.1", "error": "the minimum is 0" },
+    { "name": "geo latitude", "field": "Place", "csharp": "new GeoPoint(91, 0)", "json": { "lat": 91, "lng": 0 }, "error": "must be a point" },
+    { "name": "geo longitude", "field": "Place", "csharp": "new GeoPoint(0, 181)", "json": { "lat": 0, "lng": 181 }, "error": "must be a point" },
+    { "name": "enum member", "field": "Rank", "csharp": "(Level)99", "json": "99", "error": "must be one of" },
+    { "name": "list MaxItems", "field": "Keywords", "csharp": "[\"a\", \"b\", \"c\"]", "json": ["a", "b", "c"], "error": "has 3 items; the maximum is 2" },
+    { "name": "null for a field with a default", "field": "Tagline", "csharp": "null", "json": null, "error": "can't be null" },
+    { "name": "Unique field", "field": "Code", "csharp": "\"same\"", "json": "same", "error": "[Unique]" },
+    { "name": "reference field", "field": "Author", "csharp": "null", "json": null, "error": "aren't supported in starting content" },
+    { "name": "disallowed component type", "field": "AllowedHero", "csharp": "[new Faq { Items = [] }]", "json": [ { "type": "faq", "fields": { "items": [] } } ], "error": "doesn't allow the component type" }
+  ]
+}

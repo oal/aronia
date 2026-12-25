@@ -254,6 +254,9 @@ public sealed class Component<T> : IEquatable<Component<T>>, IComponentValue whe
         Key = key;
     }
 
+    /// <summary>An embedded component from its value, so a list of them takes `[new Hero { … }]` too.</summary>
+    public static implicit operator Component<T>(T value) => new(value);
+
     private Component()
     {
     }

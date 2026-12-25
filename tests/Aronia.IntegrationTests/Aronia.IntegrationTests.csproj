@@ -15,7 +15,8 @@
     <ProjectReference Include="../../src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
     <ProjectReference Include="../../src/Aronia.Assistant/Aronia.Assistant.csproj" />
     <ProjectReference Include="../../src/Aronia.Statistics/Aronia.Statistics.csproj" />
-    <ProjectReference Include="../../src/Aronia.EntityFrameworkCore/Aronia.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Aronia.EntityFrameworkCore.Postgres/Aronia.EntityFrameworkCore.Postgres.csproj" />
+    <ProjectReference Include="../../src/Aronia.EntityFrameworkCore.Sqlite/Aronia.EntityFrameworkCore.Sqlite.csproj" />
     <ProjectReference Include="../Aronia.TestModel/Aronia.TestModel.csproj" />
     <!-- The test module's operation catalog (TestModule.cs) is generated like a real module's. -->
     <ProjectReference Include="../../src/Aronia.Generators/Aronia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />

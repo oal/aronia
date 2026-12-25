@@ -80,6 +80,10 @@ internal static class ModelResolver
         {
             CheckRetired(type, types, diagnostics);
         }
+        foreach (var type in types.Where(t => t.StartingContent is not null))
+        {
+            StartingContentValidator.Validate(type, types, resolvedObjects, enums, diagnostics);
+        }
 
         return new ResolvedModel(types, resolvedObjects, enums, diagnostics) { Interfaces = Interfaces(types, resolvedObjects, diagnostics) };
     }

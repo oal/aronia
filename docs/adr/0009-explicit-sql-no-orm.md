@@ -21,3 +21,9 @@ so the SQL lives in C# where it can be composed when needed.
 
 There are two storage providers: `Aronia.Postgres` as above, and `Aronia.Sqlite` with SQL of its own. Each is explicit SQL written for
 its database. Nothing is generated, and nothing is shared that would hold either back.
+
+## Since 2026-12-25
+
+The bridge is three packages, one for what both storages share and one for each, and it reads a SQLite site too, through
+the expressions of `Aronia.Sqlite`'s `DocumentSql`, which are a contract between those packages as Postgres's are
+([10](../spec/10-platform.md#on-sqlite-storage)). The core still has no ORM.

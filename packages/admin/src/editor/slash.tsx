@@ -1,8 +1,10 @@
-// The `/` menu (docs/spec/13-admin.md#the--menu): typing `/` at the start of a line or after a space in rich text (or on
-// write mode's line under a component list) opens a listbox of what can go there, filtered as the person types. The
-// text box keeps focus and drives it (aria-activedescendant): the arrow keys move, Enter or Tab chooses, Escape closes.
-// Items say where they land: the field the caret is in first, then, in write mode, other places of the entry. The menu
-// is drawn fixed beside the caret, placed through the CSSOM (the page's CSP allows no `style` attribute).
+// The `/` and `@` menus' listbox (docs/spec/13-admin.md#the--menu): typing `/` at the start of a line or after a space in
+// rich text (or on write mode's line under a component list) opens a listbox of what can go there, filtered as the person
+// types; `@` opens the same listbox for entries the field may link to, with loading, failure and no-match lines of its
+// own. The text box keeps focus and drives it (aria-activedescendant): the arrow keys move, Enter or Tab chooses, Escape
+// closes. Items say where they land: the field the caret is in first, then, in write mode, other places of the entry, or
+// for an entry its type and address. The menu is drawn fixed beside the caret, placed through the CSSOM (the page's CSP
+// allows no `style` attribute).
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useI18n } from "../i18n/i18n.js";
 
@@ -15,6 +17,8 @@ export interface SlashItem {
   label: string;
   /** What it is, or the Markdown that makes it as you type ("## and a space"). */
   hint: string | null;
+  /** A mark beside the hint ("Shared draft only", for an entry a changeset would otherwise not hold). */
+  badge?: ReactNode;
   /** Where it lands, when that isn't where the caret is (a field's label). */
   to: string | null;
   /** More words it is found by (lowercase, space-separated). */
@@ -57,6 +61,9 @@ export function SlashMenu<T extends SlashItem>({
   rect,
   onPick,
   onActive,
+  loading,
+  error,
+  empty,
 }: {
   id: string;
   /** The listbox's name. */
@@ -67,9 +74,17 @@ export function SlashMenu<T extends SlashItem>({
   rect: DOMRect | null;
   onPick: (item: T) => void;
   onActive: (index: number) => void;
+  /** What is being waited for (the `@` menu's search): shown in place of the list, as a status. */
+  loading?: ReactNode;
+  /** Why the list couldn't be read: shown in place of the list, as an alert. */
+  error?: ReactNode;
+  /** What to say when nothing matches (the `/` menu's line by default). */
+  empty?: ReactNode;
 }) {
   const { t } = useI18n();
   const root = useRef<HTMLDivElement>(null);
+  const waiting = loading !== undefined && loading !== null && loading !== false;
+  const failed = error !== undefined && error !== null && error !== false;
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -84,7 +99,7 @@ export function SlashMenu<T extends SlashItem>({
     el.style.setProperty("left", `${Math.round(left)}px`);
     el.style.setProperty("top", `${Math.round(Math.max(EDGE, top))}px`);
     el.dataset["placed"] = "";
-  }, [rect, items.length]);
+  }, [rect, items.length, waiting, failed]);
   useLayoutEffect(() => {
     root.current?.querySelector(`#${CSS.escape(slashOptionId(id, active))}`)?.scrollIntoView?.({ block: "nearest" });
   }, [id, active]);
@@ -96,12 +111,20 @@ export function SlashMenu<T extends SlashItem>({
   });
   return (
     <div ref={root} className="slash-menu" data-testid="slash-menu" onMouseDown={(e) => e.preventDefault()}>
-      {items.length === 0 ? (
+      {waiting ? (
+        <p className="slash-none" id={`${id}-loading`} role="status">
+          {loading}
+        </p>
+      ) : failed ? (
+        <p className="slash-error" id={`${id}-error`} role="alert">
+          {error}
+        </p>
+      ) : items.length === 0 ? (
         <p className="slash-none" id={`${id}-none`} role="status">
-          {t("slash.none")}
+          {empty ?? t("slash.none")}
         </p>
       ) : null}
-      <div className="slash-list" role="listbox" id={id} aria-label={label} hidden={items.length === 0}>
+      <div className="slash-list" role="listbox" id={id} aria-label={label} hidden={items.length === 0 || waiting || failed}>
         {groups.map((group, gi) => (
           <div key={`${gi}-${group.name}`} role="group" aria-labelledby={`${id}-group-${gi}`} className="slash-group">
             <div className="slash-group-name" id={`${id}-group-${gi}`} role="presentation">
@@ -131,6 +154,7 @@ export function SlashMenu<T extends SlashItem>({
                 <span className="slash-text">
                   <span className="slash-label">{item.label}</span>
                   {item.hint ? <span className="slash-hint">{item.hint}</span> : null}
+                  {item.badge ? <span className="slash-badge">{item.badge}</span> : null}
                 </span>
                 {item.to ? <span className="slash-to">{t("slash.to", { place: item.to })}</span> : null}
               </div>

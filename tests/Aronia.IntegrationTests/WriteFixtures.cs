@@ -149,6 +149,11 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         ("users.revokeInvitation", async () => ($"users/{await InviteeAsync()}/invitation/revoke", null)),
         ("users.recover", async () => ($"users/{await InviteeAsync()}/recover", null)),
         ("entries.create", () => Task.FromResult(("entries", (JsonObject?)Entries.LandingPage(Next("new"), site: "main", parent: _root)))),
+        // A type with starting content: its plain values, rich text and component list are written as the create's own input.
+        ("entries.create", () => Task.FromResult(("entries", (JsonObject?)new JsonObject
+        {
+            ["type"] = "starter", ["locale"] = "en", ["target"] = "shared", ["fields"] = new JsonObject { ["heading"] = Next("Starter") },
+        }))),
         ("entries.update", async () => ($"entries/{await PageAsync()}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Changed", ["promos"] = new JsonArray(new JsonObject { ["key"] = "p1", ["type"] = "promo", ["fields"] = new JsonObject { ["text"] = "Hi" } }) } })),
         ("entries.replacePart", async () =>
         {

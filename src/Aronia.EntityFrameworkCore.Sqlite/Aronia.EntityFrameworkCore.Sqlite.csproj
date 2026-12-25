@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.EntityFrameworkCore</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>EF Core beside Aronia on SQLite storage: UseSqlite(cs, x =&gt; x.UseAronia(sp)). The app keeps its tables in a file of its own; published content is read from Aronia's file, attached read-only, as a typed query source you can join, filter and sort on in one SQL statement, on the same indexes the Query API uses.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.EntityFrameworkCore/Aronia.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../Aronia.Sqlite/Aronia.Sqlite.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Without its bundle: one native SQLite in the process, the one Aronia.Sqlite pins (two would break each other's file locks). -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite.Core" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Sqlite.Tests" />
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
+</Project>

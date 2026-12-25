@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using SQLitePCL;
@@ -21,8 +22,20 @@ internal sealed partial class ProcessLock : IDisposable
     private static readonly Dictionary<string, (sqlite3 Connection, int Holders)> Held = new(StringComparer.Ordinal);
     private static readonly TimeSpan Retry = TimeSpan.FromMilliseconds(250);
 
+    // Read on every open of the EF Core bridge's connections, so never behind the gate, which a stopping host holds while it waits for readers.
+    private static readonly ConcurrentDictionary<string, long> Generations = new(StringComparer.Ordinal);
+    private static long _taken;
+
     private readonly string _path;
     private bool _released;
+
+    /// <summary>
+    /// Which taking of this database is the last, by the name a host was configured with or the file it resolved to: it
+    /// changes when a host of this process takes the database and no other has it, since its file may have been replaced in
+    /// between, or the link that names it pointed elsewhere. What was attached to another connection before is then attached
+    /// again (the EF Core bridge).
+    /// </summary>
+    public static long Generation(string path) => Generations.GetValueOrDefault(path);
 
     private ProcessLock(string path) => _path = path;
 
@@ -30,12 +43,14 @@ internal sealed partial class ProcessLock : IDisposable
     /// Takes the lock, waiting for another process to end. <paramref name="first"/> runs when no other host of this process has it, with the lock
     /// held, before anyone opens the database.
     /// </summary>
-    public static async Task<ProcessLock> TakeAsync(string path, TimeSpan timeout, Action first, ILogger logger, CancellationToken ct)
+    /// <param name="path">The database file.</param>
+    /// <param name="named">The same file by the name the host was configured with, in full: a link, it may be.</param>
+    public static async Task<ProcessLock> TakeAsync(string path, string named, TimeSpan timeout, Action first, ILogger logger, CancellationToken ct)
     {
         var deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
         for (var waiting = false; ; waiting = true)
         {
-            if (TryTake(path, first) is { } taken)
+            if (TryTake(path, named, first) is { } taken)
             {
                 return taken;
             }
@@ -52,13 +67,14 @@ internal sealed partial class ProcessLock : IDisposable
         }
     }
 
-    private static ProcessLock? TryTake(string path, Action first)
+    private static ProcessLock? TryTake(string path, string named, Action first)
     {
         lock (Gate)
         {
             if (Held.TryGetValue(path, out var held))
             {
                 Held[path] = (held.Connection, held.Holders + 1);
+                Generations[named] = Generations[path];
                 return new ProcessLock(path);
             }
             if (Open(path + "-lock") is not { } connection)
@@ -75,6 +91,7 @@ internal sealed partial class ProcessLock : IDisposable
                 throw;
             }
             Held[path] = (connection, 1);
+            Generations[path] = Generations[named] = ++_taken;
             return new ProcessLock(path);
         }
     }
@@ -168,7 +185,10 @@ internal sealed partial class ProcessLock : IDisposable
     }
 
     /// <summary>Gives the lock up once the last host of this process is done with the database. Its file stays.</summary>
-    public void Dispose()
+    public void Dispose() => Dispose(null);
+
+    /// <param name="last">Runs when no other host of this process has the database, with the lock still held. It must not throw.</param>
+    public void Dispose(Action? last)
     {
         lock (Gate)
         {
@@ -183,6 +203,7 @@ internal sealed partial class ProcessLock : IDisposable
                 Held[_path] = (connection, holders - 1);
                 return;
             }
+            last?.Invoke();
             Held.Remove(_path);
             connection.Dispose();
         }

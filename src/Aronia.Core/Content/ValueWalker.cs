@@ -564,6 +564,126 @@ public static class ComponentKeys
         }
     }
 
+    /// <summary>
+    /// Removes every component key, plain-object item key and rich-text component key from one field's value, in the
+    /// input shape (components `{ type, fields }`, object items `{ fields }`, rich-text component nodes). Used for a
+    /// type's starting content so each new entry gets fresh keys and none is shared.
+    /// </summary>
+    public static void Strip(ContentSchema schema, FieldSchema field, JsonNode? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+        switch (field.Kind)
+        {
+            case FieldKind.Component when value is JsonObject component:
+                StripComponent(schema, component);
+                break;
+            case FieldKind.Components when value is JsonArray components:
+                foreach (var item in components)
+                {
+                    if (item is JsonObject component)
+                    {
+                        StripComponent(schema, component);
+                    }
+                }
+                break;
+            case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
+                StripFields(schema, objectSchema, obj);
+                break;
+            case FieldKind.Objects when value is JsonArray objects && field.Object is { } itemSchema:
+                foreach (var item in objects)
+                {
+                    if (item is JsonObject entry)
+                    {
+                        entry.Remove("key");
+                        if (entry["fields"] is JsonObject itemFields)
+                        {
+                            StripFields(schema, itemSchema, itemFields);
+                        }
+                    }
+                }
+                break;
+            case FieldKind.RichText when value is JsonObject doc:
+                StripRichText(schema, doc);
+                break;
+        }
+    }
+
+    private static void StripComponent(ContentSchema schema, JsonObject component)
+    {
+        component.Remove("key");
+        if ((string?)component["type"] is { } typeKey && component["fields"] is JsonObject fields
+            && schema.FindTypeOrAlias(typeKey) is { IsComponent: true } componentType)
+        {
+            StripFields(schema, componentType, fields);
+        }
+    }
+
+    private static void StripFields(ContentSchema schema, IFieldSet set, JsonObject fields)
+    {
+        foreach (var field in set.Fields)
+        {
+            if (fields.TryGetPropertyValue(field.Key, out var value))
+            {
+                Strip(schema, field, value);
+            }
+        }
+    }
+
+    private static void StripRichText(ContentSchema schema, JsonObject doc)
+    {
+        if (doc["content"] is not JsonArray blocks)
+        {
+            return;
+        }
+        foreach (var block in blocks)
+        {
+            if (block is not JsonObject node)
+            {
+                continue;
+            }
+            if ((string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
+            {
+                attrs.Remove("key");
+                if ((string?)attrs["componentType"] is { } typeKey && attrs["fields"] is JsonObject fields
+                    && schema.FindTypeOrAlias(typeKey) is { IsComponent: true } componentType)
+                {
+                    StripFields(schema, componentType, fields);
+                }
+            }
+            if (node["content"] is JsonArray children)
+            {
+                StripRichTextContent(schema, children);
+            }
+        }
+    }
+
+    private static void StripRichTextContent(ContentSchema schema, JsonArray blocks)
+    {
+        foreach (var block in blocks)
+        {
+            if (block is not JsonObject node)
+            {
+                continue;
+            }
+            if ((string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
+            {
+                attrs.Remove("key");
+                if ((string?)attrs["componentType"] is { } typeKey && attrs["fields"] is JsonObject fields
+                    && schema.FindTypeOrAlias(typeKey) is { IsComponent: true } componentType)
+                {
+                    StripFields(schema, componentType, fields);
+                }
+            }
+            if (node["content"] is JsonArray children)
+            {
+                StripRichTextContent(schema, children);
+            }
+        }
+    }
+
     /// <summary>The keys used anywhere in a part's values.</summary>
     public static HashSet<string> Collect(ContentSchema schema, IFieldSet set, JsonObject values)
     {

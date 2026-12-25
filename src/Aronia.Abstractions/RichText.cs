@@ -174,6 +174,10 @@ public sealed class RichText<T> : RichText where T : IComponent
         ArgumentNullException.ThrowIfNull(document);
         return new RichText<T>((JsonObject)document.DeepClone());
     }
+
+    /// <summary>A rich-text input value holding Markdown, for starting content inside components of type <c>T</c>.</summary>
+    public static implicit operator RichText<T>(StartingMarkdown value) =>
+        FromJson(new JsonObject { ["$markdown"] = value.Markdown });
 }
 
 /// <summary>Writes rich text as its document, so a serialized entry holds the text and not the wrapper.</summary>

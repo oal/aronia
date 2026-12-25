@@ -669,27 +669,36 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     const section = people(call) ?? settings(call) ?? system(call) ?? statistics(call);
     if (section !== undefined) return section;
 
-    // Entries
+    // Entries (entries.find and entries.search: the types asked for, the site's entries and the shared ones, in the layer)
+    const inType = (row: { [key: string]: Json }, types: readonly string[]) => types.length === 0 || types.includes(String(row["type"] ?? ""));
+    const inSite = (row: { [key: string]: Json }, site: string | null) => site === null || row["site"] === null || row["site"] === site;
+    const matchesText = (row: { [key: string]: Json }, text: string) => {
+      const words = text.toLowerCase().split(/\s+/).filter((w) => w.length > 0);
+      const hay = `${String(row["title"] ?? "")} ${String(row["url"] ?? "")}`.toLowerCase();
+      return words.length === 0 || words.every((w) => hay.includes(w));
+    };
     if (path === "/entries" && get) {
       const layer = layerOf(q.get("changeset"));
       const types = q.getAll("type");
-      const text = (q.get("q") ?? "").toLowerCase();
+      const site = q.get("site");
+      const text = (q.get("q") ?? "").trim();
       if (q.get("deleted")) return ok({ items: [], next: null });
-      const extras = extra.rows(layer).filter((row) => (types.length === 0 || types.includes(row["type"] as string)) && (text.length === 0 || String(row["title"] ?? "").toLowerCase().includes(text)));
-      const includeArticle = types.length === 0 || types.includes("article");
-      const article = includeArticle ? [summaryOf(layer, "en")] : [];
-      const items = [...article, ...extras].sort((a, b) => String((b as { updatedAt?: Json })["updatedAt"] ?? "").localeCompare(String((a as { updatedAt?: Json })["updatedAt"] ?? "")));
+      const extras = extra.rows(layer).filter((row) => inType(row, types) && inSite(row, site) && matchesText(row, text));
+      const article = inType({ type: "article", site: SITE }, types) && inSite({ site: SITE }, site) ? [summaryOf(layer, "en")] : [];
+      const limit = Number(q.get("limit") ?? 20);
+      const items = [...article, ...extras]
+        .sort((a, b) => String((b as { updatedAt?: Json })["updatedAt"] ?? "").localeCompare(String((a as { updatedAt?: Json })["updatedAt"] ?? "")))
+        .slice(0, Number.isFinite(limit) && limit > 0 ? limit : 20);
       return ok({ items, next: null });
     }
     if (path === "/entries/search") {
       const layer = layerOf(q.get("changeset"));
-      const text = (q.get("q") ?? "").toLowerCase();
-      const rows = [
-        { ...summaryOf(layer, "en") },
-        ...extra.rows(layer),
-      ];
+      const types = q.getAll("type");
+      const site = q.get("site");
+      const text = (q.get("q") ?? "").trim();
+      const rows = [...(inType({ type: "article", site: SITE }, types) && inSite({ site: SITE }, site) ? [{ ...summaryOf(layer, "en") }] : []), ...extra.rows(layer).filter((row) => inType(row, types) && inSite(row, site))];
       const hits = rows
-        .filter((row) => text.length === 0 || String(row["title"] ?? "").toLowerCase().includes(text))
+        .filter((row) => matchesText(row, text))
         .map((entry) => ({ entry, score: 1, highlights: [] }));
       return ok({ items: hits, next: null });
     }
