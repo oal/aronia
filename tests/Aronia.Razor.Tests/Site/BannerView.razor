@@ -1,2 +1,14 @@
 @inherits ComponentView<Banner>
 <section id="@Key"><h2 @attributes="Edit(b => b.Text)">@Value.Text</h2>@Hint(b => b.Text)</section>
+
+@code {
+    protected override async Task OnParametersSetAsync()
+    {
+        await base.OnParametersSetAsync();
+        // A read a test can make hang, to check that a component view's own read shares the page's time limit.
+        if (Request.HttpContext.Request.Query.ContainsKey("component-read"))
+        {
+            await Site.Query<Story>().Take(1).ToListAsync();
+        }
+    }
+}

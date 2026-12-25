@@ -82,7 +82,7 @@ const timingTest = (project, sqlite = false) => {
   return { ...suite, name: suite.name.replace("dotnet-test-", "timing-"), filter: "Timing=true", timing: true,
     exclusive: true, runSettings: "xUnit.MaxParallelThreads=1" };
 };
-export const TIMING_PACKAGES = ["@aronia-cms/admin", "@aronia-cms/preview", "@aronia-cms/richtext"];
+export const TIMING_PACKAGES = ["@aronia-cms/admin", "@aronia-cms/astro", "@aronia-cms/client", "@aronia-cms/preview", "@aronia-cms/richtext", "@aronia-cms/tanstack-start"];
 // The AOT publish has folders of its own: its restore would rewrite files in src/ that steps beside it read.
 const CLI_AOT = "artifacts/e2e-build/cli-aot";
 const NATIVE_CLI = `${CLI_AOT}/obj/Aronia.Cli/release_linux-x64/native`;

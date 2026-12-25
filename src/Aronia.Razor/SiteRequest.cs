@@ -85,6 +85,15 @@ public sealed class SiteRequest
     public HttpContext HttpContext => _context ?? throw Unopened();
 
     /// <summary>
+    /// The page view's token: cancelled when the visitor leaves or the page's time limit runs out
+    /// (<see cref="RazorSiteOptions.PageTimeout"/>). Pass it to a read of the app's own (a DbContext query, say) to ask
+    /// it to stop. Stopping is cooperative: a database driver may take longer to notice a cancelled token (Npgsql can
+    /// wait for a cancellation request or its own command timeout), but the site's own answer is bounded by the limit
+    /// regardless, since the site's reads stop waiting at it.
+    /// </summary>
+    public CancellationToken CancellationToken => PageDeadline.Current(HttpContext)?.Token ?? HttpContext.RequestAborted;
+
+    /// <summary>
     /// The page's canonical URL, with the endpoint's name after it in a page endpoint; null on a page without one. Where the
     /// page's <see cref="PageHead"/> gives one (<see cref="PageHead.Canonical"/>), that is the one from when the head is
     /// rendered: in the head's own content, for <c>og:url</c>, and in the structured data.
@@ -182,6 +191,12 @@ public sealed class SiteRequest
     /// <summary>Whether the request came to a host name that isn't the site's, so nothing may keep what it gets.</summary>
     internal bool OffOrigin { get; set; }
 
+    /// <summary>
+    /// Whether the request carried a preview token in its cookies, valid or refused: such an answer is never public
+    /// (<c>private, no-store</c> in a valid preview, at least <c>private, max-age=0</c> otherwise).
+    /// </summary>
+    internal bool PreviewPresented { get; set; }
+
     /// <summary>Whether the page said there is nothing to show (<c>NavigationManager.NotFound()</c>).</summary>
     internal bool NothingFound { get; set; }
 
@@ -221,6 +236,7 @@ public sealed class SiteRequest
     {
         Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin, earlier.SitePerRequest);
         CacheControl = earlier.CacheControl;
+        PreviewPresented = earlier.PreviewPresented;
     }
 
     private string AtEndpoint(string url) => PageEndpoint is null ? url : PageEndpoints.Append(url, PageEndpoint);

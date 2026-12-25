@@ -1,5 +1,5 @@
 import { withoutMarks } from "./marks.js";
-import { AroniaError, problemError, toProblem, type ProblemDetails } from "./errors.js";
+import { AroniaError, DeadlineError, problemError, toProblem, type ProblemDetails } from "./errors.js";
 import { ARONIA_URL_MISSING } from "./cms-url.js";
 import { isProduction } from "./env.js";
 import { nestTree } from "./navigation.js";
@@ -313,6 +313,14 @@ export interface ClientOptions<S extends SchemaShape, TSite extends SiteOf<S> = 
   timeoutMs?: number;
   /** How often a GET is retried after a network failure or a 502, 503 or 504. Default 1. */
   retries?: number;
+  /**
+   * The most a read may take in all, in milliseconds, from when it is sent to its answer: every attempt and every retry,
+   * and a slow body too. Default: none (only `timeoutMs` per attempt); `0` means no limit too. The framework adapters
+   * give every page view one limit (10 000 by default) shared by all of its reads, through `withDeadline`; a client of
+   * its own can take one here too. Values too large for a timer are capped to about 24.8 days. When it runs out the read
+   * throws a `DeadlineError` (code `unavailable`, reason `deadline`).
+   */
+  deadlineMs?: number;
   /** Extra request headers. A token given here as `Authorization` reads for the visitor as `token` does, which takes its place. */
   headers?: Record<string, string>;
   /** The response header that carries cache tags, as the host is configured (`Cache-Tag` or `Surrogate-Key`). */
@@ -341,6 +349,12 @@ export interface RequestOptions {
   token?: string;
   /** The visitor this request reads for (their groups, or `null`: not signed in); overrides the client's. Needs a read token. */
   visitor?: Visitor | null;
+  /**
+   * The most this read may take, in milliseconds from now. The earliest of this, the client's `deadlineMs` and
+   * `withDeadline`'s deadline applies; `0` means no limit for this call. Change feeds (`feed`) aren't limited by the
+   * client's deadline unless this is given.
+   */
+  deadlineMs?: number;
 }
 
 /** A signed-in visitor: the visibility groups they are in (none: signed in, in no group). */
@@ -755,6 +769,15 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
    */
   withVisitor(visitor: Visitor | null | undefined): AroniaClient<S, TLocale>;
   /**
+   * A client whose reads all share one deadline (`Date.now() + ms`), such as a page view's time limit: every read
+   * through it, and through every client made from it (`withTags`, `withToken`, `withVisitor`, `forSite`, …), must
+   * finish by it. A read that would start after it fails at once with `unavailable`/`deadline` instead of starting,
+   * and a read already waiting stops waiting at it; new callers no longer join a read or a kept `site()` answer that a
+   * caller gave up on, while callers already waiting keep it. `null` (or `0`) removes it; values too large for a timer
+   * are capped to about 24.8 days. Change feeds (`feed`) aren't limited by it.
+   */
+  withDeadline(deadline: number | null): AroniaClient<S, TLocale>;
+  /**
    * A client whose queries go to `site` unless they name one (docs/spec/07-frontend.md#which-site-and-locale): what a
    * front end serving several sites reads a request with, once it knows the request's site. The framework adapters
    * do it per request (the explicit `site`, the preview token's site, or the request's host name), so a page's own
@@ -778,8 +801,20 @@ export interface AroniaClient<S extends SchemaShape, TLocale extends string = Lo
 export function createClient<S extends SchemaShape, const TSite extends SiteOf<S> = SiteOf<S>>(
   options: ClientOptions<S, TSite>,
 ): AroniaClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>> {
-  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, hints: false, visitor: visitorScope(options.visitor) }, new Map());
+  return makeClient<S, [TSite] extends [never] ? string : SiteLocaleOf<S, TSite>>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, hints: false, visitor: visitorScope(options.visitor), deadline: null }, new Map());
 }
+
+/**
+ * What the framework adapters give a page view when their `deadlineMs` option isn't set: the most a page's reads may
+ * take in all, in milliseconds.
+ */
+export const DEFAULT_DEADLINE_MS = 10_000;
+
+/**
+ * The longest a JavaScript timer (and so a deadline's wait) can be set for: 2^31 - 1 milliseconds, about 24.8 days.
+ * Larger limits are capped to it.
+ */
+const MAX_TIMER_MS = 2_147_483_647;
 
 /**
  * How long `site()` and `sites()` keep an answer, per client (and the clients made from it), URL and token: the
@@ -802,8 +837,14 @@ export const SITE_STALE_MS = 24 * 60 * 60_000;
 interface KeptSite {
   expires: number;
   value: Promise<unknown>;
-  good: { value: unknown; at: number } | null;
+  /** The newest answer there is, when it came, and which read gave it (reads are numbered in the order they started). */
+  good: { value: unknown; at: number; read: number } | null;
+  /** Stops new callers joining the in-flight read this kept answer came from, once a caller gives up on it. */
+  leave?: () => void;
 }
+
+/** Numbers the reads of kept answers in the order they start, so a late answer never replaces a newer one. */
+let siteReads = 0;
 
 /** Whether a failed read may pass: the host unreachable or timing out (status 0), a 5xx or a 429. */
 function passing(error: unknown): boolean {
@@ -819,6 +860,8 @@ interface Config {
   fetch: typeof fetch;
   timeoutMs: number;
   retries: number;
+  /** The most a read may take in all, or null for none beyond `timeoutMs` per attempt. */
+  deadlineMs: number | null;
   headers: Record<string, string>;
   cacheTagHeader: string;
   batchGetLimit: number;
@@ -833,6 +876,8 @@ interface Scope {
   hints: boolean;
   /** The visitor requests read for. */
   visitor: VisitorScope;
+  /** The absolute time (epoch ms) every read of this request must finish by, or null. */
+  deadline: number | null;
 }
 
 /** A finished response, read once and shared by every caller of a de-duplicated request. */
@@ -841,8 +886,10 @@ interface Fetched {
   ok: boolean;
   tags: string[];
   body: unknown;
-  /** Set when the body wasn't JSON. */
+  /** Set when the body wasn't JSON or didn't finish. */
   parseError: unknown;
+  /** Set when reading the body ran out of time: an attempt's `timeoutMs`, or the read's deadline. */
+  timedOut: "timeout" | "deadline" | null;
 }
 
 function normalize<S extends SchemaShape>(options: ClientOptions<S, SiteOf<S>>): Config {
@@ -857,6 +904,9 @@ function normalize<S extends SchemaShape>(options: ClientOptions<S, SiteOf<S>>):
     throw new TypeError("No fetch implementation: pass one as `fetch`.");
   }
   const sites = options.schema ? Object.keys(options.schema.sites) : [];
+  if (options.deadlineMs !== undefined && !(Number.isFinite(options.deadlineMs) && options.deadlineMs >= 0)) {
+    throw new TypeError(`deadlineMs must be a number of milliseconds, 0 or more; it is ${String(options.deadlineMs)}.`);
+  }
   return {
     documents: options.documents,
     trustedDocuments: options.trustedDocuments ?? isProduction(),
@@ -864,8 +914,9 @@ function normalize<S extends SchemaShape>(options: ClientOptions<S, SiteOf<S>>):
     site: options.site ?? (sites.length === 1 ? sites[0]! : null),
     schema: options.schema,
     fetch: fetchImpl,
-    timeoutMs: options.timeoutMs ?? 10_000,
+    timeoutMs: Math.min(options.timeoutMs ?? 10_000, MAX_TIMER_MS),
     retries: Math.max(0, options.retries ?? 1),
+    deadlineMs: options.deadlineMs === undefined || options.deadlineMs === 0 ? null : Math.min(options.deadlineMs, MAX_TIMER_MS),
     headers: options.headers ?? {},
     cacheTagHeader: options.cacheTagHeader ?? "Cache-Tag",
     batchGetLimit: options.batchGetLimit ?? 4000,
@@ -884,7 +935,7 @@ function args<T extends object>(base: Record<string, unknown>, options?: object,
     if (value !== undefined) out[key] = value;
   }
   for (const [key, value] of Object.entries(options ?? {})) {
-    if (value !== undefined && key !== "signal" && key !== "token" && key !== "visitor" && key !== "site" && !omit.includes(key)) out[key] = value;
+    if (value !== undefined && key !== "signal" && key !== "token" && key !== "visitor" && key !== "site" && key !== "deadlineMs" && !omit.includes(key)) out[key] = value;
   }
   return out as T;
 }
@@ -996,20 +1047,74 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     },
   };
 
+  /**
+   * When a read through this client must finish, in epoch milliseconds, or null: the earliest of the request's
+   * deadline (`withDeadline`), the call's own `deadlineMs`, and the client's `deadlineMs` measured from now. A change
+   * feed (`feed`) is not a page view: neither the request's deadline nor the client's applies to it unless the call
+   * asks for one.
+   */
+  const deadlineFor = (isFeed: boolean, options: RequestOptions | undefined): number | null => {
+    const asked = options?.deadlineMs;
+    if (asked !== undefined && !(Number.isFinite(asked) && asked >= 0)) {
+      throw new TypeError(`deadlineMs must be a number of milliseconds, 0 or more; it is ${String(asked)}.`);
+    }
+    // A change feed is not a page view: only a deadline it asks for itself applies to it.
+    const exempt = isFeed;
+    let deadline = exempt ? null : scope.deadline;
+    const take = (value: number | null) => {
+      if (value !== null && (deadline === null || value < deadline)) deadline = value;
+    };
+    if (asked !== undefined && asked > 0) take(Date.now() + Math.min(asked, MAX_TIMER_MS));
+    if (!exempt && config.deadlineMs !== null) take(Date.now() + config.deadlineMs);
+    return deadline;
+  };
+
+  /** The last answer a kept site or sites entry had, if its day hasn't passed: what a blip or a spent limit answers with. */
+  const goodOf = <V>(entry: KeptSite | undefined): { value: V; at: number; read: number } | null =>
+    entry?.good != null && Date.now() - entry.good.at < SITE_STALE_MS ? { ...entry.good, value: entry.good.value as V } : null;
+
+  /**
+   * What a caller does when its deadline runs out while it waits for a kept site or sites answer. With a good answer
+   * within its day, that answer is returned and stands for a minute (then the host is asked again); the in-flight
+   * refresh is no longer joined by new callers, but a late answer still fills the entry unless a newer read has answered. With
+   * no good answer, the entry is dropped and new callers start a fresh read.
+   */
+  const giveUpOn = <V>(key: string, entry: KeptSite): (() => { value: V } | null) => () => {
+    const good = goodOf<V>(entry);
+    if (sitesKept.get(key) === entry) {
+      if (good !== null) {
+        entry.expires = Date.now() + SITE_CACHE_MS;
+        entry.value = Promise.resolve(good.value);
+        entry.leave?.();
+      } else {
+        sitesKept.delete(key);
+        entry.leave?.();
+      }
+    }
+    return good;
+  };
+
   async function run<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
+    const deadline = deadlineFor(query.kind === "feed", options);
+    const url = buildUrl(config.baseUrl, query);
+    const method = query.kind === "batch" ? "POST" : "GET";
+    if (deadline !== null && Date.now() >= deadline) throw deadlineError(method, url);
     if (query.kind === "site" || query.kind === "sites") {
       // Before the answer is kept: it is shared, and a visitor that can't be sent fails their own read only.
       visitorOf(options);
       const token = options?.token ?? scope.token ?? "";
       const now = Date.now();
+      const urlNow = buildUrl(config.baseUrl, query);
+      const late = () => deadlineError("GET", urlNow);
       if (query.kind === "site") {
         // A kept sites() answer already holds this site: answer from it rather than asking for the same item again.
         // While the list refreshes, wait for that answer; a failed refresh falls through to the site endpoint.
-        const keptSites = sitesKept.get(`${config.baseUrl}${QUERY_API_PATH}/sites\n${token}`);
+        const listKey = `${config.baseUrl}${QUERY_API_PATH}/sites\n${token}`;
+        const keptSites = sitesKept.get(listKey);
         if (keptSites !== undefined && keptSites.expires > now) {
           let listed: SiteList | undefined;
           try {
-            listed = (await keptSites.value) as SiteList;
+            listed = await beforeDeadline(keptSites.value as Promise<SiteList>, deadline, late, giveUpOn<SiteList>(listKey, keptSites));
           } catch {
             listed = undefined;
           }
@@ -1019,29 +1124,49 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       }
       const key = `${buildUrl(config.baseUrl, query)}\n${token}`;
       const kept = sitesKept.get(key);
-      if (kept !== undefined && kept.expires > now) return kept.value as Promise<T>;
-      const good = kept?.good ?? null;
+      if (kept !== undefined && kept.expires > now) {
+        return await beforeDeadline(kept.value as Promise<T>, deadline, late, giveUpOn<T>(key, kept));
+      }
+      const good = goodOf<T>(kept);
+      if (deadline !== null && Date.now() >= deadline) {
+        // The wait for the list took the whole limit: the site's own last good answer still stands.
+        if (good !== null) return good.value;
+        throw late();
+      }
+      const read = ++siteReads;
       const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good };
-      const value = send_(query, options).then(
+      // The answer is kept for every visitor: its own request is not limited by this caller's deadline.
+      const sharedDeadline = config.deadlineMs === null ? null : Date.now() + config.deadlineMs;
+      const value = send_(query, options, sharedDeadline, (leave) => {
+        entry.leave = leave;
+      }).then(
         (answer) => {
-          entry.good = { value: answer, at: Date.now() };
+          // A late answer fills the entry unless a newer read has answered: one that is still waiting is no answer.
+          const current = sitesKept.get(key) ?? entry;
+          if (current.good === null || current.good.read <= read) {
+            current.good = { value: answer, at: Date.now(), read };
+            current.expires = Date.now() + SITE_CACHE_MS;
+            current.value = Promise.resolve(answer);
+            sitesKept.set(key, current);
+          }
           return answer;
         },
         (error: unknown) => {
           // A blip: the last answer stands (the entry stays, so the host is asked again a minute later, not per request).
-          if (good !== null && passing(error) && Date.now() - good.at < SITE_STALE_MS) return good.value as T;
+          const last = goodOf<T>(entry);
+          if (last !== null && passing(error)) return last.value;
           if (sitesKept.get(key) === entry) sitesKept.delete(key);
           throw error;
         },
       );
       entry.value = value;
       sitesKept.set(key, entry);
-      return value;
+      return await beforeDeadline(value, deadline, late, giveUpOn<T>(key, entry));
     }
-    return send_(query, options);
+    return send_(query, options, deadline);
   }
 
-  async function send_<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
+  async function send_<T>(query: Query<T>, options: RequestOptions | undefined, deadline: number | null, onShared?: (leave: () => void) => void): Promise<T> {
     let url = buildUrl(config.baseUrl, query);
     let body: string | undefined;
     // Too long for a URL (a long select, a large where): the same JSON as a POST body (never stored by shared caches).
@@ -1051,12 +1176,20 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       url = `${config.baseUrl}${QUERY_API_PATH}/batch`;
       body = canonicalJson(query.kind === "batch" ? query.args.queries : { [LONG_QUERY]: toBatchEntry(query) });
     }
+    const method = body === undefined ? "GET" : "POST";
+    if (deadline !== null && Date.now() >= deadline) throw deadlineError(method, url);
     const token = options?.token ?? scope.token;
-    const fetched = await send(config, inFlight, url, body, token, options?.signal, "application/json", scope.stega, scope.hints, visitorOf(options));
+    const fetched = await send(config, inFlight, url, body, token, options?.signal, deadline, "application/json", scope.stega, scope.hints, visitorOf(options), onShared);
     if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
 
     if (!fetched.ok) {
       throw problemError(toProblem(fetched.status, fetched.body), { cacheTags: fetched.tags });
+    }
+    if (fetched.timedOut === "deadline") {
+      throw deadlineError(method, url, fetched.parseError);
+    }
+    if (fetched.timedOut === "timeout") {
+      throw timeoutError(method, url, config.timeoutMs, fetched.parseError);
     }
     if (fetched.parseError !== null) {
       throw new AroniaError(
@@ -1202,7 +1335,10 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       });
     }
     const token = options?.token ?? scope.token;
-    let fetched = await send(config, inFlight, url, body, token, options?.signal, GRAPHQL_ACCEPT, scope.stega, scope.hints, visitorOf(options));
+    const deadline = deadlineFor(false, options);
+    if (deadline !== null && Date.now() >= deadline) throw deadlineError(body === undefined ? "GET" : "POST", url);
+    let fetched = await send(config, inFlight, url, body, token, options?.signal, deadline, GRAPHQL_ACCEPT, scope.stega, scope.hints, visitorOf(options));
+    if (fetched.timedOut !== null) throw fetched.timedOut === "deadline" ? deadlineError(body === undefined ? "GET" : "POST", url) : timeoutError(body === undefined ? "GET" : "POST", url, config.timeoutMs, fetched.parseError);
     if (fetched.status === 404 && byId !== null && resolved.query !== null && isUnknownDocument(fetched.body)) {
       // The host doesn't know the id (the documents weren't registered with it): send the text once instead, as automatic
       // persisted queries do. A development host runs it; elsewhere the host refuses ad-hoc documents, and that is the error.
@@ -1210,10 +1346,13 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
       for (const key of Object.keys(params).sort()) if (key !== "id") retry.append(key, params[key]!);
       retry.append("query", resolved.query);
       const retryUrl = `${endpoint}?${retry.toString()}`;
+      const method = retryUrl.length > config.batchGetLimit ? "POST" : "GET";
+      if (deadline !== null && Date.now() >= deadline) throw deadlineError(method, retryUrl);
       fetched =
         retryUrl.length > config.batchGetLimit
-          ? await send(config, inFlight, endpoint, JSON.stringify({ query: resolved.query, operationName: resolved.operationName, variables }), token, options?.signal, GRAPHQL_ACCEPT, scope.stega, scope.hints, visitorOf(options))
-          : await send(config, inFlight, retryUrl, undefined, token, options?.signal, GRAPHQL_ACCEPT, scope.stega, scope.hints, visitorOf(options));
+          ? await send(config, inFlight, endpoint, JSON.stringify({ query: resolved.query, operationName: resolved.operationName, variables }), token, options?.signal, deadline, GRAPHQL_ACCEPT, scope.stega, scope.hints, visitorOf(options))
+          : await send(config, inFlight, retryUrl, undefined, token, options?.signal, deadline, GRAPHQL_ACCEPT, scope.stega, scope.hints, visitorOf(options));
+      if (fetched.timedOut !== null) throw fetched.timedOut === "deadline" ? deadlineError(method, retryUrl) : timeoutError(method, retryUrl, config.timeoutMs, fetched.parseError);
     }
     if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
     if (!fetched.ok || fetched.parseError !== null || typeof fetched.body !== "object" || fetched.body === null) {
@@ -1299,6 +1438,14 @@ function makeClient<S extends SchemaShape, TLocale extends string = LocaleOf<S>>
     withVisitor(visitor) {
       return makeClient<S, TLocale>(config, inFlight, { ...scope, visitor: visitorScope(visitor) }, sitesKept);
     },
+    withDeadline(deadline) {
+      if (deadline !== null && !Number.isFinite(deadline)) {
+        throw new TypeError(`withDeadline needs a time in milliseconds (Date.now() + ms), or null; it is ${String(deadline)}.`);
+      }
+      // 0 means no limit, as every deadlineMs option does; a far-off deadline is capped for the timer.
+      const capped = deadline === null || deadline === 0 ? null : Math.min(deadline, Date.now() + MAX_TIMER_MS);
+      return makeClient<S, TLocale>(config, inFlight, { ...scope, deadline: capped }, sitesKept);
+    },
     siteId: config.site as SiteOf<S> | null,
     baseUrl: config.baseUrl,
     schemaHash: config.schema?.hash ?? null,
@@ -1323,6 +1470,99 @@ function isUnknownDocument(body: unknown): boolean {
 /** What `graphql` accepts: GraphQL over HTTP's media type, then plain JSON. */
 const GRAPHQL_ACCEPT = "application/graphql-response+json, application/json;q=0.9";
 
+/** What one answered attempt leaves for its body to be read with: its response, and the signal that limits the read. */
+interface Attempt {
+  response: Response;
+  timeout: AbortSignal;
+  deadline: number | null;
+}
+
+/**
+ * Waits for `promise` until `deadline` (epoch ms), then fails with `late()`; the promise itself goes on, so a shared
+ * read keeps serving others. `giveUp` runs when the deadline is what ends the wait: it may return a value to answer
+ * with instead (the last good `site()` answer), and does whatever else giving up means (stopping new callers joining
+ * that shared read or kept answer).
+ */
+function beforeDeadline<T>(promise: Promise<T>, deadline: number | null, late: () => AroniaError, giveUp?: () => { value: T } | null): Promise<T> {
+  if (deadline === null) return promise;
+  const left = Math.min(deadline - Date.now(), MAX_TIMER_MS);
+  if (left <= 0) {
+    const fallback = giveUp?.();
+    if (fallback !== null && fallback !== undefined) return Promise.resolve(fallback.value);
+    void promise.catch(() => {});
+    return Promise.reject(late());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const fallback = giveUp?.();
+      if (fallback !== null && fallback !== undefined) resolve(fallback.value);
+      else reject(late());
+    }, left);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        // The deadline ran out as the shared read failed: this caller's reason is the deadline, not the read's.
+        reject(Date.now() >= deadline ? late() : error);
+      },
+    );
+  });
+}
+
+/** The error of a read whose total time ran out: a DeadlineError (code `unavailable`, reason `deadline`, status 0). */
+function deadlineError(method: string, url: string, cause?: unknown): DeadlineError {
+  return new DeadlineError(
+    {
+      title: "The Aronia host didn't answer before the deadline",
+      status: 0,
+      code: "unavailable",
+      reason: "deadline",
+      detail: `The read ran out of time: ${method} ${url}`,
+      hint: "Check that the host is running and that ARONIA_URL points at it, or raise the page's time limit.",
+      fix: null,
+      errors: [],
+    },
+    cause === undefined ? undefined : { cause },
+  );
+}
+
+/** The error of an attempt that got no answer within `timeoutMs`: code `unavailable`, reason `timeout`, status 0. */
+function timeoutError(method: string, url: string, timeoutMs: number, cause?: unknown): AroniaError {
+  return new AroniaError(
+    {
+      title: "The Aronia host didn't answer in time",
+      status: 0,
+      code: "unavailable",
+      reason: "timeout",
+      detail: `No response within ${timeoutMs} ms: ${method} ${url}`,
+      hint: "Check that the host is running and that ARONIA_URL points at it.",
+      fix: null,
+      errors: [],
+    },
+    cause === undefined ? undefined : { cause },
+  );
+}
+
+/** The error of a request the host didn't answer at all (refused, dropped): code `unavailable`, reason `unreachable`, status 0. */
+function unreachableError(method: string, url: string, cause: unknown): AroniaError {
+  return new AroniaError(
+    {
+      title: "Can't reach the Aronia host",
+      status: 0,
+      code: "unavailable",
+      reason: "unreachable",
+      detail: `The request failed: ${method} ${url}`,
+      hint: "Check that the host is running and that ARONIA_URL points at it.",
+      fix: null,
+      errors: [],
+    },
+    { cause },
+  );
+}
+
 async function send(
   config: Config,
   inFlight: Map<string, Promise<Fetched>>,
@@ -1330,39 +1570,57 @@ async function send(
   body: string | undefined,
   token: string | null,
   signal: AbortSignal | undefined,
+  deadline: number | null,
   accept = "application/json",
   stega = false,
   hints = false,
   visitor: string | null = null,
+  onShared?: (leave: () => void) => void,
 ): Promise<Fetched> {
   // Identical GETs in flight at the same time share one request. A caller's own signal opts out, so aborting one
   // caller never fails another; a POST is never shared.
   if (signal || body !== undefined) {
-    return read(config, await fetchWithRetries(config, url, body, token, signal, accept, stega, hints, visitor));
+    return read(config, await fetchWithRetries(config, url, body, token, signal, deadline, accept, stega, hints, visitor));
   }
   const key = `${token ?? ""} ${stega ? "stega " : ""}${hints ? "hints " : ""}${visitor === null ? "" : `visitor:${visitor} `}${url}`;
   let shared = inFlight.get(key);
   if (!shared) {
-    shared = fetchWithRetries(config, url, undefined, token, undefined, accept, stega, hints, visitor)
-      .then((response) => read(config, response))
-      .finally(() => inFlight.delete(key));
-    inFlight.set(key, shared);
+    // A shared read is not bounded by one caller's deadline: they stop waiting for it, it goes on for the others.
+    const mine: Promise<Fetched> = fetchWithRetries(config, url, undefined, token, undefined, null, accept, stega, hints, visitor)
+      .then((attempt) => read(config, attempt))
+      .finally(() => {
+        if (inFlight.get(key) === mine) inFlight.delete(key);
+      });
+    inFlight.set(key, mine);
+    shared = mine;
   }
-  return shared;
+  // A caller that gives up at its limit takes the shared read away from new callers; those already waiting keep it.
+  const joined = shared;
+  const leave = () => {
+    if (inFlight.get(key) === joined) inFlight.delete(key);
+  };
+  onShared?.(leave);
+  return beforeDeadline(joined, deadline, () => deadlineError("GET", url), () => {
+    leave();
+    return null;
+  });
 }
 
-/** Reads a response's cache tags (header and `meta.cacheTags` in the body) and its JSON body. */
-async function read(config: Config, response: Response): Promise<Fetched> {
+/** Reads a response's cache tags (header and `meta.cacheTags` in the body) and its JSON body, within the attempt's time. */
+async function read(config: Config, attempt: Attempt): Promise<Fetched> {
+  const { response, timeout, deadline } = attempt;
   const tags = new Set<string>();
   for (const tag of (response.headers.get(config.cacheTagHeader) ?? "").split(/[,\s]+/)) {
     if (tag.length > 0) tags.add(tag);
   }
   let body: unknown = null;
   let parseError: unknown = null;
+  let timedOut: "timeout" | "deadline" | null = null;
   try {
-    body = await response.json();
+    body = await beforeAbort(response.json(), timeout);
   } catch (error) {
     parseError = error;
+    if (timeout.aborted) timedOut = deadline !== null && Date.now() >= deadline ? "deadline" : "timeout";
   }
   // REST carries them in meta.cacheTags, GraphQL in extensions.cacheTags.
   for (const holder of ["meta", "extensions"] as const) {
@@ -1371,7 +1629,35 @@ async function read(config: Config, response: Response): Promise<Fetched> {
       for (const tag of inner.cacheTags) if (typeof tag === "string") tags.add(tag);
     }
   }
-  return { status: response.status, ok: response.ok, tags: [...tags], body, parseError };
+  return { status: response.status, ok: response.ok, tags: [...tags], body, parseError, timedOut };
+}
+
+/** The body read, stopped when the attempt's signal aborts (some fetch implementations don't reject the body themselves). */
+function beforeAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("The read timed out."));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("The read timed out."));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Waits between attempts, at most until `deadline`: past it the read fails with the deadline's error. */
+async function delay(attempt: number, deadline: number | null, method: string, url: string): Promise<void> {
+  const ms = 100 * 2 ** attempt;
+  const left = deadline === null ? Number.POSITIVE_INFINITY : deadline - Date.now();
+  if (left <= 0) throw deadlineError(method, url);
+  await new Promise((resolve) => setTimeout(resolve, Math.min(ms, left)));
+  if (deadline !== null && Date.now() >= deadline) throw deadlineError(method, url);
 }
 
 async function fetchWithRetries(
@@ -1380,11 +1666,12 @@ async function fetchWithRetries(
   body: string | undefined,
   token: string | null,
   signal: AbortSignal | undefined,
+  deadline: number | null,
   accept = "application/json",
   stega = false,
   hints = false,
   visitor: string | null = null,
-): Promise<Response> {
+): Promise<Attempt> {
   // By lowercase name, so what the client sets takes the place of a configured header instead of joining it.
   const headers: Record<string, string> = { accept };
   for (const [name, value] of Object.entries(config.headers)) headers[name.toLowerCase()] = value;
@@ -1401,43 +1688,34 @@ async function fetchWithRetries(
   const retries = body === undefined ? config.retries : 0;
 
   for (let attempt = 0; ; attempt++) {
-    const last = attempt >= retries;
-    const timeout = AbortSignal.timeout(config.timeoutMs);
+    if (deadline !== null && Date.now() >= deadline) throw deadlineError(method, url);
+    const remaining = deadline === null ? Number.POSITIVE_INFINITY : deadline - Date.now();
+    const boundedByDeadline = remaining <= config.timeoutMs;
+    const waitMs = Math.max(1, Math.min(config.timeoutMs, remaining));
+    const timeout = AbortSignal.timeout(waitMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let response: Response;
     try {
-      response = await config.fetch(url, body === undefined ? { method, headers, signal: combined } : { method, headers, body, signal: combined });
+      // Some fetch implementations ignore the signal while connecting: the attempt's timeout still ends the wait.
+      response = await beforeAbort(config.fetch(url, body === undefined ? { method, headers, signal: combined } : { method, headers, body, signal: combined }), timeout);
     } catch (error) {
       if (signal?.aborted) throw error;
-      const timedOut = timeout.aborted;
-      if (!last) {
-        await delay(attempt);
-        continue;
+      // A timeout isn't retried: the host isn't answering, and the read's deadline bounds the wait.
+      if (timeout.aborted) {
+        if (boundedByDeadline || (deadline !== null && Date.now() >= deadline)) throw deadlineError(method, url, error);
+        throw timeoutError(method, url, waitMs, error);
       }
-      throw new AroniaError(
-        {
-          title: timedOut ? "The Aronia host didn't answer in time" : "Can't reach the Aronia host",
-          status: 0,
-          code: "unavailable",
-          reason: timedOut ? "timeout" : "unreachable",
-          detail: `${timedOut ? `No response within ${config.timeoutMs} ms` : "The request failed"}: ${method} ${url}`,
-          hint: "Check that the host is running and that ARONIA_URL points at it.",
-          fix: null,
-          errors: [],
-        },
-        { cause: error },
-      );
-    }
-
-    if (!last && (response.status === 502 || response.status === 503 || response.status === 504)) {
-      await response.body?.cancel();
-      await delay(attempt);
+      if (deadline !== null && Date.now() >= deadline) throw deadlineError(method, url, error);
+      if (attempt >= retries) throw unreachableError(method, url, error);
+      await delay(attempt, deadline, method, url);
       continue;
     }
-    return response;
-  }
-}
 
-function delay(attempt: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
+    if (attempt < retries && (response.status === 502 || response.status === 503 || response.status === 504)) {
+      await response.body?.cancel();
+      await delay(attempt, deadline, method, url);
+      continue;
+    }
+    return { response, timeout, deadline };
+  }
 }

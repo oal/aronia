@@ -113,8 +113,23 @@ internal static class PreviewRoutes
         }
     }
 
+    /// <summary>
+    /// The token in the preview cookie(s) the request carries, valid or not (its slot's cookie, or the plain one):
+    /// null when it names none.
+    /// </summary>
+    public static string? TokenIn(HttpContext context)
+    {
+        var cookies = CookieHeader(context);
+        if (cookies is null || SitePages.UrlOf(context.Request) is not { } url)
+        {
+            return null;
+        }
+        var header = SitePages.Header(context.Request);
+        return PreviewRules.TokenFrom(cookies, PreviewRules.RequestedSlot(url, header), PreviewRules.ReadsSelector(header));
+    }
+
     /// <summary>The preview a request is in: the token its slot's cookie holds, while it works; null outside preview.</summary>
-    public static async Task<PreviewSession?> SessionAsync(HttpContext context)
+    public static async Task<PreviewSession?> SessionAsync(HttpContext context, CancellationToken cancellationToken = default)
     {
         var cookies = CookieHeader(context);
         if (cookies is null || SitePages.UrlOf(context.Request) is not { } url)
@@ -128,12 +143,13 @@ internal static class PreviewRoutes
         {
             return null;
         }
+        var stopping = cancellationToken.CanBeCanceled ? cancellationToken : context.RequestAborted;
         try
         {
-            var row = await QueryEndpoints.PreviewTokenAsync(context, token).ConfigureAwait(false);
+            var row = await QueryEndpoints.PreviewTokenAsync(context, token, stopping).ConfigureAwait(false);
             var named = PreviewRules.AdminOriginFrom(cookies, slot, selector);
             // Before the page reads anything: what is committed while it renders is new to this cursor.
-            var events = await QueryEndpoints.StackEventsAsync(context, row).ConfigureAwait(false);
+            var events = await QueryEndpoints.StackEventsAsync(context, row, cancellationToken: stopping).ConfigureAwait(false);
             return new PreviewSession(QueryEndpoints.PreviewSessionJson(row, named is not null && named == AdminOrigin(context) ? named : null, events.Cursor), token, row.ExpiresAt);
         }
         catch (ProblemException problem) when (problem.Problem.Code == ProblemCode.Unauthenticated)

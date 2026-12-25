@@ -269,6 +269,21 @@ describe("renders shared by requests at once", () => {
     await Promise.all([first, ...others]);
   });
 
+  it("[timing] stops a request's wait for another's render at its deadline, and lets it render its own", async () => {
+    const cache = createTagCache();
+    const page = held(undefined, () => true);
+    const first = ask(cache, page.render);
+    await settle();
+    const started = Date.now();
+    const mine = await cache.handle(new Request("https://www.example.com/news"), async () => new Response("mine", { headers: PAGE }), { deadline: Date.now() + 40 });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(await mine.text()).toBe("mine");
+    // The first render is still held; it is not failed or aborted by the second request's deadline.
+    expect(page.renders).toBe(1);
+    page.release(1);
+    expect(await (await first).text()).toBe("v1");
+  });
+
   it("shares a render of a new address after many addresses that couldn't be kept", async () => {
     const cache = createTagCache({ maxEntries: 2 });
     for (let i = 0; i < 10_000; i++) await ask(cache, async () => new Response(null, { status: 404 }), `https://www.example.com/${i}`);
