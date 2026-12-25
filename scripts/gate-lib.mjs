@@ -24,8 +24,15 @@ const templatePorts = [
   port("ARONIA_E2E_TPL_ASTRO_PORT", [0, 1]),
   port("ARONIA_E2E_TPL_DASHBOARD_PORT", [0, 4000, 5000, 10252, 10253, 10254, 10255]),
 ];
-const TEMPLATE_COMMAND =
-  'mkdir -p artifacts/gate/tools/aspire && { [ -x artifacts/gate/tools/aspire/aspire ] || dotnet tool install Aspire.Cli --version 13.6.5 --tool-path artifacts/gate/tools/aspire; } && ARONIA_E2E_ASPIRE="$PWD/artifacts/gate/tools/aspire/aspire" scripts/e2e-template.sh';
+// The packages the template's parts and the EF Core runs share. Its result is a folder in this worktree, so a pass kept from
+// another one is no use: the step always runs, and packs unless the folder is this tree's (scripts/e2e-pack.sh --check).
+const PACKED = "artifacts/e2e-pack", ASPIRE = "artifacts/gate/tools/aspire";
+const PACK_COMMAND = `mkdir -p ${ASPIRE} && { [ -x ${ASPIRE}/aspire ] || dotnet tool install Aspire.Cli --version 13.6.5 --tool-path ${ASPIRE}; } `
+  + `&& { scripts/e2e-pack.sh --check --npm ${PACKED} || scripts/e2e-pack.sh ${PACKED}; }`;
+const TEMPLATE_COMMAND = `ARONIA_E2E_ASPIRE="$PWD/${ASPIRE}/aspire" ARONIA_E2E_PACKED="$PWD/${PACKED}" scripts/e2e-template.sh`;
+/** The parts of e2e-template.sh (its PARTS; gate.test.mjs holds the two together) and their seconds. */
+export const TEMPLATE_PARTS = { tanstack: 100, astro: 80, razor: 100, "blog-razor": 90, "blog-tanstack": 90, "blog-astro": 90, "blog-none": 40 };
+const TEMPLATE_STEPS = Object.keys(TEMPLATE_PARTS).map((part) => `e2e-template-${part}`);
 const TEST_PROJECTS = ["Aronia.Cli.IntegrationTests", "Aronia.Cli.Tests", "Aronia.Core.Tests", "Aronia.Generators.Tests",
   "Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Sqlite.Tests"];
 const STORAGE_SUITES = ["Aronia.IntegrationTests", "Aronia.PropertyTests", "Aronia.Razor.Tests", "Aronia.Cli.IntegrationTests"];
@@ -50,6 +57,9 @@ export const e2eRow = (name, script, portEnvs = [], extra = {}) => {
     ...rest, env: { ARONIA_E2E_STORAGE: null, ARONIA_E2E_PREBUILT: "1", ...(env || {}) },
   });
 };
+const EFCORE_COMMAND = `ARONIA_E2E_PACKED="$PWD/${PACKED}" scripts/e2e-efcore.sh`;
+const templateRow = (name, part, seconds, env = {}) => e2eRow(`template-${name}`, "e2e-template.sh", [],
+  { seconds, browser: true, needs: ["e2e-pack"], command: TEMPLATE_COMMAND, ports: templatePorts, env: { ARONIA_E2E_TPL_ONLY: part, ...env } });
 // The version every script that installs playwright-core pins (gate.test.mjs holds them to it).
 export const PLAYWRIGHT_VERSION = "1.65.0";
 const MCP_PORTS = ["ARONIA_E2E_MCP_PG_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_MCP_OIDC_PORT"];
@@ -109,13 +119,12 @@ export const STEPS = [
   e2eRow("cli-dist", "e2e-cli-dist.sh", [], { seconds: 45 }),
   e2eRow("sqlite", "e2e-sqlite.sh", ["ARONIA_E2E_SQLITE_CMS_PORT", "ARONIA_E2E_SQLITE_OTHER_PORT", "ARONIA_E2E_SQLITE_WEB_PORT",
     "ARONIA_E2E_SQLITE_HOOK_PORT", "ARONIA_E2E_SQLITE_PG_PORT"], { seconds: 100 }),
-  e2eRow("efcore", "e2e-efcore.sh", ["ARONIA_E2E_EF_PG_PORT", "ARONIA_E2E_EF_CMS_PORT"], { seconds: 170 }),
-  e2eRow("efcore-sqlite", "e2e-efcore.sh", ["ARONIA_E2E_EF_SQLITE_CMS_PORT"], { seconds: 110, env: { ARONIA_E2E_STORAGE: "sqlite" } }),
-  e2eRow("template", "e2e-template.sh", [], { seconds: 580, browser: true, command: TEMPLATE_COMMAND, ports: templatePorts, nameLocks: ["e2e-template"] }),
-  e2eRow("template-sqlite", "e2e-template.sh", [], {
-    seconds: 180, browser: true, command: TEMPLATE_COMMAND, env: { ARONIA_E2E_STORAGE: "sqlite", ARONIA_E2E_TPL_ONLY: "razor" },
-    ports: templatePorts, nameLocks: ["e2e-template"],
-  }),
+  e2eRow("pack", "e2e-pack.sh", [], { seconds: 40, command: PACK_COMMAND, alwaysRun: true, retryClr: true }),
+  e2eRow("efcore", "e2e-efcore.sh", ["ARONIA_E2E_EF_PG_PORT", "ARONIA_E2E_EF_CMS_PORT"], { seconds: 110, needs: ["e2e-pack"], command: EFCORE_COMMAND }),
+  e2eRow("efcore-sqlite", "e2e-efcore.sh", ["ARONIA_E2E_EF_SQLITE_CMS_PORT"],
+    { seconds: 110, needs: ["e2e-pack"], command: EFCORE_COMMAND, env: { ARONIA_E2E_STORAGE: "sqlite" } }),
+  ...Object.entries(TEMPLATE_PARTS).map(([part, seconds]) => templateRow(part, part, seconds)),
+  templateRow("sqlite", "razor", 100, { ARONIA_E2E_STORAGE: "sqlite" }),
   // The admin's browser run on the native binary is nightly's (effectiveStep).
   e2eRow("aot", "e2e-aot.sh", ["ARONIA_E2E_AOT_PG_PORT", "ARONIA_E2E_AOT_CMS_PORT", ...MCP_PORTS, ...ADMIN_PORTS], {
     seconds: 250, browser: true, runs: ["e2e-mcp.sh"], env: { ARONIA_E2E_AOT_ADMIN: "0" },
@@ -147,16 +156,16 @@ export const SELECTION_ROWS = [
   [/^src\/Aronia\.(Identity|Mcp)\//, ["e2e-mcp", "e2e-admin"], "identity/MCP"],
   [/^src\/Aronia\.(Admin(?:\.Demo)?|Assistant)\//, ["e2e-admin"], "admin/assistant"],
   [/^packages\/admin\//, ["e2e-admin"], "admin package"],
-  [/^packages\/(preview|client|react|richtext|tanstack-start)\//, ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template"], "shared front-end packages"],
-  [/^(packages\/astro\/|templates\/|src\/Aronia\.Aspire\.Hosting\/)/, ["e2e-template", "e2e-template-sqlite"], "astro/template/Aspire"],
+  [/^packages\/(preview|client|react|richtext|tanstack-start)\//, ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE_STEPS], "shared front-end packages"],
+  [/^(packages\/astro\/|templates\/|src\/Aronia\.Aspire\.Hosting\/)/, [...TEMPLATE_STEPS, "e2e-template-sqlite"], "astro/template/Aspire"],
   [/^packages\/testing\//, ["e2e-testing"], "testing package"],
   [/^(src\/Aronia\.Razor[^/]*\/|packages\/razor\/)/, ["e2e-razor", "e2e-template-sqlite"], "Razor"],
   [/^src\/Aronia\.EntityFrameworkCore\//, ["e2e-efcore", "e2e-efcore-sqlite"], "EF Core"],
   [/^src\/Aronia\.EntityFrameworkCore\.Postgres\//, ["e2e-efcore"], "EF Core on Postgres"],
   [/^src\/Aronia\.EntityFrameworkCore\.Sqlite\//, ["e2e-efcore-sqlite"], "EF Core on SQLite"],
-  [/^(src\/Aronia\.Cli\/|packages\/aronia-cms\/|packaging\/)/, ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"], "CLI/packaging"],
+  [/^(src\/Aronia\.Cli\/|packages\/aronia-cms\/|packaging\/)/, ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE_STEPS], "CLI/packaging"],
   [/^samples\//, ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-sqlite"], "samples"],
-  [/^src\/.+\.csproj$|^src\/.+\/packages(?:\.aot)?\.lock\.json$/, ["e2e-aot", "e2e-template", "e2e-efcore", "e2e-efcore-sqlite"], "project/lock files"],
+  [/^src\/.+\.csproj$|^src\/.+\/packages(?:\.aot)?\.lock\.json$/, ["e2e-aot", ...TEMPLATE_STEPS, "e2e-efcore", "e2e-efcore-sqlite"], "project/lock files"],
   [/^src\/Aronia\.(Statistics|Search\.Vector|Blobs\.[^/]+|Media\.[^/]+|Testing)\//, [], "no extra E2E"],
   [/^src\/Aronia\//, [], "metapackage"],
   [/^tests\//, [], "tests"],
@@ -171,17 +180,18 @@ export const SELECTION_ROWS = [
   [/^scripts\/e2e-razor\.sh$/, ["e2e-razor"], "e2e-razor"],
   [/^scripts\/e2e-cli-dist\.sh$/, ["e2e-cli-dist"], "e2e-cli-dist"],
   [/^scripts\/e2e-efcore\.sh$|^scripts\/e2e-efcore\//, ["e2e-efcore", "e2e-efcore-sqlite"], "e2e-efcore"],
-  [/^scripts\/e2e-template\.sh$/, ["e2e-template", "e2e-template-sqlite"], "e2e-template"],
+  [/^scripts\/e2e-template\.sh$/, [...TEMPLATE_STEPS, "e2e-template-sqlite"], ...TEMPLATE_STEPS],
   [/^scripts\/e2e-aot\.sh$/, ["e2e-aot"], "e2e-aot"],
   [/^scripts\/mcp-claude\.mjs$/, ["e2e-mcp", "e2e-admin", "e2e-aot"], "MCP helper"],
   [/^scripts\/(admin-e2e|admin-shots|assistant-model)\.mjs$/, ["e2e-admin", "e2e-aot"], "admin E2E helper"],
   [/^scripts\/razor-e2e\.mjs$/, ["e2e-razor"], "Razor E2E helper"],
-  [/^scripts\/site-browser\.mjs$/, ["e2e-razor", "e2e-template", "e2e-template-sqlite"], "site browser helper"],
+  [/^scripts\/site-browser\.mjs$/, ["e2e-razor", ...TEMPLATE_STEPS, "e2e-template-sqlite"], "site browser helper"],
   [/^scripts\/pack-cli-npm\.mjs$/, ["e2e-cli-dist"], "CLI packaging helper"],
-  [/^scripts\/pack-npm\.mjs$/, ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"], "npm packaging helper"],
+  [/^scripts\/e2e-pack\.sh$/, [...TEMPLATE_STEPS, "e2e-template-sqlite", "e2e-efcore", "e2e-efcore-sqlite"], "E2E packing"],
+  [/^scripts\/pack-npm\.mjs$/, ["e2e-cli-dist", ...TEMPLATE_STEPS, "e2e-template-sqlite"], "npm packaging helper"],
   [/^scripts\/packaging\.mjs$/, ["e2e-cli-dist"], "packaging helper"],
   [/^scripts\/(build-retry|prebuilt)\.sh$/, ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
-    "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", "e2e-template", "e2e-template-sqlite", "e2e-aot"], "E2E shell helpers"],
+    "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", ...TEMPLATE_STEPS, "e2e-template-sqlite", "e2e-aot"], "E2E shell helpers"],
   [/^scripts\/admin-demo-shots\.(sh|mjs)$/, ["admin-demo-shots"], "demo shots helper"],
 ];
 export const isEverythingPath = (p) => /^(Directory\.[^/]+|global\.json|nuget\.config|[^/]+\.slnx|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|tsconfig\.base\.json|src\/EmbeddedUi\.targets|scripts\/build-embedded-ui\.mjs|scripts\/gate.*)$/i.test(p);

@@ -10,7 +10,7 @@ import {
   STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
   looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
   SELECTION_ROWS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
-  testArguments, mayRunFullGate, TIMING_PACKAGES, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, PLAYWRIGHT_VERSION,
+  testArguments, mayRunFullGate, TIMING_PACKAGES, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, TEMPLATE_PARTS, PLAYWRIGHT_VERSION,
 } from "./gate-lib.mjs";
 import {
   runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
@@ -226,7 +226,6 @@ test("table covers projects, src/packages folders and E2E scripts; native output
   }
   assert.equal(STEPS.find((s) => s.name === "openapi-current").requiredTests.length, 2);
   assert.equal(STEPS.find((s) => s.name === "cli-reference-current").requiredTests.length, 2);
-  assert.deepEqual(STEPS.find((s) => s.name === "e2e-template").nameLocks, ["e2e-template"]);
   const portNames = new Set(STEPS.flatMap((s) => (s.ports || []).map((p) => p.env)));
   for (const env of ["ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_ADMIN_WEB_PORT",
     "ARONIA_E2E_AOT_CMS_PORT", "ARONIA_E2E_TPL_DASHBOARD_PORT", "ARONIA_E2E_RAZOR_SITE_PORT"]) assert.ok(portNames.has(env), `missing port ${env}`);
@@ -236,16 +235,18 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   const BASE = new Set(["build", "pnpm-install", "pnpm-build", ...STEPS.filter((s) => s.kind === "dotnet-test").map((s) => s.name),
     "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "timing-npm", "e2e-m1", "gate-tests", "playwright"]);
   const allNames = STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort();
-  const expect = (file, extras = []) => {
+  const TEMPLATE = Object.keys(TEMPLATE_PARTS).map((part) => `e2e-template-${part}`);
+  const expect = (file, steps = []) => {
+    const extras = steps.some((s) => /^e2e-(template|efcore)/.test(s)) ? [...steps, "e2e-pack"] : steps; // what they test
     const got = selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort();
     assert.deepEqual(got, [...new Set([...BASE, ...extras])].sort(), `selection for ${file}`);
   };
   expect("packages/admin/src/App.tsx", ["e2e-admin", "storybook", "admin-demo-shots"]);
-  expect("packages/preview/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template", "storybook", "admin-demo-shots"]);
-  expect("packages/client/src/y.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template", "storybook", "admin-demo-shots"]);
-  expect("packages/react/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template", "storybook", "admin-demo-shots"]);
-  expect("packages/richtext/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template", "storybook", "admin-demo-shots"]);
-  expect("packages/tanstack-start/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-template"]);
+  expect("packages/preview/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
+  expect("packages/client/src/y.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
+  expect("packages/react/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
+  expect("packages/richtext/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE, "storybook", "admin-demo-shots"]);
+  expect("packages/tanstack-start/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", ...TEMPLATE]);
   expect("src/Aronia.Core/Content/X.cs", ["e2e-sqlite", "e2e-mcp"]);
   expect("src/Aronia.Core/Sync/SyncFiles.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
   expect("src/Aronia.Core/Hosting/EnvironmentState.cs", ["e2e-sqlite", "e2e-mcp", "e2e-sync"]);
@@ -257,9 +258,9 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.Mcp/X.cs", ["e2e-mcp", "e2e-admin"]);
   expect("src/Aronia.Admin/X.cs", ["e2e-admin"]);
   expect("src/Aronia.Assistant/X.cs", ["e2e-admin"]);
-  expect("packages/astro/src/x.ts", ["e2e-template", "e2e-template-sqlite"]);
-  expect("templates/Aronia.Templates/content/x", ["e2e-template", "e2e-template-sqlite"]);
-  expect("src/Aronia.Aspire.Hosting/X.cs", ["e2e-template", "e2e-template-sqlite"]);
+  expect("packages/astro/src/x.ts", [...TEMPLATE, "e2e-template-sqlite"]);
+  expect("templates/Aronia.Templates/content/x", [...TEMPLATE, "e2e-template-sqlite"]);
+  expect("src/Aronia.Aspire.Hosting/X.cs", [...TEMPLATE, "e2e-template-sqlite"]);
   expect("packages/testing/src/x.ts", ["e2e-testing"]);
   expect("src/Aronia.Razor/SitePages.cs", ["e2e-razor", "e2e-template-sqlite"]);
   expect("src/Aronia.Razor.Analyzers/X.cs", ["e2e-razor", "e2e-template-sqlite"]);
@@ -267,12 +268,12 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.EntityFrameworkCore/X.cs", ["e2e-efcore", "e2e-efcore-sqlite"]);
   expect("src/Aronia.EntityFrameworkCore.Postgres/X.cs", ["e2e-efcore"]);
   expect("src/Aronia.EntityFrameworkCore.Sqlite/X.cs", ["e2e-efcore-sqlite"]);
-  expect("src/Aronia.Cli/CliContext.cs", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template", "cli-aot-publish"]);
-  expect("packages/aronia-cms/package.json", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"]);
-  expect("packaging/homebrew/x", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"]);
+  expect("src/Aronia.Cli/CliContext.cs", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE, "cli-aot-publish"]);
+  expect("packages/aronia-cms/package.json", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE]);
+  expect("packaging/homebrew/x", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", ...TEMPLATE]);
   expect("samples/web/src/x.ts", ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-sqlite"]);
-  expect("src/Aronia.Statistics/Aronia.Statistics.csproj", ["e2e-aot", "e2e-template", "e2e-efcore", "e2e-efcore-sqlite"]);
-  expect("src/Aronia.Core/packages.lock.json", ["e2e-sqlite", "e2e-mcp", "e2e-aot", "e2e-template", "e2e-efcore", "e2e-efcore-sqlite"]);
+  expect("src/Aronia.Statistics/Aronia.Statistics.csproj", ["e2e-aot", ...TEMPLATE, "e2e-efcore", "e2e-efcore-sqlite"]);
+  expect("src/Aronia.Core/packages.lock.json", ["e2e-sqlite", "e2e-mcp", "e2e-aot", ...TEMPLATE, "e2e-efcore", "e2e-efcore-sqlite"]);
   expect("src/Aronia.Statistics/X.cs");
   expect("src/Aronia.Search.Vector/X.cs");
   expect("src/Aronia.Blobs.S3/X.cs");
@@ -289,10 +290,11 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("scripts/mcp-claude.mjs", ["e2e-mcp", "e2e-admin", "e2e-aot"]);
   expect("scripts/admin-shots.mjs", ["e2e-admin", "e2e-aot"]);
   expect("scripts/razor-e2e.mjs", ["e2e-razor"]);
-  expect("scripts/site-browser.mjs", ["e2e-razor", "e2e-template", "e2e-template-sqlite"]);
-  expect("scripts/pack-npm.mjs", ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"]);
+  expect("scripts/site-browser.mjs", ["e2e-razor", ...TEMPLATE, "e2e-template-sqlite"]);
+  expect("scripts/pack-npm.mjs", ["e2e-cli-dist", ...TEMPLATE, "e2e-template-sqlite"]);
+  expect("scripts/e2e-pack.sh", [...TEMPLATE, "e2e-template-sqlite", "e2e-efcore", "e2e-efcore-sqlite"]);
   expect("scripts/build-retry.sh", ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
-    "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", "e2e-template", "e2e-template-sqlite", "e2e-aot"]);
+    "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", ...TEMPLATE, "e2e-template-sqlite", "e2e-aot"]);
   expect("scripts/e2e-efcore/Program.cs", ["e2e-efcore", "e2e-efcore-sqlite"]);
   expect("scripts/admin-demo-shots.sh", ["admin-demo-shots"]);
   for (const file of ["Directory.Build.props", "global.json", "nuget.config", "Aronia.slnx", "pnpm-lock.yaml", "pnpm-workspace.yaml",
@@ -1000,7 +1002,7 @@ test("ports are chosen by locking in order, probed by listening, below 32768 and
   assert.equal(new Set(values).size, values.length, "concurrent reservations overlapped");
   for (const v of values) assert.ok(v < 32768 && v > 0);
   r1.release(); r2.release();
-  const template = STEPS.find((s) => s.name === "e2e-template");
+  const template = STEPS.find((s) => s.name === "e2e-template-tanstack");
   const tport = await reservePorts(shared, template.ports, stop, { rng: () => 0.3, probePort: async () => true });
   assert.ok(tport && Object.keys(tport.env).length === 4);
   const list = template.ports.flatMap((f) => f.offsets.map((o) => Number(tport.env[f.env]) + o));
@@ -1788,6 +1790,24 @@ test("a Playwright that can't be installed stops the script, called with || too"
   const script = `set -euo pipefail; ROOT=${repoRoot}; source "$ROOT/scripts/prebuilt.sh"; e2e_playwright "$1" 2.0.0 || { echo stopped; exit 3; }`;
   const r = spawnSync("bash", ["-c", script, "_", path.join(dir, "pw")], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
   assert.equal(r.status, 3, r.stderr);
+});
+
+test("the gate runs every part of the template's script, once packed, each in ports and folders of its own", () => {
+  const text = fs.readFileSync(path.join(repoRoot, "scripts/e2e-template.sh"), "utf8");
+  const parts = [...text.slice(text.indexOf("\nPARTS=("), text.indexOf("\nSELECTED=(")).matchAll(/^  "(\S+) +\d+ pass_/gm)].map((m) => m[1]);
+  assert.ok(parts.length > 3);
+  assert.deepEqual(Object.keys(TEMPLATE_PARTS), parts);
+  const read = (file) => fs.readFileSync(path.join(repoRoot, file), "utf8");
+  for (const name of [...parts.map((part) => `template-${part}`), "template-sqlite", "efcore", "efcore-sqlite"]) {
+    const step = STEPS.find((s) => s.name === `e2e-${name}`);
+    assert.ok(step.deps.includes("e2e-pack"), `${name} has its packages`);
+    assert.match(step.command, /ARONIA_E2E_PACKED="\$PWD\/artifacts\/e2e-pack"/);
+    assert.equal(runsAlone(step, read), null, name);
+  }
+  for (const part of parts) assert.equal(STEPS.find((s) => s.name === `e2e-template-${part}`).env.ARONIA_E2E_TPL_ONLY, part);
+  const pack = STEPS.find((s) => s.name === "e2e-pack");
+  assert.ok(pack.alwaysRun, "its result is a folder of this worktree, which a pass kept from another one doesn't have");
+  assert.match(pack.command, /--check --npm artifacts\/e2e-pack \|\| scripts\/e2e-pack\.sh artifacts\/e2e-pack/);
 });
 
 test("a row for part of a script is one line, with what it needs before it", () => {

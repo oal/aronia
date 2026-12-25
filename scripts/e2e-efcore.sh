@@ -5,7 +5,7 @@
 # SQLite, where Aronia and the app each have a file and nothing starts a container; the app's code is the same but for
 # Storage.cs. The two runs have folders and ports of their own, so they can run at once.
 #
-#   1. Pack the NuGet packages the app uses (one shared version) into a local feed; `dotnet new aronia --frontend none`
+#   1. Pack the NuGet packages (one shared version) into a local feed (scripts/e2e-pack.sh); `dotnet new aronia --frontend none`
 #      from it; write the app over the starter (scripts/e2e-efcore/: the content model, the host with its DbContext and
 #      a pooled one, the app's endpoints, the seed); add the storage's bridge package and Microsoft.EntityFrameworkCore.Design.
 #   2. Build with zero warnings; `dotnet ef migrations add` holds the app's table only (nothing of Aronia's), and
@@ -22,13 +22,17 @@
 #      and filters and entries read the renamed field.
 #   6. `dotnet ef dbcontext optimize`: the same reads on the compiled model.
 #
-# Everything it starts is stopped and removed on exit; it writes under artifacts/e2e-efcore only. Needs: podman (or
-# docker; not on SQLite), dotnet, node, curl, flock, and nuget.org (dotnet-ef and EF Core's design package). Ports:
+# Everything it starts is stopped and removed on exit; it writes under artifacts/e2e-efcore (or -sqlite) only, and runs at the
+# same time as the other storage's run and e2e-template.sh's parts. ARONIA_E2E_PACKED=<folder> takes the packages
+# scripts/e2e-pack.sh made there (from the same commit and tree) instead of packing; ARONIA_E2E_PREBUILT=1 says dotnet build,
+# pnpm install and pnpm build are done, and then nothing is written into the tree's bin/, obj/ and dist/. Needs: podman (or
+# docker; not on SQLite), dotnet, node, pnpm, curl, flock, and nuget.org (dotnet-ef and EF Core's design package). Ports:
 # ARONIA_E2E_EF_PG_PORT (55496) and ARONIA_E2E_EF_CMS_PORT (5260); on SQLite ARONIA_E2E_EF_SQLITE_CMS_PORT (5261).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh" # nothing here builds in the tree: e2e-pack.sh follows ARONIA_E2E_PREBUILT, and the app is in $WORK
 STORAGE="${ARONIA_E2E_STORAGE:-postgres}"
 case "$STORAGE" in
   postgres) BRIDGE=Postgres; WORK="$ROOT/artifacts/e2e-efcore"; CMS_PORT="${ARONIA_E2E_EF_CMS_PORT:-5260}" ;;
@@ -36,7 +40,9 @@ case "$STORAGE" in
   *) echo "ARONIA_E2E_STORAGE is '$STORAGE': postgres or sqlite." >&2; exit 2 ;;
 esac
 BRIDGE_PACKAGE="Aronia.EntityFrameworkCore.$BRIDGE"
-VERSION="0.1.0-e2e.$(date +%s).$STORAGE"
+PACKED="${ARONIA_E2E_PACKED:-}"
+[[ -z "$PACKED" ]] || PACKED="$(realpath -m "$PACKED")"
+[[ "$PACKED/" != "$WORK/"* ]] || { echo "ARONIA_E2E_PACKED is inside $WORK, which this run empties." >&2; exit 2; }
 EF_VERSION="10.0.15"
 PG_PORT="${ARONIA_E2E_EF_PG_PORT:-55496}"
 CMS="http://localhost:$CMS_PORT"
@@ -46,7 +52,8 @@ CONTAINER_CLI=""
 [[ "$STORAGE" == postgres ]] && CONTAINER_CLI="$(command -v podman || command -v docker)"
 # The app's and Aronia's files on SQLite (the starter's data folder).
 DATA="$PROJECT/Shop.Cms/data"
-export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+# No compiler server: none is left behind, and none is shut down under others' builds.
+export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 UseSharedCompilation=false
 export NUGET_PACKAGES="$WORK/nuget-packages" ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_AGENT=0
 if [[ "$STORAGE" == postgres ]]; then
   export ConnectionStrings__aronia="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=shop"
@@ -99,10 +106,10 @@ start_host() {
   (cd "$PROJECT" && ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="$CMS" Aronia__Worker__RunInterval=00:00:00.500 \
     dotnet run --no-build --no-launch-profile --project Shop.Cms) >>"$WORK/cms.log" 2>&1 &
   CMS_PID=$!
-  for _ in $(seq 1 120); do
+  for _ in $(seq 1 300); do
     curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && return 0
     kill -0 "$CMS_PID" 2>/dev/null || { tail -40 "$WORK/cms.log" >&2; fail "the host exited"; }
-    sleep 0.5
+    sleep 0.2
   done
   tail -40 "$WORK/cms.log" >&2
   fail "the host didn't become ready"
@@ -129,8 +136,8 @@ build() {
 cleanup() {
   local status=$?
   set +e
+  trap '' INT TERM
   stop_host
-  (cd "$ROOT" && dotnet build-server shutdown >/dev/null 2>&1)
   [[ -n "$HOLD_PID$WRITER_PID" ]] && kill $HOLD_PID $WRITER_PID 2>/dev/null
   [[ -n "$CONTAINER_CLI" ]] && "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
   [[ $status -ne 0 ]] && echo "Logs are in $WORK (cms.log, build.log, ef-*.log)." >&2
@@ -142,35 +149,33 @@ PORTS=("$CMS_PORT")
 for port in "${PORTS[@]}"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_EF_*_PORT)"; fi
 done
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap "exit 130" INT
+trap "exit 143" TERM
 
 rm -rf "$WORK"
-mkdir -p "$WORK/feed" "$WORK/hive"
+mkdir -p "$WORK/hive"
 cd "$ROOT"
 
-step "Packing the NuGet packages ($VERSION)"
-# Both storages' runs pack from the same source folders (their bin and obj): one at a time.
-exec 9>"$ROOT/artifacts/e2e-efcore.pack.lock"
-flock 9
-for project in src/Aronia src/Aronia.Abstractions src/Aronia.Core src/Aronia.Postgres src/Aronia.Sqlite src/Aronia.GraphQL src/Aronia.AspNetCore src/Aronia.Identity \
-  src/Aronia.Mcp src/Aronia.Admin src/Aronia.Statistics src/Aronia.EntityFrameworkCore \
-  src/Aronia.EntityFrameworkCore.Postgres src/Aronia.EntityFrameworkCore.Sqlite src/Aronia.Cli templates/Aronia.Templates; do
-  build_retry "$ROOT" "$WORK/pack.log" env -u NUGET_PACKAGES dotnet pack "$project" -nologo -v q -o "$WORK/feed" -p:Version="$VERSION" \
-    || { cat "$WORK/pack.log" >&2; fail "packing $project failed"; }
-done
-exec 9>&-
-[[ -f "$WORK/feed/Aronia.EntityFrameworkCore.$VERSION.nupkg" && -f "$WORK/feed/$BRIDGE_PACKAGE.$VERSION.nupkg" ]] || fail "no $BRIDGE_PACKAGE package"
-ok "$(ls "$WORK/feed" | wc -l) packages"
+step "The NuGet packages (scripts/e2e-pack.sh)"
+if [[ -z "$PACKED" ]]; then
+  PACKED="$WORK/packed"
+  "$ROOT/scripts/e2e-pack.sh" --no-npm "$PACKED" >"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing failed"; }
+fi
+VERSION="$("$ROOT/scripts/e2e-pack.sh" --check "$PACKED")"
+FEED="$PACKED/feed"
+[[ -f "$FEED/Aronia.EntityFrameworkCore.$VERSION.nupkg" && -f "$FEED/$BRIDGE_PACKAGE.$VERSION.nupkg" ]] || fail "no $BRIDGE_PACKAGE package"
+ok "$(find "$FEED" -name '*.nupkg' | wc -l) packages at $VERSION"
 
 step "dotnet new aronia -n Shop --frontend none --storage $STORAGE, with the app written over the starter"
-dotnet new install "$WORK/feed/Aronia.Templates.$VERSION.nupkg" --debug:custom-hive "$WORK/hive" >"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "installing the template failed"; }
+dotnet new install "$FEED/Aronia.Templates.$VERSION.nupkg" --debug:custom-hive "$WORK/hive" >"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "installing the template failed"; }
 dotnet new aronia -n Shop --frontend none --storage "$STORAGE" --cms-port "$CMS_PORT" -o "$PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia failed"; }
 cat >"$PROJECT/nuget.config" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <packageSources>
     <clear />
-    <add key="aronia-local" value="$WORK/feed" />
+    <add key="aronia-local" value="$FEED" />
     <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
   </packageSources>
   <packageSourceMapping>
