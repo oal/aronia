@@ -134,12 +134,7 @@ internal static class ModelResolver
     /// <summary>The interface symbol a field is declared with, when it is one (set by <see cref="Resolve(FieldModel, List{TypeModel}, List{Diagnostic})"/>).</summary>
     private static string? InterfaceSymbol(FieldModel field) => field.Kind is "component" or "components" ? field.TypeArgument : field.TargetSymbols.FirstOrDefault();
 
-    private static string ShortName(string symbol)
-    {
-        var name = Short(symbol);
-        var dot = name.LastIndexOf('.');
-        return dot < 0 ? name : name.Substring(dot + 1);
-    }
+    private static string ShortName(string symbol) => CSharpNames.TypeName(symbol);
 
     /// <summary>
     /// Expands a page's <c>[ChildTypes&lt;…&gt;]</c> and <c>[ParentTypes&lt;…&gt;]</c> to type keys (a marker interface to

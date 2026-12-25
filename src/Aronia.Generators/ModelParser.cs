@@ -417,7 +417,7 @@ internal static class ModelParser
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, property.Locations.FirstOrDefault(), property.Name, problem));
                     continue;
                 }
-                field = field with { GuardedType = property.Type.ToDisplayString(GuardedTypeFormat) };
+                field = field with { GuardedType = CSharpNames.FullName(property.Type, includeNullableReferenceTypeModifier: true) };
             }
             if (fields.Any(f => f.Key == field.Key))
             {
@@ -494,7 +494,7 @@ internal static class ModelParser
             key,
             kind,
             type.Name,
-            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            CSharpNames.FullName(type),
             titleField,
             routeTokens.ToEquatableArray(),
             fields.ToEquatableArray(),
@@ -745,7 +745,7 @@ internal static class ModelParser
         [.. type.GetAttributes()
             .Where(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith(prefix, StringComparison.Ordinal))
             .SelectMany(a => a.AttributeClass!.TypeArguments)
-            .Select(t => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+            .Select(t => CSharpNames.FullName(t))
             .Distinct(StringComparer.Ordinal)];
 
     private static bool HasGenericAttribute(INamedTypeSymbol type, string prefix) =>
@@ -866,7 +866,7 @@ internal static class ModelParser
             id,
             locales.ToEquatableArray(),
             strategy,
-            type.ContainingNamespace.IsGlobalNamespace ? null : type.ContainingNamespace.ToDisplayString(),
+            type.ContainingNamespace.IsGlobalNamespace ? null : CSharpNames.Namespace(type.ContainingNamespace),
             type.Name,
             diagnostics.ToEquatableArray(),
             LocationInfo.From(location),
@@ -899,9 +899,9 @@ internal static class ModelParser
                 (formats.Count == 0 ? ["webp", "jpeg"] : formats).ToEquatableArray()));
         }
         return new ModelMarker(
-            type.ContainingNamespace.IsGlobalNamespace ? null : type.ContainingNamespace.ToDisplayString(),
+            type.ContainingNamespace.IsGlobalNamespace ? null : CSharpNames.Namespace(type.ContainingNamespace),
             type.Name,
-            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            CSharpNames.FullName(type),
             LocationInfo.From(type.Locations.FirstOrDefault()))
         {
             Presets = presets.OrderBy(p => p.Name, StringComparer.Ordinal).ToEquatableArray(),
@@ -938,10 +938,10 @@ internal static class ModelParser
             clrNullable = true;
         }
 
-        var fullName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
+        var fullName = CSharpNames.FullName(type).Replace("global::", "");
         var generic = type is INamedTypeSymbol { IsGenericType: true } named ? named.OriginalDefinition.ToDisplayString() : null;
         var typeArgument = type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } g ? g.TypeArguments[0] : null;
-        var argumentName = typeArgument?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var argumentName = typeArgument is null ? null : CSharpNames.FullName(typeArgument);
 
         var mapped = MapScalar(type);
         string? enumName = null;
@@ -1007,7 +1007,7 @@ internal static class ModelParser
                     RenamedFrom: listRenamedFrom,
                     Retired: HasAttribute(property, "Aronia.RetiredAttribute"),
                     Location: LocationInfo.From(location),
-                    ItemType: item.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                    ItemType: CSharpNames.FullName(item),
                     Editor: listEditor.IsEmpty ? null : listEditor);
             }
             if (itemMapped is null && item.TypeKind == TypeKind.Enum && item is INamedTypeSymbol itemEnum)
@@ -1023,7 +1023,7 @@ internal static class ModelParser
             if (itemMapped is { Kind: not ("richText" or "link" or "ref" or "refs" or "asset" or "component" or "components" or "json") } scalar)
             {
                 (itemKind, itemFormat, itemAccessor) = scalar;
-                itemType = item.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                itemType = CSharpNames.FullName(item);
                 mapped = ("list", null, "list");
             }
             else
@@ -1171,7 +1171,7 @@ internal static class ModelParser
             var allowed = property.GetAttributes()
                 .Where(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowComponentsAttribute<", StringComparison.Ordinal))
                 .SelectMany(a => a.AttributeClass!.TypeArguments)
-                .Select(t => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+                .Select(t => CSharpNames.FullName(t))
                 .Distinct(StringComparer.Ordinal)
                 .ToImmutableArray();
             // A plain RichText allows components only when [AllowComponents<…>] names them.
@@ -1534,7 +1534,7 @@ internal static class ModelParser
     /// <summary>The kind, number format and serializer accessor of a type that maps to a field kind directly.</summary>
     internal static (string Kind, string? Format, string Accessor)? MapScalar(ITypeSymbol type)
     {
-        var fullName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
+        var fullName = CSharpNames.FullName(type).Replace("global::", "");
         var generic = type is INamedTypeSymbol { IsGenericType: true } named ? named.OriginalDefinition.ToDisplayString() : null;
         return type.SpecialType switch
         {
@@ -1569,7 +1569,7 @@ internal static class ModelParser
     /// <summary>An enum type's members, keyed by their camelCase names, with their <c>[RenamedFrom]</c> history.</summary>
     private static EnumModel? ParseEnum(INamedTypeSymbol type, Location? usedAt, FieldContext context)
     {
-        var fullName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var fullName = CSharpNames.FullName(type);
         if (context.Enums is { } known && known.TryGetValue(fullName, out var existing))
         {
             return existing;
@@ -1626,7 +1626,7 @@ internal static class ModelParser
 
     private static ObjectModel? ParseObject(INamedTypeSymbol type, Location? usedAt, FieldContext context)
     {
-        var fullName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var fullName = CSharpNames.FullName(type);
         if (context.ObjectPath.Contains(fullName))
         {
             context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidObject, usedAt, type.Name, "it contains itself; plain objects can't be recursive"));
@@ -1988,11 +1988,11 @@ internal static class ModelParser
         var names = new SortedSet<string>(StringComparer.Ordinal);
         for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
         {
-            names.Add(current.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+            names.Add(CSharpNames.FullName(current));
         }
         foreach (var i in type.AllInterfaces)
         {
-            names.Add(i.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+            names.Add(CSharpNames.FullName(i));
         }
         return names;
     }
@@ -2019,9 +2019,6 @@ internal static class ModelParser
         }
         return name.EndsWith("Attribute", StringComparison.Ordinal) ? name.Substring(0, name.Length - "Attribute".Length) : name;
     }
-
-    private static readonly SymbolDisplayFormat GuardedTypeFormat =
-        SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     /// <summary>Why the generator can't write a computed property's getter, or null when it can.</summary>
     private static string? GuardProblem(INamedTypeSymbol type, IPropertySymbol property, Compilation compilation)

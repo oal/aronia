@@ -1,3 +1,7 @@
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
 namespace Aronia.Generators.Tests;
 
 /// <summary>
@@ -155,5 +159,108 @@ public sealed class KeywordNamesTests
         Assert.Contains("\"value\":\"Val\"", result, StringComparison.Ordinal);
         Assert.Contains("\"namespace\":\"Hidden\"", result, StringComparison.Ordinal);
         Assert.Contains("\"extra\":{\"event\":null}", result, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("namespace Shop.@class;")]
+    public void Keyword_interface_names_stay_unescaped_in_the_manifest_and_GraphQL(string ns)
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$"""
+            using System;
+            using Aronia;
+            {{ns}}
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+
+            public interface @interface : IEntry;
+            public interface @object : IComponent;
+
+            [Entry("note")]
+            public sealed partial record Note : IEntry, @interface
+            {
+                [Title] public required string Title { get; init; }
+            }
+
+            [Component("quote")]
+            public sealed partial record Quote : IComponent, @object
+            {
+                public string? Text { get; init; }
+            }
+
+            [Entry("holder")]
+            public sealed partial record Holder : IEntry
+            {
+                [Title] public required string Title { get; init; }
+                public Ref<@interface>? Any { get; init; }
+                public Components<@object> Quotes { get; init; } = [];
+            }
+            """);
+
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var manifest = ManifestJson(run.Source("aronia.schema.g.cs"));
+        Assert.DoesNotContain("@", manifest, StringComparison.Ordinal);
+        Assert.Contains("\"interface\": \"interface\"", manifest, StringComparison.Ordinal);
+        Assert.Contains("\"interface\": \"object\"", manifest, StringComparison.Ordinal);
+        var sdl = GraphQlSdl(run.Source("aronia.graphql.g.cs"));
+        Assert.DoesNotContain("@interface", sdl, StringComparison.Ordinal);
+        Assert.DoesNotContain("@object", sdl, StringComparison.Ordinal);
+        Assert.Contains("interface interface implements Entry", sdl, StringComparison.Ordinal);
+        Assert.Contains("union object = Quote", sdl, StringComparison.Ordinal);
+    }
+
+    private static IReadOnlyList<string> AllKeywords() =>
+        [.. Enum.GetValues<SyntaxKind>()
+            .Select(SyntaxFacts.GetText)
+            .Where(t => t is { Length: > 0 } && (SyntaxFacts.GetKeywordKind(t) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(t) != SyntaxKind.None))
+            // SyntaxFacts has no ValueKeyword; value is contextual inside a property accessor.
+            .Concat(["value"])
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)];
+
+    [Fact]
+    public void Every_keyword_and_contextual_keyword_works_as_a_type_name()
+    {
+        var keywords = AllKeywords();
+        Assert.Contains("class", keywords);
+        Assert.Contains("partial", keywords);
+        Assert.Contains("record", keywords);
+        Assert.Contains("field", keywords);
+        Assert.Contains("value", keywords);
+        var source = new StringBuilder("""
+            using System;
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            [Entry("sample")]
+            public sealed partial record Sample : IEntry
+            {
+                [Title] public required string Heading { get; init; }
+
+            """);
+        for (var i = 0; i < keywords.Count; i++)
+        {
+            source.Append("    public @").Append(keywords[i]).Append("? F").Append(i).Append(" { get; init; }\n");
+        }
+        source.Append("}\n");
+        foreach (var keyword in keywords)
+        {
+            source.Append("\npublic sealed record @").Append(keyword).Append(" { public string? Text { get; init; } }\n");
+        }
+
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source.ToString());
+
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var manifest = ManifestJson(run.Source("aronia.schema.g.cs"));
+        Assert.DoesNotContain("@", manifest, StringComparison.Ordinal);
+        Assert.Contains("\"name\": \"partial\"", manifest, StringComparison.Ordinal);
+        var model = run.Source("SampleModel.Model.g.cs");
+        foreach (var keyword in keywords)
+        {
+            Assert.Contains($"global::Sample.Model.@{keyword}", model, StringComparison.Ordinal);
+        }
     }
 }

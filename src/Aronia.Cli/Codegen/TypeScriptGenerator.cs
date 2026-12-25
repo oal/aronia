@@ -27,6 +27,23 @@ internal static partial class TypeScriptGenerator
         "SiteId", "Locale", "Schema", "ResolveResult", "schema", "manifestHash",
     };
 
+    /// <summary>
+    /// Words TypeScript reserves for declarations: ECMAScript keywords and literals, strict-mode reserved words,
+    /// await/as and the predefined type names. A declared type, object, enum or generated Fields/Entry name can't
+    /// be one; property and enum member names can.
+    /// </summary>
+    private static readonly HashSet<string> ReservedWords = new(StringComparer.Ordinal)
+    {
+        "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum",
+        "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null",
+        "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with",
+        "implements", "interface", "let", "package", "private", "protected", "public", "static", "yield", "await", "as",
+        "any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "unknown", "undefined",
+        "abstract", "accessor", "asserts", "constructor", "declare", "from", "get", "global", "infer", "intrinsic",
+        "is", "keyof", "module", "namespace", "of", "out", "override", "readonly", "require", "satisfies", "set", "type",
+        "unique", "using",
+    };
+
     /// <summary>Generates the module.</summary>
     /// <exception cref="CliProblemException">A field kind or a name the generator can't express.</exception>
     public static string Generate(SchemaManifest manifest)
@@ -532,6 +549,10 @@ internal static partial class TypeScriptGenerator
                 if (ReservedNames.Contains(name))
                 {
                     throw NameProblem(type, $"'{name}' is a name the generated module declares itself");
+                }
+                if (ReservedWords.Contains(name))
+                {
+                    throw NameProblem(type, $"'{name}' is a TypeScript reserved word");
                 }
                 if (!seen.Add(name))
                 {

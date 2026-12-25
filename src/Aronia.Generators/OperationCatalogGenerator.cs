@@ -92,7 +92,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
             {
                 var symbol = (INamedTypeSymbol)ctx.TargetSymbol;
                 return new CatalogModel(
-                    symbol.ContainingNamespace.IsGlobalNamespace ? null : symbol.ContainingNamespace.ToDisplayString(),
+                    symbol.ContainingNamespace.IsGlobalNamespace ? null : CSharpNames.Namespace(symbol.ContainingNamespace),
                     symbol.Name,
                     ctx.Attributes[0].NamedArguments.FirstOrDefault(a => a.Key == "Module").Value.Value as string,
                     LocationInfo.From(symbol.Locations.FirstOrDefault()));
@@ -142,15 +142,15 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
                 if (reason.Type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType &&
                     enumType.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(f => f.HasConstantValue && Equals(f.ConstantValue, reason.Value)) is { } member)
                 {
-                    reasons.Add(enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "." + CSharpNames.Identifier(member.Name));
+                    reasons.Add(CSharpNames.FullName(enumType) + "." + CSharpNames.Identifier(member.Name));
                 }
             }
         }
 
         return new OperationModel(
             name,
-            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            result?.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            CSharpNames.FullName(type),
+            result is null ? null : CSharpNames.FullName(result.TypeArguments[0]),
             effectExpression,
             scope == NoScope ? "" : scope,
             Named("Summary"),
@@ -185,9 +185,9 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
         return handler is null
             ? null
             : new HandlerModel(
-                type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                handler.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                handler.TypeArguments[1].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                CSharpNames.FullName(type),
+                CSharpNames.FullName(handler.TypeArguments[0]),
+                CSharpNames.FullName(handler.TypeArguments[1]),
                 LocationInfo.From(type.Locations.FirstOrDefault()));
     }
 
