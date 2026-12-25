@@ -222,6 +222,9 @@ its own and running it again is the retry), and `env status|adopt` (the database
 - Every operation in the catalog, including those added by modules, is reachable through
   `aronia op <name> --input '{…}'`, and `aronia ops` lists them with their schemas. The curated verbs above are thin
   layers over operations.
+- **An argument starting with `@` is Aronia's own.** The CLI turns System.CommandLine's response files off, so
+  `@file` is never replaced with a file's words: `op --input @file.json`, `op -i @file.json`, `jobs run --input
+  @file.json` and `field=@file` reach the CLI's value reader, and a missing file answers `usage`/`fileNotFound`.
 - **Write target.** Writes go to the current target (`cs use`), or to `--changeset <id>` or `--shared`. With none
   set, the CLI writes to the shared draft when a person runs it, and to the actor's per-client changeset when it
   reports `agent: true` ([09 Security](09-security.md#effective-rights)). Every write result says which target it used.

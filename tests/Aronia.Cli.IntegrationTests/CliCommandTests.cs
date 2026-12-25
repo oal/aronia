@@ -303,6 +303,38 @@ public sealed class CliCommandTests
     }
 
     [Theory]
+    [InlineData("single line")]
+    [InlineData("several lines")]
+    [InlineData("CRLF")]
+    [InlineData("byte order mark")]
+    public async Task Op_reads_its_input_from_a_file_named_with_at(string shape)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var (text, bom) = shape switch
+        {
+            "single line" => ("""{"type":"author","limit":1}""", false),
+            "several lines" => ("{\n  \"type\": \"author\",\n  \"limit\": 1\n}\n", false),
+            "CRLF" => ("{\r\n  \"type\": \"author\",\r\n  \"limit\": 1\r\n}\r\n", false),
+            "byte order mark" => ("""{"type":"author","limit":1}""", true),
+            _ => throw new InvalidOperationException(shape),
+        };
+        var file = Path.Combine(cli.Home, "input.json");
+        File.WriteAllText(file, text, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: bom));
+        foreach (var option in new[] { new[] { "--input", "@input.json" }, new[] { "-i", $"@{file}" }, new[] { $"--input=@{file}" } })
+        {
+            var run = await cli.RunAsync(["op", "entries.find", .. option]);
+            run.Ok();
+            Assert.Empty(run.Data!["items"]!.AsArray());
+        }
+
+        var missing = await cli.RunAsync("op", "entries.find", "--input", $"@{Path.Combine(cli.Home, "missing.json")}");
+        Assert.Equal(1, missing.Exit);
+        Assert.Equal(("usage", "fileNotFound"), ((string?)missing.Problem["code"], (string?)missing.Problem["reason"]));
+    }
+
+    [Theory]
     [InlineData("never published")]
     [InlineData("published")]
     [InlineData("drafted in the changeset")]
