@@ -688,6 +688,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `FieldJson`, in `ReadModel.Follow` and in `ResolvedValueTests`. What a read fills in stays out of equality and of what
   `ToFields` writes. While a schema plan is pending keys are translated both ways (`ReadModel.ReadKey`, `Upgrade`).
   `TypedReadTests` compares with REST for the same selection: extend it with any new read.
+- A search's candidates on Postgres are chosen by one of two statements that must agree (`SearchSql.CutFirst` and `Joined`,
+  [docs/perf/search-cut.md](docs/perf/search-cut.md)): a change to what counts goes into both, and `SearchCandidateTests` holds them.
 - Search documents trail publishing: the `SearchIndexer` (worker role) reads the event log. Tests call
   `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. Since M11-C it keeps `draft_search_documents` (each
   layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a

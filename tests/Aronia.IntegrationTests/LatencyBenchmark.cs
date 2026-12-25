@@ -74,6 +74,7 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
             ("tree: root, depth 1", () => "sites/main/tree?depth=1&select=heading", null),
             ("batch: resolve + listing", () => "batch?q=" + batch.Replace("PATH", Uri.EscapeDataString(AnyPage()), StringComparison.Ordinal), null),
             ("search: a common and a rare word", () => $"search?site=main&q=page%20{random.Next(1, Size + 1)}&limit=10&select=heading", null),
+            ("search: a word every page has", () => "search?site=main&q=page&limit=10&select=heading", null),
             ("preview resolve (a page)", () => $"sites/main/resolve?path={Uri.EscapeDataString(AnyPage())}", token),
             ("preview resolve (a drafted page)", () => $"sites/main/resolve?path=/real-{random.Next(0, 10)}", token),
             ("preview listing: filtered and sorted", () => $"entries?site=main&type=landingPage&where[readingMinutes][gte]={random.Next(0, 590)}&sort=readingMinutes&limit=20&select=heading", token),
