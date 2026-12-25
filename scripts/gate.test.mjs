@@ -10,7 +10,7 @@ import {
   STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
   looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
   SELECTION_ROWS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
-  testArguments, mayRunFullGate, TIMING_PACKAGES, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, TEMPLATE_PARTS, ADMIN_PARTS, PLAYWRIGHT_VERSION,
+  testArguments, mayRunFullGate, TIMING_PACKAGES, PLAIN_SECONDS, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, TEMPLATE_PARTS, ADMIN_PARTS, PLAYWRIGHT_VERSION,
 } from "./gate-lib.mjs";
 import {
   runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
@@ -1715,6 +1715,15 @@ test("no more E2E steps run at once than their queue has, over every worktree; l
   const both = await Promise.all([run(repo, "A"), run(repoB, "B")]);
   assert.deepEqual(both.map((x) => x.result.exitCode), [0, 0]);
   assert.equal(rec3.overlap(), 1);
+});
+
+test("plain steps start longest first too, by a table that names real steps", async (t) => {
+  const plain = STEPS.filter((s) => s.kind !== "e2e");
+  for (const [name, seconds] of Object.entries(PLAIN_SECONDS)) assert.equal(plain.find((s) => s.name === name)?.seconds, seconds, name);
+  const repo = makeRepo(t), aux = tempDir(t), rec = recorder(t, aux);
+  const rows = [step("short", rec.run("short", 30)), step("long", rec.run("long", 30), { seconds: 300 }), step("middle", rec.run("middle", 30), { seconds: 40 })];
+  assert.equal((await runFake(repo, rows, { t, aux, slots: 1 })).result.exitCode, 0);
+  assert.deepEqual(rec.order(), ["long", "middle", "short"]);
 });
 
 test("a timing step runs beside nothing, E2E steps included, and after them", async (t) => {

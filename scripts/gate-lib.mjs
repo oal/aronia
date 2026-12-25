@@ -42,8 +42,15 @@ const TIMING_SUITES = [["Aronia.Core.Tests"], ["Aronia.Cli.Tests"], ["Aronia.Sql
 const hasTiming = (project) => TIMING_SUITES.some(([p]) => p === project);
 const TEST_ENV = { ARONIA_TEST_STORAGE: null, ARONIA_PROPERTY_ITERATIONS: null, ARONIA_PROPERTY_SEED: null };
 
+// About how long the plain steps take beside others, those of half a minute or more: the longest start first (seconds below).
+export const PLAIN_SECONDS = {
+  "dotnet-test-Aronia.IntegrationTests": 340, "dotnet-test-Aronia.PropertyTests": 230, "dotnet-test-Aronia.IntegrationTests-sqlite": 150,
+  "dotnet-test-Aronia.Sqlite.Tests": 110, "dotnet-test-Aronia.Cli.IntegrationTests": 85, "dotnet-test-Aronia.PropertyTests-sqlite": 70, "pnpm-test": 70,
+  "dotnet-test-Aronia.Cli.Tests": 45, "dotnet-test-Aronia.Core.Tests": 45, "dotnet-test-Aronia.Razor.Tests": 40, "admin-demo-shots": 30,
+};
 // One row helper: every step is a plain step depending on pnpm-build unless options say otherwise.
-const row = (name, command, options = {}) => ({ name, command, deps: ["pnpm-build"], kind: "plain", env: {}, ...options });
+const row = (name, command, options = {}) => ({ name, command, deps: ["pnpm-build"], kind: "plain", env: {},
+  ...(name in PLAIN_SECONDS ? { seconds: PLAIN_SECONDS[name] } : {}), ...options });
 // An E2E step runs beside others (runsAlone below). One row is one line:
 //   seconds  about how long it takes; the longest start first, a step others need counting theirs
 //   browser  it drives headless Chromium: the `playwright` step installs that first
