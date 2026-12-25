@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:c81a86c98663991c36af00bd0be49ca4
+aronia-skill-hash: sha256:3106ec490152187fc3813d0200cbdf9e
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:9e5d18ad28fe1c4dbbd5fbdfa18fcdc3
+aronia-skill-hash: sha256:4b81a0cd6574d7abe03cfea41ef4b616
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:4d00fd4b762c4d88b1207cb96c4ce27a
+aronia-skill-hash: sha256:0ef6e64e8a2cdfd4e4cfab8373a153b6
 <!--#else -->
-aronia-skill-hash: sha256:b39e60ece094cf6010d2256c056d7bbf
+aronia-skill-hash: sha256:5c82ffe9ceb54b57dc40cbaea3803878
 <!--#endif -->
 ---
 # Aronia
@@ -35,7 +35,7 @@ This project's content lives in an Aronia host. Change it only through `aronia` 
 - Review: `aronia cs show <id>`, `aronia cs diff <id>`, `aronia cs preview <id>` (a preview link for the user). `aronia cs review <id>` asks a person to approve it and prints the approval page; `aronia cs approve <id>` only opens that page (a person approves there with their passkey; the CLI can't).
 - Publish only when asked: `aronia cs publish <id>` fails with exit code 6 and `details.dryRun` plus a `fix` command carrying `--confirm <token>`. Show the user the dry run, and run the fix only after they agree.
 - Anything else: `aronia ops` lists every operation, `aronia op <name> --input '{…}'` runs one.
-- Seed and schema: `aronia apply <plan.yaml>` (idempotent), `aronia seed`, `aronia schema status`, `aronia codegen`.
+- Seed and schema: `aronia apply <plan.yaml>` (idempotent), `aronia seed`, `aronia schema status`, `aronia codegen`. When you apply a plan again after changing it, pass `--title "<what changed>"` to `apply` or `seed`: the plan's own title says what the plan is, and people tell changesets apart by their titles.
 - Something wrong with the setup: `aronia doctor`.
 
 ## Changing the model

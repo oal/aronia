@@ -14,6 +14,8 @@ Apply a plan file (plans.apply): its steps upsert into one changeset by determin
 | `--skip-refused-files` | When the host refuses some of the plan's files, leave them out of optional fields and reference lists, with a warning naming the step, field and file, instead of refusing the plan. A refused file in a required field, a new asset's own file, or one inside rich text still refuses the plan. |
 | `--no-wait` | Return the run (202) instead of following it to its end. |
 | `--no-publish` | Keep the plan's changeset open instead of publishing it (the plan's publish: false), for example where publishing needs a person's approval: request a review of it then. |
+| `--title` `<text>` | Name the plan's new changeset this instead of the plan's changeset.title: say what changed since the plan was last applied. An open changeset the plan writes into (changeset.id) keeps its title. |
+| `--description` `<text>` | Describe the plan's new changeset with this instead of the plan's changeset.description. |
 | `--check` | Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published; there is no transaction or dry-run limit (the host's Aronia:Plans:CheckStepLimit caps steps, 50,000 by default). Exits 5 when it finds problems. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
@@ -86,7 +88,7 @@ Generate aronia.gen.ts (types, the Schema interface, the runtime schema) from th
 | Option | Description |
 |---|---|
 | `--manifest`, `-m` `<file>` | The schema manifest (aronia.schema.json). Default: the model project's manifest from aronia.json. |
-| `--from` `<environment|url>` | Read the manifest from a running host instead: an environment name from aronia.json, or the host's base URL. |
+| `--from` `<environment\|url>` | Read the manifest from a running host instead: an environment name from aronia.json, or the host's base URL. |
 | `--out`, `-o` `<file>` | Where to write the module. Default: codegen.output from aronia.json, else src/aronia.gen.ts. |
 | `--watch`, `-w` | Regenerate whenever the manifest file changes. |
 | `--check` | Write nothing; fail with exit code 5 when the module is out of date (for CI). |
@@ -161,7 +163,7 @@ Add an entry to a changeset (changesets.addEntry): its parts are forked into it.
 
 | Option | Description |
 |---|---|
-| `--from` `<shared|published>` | Fork from shared (the shared draft, the default) or published. |
+| `--from` `<shared\|published>` | Fork from shared (the shared draft, the default) or published. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
@@ -737,6 +739,8 @@ Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It 
 | `--files` `<dir>` | Look up the files the plan's $asset and $blob values name in this folder instead of the plan's folder (the same rules hold inside it: no absolute paths, '..' or links out). $markdown and $html files stay relative to the plan's folder. |
 | `--skip-refused-files` | When the host refuses some of the plan's files, leave them out of optional fields and reference lists, with a warning naming the step, field and file, instead of refusing the plan. A refused file in a required field, a new asset's own file, or one inside rich text still refuses the plan. |
 | `--no-publish` | Keep the plan's changeset open instead of publishing it (the plan's publish: false), for example where publishing needs a person's approval: request a review of it then. |
+| `--title` `<text>` | Name the plan's new changeset this instead of the plan's changeset.title: say what changed since the plan was last applied. An open changeset the plan writes into (changeset.id) keeps its title. |
+| `--description` `<text>` | Describe the plan's new changeset with this instead of the plan's changeset.description. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
@@ -937,7 +941,7 @@ Invite someone by email (users.invite): they get a single-use link to register a
 |---|---|
 | `--name` `<name>` | Their name. |
 | `--role` `<role>` | A role to grant them (repeat it; needs roles.manage): aronia roles lists them. |
-| `--grant` `<grant>` | A role granted within limits (repeat it): role,site=main,subtree=<page id>,types=article\|tag,locales=en\|nb,own. Limits combine: the grant covers entries that meet all of them (own: entries they created). You can only give a grant you hold yourself with limits no narrower. |
+| `--grant` `<grant>` | A role granted within limits (repeat it): role,site=main,subtree=\<page id>,types=article\|tag,locales=en\|nb,own. Limits combine: the grant covers entries that meet all of them (own: entries they created). You can only give a grant you hold yourself with limits no narrower. |
 | `--link` | Print the link instead of emailing it (shown once, valid for 24 hours): pass it on yourself, over a channel you trust. |
 | `--open` | Open the link in your browser instead of emailing it: for setting up your own passkey. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
@@ -971,7 +975,7 @@ Set the roles assigned to a user (users.setRoles; needs roles.manage): the roles
 
 | Option | Description |
 |---|---|
-| `--grant` `<grant>` | A role granted within limits (repeat it): role,site=main,subtree=<page id>,types=article\|tag,locales=en\|nb,own. Limits combine: the grant covers entries that meet all of them (own: entries they created). You can only give a grant you hold yourself with limits no narrower. |
+| `--grant` `<grant>` | A role granted within limits (repeat it): role,site=main,subtree=\<page id>,types=article\|tag,locales=en\|nb,own. Limits combine: the grant covers entries that meet all of them (own: entries they created). You can only give a grant you hold yourself with limits no narrower. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
