@@ -8,19 +8,16 @@
 // editor's own value coming back (normalised by the core, or with a link's title read) leaves the text and the cursor
 // alone.
 import { Extension, type Editor, type Range } from "@tiptap/core";
-import { closeHistory } from "@tiptap/pm/history";
 import { Slice } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { exitSuggestion, Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { EditorContent, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { useApp } from "../../app.js";
-import { describeProblem } from "../../api.js";
-import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../../components/sharedDraft.js";
-import { useI18n, type I18n } from "../../i18n/i18n.js";
+import { useI18n } from "../../i18n/i18n.js";
 import { canonical } from "../../model/diff.js";
-import { typeLabel, type FormModel } from "../../model/form.js";
+import { typeLabel } from "../../model/form.js";
 import { identityOf } from "../../model/patch.js";
 import { useForm } from "../context.js";
 import { defaultsOf, newItemKey } from "../lists.js";
@@ -29,7 +26,8 @@ import { componentKeys, fixPastedComponents, insertComponent, moveComponent } fr
 import { ComponentView, RichTextFieldContext } from "./ComponentView.js";
 import { useEntryTitle } from "../entryTitle.js";
 import { fromEditorNode, hasStructure, identityKey, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, type ComponentShape } from "./convert.js";
-import { entryLinkAttrs, entryLinkItemId, entryLinkLabel, entryLinkPrefixAllowed, entryLinkQueryAllowed, entryLinkText, ENTRY_LINK_PREFIXES, searchEntryLinks, type EntryLink } from "./entryLinks.js";
+import { useEntryLinkMenu, type EntryLinkEntry } from "./entryLinkMenu.js";
+import { ENTRY_LINK, ENTRY_LINK_PREFIXES, EXTERNAL_CHANGE } from "./entryLinks.js";
 import { RichIcon } from "./icons.js";
 import { LinkDialog, linkName, type LinkAttrs } from "./LinkDialog.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
@@ -42,10 +40,6 @@ import { PLACE_BACK_EVENT } from "./events.js";
 /** The `/` menu's plugin (one key: each editor has its own state under it). */
 const SLASH = new PluginKey("aroniaSlash");
 
-/** The `@` menu's plugin. */
-const ENTRY_LINK = new PluginKey("aroniaEntryLink");
-
-
 /** An item of the `/` menu in rich text: what choosing it does where the `/` was typed. */
 type SlashEntry = SlashItem & { run: (editor: Editor, range: Range) => void };
 
@@ -56,52 +50,6 @@ interface SlashState {
   active: number;
   rect: DOMRect | null;
   choose: (item: SlashEntry) => void;
-}
-
-/** An entry the `@` menu offers, and what choosing it does where the `@` and its query were typed. */
-type EntryLinkEntry = SlashItem & { entry: EntryLink; query: string; run: (editor: Editor, range: Range) => void };
-
-/** The `@` menu while it is open: its entries, or why there are none yet. */
-interface EntryLinkState {
-  query: string;
-  items: EntryLinkEntry[];
-  active: number;
-  rect: DOMRect | null;
-  loading: boolean;
-  error: string | null;
-  choose: (item: EntryLinkEntry) => void;
-}
-
-/** One entry as an item of the `@` menu: its title, its type and its address, so same-named entries are told apart. */
-function entryLinkItem(
-  entry: EntryLink,
-  model: FormModel,
-  t: I18n["t"],
-  group: string,
-  changeset: string | null,
-  query: string,
-  run: (editor: Editor, range: Range, entry: EntryLink, query: string) => void,
-): EntryLinkEntry {
-  const onlyShared = sharedOnly(entry, changeset);
-  return {
-    id: entryLinkItemId(entry.id),
-    group,
-    icon: <RichIcon name="link" />,
-    label: entryLinkLabel(entry, t("entry.untitled")),
-    // Type and address on the line under the title, so two same-named entries are told apart and a long path wraps.
-    hint: entry.url ? `${typeLabel(model, entry.type)} · ${entry.url}` : typeLabel(model, entry.type),
-    badge: onlyShared ? (
-      <>
-        <SharedOnlyChip />
-        <span className="muted">{t("shared.addThenChoose")}</span>
-      </>
-    ) : null,
-    to: null,
-    keywords: `${entry.type.toLowerCase()} ${entry.url ?? ""}`,
-    entry,
-    query,
-    run: (editor, range) => run(editor, range, entry, query),
-  };
 }
 
 /** Where the caret is in a rich-text editor, to put it back exactly there (a ProseMirror bookmark). */
@@ -139,7 +87,7 @@ function slashEntries(own: readonly SlashEntry[], elsewhere: Elsewhere | null, p
 }
 
 /** A transaction that puts a value from outside into the editor (not the person's edit: not written back, not undone). */
-const EXTERNAL = "aroniaExternal";
+const EXTERNAL = EXTERNAL_CHANGE;
 
 /**
  * Which events a component's node view keeps from the editor: everything in its form (inputs, pickers, a rich-text
@@ -160,15 +108,13 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const { t } = i18n;
   const ctx = useForm();
   const { api } = useApp();
-  // Adding a shared-draft-only entry to the working changeset before the link is written (the picker's own hook).
-  const adding = useAddToChangeset(ctx.changeset);
-  const addingRef = useRef(adding);
-  addingRef.current = adding;
   const editorRef = useRef<Editor | null>(null);
   const allowKey = `${canonical((p.field.allow as unknown as JsonValue) ?? null)}|${p.field.components.join(",")}`;
   const allowed = useMemo(() => allowedOf(p.field.allow, p.field.components), [allowKey]);
   // The entry types an internal link may point at: those with an address (the link dialog's picker and `@` use these).
   const targets = useMemo(() => [...ctx.model.types.values()].filter((ty) => ty.hasRoute).map((ty) => ty.key), [ctx.model]);
+  // The `@` menu: its search, dismissal and pending choice (entryLinkMenu.tsx).
+  const entryLinks = useEntryLinkMenu({ editorRef, api, ctx, i18n, targets, allowsLinks: allowed.marks.has("link") });
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [link, setLink] = useState<{ open: boolean; current: LinkAttrs | null; needsText: boolean }>({ open: false, current: null, needsText: false });
   // The latest props and handlers, read by the editor's callbacks (made once per editor).
@@ -184,14 +130,6 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const [slash, setSlash] = useState<SlashState | null>(null);
   const slashRef = useRef<SlashState | null>(null);
   slashRef.current = slash;
-  // The `@` menu: its state, the search's failure and last empty query, and what the plugin calls.
-  const [entryMenu, setEntryMenu] = useState<EntryLinkState | null>(null);
-  const entryMenuRef = useRef<EntryLinkState | null>(null);
-  entryMenuRef.current = entryMenu;
-  const entryFailure = useRef<{ query: string; message: string } | null>(null);
-  const entryEmptyQuery = useRef<string | null>(null);
-  const entrySaid = useRef<{ loading: boolean; key: string }>({ loading: false, key: "" });
-  const entryOpenFrom = useRef<number | null>(null);
   const insertRef = useRef<(type: string) => void>(() => {});
   const slashApi = useRef({
     items: (_query: string): SlashEntry[] => [],
@@ -227,153 +165,6 @@ export default function RichTextEditor(p: FieldEditorProps) {
       if (event.key === "Enter" || event.key === "Tab") {
         const item = s.items[s.active];
         if (!item) return false;
-        s.choose(item);
-        return true;
-      }
-      return false;
-    },
-  };
-
-  /**
-   * Puts a link to an entry where `@` and its query were: the entry's title in the form's locale (else the listed
-   * one, else the query, else its address) as the link's text, keeping the marks at `@` (bold stays bold). A
-   * shared-draft-only entry is added to the working changeset first, and the range is mapped while that waits.
-   */
-  const insertEntryLink = async (editor: Editor, range: Range, entry: EntryLink, query: string) => {
-    if (!editor.isEditable || editor.isDestroyed) return;
-    let mapped = { from: range.from, to: range.to };
-    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
-      if (!transaction.docChanged) return;
-      mapped = { from: transaction.mapping.map(mapped.from), to: transaction.mapping.map(mapped.to) };
-    };
-    editor.on("transaction", onTransaction);
-    try {
-      if (sharedOnly(entry, ctx.changeset)) {
-        const added = await addingRef.current.add(entry.id);
-        if (!added) return;
-      }
-      if (!editor.isEditable || editor.isDestroyed) return;
-      let title = entry.title;
-      if (ctx.model.types.get(entry.type)?.localized === true) {
-        try {
-          const read = await api.call("entries.get", {
-            entry: entry.id,
-            ...(ctx.locale ? { locale: ctx.locale } : {}),
-            ...(ctx.changeset ? { changeset: ctx.changeset } : {}),
-          });
-          if (typeof read.sys.title === "string" && read.sys.title.trim().length > 0) title = read.sys.title;
-        } catch {
-          // The title listed by the search stands when the entry can't be read now.
-        }
-      }
-      if (!editor.isEditable || editor.isDestroyed) return;
-      const text = entryLinkText(title, query, entry.url);
-      if (text === null) return;
-      const attrs = entryLinkAttrs(entry, title);
-      const atNode = editor.state.doc.nodeAt(mapped.from);
-      const inherited = (atNode?.marks ?? editor.state.doc.resolve(mapped.from).marks())
-        .filter((m) => m.type.name !== "link")
-        .map((m) => ({ type: m.type.name, attrs: m.attrs }));
-      editor
-        .chain()
-        .focus()
-        // One undo takes the link back to the @ and the query as typed, even right after typing them.
-        .command(({ tr }) => {
-          closeHistory(tr);
-          return true;
-        })
-        .insertContentAt(mapped, { type: "text", text, marks: [...inherited, { type: "link", attrs }] })
-        .run();
-      ctx.titles.remember(entry.id, { title, type: entry.type, url: entry.url });
-      ctx.announce(t("rt.link.applied"));
-    } finally {
-      editor.off("transaction", onTransaction);
-    }
-  };
-
-  // The `@` menu, and what the editor's plugin calls (made once per editor, reading the latest).
-  const entryLinkApi = useRef({
-    items: async (_query: string, _signal: AbortSignal): Promise<EntryLinkEntry[]> => [],
-    show: (_props: SuggestionProps<EntryLinkEntry, EntryLinkEntry>) => {},
-    hide: () => {},
-    key: (_event: KeyboardEvent): boolean => false,
-  });
-  entryLinkApi.current = {
-    items: async (query, signal) => {
-      const previousEmpty = entryEmptyQuery.current;
-      if (previousEmpty !== null && query.startsWith(previousEmpty) && query.length > previousEmpty.length) return [];
-      try {
-        const entries = await searchEntryLinks(api, { types: targets, site: ctx.site, changeset: ctx.changeset }, query, signal);
-        if (signal.aborted) return [];
-        entryFailure.current = null;
-        const typed = query.trim();
-        const offered = entries.filter((entry) => {
-          // An untitled entry with no address has nothing to write as its link text when nothing was typed.
-          const text = entryLinkText(entry.title, typed, entry.url);
-          return text !== null;
-        });
-        entryEmptyQuery.current = typed.length > 0 && offered.length === 0 ? query : null;
-        return offered.map((entry) => entryLinkItem(entry, ctx.model, t, t("at.group"), ctx.changeset, query, insertEntryLink));
-      } catch (error) {
-        if (signal.aborted) return [];
-        entryFailure.current = { query, message: describeProblem(error, i18n).message };
-        entryEmptyQuery.current = null;
-        return [];
-      }
-    },
-    show: (props) => {
-      const empty = entryEmptyQuery.current;
-      // Nothing matched what was typed, and the person went on writing: dismiss this @ for good, as Escape does.
-      if (empty !== null && props.query.startsWith(empty) && props.query.length > empty.length) {
-        const ed = editorRef.current;
-        if (ed !== null && !ed.isDestroyed) exitSuggestion(ed.view, ENTRY_LINK);
-        return;
-      }
-      const failed = entryFailure.current !== null && entryFailure.current.query === props.query ? entryFailure.current.message : null;
-      const loading = props.loading && failed === null;
-      setEntryMenu((was) => ({
-        query: props.query,
-        items: props.items,
-        active: was && was.query === props.query ? Math.min(was.active, Math.max(0, props.items.length - 1)) : 0,
-        rect: props.clientRect?.() ?? null,
-        loading,
-        error: failed,
-        choose: (item) => props.command(item),
-      }));
-      const say = (key: string, message: string, loadingNow = false) => {
-        if (entrySaid.current.key === key) return;
-        entrySaid.current = { loading: loadingNow, key };
-        ctx.announce(message);
-      };
-      if (loading) {
-        if (!entrySaid.current.loading) say(`loading:${props.query}`, t("at.searching"), true);
-      } else if (failed !== null) {
-        say(`error:${props.query}:${failed}`, failed);
-      } else if (props.items.length === 0) {
-        say(`none:${props.query}`, t("at.none"));
-      } else {
-        say(`found:${props.query}:${props.items.length}`, t("slash.opened", { count: props.items.length }));
-      }
-    },
-    hide: () => {
-      entryFailure.current = null;
-      entrySaid.current = { loading: false, key: "" };
-      entryOpenFrom.current = null;
-      setEntryMenu(null);
-    },
-    key: (event) => {
-      const s = entryMenuRef.current;
-      if (!s) return false;
-      if (event.key === "Escape") return true;
-      if (event.key === "Enter" && (s.loading || addingRef.current.pending !== null)) return true;
-      const moved = event.key === "ArrowDown" || event.key === "ArrowUp" ? slashMove(event.key, s.active, s.items.length) : null;
-      if (moved !== null) {
-        setEntryMenu({ ...s, active: moved });
-        return true;
-      }
-      if (event.key === "Enter" || event.key === "Tab") {
-        const item = s.items[s.active];
-        if (!item || s.loading || s.error !== null) return false;
         s.choose(item);
         return true;
       }
@@ -473,7 +264,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
     });
     // The `@` menu (docs/spec/13-admin.md#the--menu): links to entries this field may link to, searched as the entry
     // picker searches. Off where links aren't allowed, in code, and in read-only fields.
-    const entryLinks = Extension.create({
+    const atMenu = Extension.create({
       name: "aroniaEntryLinks",
       priority: 999,
       addProseMirrorPlugins() {
@@ -485,32 +276,15 @@ export default function RichTextEditor(p: FieldEditorProps) {
             allowSpaces: true,
             allowedPrefixes: [...ENTRY_LINK_PREFIXES],
             debounce: 250,
-            items: ({ query, signal }) => entryLinkApi.current.items(query, signal),
+            items: ({ query, signal }) => entryLinks.api.current.items(query, signal),
             command: ({ editor: e, range, props: item }) => item.run(e, range),
-            allow: ({ editor: e }) => allowed.marks.has("link") && e.isEditable,
-            shouldShow: ({ query, range, transaction }) => {
-              if (!entryLinkQueryAllowed(query)) return false;
-              // Opens on a typed change only: never on a caret moved into old text, a paste or an external change.
-              if (transaction.getMeta(EXTERNAL) || transaction.getMeta("paste") || transaction.getMeta("uiEvent") === "paste") return false;
-              if (entryOpenFrom.current !== range.from && !transaction.docChanged) return false;
-              if (!entryLinkPrefixAllowed(transaction.doc, range.from)) return false;
-              // Nowhere links aren't allowed: code blocks and inline code (checked on the text as it is being written).
-              if (transaction.doc.resolve(range.from).parent.type.spec.code) return false;
-              const typed = transaction.doc.nodeAt(range.from);
-              if (typed !== null && typed.marks.some((m) => m.type.name === "code")) return false;
-              return true;
-            },
+            allow: ({ editor: e }) => entryLinks.api.current.allow({ editor: e }),
+            shouldShow: ({ query, range, transaction }) => entryLinks.api.current.shouldShow({ query, range, transaction }),
             render: () => ({
-              onStart: (props) => {
-                entryOpenFrom.current = props.range.from;
-                entryFailure.current = null;
-                entryEmptyQuery.current = null;
-                entrySaid.current = { loading: false, key: "" };
-                entryLinkApi.current.show(props);
-              },
-              onUpdate: (props) => entryLinkApi.current.show(props),
-              onExit: () => entryLinkApi.current.hide(),
-              onKeyDown: ({ event }) => entryLinkApi.current.key(event),
+              onStart: (props) => entryLinks.api.current.onStart(props),
+              onUpdate: (props) => entryLinks.api.current.onUpdate(props),
+              onExit: () => entryLinks.api.current.onExit(),
+              onKeyDown: ({ event }) => entryLinks.api.current.onKeyDown(event),
             }),
           }),
         ];
@@ -520,7 +294,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
       allowed,
       componentView: allowed.components.length > 0 ? ReactNodeViewRenderer(ComponentView, { stopEvent, className: "rt-component-view" }) : null,
       placeholder: () => latest.current.p.placeholder ?? t("rt.placeholder"),
-      extra: [keys, paste, slashMenu, entryLinks],
+      extra: [keys, paste, slashMenu, atMenu],
     });
   }, [allowed, t]);
 
@@ -540,7 +314,9 @@ export default function RichTextEditor(p: FieldEditorProps) {
         latest.current.p.onChange(out);
       },
       onBlur: ({ event, editor: e }) => {
-        // A menu is driven from the text: when focus leaves the text (a click on the toolbar, elsewhere), it closes.
+        // A menu is driven from the text: when focus leaves the text (a click on the toolbar, elsewhere), it closes and
+        // a pending choice is canceled.
+        entryLinks.cancel();
         if (!e.isDestroyed) {
           if (SLASH.getState(e.state)?.active) exitSuggestion(e.view, SLASH);
           if (ENTRY_LINK.getState(e.state)?.active) exitSuggestion(e.view, ENTRY_LINK);
@@ -565,8 +341,8 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const labelId = `${p.id}-label`;
   const slashOpen = slash !== null;
   const slashActive = slash && slash.items.length > 0 ? slash.active : null;
-  const entryMenuOpen = entryMenu !== null;
-  const entryMenuActive = entryMenu && entryMenu.items.length > 0 ? entryMenu.active : null;
+  const entryMenuOpen = entryLinks.menu !== null;
+  const entryMenuActive = entryLinks.menu && entryLinks.menu.items.length > 0 ? entryLinks.menu.active : null;
   const menuOpen = slashOpen || entryMenuOpen;
   const openMenu = slashOpen
     ? { id: menuId, active: slashActive }
@@ -593,20 +369,13 @@ export default function RichTextEditor(p: FieldEditorProps) {
   useEffect(() => {
     if (editor.isDestroyed) return;
     if (editor.isEditable === p.readOnly) editor.setEditable(!p.readOnly, false);
-    // A field that turns read-only has no menu to choose from any more.
+    // A field that turns read-only has no menu or pending choice any more.
     if (p.readOnly) {
+      entryLinks.cancel();
       if (SLASH.getState(editor.state)?.active) exitSuggestion(editor.view, SLASH);
       if (ENTRY_LINK.getState(editor.state)?.active) exitSuggestion(editor.view, ENTRY_LINK);
     }
   }, [editor, p.readOnly]);
-
-  // A refusal to add a shared draft to the changeset is said aloud too; the menu shows it (role="alert").
-  useEffect(() => {
-    if (adding.error === null) return;
-    ctx.announce(describeProblem(adding.error.error, i18n).message);
-    // The announcement is for the refusal this render's ctx and i18n read.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [adding.error]);
 
   // A value from outside replaces the content (kept out of the undo history); the editor's own value is left alone.
   useEffect(() => {
@@ -703,18 +472,24 @@ export default function RichTextEditor(p: FieldEditorProps) {
             onPick={(item) => slash.choose(item)}
           />
         ) : null}
-        {entryMenu ? (
+        {entryLinks.menu ? (
           <SlashMenu
             id={entryMenuId}
             label={t("at.label", { label: p.label })}
-            items={entryMenu.items}
-            active={entryMenu.active}
-            rect={entryMenu.rect}
-            loading={adding.pending !== null ? t("shared.adding") : entryMenu.loading ? t("at.searching") : undefined}
-            error={entryMenu.error ?? (adding.error !== null ? describeProblem(adding.error.error, i18n).message : undefined)}
+            items={entryLinks.menu.items}
+            active={entryLinks.menu.active}
+            rect={entryLinks.menu.rect}
+            loading={
+              entryLinks.pending !== null && entryLinks.pending.refusal === null
+                ? t("at.linking")
+                : entryLinks.menu.loading
+                  ? t("at.searching")
+                  : undefined
+            }
+            error={entryLinks.pending?.refusal ?? entryLinks.menu.error ?? undefined}
             empty={t("at.none")}
-            onActive={(active) => setEntryMenu({ ...entryMenu, active })}
-            onPick={(item) => entryMenu.choose(item)}
+            onActive={entryLinks.setActive}
+            onPick={(item) => entryLinks.menu?.choose(item)}
           />
         ) : null}
         <LinkDialog

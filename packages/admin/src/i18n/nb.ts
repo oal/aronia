@@ -725,6 +725,8 @@ export const nb: Catalog = {
   "at.group": "Oppføringer",
   "at.searching": "Søker etter oppføringer …",
   "at.none": "Ingen oppføringer passer.",
+  "at.linking": "Lenker …",
+  "at.notInserted": "Lenken ble ikke satt inn fordi teksten ble endret.",
   "rt.placeholder": "Begynn å skrive …",
   "rt.toolbar": "Formatering for {label}",
   "rt.paragraph": "Avsnitt",

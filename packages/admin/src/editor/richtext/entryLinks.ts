@@ -3,7 +3,20 @@
 // site and layer, over the types links may point at; the link it makes is an ordinary internal link mark.
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import type { Node } from "@tiptap/pm/model";
+import { PluginKey } from "@tiptap/pm/state";
 import type { LinkAttrs } from "./LinkDialog.js";
+
+/** The `@` menu's plugin. */
+export const ENTRY_LINK = new PluginKey("aroniaEntryLink");
+
+/** The transaction meta of the link's insertion: the menu it replaces must not reopen on the inserted text. */
+export const ENTRY_LINK_INSERT = "aroniaEntryLinkInsert";
+
+/** The transaction meta of a value from outside the editor. */
+export const EXTERNAL_CHANGE = "aroniaExternal";
+
+/** How long the title read may take before the listed title is used. */
+export const TITLE_READ_TIMEOUT_MS = 1500;
 
 /** An entry `@` may link to, as the menu lists it. */
 export interface EntryLink {

@@ -737,6 +737,8 @@ export const en = {
   "at.group": "Entries",
   "at.searching": "Searching entries…",
   "at.none": "No entries match.",
+  "at.linking": "Linking…",
+  "at.notInserted": "The link was not inserted because the text changed.",
   "rt.placeholder": "Start writing…",
   "rt.toolbar": "Formatting for {label}",
   "rt.paragraph": "Paragraph",
