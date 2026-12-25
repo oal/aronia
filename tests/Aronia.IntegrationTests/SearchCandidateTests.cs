@@ -137,22 +137,18 @@ public sealed class SearchCandidateTests
         await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{newest}'");
         Assert.DoesNotContain(newest, await FindAsync(host, "matchword"));
         Assert.DoesNotContain(newest, await FindAsync(host, "matchword", "article"));
+        // Its type too, where the two differ.
+        var retyped = expected[^2];
+        Assert.Contains(retyped, await FindAsync(host, "matchword", "article"));
+        await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET type = 'landingPage' WHERE entry_id = '{retyped}'");
+        Assert.DoesNotContain(retyped, await FindAsync(host, "matchword", "article"));
     }
 
-    /// <summary>
-    /// A typed search filters on the search documents' own type, so a renamed type key is in them as soon as the plan commits,
-    /// not when the indexer has read it.
-    /// </summary>
-    [Fact]
-    public async Task A_renamed_types_entries_are_found_by_its_new_key_before_the_indexer_runs()
+    /// <summary>The type <c>tag</c> as an older model stored it, under the key <c>label</c>, in the tables of <paramref name="derived"/> too.</summary>
+    internal static async Task PretendTagWasLabelAsync(AroniaTestHost host, params string[] derived)
     {
-        await using var host = await Hosts.StartAsync();
-        var published = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Quokka" } });
-        var drafted = (string)(await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Quokka drafts" } }))
-            .Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
-        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
         // Stored under the earlier key, as the older model wrote it.
-        foreach (var table in new[] { "entries", "published_documents", "draft_documents", "search_documents", "draft_search_documents" })
+        foreach (var table in new[] { "entries", "published_documents", "draft_documents" }.Concat(derived))
         {
             var doc = table is "published_documents" or "draft_documents" ? ", doc = jsonb_set(doc, '{type}', '\"label\"')" : "";
             await Database.ExecuteAsync(host, $"UPDATE aronia.{table} SET type = 'label'{doc} WHERE type = 'tag'");
@@ -170,6 +166,21 @@ public sealed class SearchCandidateTests
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// A typed search filters on the search documents' own type, so a renamed type key is in them as soon as the plan commits,
+    /// not when the indexer has read it.
+    /// </summary>
+    [Fact]
+    public async Task A_renamed_types_entries_are_found_by_its_new_key_before_the_indexer_runs()
+    {
+        await using var host = await Hosts.StartAsync();
+        var published = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Quokka" } });
+        var drafted = (string)(await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Quokka drafts" } }))
+            .Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
+        await PretendTagWasLabelAsync(host, "search_documents", "draft_search_documents");
 
         await SchemaPlanTests.ApplyAsync(host);
 

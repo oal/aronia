@@ -1565,6 +1565,23 @@ public sealed class VectorSearchTests
         Assert.Equal(3, DocumentText.Chunks(["Short.", words], 120, 20, 3).Count);
     }
 
+    /// <summary>A typed semantic search filters on the chunks' own type, so the plan that renames a type key renames it there too.</summary>
+    [Fact]
+    public async Task A_renamed_types_entries_are_found_by_its_new_key_before_the_indexer_runs()
+    {
+        var (host, _) = await StartAsync();
+        await using var running = host;
+        var id = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "Bicycle" } });
+        async Task<string[]> FoundAsync() => [.. (await host.Query.GetJson("search?site=docs&type=tag&q=cycling&mode=semantic")).Expect(HttpStatusCode.OK)
+            .Json["items"]!.AsArray().Select(i => (string)i!["id"]!)];
+        await IndexUntilAsync(host, async () => (await FoundAsync()).Length > 0);
+        await SearchCandidateTests.PretendTagWasLabelAsync(host, "vector_chunks");
+
+        await SchemaPlanTests.ApplyAsync(host);
+
+        Assert.Equal([id], await FoundAsync());
+    }
+
     private static IReadOnlyList<string> DocumentParagraphs(JsonObject document, string? title, SearchRules rules, string type)
     {
         using var parsed = JsonDocument.Parse(document.ToJsonString(), SearchSections.Stored);

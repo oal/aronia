@@ -75,3 +75,5 @@ a tenth more (measured before the type filter, which doesn't change an untyped s
 - **A common word with a type that has a few hundred documents** can be slower: Postgres used to start from the type's documents, and may now start
   from the type's search documents and check each for the word, or from the word's matches. 5 → 33 ms (66 without parallel workers) for 600 of 600 000.
 - A reader who may see only a small part of the matches pays for sorting them all.
+- **A rare word with a type most documents have** can read the type's index as well: 0.4 → 1.4 ms with 60 000 of 120 000 documents.
+- **Renaming a type key** writes its search documents again, in both full-text indexes too, inside the plan's transaction: 6.9 s for 60 000 documents.
