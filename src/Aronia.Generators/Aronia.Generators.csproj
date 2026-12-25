@@ -14,6 +14,9 @@
     <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Generators.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The GraphQL schema writer, shared with Aronia.GraphQL (one writer for aronia.graphql and the host's schema). -->
     <Compile Include="../Aronia.GraphQL/Sdl/*.cs" Link="Sdl/%(Filename)%(Extension)" />
     <!-- The query engine's rule of which fields a count goes by, for the schema writer and the analyzer of typed reads. -->

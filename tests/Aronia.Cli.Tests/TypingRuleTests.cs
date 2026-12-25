@@ -55,6 +55,152 @@ public sealed class TypingRuleTests
         Assert.Equal("nameCollision", e.Problem.Reason);
     }
 
+    [Theory]
+    [InlineData("class")]
+    [InlineData("interface")]
+    [InlineData("enum")]
+    [InlineData("function")]
+    [InlineData("return")]
+    [InlineData("implements")]
+    [InlineData("package")]
+    [InlineData("private")]
+    [InlineData("await")]
+    [InlineData("yield")]
+    [InlineData("string")]
+    [InlineData("number")]
+    [InlineData("null")]
+    [InlineData("true")]
+    [InlineData("as")]
+    [InlineData("intrinsic")]
+    public void A_type_named_a_TypeScript_reserved_word_is_refused(string name)
+    {
+        var manifest = new SchemaManifest { FormatVersion = 1, Hash = "sha256:0", Types = [new ManifestType { Key = "t", Name = name, Kind = "entry" }] };
+        var e = Assert.Throws<CliProblemException>(() => TypeScriptGenerator.Generate(manifest));
+        Assert.Equal("nameCollision", e.Problem.Reason);
+        Assert.Contains($"'{name}' is a TypeScript reserved word", e.Problem.Message, StringComparison.Ordinal);
+        Assert.Contains("its persistent key ('t') stays the same", e.Problem.Hint, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("abstract")]
+    [InlineData("accessor")]
+    [InlineData("asserts")]
+    [InlineData("constructor")]
+    [InlineData("declare")]
+    [InlineData("from")]
+    [InlineData("get")]
+    [InlineData("global")]
+    [InlineData("is")]
+    [InlineData("module")]
+    [InlineData("namespace")]
+    [InlineData("of")]
+    [InlineData("out")]
+    [InlineData("override")]
+    [InlineData("require")]
+    [InlineData("satisfies")]
+    [InlineData("set")]
+    [InlineData("type")]
+    [InlineData("using")]
+    public void A_type_named_a_contextual_word_TypeScript_allows_is_accepted(string name)
+    {
+        var entry = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Types = [new ManifestType { Key = "t", Name = name, Kind = "entry" }],
+        });
+        Assert.Contains($"export type {name} = Aronia.Entry<\"t\", {name}Fields, Locale>;", entry, StringComparison.Ordinal);
+
+        var component = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Types = [new ManifestType { Key = "t", Name = name, Kind = "component", Standalone = true }],
+        });
+        Assert.Contains($"export type {name}Entry = Aronia.Entry<\"t\", {name}Fields, Locale>;", component, StringComparison.Ordinal);
+
+        var enumType = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Enums = [new ManifestEnum { Name = name, Values = ["a"] }],
+        });
+        Assert.Contains($"export type {name} = \"a\";", enumType, StringComparison.Ordinal);
+
+        var objectType = TypeScriptGenerator.Generate(new SchemaManifest
+        {
+            FormatVersion = 1,
+            Hash = "sha256:0",
+            Objects = [new ManifestObject { Name = name }],
+        });
+        Assert.Contains($"export interface {name} {{", objectType, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("class")]
+    [InlineData("interface")]
+    public void An_enum_or_plain_object_named_a_TypeScript_reserved_word_is_refused(string name)
+    {
+        var enumManifest = new SchemaManifest { FormatVersion = 1, Hash = "sha256:0", Enums = [new ManifestEnum { Name = name, Values = ["a"] }] };
+        var enumError = Assert.Throws<CliProblemException>(() => TypeScriptGenerator.Generate(enumManifest));
+        Assert.Equal("nameCollision", enumError.Problem.Reason);
+        Assert.Contains($"'{name}' is a TypeScript reserved word", enumError.Problem.Message, StringComparison.Ordinal);
+        Assert.Contains("an enum or plain object's key is its name", enumError.Problem.Hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("stays the same", enumError.Problem.Hint, StringComparison.Ordinal);
+
+        var objectManifest = new SchemaManifest { FormatVersion = 1, Hash = "sha256:0", Objects = [new ManifestObject { Name = name }] };
+        var objectError = Assert.Throws<CliProblemException>(() => TypeScriptGenerator.Generate(objectManifest));
+        Assert.Equal("nameCollision", objectError.Problem.Reason);
+        Assert.Contains($"'{name}' is a TypeScript reserved word", objectError.Problem.Message, StringComparison.Ordinal);
+        Assert.Contains("an enum or plain object's key is its name", objectError.Problem.Hint, StringComparison.Ordinal);
+        Assert.DoesNotContain("stays the same", objectError.Problem.Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_enum_named_class_in_a_model_is_refused_by_codegen()
+    {
+        var manifest = ModelCompiler.Manifest("""
+            using Aronia;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public enum @class { A }
+            [Entry("article")]
+            public sealed partial record Article : IEntry
+            {
+                [Title] public required string Heading { get; init; }
+                public @class Kind { get; init; } = @class.A;
+            }
+            """);
+        var e = Assert.Throws<CliProblemException>(() =>
+            TypeScriptGenerator.Generate(ManifestLoader.Parse(manifest, "test")));
+        Assert.Equal("nameCollision", e.Problem.Reason);
+        Assert.Contains("'class' is a TypeScript reserved word", e.Problem.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reserved_words_are_case_sensitive_and_property_and_enum_member_names_are_allowed()
+    {
+        var manifest = ModelCompiler.Manifest("""
+            using Aronia;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public enum Mood { True, False, Null }
+            public sealed record Class { public string? Text { get; init; } }
+            [Entry("article")]
+            public sealed partial record Article : IEntry
+            {
+                [Title] public required string Heading { get; init; }
+                public string? @class { get; init; }
+                public Mood Mood { get; init; } = Mood.True;
+                public Class? Extra { get; init; }
+            }
+            """);
+        var code = TypeScriptGenerator.Generate(ManifestLoader.Parse(manifest, "test"));
+        Assert.Contains("export interface Class {", code, StringComparison.Ordinal);
+        Assert.Contains("export type Mood = \"true\" | \"false\" | \"null\";", code, StringComparison.Ordinal);
+        Assert.Contains("class: string | null;", code, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_type_named_after_a_component_union_is_refused()
     {
