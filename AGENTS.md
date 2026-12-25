@@ -376,7 +376,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     (`document_head`; `DocumentHead.Sql`: read `sys` and an asset's `blob` and `alt` from `head`, never from `doc`, [05](docs/spec/05-storage.md#document-heads)), a field's value and comparisons in SQL
     (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), counts by a field's values (`QuerySql.CompileCounts`), the tree's walk (`TreeSql`; `TreeWalk`),
     which approved changesets a change can stale (`GetApprovedChangesetIdsAffectedByEntriesAsync`; a new kind of edge goes in both and in `AffectedChangesetTests`), and full-text search: Postgres' own
-    functions against `SearchText`, `SearchTerms` and `WordForms`. A change to what `SearchText` makes of a text raises `SearchText.Version`.
+    functions against `SearchText`, `SearchTerms` and `WordForms`, and the EF Core bridge's SQL (`PostgresBridge` and `SqliteBridge`'s
+    `Published`, the field translators, decimal guard and type mappings). A change to what `SearchText` makes of a text raises `SearchText.Version`.
   - On SQLite a session inside another joins its transaction, and whoever writes is the only writer: do slow work (HTTP, files, email) before the first write or
     after the commit.
   - A site's tests use `AroniaSqlite.UseInTests()` (`Aronia.Testing`); `dev.storage` in `aronia.json` tells `aronia dev` and the AppHost to start no
@@ -593,18 +594,29 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (frames, decoded bytes), after `ImageParts.Check` counted the file's segments, chunks or boxes; keep new decoding paths behind both. AVIF encodes take an `AvifBudget` slot (non-blocking for
   requests, which fall back to WebP with `no-store`; blocking for the `transforms.avif` job). Tests: `MediaAvifTests`
   (hold the budget with `AvifBudget.TryEnter()` to force the fallback; run the job with `JobScheduler.RunPendingAsync`).
-- The EF Core bridge (`src/Aronia.EntityFrameworkCore`, [10](docs/spec/10-platform.md#ef-core-beside-aronia)) reads the
-  read model and never writes Aronia's tables. Field expressions are defined by `Aronia.Postgres.DocumentSql` (the
+- The EF Core bridge ([10](docs/spec/10-platform.md#ef-core-beside-aronia)) is `src/Aronia.EntityFrameworkCore` (what both
+  storages share; a storage's part is a `BridgeProvider`) with `.Postgres` and `.Sqlite`. It reads the read model and never
+  writes Aronia's tables. On Postgres field expressions are defined by `Aronia.Postgres.DocumentSql` (the
   schema plan's indexes and `QuerySql` use it); `FieldTranslatorPlugin` builds the same SQL as an EF Core expression tree
   (it can't call `DocumentSql`), so a change to `DocumentSql.Scalar` or `DocumentSql.SortKey` is a change to the plugin too.
+  On SQLite `AroniaSqlGenerator` writes `Aronia.Sqlite.DocumentSql`'s own text (and `NULLS LAST`/`FIRST` on orderings by
+  content), and `AttachedContent` attaches Aronia's file to the app's connections, read-only and no other way (anew after a host
+  takes that file again, `ProcessLock.Generation(path)`; per-open work is cached by Aronia's file, so keep it cheap). `ContentTextGuard` refuses, on every
+  statement of the translated SQL (`TranslatedStatements`: split collections' selects sit in the shaper) and by type mappings, a
+  content instant, decimal, time or id meeting another text form (EF Core's own), or being
+  cast or computed with. What is content is where a value comes from (unknown counts as content), never what a mapping writes, and
+  a statement that reads none is left alone, as are the app's converters. A new way for two expressions to meet in SQL gets a case in `Meet`'s callers, and a new kind of value
+  SQLite holds as text of its own a `Kind`. Its tests are
+  `EntityFrameworkBridgeTests` on both storages and `Aronia.Sqlite.Tests`' `EntityFrameworkTests`.
   A direct `OrderBy`/`ThenBy` (and descending forms) on `d.Field(x => x.SomeText)` of a `[Sortable]` text field is
   rewritten before translation (`FieldRewriter`) to `AroniaFunctions.SortKey`, the stored key column
   `nullif(sort_keys ->> 'key', '!!') COLLATE "C"` (`Published<T>` selects `sort_keys` internally); every other shape
   reads the value and the database's collation. Decimal fields are
-  refused in ordering comparisons, sorts and `MIN`/`MAX` on the translated SQL (`DecimalGuardFactory`, which wraps
-  Npgsql's postprocessor), not on LINQ shapes. `Published<T>` mirrors
-  `QuerySql.From` (site or shared, the fallback chain's `DISTINCT ON`, visibility after it); a change to how listings
-  read documents changes both. `EntityFrameworkBridgeTests` check the SQL shape and, with `EXPLAIN`, the indexes;
+  refused in ordering comparisons, sorts, `MIN`/`MAX`, sums, arithmetic and any function on the translated SQL
+  (`DecimalGuard`, which wraps each provider's postprocessor), not on LINQ shapes. `Published<T>` refuses a context whose
+  postprocessor or SQL generator was replaced (`BridgeProvider.CheckServices`): a new service the bridge needs joins it. `Published<T>` mirrors each storage's
+  `QuerySql.From` (site or shared, the fallback chain's `DISTINCT ON` or, on SQLite, `row_number()`, visibility after it);
+  a change to how listings read documents changes both. `EntityFrameworkBridgeTests` check the SQL shape and, with `EXPLAIN`, the indexes;
   `d.Field(...)` is rewritten before compilation (`FieldRewriter`) and translated by `FieldTranslatorPlugin`, whose
   nested `JsonTraversal` calls must keep rendering as chained `->` (the test fails otherwise).
 - Vector search (M10-A, `src/Aronia.Search.Vector`): the package makes its own tables at startup (`VectorStartup`, an
@@ -885,7 +897,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   published with `-p:ExampleAot=true` (`PublishAot` can't be global in this repository), checked on its own (ports 55451 and 5202,
   `ARONIA_E2E_AOT_*`), then under `e2e-mcp.sh` and `e2e-admin.sh`, which run a published host named by `ARONIA_E2E_HOST_BINARY`
   (`ARONIA_E2E_AOT_ADMIN=0` skips the browser). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
-- `scripts/e2e-efcore.sh` is the EF Core bridge's proof (`Aronia.EntityFrameworkCore`): it packs the packages the app
+- `scripts/e2e-efcore.sh` is the EF Core bridge's proof, on Postgres and, with `ARONIA_E2E_STORAGE=sqlite`, on SQLite
+  (`artifacts/e2e-efcore-sqlite`, no container, port 5261 by `ARONIA_E2E_EF_SQLITE_CMS_PORT`; the app differs only in
+  `Storage.Postgres.cs`/`Storage.Sqlite.cs`, and the two can run at once, packing one at a time): it packs the packages the app
   uses into `artifacts/e2e-efcore/feed`, runs `dotnet new aronia --frontend none` and writes the app in
   `scripts/e2e-efcore/` over the starter (a model with localized articles, a shared author and a product allowed in one
   of two sites; the host with `ShopDb` and a pooled `ReadDb`; the app's endpoints; the seed), then `dotnet ef migrations
@@ -894,7 +908,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   JSON nulls, `Entry` after its context, decimals, `[AllowedIn]`, a sorted `[Sortable]` text field, the refusals, an edit, a changeset and an unpublish
   under the running app, a field rename plus a new content type (no pending EF model changes), and `dotnet ef dbcontext
   optimize`. It needs nuget.org (dotnet-ef, EF Core's design package) and ports 55496 and 5260 (`ARONIA_E2E_EF_*`). A
-  change to the bridge's surface changes the app's endpoints there.
+  change to the bridge's surface changes the app's endpoints there. Both runs also publish while the app writes; the SQLite
+  one checks that `dotnet ef` neither makes nor takes Aronia's file.
 - `scripts/e2e-template.sh` is the M6 proof: it packs every NuGet package (one `0.1.0-e2e.*` version) into
   `artifacts/e2e-template/feed` and the npm packages as tarballs, runs `dotnet new aronia` from the packed template (a
   private template hive), wires the project to the feed and tarballs (a `nuget.config` with the user's package cache as

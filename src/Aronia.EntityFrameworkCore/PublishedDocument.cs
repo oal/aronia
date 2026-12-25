@@ -44,14 +44,14 @@ public sealed class PublishedDocument<T> where T : class, IEntry
     public DateTimeOffset PublishedAt { get; private set; }
 
     /// <summary>The document as stored (JSON: <c>sys</c> and <c>fields</c>). Prefer <see cref="Entry"/> or <see cref="Field{TValue}"/>.</summary>
-    [Column("doc", TypeName = "jsonb")]
+    [Column("doc")]
     public string Document { get; private set; } = "";
 
     /// <summary>
     /// The stored sort keys of the document's title and <c>[Sortable]</c> text fields, read only by a direct
     /// <c>OrderBy</c> on them (never exposed as a column to the app's queries).
     /// </summary>
-    [Column("sort_keys", TypeName = "jsonb")]
+    [Column("sort_keys")]
     internal string? SortKeys { get; private set; }
 
     /// <summary>
@@ -63,15 +63,13 @@ public sealed class PublishedDocument<T> where T : class, IEntry
     public T Entry => _entry ??= Materialize();
 
     /// <summary>
-    /// A field of the entry in a query, translated to the read model's own expression
-    /// (<c>NULLIF(doc -&gt; 'fields' -&gt; 'key', 'null'::jsonb)</c>) for filters, comparisons and every sort except a direct
-    /// <c>OrderBy</c> on a <c>[Sortable]</c> text field, which uses its stored language key
-    /// (<c>nullif(sort_keys -&gt;&gt; 'key', '!!') COLLATE "C"</c>); both are the expressions the schema plan's value and key
-    /// indexes use. Takes a property of <typeparamref name="T"/>:
+    /// A field of the entry in a query, translated to the read model's own expression (the one the storage's indexes have)
+    /// for filters, comparisons and every sort except a direct <c>OrderBy</c> on a <c>[Sortable]</c> text field, which uses
+    /// its stored language key; both are the expressions the schema plan's value and key indexes use. Takes a property of <typeparamref name="T"/>:
     /// <c>d.Field(a =&gt; a.PublishedOn)</c>. Scalars (text, slug, number, boolean, date, time, instant) compare
     /// as the Query API's <c>where</c> does, and sort as the Query API's <c>sort</c> where it uses keys; a decimal compares
     /// for equality only (it is stored as a JSON string; range comparisons and sorts on it are refused). The value is the
-    /// stored JSON, not text: compare it, test it for null or with <c>Contains</c> on a collection, but string functions
+    /// stored JSON value, not a string of your own: compare it, test it for null or with <c>Contains</c> on a collection, but string functions
     /// (<c>StartsWith</c>, <c>Like</c>) are refused. A <see cref="Ref{T}"/> field reads as the target's id (for joins; not
     /// indexed). Enums, lists, components, assets and rich text aren't read: select <see cref="Entry"/>. Only inside a
     /// query.

@@ -37,8 +37,11 @@ internal sealed class PublishedDocumentConventions(IDbContextOptions options) : 
                 entity?.ToView(null, fromDataAnnotation: true);
                 // The sort keys stay internal (only the bridge's own ordering reads them), so map the property by hand.
                 var sortKeys = documentType.GetProperty("SortKeys", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                entity?.Property(sortKeys, fromDataAnnotation: true)?.HasColumnName("sort_keys", fromDataAnnotation: true)
-                    ?.HasColumnType("jsonb", fromDataAnnotation: true);
+                entity?.Property(sortKeys, fromDataAnnotation: true)?.HasColumnName("sort_keys", fromDataAnnotation: true);
+                if (entity is not null)
+                {
+                    bridge.Provider.MapDocument(entity);
+                }
             }
         }
     }

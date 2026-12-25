@@ -17,7 +17,7 @@ public static class AroniaBuilderExtensions
 {
     /// <summary>
     /// Stores content in a SQLite file: for small sites in one process. One host has the file at a time (the <c>web</c> and
-    /// <c>worker</c> roles together, no replicas, no site-only host); vector search and the EF Core bridge need Postgres.
+    /// <c>worker</c> roles together, no replicas, no site-only host); vector search needs Postgres (the EF Core bridge attaches the file read-only, <c>Aronia.EntityFrameworkCore.Sqlite</c>).
     /// </summary>
     /// <param name="path">The database file, made at the first start. Keep it on a local disk, in a folder of its own that outlives a deploy and isn't served.</param>
     /// <param name="configure">Changes the options after <c>Aronia:Storage:Sqlite</c> in configuration.</param>

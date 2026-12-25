@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using Aronia.Postgres;
 using Aronia.Query;
 using Aronia.Schema;
 using Microsoft.EntityFrameworkCore;
@@ -41,6 +40,7 @@ public static class AroniaQueryableExtensions
         ArgumentException.ThrowIfNullOrEmpty(locale);
         var bridge = db.GetService<IDbContextOptions>().FindExtension<AroniaOptionsExtension>()
             ?? throw new InvalidOperationException("The DbContext isn't configured with UseAronia().");
+        bridge.Provider.CheckServices(db);
         // As every read of content: not by a model this version of Aronia can't read (docs/spec/02-architecture.md#hosts-on-an-older-model).
         var view = bridge.Registry.View;
         view.EnsureReadable();
@@ -56,39 +56,8 @@ public static class AroniaQueryableExtensions
         {
             throw new ArgumentException($"'{type.Key}' isn't allowed in the site '{site}'.", nameof(site));
         }
-        var chain = definition.FallbackChain(locale);
-        var table = $"\"{bridge.Schema.Replace("\"", "\"\"", StringComparison.Ordinal)}\".published_documents";
-        const string columns = "pd.entry_id, pd.site_id, pd.locale, pd.visibility, pd.published_at, pd.doc, pd.sort_keys";
-        // The schema name (quoted) and the type key (a manifest identifier, ARN0008) are inlined, so the planner matches
-        // the fields' partial indexes; the site and the locales are parameters ({0}, {1}). A shared type's documents
-        // have no site.
-        var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND " + (type.SiteScoped ? "pd.site_id = {1}" : "pd.site_id IS NULL");
-        var parameters = new List<object> { chain.Count == 1 ? chain[0] : chain.ToArray() };
-        if (type.SiteScoped)
-        {
-            parameters.Add(site);
-        }
-        var sql = chain.Count == 1
-            ? $"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}"
-            : $$"""
-                SELECT DISTINCT ON (pd.entry_id) {{columns}}
-                FROM {{table}} pd JOIN unnest({0}::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = pd.locale
-                WHERE {{where}}
-                ORDER BY pd.entry_id, chain.n
-                """;
-        // The reader's visibility after the fallback chain (as QuerySql.From reads it), with the read model's own rule
-        // (visibility_admits): a combined visibility ("members|staff", "members&staff") is admitted as the Query API
-        // admits it, not compared as one name.
-        reader ??= Reader.Anonymous;
-        if (reader.Filter is { } visible)
-        {
-            var seen = $"{{{parameters.Count}}}::text[]";
-            parameters.Add(visible.ToArray());
-            var admits = $"\"{bridge.Schema.Replace("\"", "\"\"", StringComparison.Ordinal)}\".visibility_admits";
-            sql = chain.Count == 1
-                ? $"{sql} AND (pd.visibility = ANY({seen}) OR {admits}(pd.visibility, {seen}))"
-                : $"SELECT {columns} FROM ({sql}) pd WHERE pd.visibility = ANY({seen}) OR {admits}(pd.visibility, {seen})";
-        }
+        // The reader's visibility applies after the fallback chain, as the Query API reads it.
+        var (sql, parameters) = bridge.Provider.Published(type, site, definition.FallbackChain(locale), (reader ?? Reader.Anonymous).Filter);
         // EF Core caches a compiled query by its expression, which doesn't include what the bridge read from the schema
         // (the field keys and whether a text field sorts by its stored key). The applied schema's hash, hashed again to
         // a fixed hex text, makes the cache key change when the applied or followed schema changes, as a schema plan
@@ -97,7 +66,7 @@ public static class AroniaQueryableExtensions
         var schemaHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{view.Schema.Hash}\n{view.StoredSchema.Hash}")));
         sql = $"{sql}\n/* aronia:schema:{schemaHash} */";
 #pragma warning disable EF1002
-        var documents = db.Set<PublishedDocument<T>>().FromSqlRaw(sql, [.. parameters]);
+        var documents = db.Set<PublishedDocument<T>>().FromSqlRaw(sql, parameters);
 #pragma warning restore EF1002
         return documents.AsNoTracking();
     }

@@ -94,6 +94,7 @@ export const STEPS = [
   e2e("sqlite", "e2e-sqlite.sh", ["ARONIA_E2E_SQLITE_CMS_PORT", "ARONIA_E2E_SQLITE_OTHER_PORT", "ARONIA_E2E_SQLITE_WEB_PORT",
     "ARONIA_E2E_SQLITE_HOOK_PORT", "ARONIA_E2E_SQLITE_PG_PORT"]),
   e2e("efcore", "e2e-efcore.sh", ["ARONIA_E2E_EF_PG_PORT", "ARONIA_E2E_EF_CMS_PORT"]),
+  e2e("efcore-sqlite", "e2e-efcore.sh", ["ARONIA_E2E_EF_SQLITE_CMS_PORT"], { env: { ARONIA_E2E_STORAGE: "sqlite" } }),
   e2e("template", "e2e-template.sh", [], { command: TEMPLATE_COMMAND, ports: templatePorts, nameLocks: ["e2e-template"] }),
   e2e("template-sqlite", "e2e-template.sh", [], {
     command: TEMPLATE_COMMAND, env: { ARONIA_E2E_STORAGE: "sqlite", ARONIA_E2E_TPL_ONLY: "razor" },
@@ -123,7 +124,7 @@ export const SELECTION_ROWS = [
   [/^src\/Aronia\.Core\/Sync\//, ["e2e-sync"], "sync"],
   [/^src\/Aronia\.Core\/(Hosting\/EnvironmentState\.cs|Media\/BlobStore\.cs)$/, ["e2e-sync"], "environment state and blobs"],
   [/^src\/Aronia\.Postgres\//, ["e2e-sync", "e2e-efcore"], "Postgres"],
-  [/^src\/Aronia\.Sqlite\//, ["e2e-sqlite", "e2e-template-sqlite"], "SQLite"],
+  [/^src\/Aronia\.Sqlite\//, ["e2e-sqlite", "e2e-template-sqlite", "e2e-efcore-sqlite"], "SQLite"],
   [/^src\/Aronia\.(Identity|Mcp)\//, ["e2e-mcp", "e2e-admin"], "identity/MCP"],
   [/^src\/Aronia\.(Admin(?:\.Demo)?|Assistant)\//, ["e2e-admin"], "admin/assistant"],
   [/^packages\/admin\//, ["e2e-admin"], "admin package"],
@@ -131,10 +132,12 @@ export const SELECTION_ROWS = [
   [/^(packages\/astro\/|templates\/|src\/Aronia\.Aspire\.Hosting\/)/, ["e2e-template", "e2e-template-sqlite"], "astro/template/Aspire"],
   [/^packages\/testing\//, ["e2e-testing"], "testing package"],
   [/^(src\/Aronia\.Razor[^/]*\/|packages\/razor\/)/, ["e2e-razor", "e2e-template-sqlite"], "Razor"],
-  [/^src\/Aronia\.EntityFrameworkCore\//, ["e2e-efcore"], "EF Core"],
+  [/^src\/Aronia\.EntityFrameworkCore\//, ["e2e-efcore", "e2e-efcore-sqlite"], "EF Core"],
+  [/^src\/Aronia\.EntityFrameworkCore\.Postgres\//, ["e2e-efcore"], "EF Core on Postgres"],
+  [/^src\/Aronia\.EntityFrameworkCore\.Sqlite\//, ["e2e-efcore-sqlite"], "EF Core on SQLite"],
   [/^(src\/Aronia\.Cli\/|packages\/aronia-cms\/|packaging\/)/, ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"], "CLI/packaging"],
   [/^samples\//, ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-sqlite"], "samples"],
-  [/^src\/.+\.csproj$|^src\/.+\/packages(?:\.aot)?\.lock\.json$/, ["e2e-aot", "e2e-template", "e2e-efcore"], "project/lock files"],
+  [/^src\/.+\.csproj$|^src\/.+\/packages(?:\.aot)?\.lock\.json$/, ["e2e-aot", "e2e-template", "e2e-efcore", "e2e-efcore-sqlite"], "project/lock files"],
   [/^src\/Aronia\.(Statistics|Search\.Vector|Blobs\.[^/]+|Media\.[^/]+|Testing)\//, [], "no extra E2E"],
   [/^src\/Aronia\//, [], "metapackage"],
   [/^tests\//, [], "tests"],
@@ -148,7 +151,7 @@ export const SELECTION_ROWS = [
   [/^scripts\/e2e-testing\.sh$/, ["e2e-testing"], "e2e-testing"],
   [/^scripts\/e2e-razor\.sh$/, ["e2e-razor"], "e2e-razor"],
   [/^scripts\/e2e-cli-dist\.sh$/, ["e2e-cli-dist"], "e2e-cli-dist"],
-  [/^scripts\/e2e-efcore\.sh$|^scripts\/e2e-efcore\//, ["e2e-efcore"], "e2e-efcore"],
+  [/^scripts\/e2e-efcore\.sh$|^scripts\/e2e-efcore\//, ["e2e-efcore", "e2e-efcore-sqlite"], "e2e-efcore"],
   [/^scripts\/e2e-template\.sh$/, ["e2e-template", "e2e-template-sqlite"], "e2e-template"],
   [/^scripts\/e2e-aot\.sh$/, ["e2e-aot"], "e2e-aot"],
   [/^scripts\/mcp-claude\.mjs$/, ["e2e-mcp", "e2e-admin", "e2e-aot"], "MCP helper"],
@@ -159,7 +162,7 @@ export const SELECTION_ROWS = [
   [/^scripts\/pack-npm\.mjs$/, ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"], "npm packaging helper"],
   [/^scripts\/packaging\.mjs$/, ["e2e-cli-dist"], "packaging helper"],
   [/^scripts\/build-retry\.sh$/, ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
-    "e2e-sqlite", "e2e-efcore", "e2e-template", "e2e-template-sqlite", "e2e-aot"], "build retry helper"],
+    "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", "e2e-template", "e2e-template-sqlite", "e2e-aot"], "build retry helper"],
   [/^scripts\/admin-demo-shots\.(sh|mjs)$/, ["admin-demo-shots"], "demo shots helper"],
 ];
 export const isEverythingPath = (p) => /^(Directory\.[^/]+|global\.json|nuget\.config|[^/]+\.slnx|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|tsconfig\.base\.json|src\/EmbeddedUi\.targets|scripts\/build-embedded-ui\.mjs|scripts\/gate.*)$/i.test(p);
@@ -211,7 +214,7 @@ const QUICK_DOTNET = ["dotnet-test-Aronia.Core.Tests", "dotnet-test-Aronia.Gener
   "openapi-current", "cli-reference-current", "codegen-check"];
 const QUICK_ROWS = [
   [/^(src\/Aronia\.(Core|GraphQL|Postgres|Sqlite)|tests\/Aronia\.(PropertyTests|TestModel|TestStorage))\//, ["dotnet-test-Aronia.PropertyTests-sqlite"], "content and storage"],
-  [/^(src\/Aronia\.(Postgres|EntityFrameworkCore|Search\.Vector|Testing)|tests\/Aronia\.TestStorage)\//, ["dotnet-test-Aronia.IntegrationTests"], "only Postgres has it"],
+  [/^(src\/Aronia\.(Postgres|EntityFrameworkCore(\.Postgres)?|Search\.Vector|Testing)|tests\/Aronia\.TestStorage)\//, ["dotnet-test-Aronia.IntegrationTests"], "only Postgres has it"],
   [/^(packages|samples|tests\/fixtures|docs\/openapi)\//, ["pnpm-test"], "read by the npm projects"],
   [/^samples\/web\//, ["codegen-check"], "generated front-end files"],
   [ADMIN_USES, ["storybook", "admin-demo-shots"], "admin dependency"],

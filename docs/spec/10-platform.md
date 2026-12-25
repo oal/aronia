@@ -1009,16 +1009,25 @@ M18-A's event handlers, and admin extensions later. What a module does today, fr
 
 ## EF Core beside Aronia
 
-It needs Postgres: `UseAronia` refuses a host on [SQLite storage](02-architecture.md#sqlite-storage).
+A host keeps its own tables beside Aronia's, often with EF Core ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)). The
+optional EF Core bridge (2026-12-08; on SQLite storage since 2026-12-25) lets such a DbContext refer to entries and read
+published content in the same statements. It reads Aronia's read model and writes nothing of Aronia's: entries change
+only through operations, and nothing of Aronia's ever appears in the app's migrations.
 
-A host keeps its own tables beside Aronia's in the same database (05: Aronia's live in their own schema), and often
-with EF Core ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)). The optional `Aronia.EntityFrameworkCore` package
-(2026-12-08) lets such a DbContext refer to entries and read published content in the same statements. It reads
-Aronia's read model and writes nothing of Aronia's: entries change only through operations, and the bridge's tables
-never appear in the app's migrations.
+There is a package for each storage, and `UseAronia` is on that provider's own options, so on the wrong provider it
+doesn't compile:
+
+| Package | Holds |
+| --- | --- |
+| `Aronia.EntityFrameworkCore` | What both share: `Published<T>`, `Field`, `Entry`, key history, the refusals. Both packages below bring it |
+| `Aronia.EntityFrameworkCore.Postgres` | `UseAronia` for `UseNpgsql`; the app's tables are in Aronia's database, in a schema of their own |
+| `Aronia.EntityFrameworkCore.Sqlite` | `UseAronia` for `UseSqlite`; the app's tables are in a file of their own ([below](#on-sqlite-storage)) |
 
 ```csharp
-builder.Services.AddDbContext<ShopDb>((sp, o) => o.UseNpgsql(connectionString).UseAronia(sp));
+// Postgres storage
+builder.Services.AddDbContext<ShopDb>((sp, o) => o.UseNpgsql(connectionString, x => x.UseAronia(sp)));
+// SQLite storage: the app's own file, never Aronia's
+builder.Services.AddDbContext<ShopDb>((sp, o) => o.UseSqlite("Data Source=data/shop.db", x => x.UseAronia(sp)));
 
 public sealed class Review
 {
@@ -1035,7 +1044,10 @@ var rows = await (
     select new { r.Rating, Heading = d.Field(a => a.Heading), Article = d.Entry }).ToListAsync();
 ```
 
-- **References on the app's rows.** `Ref<T>` maps to `uuid` (a scalar property, never a navigation). There is no
+What follows holds on both storages; where SQL is named, it is Postgres's, and [SQLite's part](#on-sqlite-storage) says
+what differs.
+
+- **References on the app's rows.** `Ref<T>` maps to `uuid`, on SQLite to lowercase uuid `TEXT` (a scalar property, never a navigation). There is no
   foreign key into Aronia's schema: deleting an entry is a lifecycle change it can be restored from, an entry created
   in a changeset is removed outright when the changeset drops it, and a database synced from another environment may
   lack the row. A row's reference to an entry that isn't published simply doesn't join.
@@ -1048,18 +1060,23 @@ var rows = await (
   fallback chain, each entry in the first locale of the chain it is live in (`DISTINCT ON`, as `QuerySql.From`); and
   only the visibilities the reader sees (`Reader.Anonymous` by default: public). A site the host doesn't serve, a
   locale the site lacks, or a type not allowed in the site (`[AllowedIn]`) is an `ArgumentException`. The type key is
-  inlined, so the planner matches the fields' partial indexes; site and locales are parameters. The context must use
-  Npgsql (`UseAronia` refuses another provider).
+  inlined, so the planner matches the fields' partial indexes; site and locales are parameters. A filter or sort on a
+  field through a fallback chain of several locales doesn't use the field's index: each entry's locale is chosen before
+  either applies. `UseAronia` refuses a host on the other storage when the context's options are built.
 - **`d.Field(x => x.Property)`** reads a field in a query as the read model's own expression,
   `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)` (defined by `Aronia.Postgres.DocumentSql`, which the schema plan's
   indexes and the Query API's listings use; the bridge builds the same expression as an EF Core SQL tree), with parameters written as the stored JSON, so
   filters and comparisons compare as the Query API's `where` and use the `aronia_f_{type}_{field}` indexes. A
   stored JSON null and a missing key both read as null (`== null`, `!= value`). It takes scalar fields (text, slug,
   number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
-  `<`, `>`, sorts, `Min` and `Max` on it are refused, as the Query API refuses them; the check runs on the translated
-  SQL, so a `let`, `??`, `CompareTo` or `Order()` that reaches one is refused too) and reference fields, which read
+  `<`, `>`, sorts, `Min`, `Max`, `Sum` and `Average` on it are refused, as the Query API refuses them, and so is any arithmetic,
+  cast or function in SQL (SQLite would compute with a float: 19.9 * 3 = 59.699999999999996); selecting it, null checks,
+  `Count`, `Distinct` and `GroupBy` stay. The check runs on every statement of the translated SQL (a split query's
+  collections and an `ExecuteUpdate`'s setters included), so a `let`, `??`, `CompareTo` or `Order()` that reaches one is
+  refused too. A decimal column of the app's own is never refused. Read the value and compute in memory) and reference fields, which read
   as the target's `Ref<T>` (for joins; not indexed). The value is the stored JSON, not text: string functions
-  (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) are refused, while `Contains` on a collection works.
+  (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) and `.Length` are refused, while `Contains` on a
+  collection works.
   Enums, lists, components, assets and rich text are refused when the query compiles (select `Entry`), and so is a
   lambda that casts the property to anything but its nullable form. The property names its field by the generator's
   rule (camel case), checked against the schema. Like the Query API's filters, it reads the current key; a field
@@ -1093,6 +1110,64 @@ var rows = await (
   reads what is stored under the key now (through the code manifest's upgrade), so on a host running an older model it
   can show another field's value. A document keeps no reference to its DbContext and reads `Entry` after the context is
   disposed.
+### On SQLite storage
+
+The app keeps its tables in a SQLite file of its own. The bridge attaches Aronia's file to each of the context's
+connections as `aronia`, **read-only**, so one statement joins the two.
+
+- **Why read-only.** A write transaction of EF Core's is `BEGIN IMMEDIATE`, which takes the write lock of every writable
+  attached file: attached for writing, the app's saves would stop the CMS's. Where the read-only attachment can't be had,
+  the bridge fails; there is no other way of attaching.
+- **The connection.** SQLite attaches read-only only on a connection opened with a `file:` name, so the bridge gives the
+  connection string one before the connection opens. A `SqliteConnection` the app opened itself with a plain path can
+  read the app's own tables only: the first query over content is refused, as it is after an interceptor of the app's has
+  changed the connection string back to a plain path.
+- **Before the host's first start** there is no file of Aronia's. The app and `dotnet ef` work without it (the bridge
+  neither makes nor changes it), and `Published<T>` says that there is no published content yet.
+- **Aronia's own file is refused** as the app's database.
+- **A file replaced while the host is stopped** (a restore) is read by the next host of the same process too: each host
+  that takes the file again makes the bridge attach it anew to the pooled connections.
+- **The same as on Postgres:** references, `Published<T>`, the fallback chain, the reader's visibility, `Field`, sorting
+  a `[Sortable]` text field by its language key, key history and the refusals. Ids, dates and instants are compared as
+  text, so the bridge writes parameters and constants as Aronia stores them. Empty values that come from content (a field,
+  or a published document's column that a join leaves empty, however computed: `??`, `?:`, arithmetic, `Max`, a subquery,
+  either side of a union) sort last ascending and first descending, as in the Query API and on Postgres.
+- **Content values never meet other text.** SQLite compares ids, instants, decimals and times as text, and the app's own
+  `Guid`, `DateTimeOffset`, `DateTime`, `decimal` and `TimeOnly` columns are written as EF Core writes them (uppercase ids,
+  `20.0`, another instant format), so `r.At == d.PublishedAt` would be false and `!=` true. Where the two would meet in SQL
+  the query is refused when it compiles (`NotSupportedException`, naming both): a comparison, a join, `Contains` over a
+  subquery, a list of columns or the app's JSON collection, `Union`/`Intersect`/`Except`, `??`, `?:`, the setter of
+  `ExecuteUpdate`, the predicate of `ExecuteDelete`, two content values of different forms (`PublishedAt` and a date-time
+  field), and a cast, `ToString()` or function on a content value (an id's text is the same, so it stays). Read the
+  content value first and pass it to the query as a variable (it is then written as the other side is), or read both and
+  compare in memory. Text that is the same on both still works: strings, booleans, numbers, `DateOnly` and `Ref<T>`
+  properties, one in a JSON column (`ToJson()`) too, as long as the column has no converter of your own (the check doesn't
+  look at those types' converters). A converter of your own on a `DateTimeOffset`, `decimal`, `TimeOnly`
+  or `Guid` column that writes Aronia's form compares; a `DateTime` column doesn't, whatever its converter writes, since
+  it meets an instant only through a cast.
+  - What is content is told by where a value comes from: a field, or a column traced through subqueries, unions and inline
+    tables to a published document. Where that can't be told, it counts as content. The app's own values are left as they
+    are, converters included, and a statement that reads no content isn't checked at all. In a query that does read it,
+    another form of id (a `Guid` cast to `Ref<T>`) can't meet a `Ref<T>` of the app's either; in a query that reads no
+    content, nothing stops it.
+  - The check is on the type mappings in every statement of the translated SQL, a split query's collections included. Raw
+    SQL isn't checked, nor is what you save with `SaveChanges` (it writes the value you read in your column's own form).
+- **What differs:**
+  - The app's own columns keep SQLite's order: empty values first ascending.
+  - A text field that isn't `[Sortable]` compares byte by byte, not by a database collation.
+  - A table is looked up in the app's file first, then in `aronia`. A name the app's file lacks (in raw SQL, or before a
+    migration) can read one of Aronia's tables, never write it.
+- **Limits:**
+  - One process, as [SQLite storage](02-architecture.md#sqlite-storage) has.
+  - The app's file isn't part of `storage.backup`: back it up yourself.
+  - The two files don't commit together: no transaction holds both the app's rows and a change to content.
+  - A read transaction the app holds open over content keeps Aronia's write-ahead log from being cut back.
+
+### On both storages
+
+- **The bridge's services.** The bridge writes and checks SQL through EF Core services of its own. A `ReplaceService` (or
+  an extension after `UseAronia`) that replaces the `IQueryTranslationPostprocessorFactory`, or on SQLite the
+  `IQuerySqlGeneratorFactory`, is refused by name by `Published<T>`, whatever the query reads.
 - **Not with native AOT** ([02](02-architecture.md#native-aot)): the bridge builds types and queries at runtime.
 - **Not in the bridge:** previews, routes and URLs, reference expansion, field fallback and cache tags are the Query
   API's (`QueryEngine` in process, or HTTP). A page rendered from a bridge query has no cache tags to revalidate by,
@@ -1114,7 +1189,8 @@ var rows = await (
   and a query with captured parameters changes with it. An `IQueryable` built before the plan and kept, then run
   again after it, still carries the old SQL: after a rename it returns 0 rows, so build the query again. A compiled
   query (`EF.CompileAsyncQuery`) also keeps the SQL it was built with until the process restarts.
-- The tests (`EntityFrameworkBridgeTests`) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
+- The tests (`EntityFrameworkBridgeTests` on Postgres and on SQLite, `Aronia.Sqlite.Tests`' `EntityFrameworkTests` for
+  what only SQLite does) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
   documents, that a field's filter uses its value index, a direct sort on a `[Sortable]` text field uses its key
   index, and a join from the app's rows uses `published_documents_key`; the sorting word fixtures in nb, sv and en
   match the Query API's listing for the same reader (ascending and descending, with nulls, paging, `ThenBy`, joins,
@@ -1122,9 +1198,10 @@ var rows = await (
   by their keys, and no sort key column is exposed; and null tests on JSON nulls, collections and joins between two
   `Published<T>`, the refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending, and
   queries rebuilt when a schema plan applied while the app runs adds `[Sortable]` or renames a field.
-  `scripts/e2e-efcore.sh` proves it end to end: an app from `dotnet new aronia` on the packed packages, migrated
-  with `dotnet ef`, read over its own endpoints (including a sorted `[Sortable]` text field) while content is
-  edited, published in a changeset, unpublished and renamed, and on a compiled model.
+  `scripts/e2e-efcore.sh` proves it end to end on both storages (`ARONIA_E2E_STORAGE=sqlite`): an app from
+  `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over its own endpoints (including a
+  sorted `[Sortable]` text field) while content is edited, published in a changeset, unpublished and renamed, with the
+  CMS publishing while the app writes, and on a compiled model.
 
 ## Statistics
 
