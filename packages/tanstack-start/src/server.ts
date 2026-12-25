@@ -205,7 +205,7 @@ export async function withRequest<S extends SchemaShape, T>(
     resolvedSite = site;
     if (perRequest) varyOnHost();
     const bound = cms.forSite(site as SiteOf<S>);
-    const client = (preview ? bound.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : bound.withVisitor(options.visitor ?? null)).withTags(tags);
+    const client = (preview ? bound.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)).withHints(true) : bound.withVisitor(options.visitor ?? null)).withTags(tags);
     return await run(client, preview?.session ?? null);
   } catch (error) {
     failed = !isRedirect(error) && !isNotFound(error);

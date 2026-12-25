@@ -7,10 +7,10 @@
     <header class="article-header">
         <Breadcrumbs />
         <p class="eyebrow">@Request.Words().Kind(Entry.Kind)</p>
-        <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
-        @if (Entry.Summary is not null)
+        <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading@Hint(a => a.Heading)</h1>
+        @if (Entry.Summary is not null || Request.Preview is not null)
         {
-            <p class="summary" @attributes="Edit(a => a.Summary)">@Entry.Summary</p>
+            <p class="summary" @attributes="Edit(a => a.Summary)">@Entry.Summary@Hint(a => a.Summary)</p>
         }
         <p class="byline">
             @if (Entry.Author is not null)
@@ -29,6 +29,7 @@
     <div class="article-layout @(Entry.FactBox is null ? null : "has-aside")">
         <div class="body prose" @attributes="Edit(a => a.Body)">
             <RichTextView Value="Entry.Body" Field="@nameof(Article.Body)" />
+            @Hint(a => a.Body)
         </div>
         <ComponentItem Value="Entry.FactBox" Field="@nameof(Article.FactBox)" />
     </div>

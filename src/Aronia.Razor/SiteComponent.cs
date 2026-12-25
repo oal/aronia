@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
 using Aronia.Content;
 using Aronia.Reading;
 
@@ -11,7 +12,7 @@ namespace Aronia.Razor;
 /// The entry (and where in it) that fields are addressed in for editing on the page: the page's entry, then each
 /// embedded component's place in it; a shared component's own entry, from its root.
 /// </summary>
-internal sealed record EditScope(Guid Entry, string Locale, string Prefix)
+internal sealed record EditScope(Guid Entry, string Locale, string Prefix, JsonObject? Hints = null)
 {
     public EditScope Inside(string field, string? key) => this with { Prefix = $"{Prefix}{TemplateNames.Field(field)}{(key is null ? "" : $"[k:{key}]")}." };
 
@@ -85,6 +86,42 @@ public abstract class SiteComponent : ComponentBase
     private protected IReadOnlyDictionary<string, object>? EditHere(LambdaExpression field) =>
         Request.Preview is null || Scope is not { } scope ? null : Attributes(scope.Address(TemplateNames.PathOf(field)));
 
+    /// <summary>
+    /// The placeholder hint of a field of an entry read in a listing: <c>@Hint(article, a =&gt; a.Heading)</c>. Null outside
+    /// a preview or when the entry's read has no hint for it.
+    /// </summary>
+    protected RenderFragment? Hint<T>(EntryRead<T> entry, Expression<Func<T, object?>> field) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return Request.Preview is null ? null : HintNode(entry.Document["sys"]?["hints"] as JsonObject, entry.Id, entry.Locale, "", field);
+    }
+
+    private protected RenderFragment? HintHere(LambdaExpression field) =>
+        Request.Preview is null || Scope is not { } scope ? null : HintNode(scope.Hints, scope.Entry, scope.Locale, scope.Prefix, field);
+
+    private static RenderFragment? HintNode(JsonObject? hints, Guid entry, string locale, string prefix, LambdaExpression field)
+    {
+        var path = TemplateNames.PathOf(field);
+        if (hints?[$"{entry}:{prefix}{path}"] is not JsonObject hint || (string?)hint["kind"] is not { Length: > 0 } kind ||
+            (string?)hint["label"] is not { } label || (string?)hint["placeholder"] is not { Length: > 0 } placeholder)
+        {
+            return null;
+        }
+        var address = Stega.Address(entry, locale, prefix + path);
+        return builder =>
+        {
+            builder.OpenElement(0, "span");
+            builder.AddAttribute(1, "class", "aronia-hint");
+            builder.AddAttribute(2, "data-aronia", address);
+            builder.AddAttribute(3, "data-aronia-hint", "");
+            builder.AddAttribute(4, "data-kind", kind);
+            builder.AddAttribute(5, "role", "note");
+            builder.AddAttribute(6, "aria-label", $"{label}: {placeholder}");
+            builder.AddContent(7, placeholder);
+            builder.CloseElement();
+        };
+    }
+
     private static Dictionary<string, object> Attributes(string address) => new(StringComparer.Ordinal) { ["data-aronia"] = address };
 }
 
@@ -102,6 +139,9 @@ public abstract class PageTemplate<T> : SiteComponent where T : class
 
     /// <summary>The attributes that make an element open a field in the admin's preview pane: <c>&lt;h1 @attributes="Edit(a => a.Heading)"&gt;</c>. Null outside a preview.</summary>
     protected IReadOnlyDictionary<string, object>? Edit(Expression<Func<T, object?>> field) => EditHere(field);
+
+    /// <summary>The placeholder hint of an empty field in preview: <c>@Hint(a =&gt; a.Heading)</c>. Null outside a preview or without one.</summary>
+    protected RenderFragment? Hint(Expression<Func<T, object?>> field) => HintHere(field);
 
     /// <summary>
     /// What the page is about, for search engines (docs/spec/07-frontend.md#structured-data): schema.org nodes with a
@@ -138,6 +178,9 @@ public abstract class ComponentView<T> : SiteComponent where T : IComponent
     /// component's fields are addressed in its own entry (<c>{id}:{locale}:headline</c>), which the admin opens.
     /// </summary>
     protected IReadOnlyDictionary<string, object>? Edit(Expression<Func<T, object?>> field) => EditHere(field);
+
+    /// <summary>The placeholder hint of an empty field in preview: <c>@Hint(b =&gt; b.Text)</c>. Null outside a preview or without one.</summary>
+    protected RenderFragment? Hint(Expression<Func<T, object?>> field) => HintHere(field);
 }
 
 /// <summary>The site's 404 page: a Razor component with <c>@inherits NotFoundTemplate</c>. Without one, visitors get a plain line of text.</summary>

@@ -19,11 +19,7 @@ export function NewsPage({ entry, page }: TemplateProps<Schema, "newsPage">) {
       <header className="page-header">
         <Breadcrumbs crumbs={page.breadcrumbs} locale={entry.locale} />
         <h1 {...editable(entry, "heading")}>{heading}</h1>
-        {intro !== null && (
-          <p className="summary" {...editable(entry, "intro")}>
-            {intro}
-          </p>
-        )}
+        {intro !== null && <p className="summary" {...editable(entry, "intro")}>{intro}</p>}
       </header>
       {articles.length > 0 ? (
         <ul className="cards">

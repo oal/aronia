@@ -62,18 +62,19 @@ public sealed partial record Story : IPage<Story>
     [Title]
     public required string Heading { get; init; }
 
-    [Searchable, Filterable, Sortable]
+    [Searchable, Filterable, Sortable, Display(Placeholder = "What the story is about")]
     public string? Intro { get; init; }
 
     [Invariant, Filterable, Sortable]
     public int Rank { get; init; }
 
+    [Display(Placeholder = "Write the story")]
     public RichText<ISection> Body { get; init; } = RichText<ISection>.Empty;
 
     [Invariant]
     public Ref<Person>? Author { get; init; }
 
-    [Invariant]
+    [Invariant, Display(Placeholder = "Add a picture")]
     public Asset<Image>? Hero { get; init; }
 
     public Link? More { get; init; }
@@ -143,13 +144,14 @@ public interface ISection : IComponent;
 public sealed partial record Banner : ISection
 {
     /// <summary>Per locale as a shared entry, so a page in another locale can show its fallback.</summary>
-    [Title, Localized]
+    [Title, Localized, Display(Placeholder = "Say it in the banner")]
     public string? Text { get; init; }
 }
 
 [Component("quote")]
 public sealed partial record Quote : ISection
 {
+    [Display(Placeholder = "A quotation")]
     public string? Text { get; init; }
 
     public Ref<Person>? By { get; init; }

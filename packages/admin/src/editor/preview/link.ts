@@ -31,10 +31,12 @@ export function previewOrigin(template: string): string | null {
 export interface PreviewLinkOptions {
   /**
    * A picture of the page (`static=1` in the fragment): the frame's bridge opens no stream and its overlay draws nothing and
-   * says nothing, so many frames don't hold the site's connections (over HTTP/1.1 a browser allows a host six). An overlay
-   * that predates it ignores it, and the frame is live.
+   * says nothing (and hides hints), so many frames don't hold the site's connections (over HTTP/1.1 a browser allows a host
+   * six). An overlay that predates it ignores it, and the frame is live.
    */
   static?: boolean;
+  /** A comparison frame (`compare=1`): its overlay compares and hides hints. */
+  compare?: boolean;
 }
 
 /**
@@ -65,6 +67,7 @@ export function previewLink(
     ...(adminOrigin !== null ? [`admin=${encodeURIComponent(adminOrigin)}`] : []),
     ...(slot !== null ? [`slot=${slot}`] : []),
     ...(options.static === true ? ["static=1"] : []),
+    ...(options.compare === true ? ["compare=1"] : []),
   ];
   if (extra.length > 0) {
     const hash = url.hash.replace(/^#/, "");

@@ -326,12 +326,15 @@ internal static class QueryEndpoints
         var scopes = context.RequestServices.GetRequiredService<Aronia.Reading.ReadScopes>();
         var site = scopes.Site(siteId);
         var access = await context.RequestServices.GetRequiredService<IQueryAccess>().AuthorizeAsync(context, site.Id).ConfigureAwait(false);
-        var scope = await scopes.CreateAsync(site, access, StegaRequested(context), context.RequestAborted, FrontEndAssetUrls.For(context)).ConfigureAwait(false);
+        var scope = await scopes.CreateAsync(site, access, StegaRequested(context), context.RequestAborted, FrontEndAssetUrls.For(context), HintsRequested(context)).ConfigureAwait(false);
         return scope with { RateKeys = RateLimiting.CountedKeys(context) };
     }
 
     /// <summary>The request header that asks for stega marks (docs/spec/06-api.md#stega-marks), and the response's answer.</summary>
     public const string StegaHeader = "Aronia-Stega";
+
+    /// <summary>The request header that asks for field hints (docs/spec/06-api.md#field-hints), and the response's answer.</summary>
+    public const string HintsHeader = "Aronia-Hints";
 
     /// <summary>
     /// Whether the request asks for stega marks; the scope gives them where the host serves them (<c>Aronia:Preview:Stega</c>)
@@ -339,6 +342,13 @@ internal static class QueryEndpoints
     /// </summary>
     private static bool StegaRequested(HttpContext context) =>
         context.Request.Headers[StegaHeader].ToString().Trim() == "1";
+
+    /// <summary>
+    /// Whether the request asks for field hints; the scope gives them only to a preview read
+    /// (<see cref="ReadScope.Hints"/>), so the header means nothing on a published read.
+    /// </summary>
+    private static bool HintsRequested(HttpContext context) =>
+        context.Request.Headers[HintsHeader].ToString().Trim() == "1";
 
     /// <summary>
     /// What a Query API response varies on: <c>Authorization</c>, and the visitor's groups when the request names them
@@ -352,6 +362,14 @@ internal static class QueryEndpoints
     {
         context.Response.Headers[StegaHeader] = "on";
         context.Response.Headers.Vary = VaryOn(context) + ", " + StegaHeader;
+    }
+
+    /// <summary>A response with field hints says so (<c>Aronia-Hints: on</c>) and varies by the header that asked for them.</summary>
+    internal static void MarkHints(HttpContext context)
+    {
+        context.Response.Headers[HintsHeader] = "on";
+        var vary = context.Response.Headers.Vary.ToString();
+        context.Response.Headers.Vary = vary.Length > 0 ? vary + ", " + HintsHeader : VaryOn(context) + ", " + HintsHeader;
     }
 
     /// <summary>
@@ -384,7 +402,7 @@ internal static class QueryEndpoints
         AddSearchApproximateWarning(meta, result.SearchApproximate);
         AddMeta(meta, result.Meta);
         body["meta"] = meta;
-        await WriteBodyAsync(context, options, body, tags, cacheControl, stega: scope.Stega).ConfigureAwait(false);
+        await WriteBodyAsync(context, options, body, tags, cacheControl, stega: scope.Stega, hints: scope.Hints).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -517,13 +535,17 @@ internal static class QueryEndpoints
 
     /// <summary>Writes a JSON body with its cache tags, <c>Cache-Control</c> and a strong ETag (304 on a match).</summary>
     internal static async Task WriteBodyAsync(HttpContext context, QueryOptions options, JsonObject body, IReadOnlyList<string> tags, string cacheControl,
-        string contentType = "application/json", bool conditional = true, bool stega = false)
+        string contentType = "application/json", bool conditional = true, bool stega = false, bool hints = false)
     {
         var response = context.Response;
         WriteTags(context, options, tags);
         if (stega)
         {
             MarkStega(context);
+        }
+        if (hints)
+        {
+            MarkHints(context);
         }
         var buffer = new System.Buffers.ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer, AroniaJson.WriterOptions))
@@ -702,7 +724,7 @@ internal static class BatchEndpoint
         QueryEndpoints.AddOverlayWarning(context, batchMeta, items.Select(i => i.Scope?.Cache).OfType<QueryCache>().Distinct().Sum(c => c.OverlayLeftOut));
         body["meta"] = batchMeta;
         await QueryEndpoints.WriteBodyAsync(context, options, body, merged, QueryEndpoints.CacheControl(options, storable, preview, personal),
-            stega: items.Any(i => i.Scope?.Stega == true)).ConfigureAwait(false);
+            stega: items.Any(i => i.Scope?.Stega == true), hints: items.Any(i => i.Scope?.Hints == true)).ConfigureAwait(false);
     }
 }
 

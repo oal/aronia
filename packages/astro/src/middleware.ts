@@ -427,7 +427,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         unknownHost = error;
         added.set("Cache-Control", "no-store");
       }
-      const client = (session ? bound.withToken(session.token).withStega(stega) : bound.withVisitor(visitor)).withTags(tags);
+      const client = (session ? bound.withToken(session.token).withStega(stega).withHints(true) : bound.withVisitor(visitor)).withTags(tags);
       setAronia(context.locals, { client, preview: session?.session ?? null, page: null, tags, url, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
       let response: Response;
       try {

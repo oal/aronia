@@ -42,6 +42,40 @@ public sealed class SchemaPlannerTests
     }
 
     [Fact]
+    public void Changing_only_editor_metadata_plans_nothing()
+    {
+        var metadata = TestSchemas.With("sha256:metadata", (
+            """{ "key": "summary", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },""",
+            """{ "key": "summary", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "label": "Summary", "placeholder": "Say what it's about", "readOnly": true },"""));
+
+        Assert.Empty(SchemaPlanner.Plan(metadata, TestSchemas.Schema).Steps);
+        Assert.Empty(SchemaPlanner.Plan(TestSchemas.Schema, metadata).Steps);
+        Assert.True(SchemaPlanner.Plan(metadata, metadata).IsEmpty);
+    }
+
+    [Fact]
+    public void Changing_only_editor_metadata_on_a_plain_object_field_plans_nothing()
+    {
+        var before = Holding("a:Link", "Link label");
+        var after = Edited(before, """{ "label": "Label", "placeholder": "Hint", "hidden": true, "stega": false, "readOnly": true }""", "Link.label");
+
+        Assert.Empty(SchemaPlanner.Plan(before, after).Steps);
+        Assert.Empty(SchemaPlanner.Plan(after, before).Steps);
+    }
+
+    [Fact]
+    public void A_renamed_field_still_looks_like_its_replacement_when_only_editor_metadata_changed()
+    {
+        var newer = TestSchemas.With("sha256:newer", (SummaryField, SummaryField
+            .Replace("\"summary\"", "\"excerpt\"", StringComparison.Ordinal)
+            .Replace("\"builtIn\": false", "\"builtIn\": false, \"label\": \"Excerpt\", \"placeholder\": \"Say what it's about\", \"readOnly\": true", StringComparison.Ordinal)));
+
+        var prune = SchemaPlanner.Plan(TestSchemas.Schema, newer).Steps.Single(s => s.Kind == SchemaStepKind.Prune);
+
+        Assert.Contains("if 'article.excerpt' is this field renamed", prune.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Without_a_title_field_other_text_fields_rebuild_the_titles()
     {
         // No [Title]: an entry is named by its first text field with a value, so another text field (or one hidden from

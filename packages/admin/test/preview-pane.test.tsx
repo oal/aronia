@@ -243,7 +243,7 @@ describe("the preview pane", () => {
     expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox");
     const created = fake.calls.find((c) => pathOf(c) === `${BASE}/preview-tokens`);
-    expect(created?.body).toEqual({ site: "main", shared: true });
+    expect(created?.body).toEqual({ site: "main", shared: true, language: "en" });
     // The inspector's tabs: the form, problems and the entry's details; the preview's controls are labelled.
     const inspector = screen.getByRole("tablist", { name: "Fields, problems and details" });
     expect(within(inspector).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Fields", "Problems", "Details"]);
@@ -842,8 +842,10 @@ describe("the preview pane", () => {
   });
 
   it("speaks Norwegian", async () => {
-    await open(host(), `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
+    const fake = host();
+    await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
     const iframe = await frame();
+    expect(fake.calls.find((c) => pathOf(c) === `${BASE}/preview-tokens`)?.body).toMatchObject({ site: "main", shared: true, language: "nb" });
     expect(iframe.title).toBe("Forhåndsvisning av Hello");
     expect(screen.getByRole("toolbar", { name: "Kontroller for forhåndsvisningen" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Last forhåndsvisningen på nytt" })).toBeTruthy();

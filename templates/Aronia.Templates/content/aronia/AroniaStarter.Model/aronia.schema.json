@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:3201faff1e4804dc12b49df5657e308c9feecc8b7a650a2b0bd8c7de644435e9",
+  "hash": "sha256:0ba899ae38ce7b7b4db5718d75bbf5b0742b74a073a4d4ec51934748be7825e1",
   "sites": [
     {
       "id": "main",
@@ -125,7 +125,8 @@
           "constraints": {
             "maxLength": 120
           },
-          "builtIn": false
+          "builtIn": false,
+          "placeholder": "Give it a heading"
         },
         {
           "key": "summary",
@@ -138,7 +139,8 @@
           "constraints": {
             "maxLength": 300
           },
-          "builtIn": false
+          "builtIn": false,
+          "placeholder": "Say what it's about in a sentence or two"
         },
         {
           "key": "body",
@@ -155,7 +157,8 @@
             "content": []
           },
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "placeholder": "Start writing, or type / for headings, lists and quotes"
         }
       ]
     },

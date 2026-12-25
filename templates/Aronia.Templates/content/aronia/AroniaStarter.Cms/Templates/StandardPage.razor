@@ -4,10 +4,11 @@
 
 <PageHead Description="@Entry.Summary" />
 <article>
-    <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading</h1>
-    @if (Entry.Summary is not null)
+    <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading@Hint(p => p.Heading)</h1>
+    @if (Entry.Summary is not null || Request.Preview is not null)
     {
-        <p class="summary" @attributes="Edit(p => p.Summary)">@Entry.Summary</p>
+        <p class="summary" @attributes="Edit(p => p.Summary)">@Entry.Summary@Hint(p => p.Summary)</p>
     }
     <RichTextView Value="Entry.Body" Field="@nameof(Entry.Body)" Class="body" />
+    @Hint(p => p.Body)
 </article>

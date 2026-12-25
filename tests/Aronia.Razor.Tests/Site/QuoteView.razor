@@ -1,3 +1,3 @@
 @inherits ComponentView<Quote>
 @attribute [Include(nameof(Quote.By))]
-<blockquote @attributes="Edit(q => q.Text)">@Value.Text (@Value.By?.Entry?.Name)</blockquote>
+<blockquote @attributes="Edit(q => q.Text)">@Value.Text (@Value.By?.Entry?.Name)@Hint(q => q.Text)</blockquote>

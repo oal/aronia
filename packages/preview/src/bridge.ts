@@ -451,6 +451,8 @@ export function readPatch(data: unknown): PatchMessage | null {
 // after a short delay (passing over doesn't flash) and fading in and out; a region holding others (a list, an item) is
 // outlined fainter, unless it is the one highlighted (as specific as the resting rule's transparent outline, or it wins). Transitions start a moment after mounting, so the outlines don't fade out on load. The badge's link
 // is the exception (`!important`): most sites colour every `a`, for their own background, not the badge's.
+const HIDE_HINTS_STYLE = ".aronia-hint{display:none!important}";
+
 const OVERLAY_STYLE = `@layer aronia{
 html[data-aronia-overlay] [data-aronia]{cursor:pointer;outline:var(--aronia-region-width,2px) var(--aronia-region-style,solid) transparent;outline-offset:var(--aronia-region-offset,4px)}
 html[data-aronia-overlay][data-aronia-settled] [data-aronia]{transition:outline-color var(--aronia-region-fade-out,.25s) ease-out}
@@ -481,6 +483,10 @@ html[data-aronia-overlay] [data-aronia-editing],html[data-aronia-overlay] [data-
 #aronia-regions>.aronia-compare-outline[data-fallback][data-current]{background-color:transparent}
 #aronia-regions>.aronia-compare-label{outline:none;padding:.1em .45em;border-radius:3px;background:var(--aronia-compare-after-color,#0f766e);color:#fff;font:600 11px/1.4 system-ui,sans-serif;white-space:nowrap}
 #aronia-regions>.aronia-compare-label[data-style=dashed]{background:var(--aronia-compare-before-color,#b45309)}
+.aronia-hint{display:inline-block;max-width:100%}
+.aronia-hint:not([data-aronia-editing]){color:var(--aronia-hint-color,currentColor);font-style:italic;text-decoration:underline dashed;text-decoration-thickness:1px;text-underline-offset:.18em;-webkit-user-select:none;user-select:none}
+.aronia-hint[data-kind=asset],.aronia-hint[data-kind=components]{display:flex;align-items:center;justify-content:center;min-height:var(--aronia-hint-height,8rem);padding:.5em;border:1px dashed var(--aronia-hint-border,currentColor);border-radius:var(--aronia-hint-radius,6px);text-align:center;text-decoration:none}
+html[data-aronia-compare] .aronia-hint{display:none!important}
 #aronia-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (prefers-reduced-motion:reduce){#aronia-regions>div{transition:none!important}}
 #aronia-preview-badge{position:fixed;z-index:2147483647;right:12px;bottom:12px;display:flex;gap:.6em;align-items:center;
@@ -508,20 +514,31 @@ export function describeStack(session: Pick<PreviewSession, "shared" | "changese
 export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const doc = options.document ?? document;
   const win = doc.defaultView ?? window;
+  const root = doc.documentElement;
   // The frame's slot (the admin's pane): every request the page makes names it (the transport), so it reads its own
   // layer; the selector cookie, pointed at it on load and on every interaction, covers a load nothing could name.
   const slot = claimPreviewSlot(doc);
   const uninstall = installSlotTransport(doc);
   // A static frame (a picture of the page, M24): its requests still name its slot, nothing is drawn, and it says only that
-  // it is there (once, to an admin origin the host confirms), so the admin knows the site keeps its frames apart.
+  // it is there (once, to an admin origin the host confirms), so the admin knows the site keeps its frames apart. Its
+  // sheet hides the hints the page may have been rendered with (hints aren't in a picture).
   if (isStatic(doc)) {
+    const hide = doc.createElement("style");
+    hide.textContent = HIDE_HINTS_STYLE;
+    doc.head.appendChild(hide);
     const at = options.adminOrigin !== undefined ? options.adminOrigin : (options.session.adminOrigin ?? null);
     if (win.parent !== win && typeof at === "string" && at.length > 0) {
       const ready: ReadyMessage = { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: withoutSlotParam(win.location.pathname + win.location.search), features: [...STATIC_FEATURES] };
       win.parent.postMessage(ready, at);
     }
-    return uninstall;
+    return () => {
+      uninstall();
+      hide.remove();
+    };
   }
+  // A comparison frame (`compare=1`): its sheet hides the hints (changed regions are outlined instead).
+  const comparingFrame = readSlotState(win)?.compare === true;
+  if (comparingFrame) root.setAttribute("data-aronia-compare", "");
   const claim = () => void claimPreviewSlot(doc);
   const style = doc.createElement("style");
   style.textContent = OVERLAY_STYLE;
@@ -700,7 +717,6 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
 
   // Regions show on hover only where clicking one does something: in the admin's pane, or standing alone while Alt is
   // held (Alt-click copies the command). A preview tab of its own looks like the site otherwise.
-  const root = doc.documentElement;
   const showRegions = (on: boolean) => {
     if (on) root.setAttribute("data-aronia-overlay", linked ? "linked" : "alt");
     else root.removeAttribute("data-aronia-overlay");
@@ -934,6 +950,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     if (editing !== null || pointing) return false;
     const target = editTargetAt(element, event);
     if (!target) return false;
+    if (target.placeholder === true) memory.rememberHint(target.node, target.element);
     const address = patchAddress(target.ref.entry, fields?.locale ?? null, target.ref.path);
     const release = holdRefreshes(doc);
     const edit = new InPlaceEdit({
@@ -1650,6 +1667,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     win.cancelAnimationFrame(settle);
     if (outlineFrame !== null) win.cancelAnimationFrame(outlineFrame);
     root.removeAttribute("data-aronia-settled");
+    if (comparingFrame) root.removeAttribute("data-aronia-compare");
     for (const type of ["pointerdown", "keydown"] as const) doc.removeEventListener(type, claim, true);
     win.removeEventListener("focus", claim);
     win.removeEventListener("pageshow", claim);

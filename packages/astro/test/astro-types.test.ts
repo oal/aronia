@@ -26,7 +26,21 @@ describe("the .astro components' frontmatter", () => {
         const source = readFileSync(join(components, name), "utf8");
         const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source)?.[1];
         if (frontmatter === undefined) throw new Error(`${name} has no frontmatter`);
-        const props = /^\s*(?:export\s+)?(?:type|interface)\s+Props\s*</m.test(frontmatter) ? "Props<any, any, any>" : "Props";
+        const declaration = /^\s*(?:export\s+)?(?:type|interface)\s+Props\s*</m.exec(frontmatter);
+        let count = 0;
+        if (declaration !== null) {
+          count = 1;
+          let depth = 0;
+          for (let i = declaration.index + declaration[0].length; i < frontmatter.length; i++) {
+            const ch = frontmatter[i];
+            if (ch === "<") depth++;
+            else if (ch === ">") {
+              if (depth === 0) break;
+              depth--;
+            } else if (ch === "," && depth === 0) count++;
+          }
+        }
+        const props = count === 0 ? "Props" : `Props<${Array(count).fill("any").join(", ")}>`;
         const globals = `declare const Astro: { props: ${props}; locals: any };\ndeclare const Fragment: any;\n`;
         writeFileSync(join(dir, `${name.slice(0, -".astro".length)}.ts`), `${frontmatter}\n${globals}`);
       }

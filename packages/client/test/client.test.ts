@@ -539,6 +539,19 @@ describe("resolve", () => {
     expect(new URL(calls[0]!.url).searchParams.get("path")).toBe("/a");
   });
 
+  it("asks for field hints with a token only, and keeps a hinted read apart from a plain one", async () => {
+    const { impl, calls } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+
+    await cms.withToken("arp_preview").withHints(true).resolve("/a");
+    await cms.withHints(true).resolve("/b");
+    await cms.withToken("arp_preview").withHints(false).resolve("/c");
+    await cms.withToken("arp_preview").withHints(true).resolve("/d");
+
+    expect(calls.map((c) => c.headers["aronia-hints"] ?? null)).toEqual(["1", null, null, "1"]);
+    expect(calls.map((c) => c.headers["aronia-stega"] ?? null)).toEqual([null, null, null, null]);
+  });
+
   it("describes queries logically, so batches encode them without URLs", () => {
     const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema });
     const query = cms.q.resolve("/en/news/hello");

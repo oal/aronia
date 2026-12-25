@@ -5,7 +5,7 @@
 // person goes to inside the frame, and the device widths drawn and scaled to fit. Holds no rule.
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useApp } from "../../app.js";
+import { useApp, useUiLanguage } from "../../app.js";
 import type { PreviewPlace } from "../../api.js";
 import { PREVIEW_SUPPORT, supportKey } from "./support.js";
 import { DEVICE_PIXELS, TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
@@ -48,11 +48,11 @@ function renewIn(expiresAt: string | null | undefined): number | false {
  */
 export type PreviewTokenKind = "layer" | "published" | "before" | "after";
 
-/** The preview.createToken input for a kind of token. */
-function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKind) {
-  if (kind === "published") return { site, published: true };
-  if ((kind === "before" || kind === "after") && changeset) return { site, versions: { changeset, side: kind } };
-  return changeset ? { site, changesets: [changeset] } : { site, shared: true };
+/** The preview.createToken input for a kind of token, in the admin's shown language. */
+function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKind, language: string) {
+  if (kind === "published") return { site, published: true, language };
+  if ((kind === "before" || kind === "after") && changeset) return { site, versions: { changeset, side: kind }, language };
+  return changeset ? { site, changesets: [changeset], language } : { site, shared: true, language };
 }
 
 /**
@@ -62,10 +62,11 @@ function tokenInput(site: string, changeset: string | null, kind: PreviewTokenKi
  */
 export function usePreviewToken(site: string, changeset: string | null, kind: PreviewTokenKind = "layer") {
   const { api } = useApp();
+  const language = useUiLanguage();
   return useQuery({
-    queryKey: ["preview-token", site, kind === "published" ? null : changeset, kind],
+    queryKey: ["preview-token", site, kind === "published" ? null : changeset, kind, language],
     queryFn: async () => {
-      const created = await api.call("preview.createToken", tokenInput(site, changeset, kind));
+      const created = await api.call("preview.createToken", tokenInput(site, changeset, kind, language));
       return { secret: created.secret, expiresAt: created.token.expiresAt };
     },
     retry: false,
@@ -147,6 +148,8 @@ export interface PreviewFrameOptions {
   slotSuffix?: string;
   /** The person scrolled the page (`aronia:scroll`, from an overlay that compares; M24): where it is now. */
   onScroll?: (position: ScrollPosition) => void;
+  /** The frame is one side of a comparison (`compare=1`): its overlay hides hints. */
+  compare?: boolean;
 }
 
 /**
@@ -154,7 +157,7 @@ export interface PreviewFrameOptions {
  * ref the iframe takes, Reload and the link for a new tab. A new token keeps the page the frame shows; a new `start`
  * the frame already shows (the person went there, and the caller followed) keeps the frame as it is.
  */
-export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, published = false, versions = null, slotSuffix = "", onScroll }: PreviewFrameOptions) {
+export function usePreviewFrame({ channel, template, site, changeset, linkLocale, start, startPending = false, onFocus, onFollow, onShowing, fields = null, onEdit, onPageLoad, onPoint, onRegion, published = false, versions = null, slotSuffix = "", onScroll, compare = false }: PreviewFrameOptions) {
   const { resolvePreview, checkPreview } = useApp();
   const token = usePreviewToken(site, changeset, versions ?? (published ? "published" : "layer"));
   const [showing, setShowing] = useState<string | null>(null);
@@ -189,7 +192,7 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
   // claim settled, so the first frame never loads with a slot a duplicated tab copied from a live one.
   const tabSlot = useSyncExternalStore(TAB_SLOT.subscribe, () => TAB_SLOT.settled);
   const slot = tabSlot === null ? null : `${tabSlot}${slotSuffix}`;
-  const src = secret && linkPath.current && slot !== null ? previewLink(template, secret, linkPath.current, window.location.origin, slot, linkLocale) : null;
+  const src = secret && linkPath.current && slot !== null ? previewLink(template, secret, linkPath.current, window.location.origin, slot, linkLocale, compare ? { compare: true } : {}) : null;
 
   const onFocusRef = useRef(onFocus);
   onFocusRef.current = onFocus;

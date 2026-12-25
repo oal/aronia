@@ -928,3 +928,31 @@ describe("stega marks in the admin's pane (M17-A)", () => {
     expect([head.title, head.description]).toEqual(["Home", "About"]);
   });
 });
+
+describe("field hints in preview", () => {
+  const asked: (string | null)[] = [];
+  /** The CMS, confirming the admin's preview and recording whether content reads ask for hints. */
+  const hintCms: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (new URL(request.url).pathname === "/api/query/v1/preview") {
+      if (request.headers.get("authorization") !== `Bearer ${token}`) return cms(input, init);
+      return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null });
+    }
+    if (!/^\/api\/query\/v1\/sites\/[^/]+$/.test(new URL(request.url).pathname)) asked.push(request.headers.get("aronia-hints"));
+    return cms(input, init);
+  };
+  const hintClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: hintCms });
+
+  it("asks for hints on every preview read, including a tab of its own, and never on a published read", async () => {
+    const run = async (cookie: string | null) => {
+      const middleware = aroniaMiddleware(hintClient, { baseUrl: "https://cms.example.com", fetch: hintCms, revalidateSecret: "", cache: null });
+      const context = contextFor(new Request("https://www.example.com/", cookie ? { headers: { cookie } } : {}));
+      await middleware(context, () => page(context));
+    };
+    asked.length = 0;
+    await run(`aronia_preview=${token}; aronia_preview_admin=${encodeURIComponent("https://cms.example.com")}`);
+    await run(`aronia_preview=${token}`);
+    await run(null);
+    expect(asked).toEqual(["1", "1", null]);
+  });
+});

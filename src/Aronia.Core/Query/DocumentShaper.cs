@@ -23,6 +23,7 @@ public sealed record ShapeRequest(DocumentHit Hit, Selection Selection, string R
 internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, CancellationToken ct)
 {
     private readonly List<string> _tags = [];
+    private readonly HashSet<(JsonObject Parent, string Key)>? _removed = scope.Hints ? new() : null;
 
     public IReadOnlyList<string> Tags => _tags;
 
@@ -448,6 +449,10 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             if (node.Document["sys"] is JsonObject sys)
             {
                 sys["requestedLocale"] = node.RequestedLocale;
+                if (scope.Hints && node.Type is { } hintType)
+                {
+                    sys["hints"] = HintMarker.Hints(Schema, hintType, node.Fields, node.Hit.EntryId, scope.Reader, scope.PreviewLanguage, _removed, node.Selection);
+                }
             }
         }
     }
@@ -529,6 +534,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         {
             RestrictedAssets = scope.RestrictedAssets, Whole = expanded is { Count: > 0 } ? field => expanded.Contains(field.Key) : null,
             PlainRichText = plain is { Count: > 0 } ? plain.Contains : null, Budget = _budget,
+            Removed = _removed is null ? null : (parent, key) => _removed.Add((parent, key)),
         }, ct).ConfigureAwait(false);
     }
 

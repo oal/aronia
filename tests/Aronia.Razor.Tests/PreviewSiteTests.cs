@@ -288,6 +288,100 @@ public sealed class PreviewSiteTests
         Assert.False(await MissedAsync(host, "slot=" + Slot, cookie, await RenderedAtAsync()));
     }
 
+    [Fact]
+    public async Task Hints_render_in_preview_from_the_page_document_and_not_published()
+    {
+        await using var host = await StartAsync();
+        var token = await TokenAsync(host);
+
+        // An empty story: its Intro, Body (rich text) and Hero (asset) hint in preview, in the page document's language.
+        var entered = await EnterAsync(host, token, "/en/chutney");
+        var page = await host.GetAsync(entered.Header("Location")!, headers: [Cookie(entered), ("Sec-Fetch-Dest", "iframe")]);
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        foreach (var (path, kind, label, text) in new[] { ("intro", "text", "Intro", "What the story is about"), ("body", "richText", "Body", "Write the story"), ("hero", "asset", "Hero", "Add a picture") })
+        {
+            var hint = Regex.Match(page.Text, $"<span class=\"aronia-hint\" data-aronia=\"{Id("chutney")}:en:{path}\" data-aronia-hint=\"\" data-kind=\"{kind}\" role=\"note\" aria-label=\"{label}: {text}\">{text}</span>");
+            Assert.True(hint.Success, $"{path}: {page.Text[(page.Text.IndexOf("aronia-hint", StringComparison.Ordinal) is var at and >= 0 ? Math.Max(0, at - 80) : 0)..][..Math.Min(500, page.Text.Length)]}");
+        }
+        Assert.DoesNotContain("style=", page.Text.Substring(page.Text.IndexOf("aronia-hint", StringComparison.Ordinal) - 100, 400), StringComparison.Ordinal);
+
+        // A draft shared banner with an empty text hints in its own entry and of the page's map through ComponentView.
+        await host.EditAsync("shared", new JsonObject { ["text"] = "" });
+        var home = await host.GetAsync("/en?aronia_slot=" + Slot, headers: [("Cookie", $"aronia_preview_s_{Slot}={token}; aronia_preview_admin_s_{Slot}={Uri.EscapeDataString(Admin)}"), ("Sec-Fetch-Dest", "iframe")]);
+        Assert.Contains($"<span class=\"aronia-hint\" data-aronia=\"{Id("shared")}:en:text\" data-aronia-hint=\"\" data-kind=\"text\" role=\"note\" aria-label=\"Text: Say it in the banner\">Say it in the banner</span>", home.Text, StringComparison.Ordinal);
+
+        // A draft rich text with an empty component hints at its place in the field through RichTextView.
+        await host.EditAsync("jam", new JsonObject
+        {
+            ["body"] = new JsonObject
+            {
+                ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                ["content"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "component",
+                    ["attrs"] = new JsonObject { ["key"] = "q", ["componentType"] = "quote", ["fields"] = new JsonObject { ["text"] = "" } },
+                }),
+            },
+        });
+        var story = await host.GetAsync("/en/jam?aronia_slot=" + Slot, headers: [("Cookie", $"aronia_preview_s_{Slot}={token}"), ("Sec-Fetch-Dest", "iframe")]);
+        Assert.Contains($"<span class=\"aronia-hint\" data-aronia=\"{Id("jam")}:en:body[k:q].text\" data-aronia-hint=\"\" data-kind=\"text\" role=\"note\" aria-label=\"Text: A quotation\">A quotation</span>", story.Text, StringComparison.Ordinal);
+
+        // Published pages carry no hint markup at all, and a plain preview read without a token asks for none.
+        var published = await host.GetAsync("/en/chutney");
+        Assert.DoesNotContain("aronia-hint", published.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-aronia-hint", published.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_shared_banner_dropped_from_a_changeset_only_preview_is_not_hinted_as_an_empty_body()
+    {
+        await using var host = await StartAsync();
+        var changeset = (string)(await host.SendAsync("changesets", new JsonObject { ["title"] = "Shared banner only" })).Json["id"]!;
+        var token = (string)(await host.SendAsync("preview-tokens", new JsonObject
+        {
+            ["site"] = "main",
+            ["changesets"] = new JsonArray(changeset),
+        })).Json["secret"]!;
+        var entered = await EnterAsync(host, token, "/en/chutney");
+        var cookie = Cookie(entered);
+        var body = $"<span class=\"aronia-hint\" data-aronia=\"{Id("chutney")}:en:body\"";
+        var before = await host.GetAsync(entered.Header("Location")!, headers: [cookie, ("Sec-Fetch-Dest", "iframe")]);
+        Assert.Contains(body, before.Text, StringComparison.Ordinal);
+
+        // A shared banner only in the shared draft, and a changeset whose story body holds only it.
+        var banner = (string)(await host.SendAsync("entries", new JsonObject
+        {
+            ["type"] = "banner",
+            ["locale"] = "en",
+            ["fields"] = new JsonObject { ["text"] = "Shared banner" },
+        })).Json["entry"]!["id"]!;
+        var patched = await host.SendAsync($"entries/{Id("chutney")}", new JsonObject
+        {
+            ["changeset"] = changeset,
+            ["locale"] = "en",
+            ["set"] = new JsonObject
+            {
+                ["body"] = new JsonObject
+                {
+                    ["type"] = "doc",
+                    ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                    ["content"] = new JsonArray(new JsonObject
+                    {
+                        ["type"] = "component",
+                        ["attrs"] = new JsonObject { ["key"] = "b", ["componentType"] = "banner", ["ref"] = banner },
+                    }),
+                },
+            },
+        }, HttpMethod.Patch);
+        Assert.Equal(HttpStatusCode.OK, patched.Status);
+
+        // The preview has the changeset only, not the shared draft, so the shared banner is not live and is dropped.
+        // The body had a value, so its placeholder is not shown as if the field were empty.
+        var after = await host.GetAsync(entered.Header("Location")!, headers: [cookie, ("Sec-Fetch-Dest", "iframe")]);
+        Assert.Equal(HttpStatusCode.OK, after.Status);
+        Assert.DoesNotContain(body, after.Text, StringComparison.Ordinal);
+    }
+
     /// <summary>The cursor the page's overlay is given.</summary>
     internal static string Cursor(string html) =>
         (string)JsonNode.Parse(WebUtility.HtmlDecode(Regex.Match(html, "<aronia-preview data-session=\"([^\"]+)\">").Groups[1].Value))!["cursor"]!;

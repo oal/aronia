@@ -166,6 +166,12 @@ public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = 
     /// </summary>
     public Func<JsonObject, bool>? PlainRichText { get; init; }
 
+    /// <summary>
+    /// Called when <see cref="DropNotLive"/> leaves a stored reference or component out (null or dropped), with the
+    /// object it was a field of and its key, so preview hints don't call a value that existed empty.
+    /// </summary>
+    public Action<JsonObject, string>? Removed { get; init; }
+
     /// <summary>Counts what is brought in, and refuses an answer it is too much for. Null for a read of one entry that is never refused (authoring).</summary>
     public Query.ExpansionBudget? Budget { get; init; }
 }
@@ -370,7 +376,15 @@ public static class ReferenceExpander
             switch (site.Field.Kind)
             {
                 case FieldKind.Ref or FieldKind.Asset when IsStored(site.Value) && known.TryGetValue(Id(site.Value!), out var target):
-                    site.Parent[key] = !target.Live && options.DropNotLive ? null : Stub(target, site.Field.Kind == FieldKind.Asset, site.Value, options);
+                    if (!target.Live && options.DropNotLive)
+                    {
+                        options.Removed?.Invoke(site.Parent, key);
+                        site.Parent[key] = null;
+                    }
+                    else
+                    {
+                        site.Parent[key] = Stub(target, site.Field.Kind == FieldKind.Asset, site.Value, options);
+                    }
                     break;
                 case FieldKind.Refs when site.Value is JsonArray items && items.Any(IsStored):
                 {
@@ -432,6 +446,7 @@ public static class ReferenceExpander
                                 if (!component.Live && options.DropNotLive)
                                 {
                                     blocks.RemoveAt(i--);
+                                    options.Removed?.Invoke(site.Parent, key);
                                 }
                                 else
                                 {
@@ -452,7 +467,12 @@ public static class ReferenceExpander
                         break;
                     }
                     more |= item.ContainsKey("ref");
-                    site.Parent[key] = ExpandComponent(schema, item, known, options, ref left);
+                    var expandedComponent = ExpandComponent(schema, item, known, options, ref left);
+                    if (expandedComponent is null)
+                    {
+                        options.Removed?.Invoke(site.Parent, key);
+                    }
+                    site.Parent[key] = expandedComponent;
                     break;
                 case FieldKind.Components when site.Value is JsonArray items && items.OfType<JsonObject>().Any(NeedsExpansion):
                 {
@@ -465,10 +485,16 @@ public static class ReferenceExpander
                         {
                             result.Add((JsonNode)item);
                         }
-                        else if (ExpandComponent(schema, item, known, options, ref left) is { } expanded)
+                        else
                         {
+                            var expandedItem = ExpandComponent(schema, item, known, options, ref left);
+                            if (expandedItem is null)
+                            {
+                                options.Removed?.Invoke(site.Parent, key);
+                                continue;
+                            }
                             more |= item.ContainsKey("ref");
-                            result.Add((JsonNode)expanded);
+                            result.Add((JsonNode)expandedItem);
                         }
                     }
                     site.Parent[key] = result;

@@ -13,11 +13,12 @@ public sealed partial class MainSite : ISite;
 [Page("page"), Localized]
 public sealed partial record Page : IPage<Page>
 {
-    [Title, MaxLength(120)]
+    [Title, MaxLength(120), Display(Placeholder = "Give it a heading")]
     public required string Heading { get; init; }
 
-    [MaxLength(300)]
+    [MaxLength(300), Display(Placeholder = "Say what it's about in a sentence or two")]
     public string? Summary { get; init; }
 
+    [Display(Placeholder = "Start writing, or type / for headings, lists and quotes")]
     public RichText Body { get; init; } = RichText.Empty;
 }
