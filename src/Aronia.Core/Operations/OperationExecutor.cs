@@ -313,7 +313,7 @@ public sealed partial class OperationExecutor(
             OperationOutcome? replay;
             try
             {
-                replay = await LookupReplayAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
+                replay = await LookupReplayAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false) is { } found ? Withhold(caller, found) : null;
             }
             catch (Exception ex)
             {
@@ -332,17 +332,17 @@ public sealed partial class OperationExecutor(
             using var replayActivity = StartActivity(operation, options);
             replayActivity?.SetTag("aronia.outcome", "ok");
             RecordExecution(operation, options, "ok", looked);
-            return Withhold(caller, replay);
+            return replay;
         }
 
         using var activity = StartActivity(operation, options);
         var started = Stopwatch.GetTimestamp();
         try
         {
-            var ran = await RunCheckedAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
+            var ran = Withhold(caller, await RunCheckedAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false));
             activity?.SetTag("aronia.outcome", "ok");
             RecordExecution(operation, options, "ok", started);
-            return Withhold(caller, ran);
+            return ran;
         }
         catch (Exception ex)
         {
