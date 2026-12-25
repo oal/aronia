@@ -1,5 +1,5 @@
 {
-  "description": "A four-space line after a quote in a wide item continues the quote's paragraph.",
+  "description": "A list after a quote in a wide item is the item's next block.",
   "markdown": "100. a\n    > q\n    - b",
   "doc": {
     "type": "doc",
@@ -33,7 +33,26 @@
                     "content": [
                       {
                         "type": "text",
-                        "text": "q - b"
+                        "text": "q"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "bulletList",
+                "content": [
+                  {
+                    "type": "listItem",
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "b"
+                          }
+                        ]
                       }
                     ]
                   }

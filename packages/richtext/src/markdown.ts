@@ -590,18 +590,16 @@ class OpenParagraphTracker {
   }
 
   /**
-   * Whether a line indented four or more spaces, but less than `indent`, is this sequence's own content rather than a
-   * lazy line. A line with its own `>` continues this sequence's quote and is never lazy. Otherwise an item whose
-   * content began with a container keeps such lines as lazy continuation text.
+   * Whether a line indented four or more spaces, but less than `indent`, is read as if it were indented all the way to
+   * this item's content. In an item whose content began with a quote or a list it is lazy continuation text instead,
+   * unless it continues this sequence's quote with its own `>`.
    */
   takesOwnContent(line: Line, indent: number): boolean {
     if (line.lazy) return false;
     const spaces = indentation(line.text);
     if (spaces < 4 || spaces >= indent) return false;
-    if (this.state === "quote") return quoteMarker(line.text.slice(leadingSpace(line.text))) >= 0;
-    if (this.startsWithContainer) return false;
-    if (this.state === "paragraph" || this.state === "fence" || this.state === "table" || this.state === "list") return true;
-    return this.state === "none" && this.began;
+    if (this.state === "quote" && quoteMarker(line.text.slice(leadingSpace(line.text))) >= 0) return true;
+    return this.began && !this.startsWithContainer;
   }
 
   private begin(container: boolean): void {

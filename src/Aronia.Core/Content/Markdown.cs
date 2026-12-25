@@ -677,9 +677,9 @@ public static partial class Markdown
         };
 
         /// <summary>
-        /// Whether a line indented four or more spaces, but less than <paramref name="indent"/>, is this sequence's own
-        /// content rather than a lazy line. A line with its own <c>&gt;</c> continues this sequence's quote and is never
-        /// lazy. Otherwise an item whose content began with a container keeps such lines as lazy continuation text.
+        /// Whether a line indented four or more spaces, but less than <paramref name="indent"/>, is read as if it were
+        /// indented all the way to this item's content. In an item whose content began with a quote or a list it is lazy
+        /// continuation text instead, unless it continues this sequence's quote with its own <c>&gt;</c>.
         /// </summary>
         public bool TakesOwnContent(Line line, int indent)
         {
@@ -692,19 +692,11 @@ public static partial class Markdown
             {
                 return false;
             }
-            if (_state == TrailState.Quote)
-            {
-                return QuoteMarker(line.Text[LeadingSpace(line.Text)..]) >= 0;
-            }
-            if (_startsWithContainer)
-            {
-                return false;
-            }
-            if (_state is TrailState.Paragraph or TrailState.Fence or TrailState.Table or TrailState.List)
+            if (_state == TrailState.Quote && QuoteMarker(line.Text[LeadingSpace(line.Text)..]) >= 0)
             {
                 return true;
             }
-            return _state == TrailState.None && _began;
+            return _began && !_startsWithContainer;
         }
 
         private void Begin(bool container)
