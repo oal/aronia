@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:2bce87f0594863db7211e0a2a1fb4e0f792ea3aa667c9e58697c1f8f6769beeb",
+  "hash": "sha256:422dc7ed6aedc4b8e16b410ad5a26e145eab1013c80c30e77c3a73cf9d1ad891",
   "sites": [
     {
       "id": "canonical",
@@ -179,7 +179,7 @@
           "default": [],
           "constraints": {},
           "builtIn": false,
-          "components": ["faq", "hero"],
+          "components": ["faq", "hero", "quote"],
           "interface": "ISection"
         },
         {
@@ -1070,7 +1070,7 @@
           },
           "constraints": {},
           "builtIn": false,
-          "components": ["faq", "hero"]
+          "components": ["faq", "hero", "quote"]
         },
         {
           "key": "promos",
@@ -1307,7 +1307,7 @@
           "default": [],
           "constraints": {},
           "builtIn": false,
-          "components": ["faq", "hero"],
+          "components": ["faq", "hero", "quote"],
           "interface": "ISection"
         },
         {
@@ -1320,7 +1320,7 @@
           "default": [],
           "constraints": {},
           "builtIn": false,
-          "components": ["faq", "hero"],
+          "components": ["faq", "hero", "quote"],
           "interface": "ISection"
         }
       ]
@@ -1432,6 +1432,40 @@
       ]
     },
     {
+      "key": "quote",
+      "name": "Quote",
+      "kind": "component",
+      "localized": false,
+      "titleField": "text",
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "text",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "secret",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "requiresPermission": "SeoPermission"
+        }
+      ]
+    },
+    {
       "key": "redirect",
       "name": "Redirect",
       "kind": "entry",
@@ -1531,42 +1565,7 @@
       "startingContent": {
         "summary": "Starting summary",
         "body": {
-          "type": "doc",
-          "attrs": {
-            "schemaVersion": 1
-          },
-          "content": [
-            {
-              "type": "heading",
-              "attrs": {
-                "level": 2
-              },
-              "content": [
-                {
-                  "type": "text",
-                  "text": "Before you start"
-                }
-              ]
-            },
-            {
-              "type": "paragraph",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "Fill in the details."
-                }
-              ]
-            },
-            {
-              "type": "component",
-              "attrs": {
-                "componentType": "hero",
-                "fields": {
-                  "headline": "Inline starting banner"
-                }
-              }
-            }
-          ]
+          "$markdown": "## Before you start\nFill in the details.\n\n:::hero{#shared headline=\"Inline markdown banner\"}\n:::"
         },
         "tagline": "Starting tagline",
         "sections": [
@@ -1574,6 +1573,22 @@
             "type": "hero",
             "fields": {
               "headline": "Starting banner"
+            }
+          },
+          {
+            "type": "faq",
+            "fields": {
+              "items": [
+                {
+                  "type": "faqItem",
+                  "fields": {
+                    "question": "Starting question",
+                    "answer": {
+                      "$markdown": "## Starting answer\nIt works."
+                    }
+                  }
+                }
+              ]
             }
           }
         ],
@@ -1618,7 +1633,7 @@
           },
           "constraints": {},
           "builtIn": false,
-          "components": ["faq", "hero"]
+          "components": ["faq", "hero", "quote"]
         },
         {
           "key": "tagline",
@@ -1641,7 +1656,7 @@
           "default": [],
           "constraints": {},
           "builtIn": false,
-          "components": ["faq", "hero"],
+          "components": ["faq", "hero", "quote"],
           "interface": "ISection"
         },
         {
@@ -1870,7 +1885,7 @@
     {
       "name": "ISection",
       "kind": "component",
-      "types": ["faq", "hero"],
+      "types": ["faq", "hero", "quote"],
       "fields": []
     }
   ],

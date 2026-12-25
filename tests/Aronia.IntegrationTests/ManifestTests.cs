@@ -60,6 +60,32 @@ public sealed class ManifestTests
     }
 
     [Fact]
+    public void The_sample_and_test_model_starting_content_is_the_json_the_typed_member_names()
+    {
+        static string Content(string manifest, string type) => JsonNode.Parse(manifest)!
+            .AsObject()["types"]!.AsArray().Single(t => (string?)t!["key"] == type)!["startingContent"]!.ToJsonString();
+
+        // The typed StartingContent property writes the same manifest value as this JSON form.
+        Assert.Equal(
+            JsonNode.Parse("""{ "body": { "$markdown": "## Overview\nStart with what the reader will learn.\n\n## Details\nThen the details that back it up." } }""")!.ToJsonString(),
+            Content(Example.Model.ExampleModel.ManifestJson, "article"));
+
+        var expected = JsonNode.Parse("""
+            {
+              "summary": "Starting summary",
+              "body": { "$markdown": "## Before you start\nFill in the details.\n\n:::hero{#shared headline=\"Inline markdown banner\"}\n:::" },
+              "tagline": "Starting tagline",
+              "sections": [
+                { "type": "hero", "fields": { "headline": "Starting banner" } },
+                { "type": "faq", "fields": { "items": [ { "type": "faqItem", "fields": { "question": "Starting question", "answer": { "$markdown": "## Starting answer\nIt works." } } } ] } }
+              ],
+              "restricted": "Starting restricted"
+            }
+            """)!;
+        Assert.Equal(expected.ToJsonString(), Content(TestModel.TestModel.ManifestJson, "starter"));
+    }
+
+    [Fact]
     public async Task The_query_api_serves_the_manifest()
     {
         await using var host = await Hosts.StartAsync();

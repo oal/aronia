@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis;
 namespace Aronia.Generators;
 
 /// <summary>
-/// Checks a type's <c>[StartingContent]</c> JSON against its fields (ARN0042):
+/// Checks a type's starting content JSON against its fields (ARN0042):
 /// the JSON is an object, every key is a field, no references are used, values have their fields' kinds and
 /// constraints (<c>MaxLength</c>, <c>MaxItems</c>), components are the field's allowed types, and rich text uses only
 /// the field's allowed nodes and marks. It runs once every type is resolved, so allowed component types are known.
@@ -134,8 +134,15 @@ internal static class StartingContentValidator
             return;
         }
         var location = type.StartingContentLocation?.ToLocation() ?? type.Location?.ToLocation();
-        void Report(string path, string message) =>
-            diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidStartingContent, location, type.Name, path.Length == 0 ? message : $"{path}: {message}"));
+        void Report(string path, string message)
+        {
+            var site = type.StartingContentSites
+                .Where(s => path == s.Path || path.StartsWith(s.Path + "/", StringComparison.Ordinal))
+                .OrderByDescending(s => s.Path.Length)
+                .FirstOrDefault();
+            diagnostics.Add(Diagnostic.Create(Diagnostics.InvalidStartingContent, site?.Location.ToLocation() ?? location, type.Name,
+                path.Length == 0 ? message : $"{path}: {message}"));
+        }
 
         if (type.Kind == "component" && !type.Standalone)
         {
@@ -211,12 +218,27 @@ internal static class StartingContentValidator
                 Report(path, $"'{field.PropertyName}' is a {field.Kind} field: references aren't supported in starting content");
                 return;
             }
+            if (field.BuiltIn && field.Key == "slug")
+            {
+                Report(path, "'slug' is the page's address, which every page makes for itself: starting content can't set it");
+                return;
+            }
+            if (field.Unique)
+            {
+                Report(path, $"'{field.PropertyName}' is [Unique]: every new entry would start with the same value");
+                return;
+            }
+            if (type.SingletonKey == field.Key)
+            {
+                Report(path, $"'{field.PropertyName}' is the singleton's Key: every new entry would start with the same key");
+                return;
+            }
             if (value is JNull)
             {
                 // A draft may leave a required field empty; null is allowed where the field accepts it.
                 if (!field.Required && !field.Nullable && field.Default.Kind != "null")
                 {
-                    Report(path, "'null' isn't accepted for this field");
+                    Report(path, "can't be null; leave it out to keep its default");
                 }
                 return;
             }
@@ -244,12 +266,31 @@ internal static class StartingContentValidator
                     {
                         Report(path, "must be a whole number");
                     }
+                    if (field.Minimum is { } minimum && number.AsDouble < minimum)
+                    {
+                        Report(path, $"is {number.Raw}; the minimum is {minimum.ToString(CultureInfo.InvariantCulture)}");
+                    }
+                    if (field.Maximum is { } maximum && number.AsDouble > maximum)
+                    {
+                        Report(path, $"is {number.Raw}; the maximum is {maximum.ToString(CultureInfo.InvariantCulture)}");
+                    }
                     break;
                 }
                 case "decimal":
                     if (value is not (JString or JNumber))
                     {
                         Report(path, $"must be a decimal number, for the decimal field '{field.PropertyName}'");
+                    }
+                    else if (decimal.TryParse(value is JString decimalText ? decimalText.Value : ((JNumber)value).Raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
+                    {
+                        if (field.Minimum is { } minDecimal && exact < (decimal)minDecimal)
+                        {
+                            Report(path, $"is {(value is JString d ? d.Value : ((JNumber)value).Raw)}; the minimum is {minDecimal.ToString(CultureInfo.InvariantCulture)}");
+                        }
+                        if (field.Maximum is { } maxDecimal && exact > (decimal)maxDecimal)
+                        {
+                            Report(path, $"is {(value is JString d2 ? d2.Value : ((JNumber)value).Raw)}; the maximum is {maxDecimal.ToString(CultureInfo.InvariantCulture)}");
+                        }
                     }
                     break;
                 case "boolean":
@@ -281,12 +322,15 @@ internal static class StartingContentValidator
                     break;
                 }
                 case "geo":
-                    if (value is not JObject point || !point.Contains("lat") || !point.Contains("lng")
-                        || point.TryGet("lat", out var lat) && lat is not JNumber || point.TryGet("lng", out var lng) && lng is not JNumber)
+                {
+                    if (value is not JObject point || !point.TryGet("lat", out var lat) || lat is not JNumber latitude
+                        || !point.TryGet("lng", out var lng) || lng is not JNumber longitude
+                        || latitude.AsDouble is < -90 or > 90 || longitude.AsDouble is < -180 or > 180)
                     {
                         Report(path, "must be a point { \"lat\": -90 to 90, \"lng\": -180 to 180 }");
                     }
                     break;
+                }
                 case "json":
                     break;
                 case "list":
@@ -385,7 +429,30 @@ internal static class StartingContentValidator
                     // A busy machine: publishing checks the value.
                 }
             }
+            if (field.Kind == "text" && field.Format is "email" or "url" or "color" && FormatProblem(field.Format, text) is { } problem)
+            {
+                Report(path, problem);
+            }
+            if (IndexesText(field) && System.Text.Encoding.UTF8.GetByteCount(text) > 2048)
+            {
+                Report(path, "is longer than 2 048 bytes, which a value index holds");
+            }
         }
+
+        bool IndexesText(FieldModel f) =>
+            (f.Kind == "text" || f.Kind == "slug") && (f.Filterable || (f.Sortable && f.Kind != "text") || f.Key == type.SingletonKey);
+
+        static string? FormatProblem(string format, string text) => format switch
+        {
+            "email" => text.IndexOf('@') is var at && at > 0 && at == text.LastIndexOf('@') && at < text.Length - 1
+                && !text.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) && text.IndexOf(".", at, StringComparison.Ordinal) > at + 1 && !text.EndsWith(".", StringComparison.Ordinal)
+                    ? null : "isn't an email address (name@example.com)",
+            "url" => Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" && uri.Host.Length > 0 && !text.Any(char.IsWhiteSpace)
+                    ? null : "isn't an absolute https or http URL (https://example.com/page)",
+            "color" => text.Length is 4 or 7 && text[0] == '#' && text.Skip(1).All(Uri.IsHexDigit)
+                    ? null : "isn't a colour as #rgb or #rrggbb (#1a7f5a)",
+            _ => null,
+        };
 
         void CheckList(FieldModel field, JNode value, string path)
         {
@@ -461,7 +528,7 @@ internal static class StartingContentValidator
             }
             if (!field.TargetKeys.Any(k => k == typeKey.Value) || !typesByKey.TryGetValue(typeKey.Value, out var componentType) || componentType.Kind != "component")
             {
-                Report(path + "/type", $"'{typeKey.Value}' isn't allowed here; the field allows: {(field.TargetKeys.Count == 0 ? "none" : string.Join(", ", field.TargetKeys))}");
+                Report(path + "/type", $"doesn't allow the component type '{typeKey.Value}'; the field allows: {(field.TargetKeys.Count == 0 ? "none" : string.Join(", ", field.TargetKeys))}");
                 return;
             }
             if (component.TryGet("fields", out var fieldsNode) && fieldsNode is not JObject)
@@ -490,6 +557,18 @@ internal static class StartingContentValidator
 
         void CheckRichText(TypeModel owner, FieldModel field, JNode value, string path)
         {
+            if (value is JObject wrapper && wrapper.Properties.Count == 1 && wrapper.TryGet("$markdown", out var markdown))
+            {
+                if (markdown is not JString md)
+                {
+                    Report(path + "/$markdown", "must be Markdown as a string");
+                }
+                else if (md.Value.Length > 200_000)
+                {
+                    Report(path + "/$markdown", $"is {md.Value.Length:N0} characters of Markdown; at most 200000 are taken in one value");
+                }
+                return;
+            }
             if (value is not JObject doc)
             {
                 Report(path, "must be a rich-text document: an object with \"type\": \"doc\"");
@@ -549,7 +628,7 @@ internal static class StartingContentValidator
                         }
                         else if (!field.TargetKeys.Any(k => k == componentKey.Value) || !typesByKey.TryGetValue(componentKey.Value, out var componentType))
                         {
-                            Report(at + "/attrs/componentType", $"'{componentKey.Value}' isn't allowed here; the field allows: {(field.TargetKeys.Count == 0 ? "none" : string.Join(", ", field.TargetKeys))}");
+                            Report(at + "/attrs/componentType", $"doesn't allow the component type '{componentKey.Value}'; the field allows: {(field.TargetKeys.Count == 0 ? "none" : string.Join(", ", field.TargetKeys))}");
                         }
                         else if (attrs.TryGet("fields", out var componentFields) && componentFields is JObject given)
                         {

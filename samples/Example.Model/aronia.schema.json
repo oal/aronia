@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:01efa8e40dd6dff10856e43779811e3f17d1afeb24fe9bf381277f47154bf6fc",
+  "hash": "sha256:1b475e60e4af8253f86af994a30855498a5685ef1c0ce3e8aaae2949b5ca8825",
   "sites": [
     {
       "id": "docs",
@@ -33,66 +33,9 @@
       "description": "A journal story, listed under the journal by year.",
       "writeMode": true,
       "startingContent": {
-        "summary": "What this story is about, in a sentence or two.",
         "body": {
-          "type": "doc",
-          "attrs": {
-            "schemaVersion": 1
-          },
-          "content": [
-            {
-              "type": "heading",
-              "attrs": {
-                "level": 2
-              },
-              "content": [
-                {
-                  "type": "text",
-                  "text": "Overview"
-                }
-              ]
-            },
-            {
-              "type": "paragraph",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "Start with what the reader will learn."
-                }
-              ]
-            },
-            {
-              "type": "heading",
-              "attrs": {
-                "level": 2
-              },
-              "content": [
-                {
-                  "type": "text",
-                  "text": "Details"
-                }
-              ]
-            },
-            {
-              "type": "paragraph",
-              "content": [
-                {
-                  "type": "text",
-                  "text": "Then the details that back it up."
-                }
-              ]
-            }
-          ]
-        },
-        "sections": [
-          {
-            "type": "hero",
-            "fields": {
-              "headline": "A banner that sits after the text",
-              "text": "Open with why this story matters."
-            }
-          }
-        ]
+          "$markdown": "## Overview\nStart with what the reader will learn.\n\n## Details\nThen the details that back it up."
+        }
       },
       "fields": [
         {

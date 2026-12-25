@@ -47,15 +47,21 @@ public sealed class StartingContentTests
         Assert.Equal("Starting tagline", (string?)fields["tagline"]);
         Assert.Equal("Starting restricted", (string?)fields["restricted"]);
 
-        var section = Assert.Single(fields["sections"]!.AsArray())!;
+        var sections = fields["sections"]!.AsArray();
+        Assert.Equal(2, sections.Count);
+        var section = sections[0]!;
         Assert.Equal("hero", (string?)section["type"]);
         Assert.Equal("Starting banner", (string?)section["fields"]!["headline"]);
         Assert.True((string?)section["key"] is { Length: > 0 } sectionKey && sectionKey != "shared");
+        Assert.Equal("faq", (string?)sections[1]!["type"]);
+        Assert.Equal("Starting question", (string?)sections[1]!["fields"]!["items"]![0]!["fields"]!["question"]);
+        Assert.Equal("Starting answer", (string?)sections[1]!["fields"]!["items"]![0]!["fields"]!["answer"]!["content"]![0]!["content"]![0]!["text"]);
 
         var body = fields["body"]!["content"]!.AsArray();
         Assert.Equal("Before you start", (string?)body[0]!["content"]![0]!["text"]);
         Assert.Equal("Fill in the details.", (string?)body[1]!["content"]![0]!["text"]);
-        Assert.Equal("Inline starting banner", (string?)body[2]!["attrs"]!["fields"]!["headline"]);
+        Assert.Equal("hero", (string?)body[2]!["attrs"]!["componentType"]);
+        Assert.Equal("Inline markdown banner", (string?)body[2]!["attrs"]!["fields"]!["headline"]);
         Assert.True((string?)body[2]!["attrs"]!["key"] is { Length: > 0 } inlineKey && inlineKey != "shared");
 
         // An agent sees what was filled in the result's changed fields and changes.
@@ -98,20 +104,23 @@ public sealed class StartingContentTests
     public async Task Each_entry_gets_fresh_component_keys_in_lists_and_rich_text()
     {
         await using var host = await Hosts.StartAsync();
-        async Task<(string Section, string Inline)> KeysAsync()
+        async Task<(string Section, string Nested, string Inline)> KeysAsync()
         {
             var reply = await host.Authoring.PostJson("entries", CreateStarter());
             reply.Expect(HttpStatusCode.Created);
             var fields = reply.Json["entry"]!["fields"]!;
-            return ((string)fields["sections"]![0]!["key"]!, (string)fields["body"]!["content"]![2]!["attrs"]!["key"]!);
+            return ((string)fields["sections"]![0]!["key"]!, (string)fields["sections"]![1]!["fields"]!["items"]![0]!["key"]!, (string)fields["body"]!["content"]![2]!["attrs"]!["key"]!);
         }
         var first = await KeysAsync();
         var second = await KeysAsync();
         Assert.NotEqual("shared", first.Section);
+        Assert.NotEqual("shared", first.Nested);
         Assert.NotEqual("shared", first.Inline);
         Assert.NotEqual("shared", second.Section);
+        Assert.NotEqual("shared", second.Nested);
         Assert.NotEqual("shared", second.Inline);
         Assert.NotEqual(first.Section, second.Section);
+        Assert.NotEqual(first.Nested, second.Nested);
         Assert.NotEqual(first.Inline, second.Inline);
     }
 
@@ -159,6 +168,9 @@ public sealed class StartingContentTests
         }, new ExecutionOptions(withoutSeo), Ct);
         Assert.Equal("Starting summary", (string?)created.Entry.Fields["summary"]);
         Assert.Null(created.Entry.Fields["restricted"]);
+        // The unused Quote type also allows a restricted field; that doesn't take the starting sections away.
+        Assert.Equal(2, created.Entry.Fields["sections"]!.AsArray().Count);
+        Assert.Equal("Starting banner", (string?)created.Entry.Fields["sections"]![0]!["fields"]!["headline"]);
 
         // Naming it is refused as any write of it would be.
         var refused = await Assert.ThrowsAsync<ProblemException>(() => host.Executor.ExecuteAsync(new CreateEntry
@@ -240,6 +252,52 @@ public sealed class StartingContentTests
         var created = await host.Authoring.PostJson("entries", CreateStarter());
         created.Expect(HttpStatusCode.Created);
         Assert.Equal("Starting summary", (string?)created.Json["entry"]!["fields"]!["summary"]);
+    }
+
+    [Fact]
+    public async Task An_older_host_leaves_renamed_starting_fields_out_instead_of_failing()
+    {
+        await using var host = await Hosts.StartAsync();
+        var newer = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
+        void Rename(string type, string from, string to)
+        {
+            var field = SchemaPlanTests.Type(newer, type)["fields"]!.AsArray().Single(f => (string?)f!["key"] == from)!;
+            field["key"] = to;
+            field["renamedFrom"] = new JsonArray(from);
+        }
+        Rename("starter", "summary", "intro");
+        Rename("hero", "headline", "title");
+        SchemaPlanTests.Type(newer, "hero")["titleField"] = "title";
+        // The applied newer manifest has its own starting content shape; the older host only follows its field rules.
+        SchemaPlanTests.Type(newer, "starter").Remove("startingContent");
+        newer["hash"] = "sha256:newer-starting";
+        await Database.ExecuteAsync(host,
+            "INSERT INTO aronia.schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by) SELECT gen_random_uuid(), 2, 'sha256:newer-starting', $1::jsonb, '{}', now(), applied_by FROM aronia.schema_revisions WHERE number = 1",
+            newer.ToJsonString());
+        Assert.False((bool)(await SchemaPlanTests.ApplyAsync(host))["applied"]!);
+
+        // The renamed fields (the nested hero headline too) are left out; the rest of the starting content still applies.
+        var reply = await host.Authoring.PostJson("entries", CreateStarter());
+        reply.Expect(HttpStatusCode.Created);
+        var fields = reply.Json["entry"]!["fields"]!;
+        Assert.Null(fields["summary"]);
+        Assert.Empty(fields["sections"]!.AsArray());
+        Assert.Equal("Starting tagline", (string?)fields["tagline"]);
+        Assert.Equal("Starting restricted", (string?)fields["restricted"]);
+        // Body's Markdown has a hero directive, whose renamed headline is a field this host can't write: the whole body is skipped.
+        Assert.Empty(fields["body"]!["content"]!.AsArray());
+
+        // Naming a renamed field explicitly is still refused as any write of it is.
+        var refused = await host.Authoring.PostJson("entries", CreateStarter(new JsonObject { ["heading"] = "H", ["summary"] = "Mine" }));
+        refused.Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "schemaAhead");
+    }
+
+    [Fact]
+    public async Task A_host_refuses_to_start_when_a_manifest_starting_content_is_invalid()
+    {
+        EditedModel.Use(manifest => SchemaPlanTests.Type(manifest, "starter")["startingContent"] = new JsonObject { ["nope"] = "x" });
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => EditedModel.StartAsync());
+        Assert.Contains("has no field 'nope'", error.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

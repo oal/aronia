@@ -1,161 +1,135 @@
 using System.Text.Json.Nodes;
+using Aronia.Content;
 using Aronia.Schema;
 
 namespace Aronia.Operations.Entries;
 
 /// <summary>
-/// Applies a type's starting content (<c>[StartingContent]</c>, docs/spec/03-content-model.md#starting-content) to
+/// Applies a type's starting content (the static <c>StartingContent</c> property, docs/spec/03-content-model.md#starting-content) to
 /// <c>entries.create</c>: only to the top-level fields the input leaves out (a field sent as <c>null</c> or empty
-/// was sent), only for fields the actor may write, and with every component or list item key removed so the ordinary
-/// patch gives the new entry fresh ones.
+/// was sent), and only for fields the actor may write (looking at the fields the starting value actually uses). Fresh
+/// keys for starting component lists, object lists and rich text are given by the ordinary patch.
 /// </summary>
 internal static class StartingContent
 {
-    public static JsonObject? Apply(OperationContext ctx, ContentTypeSchema type, JsonObject? given)
+    public static JsonObject? Apply(OperationContext ctx, ContentTypeSchema type, JsonObject? given, ISet<string> fromStarting)
     {
         if (type.Manifest.StartingContent is not { Count: > 0 } starting)
         {
             return given;
         }
-        var rights = FieldRights.ForNew(ctx, type);
         JsonObject? merged = null;
         foreach (var field in type.Fields)
         {
-            if (field.Retired || !starting.TryGetPropertyValue(field.Key, out var value) || field.ReadKeys.Any(k => given?.ContainsKey(k) == true))
+            if (!starting.TryGetPropertyValue(field.Key, out var value) || field.ReadKeys.Any(k => given?.ContainsKey(k) == true))
             {
                 continue;
             }
+            var schema = field.Schema ?? ctx.Schema;
             // Field permissions: starting content never grants a value in a field the actor may not write, nor
-            // makes a create fail because of one (a limited grant that gives a permission only at some places leaves
-            // it out too). Input that names such a field is checked as any write is.
-            if (rights.Keeps(field) || !MayWriteEverywhere(ctx, field.Schema ?? ctx.Schema, field, []))
+            // makes a create fail because of one. Only the nested fields this starting value uses count (an unused
+            // component type with a restricted field doesn't take the value away), and a read-only or renamed field
+            // (on a host following a newer model) is left out too.
+            if (!MayWrite(ctx, schema, field, value, 0))
             {
                 continue;
             }
-            var copy = value?.DeepClone();
-            StripKeys(field.Schema ?? ctx.Schema, field, copy);
             // The input's own fields come first in the merged object, as the caller sent them.
             if (merged is null)
             {
                 merged = given is null ? new JsonObject() : (JsonObject)given.DeepClone();
             }
-            merged[field.Key] = copy;
+            merged[field.Key] = value?.DeepClone();
+            fromStarting.Add(field.Key);
         }
         return merged ?? given;
     }
 
-    /// <summary>Whether the actor holds every permission a field (and the nested fields of its objects and components) needs everywhere, so applying it can never be refused for want of one.</summary>
-    private static bool MayWriteEverywhere(OperationContext ctx, ContentSchema schema, FieldSchema field, HashSet<FieldSchema> seen)
+    /// <summary>
+    /// Whether the actor may write this field and every nested field the value actually gives a value to, everywhere
+    /// the grant applies. Fields the value leaves out keep their defaults when it is normalized, so they aren't writes.
+    /// </summary>
+    private static bool MayWrite(OperationContext ctx, ContentSchema schema, FieldSchema field, JsonNode? value, int depth)
     {
-        if (!field.RequiredPermissions.All(p => ctx.Actor.HasPermissionEverywhere(p)))
+        if (depth > 64 || EntryWrites.ReadOnly(field) || !field.RequiredPermissions.All(p => ctx.Actor.HasPermissionEverywhere(p)))
         {
             return false;
         }
-        if (!seen.Add(field))
+        if (value is null)
         {
             return true;
         }
-        IEnumerable<FieldSchema> Within(FieldSchema owner) => owner.Kind switch
-        {
-            FieldKind.Object or FieldKind.Objects => owner.Object?.Fields ?? [],
-            FieldKind.Component or FieldKind.Components or FieldKind.RichText => owner.Components.Select(schema.FindType).OfType<ContentTypeSchema>().SelectMany(t => t.Fields),
-            _ => [],
-        };
-        return Within(field).All(inner => MayWriteEverywhere(ctx, schema, inner, seen));
-    }
-
-    /// <summary>
-    /// Removes every component key, list item key and rich-text component key from a starting value, so keys are
-    /// always made fresh for each entry and never shared between entries.
-    /// </summary>
-    private static void StripKeys(ContentSchema schema, FieldSchema field, JsonNode? value)
-    {
-        if (value is null)
-        {
-            return;
-        }
         switch (field.Kind)
         {
-            case FieldKind.Component when value is JsonObject component:
-                StripComponent(schema, component);
-                break;
-            case FieldKind.Components when value is JsonArray components:
-                foreach (var item in components)
-                {
-                    if (item is JsonObject component)
-                    {
-                        StripComponent(schema, component);
-                    }
-                }
-                break;
             case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
-                StripFields(schema, objectSchema, obj);
-                break;
-            case FieldKind.Objects when value is JsonArray objects && field.Object is { } itemSchema:
-                foreach (var item in objects)
-                {
-                    if (item is JsonObject entry && entry["fields"] is JsonObject itemFields)
-                    {
-                        StripFields(schema, itemSchema, itemFields);
-                    }
-                }
-                break;
+                return MayWriteFields(ctx, schema, objectSchema, obj, depth + 1);
+            case FieldKind.Objects when value is JsonArray items && field.Object is { } itemSchema:
+                return items.All(item => item is JsonObject entry && entry["fields"] is JsonObject fields
+                    && MayWriteFields(ctx, schema, itemSchema, fields, depth + 1));
+            case FieldKind.Component when value is JsonObject component:
+                return MayWriteComponent(ctx, schema, component, depth + 1);
+            case FieldKind.Components when value is JsonArray components:
+                return components.All(item => item is JsonObject component && MayWriteComponent(ctx, schema, component, depth + 1));
             case FieldKind.RichText when value is JsonObject doc:
-                StripRichText(schema, doc);
-                break;
+                return MayWriteRichText(ctx, schema, doc, depth + 1);
+            default:
+                return true;
         }
     }
 
-    private static void StripComponent(ContentSchema schema, JsonObject component)
+    private static bool MayWriteFields(OperationContext ctx, ContentSchema schema, IFieldSet set, JsonObject values, int depth) =>
+        set.Fields.Where(f => values.ContainsKey(f.Key)).All(f => MayWrite(ctx, schema, f, values[f.Key], depth));
+
+    private static bool MayWriteComponent(OperationContext ctx, ContentSchema schema, JsonObject component, int depth)
     {
-        component.Remove("key");
-        if ((string?)component["type"] is { } typeKey && component["fields"] is JsonObject fields
-            && schema.FindTypeOrAlias(typeKey) is { IsComponent: true } componentType)
+        if ((string?)component["type"] is not { } typeKey || schema.FindTypeOrAlias(typeKey) is not { IsComponent: true } componentType)
         {
-            StripFields(schema, componentType, fields);
+            return false;
         }
+        return component["fields"] is not JsonObject fields || MayWriteFields(ctx, schema, componentType, fields, depth);
     }
 
-    private static void StripFields(ContentSchema schema, IFieldSet set, JsonObject fields)
+    private static bool MayWriteRichText(OperationContext ctx, ContentSchema schema, JsonObject doc, int depth)
     {
-        foreach (var field in set.Fields)
+        if (doc.TryGetPropertyValue("$markdown", out var markdown) && markdown is JsonValue markdownValue
+            && markdownValue.TryGetValue<string>(out var source))
         {
-            if (fields.TryGetPropertyValue(field.Key, out var value))
+            try
             {
-                StripKeys(schema, field, value);
+                doc = Markdown.ToRichText(source).Document;
+            }
+            catch (MarkdownTooLargeException)
+            {
+                return false;
             }
         }
-    }
-
-    private static void StripRichText(ContentSchema schema, JsonObject doc)
-    {
-        if (doc["content"] is JsonArray blocks)
+        if (doc["content"] is not JsonArray blocks)
         {
-            StripRichTextContent(schema, blocks);
+            return true;
         }
-    }
-
-    private static void StripRichTextContent(ContentSchema schema, JsonArray blocks)
-    {
         foreach (var block in blocks)
         {
-            if (block is not JsonObject node)
+            if (block is JsonObject { } node && (string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
             {
-                continue;
-            }
-            if ((string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
-            {
-                attrs.Remove("key");
-                if ((string?)attrs["componentType"] is { } typeKey && attrs["fields"] is JsonObject fields
-                    && schema.FindTypeOrAlias(typeKey) is { IsComponent: true } componentType)
+                if ((string?)attrs["componentType"] is not { } typeKey || schema.FindTypeOrAlias(typeKey) is not { IsComponent: true } componentType)
                 {
-                    StripFields(schema, componentType, fields);
+                    return false;
+                }
+                if (attrs["fields"] is JsonObject fields && !MayWriteFields(ctx, schema, componentType, fields, depth + 1))
+                {
+                    return false;
+                }
+                // A directive's body goes into the component's first rich-text field.
+                if (attrs.ContainsKey("body"))
+                {
+                    var body = componentType.Fields.FirstOrDefault(f => f.Kind == FieldKind.RichText && !f.Retired);
+                    if (body is not null && !MayWrite(ctx, schema, body, attrs["body"], depth + 1))
+                    {
+                        return false;
+                    }
                 }
             }
-            if (node["content"] is JsonArray children)
-            {
-                StripRichTextContent(schema, children);
-            }
         }
+        return true;
     }
 }

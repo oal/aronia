@@ -1,12 +1,17 @@
+using System.Globalization;
 using Aronia.Schema;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Aronia.Generators.Tests;
 
-/// <summary>Starting content (<c>[StartingContent]</c>, issue 242): what reaches the manifest and what ARN0042 refuses.</summary>
+/// <summary>
+/// Starting content (<c>StartingContent&lt;T&gt;</c>, issue 242): what the typed declaration writes into the manifest
+/// and what ARN0042 refuses, with the expression's location.
+/// </summary>
 public sealed class StartingContentTests
 {
-    private const string Model = """
+    private const string Header = """
         using System;
         using System.Collections.Generic;
         using Aronia;
@@ -20,17 +25,42 @@ public sealed class StartingContentTests
 
         public interface ISection : IComponent;
 
+        public enum Level
+        {
+            Low,
+            High,
+            [EnumKey("custom")] Custom,
+        }
+
+        public sealed record Seo
+        {
+            [MaxLength(5)] public string? Title { get; init; }
+            public string? Note { get; init; }
+        }
+
+        public sealed record LinkItem
+        {
+            [MaxLength(3)] public string? Label { get; init; }
+        }
+
         [Component("hero")]
         public sealed partial record Hero : ISection
         {
             [Title] public required string Headline { get; init; }
-            public string? Text { get; init; }
+            public RichText Answer { get; init; } = RichText.Empty;
         }
 
-        [Component("quote")]
-        public sealed partial record Quote : ISection
+        [Component("faqItem")]
+        public sealed partial record FaqItem : IComponent
         {
-            [Title] public required string Text { get; init; }
+            public required string Question { get; init; }
+            public required RichText Answer { get; init; }
+        }
+
+        [Component("faq")]
+        public sealed partial record Faq : ISection
+        {
+            public Components<FaqItem> Items { get; init; } = [];
         }
 
         [Entry("author")]
@@ -39,47 +69,53 @@ public sealed class StartingContentTests
             [Title] public required string Name { get; init; }
         }
 
-        public sealed record Seo
+        [Entry("article")]
+        public sealed partial record Article : IEntry
         {
-            [MaxLength(5)] public string? Title { get; init; }
-            public Ref<Author>? Related { get; init; }
-        }
+            private const string Prefix = "A";
+            private const int CountConstant = 7;
+            private const bool FeaturedConstant = true;
+            private const Level DefaultLevel = Level.Custom;
+            private static readonly string DynamicText = "not constant";
 
-        [Page("article")]
-        public sealed partial record Article : IPage<Article>
-        {
-            [Title, MaxLength(5)] public required string Heading { get; init; }
+        %STARTING%
+
+            [Title, MaxLength(20)] public required string Heading { get; init; }
             public string? Summary { get; init; }
+            [MaxLength(5)] public string? Short { get; init; }
+            [MinLength(2)] public string? Longer { get; init; }
+            [Range(0, 10)] public int Score { get; init; }
+            [Range(0, 10)] public decimal Amount { get; init; }
+            [Pattern("^[a-z]+$")] public string? Patterned { get; init; }
+            [Format(TextFormats.Email)] public string? Email { get; init; }
+            public GeoPoint? Place { get; init; }
+            public string Tagline { get; init; } = "Welcome";
             public int Count { get; init; }
+            public long Views { get; init; }
             public bool Featured { get; init; }
-            [AllowComponents<Quote>] public RichText Body { get; init; } = RichText.Empty;
-            [RichText(Allow = RichTextFeatures.Paragraph)] public RichText Plain { get; init; } = RichText.Empty;
-            public RichText<ISection> Content { get; init; } = RichText<ISection>.Empty;
-            [MaxItems(5)] public Components<ISection> Sections { get; init; } = [];
-            public Seo Seo { get; init; } = new();
+            public decimal Price { get; init; }
+            public Level Rank { get; init; }
+            [MaxItems(2)] public IReadOnlyList<string> Keywords { get; init; } = [];
+            public IReadOnlyList<Level> Levels { get; init; } = [];
             public IReadOnlyList<LinkItem> Links { get; init; } = [];
+            public Seo Seo { get; init; } = new();
+            public RichText Body { get; init; } = RichText.Empty;
+            public Components<ISection> Sections { get; init; } = [];
+            [AllowComponents<Hero>] public Components<ISection> AllowedHero { get; init; } = [];
+            public Component<Hero>? Feature { get; init; }
             public Ref<Author>? Author { get; init; }
             public Link? CallToAction { get; init; }
+            public DateTimeOffset? StartsAt { get; init; }
             [Retired] public string? Old { get; init; }
+            [Unique] public string? Code { get; init; }
             [Computed] public int Words => 0;
-        }
-
-        public sealed record LinkItem
-        {
-            [MaxLength(3)] public string? Label { get; init; }
         }
         """;
 
-    private static string WithStarting(string json)
-    {
-        var attribute = $"[StartingContent(\"\"\"\n{json}\n\"\"\")]";
-        return Model.Replace("""[Page("article")]""", """[Page("article")]""" + "\n" + attribute, StringComparison.Ordinal);
-    }
+    private static string Model(string chain) =>
+        Header.Replace("%STARTING%", $"public static StartingContent<Article> StartingContent {{ get; }} = {chain};", StringComparison.Ordinal);
 
-    private static GeneratorHarness.Run Run(string json) => GeneratorHarness.RunGenerator(new ModelGenerator(), WithStarting(json));
-
-    private static List<string> Errors(GeneratorHarness.Run run) =>
-        [.. run.GeneratorDiagnostics.Where(d => d.Id == "ARN0042").Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))];
+    private static GeneratorHarness.Run Run(string chain) => GeneratorHarness.RunGenerator(new ModelGenerator(), Model(chain));
 
     private static ContentSchema Manifest(GeneratorHarness.Run run)
     {
@@ -87,148 +123,334 @@ public sealed class StartingContentTests
         return ContentSchema.Parse(source[source.IndexOf('{', source.IndexOf("\"\"\"", StringComparison.Ordinal))..(source.LastIndexOf('}', source.LastIndexOf("\"\"\"", StringComparison.Ordinal)) + 1)]);
     }
 
-    [Fact]
-    public void Writes_the_declared_starting_content_into_the_manifest()
+    private static List<Diagnostic> Errors(GeneratorHarness.Run run) => [.. run.GeneratorDiagnostics.Where(d => d.Id == "ARN0042")];
+
+    private static int LineOf(string source, string expression, int occurrence = 0)
     {
-        const string json = """
+        var lines = source.Split('\n');
+        var seen = 0;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var at = 0;
+            while ((at = lines[i].IndexOf(expression, at, StringComparison.Ordinal)) >= 0)
             {
-              "summary": "A start",
-              "body": {
-                "type": "doc",
-                "attrs": { "schemaVersion": 1 },
-                "content": [
-                  { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Overview" }] },
-                  { "type": "component", "attrs": { "key": "inline", "componentType": "quote", "fields": { "text": "Said" } } }
-                ]
-              },
-              "sections": [ { "key": "fixed", "type": "hero", "fields": { "headline": "Welcome" } } ],
-              "seo": { "title": "Short" },
-              "links": [ { "key": "item", "fields": { "label": "Go" } } ]
+                if (seen++ == occurrence)
+                {
+                    return i;
+                }
+                at += expression.Length;
             }
-            """;
-        const string expected = """
-            {
-              "summary": "A start",
-              "body": {
-                "type": "doc",
-                "attrs": { "schemaVersion": 1 },
-                "content": [
-                  { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Overview" }] },
-                  { "type": "component", "attrs": { "componentType": "quote", "fields": { "text": "Said" } } }
-                ]
-              },
-              "sections": [ { "type": "hero", "fields": { "headline": "Welcome" } } ],
-              "seo": { "title": "Short" },
-              "links": [ { "fields": { "label": "Go" } } ]
-            }
-            """;
-        var run = Run(json);
+        }
+        throw new InvalidOperationException($"'{expression}' isn't in the model.");
+    }
+
+    [Fact]
+    public void Writes_every_accepted_form_into_the_manifest()
+    {
+        var chain = """"
+            StartingContent.For<Article>()
+                .Set(a => a.Heading, """A start""")
+                .Set(a => a.Summary, $"{Prefix} summary")
+                .Set(a => a.Count, CountConstant)
+                .Set(a => a.Views, 9L)
+                .Set(a => a.Featured, FeaturedConstant)
+                .Set(a => a.Price, 19.90m)
+                .Set(a => a.Rank, DefaultLevel)
+                .Set(a => a.Keywords, ["one", "two"])
+                .Set(a => a.Levels, [Level.Low, Level.High])
+                .Set(a => a.Links, [new() { Label = "Go" }])
+                .Set(a => a.Seo, new() { Title = "Short", Note = "N" })
+                .Markdown(a => a.Body, """
+                    ## Overview
+                    Start here.
+                    """)
+                .Set(a => a.Sections, [
+                    new Hero { Headline = "Banner", Answer = StartingMarkdown.From("**Bold** answer") },
+                    new Faq { Items = [new FaqItem { Question = "Q", Answer = StartingMarkdown.From("## Answer") }] }
+                ])
+                .Set(a => a.Feature, new Hero { Headline = "Feature" })
+            """";
+        var run = Run(chain);
         Assert.Empty(run.GeneratorDiagnostics);
         Assert.Empty(run.CompileErrors);
 
+        const string expected = """
+            {
+              "heading": "A start",
+              "summary": "A summary",
+              "count": 7,
+              "views": 9,
+              "featured": true,
+              "price": "19.9",
+              "rank": "custom",
+              "keywords": ["one", "two"],
+              "levels": ["low", "high"],
+              "links": [ { "fields": { "label": "Go" } } ],
+              "seo": { "title": "Short", "note": "N" },
+              "body": { "$markdown": "## Overview\nStart here." },
+              "sections": [
+                { "type": "hero", "fields": { "headline": "Banner", "answer": { "$markdown": "**Bold** answer" } } },
+                { "type": "faq", "fields": { "items": [ { "type": "faqItem", "fields": { "question": "Q", "answer": { "$markdown": "## Answer" } } } ] } }
+              ],
+              "feature": { "type": "hero", "fields": { "headline": "Feature" } }
+            }
+            """;
         var manifest = Manifest(run);
-        // Component keys are not kept: every entry gets fresh ones at creation.
         Assert.Equal(System.Text.Json.Nodes.JsonNode.Parse(expected)!.ToJsonString(), manifest.FindType("article")!.Manifest.StartingContent!.ToJsonString());
         Assert.Null(manifest.FindType("author")!.Manifest.StartingContent);
-        // A model with no starting content keeps its manifest byte for byte (existing snapshots) and reads none.
-        Assert.Null(ContentSchema.Parse(TestManifests.WithoutStartingContent).FindType("article")!.Manifest.StartingContent);
-        // An older host ignores the member it doesn't know; a newer host on an older manifest has null (asserted above).
+    }
+
+    [Fact]
+    public void Accepts_an_empty_starting_content_and_a_lone_const()
+    {
+        var empty = Run("StartingContent.For<Article>()");
+        Assert.Empty(empty.GeneratorDiagnostics);
+        Assert.Equal("{}", Manifest(empty).FindType("article")!.Manifest.StartingContent!.ToJsonString());
+
+        var one = Run("""StartingContent.For<Article>().Set(a => a.Summary, "Only")""");
+        Assert.Empty(one.GeneratorDiagnostics);
+        Assert.Equal("""{"summary":"Only"}""", Manifest(one).FindType("article")!.Manifest.StartingContent!.ToJsonString());
+    }
+
+    [Fact]
+    public void A_declaration_is_ignored_on_types_without_one_and_an_instance_field_named_StartingContent_stays_a_field()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("thing")]
+            public sealed partial record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public string? StartingContent { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var manifest = Manifest(run);
+        var type = manifest.FindType("thing")!;
+        Assert.Null(type.Manifest.StartingContent);
+        Assert.Equal("text", type.FindField("startingContent")!.Kind.ToString().ToLowerInvariant());
+    }
+
+    [Fact]
+    public void A_method_call_is_refused_at_its_expression()
+    {
+        const string chain = """StartingContent.For<Article>().Set(a => a.Heading, Method())""";
+        var source = Header.Replace("%STARTING%", $"private static string Method() => \"x\";\npublic static StartingContent<Article> StartingContent {{ get; }} = {chain};", StringComparison.Ordinal);
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
+        var error = Assert.Single(Errors(run));
+        Assert.Contains("must be a constant", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(LineOf(source, "Method())"), error.Location.GetLineSpan().StartLinePosition.Line);
     }
 
     [Theory]
-    // JSON shape and keys
-    [InlineData("{ not json", "the JSON")]
-    [InlineData("""["summary"]""", "must be a JSON object of field values")]
-    [InlineData("""{ "nope": "x" }""", "/nope: 'Article' has no field 'nope'")]
-    [InlineData("""{ "words": 3 }""", "/words: 'words' is a computed value, not a field")]
-    [InlineData("""{ "old": "x" }""", "/old: 'old' is [Retired] and can't have starting content")]
-    // Wrong kinds and constraints
-    [InlineData("""{ "heading": 3 }""", "/heading: must be a string, for the text field 'Heading'")]
-    [InlineData("""{ "heading": "123456" }""", "/heading: is 6 characters; the maximum is 5")]
-    [InlineData("""{ "count": "3" }""", "/count: must be a number, for the number field 'Count'")]
-    [InlineData("""{ "featured": "yes" }""", "/featured: must be true or false, for the boolean field 'Featured'")]
-    [InlineData("""{ "summary": ["a"] }""", "/summary: must be a string, for the text field 'Summary'")]
-    // References are out of scope
-    [InlineData("""{ "author": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""", "/author: 'Author' is a ref field: references aren't supported in starting content")]
-    [InlineData("""{ "callToAction": { "kind": "external", "href": "https://example.com" } }""", "/callToAction: 'CallToAction' is a link field: references aren't supported in starting content")]
-    [InlineData("""{ "seo": { "related": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" } }""", "/seo/related: 'Related' is a ref field: references aren't supported in starting content")]
-    [InlineData("""{ "seo": { "title": "123456" } }""", "/seo/title: is 6 characters; the maximum is 5")]
-    // Components
-    [InlineData("""{ "sections": [ { "type": "article", "fields": {} } ] }""", "/sections/0/type: 'article' isn't allowed here; the field allows: hero, quote")]
-    [InlineData("""{ "sections": [ { "type": "hero", "fields": { "text": 4 } } ] }""", "/sections/0/fields/text: must be a string, for the text field 'Text'")]
-    [InlineData("""{ "sections": [ { "type": "hero", "ref": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" } ] }""", "/sections/0: a shared component is a reference")]
-    [InlineData("""{ "sections": [ { "type": "hero", "fields": { "headline": "Hi" } }, { "type": "hero", "fields": { "headline": "Hi" } }, { "type": "hero", "fields": { "headline": "Hi" } }, { "type": "hero", "fields": { "headline": "Hi" } }, { "type": "hero", "fields": { "headline": "Hi" } }, { "type": "hero", "fields": { "headline": "Hi" } } ] }""", "/sections: has 6 items; the maximum is 5")]
-    [InlineData("""{ "links": [ { "fields": { "label": "Long" } } ] }""", "/links/0/fields/label: is 4 characters; the maximum is 3")]
-    // Rich text
-    [InlineData("""{ "plain": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Hi" }] } ] } }""", "/plain/content/0: can't contain 'heading' nodes; the field allows paragraph")]
-    [InlineData("""{ "plain": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [{ "type": "text", "text": "Hi", "marks": [{ "type": "bold" }] }] } ] } }""", "/plain/content/0/content/0/marks/0: can't contain 'bold' marks; the field allows no marks")]
-    [InlineData("""{ "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "component", "attrs": { "componentType": "article", "fields": {} } } ] } }""", "/body/content/0/attrs/componentType: 'article' isn't allowed here")]
-    [InlineData("""{ "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "component", "attrs": { "componentType": "quote", "ref": "x" } } ] } }""", "/body/content/0/attrs: a shared component is a reference")]
-    [InlineData("""{ "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [{ "type": "text", "text": "Hi", "marks": [{ "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" } } }] }] } ] } }""", "/body/content/0/content/0/marks/0: an internal link is a reference")]
-    [InlineData("""{ "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "unknown" } ] } }""", "/body/content/0: contains the node type 'unknown'")]
-    public void Refuses_invalid_starting_content(string json, string expected)
+    [InlineData("""StartingContent.For<Article>().Set(a => a.Summary, DynamicText)""", "must be a constant", "DynamicText)")]
+    [InlineData("""StartingContent.For<Article>().Set(a => a.StartsAt, DateTimeOffset.Now)""", "have no constant form", "DateTimeOffset.Now")]
+    [InlineData("""StartingContent.For<Article>().Set(a => a.Author, null)""", "references", "null")]
+    [InlineData("""StartingContent.For<Article>().Set(a => a.Code, "Same code")""", "[Unique]", "\"Same code\"")]
+    [InlineData("""StartingContent.For<Article>().Set(a => a.Summary, "a").Set(a => a.Summary, "b")""", "is set more than once", "a => a.Summary")]
+    [InlineData("""StartingContent.For<Article>().Set(a => a.Words, 3)""", "is a computed value, not a field", "a => a.Words")]
+    [InlineData("""StartingContent.For<Article>().Set(a => a.Body, RichText.Empty)""", "rich-text fields take .Markdown", "RichText.Empty)")]
+    [InlineData("""StartingContent.For<Article>().Markdown(a => a.Body, DynamicText)""", "must be a constant string of Markdown", "DynamicText)")]
+    [InlineData("""StartingContent.For<Article>().Set(a => a.Seo, new() { Title = "Too long" })""", "is 8 characters; the maximum is 5", "\"Too long\"")]
+    [InlineData("""StartingContent.For<Article>().Set(a => a.Keywords, ["one", "two", "three"])""", "has 3 items; the maximum is 2", "three")]
+    public void Refuses_unsupported_or_invalid_starting_content_at_the_offending_expression(string chain, string expected, string offending)
     {
-        var run = Run(json);
+        var source = Model(chain);
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
         var error = Assert.Single(Errors(run));
-        Assert.Contains(expected, error, StringComparison.Ordinal);
-        // The model is not written when its starting content is invalid.
-        Assert.DoesNotContain("aronia.schema.g.cs", run.HintNames);
+        Assert.Contains(expected, error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(LineOf(source, offending), error.Location.GetLineSpan().StartLinePosition.Line);
     }
 
     [Fact]
-    public void Refuses_starting_content_on_an_embedded_component_type()
+    public void Refuses_every_shared_fixture_case_with_the_same_rule_the_core_names()
     {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """"
-            using Aronia;
-            namespace Sample.Model;
-            public sealed partial class SampleModel : IContentModel;
-            [Component("badge")]
-            [StartingContent("""{ "text": "New" }""")]
-            public sealed partial record Badge : IComponent
+        var path = Path.Combine(RepositoryRoot(), "tests", "fixtures", "starting-content", "cases.json");
+        var cases = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!["cases"]!.AsArray();
+        foreach (var item in cases)
+        {
+            var fixture = item!.AsObject();
+            var field = (string)fixture["field"]!;
+            var csharp = (string)fixture["csharp"]!;
+            var expected = (string)fixture["error"]!;
+            var chain = $"StartingContent.For<Article>().Set(a => a.{field}, {csharp})";
+            var source = Model(chain);
+            var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
+            var error = Assert.Single(Errors(run));
+            Assert.True(error.GetMessage(CultureInfo.InvariantCulture).Contains(expected, StringComparison.Ordinal),
+                $"{fixture["name"]}: expected '{expected}' in '{error.GetMessage(CultureInfo.InvariantCulture)}'");
+            Assert.Equal(LineOf(source, "StartingContent.For<Article>().Set("), error.Location.GetLineSpan().StartLinePosition.Line);
+        }
+    }
+
+    private static string RepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Aronia.slnx")))
             {
-                public string? Text { get; init; }
+                return dir.FullName;
             }
-            """");
-        var error = Assert.Single(Errors(run));
-        Assert.Contains("a component type that isn't standalone can't have starting content", error, StringComparison.Ordinal);
+        }
+        throw new InvalidOperationException("Can't find the repository root (Aronia.slnx).");
     }
 
     [Fact]
-    public void Lets_a_standalone_component_type_declare_starting_content()
+    public void Refuses_a_singleton_key()
     {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """"
+        var source = """
             using Aronia;
             namespace Sample.Model;
             public sealed partial class SampleModel : IContentModel;
-            [Component("badge", Standalone = true)]
-            [StartingContent("""{ "text": "New" }""")]
-            public sealed partial record Badge : IComponent
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            [Entry("panel"), Singleton(Key = "key")]
+            public sealed partial record Panel : IEntry
             {
-                public string? Text { get; init; }
+                public static StartingContent<Panel> StartingContent { get; } = StartingContent.For<Panel>()
+                    .Set(p => p.Key, "fixed")
+                    .Set(p => p.Heading, "Hello");
+                [Title] public required string Key { get; init; }
+                public required string Heading { get; init; }
+                [Unique] public string? Code { get; init; }
             }
+            """;
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
+        var error = Assert.Single(Errors(run));
+        Assert.Contains("is the singleton's Key", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(LineOf(source, "\"fixed\""), error.Location.GetLineSpan().StartLinePosition.Line);
+    }
+
+    [Fact]
+    public void Refuses_a_static_StartingContent_that_is_not_the_builder_property()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("thing")]
+            public sealed partial record Thing : IEntry
+            {
+                public static string StartingContent { get; } = "x";
+                [Title] public required string Name { get; init; }
+            }
+            """);
+        var error = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0042");
+        Assert.Contains("must be a property of type StartingContent<Thing>", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Refuses_starting_content_that_is_too_deep_or_too_long_markdown_without_crashing()
+    {
+        var deep = "new Node { Headline = \"Leaf\" }";
+        for (var i = 0; i < 70; i++)
+        {
+            deep = $"new Node {{ Headline = \"Level {i}\", Next = {deep} }}";
+        }
+        var deepSource = """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("tree")]
+            public sealed partial record Tree : IEntry
+            {
+                public static StartingContent<Tree> StartingContent { get; } = StartingContent.For<Tree>().Set(t => t.Root, %DEEP%);
+                [Title] public required string Name { get; init; }
+                public Component<Node>? Root { get; init; }
+            }
+            [Component("node")]
+            public sealed partial record Node : IComponent
+            {
+                public required string Headline { get; init; }
+                public Component<Node>? Next { get; init; }
+            }
+            """.Replace("%DEEP%", deep, StringComparison.Ordinal);
+        var deepRun = GeneratorHarness.RunGenerator(new ModelGenerator(), deepSource);
+        var deepError = Assert.Single(Errors(deepRun));
+        Assert.Contains("nests more than 16 levels deep", deepError.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var longMarkdown = new string('a', 200_001);
+        var longSource = Model($"StartingContent.For<Article>().Markdown(a => a.Body, \"{longMarkdown}\")");
+        var longRun = GeneratorHarness.RunGenerator(new ModelGenerator(), longSource);
+        var longError = Assert.Single(Errors(longRun));
+        Assert.Contains("characters of Markdown", longError.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Leaves_wrong_types_and_unknown_fields_to_the_C_sharp_compiler()
+    {
+        var unknown = GeneratorHarness.RunGenerator(new ModelGenerator(), Model("""StartingContent.For<Article>().Set(a => a.Nope, "x")"""));
+        Assert.Contains(unknown.CompileErrors, d => d.Id == "CS1061");
+        var wrongType = GeneratorHarness.RunGenerator(new ModelGenerator(), Model("""StartingContent.For<Article>().Set(a => a.Count, "x")"""));
+        Assert.NotEmpty(wrongType.CompileErrors);
+        // A component list takes component values directly (the implicit conversion), or wrapped in Component<T>.
+        var typed = Run("""
+            StartingContent.For<Article>().Set(a => a.Sections, [new Hero { Headline = "Direct" }])
+            """);
+        Assert.Empty(typed.CompileErrors);
+        Assert.Empty(typed.GeneratorDiagnostics);
+    }
+
+    [Fact]
+    public void Incremental_generation_caches_an_unchanged_model_and_regenerates_when_starting_content_changes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var parse = new CSharpParseOptions(LanguageVersion.Preview);
+        var article = Model("""StartingContent.For<Article>().Set(a => a.Summary, "One")""");
+        var other = """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class Other { }
+            """;
+        var compilation = CSharpCompilation.Create("Sample.Model",
+            [CSharpSyntaxTree.ParseText(article, parse, path: "Article.cs", cancellationToken: ct), CSharpSyntaxTree.ParseText(other, parse, path: "Other.cs", cancellationToken: ct)],
+            GeneratorHarness.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelGenerator().AsSourceGenerator()], parseOptions: parse,
+            driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
+
+        driver = driver.RunGenerators(compilation, ct);
+        var first = driver.GetRunResult().Results[0];
+        Assert.Contains("\"summary\": \"One\"", Source(first, "aronia.schema.g.cs"), StringComparison.Ordinal);
+
+        // The same compilation again: every output comes from the cache.
+        driver = driver.RunGenerators(compilation, ct);
+        var second = driver.GetRunResult().Results[0];
+        var cached = second.TrackedOutputSteps.SelectMany(p => p.Value).SelectMany(s => s.Outputs).ToList();
+        Assert.NotEmpty(cached);
+        Assert.All(cached, output => Assert.Equal(IncrementalStepRunReason.Cached, output.Reason));
+
+        // Changing one type's starting content reruns the generator and writes the new manifest.
+        var changed = compilation.ReplaceSyntaxTree(
+            compilation.SyntaxTrees.First(t => t.FilePath == "Article.cs"),
+            CSharpSyntaxTree.ParseText(Model("""StartingContent.For<Article>().Set(a => a.Summary, "Two")"""), parse, path: "Article.cs", cancellationToken: ct));
+        driver = driver.RunGenerators(changed, ct);
+        var third = driver.GetRunResult().Results[0];
+        Assert.Contains("\"summary\": \"Two\"", Source(third, "aronia.schema.g.cs"), StringComparison.Ordinal);
+        Assert.Contains(third.TrackedOutputSteps.SelectMany(p => p.Value).SelectMany(s => s.Outputs),
+            output => output.Reason is IncrementalStepRunReason.Modified or IncrementalStepRunReason.New);
+    }
+
+    private static string Source(GeneratorRunResult result, string hintName) =>
+        result.GeneratedSources.Single(s => s.HintName == hintName).SourceText.ToString();
+
+    [Fact]
+    public void Snapshot_of_the_typed_manifest_matches_the_model_schema()
+    {
+        var run = Run(""""
+            StartingContent.For<Article>()
+                .Set(a => a.Summary, "Typed")
+                .Markdown(a => a.Body, """
+                    ## Overview
+                    """)
+                .Set(a => a.Sections, [new Hero { Headline = "Banner" }])
             """");
         Assert.Empty(run.GeneratorDiagnostics);
-        Assert.Empty(run.CompileErrors);
-        Assert.Equal("{\"text\":\"New\"}", Manifest(run).FindType("badge")!.Manifest.StartingContent!.ToJsonString());
+        var manifest = Manifest(run);
+        Assert.Equal(
+            """{"summary":"Typed","body":{"$markdown":"## Overview"},"sections":[{"type":"hero","fields":{"headline":"Banner"}}]}""",
+            manifest.FindType("article")!.Manifest.StartingContent!.ToJsonString());
     }
-}
-
-internal static class TestManifests
-{
-    public const string WithoutStartingContent = """
-        {
-          "formatVersion": 1,
-          "hash": "sha256:test",
-          "sites": [ { "id": "main", "locales": ["en"], "defaultLocale": "en", "urlStrategy": "singleLocale" } ],
-          "types": [
-            {
-              "key": "article", "name": "Article", "kind": "page", "localized": false, "titleField": "heading",
-              "route": { "tokens": ["parent", "slug"], "tree": true },
-              "fields": [
-                { "key": "slug", "kind": "slug", "format": null, "required": true, "nullable": false, "localized": false, "default": null, "constraints": {}, "builtIn": true }
-              ]
-            }
-          ]
-        }
-        """;
 }

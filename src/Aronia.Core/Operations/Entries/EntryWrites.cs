@@ -22,11 +22,11 @@ internal static class EntryWrites
     /// </summary>
     public static async ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, ContentTypeSchema type, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset,
         string? siteId, FieldRights rights, CancellationToken ct, Guid? layer = null, JsonObject? stored = null, IReadOnlyDictionary<Guid, EntryHead>? heads = null,
-        HeldValues? held = null)
+        HeldValues? held = null, IReadOnlySet<string>? freshKeysInFields = null)
     {
         var unknown = UnknownFields.For(ctx.Schema, type, current, stored);
         var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys, Unknown = unknown, KeepsLeftOut = rights.Keeps };
-        var prepared = Drafts.Prepare(type, current, set, unset, normalizer);
+        var prepared = Drafts.Prepare(type, current, set, unset, normalizer, freshKeysInFields);
         // A whole value written without a retired field it holds keeps that field's value (it is read-only).
         RetiredFields.Carry(ctx.Schema, current, prepared);
         // And so does a nested field only a newer content model has.
@@ -583,8 +583,8 @@ internal static class EntryWrites
     /// changesets, or in the changeset written to.
     /// </summary>
     public static ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, LoadedEntry loaded, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset, FieldRights rights, CancellationToken ct,
-        JsonObject? stored = null, IReadOnlyDictionary<Guid, EntryHead>? heads = null, HeldValues? held = null) =>
-        PatchAsync(ctx, loaded.Type, current, set, unset, loaded.Entry.SiteId, rights, ct, loaded.Layer, stored, heads, held);
+        JsonObject? stored = null, IReadOnlyDictionary<Guid, EntryHead>? heads = null, HeldValues? held = null, IReadOnlySet<string>? freshKeysInFields = null) =>
+        PatchAsync(ctx, loaded.Type, current, set, unset, loaded.Entry.SiteId, rights, ct, loaded.Layer, stored, heads, held, freshKeysInFields);
 }
 
 /// <summary>

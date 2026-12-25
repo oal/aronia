@@ -228,27 +228,24 @@ public sealed partial record LegalPage : IPage<LegalPage>
 
 /// <summary>A type with starting content (issue 242): plain values, a rich text document, a component list and a field with a permission.</summary>
 [Entry("starter"), Localized]
-[StartingContent("""
-{
-  "summary": "Starting summary",
-  "body": {
-    "type": "doc",
-    "attrs": { "schemaVersion": 1 },
-    "content": [
-      { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Before you start" }] },
-      { "type": "paragraph", "content": [{ "type": "text", "text": "Fill in the details." }] },
-      { "type": "component", "attrs": { "key": "shared", "componentType": "hero", "fields": { "headline": "Inline starting banner" } } }
-    ]
-  },
-  "tagline": "Starting tagline",
-  "sections": [
-    { "key": "shared", "type": "hero", "fields": { "headline": "Starting banner" } }
-  ],
-  "restricted": "Starting restricted"
-}
-""")]
 public sealed partial record Starter : IEntry
 {
+    public static StartingContent<Starter> StartingContent { get; } = StartingContent.For<Starter>()
+        .Set(s => s.Summary, "Starting summary")
+        .Markdown(s => s.Body, """
+            ## Before you start
+            Fill in the details.
+
+            :::hero{#shared headline="Inline markdown banner"}
+            :::
+            """)
+        .Set(s => s.Tagline, "Starting tagline")
+        .Set(s => s.Sections, [
+            new Hero { Headline = "Starting banner" },
+            new Faq { Items = [new FaqItem { Question = "Starting question", Answer = StartingMarkdown.From("## Starting answer\nIt works.") }] }
+        ])
+        .Set(s => s.Restricted, "Starting restricted");
+
     [Title]
     public required string Heading { get; init; }
 
@@ -450,6 +447,17 @@ public sealed partial record FaqItem : IComponent
 
     [Searchable(SearchWeight.C)]
     public required RichText Answer { get; init; }
+}
+
+/// <summary>A component Starter's starting content doesn't use, with a restricted field: an editor without the permission still gets Starter's starting sections.</summary>
+[Component("quote")]
+public sealed partial record Quote : ISection
+{
+    [Title]
+    public required string Text { get; init; }
+
+    [RequiresPermission<SeoPermission>]
+    public string? Secret { get; init; }
 }
 
 /// <summary>A plain object: embedded, not polymorphic, no type key.</summary>

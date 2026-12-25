@@ -71,8 +71,8 @@ never named or read as an input.
 _Avoid_: Model-only field
 
 **Starting content**:
-The field values a new entry of a content type starts with, declared once per type in the model (<c>[StartingContent]</c>)
-and written into the manifest as <c>types[].startingContent</c>. `entries.create` applies it to the fields its input
+The field values a new entry of a content type starts with, declared once per type in the model (`StartingContent<T>`)
+and written into the manifest as `types[].startingContent`. `entries.create` applies it to the fields its input
 leaves out; nothing else does (not plans, sync, copies, restores, added locales or existing entries).
 _Avoid_: Template, default (a field's default is what an empty value is everywhere, not only at creation)
 

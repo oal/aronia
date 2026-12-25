@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:2bce87f0594863db7211e0a2a1fb4e0f792ea3aa667c9e58697c1f8f6769beeb). The model build writes it; don't edit it by hand.
+# manifest (sha256:422dc7ed6aedc4b8e16b410ad5a26e145eab1013c80c30e77c3a73cf9d1ad891). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -262,7 +262,7 @@ interface Page implements Entry {
 }
 
 "Components of the interface ISection."
-union Section = Faq | Hero
+union Section = Faq | Hero | Quote
 
 enum PageStatus {
   draft
@@ -915,6 +915,13 @@ type ProductConnection {
 type Promo {
   key: String
   text: String
+}
+
+"Quote: the component type 'quote'."
+type Quote {
+  key: String
+  text: String
+  secret: String
 }
 
 "Redirect: the entry type 'redirect'."

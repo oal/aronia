@@ -56,8 +56,9 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         }
 
         // Starting content is merged under this call's own input: only fields it leaves out, only where the actor may
-        // write, with component keys stripped so each entry gets fresh ones.
-        var fields = applyStartingContent ? StartingContent.Apply(ctx, type, op.Fields) : op.Fields;
+        // write. Its fields get fresh component keys in the patch below.
+        var fromStarting = new HashSet<string>(StringComparer.Ordinal);
+        var fields = applyStartingContent ? StartingContent.Apply(ctx, type, op.Fields, fromStarting) : op.Fields;
 
         var singletonKey = type.IsSingleton ? await SingletonKeyAsync(ctx, type, siteId!, fields, ct).ConfigureAwait(false) : null;
 
@@ -98,7 +99,8 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         }
 
         var defaults = type.CreateDefaults();
-        var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, fields, null, siteId, FieldRights.ForNew(ctx, type), ct, target.Layer, stored).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, fields, null, siteId, FieldRights.ForNew(ctx, type), ct, target.Layer, stored,
+            freshKeysInFields: fromStarting.Count == 0 ? null : fromStarting).ConfigureAwait(false);
         const long revision = 1;
         // Grant limits: a page is created where its parent (or its route's anchor) is, in the layer written (ADR 0033).
         await EntryLimits.RequireCreateAsync(ctx, id, siteId, type, parentId, outcome.Snapshot, target.Layer, type.HasVariants ? [null, locale] : [null], ct).ConfigureAwait(false);

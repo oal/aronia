@@ -192,7 +192,7 @@ public sealed record ManifestType
     public IReadOnlyList<string>? Visibility { get; init; }
 
     /// <summary>
-    /// Values a new entry starts with (<c>[StartingContent]</c>, docs/spec/03-content-model.md#starting-content):
+    /// Values a new entry starts with (the model's static <c>StartingContent</c> property, docs/spec/03-content-model.md#starting-content):
     /// field values in input wire form, applied by <c>entries.create</c> only to the fields its input leaves out.
     /// Absent when the type declares none.
     /// </summary>

@@ -141,7 +141,8 @@ internal sealed record TypeModel(
     bool WriteMode = false,
     bool IsRecord = false,
     string? StartingContent = null,
-    LocationInfo? StartingContentLocation = null)
+    LocationInfo? StartingContentLocation = null,
+    EquatableArray<StartingContentSite> StartingContentSites = default)
 {
     /// <summary>A page whose route pattern follows its tree parent.</summary>
     public bool IsTreePage => Kind == "page" && RouteTokens.Contains("parent");
@@ -487,11 +488,7 @@ internal static class ModelParser
         // Read before the diagnostics are copied into the model: what is wrong with it is among them.
         var visibility = ReadVisibility(type, kind, location, diagnostics);
         var writeMode = ReadWriteMode(type, kind, fields, diagnostics);
-        var startingContentAttribute = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.StartingContentAttribute");
-        var startingContent = startingContentAttribute is null ? null
-            : startingContentAttribute.ConstructorArguments.Length == 1 ? startingContentAttribute.ConstructorArguments[0].Value as string ?? "" : "";
-        var startingContentLocation = startingContentAttribute is null ? null
-            : LocationInfo.From(startingContentAttribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? type.Locations.FirstOrDefault());
+        var startingContent = StartingContentParser.Parse(type, compilation, fields, computed, diagnostics);
 
         return new TypeModel(
             key,
@@ -533,8 +530,9 @@ internal static class ModelParser
             Visibility: visibility.ToEquatableArray(),
             WriteMode: writeMode,
             IsRecord: type.IsRecord,
-            StartingContent: startingContent,
-            StartingContentLocation: startingContentLocation);
+            StartingContent: startingContent.Json,
+            StartingContentLocation: startingContent.Location,
+            StartingContentSites: startingContent.Sites);
     }
 
     /// <summary>
@@ -1769,7 +1767,7 @@ internal static class ModelParser
     }
 
     /// <summary>An enum member's key: its <c>[EnumKey]</c>, else its camelCase name.</summary>
-    private static string EnumMemberKey(IFieldSymbol member) =>
+    internal static string EnumMemberKey(IFieldSymbol member) =>
         member.GetAttributes()
             .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.EnumKeyAttribute" && a.ConstructorArguments.Length == 1)
             .Select(a => a.ConstructorArguments[0].Value as string)

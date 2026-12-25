@@ -8,50 +8,21 @@ namespace Example.Model;
 /// every article with one row and one prefix redirect. Its text is per locale; its date, author and tags are shared by every locale.
 /// </summary>
 [Page("article"), Localized, AllowedIn<MainSite>, WriteMode, Display("Article", Description = "A journal story, listed under the journal by year.")]
-[StartingContent("""
-{
-  "summary": "What this story is about, in a sentence or two.",
-  "body": {
-    "type": "doc",
-    "attrs": { "schemaVersion": 1 },
-    "content": [
-      {
-        "type": "heading",
-        "attrs": { "level": 2 },
-        "content": [{ "type": "text", "text": "Overview" }]
-      },
-      {
-        "type": "paragraph",
-        "content": [{ "type": "text", "text": "Start with what the reader will learn." }]
-      },
-      {
-        "type": "heading",
-        "attrs": { "level": 2 },
-        "content": [{ "type": "text", "text": "Details" }]
-      },
-      {
-        "type": "paragraph",
-        "content": [{ "type": "text", "text": "Then the details that back it up." }]
-      }
-    ]
-  },
-  "sections": [
-    {
-      "type": "hero",
-      "fields": {
-        "headline": "A banner that sits after the text",
-        "text": "Open with why this story matters."
-      }
-    }
-  ]
-}
-""")]
 public sealed partial record Article : IPage<Article>
 {
     public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>()
         .MountedAt<SiteSettings>(s => s.NewsPage)
         .Segment(a => a.PublishedOn, "yyyy")
         .Slug();
+
+    public static StartingContent<Article> StartingContent { get; } = StartingContent.For<Article>()
+        .Markdown(a => a.Body, """
+            ## Overview
+            Start with what the reader will learn.
+
+            ## Details
+            Then the details that back it up.
+            """);
 
     [Title, MaxLength(120), Display("Heading", Description = "Shown at the top of the article and in listings.", Placeholder = "Give it a heading")]
     public required string Heading { get; init; }

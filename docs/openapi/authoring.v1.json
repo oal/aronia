@@ -7504,7 +7504,7 @@
     "/plans/apply": {
       "post": {
         "operationId": "plans.apply",
-        "summary": "Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back.",
+        "summary": "Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. Starting content declared on a type is not applied by plan steps: only entries.create applies it. A dry run is the real run, rolled back.",
         "tags": [
           "plans"
         ],
