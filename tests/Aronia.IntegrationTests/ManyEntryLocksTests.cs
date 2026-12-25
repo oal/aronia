@@ -10,6 +10,7 @@ using Aronia.Operations.Tokens;
 using Aronia.Plans;
 using Aronia.Postgres;
 using Aronia.Storage;
+using Aronia.PropertyTests;
 using Aronia.Testing;
 using Aronia.TestModel;
 using Aronia.TestStorage;
@@ -183,25 +184,72 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         var root = await Routes.PageAsync(host, "home");
         var page = await Routes.PageAsync(host, "p", root);
         var other = await Routes.PageAsync(host, "q", root);
-        using var gate = new SemaphoreSlim(8);
-        await Task.WhenAll(Enumerable.Range(0, 1500).Select(async i =>
-        {
-            await gate.WaitAsync(Ct);
-            try
-            {
-                var cs = await Cs.CreateAsync(host, "C" + i);
-                (await Cs.PatchAsync(host, page, cs, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
-            }
-            finally
-            {
-                gate.Release();
-            }
-        }));
+        await DraftedInAsync(host, page, 1500);
         var publish = await Cs.CreateAsync(host, "Publish");
         (await Cs.PatchAsync(host, page, publish, new JsonObject { ["heading"] = "New" })).Expect(HttpStatusCode.OK);
         (await Cs.PatchAsync(host, other, publish, new JsonObject { ["heading"] = "New" })).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"changesets/{publish}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
         Assert.Equal(0, await DeadlocksAsync(host));
+    }
+
+    /// <summary>A table's <c>INSERT</c> columns and the same from a row <c>r</c>: every column but the generated ones, which can't be written.</summary>
+    private static async Task<Dictionary<string, string>> ColumnsAsync(NpgsqlConnection connection)
+    {
+        var columns = new Dictionary<string, string>();
+        await using var command = new NpgsqlCommand("SELECT attrelid::regclass::text, string_agg(quote_ident(attname), ', ' ORDER BY attnum), string_agg('r.' || quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute "
+            + "WHERE attnum > 0 AND NOT attisdropped AND attgenerated = '' AND attrelid IN (SELECT oid FROM pg_class WHERE relkind = 'r' AND relnamespace = 'aronia'::regnamespace) GROUP BY attrelid", connection);
+        await using var tables = await command.ExecuteReaderAsync(Ct);
+        while (await tables.ReadAsync(Ct))
+        {
+            columns.Add(tables.GetString(0).Replace("aronia.", "", StringComparison.Ordinal), $"({tables.GetString(1)}) SELECT {tables.GetString(2)}");
+        }
+        return columns;
+    }
+
+    /// <summary>
+    /// <paramref name="page"/> drafted in <paramref name="count"/> open changesets: one the product makes, and copies of its rows
+    /// (the changeset, its author, its draft, draft document and draft route) under an id and a revision each, so that thousands don't
+    /// take an operation each. The copies have no events: nothing here reads the log, and locks don't depend on it.
+    /// </summary>
+    private static async Task DraftedInAsync(AroniaTestHost host, string page, int count)
+    {
+        var made = await Cs.CreateAsync(host, "C0");
+        (await Cs.PatchAsync(host, page, made, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(Ct);
+        var columns = await ColumnsAsync(connection);
+        string Copy(string table, string changesetColumn) => $$"""
+            INSERT INTO {{table}} {{columns[table]}} FROM {{table}} x CROSS JOIN layers c
+                CROSS JOIN LATERAL jsonb_populate_record(NULL::{{table}}, replace(to_jsonb(x)::text, '{{made}}', c.id::text)::jsonb) r
+                WHERE x.{{changesetColumn}} = '{{made}}';
+            """;
+        await using (var command = new NpgsqlCommand($"""
+            SET search_path = aronia;
+            CREATE TEMP TABLE layers AS SELECT uuidv7() AS id FROM generate_series(2, {count});
+            BEGIN;
+            {Copy("changesets", "id")}
+            {Copy("changeset_authors", "changeset_id")}
+            {Copy("drafts", "changeset_id")}
+            {Copy("draft_documents", "layer_id")}
+            {Copy("draft_routes", "layer_id")}
+            UPDATE drafts d SET revision = e.revision + l.n,
+                    field_revisions = (SELECT jsonb_object_agg(f.key, CASE WHEN f.value = to_jsonb(d.revision) THEN to_jsonb(e.revision + l.n) ELSE f.value END)
+                        FROM jsonb_each(d.field_revisions) f)
+                FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM layers) l, entries e
+                WHERE d.changeset_id = l.id AND e.id = d.entry_id;
+            UPDATE entries SET revision = revision + {count - 1} WHERE id = '{page}';
+            COMMIT;
+            """, connection) { CommandTimeout = 120 })
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+        foreach (var (table, column) in new[] { ("drafts", "changeset_id"), ("draft_documents", "layer_id"), ("draft_routes", "layer_id") })
+        {
+            Assert.Equal(count, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE entry_id = $1::uuid AND {column} IN (SELECT id FROM aronia.changesets)", page));
+        }
+        Assert.Equal(count, await Database.ScalarAsync(host, "SELECT count(DISTINCT revision) FROM aronia.drafts WHERE to_jsonb(revision) IN (SELECT value FROM jsonb_each(field_revisions)) AND entry_id = $1::uuid AND changeset_id IN (SELECT id FROM aronia.changesets)", page));
+        // The rows are what drafting writes: the property suite's storage invariants hold for the page.
+        await new Invariants(host.ConnectionString, [Guid.Parse(page)]).CheckAsync();
     }
 
     /// <summary>A move changes an unpublished page's path in every changeset that drafts it: many of them become one global lock.</summary>
@@ -213,20 +261,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         var root = await Routes.PageAsync(host, "home");
         var guides = await Routes.PageAsync(host, "guides", root);
         var page = await Entries.CreateAsync(host, Entries.LandingPage("p", "Heading p", site: "main", parent: root));
-        using var gate = new SemaphoreSlim(8);
-        await Task.WhenAll(Enumerable.Range(0, 1500).Select(async i =>
-        {
-            await gate.WaitAsync(Ct);
-            try
-            {
-                var cs = await Cs.CreateAsync(host, "C" + i);
-                (await Cs.PatchAsync(host, page, cs, new JsonObject { ["summary"] = "S" })).Expect(HttpStatusCode.OK);
-            }
-            finally
-            {
-                gate.Release();
-            }
-        }));
+        await DraftedInAsync(host, page, 1500);
         (await host.Authoring.PostJson($"entries/{page}/move", new JsonObject { ["parent"] = guides })).Expect(HttpStatusCode.OK);
         Assert.Equal(0, await DeadlocksAsync(host));
     }
@@ -408,17 +443,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
     {
         await using var connection = new NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(Ct);
-        // Every column but the generated ones, which can't be written.
-        var columns = new Dictionary<string, string>();
-        await using (var command = new NpgsqlCommand("SELECT attrelid::regclass::text, string_agg(quote_ident(attname), ', ' ORDER BY attnum), string_agg('r.' || quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute "
-            + "WHERE attnum > 0 AND NOT attisdropped AND attgenerated = '' AND attrelid IN (SELECT oid FROM pg_class WHERE relkind = 'r' AND relnamespace = 'aronia'::regnamespace) GROUP BY attrelid", connection))
-        await using (var tables = await command.ExecuteReaderAsync(Ct))
-        {
-            while (await tables.ReadAsync(Ct))
-            {
-                columns.Add(tables.GetString(0).Replace("aronia.", "", StringComparison.Ordinal), $"({tables.GetString(1)}) SELECT {tables.GetString(2)}");
-            }
-        }
+        var columns = await ColumnsAsync(connection);
         string Copy(string table) => $$"""
             INSERT INTO {{table}} {{columns[table]}} FROM {{table}} x CROSS JOIN copies c
                 CROSS JOIN LATERAL (SELECT to_jsonb(x) || CASE WHEN to_jsonb(x) ->> 'sort_key' IS NULL THEN '{}' ELSE jsonb_build_object('sort_key', (to_jsonb(x) ->> 'sort_key') || lpad(c.n::text, 8, '0') || '1') END AS row) j
@@ -742,20 +767,21 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         var root = await Routes.PageAsync(host, "home");
         const int Each = SmallLockTable.OneByOne + 30;
         var pages = await CopiesAsync(host, await Routes.PageAsync(host, "leaflet", root), "leaflet", 12 * Each + editors);
-        var changesets = new List<Guid>();
-        for (var n = 0; n < 12; n++)
+        var changesets = new Guid[12];
+        // Set-up, not what is measured: a few changesets are filled at once, each by one writer.
+        await Parallel.ForAsync(0, changesets.Length, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = Ct }, async (n, _) =>
         {
             var changeset = await host.ExecuteAsync(new CreateChangeset { Title = $"Many {n}" });
             foreach (var page in pages[(n * Each)..((n + 1) * Each)])
             {
                 await host.ExecuteAsync(new UpdateEntry { Entry = page, Changeset = changeset.Id, Set = new JsonObject { ["summary"] = $"Round {n}" } });
             }
-            changesets.Add(changeset.Id);
-        }
+            changesets[n] = changeset.Id;
+        });
 
         var publishes = Task.WhenAll(Enumerable.Range(0, 2).Select(p => Task.Run(async () =>
         {
-            for (var n = p; n < changesets.Count; n += 2)
+            for (var n = p; n < changesets.Length; n += 2)
             {
                 await host.ExecuteAsync(new PublishChangeset { Changeset = changesets[n] });
             }
@@ -767,8 +793,8 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         await publishes;
 
         var (fewest, longest) = (edits.Min(e => e.Saves), edits.Max(e => e.Longest));
-        output.WriteLine($"{changesets.Count} publishes in {all.TotalMilliseconds:F0} ms; {editors} editors{(samePage ? " of one page" : "")}, {edits.Sum(e => e.Saves)} saves, the fewest {fewest}, the longest {longest.TotalMilliseconds:F0} ms");
-        Assert.True(fewest >= changesets.Count / 2, $"An editor saved {fewest} times in {changesets.Count} publishes.");
+        output.WriteLine($"{changesets.Length} publishes in {all.TotalMilliseconds:F0} ms; {editors} editors{(samePage ? " of one page" : "")}, {edits.Sum(e => e.Saves)} saves, the fewest {fewest}, the longest {longest.TotalMilliseconds:F0} ms");
+        Assert.True(fewest >= changesets.Length / 2, $"An editor saved {fewest} times in {changesets.Length} publishes.");
         Assert.True(longest < all / 3, $"A save waited {longest.TotalMilliseconds:F0} ms of {all.TotalMilliseconds:F0}.");
     }
 

@@ -572,7 +572,8 @@ describe("a turn cut short", () => {
     await openPanel();
     fireEvent.keyDown(await type("Delete it"), { key: "Enter" });
     await screen.findByTestId("assistant-confirm");
-    expect(readConversation(USER).pending?.toolCall).toBe("c4");
+    // The card can be on screen before the conversation is stored.
+    await waitFor(() => expect(readConversation(USER).pending?.toolCall).toBe("c4"));
   });
 
   it("puts the message back before what was typed since, refused or stopped", async () => {

@@ -2458,7 +2458,7 @@ the page header; the `spark` icon. Storybook 10.6.8 (`@storybook/react-vite`, `a
 every story in the admin's providers against the fake host (`packages/admin/testing/fakeHost.tsx`, which
 `test/harness.tsx` re-exports; nothing in the app imports it), in the toolbar's language. A story that calls the
 Authoring API gives a handler as `parameters.fakeHost`. The token pages (`src/docs/Tokens.mdx`, read from
-`styles.css` itself) and the introduction are MDX. `test/stories.test.tsx` renders every story with
+`styles.css` itself) and the introduction are MDX. The `test/stories*.test.tsx` files render every story with
 `composeStories` and the preview's annotations in English (light) and Norwegian (dark) and runs axe on it (without
 colour contrast and the page-level landmark and heading rules).
 
