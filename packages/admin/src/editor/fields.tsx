@@ -16,7 +16,7 @@ import { enumLabel, typeLabel, type FieldDef, type FormModel } from "../model/fo
 import { isValidSlug, slugify } from "../model/slug.js";
 import { useUnfinished } from "./unfinished.js";
 import { hostOf, originOf } from "../model/site.js";
-import { useForm, type FormContextValue } from "./context.js";
+import { useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import type { FieldEditorProps } from "./registry.js";
 
 /** A text input's value: a string, or empty for none. */
@@ -295,7 +295,7 @@ export function SlugEditor(p: FieldEditorProps) {
   const ctx = useForm();
   const errorId = useId();
   const titleKey = ctx.model.types.get(ctx.entryType)?.titleField ?? null;
-  const title = titleKey ? ctx.session.values[titleKey] : undefined;
+  const title = useFormValueAt(titleKey);
   const fromTitle = typeof title === "string" ? slugify(title) : "";
   const text = textOf(p.value);
   const [draft, setDraft] = useDraftText(text);

@@ -6,7 +6,7 @@
 // comes from, read-only, and opens it. Moving (the drag handle, or Move up and Move down from the keyboard) keeps its key.
 import { Link } from "@tanstack/react-router";
 import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react";
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useRef, useState } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Icon } from "../../components/icons.js";
 import { Badge } from "../../components/ui.js";
@@ -53,28 +53,32 @@ function shapeFor(model: FormModel): Shape {
 function useComponentForm(parent: FormContextValue, base: string, item: { key: string; type: string; fields: JsonObject }, write: (fields: JsonObject) => void, readOnly: boolean): FormContextValue {
   const shape = useMemo(() => shapeFor(parent.model), [parent.model]);
   const local: JsonObject = { [LIST]: [{ key: item.key, type: item.type, fields: item.fields }] };
+  // A row that didn't render again keeps this context's functions; they read the latest node and writer so an edit
+  // never writes over what the node holds now.
+  const latest = useRef({ base, key: item.key, local, shape, write });
+  latest.current = { base, key: item.key, local, shape, write };
   // `body[k:7Hq2].text` → `items[k:7Hq2].text`: the same path read against the one-item list.
-  const toLocal = (path: string): string | null => (isWithin(path, itemPath(base, item.key)) ? LIST + path.slice(base.length) : null);
+  const toLocal = (path: string): string | null => isWithin(path, itemPath(latest.current.base, latest.current.key)) ? LIST + path.slice(latest.current.base.length) : null;
   const save = (next: JsonObject) => {
     const list = next[LIST];
     const updated = Array.isArray(list) && isObject(list[0]) && isObject(list[0]["fields"]) ? list[0]["fields"] : null;
-    if (updated) write(updated);
+    if (updated) latest.current.write(updated);
   };
   return {
     ...parent,
     readOnly: parent.readOnly || readOnly,
     valueAt: (path) => {
       const at = toLocal(path);
-      return at ? getAt(local, at, shape) : parent.valueAt(path);
+      return at ? getAt(latest.current.local, at, latest.current.shape) : parent.valueAt(path);
     },
     set: (path: string, value: JsonValue) => {
       const at = toLocal(path);
-      if (at) save(setAt(local, at, value, shape));
+      if (at) save(setAt(latest.current.local, at, value, latest.current.shape));
       else parent.set(path, value);
     },
     op: (op: ListOp) => {
       const at = toLocal(op.path);
-      if (at) save(applyChanges(local, [{ kind: "op", op: { ...op, path: at } }], shape));
+      if (at) save(applyChanges(latest.current.local, [{ kind: "op", op: { ...op, path: at } }], latest.current.shape));
       else parent.op(op);
     },
     conflictAt: () => undefined,

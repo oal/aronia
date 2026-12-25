@@ -34,19 +34,6 @@ public sealed partial record Person : IEntry
     public string? Image { get; init; }
 }
 
-public enum CoverKind
-{
-    Image,
-    Video,
-}
-
-public sealed record Seo
-{
-    public string? Description { get; init; }
-
-    public bool Hidden { get; init; }
-}
-
 [Page("home"), Localized]
 public sealed partial record Home : IPage<Home>
 {
@@ -91,14 +78,6 @@ public sealed partial record Story : IPage<Story>
     public partial string? InsideLine { get; }
 
     private string ComputeInsideLine() => $"Inside: {Heading}";
-}
-
-/// <summary>A page type that the site's template for every page renders.</summary>
-[Page("plain"), Localized]
-public sealed partial record Plain : IPage<Plain>, IPlain
-{
-    [Title]
-    public required string Heading { get; init; }
 }
 
 [Page("article"), Localized]
@@ -146,15 +125,6 @@ public sealed partial record Banner : ISection
     /// <summary>Per locale as a shared entry, so a page in another locale can show its fallback.</summary>
     [Title, Localized, Display(Placeholder = "Say it in the banner")]
     public string? Text { get; init; }
-}
-
-[Component("quote")]
-public sealed partial record Quote : ISection
-{
-    [Display(Placeholder = "A quotation")]
-    public string? Text { get; init; }
-
-    public Ref<Person>? By { get; init; }
 }
 
 /// <summary>A component that holds components.</summary>

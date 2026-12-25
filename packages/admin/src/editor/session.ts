@@ -143,6 +143,13 @@ function unescapePointer(segment: string): string {
   return segment.replace(/~1/g, "/").replace(/~0/g, "~");
 }
 
+/** Whether a change at one path can change the value at another: they are the same, or one contains the other. */
+function touchesPath(changed: string, path: string): boolean {
+  if (changed === path) return true;
+  if (path.length > changed.length) return path.startsWith(changed) && (path[changed.length] === "." || path[changed.length] === "[");
+  return changed.startsWith(path) && (changed[path.length] === "." || changed[path.length] === "[");
+}
+
 export class EditorSession {
   readonly buffer: EditBuffer;
   sys: Sys;
@@ -162,6 +169,8 @@ export class EditorSession {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | null = null;
   private readonly listeners = new Set<() => void>();
+  /** What reads one field's value, by path: told only when that path (or one around it) changes. */
+  private readonly valueListeners = new Map<string, Set<() => void>>();
   private disposed = false;
   private readonly delay: number;
   private readonly locate: SessionOptions["locate"];
@@ -189,12 +198,36 @@ export class EditorSession {
     return () => this.listeners.delete(listener);
   };
 
+  subscribeValue = (path: string, listener: () => void): (() => void) => {
+    let set = this.valueListeners.get(path);
+    if (!set) {
+      set = new Set();
+      this.valueListeners.set(path, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = this.valueListeners.get(path);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.valueListeners.delete(path);
+    };
+  };
+
   getVersion = (): number => this.version;
 
-  private changed(): void {
+  /**
+   * Tells listeners something changed. `changedAt` is the path whose value changed when only one did (its descendants
+   * and the paths around it follow); omitted or null tells every path's reader, since a state change may come with any
+   * part of the draft changed (a save's answer, a refresh, Undo).
+   */
+  private changed(changedAt?: string | readonly string[] | null): void {
     this.followOthers();
     this.version++;
     for (const listener of this.listeners) listener();
+    const paths = typeof changedAt === "string" ? [changedAt] : Array.isArray(changedAt) ? changedAt : null;
+    for (const [path, listeners] of this.valueListeners) {
+      if (paths === null || paths.some((at) => touchesPath(at, path))) for (const listener of listeners) listener();
+    }
   }
 
   private cache: { server: JsonObject; inflight: unknown; pending: unknown; held: unknown; values: JsonObject } | null = null;
@@ -267,7 +300,7 @@ export class EditorSession {
     };
     const { fields } = this.undoing;
     for (const top of paths.map(topOf)) if (!fields.has(top)) fields.set(top, { was: this.values[top], others: this.values[top], last: this.values[top] });
-    this.changed();
+    this.changed(null);
   }
 
   /** What changed that isn't the person's (another's save read, a refused change from before) goes into what Undo goes back to. */
@@ -367,7 +400,18 @@ export class EditorSession {
     if (this.place?.closed && this.place.path === path) this.place = null;
     this.own(() => this.buffer.set(path, value, unset));
     this.schedule();
-    this.changed();
+    this.changed(path);
+  }
+
+  /** Sets several values as one change (the title and the slug made from it): one notification, one autosave timer. */
+  setMany(changes: readonly { path: string; value: JsonValue; unset?: boolean }[]): void {
+    if (this.readOnly) return;
+    for (const c of changes) if (this.place?.closed && this.place.path === c.path) this.place = null;
+    this.own(() => {
+      for (const c of changes) this.buffer.set(c.path, c.value, c.unset ?? false);
+    });
+    this.schedule();
+    this.changed(changes.map((c) => c.path));
   }
 
   /** A list operation (insert, move, remove); written about a second later. */
@@ -375,7 +419,7 @@ export class EditorSession {
     if (this.readOnly) return;
     this.own(() => this.buffer.op(op));
     this.schedule();
-    this.changed();
+    this.changed(op.path);
   }
 
   /** Keeps yours after a conflict: set again (or removed again) on the draft as it is now. */
@@ -384,7 +428,7 @@ export class EditorSession {
     this.own(() => this.buffer.keepMine(path));
     this.changedBy.delete(path);
     if (this.buffer.pending.length > 0) this.schedule();
-    this.changed();
+    this.changed(path);
   }
 
   /** Takes theirs after a conflict: your value goes, the form shows what is saved. */
@@ -392,7 +436,7 @@ export class EditorSession {
     this.buffer.takeTheirs(path);
     this.changedBy.delete(path);
     this.updateState();
-    this.changed();
+    this.changed(path);
   }
 
   /** Sends refused changes again (at or inside a path, or all). */
@@ -400,14 +444,14 @@ export class EditorSession {
     if (this.readOnly) return;
     this.buffer.releaseHeld(path);
     this.schedule();
-    this.changed();
+    this.changed(null);
   }
 
   /** Drops refused changes (at or inside a path, or all): the form shows what is saved there. */
   discardHeld(path?: string): void {
     this.own(() => this.buffer.discardHeld(path));
     this.updateState();
-    this.changed();
+    this.changed(path);
   }
 
   /**
@@ -439,7 +483,7 @@ export class EditorSession {
     const conflict = this.buffer.collide(path, value);
     if (!this.changedBy.has(path)) this.noteConflicts([conflict]);
     this.updateState();
-    this.changed();
+    this.changed(path);
   }
 
   /** The edit on the page was cancelled over another person's change: what it typed goes, an earlier conflict comes back. */
@@ -449,7 +493,7 @@ export class EditorSession {
     if (before) this.buffer.conflicts.set(path, before);
     else this.takeTheirs(path);
     this.updateState();
-    this.changed();
+    this.changed(path);
   }
 
   /** The edit on the page ended. What it typed may not be written yet, so the place still says what it was based on. */
@@ -494,7 +538,7 @@ export class EditorSession {
   setReadOnly(readOnly: boolean): void {
     if (this.readOnly === readOnly) return;
     this.readOnly = readOnly;
-    this.changed();
+    this.changed(null);
   }
 
   private updateState(): void {
@@ -519,7 +563,7 @@ export class EditorSession {
       // What waited came to nothing (an item put in and taken out again): it is saved as it is.
       if (this.state === "saving") {
         this.updateState();
-        this.changed();
+        this.changed(null);
       }
       return;
     }
@@ -542,7 +586,7 @@ export class EditorSession {
   async retry(): Promise<void> {
     while (this.running) await this.running;
     this.state = "saving";
-    this.changed();
+    this.changed(null);
     this.running = this.run().finally(() => {
       this.running = null;
     });
@@ -555,7 +599,7 @@ export class EditorSession {
       if (batch === null) break;
       const more = this.buffer.pending.length > 0;
       this.state = "saving";
-      this.changed();
+      this.changed(null);
       try {
         const result = await this.api.call(
           "entries.update",
@@ -619,7 +663,7 @@ export class EditorSession {
   private failed(): void {
     this.buffer.failed();
     this.state = "unsaved";
-    this.changed();
+    this.changed(null);
   }
 
   /**
@@ -666,7 +710,7 @@ export class EditorSession {
       for (const i of wrote.length > 0 ? wrote : matching) if (!named.has(i)) named.set(i, problem.message);
     }
     this.buffer.refuse(new Set(named.keys()), (_, i): Refusal => ({ code, reason, message: named.get(i) ?? detail }));
-    this.changed();
+    this.changed(null);
   }
 
   /** Reads the draft again after a conflict; what still applies goes again, the rest is shown on its field. */
@@ -700,7 +744,7 @@ export class EditorSession {
       f.was = setAt({ [top]: f.was ?? null }, c.path, theirs, this.buffer.shape)[top];
     }
     if (conflicts.length === 0) return;
-    this.changed();
+    this.changed(null);
     void this.whoChanged(conflicts.map((c) => topOf(c.path))).then((by) => {
       let any = false;
       for (const c of conflicts) {
@@ -710,7 +754,7 @@ export class EditorSession {
           any = true;
         }
       }
-      if (any) this.changed();
+      if (any) this.changed(null);
     });
   }
 

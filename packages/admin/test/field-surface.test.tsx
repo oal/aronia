@@ -55,7 +55,7 @@ const manifest: Json = {
         { key: "body", kind: "richText", label: "Text", localized: true },
       ],
     },
-    { key: "banner", kind: "component", name: "Banner", label: "Banner", titleField: "headline", fields: [text("headline", "Headline", { required: true }), { key: "wide", kind: "boolean", label: "Wide" }] },
+    { key: "banner", kind: "component", name: "Banner", label: "Banner", titleField: "headline", fields: [text("headline", "Headline", { required: true }), { key: "wide", kind: "boolean", label: "Wide" }, { key: "size", kind: "number", format: "int32", label: "Size", nullable: true }] },
     { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [text("name", "Name", { required: true })] },
   ],
   objects: [{ name: "seo", fields: [text("title", "Search title", { nullable: true }), text("description", "Search description", { nullable: true })] }],
@@ -272,6 +272,17 @@ describe("a field open over the page (M23)", () => {
     fireEvent.click(screen.getByTestId("field-surface-done"));
     await waitFor(() => expect(site.fields()["sections"]).toEqual(start()["sections"]));
     for (const patch of site.patches) expect(patch.set ?? {}).toEqual({});
+  });
+
+  it("asks over a half-typed number in a folded item", async () => {
+    const { ask } = await open();
+    ask("sections");
+    const list = screen.getByRole("dialog", { name: "Sections" });
+    // The list has Banner items with a number field; the first one is half-typed, then folded, then Done is pressed.
+    fireEvent.change(within(list).getAllByRole("textbox", { name: "Size" })[0]!, { target: { value: "12x" } });
+    fireEvent.click(within(list).getAllByRole("button", { name: /^Collapse Banner/ })[0]!);
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    expect(screen.queryByTestId("field-surface-question")).toBeTruthy();
   });
 
   it("shows a list item's own problem above its fields, and on its card in the whole list", async () => {
@@ -917,7 +928,7 @@ describe("what a path opens, undoing and placing (M23)", () => {
     expect(place("heading")).toMatchObject({ label: "heading", item: false, around: null });
     expect(place("seo.title")).toMatchObject({ label: "title", around: { path: "seo" } });
     expect(place("sections[k:b]")).toMatchObject({ label: "Banner: Autumn", item: true, around: { path: "sections" } });
-    expect(place("sections[k:b]")!.rows.map((r) => r.path)).toEqual(["sections[k:b].headline", "sections[k:b].wide"]);
+    expect(place("sections[k:b]")!.rows.map((r) => r.path)).toEqual(["sections[k:b].headline", "sections[k:b].wide", "sections[k:b].size"]);
     for (const path of ["internal", "nothing", "sections[k:gone]", "sections[k:s]", "sections[k:s].headline", "heading.x", "heading[k:a]"]) expect(place(path)).toBeNull();
   });
 

@@ -191,10 +191,10 @@ public sealed class PageEndpointTests
 
         var mapped = new PageEndpoints();
         mapped.Add(new PageEndpoints.Mapped(typeof(Site.IPlain), "data.json", _ => Task.CompletedTask));
-        mapped.Add(new PageEndpoints.Mapped(typeof(Site.Plain), "data.json", _ => Task.CompletedTask));
-        Assert.Equal(typeof(Site.Plain), mapped.Find(typeof(Site.Plain), "data.json")?.PageType);
+        mapped.Add(new PageEndpoints.Mapped(typeof(Plain), "data.json", _ => Task.CompletedTask));
+        Assert.Equal(typeof(Plain), mapped.Find(typeof(Plain), "data.json")?.PageType);
         Assert.Null(mapped.Find(typeof(Site.Story), "data.json"));
-        Assert.Throws<InvalidOperationException>(() => mapped.Add(new PageEndpoints.Mapped(typeof(Site.Plain), "data.json", _ => Task.CompletedTask)));
+        Assert.Throws<InvalidOperationException>(() => mapped.Add(new PageEndpoints.Mapped(typeof(Plain), "data.json", _ => Task.CompletedTask)));
         Assert.Equal(("/en/blog", "data.json"), mapped.Split("/en/blog/data.json"));
         Assert.Equal(("/", "data.json"), mapped.Split("/data.json"));
         Assert.Null(mapped.Split("/en/blog/feed.xml"));

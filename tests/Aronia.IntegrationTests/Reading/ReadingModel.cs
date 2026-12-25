@@ -113,16 +113,6 @@ public sealed partial record UnmarkedTitle : IEntry
     public string? Label { get; init; }
 }
 
-public enum EssayKind
-{
-    Story,
-    Guide,
-    FAQ,
-
-    [EnumKey("csharp")]
-    CSharp,
-}
-
 public sealed class InternalPermission : IPermission;
 
 [Page("essay"), Localized]
@@ -223,25 +213,6 @@ public sealed partial record Essay : IPage<Essay>, IHeaded
     /// <summary>Needs a write permission (only editing is narrowed); readers may still filter on it.</summary>
     [Invariant, Filterable, RequiresPermission<InternalPermission>]
     public string? Internal { get; init; }
-}
-
-/// <summary>A page type with a field the other doesn't have.</summary>
-[Page("gallery"), Localized]
-public sealed partial record Gallery : IPage<Gallery>, IHeaded
-{
-    [Title]
-    public required string Heading { get; init; }
-
-    [Invariant]
-    public Ref<Person>? Curator { get; init; }
-
-    /// <summary>Text here, a component on <c>label</c> (ShelfTypes): one key, two kinds.</summary>
-    public string? Lead { get; init; }
-}
-
-public sealed record Credits
-{
-    public Ref<Company>? Publisher { get; init; }
 }
 
 public interface IPart : IComponent;

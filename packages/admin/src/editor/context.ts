@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { FieldDef, FieldOwner, FormModel } from "../model/form.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
@@ -56,7 +56,7 @@ export interface FormContextValue {
   readOnly: boolean;
   /** Fields whose permission the actor lacks (access.mine's readOnlyFields), read-only. */
   readOnlyFields: ReadonlySet<string>;
-  /** The value at a path, as the form shows it (a nested editor that writes its value whole reads its own). */
+  /** The value at a path, as the form shows it, read live from the session (a nested editor that writes its value whole reads its own). */
   valueAt: (path: string) => JsonValue | undefined;
   /** Sets a value at a path (the slug follows the title while it is generated). */
   set: (path: string, value: JsonValue, unset?: boolean) => void;
@@ -102,6 +102,70 @@ export interface FormContextValue {
   resolveMarker: (field: string, take: "mine" | "theirs") => Promise<void>;
   /** Top fields changed in the working changeset (its name), marked in the changeset colour; null outside one. */
   changed: ChangedFields | null;
+  /** What a memoised row compares to know the form's shared, reactive state at this render. */
+  reactive: FormReactive;
+}
+
+/** The form's shared, reactive state at one render, for a memoised row to compare (see `sameFormShared`). */
+export interface FormReactive {
+  /** Text standing for every warning or problem on a field: changes when any appears, goes or changes. */
+  problems: string;
+  /** Text standing for every conflict: empty without one. */
+  conflicts: string;
+  /** Refused changes: its array identity changes when any is held, released or discarded. */
+  held: readonly Held[];
+  /** Conflict markers as last read. */
+  markers: readonly Marker[];
+  /** The entry's sys as last read (the slug's address and site, rights, visibility). */
+  sys: unknown;
+}
+
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const value of a) if (!b.has(value)) return false;
+  return true;
+}
+
+/** Whether two owners of a field name the same declaration (list items make a fresh `{ type }` each render). */
+export function sameFieldOwner(a: FieldOwner, b: FieldOwner): boolean {
+  if (a === b) return true;
+  if ("type" in a) return "type" in b && a.type === b.type;
+  return "object" in b && a.object === b.object && a.usedIn === b.usedIn;
+}
+
+/**
+ * Whether everything a row shows besides its own value is the same in two form contexts: one that differs must
+ * render its row again. Anything that changes what a row reads, shows or writes goes here.
+ */
+export function sameFormShared(a: FormContextValue, b: FormContextValue): boolean {
+  return (
+    a.session === b.session &&
+    a.model === b.model &&
+    a.registry === b.registry &&
+    a.entryType === b.entryType &&
+    a.site === b.site &&
+    a.locale === b.locale &&
+    a.changeset === b.changeset &&
+    a.localized === b.localized &&
+    a.sharedHint === b.sharedHint &&
+    a.readOnly === b.readOnly &&
+    sameSet(a.readOnlyFields, b.readOnlyFields) &&
+    a.slugAuto === b.slugAuto &&
+    a.services === b.services &&
+    a.titles === b.titles &&
+    a.onPage === b.onPage &&
+    a.translation === b.translation &&
+    a.changed === b.changed &&
+    a.announce === b.announce &&
+    (a.patchPage === undefined) === (b.patchPage === undefined) &&
+    (a.syncPage === undefined) === (b.syncPage === undefined) &&
+    a.reactive.problems === b.reactive.problems &&
+    a.reactive.conflicts === b.reactive.conflicts &&
+    a.reactive.held === b.reactive.held &&
+    a.reactive.markers === b.reactive.markers &&
+    a.reactive.sys === b.reactive.sys
+  );
 }
 
 /** The top fields the working changeset changes (entries.diff from the published entry to its draft there). */
@@ -116,4 +180,17 @@ export function useForm(): FormContextValue {
   const value = useContext(FormContext);
   if (value === null) throw new Error("useForm needs a FormContext.");
   return value;
+}
+
+/**
+ * Another field's value at `path`, for an editor whose own field depends on it (the slug's title, an asset's alt
+ * text): subscribes to the session so the editor renders again when that value changes, since a memoised row doesn't
+ * render for changes to other fields. Null reads nothing.
+ */
+export function useFormValueAt(path: string | null): JsonValue | undefined {
+  const ctx = useForm();
+  const session = ctx.session;
+  const subscribe = useCallback((listener: () => void) => (path === null ? () => {} : session.subscribeValue(path, listener)), [session, path]);
+  const read = () => (path === null ? undefined : ctx.valueAt(path));
+  return useSyncExternalStore(subscribe, read, read);
 }

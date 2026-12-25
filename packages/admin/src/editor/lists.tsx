@@ -3,17 +3,17 @@
 // added item is an `insert` op with a key the form makes, a move a `move` op, a removal a `remove` op, and a value
 // inside an item a set at its path, so two people editing different items of one list don't collide. An item goes in
 // anywhere: before or after any other one, from the item's menu or an insert point between two items.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
-import { Menu, MenuItem, MenuTrigger, Popover, SubmenuTrigger, type Key } from "react-aria-components";
-import { Icon } from "../components/icons.js";
+import { Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import { ItemCard, type ItemKind } from "./ItemCard.js";
+export type { ItemKind };
 import { isObject, type JsonObject } from "../model/diff.js";
 import { emptyValue, ordered, typeLabel, type FieldDef, type FieldOwner } from "../model/form.js";
 import { childPath, itemPath } from "../model/patch.js";
-import { useForm } from "./context.js";
-import { FieldProblems } from "./FieldProblems.js";
+import { FormContext, sameFieldOwner, sameFormShared, useForm, type FormContextValue } from "./context.js";
 import type { Appearance, FieldEditorProps } from "./registry.js";
 import { ListLine } from "./write/ListLine.js";
 import { focusInto, whenDrawn, writable } from "./write/focus.js";
@@ -34,22 +34,18 @@ export function newItemKey(): string {
 /** Where an inserted item goes: after an item, before one, or (neither) at the end. */
 export type Anchor = { after: string } | { before: string } | Record<string, never>;
 
-/** What an inserted item can be: a component list's allowed types, or (null) a plain object list's one shape. */
-export interface ItemKind {
-  id: string;
-  label: string;
-}
-
 interface Item {
   key: string;
   type: string | null;
   fields: JsonObject;
+  /** The stored item, whose identity changes only when the item does (the form's lists share what didn't change). */
+  source: JsonValue;
 }
 
 function itemsOf(value: JsonValue | undefined): Item[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((v) =>
-    isObject(v) && typeof v["key"] === "string" ? [{ key: v["key"], type: typeof v["type"] === "string" ? v["type"] : null, fields: isObject(v["fields"]) ? v["fields"] : {} }] : [],
+    isObject(v) && typeof v["key"] === "string" ? [{ key: v["key"], type: typeof v["type"] === "string" ? v["type"] : null, fields: isObject(v["fields"]) ? v["fields"] : {}, source: v }] : [],
   );
 }
 
@@ -72,169 +68,6 @@ export function summaryOf(fields: readonly FieldDef[], values: JsonObject, title
 export function objectOwner(owner: FieldOwner, field: FieldDef): FieldOwner {
   const usedIn = "type" in owner ? `${owner.type}.${field.key}` : owner.usedIn ? `${owner.usedIn}.${field.key}` : null;
   return { object: field.object ?? "", usedIn };
-}
-
-function ItemCard({
-  id,
-  path,
-  title,
-  subtitle,
-  position,
-  count,
-  readOnly,
-  open,
-  onToggle,
-  onMove,
-  onRemove,
-  kinds,
-  onInsert,
-  children,
-}: {
-  id: string;
-  /** The item's form path (`sections[k:KEY]`): what focusing its controls outlines in the preview. */
-  path: string;
-  title: string;
-  subtitle: string | null;
-  position: number;
-  count: number;
-  readOnly: boolean;
-  open: boolean;
-  onToggle: () => void;
-  onMove: (to: number, button: "up" | "down") => void;
-  onRemove: () => void;
-  /** What can be inserted beside this item (null: one kind, inserted at once). */
-  kinds: readonly ItemKind[] | null;
-  onInsert: (where: "before" | "after", kind: string | null) => void;
-  children: ReactNode;
-}) {
-  const { t } = useI18n();
-  const name = subtitle ? `${title}: ${subtitle}` : title;
-  const bodyId = `${id}-body`;
-  // The item's own problems (a type its list doesn't take): in sight also while it is collapsed.
-  const problems = useForm().warningsAt(path);
-  const problemsId = problems.length > 0 ? `${id}-problems` : undefined;
-  return (
-    <li className={`item-card${problems.length > 0 ? " item-card-invalid" : ""}`} data-item={id} data-item-path={path}>
-      {readOnly ? null : <InsertPoint kinds={kinds} label={t("editor.list.addAbove", { name })} onInsert={(kind) => onInsert("before", kind)} />}
-      <div className="item-head">
-        <button type="button" className="item-toggle" aria-expanded={open} aria-controls={bodyId} aria-describedby={problemsId} onClick={onToggle} aria-label={open ? t("editor.item.collapse", { name }) : t("editor.item.expand", { name })}>
-          <Icon name={open ? "chevronDown" : "chevronRight"} />
-        </button>
-        <span className="item-title">
-          <span className="item-position" aria-hidden="true">
-            {position}
-          </span>
-          <strong>{title}</strong>
-          {subtitle ? <span className="item-subtitle">{subtitle}</span> : null}
-        </span>
-        {readOnly ? null : (
-          <span className="item-controls">
-            <Button size="sm" variant="quiet" isDisabled={position === 1} aria-label={t("editor.list.moveUp", { name })} onPress={() => onMove(position - 2, "up")} {...{ "data-move": "up" }}>
-              <Icon name="arrowUp" />
-            </Button>
-            <Button size="sm" variant="quiet" isDisabled={position === count} aria-label={t("editor.list.moveDown", { name })} onPress={() => onMove(position, "down")} {...{ "data-move": "down" }}>
-              <Icon name="arrowDown" />
-            </Button>
-            <Button size="sm" variant="quiet" aria-label={t("editor.list.remove", { name })} onPress={onRemove}>
-              <Icon name="trash" />
-            </Button>
-            <ItemMenu name={name} kinds={kinds} onInsert={onInsert} />
-          </span>
-        )}
-      </div>
-      <FieldProblems id={problemsId} problems={problems} />
-      <div className="item-body" id={bodyId} hidden={!open}>
-        {children}
-      </div>
-    </li>
-  );
-}
-
-/** An item's menu: add another one above or below it (by type, for a component list of several). */
-function ItemMenu({ name, kinds, onInsert }: { name: string; kinds: readonly ItemKind[] | null; onInsert: (where: "before" | "after", kind: string | null) => void }) {
-  const { t } = useI18n();
-  const label = t("editor.list.itemMenu", { name });
-  const many = kinds !== null && kinds.length > 1;
-  const one = kinds && kinds.length === 1 ? kinds[0]!.id : null;
-  return (
-    <MenuTrigger>
-      <Button size="sm" variant="quiet" aria-label={label} {...{ "data-item-menu": "" }}>
-        <Icon name="more" />
-      </Button>
-      <Popover className="popover" placement="bottom end" offset={6}>
-        <Menu className="menu" aria-label={label} {...(many ? {} : { onAction: (key: Key) => onInsert(key === "before" ? "before" : "after", one) })}>
-          {(["before", "after"] as const).map((where) => {
-            const text = where === "before" ? t("editor.list.addBefore") : t("editor.list.addAfter");
-            return many ? (
-              <SubmenuTrigger key={where}>
-                <MenuItem id={where} className="menu-item" textValue={text}>
-                  {text}
-                  <Icon name="chevronRight" />
-                </MenuItem>
-                <Popover className="popover" offset={-2}>
-                  <Menu className="menu" aria-label={text} onAction={(key) => onInsert(where, String(key))}>
-                    {kinds.map((k) => (
-                      <MenuItem key={k.id} id={k.id} className="menu-item" textValue={k.label}>
-                        {k.label}
-                      </MenuItem>
-                    ))}
-                  </Menu>
-                </Popover>
-              </SubmenuTrigger>
-            ) : (
-              <MenuItem key={where} id={where} className="menu-item" textValue={text}>
-                {text}
-              </MenuItem>
-            );
-          })}
-        </Menu>
-      </Popover>
-    </MenuTrigger>
-  );
-}
-
-/**
- * The line above an item that a pointer adds one at. Keyboard and screen reader users have the same in the item's menu,
- * so it stays out of the tab order and the accessibility tree; with several types it opens a menu of them.
- */
-function InsertPoint({ kinds, label, onInsert }: { kinds: readonly ItemKind[] | null; label: string; onInsert: (kind: string | null) => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLButtonElement>(null);
-  const many = kinds !== null && kinds.length > 1;
-  return (
-    <div className="item-insert" aria-hidden="true">
-      <button
-        type="button"
-        tabIndex={-1}
-        ref={ref}
-        className="item-insert-button"
-        title={label}
-        data-insert-point=""
-        onClick={() => (many ? setOpen(true) : onInsert(kinds?.[0]?.id ?? null))}
-      >
-        <Icon name="plus" />
-      </button>
-      {many ? (
-        <Popover className="popover" triggerRef={ref} isOpen={open} onOpenChange={setOpen} placement="bottom" offset={4}>
-          <Menu
-            className="menu"
-            aria-label={label}
-            autoFocus="first"
-            onAction={(key) => {
-              setOpen(false);
-              onInsert(String(key));
-            }}
-          >
-            {kinds.map((k) => (
-              <MenuItem key={k.id} id={k.id} className="menu-item" textValue={k.label}>
-                {k.label}
-              </MenuItem>
-            ))}
-          </Menu>
-        </Popover>
-      ) : null}
-    </div>
-  );
 }
 
 /** Keeps focus on a moved item's control (its new place may disable the one that was pressed). */
@@ -267,6 +100,89 @@ function ItemFields({ fields, owner, path, depth, appearance }: { fields: readon
   return <div className="form-fields">{shown.map((f) => <div key={f.key}>{ctx.renderField(f, owner, childPath(path, f.key), { depth, ...(appearance ? { appearance } : {}), quiet })}</div>)}</div>;
 }
 
+/** What an item's controls do, kept current by the list: read when a control is pressed, so a memoised item acts on the list as it is now. */
+interface RowActions {
+  toggle: (item: Item) => void;
+  move: (from: number, to: number, button: "up" | "down") => void;
+  remove: (index: number) => void;
+  insert: (kind: string | null, anchor: Anchor) => void;
+}
+
+interface ListItemProps {
+  ctx: FormContextValue;
+  item: Item;
+  p: FieldEditorProps;
+  index: number;
+  count: number;
+  open: boolean;
+  depth: number;
+  lang: string;
+  title: string;
+  subtitle: string | null;
+  kinds: readonly ItemKind[] | null;
+  fields: readonly FieldDef[];
+  owner: FieldOwner;
+  actions: { readonly current: RowActions };
+}
+
+function sameKinds(a: readonly ItemKind[] | null, b: readonly ItemKind[] | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a.length !== b.length) return false;
+  return a.every((k, i) => k.id === b[i]!.id && k.label === b[i]!.label);
+}
+
+/**
+ * One item of a keyed list. Memoised on its own stored value, its place and the form's shared state: a key press in
+ * another item leaves it untouched (its provider keeps the context it rendered with, which is equivalent because the
+ * shared state compared equal). The fields inside a folded item stay mounted, hidden: they may hold text that isn't a value yet.
+ */
+const ListItem = memo(function ListItem({ ctx, item, p, index, count, open, depth, title, subtitle, kinds, fields, owner, actions }: ListItemProps) {
+  const path = itemPath(p.path, item.key);
+  return (
+    <FormContext.Provider value={ctx}>
+      <ItemCard
+        id={`${p.id}-${item.key}`}
+        path={path}
+        title={title}
+        subtitle={subtitle}
+        position={index + 1}
+        count={count}
+        readOnly={p.readOnly}
+        open={open}
+        onToggle={() => actions.current.toggle(item)}
+        onMove={(to, button) => actions.current.move(index, to, button)}
+        kinds={kinds}
+        onInsert={(where, kind) => actions.current.insert(kind, where === "before" ? { before: item.key } : { after: item.key })}
+        onRemove={() => actions.current.remove(index)}
+      >
+        <ItemFields fields={fields} owner={owner} path={path} depth={depth} {...(p.appearance === "place" ? { appearance: "block" as const } : {})} />
+      </ItemCard>
+    </FormContext.Provider>
+  );
+}, function sameListItem(a: ListItemProps, b: ListItemProps): boolean {
+  return (
+    a.item.key === b.item.key &&
+    a.item.source === b.item.source &&
+    a.index === b.index &&
+    a.count === b.count &&
+    a.open === b.open &&
+    a.depth === b.depth &&
+    a.lang === b.lang &&
+    a.title === b.title &&
+    a.subtitle === b.subtitle &&
+    a.fields === b.fields &&
+    sameFieldOwner(a.owner, b.owner) &&
+    sameKinds(a.kinds, b.kinds) &&
+    a.p.id === b.p.id &&
+    a.p.path === b.p.path &&
+    a.p.label === b.p.label &&
+    a.p.readOnly === b.p.readOnly &&
+    a.p.appearance === b.p.appearance &&
+    a.p.field === b.p.field &&
+    sameFormShared(a.ctx, b.ctx)
+  );
+});
+
 /** Shared by component lists and object lists: the items, and what adding one does. */
 function KeyedList({
   p,
@@ -290,7 +206,7 @@ function KeyedList({
   /** Inserts a new item of a kind (null: the one kind) at an anchor. */
   insert: (kind: string | null, anchor: Anchor) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const ctx = useForm();
   const list = useRef<HTMLOListElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -328,6 +244,26 @@ function KeyedList({
     ctx.announce(t("editor.list.moved", { name: nameOf(item), position: to + 1, count: items.length }));
     refocus(list.current, `${p.id}-${item.key}`, button);
   };
+  // The item's controls always see the list as it is now, even from an item that wasn't rendered again.
+  const actions = useRef<RowActions>(null!);
+  actions.current = {
+    move,
+    insert,
+    toggle: (item) =>
+      setCollapsed((was) => {
+        const next = new Set(was);
+        if (!next.delete(item.key)) next.add(item.key);
+        return next;
+      }),
+    remove: (i) => {
+      // Focus goes to the next item (or the one before, or Add), not to the page.
+      const item = items[i]!;
+      const next = items[i + 1] ?? items[i - 1];
+      ctx.op({ op: "remove", path: p.path, key: item.key });
+      ctx.announce(t("editor.list.removed", { name: nameOf(item) }));
+      refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
+    },
+  };
   return (
     <div className={`keyed-list${p.appearance === "place" ? " keyed-list-place" : ""}`} id={p.id} ref={root}>
       {items.length === 0 && emptyText ? <p className="muted">{emptyText}</p> : null}
@@ -342,38 +278,24 @@ function KeyedList({
         <ol className="item-list" ref={list} aria-label={p.label}>
           {items.map((item, i) => {
             const { title, subtitle } = describe(item);
-            const path = itemPath(p.path, item.key);
             return (
-              <ItemCard
+              <ListItem
                 key={item.key}
-                id={`${p.id}-${item.key}`}
-                path={path}
+                ctx={ctx}
+                item={item}
+                p={p}
+                index={i}
+                count={items.length}
+                open={!collapsed.has(item.key)}
+                depth={depth}
+                lang={lang}
                 title={title}
                 subtitle={subtitle}
-                position={i + 1}
-                count={items.length}
-                readOnly={p.readOnly}
-                open={!collapsed.has(item.key)}
-                onToggle={() =>
-                  setCollapsed((was) => {
-                    const next = new Set(was);
-                    if (!next.delete(item.key)) next.add(item.key);
-                    return next;
-                  })
-                }
-                onMove={(to, button) => move(i, to, button)}
                 kinds={kinds}
-                onInsert={(where, kind) => insert(kind, where === "before" ? { before: item.key } : { after: item.key })}
-                onRemove={() => {
-                  // Focus goes to the next item (or the one before, or Add), not to the page.
-                  const next = items[i + 1] ?? items[i - 1];
-                  ctx.op({ op: "remove", path: p.path, key: item.key });
-                  ctx.announce(t("editor.list.removed", { name: nameOf(item) }));
-                  refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
-                }}
-              >
-                <ItemFields fields={fieldsOf(item)} owner={ownerOf(item)} path={path} depth={depth} {...(p.appearance === "place" ? { appearance: "block" as const } : {})} />
-              </ItemCard>
+                fields={fieldsOf(item)}
+                owner={ownerOf(item)}
+                actions={actions}
+              />
             );
           })}
         </ol>

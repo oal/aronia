@@ -1,11 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <!--#if (sqlite) -->
-    <!-- The database, uploads and image transforms (data) aren't part of the project: dotnet watch would restart the host on each write. -->
-    <!--#else -->
-    <!-- Uploads and image transforms (data/blobs) aren't part of the project: dotnet watch would restart the host on each. -->
-    <!--#endif -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
+    <!-- What Aronia writes under data (the database and its side files, uploads and image transforms, backups) isn't part of the project: dotnet watch would restart the host on each write. Code in a Data/ folder stays in the build. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);data/blobs/**;data/backups/**;data/*.db;data/*.db-*</DefaultItemExcludes>
     <!--#if (razor) -->
     <!-- The site's pages are plain HTML, without Blazor's script. -->
     <RequiresAspNetWebAssets>false</RequiresAspNetWebAssets>
