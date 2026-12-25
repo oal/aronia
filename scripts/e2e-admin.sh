@@ -195,8 +195,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 SHARD="${ARONIA_E2E_ADMIN_SHARD:-}"
-PREBUILT="${ARONIA_E2E_PREBUILT:-0}"
 # The part's flows; node checks the table (every flow in exactly one part) as it prints them.
 SHARD_FLOWS=""
 if [[ -n "$SHARD" ]]; then
@@ -290,14 +290,15 @@ step "The database ($STORAGE), the fake OIDC provider, the sample host and its f
 [[ "$STORAGE" == sqlite ]] || "$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e --memory "${ARONIA_E2E_ADMIN_PG_MEMORY:-2g}" -p "127.0.0.1:$PG_PORT:5432" docker.io/library/postgres:18 >/dev/null
 node scripts/mcp-claude.mjs oidc "$OIDC_PORT" >"$WORK/oidc.log" 2>&1 &
 OIDC_PID=$!
-if [[ -z "${ARONIA_E2E_HOST_BINARY:-}" && "$PREBUILT" != 1 ]]; then
+if [[ -z "${ARONIA_E2E_HOST_BINARY:-}" ]] && ! prebuilt; then
   build_retry "$ROOT" "$WORK/build.log" dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly \
     || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
 fi
-if [[ "$PREBUILT" != 1 ]]; then
+if ! prebuilt; then
   pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the sample front end didn't build"; }
 else
-  [[ -f samples/web/dist/server/server.js ]] || fail "ARONIA_E2E_PREBUILT=1, but samples/web isn't built (pnpm build)"
+  require_built samples/web/dist/server/server.js
+  [[ -n "${ARONIA_E2E_HOST_BINARY:-}" ]] || require_built samples/Example.Cms/bin/Debug/net10.0/Example.Cms.dll
 fi
 [[ "$STORAGE" == sqlite ]] || for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
 HOST_ENV=(
