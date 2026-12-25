@@ -14,6 +14,20 @@ import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import { REFRESH_MS } from "../src/editor/session.js";
 import { REVEAL_EVENT } from "../src/editor/lists.js";
 
+// Counts item cards too: a list item's re-render is a cost of its own even when its memoised field rows bail.
+const itemRenders = vi.hoisted(() => ({ byPath: new Map<string, number>(), total: 0 }));
+vi.mock("../src/editor/ItemCard.js", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../src/editor/ItemCard.js")>();
+  return {
+    ...mod,
+    ItemCard: (props: Parameters<typeof mod.ItemCard>[0]) => {
+      itemRenders.total++;
+      itemRenders.byPath.set(props.path, (itemRenders.byPath.get(props.path) ?? 0) + 1);
+      return mod.ItemCard(props);
+    },
+  };
+});
+
 function viewport(width: number) {
   (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 900 });
 }
@@ -59,6 +73,8 @@ beforeAll(() => {
 function resetRenders() {
   renders.clear();
   totalRenders = 0;
+  itemRenders.byPath.clear();
+  itemRenders.total = 0;
 }
 
 const manifest: Json = {
@@ -86,6 +102,11 @@ const manifest: Json = {
       titleField: "title",
       fields: [
         { key: "title", kind: "text", label: "Title", required: true, localized: true },
+        { key: "num", kind: "number", format: "int32", label: "Num", nullable: true },
+        { key: "raw", kind: "json", label: "Raw", nullable: true },
+        { key: "tags", kind: "list", item: { kind: "text" }, label: "Tags", default: [] },
+        { key: "to", kind: "link", label: "To", nullable: true },
+        { key: "place", kind: "geo", label: "Place", nullable: true },
         { key: "links", kind: "objects", object: "LinkItem", label: "Links", localized: true, default: [] },
       ],
     },
@@ -338,6 +359,7 @@ describe("typing in the entry editor renders what it changes", () => {
     fireEvent.change(heading, { target: { value: "Directory!" } });
     expect(renders.get("heading")).toBe(1);
     expect(totalRenders).toBe(1);
+    expect(itemRenders.total).toBe(0);
   });
 
   it("renders one row for a key press in a nested list item, and none of the other items", async () => {
@@ -347,26 +369,42 @@ describe("typing in the entry editor renders what it changes", () => {
     fireEvent.change(screen.getAllByRole("textbox", { name: "Label" })[0]!, { target: { value: "Link 0!" } });
     expect(renders.get("sections[k:s0].links[k:s0l0].label")).toBe(1);
     expect(totalRenders).toBe(1);
+    // Only the section and the link item around the changed field render; the other 4 sections and 24 links don't.
+    expect(itemRenders.total).toBe(2);
+    expect(itemRenders.byPath.get("sections[k:s0]")).toBe(1);
+    expect(itemRenders.byPath.get("sections[k:s0].links[k:s0l0]")).toBe(1);
+    expect(itemRenders.byPath.size).toBe(2);
+  });
+
+  it("renders one item for a key press in a section's own field, and none of its links", async () => {
+    const h = host({ en: directoryFields(5, 5), nb: directoryFields(5, 5, "nb") });
+    await open(h);
     resetRenders();
     fireEvent.change(screen.getAllByRole("textbox", { name: "Title" })[3]!, { target: { value: "Section 3!" } });
     expect(renders.get("sections[k:s3].title")).toBe(1);
     expect(totalRenders).toBe(1);
+    expect(itemRenders.total).toBe(1);
+    expect(itemRenders.byPath.get("sections[k:s3]")).toBe(1);
   });
 
-  it("renders no fields inside a collapsed item, and expands one revealed by path", async () => {
+  it("keeps a folded item's fields mounted and hidden, renders no row while typing elsewhere, and expands one revealed by path", async () => {
     const h = host({ en: directoryFields(3, 3), nb: directoryFields(3, 3, "nb") });
     await open(h);
     expect(screen.getAllByRole("textbox", { name: "Label" })).toHaveLength(9);
     fireEvent.click(screen.getAllByRole("button", { name: "Collapse all" })[0]!);
+    // Hidden from the accessibility tree and the page, still mounted (their editors keep their state).
     expect(screen.queryAllByRole("textbox", { name: "Label" })).toHaveLength(0);
     expect(screen.queryAllByRole("textbox", { name: "Title" })).toHaveLength(0);
-    // A reveal opens the item around a field inside one, and the nested one once it is drawn.
-    const reveal = () => act(() => {
+    expect(document.querySelectorAll('[data-path$=".label"] input')).toHaveLength(9);
+    // Typing elsewhere doesn't render any collapsed item's row.
+    resetRenders();
+    fireEvent.change(screen.getByRole("textbox", { name: "Heading" }), { target: { value: "Directory!" } });
+    expect(totalRenders).toBe(1);
+    expect(itemRenders.total).toBe(0);
+    // A reveal opens the item around a field inside one.
+    act(() => {
       document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: "sections[k:s1].links[k:s1l2].label" }));
     });
-    reveal();
-    await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Title" }).length).toBeGreaterThan(0));
-    reveal();
     const input = await waitFor(() => {
       const found = document.querySelector('[data-path="sections[k:s1].links[k:s1l2].label"] input') as HTMLInputElement | null;
       expect(found).toBeTruthy();
@@ -428,6 +466,84 @@ describe("typing in the entry editor renders what it changes", () => {
     // Both the section and its link item opened.
     expect(screen.getByRole("button", { name: "Collapse Link section: Section 0" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: "Collapse Item 2: Link 1" }).getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+const fold = (name: RegExp) => fireEvent.click(screen.getAllByRole("button", { name })[0]!);
+const input = (path: string) => row(path).querySelector("input:not([type=radio]), textarea") as HTMLInputElement;
+
+describe("folding keeps what is in an item", () => {
+  for (const [field, text] of [["num", "12x"], ["raw", '{"a": 1, "b": [1,2'], ["tags", "not added yet"]] as const) {
+    it(`keeps half-typed ${field}`, async () => {
+      const h = host({ en: directoryFields(2, 1), nb: directoryFields(2, 1, "nb") });
+      await open(h);
+      const at = `sections[k:s0].${field}`;
+      const pick = () => (field === "tags" ? (row(at).querySelector(".list-add input") as HTMLInputElement) : input(at));
+      fireEvent.change(pick(), { target: { value: text } });
+      expect(pick().value).toBe(text);
+      fold(/^Collapse Link section: Section 0/);
+      expect(pick().value).toBe(text);
+      fold(/^Expand Link section: Section 0/);
+      expect(pick().value).toBe(text);
+    });
+  }
+
+  it("keeps half a point through Collapse all", async () => {
+    const h = host({ en: directoryFields(2, 1), nb: directoryFields(2, 1, "nb") });
+    await open(h);
+    fireEvent.change(input("sections[k:s0].place"), { target: { value: "59.9" } });
+    fold(/^Collapse all/);
+    expect(input("sections[k:s0].place").value).toBe("59.9");
+    fold(/^Expand all/);
+    expect(input("sections[k:s0].place").value).toBe("59.9");
+  });
+
+  it("keeps the folds inside an item that is folded and opened", async () => {
+    const h = host({ en: directoryFields(2, 3), nb: directoryFields(2, 3, "nb") });
+    await open(h);
+    fold(/^Collapse Item 1: Link 0/);
+    const shown = () => [...document.querySelectorAll('[data-item-path^="sections[k:s0].links"] .item-toggle')].map((b) => b.getAttribute("aria-expanded"));
+    expect(shown()).toEqual(["false", "true", "true"]);
+    fold(/^Collapse Link section: Section 0/);
+    fold(/^Expand Link section: Section 0/);
+    expect(shown()).toEqual(["false", "true", "true"]);
+  });
+
+  it("saves text typed right before folding", async () => {
+    const h = host();
+    await open(h);
+    const el = input("sections[k:s0].title");
+    el.focus();
+    fireEvent.change(el, { target: { value: "Typed" } });
+    fold(/^Collapse Link section: Typed/);
+    await waitFor(() => expect(patches(h)).toHaveLength(1), { timeout: 3000 });
+    expect(JSON.stringify(patches(h)[0]!.body)).toContain("Typed");
+    fold(/^Expand Link section: Typed/);
+    expect(input("sections[k:s0].title").value).toBe("Typed");
+  });
+
+  it("sets the page back when a refused change in a folded item is discarded from the notice", async () => {
+    const ORIGIN = "https://www.example.com";
+    const h = host({
+      update: () => ({ status: 422, body: { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "fieldInvalid", detail: "x", errors: [{ pointer: "/set/sections[k:s0].title", code: "fieldInvalid", message: "No." }] } }),
+    });
+    renderAt(`/admin/entries/${ID}?locale=en`, h.fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` });
+    await screen.findByRole("textbox", { name: /^Heading/ });
+    const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
+    const site = { postMessage: vi.fn() };
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { version: 2, entry: ID, locale: "en", type: "aronia:ready", path: "/directory", features: ["stega", "patch", "edit"] }, origin: ORIGIN, source: site as unknown as Window }));
+    });
+    const el = input("sections[k:s0].title");
+    fireEvent.change(el, { target: { value: "Refused" } });
+    fireEvent.blur(el);
+    const patched = () => site.postMessage.mock.calls.map((c) => c[0] as { type: string; value?: string }).filter((m) => m.type === "aronia:patch").map((m) => m.value);
+    await waitFor(() => expect(patched()).toEqual(["Refused"]));
+    await screen.findByTestId("field-refused");
+    fold(/^Collapse Link section: Refused/);
+    fireEvent.click(screen.getByRole("button", { name: "Discard these changes" }));
+    await waitFor(() => expect(patched()).toEqual(["Refused", "Section 0"]));
   });
 });
 

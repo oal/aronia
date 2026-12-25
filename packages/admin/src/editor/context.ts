@@ -1,4 +1,4 @@
-import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { FieldDef, FieldOwner, FormModel } from "../model/form.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
@@ -189,6 +189,8 @@ export function useForm(): FormContextValue {
  */
 export function useFormValueAt(path: string | null): JsonValue | undefined {
   const ctx = useForm();
+  const session = ctx.session;
+  const subscribe = useCallback((listener: () => void) => (path === null ? () => {} : session.subscribeValue(path, listener)), [session, path]);
   const read = () => (path === null ? undefined : ctx.valueAt(path));
-  return useSyncExternalStore(ctx.session.subscribe, read, read);
+  return useSyncExternalStore(subscribe, read, read);
 }
