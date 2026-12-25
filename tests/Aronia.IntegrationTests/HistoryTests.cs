@@ -1,7 +1,11 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
+using Aronia.Identity;
 using Aronia.Jobs;
+using Aronia.Testing;
+using Aronia.TestModel;
 
 namespace Aronia.IntegrationTests;
 
@@ -201,6 +205,60 @@ public sealed class HistoryTests
         Assert.Equal("landingPage", (string?)read["type"]);
         var restored = (await host.Authoring.PostJson($"entries/{id}/versions/{version}/restore", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("Old title", (string?)restored["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task A_versions_list_and_version_read_find_an_entry_created_in_a_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Draft" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "author", ["changeset"] = changeset, ["fields"] = new JsonObject { ["name"] = "Ola" },
+        })).Expect(HttpStatusCode.Created);
+        var id = (string)created.Json["entry"]!["id"]!;
+        var checkpoint = (await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["changeset"] = changeset, ["note"] = "Saved in Draft" }))
+            .Expect(HttpStatusCode.Created).Json;
+        var version = (string)checkpoint["versions"]![0]!["id"]!;
+
+        // The entry exists only in the changeset: the versions list without it doesn't find the entry.
+        (await host.Authoring.GetJson($"entries/{id}/versions")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+
+        // The versions list reads the entry in the layer the changeset names, and lists its checkpoints.
+        var listed = await HistoryAsync(host, id, $"?changeset={changeset}");
+        var item = listed.Single(v => (string?)v!["id"] == version)!;
+        Assert.Equal(changeset, (string?)item["changeset"]);
+        Assert.Equal("Saved in Draft", (string?)item["note"]);
+        Assert.All(listed, v => Assert.Equal(changeset, (string?)v!["changeset"]));
+
+        // The version read takes the layer of the version it reads.
+        var read = (await host.Authoring.GetJson($"entries/{id}/versions/{version}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Ola", (string?)read["fields"]!["name"]);
+    }
+
+    [Fact]
+    public async Task A_reader_limited_to_another_site_cant_learn_of_an_entry_in_a_changeset()
+    {
+        await using var host = await Aronia.Testing.AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Access:Roles:mainReader:0"] = "content.read",
+                ["Aronia:Access:Grants:main-reader@example.com:Roles:0"] = "mainReader",
+                ["Aronia:Access:Grants:main-reader@example.com:Site"] = "main",
+            });
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Draft" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        var body = Entries.LandingPage("hidden", "Hidden", site: "docs");
+        body["changeset"] = changeset;
+        var created = (await host.Authoring.PostJson("entries", body)).Expect(HttpStatusCode.Created);
+        var id = (string)created.Json["entry"]!["id"]!;
+        var version = (string)(await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["changeset"] = changeset }))
+            .Expect(HttpStatusCode.Created).Json["versions"]![0]!["id"]!;
+
+        var token = await host.Services.IssueUserTokenAsync("main-reader@example.com", "Main reader", ["admin"], Ct);
+        using var reader = host.CreateAuthoringClient(token);
+        // The entry is in the docs site: the changeset doesn't show it to a reader limited to main.
+        (await reader.GetJson($"entries/{id}/versions?changeset={changeset}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        (await reader.GetJson($"entries/{id}/versions/{version}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
     }
 
     [Fact]

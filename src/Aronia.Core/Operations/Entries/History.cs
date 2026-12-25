@@ -270,7 +270,7 @@ internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft
 [OperationExample("Everything, newest first", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationExample("The en variant's published versions", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "kind": "published" }""")]
 [OperationExample("A changeset's checkpoints", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
-[OperationReasons(NotFoundReason.Entry, UsageReason.BadInput)]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Changeset, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ListVersions : IOperation<VersionList>, IValidatableOperation
 {
@@ -282,7 +282,7 @@ public sealed record ListVersions : IOperation<VersionList>, IValidatableOperati
     /// <summary><c>published</c> or <c>checkpoint</c>; both when left out.</summary>
     public string? Kind { get; init; }
 
-    /// <summary>Only the checkpoints of this changeset's drafts.</summary>
+    /// <summary>Only the checkpoints of this changeset's drafts, reading the entry in that changeset's layer.</summary>
     public Guid? Changeset { get; init; }
 
     /// <summary>How many per page: 1 to 100, default 20.</summary>
@@ -309,7 +309,11 @@ internal sealed class ListVersionsHandler : IOperationHandler<ListVersions, Vers
 {
     public async ValueTask<VersionList> Handle(ListVersions op, OperationContext ctx, CancellationToken ct)
     {
-        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
+        if (op.Changeset is { } changeset)
+        {
+            await ChangesetRules.GetAsync(ctx, changeset, ct).ConfigureAwait(false);
+        }
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true, layer: op.Changeset).ConfigureAwait(false);
         string? part = null;
         if (op.Locale is { } locale)
         {
@@ -366,8 +370,8 @@ internal sealed class GetVersionHandler : IOperationHandler<GetVersion, VersionV
 {
     public async ValueTask<VersionView> Handle(GetVersion op, OperationContext ctx, CancellationToken ct)
     {
-        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
-        var version = await Checkpoints.GetAsync(ctx, loaded.Entry.Id, op.Version, ct).ConfigureAwait(false);
+        var version = await Checkpoints.GetAsync(ctx, op.Entry.Id, op.Version, ct).ConfigureAwait(false);
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true, layer: version.ChangesetId).ConfigureAwait(false);
         var current = loaded.AllParts.Select(p => p.Part.PublishedVersionId).OfType<Guid>().ToHashSet();
         var names = await ActorNames.LoadAsync(ctx, [version.Actor.Id], ct).ConfigureAwait(false);
         var fields = Checkpoints.ReadFields(ctx, loaded.Type, version, defaults: true);

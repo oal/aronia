@@ -225,6 +225,8 @@ its own and running it again is the retry), and `env status|adopt` (the database
 - **Write target.** Writes go to the current target (`cs use`), or to `--changeset <id>` or `--shared`. With none
   set, the CLI writes to the shared draft when a person runs it, and to the actor's per-client changeset when it
   reports `agent: true` ([09 Security](09-security.md#effective-rights)). Every write result says which target it used.
+  A command that reads an entry before writing it (`set`) reads it in the same layer it writes to, so entries created in
+  a changeset can be edited there.
   The `cs` commands that take a changeset act on the current target when none is named, and for an agent without one
   on its own open changeset (`cs show`, `cs publish`, `cs preview`, …); `cs list` is `cs ls`.
 - `cs ls` lists the changesets still under way, most recently updated first (`changesets.list` with `finished=false`:
