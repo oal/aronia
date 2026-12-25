@@ -328,7 +328,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   - **A review** starts on the quick check's result (`scripts/gate.sh --plan` in any worktree with the same content) and runs only its own probing tests.
   - **Approved branches: one full gate together.** Whoever coordinates (never an implementer or a reviewer) merges the approved branches, 4–8 if there are
     as many, on `origin/main` into `gate/<name>` and runs `scripts/gate.sh --full` there: every suite on both storages, the timing tests one at a time, and the E2E
-    scripts of the changed paths. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
+    scripts of the changed paths, side by side. The script refuses `--full`, `--all` and `--nightly` on any other branch than `main`, `gate/*` and `release/*`, and lets one run at
     a time in this clone. A batch of one is fine when nothing else is approved or it can't wait; that is the coordinator's
     choice, after the review. An implementer never renames a branch to `gate/…` to run a full gate on it.
   - **When the batch fails:** find the branch it comes from. Fix it in the batch if it's small, else take that branch out. Then run the quick check and the steps that
@@ -337,6 +337,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
     `src/` or `packages/` folder gets a row in `scripts/gate-lib.mjs`; a path no row knows runs every E2E script in the full gate.
   - `scripts/gate.sh --nightly` runs every step on `main`, with longer property runs and the load, upgrade and crash scripts (not `large.sh`, `security.sh`,
     `sqlite.sh` or `rehearsal.sh`). A release needs `--all` and benchy.
+  - **E2E scripts run side by side in a gate**, so they share nothing they write. The gate sets `ARONIA_E2E_PREBUILT=1`: the script then skips the builds the
+    gate has done and writes only under its own `artifacts/` folders (a publish goes to `artifacts/e2e-build/<name>`). `scripts/prebuilt.sh` holds the contract;
+    by hand, without the variable, a script builds for itself. A new or changed script follows it: one that doesn't read the variable runs alone.
+    A step that needs what only one can use takes a `nameLocks` entry in its row (`e2eRow` in `scripts/gate-lib.mjs`). `e2e-aot`'s admin browser run is nightly.
   - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another; an interrupted quick
     check may simply be run again. The queue is what keeps the worktrees of this clone from
     overloading the machine.
@@ -907,7 +911,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   expression (`[obj.ToJson()]`; use `new JsonArray(…)`); the `AotJsonTests` find that in the compiled assemblies, and the publish does. `scripts/e2e-aot.sh` is the proof: the sample host
   published with `-p:ExampleAot=true` (`PublishAot` can't be global in this repository), checked on its own (ports 55451 and 5202,
   `ARONIA_E2E_AOT_*`), then under `e2e-mcp.sh` and `e2e-admin.sh`, which run a published host named by `ARONIA_E2E_HOST_BINARY`
-  (`ARONIA_E2E_AOT_ADMIN=0` skips the browser). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
+  (`ARONIA_E2E_AOT_ADMIN=0` skips the browser, as `--full` and `--all` do; the gate's nightly run has it). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
 - `scripts/e2e-efcore.sh` is the EF Core bridge's proof, on Postgres and, with `ARONIA_E2E_STORAGE=sqlite`, on SQLite
   (`artifacts/e2e-efcore-sqlite`, no container, port 5261 by `ARONIA_E2E_EF_SQLITE_CMS_PORT`; the app differs only in
   `Storage.Postgres.cs`/`Storage.Sqlite.cs`, and the two can run at once, packing one at a time): it packs the packages the app

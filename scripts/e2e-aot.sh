@@ -155,8 +155,9 @@ CMS_PID=""
 export ARONIA_E2E_HOST_BINARY="$BINARY"
 if [[ "$STORAGE" == postgres ]]; then
   step "Sign-in, OAuth and MCP: scripts/e2e-mcp.sh on the binary"
-  # A work folder of this script's own: the gate may run e2e-mcp.sh by itself at the same time.
-  ARONIA_E2E_MCP_WORK="$WORK/mcp" scripts/e2e-mcp.sh
+  # In the gate, e2e-mcp.sh may be running by itself at the same time: a work folder of this script's own.
+  if prebuilt; then export ARONIA_E2E_MCP_WORK="$WORK/mcp"; fi
+  scripts/e2e-mcp.sh
 fi
 if [[ "${ARONIA_E2E_AOT_ADMIN:-1}" != 0 ]]; then
   step "Passkeys, the admin and the assistant: scripts/e2e-admin.sh on the binary"

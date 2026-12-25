@@ -365,7 +365,7 @@ There are two gates, because a full one takes long and many at once take longer 
 | | Quick check (`scripts/gate.sh`) | Full gate (`--full`, `--all`, `--nightly`) |
 |---|---|---|
 | For | one branch, before its review | approved branches merged into `gate/<name>`, a `release/*` branch, or `main` |
-| Runs | build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths | every suite on both storages, the timing tests, the E2E scripts |
+| Runs | build, unit tests, the suites on SQLite, `pnpm test`, by the changed paths | every suite on both storages, the timing tests, the E2E scripts (side by side) |
 | At once | as the slots allow | one in the clone; the next waits and is told who has it |
 
 The quick check runs a suite on Postgres only for what only Postgres has (`src/Aronia.Postgres`, the EF Core bridge's shared and Postgres packages, vector search), the property suite for changes to
@@ -374,6 +374,21 @@ When a batch fails, the branch at fault is fixed or taken out, and the quick che
 
 Tests with a tight time bound (`[Trait("Timing", "true")]`, `[timing]` in a Vitest name) fail on a busy machine for nothing. The suites leave them out, and the full gate runs them in steps
 of their own (`timing-*`), which run one test at a time, beside no other step of the same gate. A step never holds a slot while it waits for another.
+
+The E2E steps run side by side, beside the suites, longest first (a step's own time and that of the steps that wait for it). They have a queue of
+their own, since a suite keeps far more of the machine busy than a script does: one at once for each ten CPU threads, at least one and at most four
+(`ARONIA_GATE_E2E_SLOTS`), across the clone's worktrees. What makes that safe is that they share nothing they write. The gate sets
+`ARONIA_E2E_PREBUILT=1` on an E2E row, which says that the gate's own steps have restored, built and `pnpm build`-ed the tree (and the `playwright`
+step has installed the shared browser): the script skips those, checks that what it runs is there, and writes nothing that another step reads. A
+Release or AOT publish goes to `artifacts/e2e-build/<name>` (`--artifacts-path`), and the CLI's packaging packs a private copy of the npm
+workspace, since packing rewrites the packages' manifests. `scripts/prebuilt.sh` holds this contract. A script run by hand, without the variable,
+builds for itself. A script that doesn't read the variable yet (the gate looks) runs alone, as the timing and load steps do; a step that runs alone
+starts only when nothing else runs, so it comes last. Rows that need the same thing that only one can use (a fixed container name, a work folder)
+name a lock.
+
+`e2e-aot`'s admin browser run is nightly: `--full` and `--all` publish the native host, check its APIs and images and run `e2e-mcp.sh` on it, and
+the last line names `e2e-aot's admin browser run` among what was left to nightly. The two have different result keys, so a full gate's pass is never
+reused as the nightly one. By hand the script runs everything.
 
 Local verification goes through `scripts/gate.sh` (a thin wrapper over `scripts/gate.mjs`, plain Node; its pure logic
 and tests are `scripts/gate-lib.mjs` and `scripts/gate.test.mjs`). It mirrors the checks in `.github/workflows/ci.yml`
@@ -390,7 +405,7 @@ the last line. `--base <ref>` overrides the base; a missing base is an error. A 
 looking for changes), takes a per-worktree lock and waits for any steps of a previous gate in that worktree, and
 rechecks HEAD, tree and clean status. Its queue and last results live under the git common directory, shared by all
 worktrees of one clone, not the whole machine: `ARONIA_GATE_SLOTS` (default 3) limits concurrent steps, a slot is held
-only while a step runs, memory is rechecked after winning a slot (with a printed line while waiting): 16 GB available on
+only while a step runs (E2E steps in their own queue), memory is rechecked after winning a slot (with a printed line while waiting): 16 GB available on
 the computer, and 8 GB, or half the limit where that is less, within each cgroup v2 memory limit it can see on the session
 it runs in (a desktop's memory guard ends whole sessions that go over theirs), and queue/run times are reported
 separately. A supervisor per step holds a shared active lock, inherits the locks the step and gate hold (its slot, named and port locks, and the full-gate lock), and stops its process group (TERM, grace, KILL)
