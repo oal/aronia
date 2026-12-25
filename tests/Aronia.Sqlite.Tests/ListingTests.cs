@@ -144,8 +144,9 @@ public sealed class ListingTests
             """);
         var query = Query(host, "landingPage", "-publishedAt") with
         {
-            Chain = locale == "nb" ? ["nb", "en"] : ["en"], Types = ["landingPage", "article", "newsPage"], SiteScopedOnly = false, Limit = 20,
+            Chain = locale == "nb" ? ["nb", "en"] : ["en"], Types = ["landingPage", "article"], SiteScopedOnly = false, Limit = 20,
         };
+        Assert.NotNull(query.RangeTypes);
         if (deep)
         {
             var cursor = pages / 4;
