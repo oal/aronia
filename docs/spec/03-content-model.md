@@ -623,7 +623,10 @@ comes due.
   the changeset moved elsewhere no longer counts, though its draft was written under it. The removal takes the placement lock under the
   page in the changeset first, as a create under it does before it reads its parent, so the two take turns: a create
   that waited finds its parent gone (`not_found`). Only pages created in the
-  changeset can be under one, since moving an existing page there is refused (`notAllowedChild`).
+  changeset can be under one, since moving an existing page there is refused (`notAllowedChild`). In that changeset
+  the refusal says the new parent was created there and isn't published yet, and gives the way forward: publish it
+  first, or create the page under it in this changeset. A move in another changeset, or without one, answers as a
+  parent id that doesn't exist does, so it doesn't say which changeset holds the page.
 - **Structural changes** are recorded with `entries.unpublish`, `entries.delete` and `entries.restore` given a
   `changeset`, and take effect when it publishes (an unpublish with `publishAt` is an expiry). With neither a
   changeset nor `target: "shared"`, the same `IChangesetPolicy` as for draft writes decides: an agent client's
