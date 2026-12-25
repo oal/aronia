@@ -142,7 +142,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
                 if (reason.Type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType &&
                     enumType.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(f => f.HasConstantValue && Equals(f.ConstantValue, reason.Value)) is { } member)
                 {
-                    reasons.Add(enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "." + member.Name);
+                    reasons.Add(enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "." + CSharpNames.Identifier(member.Name));
                 }
             }
         }
@@ -241,7 +241,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
             {
                 sb.Append("namespace ").Append(catalog.Namespace).Append(";\n\n");
             }
-            sb.Append("partial class ").Append(catalog.ClassName).Append('\n');
+            sb.Append("partial class ").Append(CSharpNames.Identifier(catalog.ClassName)).Append('\n');
             sb.Append("{\n");
             sb.Append("    /// <summary>Every operation declared in this assembly, bound to its handler.</summary>\n");
             sb.Append("    public static global::System.Collections.Generic.IReadOnlyList<global::Aronia.Operations.OperationDescriptor> Descriptors { get; } =\n");

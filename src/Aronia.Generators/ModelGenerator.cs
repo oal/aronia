@@ -104,7 +104,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         // Whatever else is wrong with the model: a partial property without its getter would be one error more for each.
         foreach (var type in types.Where(t => t.Computed.Any(c => c.GuardedType is not null)))
         {
-            context.AddSource($"{type.FullName.Replace("global::", "")}.Computed.g.cs", EmitGuarded(type));
+            context.AddSource($"{CSharpNames.FileName(type.FullName)}.Computed.g.cs", EmitGuarded(type));
         }
 
         foreach (var group in types.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
@@ -662,7 +662,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
     private static string EmitManifest(ModelMarker marker, string manifest, string hash)
     {
         var sb = new StringBuilder(Header(marker.Namespace));
-        sb.Append("partial class ").Append(marker.ClassName).Append('\n');
+        sb.Append("partial class ").Append(CSharpNames.Identifier(marker.ClassName)).Append('\n');
         sb.Append("{\n");
         sb.Append("    /// <summary>The schema manifest hash.</summary>\n");
         sb.Append("    public const string ManifestHash = \"").Append(hash).Append("\";\n\n");
@@ -721,12 +721,12 @@ public sealed class ModelGenerator : IIncrementalGenerator
         var fullName = type.FullName.Replace("global::", "");
         var dot = fullName.LastIndexOf('.');
         var sb = new StringBuilder(Header(dot < 0 ? null : fullName.Substring(0, dot)));
-        sb.Append("partial ").Append(type.IsRecord ? "record" : "class").Append(' ').Append(fullName.Substring(dot + 1)).Append(" : ").Append(Serialization).Append("IComputedAccess\n{\n");
+        sb.Append("partial ").Append(type.IsRecord ? "record" : "class").Append(' ').Append(CSharpNames.Identifier(type.Name)).Append(" : ").Append(Serialization).Append("IComputedAccess\n{\n");
         sb.Append("    private ").Append(Serialization).Append("ComputedAccess __computedAccess;\n\n");
         sb.Append("    void ").Append(Serialization).Append("IComputedAccess.Restrict(").Append(Serialization).Append("ComputedAccess access) => __computedAccess = access;\n");
         foreach (var field in type.Computed.Where(c => c.GuardedType is not null))
         {
-            sb.Append("\n    public partial ").Append(field.GuardedType).Append(' ').Append(field.PropertyName).Append(" =>\n        __computedAccess.Hides(").Append(Literal(field.Key)).Append(") ? ")
+            sb.Append("\n    public partial ").Append(field.GuardedType).Append(' ').Append(CSharpNames.Identifier(field.PropertyName)).Append(" =>\n        __computedAccess.Hides(").Append(Literal(field.Key)).Append(") ? ")
                 // Typed: beside a method that gives an int, a bare default would be 0 for an int?.
                 .Append(field.Kind == "list" ? "[]" : $"default({field.GuardedType})").Append(" : ").Append(ModelParser.ComputeMethod(field.PropertyName)).Append("();\n");
         }
@@ -737,7 +737,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
     private static string EmitBrokenModel(ModelMarker marker)
     {
         var sb = new StringBuilder(Header(marker.Namespace));
-        sb.Append("partial class ").Append(marker.ClassName).Append('\n');
+        sb.Append("partial class ").Append(CSharpNames.Identifier(marker.ClassName)).Append('\n');
         sb.Append("{\n");
         sb.Append("    public static global::Aronia.ContentModel Model =>\n");
         sb.Append("        throw new global::System.InvalidOperationException(\"The content model has errors; see the PD diagnostics.\");\n");
@@ -755,7 +755,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             _ => "SingleLocale",
         };
         var sb = new StringBuilder(Header(site.Namespace));
-        sb.Append("partial class ").Append(site.ClassName).Append('\n');
+        sb.Append("partial class ").Append(CSharpNames.Identifier(site.ClassName)).Append('\n');
         sb.Append("{\n");
         sb.Append("    /// <summary>The site declared by this class.</summary>\n");
         sb.Append("    public static global::Aronia.SiteDefinition Definition { get; } = new(\n");
@@ -788,7 +788,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             ShortName);
         var emitter = new SerializerEmitter(types, names, enums);
         var sb = new StringBuilder(Header(marker.Namespace));
-        sb.Append("partial class ").Append(marker.ClassName).Append('\n');
+        sb.Append("partial class ").Append(CSharpNames.Identifier(marker.ClassName)).Append('\n');
         sb.Append("{\n");
         sb.Append("    private static global::Aronia.ContentModel? _model;\n\n");
         sb.Append("    /// <summary>The content model generated from this assembly.</summary>\n");
@@ -796,7 +796,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         sb.Append("        ManifestJson,\n");
         sb.Append("        ManifestHash,\n");
         sb.Append("        [").Append(string.Join(", ", types.Select(t => names[t.FullName] + "Info"))).Append("],\n");
-        sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + s.ClassName + ".Definition"))).Append("]);\n");
+        sb.Append("        [").Append(string.Join(", ", sites.Select(s => "global::" + (s.Namespace is null ? "" : s.Namespace + ".") + CSharpNames.Identifier(s.ClassName) + ".Definition"))).Append("]);\n");
 
         foreach (var type in types)
         {
@@ -844,7 +844,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             sb.Append("    {\n");
             foreach (var field in computed)
             {
-                sb.Append("        [").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + field.PropertyName)).Append(",\n");
+                sb.Append("        [").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + CSharpNames.Identifier(field.PropertyName))).Append(",\n");
             }
             sb.Append("    };\n");
         }
@@ -856,13 +856,13 @@ public sealed class ModelGenerator : IIncrementalGenerator
             sb.Append("    private static string ").Append(name).Append("ToKey(").Append(full).Append(" value) => value switch\n    {\n");
             foreach (var member in e.Members)
             {
-                sb.Append("        ").Append(full).Append('.').Append(member.Name).Append(" => ").Append(Literal(member.Key)).Append(",\n");
+                sb.Append("        ").Append(full).Append('.').Append(CSharpNames.Identifier(member.Name)).Append(" => ").Append(Literal(member.Key)).Append(",\n");
             }
             sb.Append("        _ => throw new global::System.ArgumentOutOfRangeException(nameof(value), value, \"Not a member of ").Append(e.Name).Append(".\"),\n    };\n\n");
             sb.Append("    private static ").Append(full).Append(' ').Append(name).Append("FromKey(string key) => key switch\n    {\n");
             foreach (var member in e.Members)
             {
-                sb.Append("        ").Append(Literal(member.Key)).Append(" => ").Append(full).Append('.').Append(member.Name).Append(",\n");
+                sb.Append("        ").Append(Literal(member.Key)).Append(" => ").Append(full).Append('.').Append(CSharpNames.Identifier(member.Name)).Append(",\n");
             }
             sb.Append("        _ => throw new global::System.Text.Json.JsonException(\"'\" + key + \"' isn't a member of ").Append(e.Name).Append(".\"),\n    };\n");
         }
@@ -885,16 +885,18 @@ public sealed class ModelGenerator : IIncrementalGenerator
                 {
                     if (field.Visibility.Count > 0)
                     {
-                        sb.Append("        if (").Append(WriteExpression(field, "value." + field.PropertyName))
-                            .Append(" is { } ").Append(field.PropertyName).Append("Node && ").Append(field.PropertyName)
-                            .Append("Node is not global::System.Text.Json.Nodes.JsonArray { Count: 0 })\n");
+                        var member = CSharpNames.Identifier(field.PropertyName);
+                        var node = CSharpNames.Identifier(field.PropertyName + "Node");
+                        sb.Append("        if (").Append(WriteExpression(field, "value." + member))
+                            .Append(" is { } ").Append(node).Append(" && ").Append(node)
+                            .Append(" is not global::System.Text.Json.Nodes.JsonArray { Count: 0 })\n");
                         sb.Append("        {\n");
-                        sb.Append("            fields[").Append(Literal(field.Key)).Append("] = ").Append(field.PropertyName).Append("Node;\n");
+                        sb.Append("            fields[").Append(Literal(field.Key)).Append("] = ").Append(node).Append(";\n");
                         sb.Append("        }\n");
                     }
                     else
                     {
-                        sb.Append("        fields[").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + field.PropertyName)).Append(";\n");
+                        sb.Append("        fields[").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + CSharpNames.Identifier(field.PropertyName))).Append(";\n");
                     }
                 }
                 sb.Append("        return fields;\n");
@@ -906,7 +908,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
                 sb.Append("    {\n");
                 foreach (var field in fields)
                 {
-                    sb.Append("        [").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + field.PropertyName)).Append(",\n");
+                    sb.Append("        [").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + CSharpNames.Identifier(field.PropertyName))).Append(",\n");
                 }
                 sb.Append("    };\n\n");
             }
@@ -915,7 +917,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             sb.Append("    {\n");
             foreach (var field in fields)
             {
-                sb.Append("        ").Append(field.PropertyName).Append(" = ").Append(ReadExpression(field)).Append(",\n");
+                sb.Append("        ").Append(CSharpNames.Identifier(field.PropertyName)).Append(" = ").Append(ReadExpression(field)).Append(",\n");
             }
             sb.Append("    };\n");
         }
@@ -1104,20 +1106,15 @@ public sealed class ModelGenerator : IIncrementalGenerator
             "number" => field.Default.Text!,
             "richTextEmpty" => field.TypeArgument is { } t ? $"global::Aronia.RichText<{t}>.Empty" : "global::Aronia.RichText.Empty",
             "decimal" => field.Default.Text + "m",
-            "enum" => $"{field.EnumName}.{_enums[field.EnumName!].Members.First(m => m.Key == field.Default.Text).Name}",
+            "enum" => $"{field.EnumName}.{CSharpNames.Identifier(_enums[field.EnumName!].Members.First(m => m.Key == field.Default.Text).Name)}",
             "emptyList" => "[]",
             "object" => $"new {field.Default.Text}()",
             _ => throw new InvalidOperationException(field.Default.Kind),
         };
     }
 
-    /// <summary>A type's C# name without its namespace: <c>global::Sample.Model.Article</c> and <c>global::Article</c> are both <c>Article</c>.</summary>
-    private static string ShortName(string fullName)
-    {
-        var name = fullName.Replace("global::", "");
-        var dot = name.LastIndexOf('.');
-        return dot < 0 ? name : name.Substring(dot + 1);
-    }
+    /// <summary>A type's C# name without its namespace or <c>@</c>: <c>global::Sample.Model.Article</c> and <c>global::Article</c> are both <c>Article</c>.</summary>
+    private static string ShortName(string fullName) => CSharpNames.TypeName(fullName);
 
     private static Dictionary<string, string> UniqueNames(IEnumerable<string> fullNames, Func<string, string> shortName)
     {
