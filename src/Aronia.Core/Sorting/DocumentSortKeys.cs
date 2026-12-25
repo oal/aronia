@@ -28,7 +28,8 @@ public static class DocumentSortKeys
             .Where(x => x.Fields.Count > 0)
             .OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => $"{x.Key}:{string.Join(",", x.Fields)}");
-        return $"v{SortKeys.Version.ToString(CultureInfo.InvariantCulture)}:{TitleField}|" + string.Join(";", types);
+        // The title rule is part of the marker: a blank [Title] became no title (#669), so keys made before must be rebuilt.
+        return $"v{SortKeys.Version.ToString(CultureInfo.InvariantCulture)}:{TitleField}|" + string.Join(";", types) + "|blankTitle=none";
     }
 
     /// <summary>

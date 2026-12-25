@@ -400,7 +400,7 @@ function FullScreen({
     if (changeset === null) toShared();
     void navigate({ to: "/entries/$id", params: { id: to.entry }, search: { ...(to.locale ? { locale: to.locale } : {}), ...(changeset ? { changeset } : {}), ...(to.field ? { field: to.field } : {}) } });
   };
-  const offerTitle = offer === null ? null : offer.entry === entryId ? title : (other.data?.sys.title ?? null);
+  const offerTitle = offer === null ? null : offer.entry === entryId ? (title ?? t("entry.untitled")) : (other.data ? (other.data.sys.title ?? t("entry.untitled")) : null);
   // On a phone the region tapped is outlined until something else is (an open field outlines its own).
   const ownOffer = offer !== null && frame.ready ? opens(offer) : null;
   const outlined = drawer && field === null && offer !== null && ownOffer !== null ? offer : null;

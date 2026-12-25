@@ -745,11 +745,12 @@ export function ConflictReferences({ ctx, values, children }: { ctx: FormContext
 }
 
 function PreviewReference({ ctx, value }: { ctx: FormContextValue; value: JsonValue | undefined }) {
+  const { t } = useI18n();
   const address = useReferenceAddresses()?.get(isReference(value) ? value.id : "");
   if (!isReference(value)) return null;
   return (
     <span>
-      {referenceTitle(value) ?? ctx.titles.get(value.id)?.title ?? value.id}
+      {referenceTitle(value) ?? ctx.titles.get(value.id)?.title ?? t("entry.untitled")}
       {address ? <span className="reference-address"> ({address})</span> : null}
     </span>
   );

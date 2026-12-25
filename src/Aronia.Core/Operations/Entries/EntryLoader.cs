@@ -725,10 +725,10 @@ internal static partial class EntryLoader
     }
 
     /// <summary>
-    /// An entry's title (<c>sys.title</c>, and every summary's): its title field's text, or for a type without a
-    /// <c>[Title]</c> its first text field that isn't blank and that every reader gets. An asset whose title field is
-    /// empty (an upload nobody has described yet) goes by its file's name, so every surface names it alike; the name is
-    /// never written into a field (an image's alt text stays empty).
+    /// An entry's title (<c>sys.title</c>, and every summary's): its <c>[Title]</c> field's text when it isn't blank,
+    /// else for a type without one its first text field that isn't blank and that every reader gets. An asset whose
+    /// title field is empty or blank (an upload nobody has described yet) goes by its file's name, so every surface names
+    /// it alike; the name is never written into a field (an image's alt text stays empty).
     /// </summary>
     public static string? Title(ContentTypeSchema type, JsonObject fields)
     {
@@ -745,13 +745,14 @@ internal static partial class EntryLoader
 
     /// <summary>
     /// The title the type's text fields give (<see cref="ContentTypeSchema.TitleFields"/>): the <c>[Title]</c> field's text
-    /// as it is, else the first of the type's other text fields that isn't blank, else null.
+    /// as it is when it isn't blank, else null; without one, the first of the type's other text fields that isn't blank,
+    /// else null.
     /// </summary>
     private static string? TextTitle(ContentTypeSchema type, JsonObject fields)
     {
         if (type.TitleField is { } key)
         {
-            return Text(fields[key]);
+            return Text(fields[key]) is { } text && !IsBlank(text) ? text : null;
         }
         foreach (var candidate in type.TitleFields)
         {
