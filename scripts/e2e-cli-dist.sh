@@ -32,6 +32,7 @@ NATIVE=src/Aronia.Cli/obj/Release/net10.0/linux-x64/native
 if prebuilt; then NATIVE=artifacts/e2e-build/cli-dist/obj/Aronia.Cli/release_linux-x64/native; fi
 build_retry "$ROOT" "$WORK/publish.log" bash -c 'rm -rf "$1" && exec dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror -p:Version="$2" -o "$3" "${@:4}"' _ "$NATIVE" "$VERSION" "$WORK/publish" "${PUBLISH_ARGS[@]}" \
   || { tail -30 "$WORK/publish.log" >&2; fail "the native AOT publish failed"; }
+[[ -d "$NATIVE" ]] || fail "the native compiler's output isn't at $NATIVE, so an old one wasn't removed and its warnings may be missing"
 git diff --quiet -- src/Aronia.Cli/packages.lock.json src/Aronia.Cli/packages.aot.lock.json || fail "the publish changed a lock file"
 [[ "$("$WORK/publish/aronia" --version)" == "$VERSION"* ]] || fail "the binary doesn't report $VERSION"
 file "$WORK/publish/aronia" | grep -q "ELF 64-bit" || fail "the binary isn't a native executable"
@@ -52,7 +53,7 @@ if prebuilt; then
   mkdir -p "$PACK_ROOT/scripts"
   cp scripts/pack-npm.mjs "$PACK_ROOT/scripts/"
   # Not what other steps write under packages/ meanwhile. pnpm's links in node_modules are relative, so they hold in the copy.
-  tar --exclude=storybook-static --exclude=.vite --exclude=.vite-temp --exclude=test-results -cf - package.json pnpm-workspace.yaml pnpm-lock.yaml LICENSE packages \
+  tar --exclude='packages/*/test' --exclude='.astro*' --exclude=storybook-static --exclude=.vite --exclude=.vite-temp --exclude=test-results -cf - package.json pnpm-workspace.yaml pnpm-lock.yaml LICENSE packages \
     | tar -xf - -C "$PACK_ROOT"
   ln -s "$ROOT/node_modules" "$PACK_ROOT/node_modules"
 else

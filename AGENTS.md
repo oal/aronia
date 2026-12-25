@@ -340,7 +340,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   - **E2E scripts run side by side in a gate**, so they share nothing they write. The gate sets `ARONIA_E2E_PREBUILT=1`: the script then skips the builds the
     gate has done and writes only under its own `artifacts/` folders (a publish goes to `artifacts/e2e-build/<name>`). `scripts/prebuilt.sh` holds the contract;
     by hand, without the variable, a script builds for itself. A new or changed script follows it: one that doesn't read the variable runs alone.
-    A step that needs what only one can use takes a `nameLocks` entry in its row (`e2eRow` in `scripts/gate-lib.mjs`). `e2e-aot`'s admin browser run is nightly.
+    A step that needs what only one can use takes a `nameLocks` entry in its row (`e2eRow` in `scripts/gate-lib.mjs`). `e2e-aot`'s admin browser run is nightly
+    only, so a release's `--all` goes without it on purpose; `scripts/e2e-aot.sh` by hand runs it too.
   - **Never write a gate script or a lock of your own.** If someone stopped your full gate, ask whoever coordinates before you start another; an interrupted quick
     check may simply be run again. The queue is what keeps the worktrees of this clone from
     overloading the machine.

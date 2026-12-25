@@ -33,7 +33,7 @@ e2e_playwright() {
     flock 9
     if [[ "$(node -p "try { require('$dir/node_modules/playwright-core/package.json').version } catch { '' }")" != "$version" ]]; then
       [[ -f "$dir/package.json" ]] || echo '{"private":true}' >"$dir/package.json"
-      (cd "$dir" && npm install --no-audit --no-fund --no-save "playwright-core@$version")
+      (cd "$dir" && npm install --no-audit --no-fund --no-save "playwright-core@$version") || exit 1 # a caller's `||` turns set -e off in here
     fi
     PLAYWRIGHT_BROWSERS_PATH="$dir/browsers" node "$dir/node_modules/playwright-core/cli.js" install chromium-headless-shell
   ) 9>"$dir/.install.lock"

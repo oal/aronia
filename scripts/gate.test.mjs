@@ -1768,6 +1768,28 @@ test("every E2E row is told the tree is built, and this branch's scripts skip th
   }
 });
 
+test("scripts that run beside others keep what they write apart", () => {
+  const read = (file) => fs.readFileSync(path.join(repoRoot, "scripts", file), "utf8");
+  for (const name of ["m1", "mcp", "sync", "testing", "razor", "sqlite", "cli-dist", "aot"]) {
+    const lines = read(`e2e-${name}.sh`).split("\n").filter((l) => /\bdotnet publish (src|samples)\//.test(l));
+    for (const line of lines) assert.match(line, /"\$\{PUBLISH_ARGS\[@\]\}"/, `e2e-${name}.sh publishes into the shared tree`);
+    if (lines.length) assert.match(read(`e2e-${name}.sh`), new RegExp(`^publish_args ${name}$`, "m"), name);
+  }
+  assert.match(read("e2e-aot.sh"), /export ARONIA_E2E_MCP_WORK="\$WORK\/mcp"/, "e2e-aot and e2e-mcp each have a work folder");
+  assert.match(read("e2e-cli-dist.sh"), /^node "\$PACK_ROOT\/scripts\/pack-npm\.mjs"/m, "the packing rewrites package.json, so it works on a copy");
+  assert.ok(STEPS.find((s) => s.name === "e2e-admin").nameLocks.includes("e2e-admin-work"), "nightly's e2e-aot runs the admin's script too");
+});
+
+test("a Playwright that can't be installed stops the script, called with || too", (t) => {
+  const dir = tempDir(t), bin = path.join(dir, "bin"), old = path.join(dir, "pw/node_modules/playwright-core");
+  fs.mkdirSync(bin); fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(path.join(bin, "npm"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(old, "package.json"), '{"version":"1.0.0"}'); fs.writeFileSync(path.join(old, "cli.js"), "");
+  const script = `set -euo pipefail; ROOT=${repoRoot}; source "$ROOT/scripts/prebuilt.sh"; e2e_playwright "$1" 2.0.0 || { echo stopped; exit 3; }`;
+  const r = spawnSync("bash", ["-c", script, "_", path.join(dir, "pw")], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+  assert.equal(r.status, 3, r.stderr);
+});
+
 test("a row for part of a script is one line, with what it needs before it", () => {
   const part = e2eRow("template-part", "e2e-template.sh", [], { needs: ["e2e-template-pack"], env: { ARONIA_E2E_TPL_ONLY: "razor" } });
   assert.deepEqual(part.deps, ["pnpm-build", "e2e-template-pack"]);
