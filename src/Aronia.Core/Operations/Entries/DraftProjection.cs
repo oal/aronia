@@ -193,8 +193,9 @@ internal static class DraftProjection
     /// <summary>
     /// Whether projecting <paramref name="loaded"/> into a layer needs its draft-routes lock exclusively, decided before
     /// taking any layer lock from the entry's drafts and then (when <see cref="RowsFor"/> is not null) its own rows in
-    /// the layer: a mount's settings, a published reference prefix source, a move, a new locale, a route field changed
-    /// from what is published, or none of its drafts left. A tree page otherwise needs its rows, read in one query.
+    /// the layer: a mount's settings, a reference prefix source (published or not: a never-published one can move the
+    /// drafts below it while they are created), a move, a new locale, a route field changed from what is published, or
+    /// none of its drafts left. A tree page otherwise needs its rows, read in one query.
     /// </summary>
     private static (bool Exclusive, SiteDefinition? RowsFor) NeedsExclusiveBeforeRows(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<ChangeRow> changes,
         bool mountSettings, bool prefixes)
@@ -209,7 +210,7 @@ internal static class DraftProjection
         }
         if (prefixes)
         {
-            return (loaded.AllParts.Any(p => p.Published is not null), null);
+            return (true, null);
         }
         if (loaded.Type is not { IsTreePage: true, Route: { } route } || loaded.Entry.SiteId is not { } siteId || ctx.Schema.FindSite(siteId) is not { } site)
         {

@@ -736,6 +736,61 @@ public sealed class DerivedDraftRouteTests
             "SELECT path FROM aronia.draft_routes WHERE entry_id = $1::uuid AND layer_id = $2::uuid AND locale = 'en' AND kind = 'canonical'", page, layer));
     }
 
+    /// <summary>
+    /// A product anchored to a category that has never been published is created while that category's slug changes in the
+    /// same layer: whichever commits first, the new entry's draft route has the category's new path.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Creating_an_anchored_entry_below_a_never_published_category_while_its_slug_changes_takes_the_new_path(bool inChangeset, bool renameFirst)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Holds a transaction open with a table lock; SQLite has one writer at a time.");
+        await using var host = await Routes.StartAsync();
+        var layer = inChangeset ? await Cs.CreateAsync(host, "Layer") : null;
+        JsonObject InLayer(JsonObject body) => layer is null ? body : body.With("changeset", layer);
+        var category = await Entries.CreateAsync(host, InLayer(new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Bikes", ["slug"] = "bikes" } }));
+        var created = Guid.CreateVersion7().ToString();
+        var createBody = InLayer(new JsonObject
+        {
+            ["type"] = "product", ["site"] = "main", ["id"] = created,
+            ["fields"] = new JsonObject { ["slug"] = "roadster", ["name"] = "Roadster", ["category"] = category },
+        });
+        async Task RenameAsync() => (await host.Authoring.PatchJson($"entries/{category}",
+            new JsonObject { ["set"] = new JsonObject { ["slug"] = "cycles" }, ["changeset"] = layer },
+            r => r.Headers.Add("Idempotency-Key", "rename"))).Expect(HttpStatusCode.OK);
+        async Task CreateAsync() => (await host.Authoring.PostJson("entries", createBody, r => r.Headers.Add("Idempotency-Key", "create"))).Expect(HttpStatusCode.Created);
+        await AtOnceHoldingBothAsync(host, renameFirst ? RenameAsync : CreateAsync, renameFirst ? CreateAsync : RenameAsync);
+        Assert.Equal("/products/cycles/roadster", await PathsAsync(host, created, layer ?? Guid.Empty.ToString()));
+    }
+
+    /// <summary>
+    /// Starts two writes at once and holds both after their reads and writes but before either commits: each waits on
+    /// the idempotency table unless it is already waiting on the other's layer lock.
+    /// </summary>
+    private static async Task AtOnceHoldingBothAsync(AroniaTestHost host, Func<Task> one, Func<Task> other)
+    {
+        Task first, second;
+        await using (var blocker = new NpgsqlConnection(host.ConnectionString))
+        {
+            await blocker.OpenAsync(TestContext.Current.CancellationToken);
+            await using var transaction = await blocker.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            await using (var command = new NpgsqlCommand("LOCK TABLE aronia.idempotency_keys IN SHARE MODE", blocker, transaction))
+            {
+                await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+            first = one();
+            await WaitingAsync(host, 1);
+            second = other();
+            await WaitingAsync(host, 2);
+            await transaction.CommitAsync(TestContext.Current.CancellationToken);
+        }
+        await first;
+        await second;
+    }
+
     /// <summary>Runs two writes that take the draft-routes lock at once: the first is held at its last step until the second waits for its lock.</summary>
     private static async Task AtOnceAsync(AroniaTestHost host, Func<Task> one, Func<Task> other)
     {
