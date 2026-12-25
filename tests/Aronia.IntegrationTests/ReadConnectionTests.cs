@@ -104,7 +104,7 @@ public sealed class ReadConnectionTests
             {
                 await command.ExecuteNonQueryAsync(Ct);
             }
-            foreach (var url in urls[..3].Append(urls[^1]))
+            foreach (var url in urls[..5].Append(urls[^1]))
             {
                 (await host.Query.GetJson(url)).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "queryTimeout");
                 await CheckAsync("timed out: " + url);
