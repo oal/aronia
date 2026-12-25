@@ -112,7 +112,8 @@ export const STEPS = [
   row("admin-demo-shots", "pnpm --filter @aronia-cms/admin build:demo && scripts/admin-demo-shots.sh", { deps: ["pnpm-build", "playwright"] }),
   row("gate-tests", "node --test scripts/gate.test.mjs", { deps: [] }),
   ...TIMING_SUITES.map(([p, sqlite]) => timingTest(p, sqlite)),
-  row("timing-npm", TIMING_PACKAGES.map((p) => `pnpm --filter ${p} exec vitest run --no-file-parallelism -t '\\[timing\\]'`).join(" && "),
+  // Only the files that have such a test: loading the others takes most of the time. No file at all is an error.
+  row("timing-npm", TIMING_PACKAGES.map((p) => `(cd packages/${p.split("/")[1]} && files=$(grep -rlF '[timing]' test src --include='*.test.*') && pnpm exec vitest run --no-file-parallelism -t '\\[timing\\]' $files)`).join(" && "),
     { timing: true, exclusive: true, retryFlaky: true }),
   e2eRow("m1", "e2e-m1.sh", ["ARONIA_E2E_PG_PORT", "ARONIA_E2E_CMS_PORT", "ARONIA_E2E_WEB_PORT", "ARONIA_E2E_PROD_PORT",
     "ARONIA_E2E_PROD_WEB_PORT", "ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT"], { seconds: 100, browser: true }),
