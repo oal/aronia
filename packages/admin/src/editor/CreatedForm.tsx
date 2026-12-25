@@ -6,6 +6,7 @@ import { useApp } from "../app.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { typeLabel, type TypeDef } from "../model/form.js";
+import { titleOf } from "../model/title.js";
 import { actorName } from "../model/review.js";
 import { FormContext, useForm } from "./context.js";
 import { FormSections } from "./Form.js";
@@ -49,9 +50,7 @@ export function CreatedForm({ entry, type, onDone }: { entry: Entry; type: TypeD
       setBusy(false);
       return;
     }
-    const titleField = type.titleField;
-    const value = titleField ? session.values[titleField] : undefined;
-    onDone({ id: entry.id, type: type.key, title: typeof value === "string" && value.length > 0 ? value : session.sys.title, status: session.sys.status, url: session.sys.url });
+    onDone({ id: entry.id, type: type.key, title: titleOf(type, session.values) ?? session.sys.title, status: session.sys.status, url: session.sys.url });
   }, [session, type, entry.id, onDone]);
   return (
     <FormContext.Provider value={ctx}>

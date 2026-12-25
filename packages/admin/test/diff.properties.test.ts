@@ -297,6 +297,30 @@ function textBlockNodes(value: unknown, into: { type: string; attrs?: JsonValue;
 const visibleSpans = (spans: readonly InlineSpan[]): boolean => spans.some((span) => (span.changes?.length ?? 0) > 0 || span.op !== "same");
 
 
+/** A value with its texts as they read: empty ones left out, and neighbours with the same marks as one. How a text is split shows nowhere. */
+function joined(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) {
+    const out: JsonValue[] = [];
+    for (const item of value.map(joined)) {
+      const last = out.at(-1);
+      if (isText(item)) {
+        if (item.text === "") continue;
+        if (last !== undefined && isText(last) && canonical(last["marks"] ?? []) === canonical(item["marks"] ?? [])) {
+          out[out.length - 1] = { ...last, text: last.text + item.text };
+          continue;
+        }
+      }
+      out.push(item);
+    }
+    return out;
+  }
+  if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, joined(v as JsonValue)]));
+  return value;
+}
+
+const isText = (value: JsonValue): value is { [key: string]: JsonValue } & { text: string } =>
+  typeof value === "object" && value !== null && !Array.isArray(value) && value["type"] === "text" && typeof value["text"] === "string";
+
 describe("rich-text diff visibility (property)", () => {
   it("hides nothing: when a block, cell, item or row differs, the rendered rows carry a visible mark or note", () => {
     fc.assert(
@@ -341,7 +365,7 @@ describe("rich-text diff visibility (property)", () => {
             else if (variant === 2) withMarks.marks = [{ type: "link", attrs: { kind: "external", href: "/a" } }];
             else withMarks.marks = [{ type: "link", attrs: { kind: "external", href: "/b" } }];
           }
-          const canon = (value: unknown) => canonical(value as JsonValue);
+          const canon = (value: unknown) => canonical(joined(value as JsonValue));
           const rows = diffRichText(a, after);
           for (const row of rows) {
             if (row.kind === "same") {

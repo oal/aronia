@@ -101,8 +101,8 @@ so ETags and API answers don't change. Numbers, dates, enums, slugs and referenc
   the type (SQLite: its JSON path, `BINARY`, and `entry_id, visibility` as its value indexes have); names longer than
   Postgres' 63 bytes are cut and hashed. A field also `[Filterable]` keeps its value index `aronia_f_{type}_{field}`; a field
   only `[Sortable]` has no value index, which also lets a value longer than a value index holds publish (#594).
-- The startup marker `system_keys.sort.keys` is `v{SortKeys.Version}:sys.title|type:field,…;…`, naming every type's sortable
-  text fields. `SortKeysStartup` runs after the schema plan and compares the marker with the applied model's. When it differs,
+- The startup marker `system_keys.sort.keys` is `v{SortKeys.Version}:sys.title|type:field,…;…|blankTitle=none`, naming every type's sortable
+  text fields and the title rule (#669). `SortKeysStartup` runs after the schema plan and compares the marker with the applied model's. When it differs,
   one host at a time (Postgres advisory lock; SQLite's single writer) recomputes every row of the three tables in batches of
   1 000 (reading just the title and sortable fields, under the keys they may be stored under) and refreshes `entry_find_keys`
   in batches of 1 000, all with no command timeout and in one transaction with the marker. An interrupted transaction leaves
