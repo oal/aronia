@@ -227,6 +227,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   from configuration an `IUnencryptedConnections` (the startup warning, [09](docs/spec/09-security.md#unencrypted-connections)).
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
+- The hosts' projects (the samples' and the template's) publish with ReadyToRun
+  ([02](docs/spec/02-architecture.md#starting-faster-readytorun)): each sets `RuntimeIdentifier` itself when publishing on
+  Linux, and only its own lock file has `linux-x64`/`linux-arm64` sections. A change to the three blocks is a change to all.
+  `-r` on the command line reaches the referenced projects and rewrites their lock files: don't commit that.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
   packages build to `dist/` with `tsc`, the front end with Vite) and `pnpm test` (typecheck + Vitest in each
   project; it needs `pnpm build` first, because the front end typechecks against the packages' `dist/`). Commit

@@ -25,6 +25,31 @@
     <NuGetLockFilePath>obj/packages.aot.lock.json</NuGetLockFilePath>
     <RestoreLockedMode>false</RestoreLockedMode>
   </PropertyGroup>
+  <!--
+    Published for production, the host is compiled ahead to native code (ReadyToRun), so it starts in about two thirds of the time
+    (docs/spec/02-architecture.md#starting-faster-readytorun). A publish on Linux is then for Linux on the same processor architecture;
+    for another, pass -r (linux-arm64, linux-musl-x64), and for the portable output -p:PublishReadyToRun=false. Elsewhere it stays portable.
+    A build and `dotnet run` are as before.
+  -->
+  <PropertyGroup Condition="'$(PublishAot)' != 'true'">
+    <!-- The platforms a publish restores for: their sections in packages.lock.json, this project's alone, so a locked restore holds on either. -->
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
+    <PublishReadyToRun Condition="'$(PublishReadyToRun)' == '' And ('$(RuntimeIdentifier)' != '' Or '$(NETCoreSdkPortableRuntimeIdentifier)' == 'linux-x64' Or '$(NETCoreSdkPortableRuntimeIdentifier)' == 'linux-arm64')">true</PublishReadyToRun>
+  </PropertyGroup>
+  <!--
+    The platform of a publish that names none. Set here, not with -r, so it doesn't reach the referenced projects and their lock files.
+    The folder stays the one a publish without a platform writes to.
+  -->
+  <PropertyGroup Condition="'$(PublishReadyToRun)' == 'true' And '$(RuntimeIdentifier)' == '' And '$(_IsPublishing)' == 'true'">
+    <RuntimeIdentifier>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
+    <PublishDir Condition="'$(PublishDir)' == ''">bin/$(Configuration)/$(TargetFramework)/publish/</PublishDir>
+  </PropertyGroup>
+  <!-- `msbuild -t:Publish` doesn't say that it publishes, so no platform is chosen above: without one there is nothing to compile for. -->
+  <Target Name="NoReadyToRunWithoutAPlatform" BeforeTargets="PrepareForPublish" Condition="'$(RuntimeIdentifier)' == ''">
+    <PropertyGroup>
+      <PublishReadyToRun>false</PublishReadyToRun>
+    </PropertyGroup>
+  </Target>
   <ItemGroup>
     <ProjectReference Include="../Example.Model/Example.Model.csproj" />
     <ProjectReference Include="../../src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />

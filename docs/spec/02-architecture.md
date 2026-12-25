@@ -645,6 +645,31 @@ first: one that is still running can answer a listing that waited for the rewrit
   read the server's version and catalog hash from `GET /api/authoring/v1/meta` and warn when they are incompatible.
 - **No hidden global state.** No static service locators. Extension modules get services through DI only.
 
+## Starting faster: ReadyToRun
+
+Most of a host's start is the runtime compiling code it is about to run. The hosts the template and the samples make are therefore
+published with [ReadyToRun](https://learn.microsoft.com/dotnet/core/deploying/ready-to-run), compiled ahead for one platform: the
+published host is ready in about two thirds of the time, for larger assemblies ([numbers](../perf/v1.md#readytorun)). It is a few lines in the
+host's project, so `dotnet publish -c Release` does it with no flags. A build, `dotnet run`, `aronia dev` and tests are as before.
+
+A publish that compiles ahead is for one platform, which settles what it can run on:
+
+| Published on | `dotnet publish -c Release` writes | |
+|---|---|---|
+| Linux, x64 or arm64 | a ReadyToRun host for that processor, with only its native libraries | for musl (Alpine) or the other processor, pass `-r linux-musl-x64`, `-r linux-arm64`, … |
+| macOS, Windows | the portable output, as before, which runs anywhere with the runtime and isn't compiled ahead | `-r linux-x64` compiles ahead for Linux |
+
+`-p:PublishReadyToRun=false` gives the portable output on Linux too. A Docker build that publishes inside the image needs nothing:
+the platform is the image's.
+
+- The project names `linux-x64` and `linux-arm64` as its `RuntimeIdentifiers`, so its `packages.lock.json` has a section for each, the
+  same on every machine; commit them. The projects it references have none, which is why the project chooses the platform itself:
+  `-r` on the command line reaches every referenced project, and a locked restore then refuses their lock files.
+- The first restore downloads the compiler and both platforms' runtime packs from nuget.org, about 120 MB.
+- [Native AOT](#native-aot) takes precedence: a project with `PublishAot` is left as it was.
+
+A site made before the template had these lines copies them from a new one's host project.
+
 ## Native AOT
 
 A headless host (the APIs, the admin, identity and MCP, with the front end somewhere else) can be published as a native AOT

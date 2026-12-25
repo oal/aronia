@@ -25,6 +25,7 @@ COPY packages/admin/src/brand/ packages/admin/src/brand/
 COPY --from=admin /src/packages/admin/dist/ packages/admin/dist/
 COPY samples/Example.Model/ samples/Example.Model/
 COPY samples/Example.Cms/ samples/Example.Cms/
+# The publish compiles the host ahead (ReadyToRun) for the platform the image is built for: the host's project does it.
 RUN dotnet restore samples/Example.Cms/Example.Cms.csproj $BUILD_PROPS
 RUN dotnet publish samples/Example.Cms/Example.Cms.csproj -c Release -o /app --no-restore $BUILD_PROPS
 
