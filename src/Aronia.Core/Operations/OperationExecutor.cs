@@ -248,7 +248,37 @@ public sealed partial class OperationExecutor(
     }
 
     /// <summary>Runs an operation and returns its outcome: the result, and whether it was replayed, repeated or needs confirming.</summary>
-    public async Task<OperationOutcome> RunAsync(OperationDescriptor operation, object input, ExecutionOptions options, CancellationToken cancellationToken = default)
+    public async Task<OperationOutcome> RunAsync(OperationDescriptor operation, object input, ExecutionOptions options, CancellationToken cancellationToken = default) =>
+        (await RunAsync(operation, input, options, stopAfterReplay: false, cancellationToken).ConfigureAwait(false))!;
+
+    /// <summary>
+    /// Runs an operation and returns its result, confirming it when it needs confirming: a dry run first, then the call
+    /// with the token that gave. A retry with an idempotency key whose first call stored a result returns that result
+    /// without a dry run. An operation that needs no confirmation runs too. The dry run's result and token aren't
+    /// returned; a change between the two calls fails as <c>conflict</c>/<c>approvalStale</c> and changes nothing.
+    /// </summary>
+    public async Task<TResult> ExecuteConfirmedAsync<TResult>(IOperation<TResult> operation, ExecutionOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(options);
+        var descriptor = catalog.Get(operation.GetType());
+        if (!options.DryRun && options.IdempotencyKey is { } key)
+        {
+            ValidateKey(key);
+            // A retry with a key that already stored a result is answered before the dry run: the dry run of what is
+            // already done would likely fail.
+            if (await RunAsync(descriptor, operation, options, stopAfterReplay: true, cancellationToken).ConfigureAwait(false) is { } replay)
+            {
+                return (TResult)replay.Result!;
+            }
+        }
+        var dry = await RunAsync(descriptor, operation, options with { DryRun = true }, stopAfterReplay: false, cancellationToken).ConfigureAwait(false);
+        var done = await RunAsync(descriptor, operation, options with { DryRun = false, ConfirmToken = dry!.ConfirmToken }, stopAfterReplay: false, cancellationToken)
+            .ConfigureAwait(false);
+        return (TResult)done!.Result!;
+    }
+
+    private async Task<OperationOutcome?> RunAsync(OperationDescriptor operation, object input, ExecutionOptions options, bool stopAfterReplay, CancellationToken cancellationToken)
     {
         using var activity = ActivitySource.StartActivity($"aronia {operation.Name}");
         activity?.SetTag("aronia.operation", operation.Name);
@@ -260,7 +290,11 @@ public sealed partial class OperationExecutor(
         var caller = new Caller(options.Actor);
         try
         {
-            var ran = await RunCheckedAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
+            var ran = await RunCheckedAsync(operation, input, options, caller, stopAfterReplay, cancellationToken).ConfigureAwait(false);
+            if (ran is null)
+            {
+                return null;
+            }
             // Here too, for an answer that was kept: a replay of a result stored for the same actor.
             return Entries.EntryLoader.Withholds(caller.Actor) ? ran with { Result = Entries.EntryLoader.Withhold(caller.Actor, registry.View.Schema, ran.Result) } : ran;
         }
@@ -332,7 +366,8 @@ public sealed partial class OperationExecutor(
         EnsureSchema(operation, registry.View);
     }
 
-    private async Task<OperationOutcome> RunCheckedAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller, CancellationToken cancellationToken)
+    private async Task<OperationOutcome?> RunCheckedAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller, bool stopAfterReplay,
+        CancellationToken cancellationToken)
     {
         caller.Actor = await CurrentAsync(caller.Actor, cancellationToken).ConfigureAwait(false);
         var refusal = await policy.AuthorizeAsync(caller.Actor, operation, input, cancellationToken).ConfigureAwait(false);
@@ -358,6 +393,10 @@ public sealed partial class OperationExecutor(
                 return replay;
             }
         }
+        if (stopAfterReplay)
+        {
+            return null;
+        }
         if (!isRead && !options.DryRun && options.ConfirmToken is { } token)
         {
             var row = await CheckConfirmTokenAsync(call, token, cancellationToken).ConfigureAwait(false);
@@ -371,7 +410,8 @@ public sealed partial class OperationExecutor(
         {
             // Before the operation's preparation and handler: a rollback wouldn't take back what they send.
             throw Fail.NeedsConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "The operation needs confirming",
-                $"'{operation.Name}' acts outside Aronia, and this client confirms that with the token from its dry run.", OperationContext.ConfirmHint(operation));
+                $"'{operation.Name}' acts outside Aronia, and this client confirms that with the token from its dry run.",
+                OperationContext.ConfirmHint(operation, caller.Actor));
         }
         if (!isRead && !options.DryRun && operation.Metadata.Effect == Effect.External && (call.Confirm is not null || options.IdempotencyKey is not null))
         {

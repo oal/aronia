@@ -279,7 +279,9 @@ The rule: a confirmation is not a boundary.
 
 An agent client needs the token on every surface, the Authoring API included, for whatever publishes, destroys or acts outside
 Aronia ([06](06-api.md#dry-runs)); one that turns out to publish nothing needs none. People's clients, and the
-site's own jobs and event handlers, aren't asked.
+site's own jobs and event handlers, aren't asked by the default policy; an operation that calls `RequireConfirmation`
+itself, such as `changesets.abandon`, is confirmed by every client. A job or event handler confirms with
+`JobContext.ExecuteConfirmedAsync` or `EventHandlerContext.ExecuteConfirmedAsync` ([10](10-platform.md#jobs-with-input)).
 
 As built (M5-B), the CLI's side: a command whose operation publishes, deletes or acts outside Aronia (its effect, or
 `destructive`), or one the server answers with `needs_confirmation`, runs its dry run first. On a terminal, run by a
@@ -314,7 +316,12 @@ need none. Agents also confirm every destructive operation whatever it changes (
 draft-only entry or recorded in their changeset, and `schema.apply`. `changesets.abandon` is confirmed by everyone, people and
 scripts too, as `system.reset` is: nothing it removes can be restored, so its dry run always issues a token and the call
 without one is `needs_confirmation`/`confirmTokenRequired` (`aronia cs abandon` asks on a terminal and wants
-`--confirm` elsewhere). `aronia dev --reset`, which is local rather than an operation, follows the same rule: on a
+`--confirm` elsewhere). A job or event handler confirms an operation with `ExecuteConfirmedAsync` on its context: it
+runs the dry run and then the call with the token that gave, and never exposes either. Its plain `ExecuteAsync` still
+answers `needs_confirmation`/`confirmTokenRequired`, with a hint naming `ExecuteConfirmedAsync` for a code actor. With an
+idempotency key that already stored a result, `ExecuteConfirmedAsync` returns that result before the dry run; a change
+between the dry run and the call is `conflict`/`approvalStale` and changes nothing
+([10](10-platform.md#event-handlers)). `aronia dev --reset`, which is local rather than an operation, follows the same rule: on a
 terminal it asks with what will be lost; elsewhere it stops before changing or starting anything with
 `needs_confirmation`/`confirmTokenRequired`, what will be lost and the `fix` command carrying `--confirm <token>`
 (`--dry-run` returns the token without failing). Its stateless token binds that database and its state for ten minutes;

@@ -482,12 +482,20 @@ public sealed class OperationContext
             return;
         }
         throw Problems.Fail.NeedsConfirmation(reason, title, detail,
-            hint ?? ConfirmHint(Operation), errors);
+            hint ?? ConfirmHint(Operation, Actor), errors);
     }
 
     /// <summary>How a call that needs confirming is made.</summary>
-    internal static string ConfirmHint(OperationDescriptor operation) =>
-        $"Run '{operation.Name}' with dryRun=true, review the result, then repeat the call with its confirmToken (Aronia-Confirm-Token).";
+    internal static string ConfirmHint(OperationDescriptor operation, Actor actor) => ConfirmHint(operation, actor, null);
+
+    /// <summary>
+    /// How a call that needs confirming is made: the site's own code is told to use ExecuteConfirmedAsync; other
+    /// callers get <paramref name="forAgents"/> or the default dry-run instruction.
+    /// </summary>
+    internal static string ConfirmHint(OperationDescriptor operation, Actor actor, string? forAgents) =>
+        actor.Id.StartsWith(Actor.CodePrefix, StringComparison.Ordinal)
+            ? $"Run '{operation.Name}' with ExecuteConfirmedAsync in a job or event handler: it runs the dry run and repeats the call with its confirmToken."
+            : forAgents ?? $"Run '{operation.Name}' with dryRun=true, review the result, then repeat the call with its confirmToken (Aronia-Confirm-Token).";
 }
 
 /// <summary>How an operation is run: by whom, and whether for real.</summary>
