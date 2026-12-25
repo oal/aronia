@@ -27,6 +27,23 @@ internal abstract class BridgeProvider
 
     public abstract void Validate(IDbContextOptions options);
 
+    /// <summary>
+    /// That the context's services that write and check the bridge's SQL are still the bridge's: an app's <c>ReplaceService</c>,
+    /// or an extension after <c>UseAronia</c>, would otherwise lose the refusals and the null order without a word.
+    /// </summary>
+    public abstract void CheckServices(DbContext db);
+
+    protected static void Require<TOurs, TService>(DbContext db)
+        where TService : class
+    {
+        if (db.GetService<TService>() is not TOurs)
+        {
+            throw new InvalidOperationException(
+                $"Aronia: this DbContext's {typeof(TService).Name} was replaced (ReplaceService, or an extension after UseAronia), and Published() needs "
+                + "the bridge's own: without it queries over content would answer wrongly. Remove that replacement.");
+        }
+    }
+
     /// <summary>The column types and converters of a <see cref="PublishedDocument{T}"/>.</summary>
     public abstract void MapDocument(IConventionEntityTypeBuilder entity);
 

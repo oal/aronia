@@ -73,6 +73,12 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
             .TryAdd<IMethodCallTranslatorPlugin, SqliteFieldTranslatorPlugin>();
     }
 
+    public override void CheckServices(DbContext db)
+    {
+        Require<DecimalGuardFactory, IQueryTranslationPostprocessorFactory>(db);
+        Require<AroniaSqlGeneratorFactory, IQuerySqlGeneratorFactory>(db);
+    }
+
     public override void Validate(IDbContextOptions options)
     {
         if (options.Extensions.OfType<RelationalOptionsExtension>().FirstOrDefault()?.GetType().Assembly != typeof(SqliteQuerySqlGenerator).Assembly)
@@ -96,8 +102,7 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
 
     private sealed class DecimalGuardFactory(
         QueryTranslationPostprocessorDependencies dependencies,
-        RelationalQueryTranslationPostprocessorDependencies relationalDependencies,
-        IQuerySqlGeneratorFactory generators) : IQueryTranslationPostprocessorFactory
+        RelationalQueryTranslationPostprocessorDependencies relationalDependencies) : IQueryTranslationPostprocessorFactory
     {
         public QueryTranslationPostprocessor Create(QueryCompilationContext queryCompilationContext) =>
             // The decimal guard first, so that what it names is said before what the text of the forms would say.
@@ -105,6 +110,6 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
                 DecimalGuard.Wrap(
                     new SqliteQueryTranslationPostprocessor(dependencies, relationalDependencies, (RelationalQueryCompilationContext)queryCompilationContext),
                     dependencies, queryCompilationContext, o => o.TypeMapping?.Converter is StoredDecimalConverter),
-                dependencies, queryCompilationContext, generators);
+                dependencies, queryCompilationContext);
     }
 }

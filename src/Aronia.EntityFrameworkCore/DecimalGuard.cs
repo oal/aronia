@@ -25,12 +25,16 @@ internal static class DecimalGuard
         public override Expression Process(Expression query)
         {
             var processed = inner.Process(query);
-            new Checker(isStoredDecimal).Visit(processed is ShapedQueryExpression shaped ? shaped.QueryExpression : processed);
+            var checker = new Checker(isStoredDecimal);
+            foreach (var statement in TranslatedStatements.Of(processed))
+            {
+                checker.Visit(statement);
+            }
             return processed;
         }
     }
 
-    private sealed class Checker(Func<SqlExpression, bool> isStoredDecimal) : ExpressionVisitor
+    private sealed class Checker(Func<SqlExpression, bool> isStoredDecimal) : StatementVisitor
     {
         protected override Expression VisitExtension(Expression node)
         {

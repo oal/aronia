@@ -47,7 +47,7 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
     }
 }
 
-public sealed class EntityFrameworkBridgeTests
+public sealed partial class EntityFrameworkBridgeTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

@@ -18,7 +18,7 @@ namespace Aronia.Sqlite.Tests;
 /// What is SQLite's own in the EF Core bridge (the shared behaviour is EntityFrameworkBridgeTests, which runs on both
 /// storages): the attached file, its locks, paths and plans, and the values compared as SQLite stores them.
 /// </summary>
-public sealed class EntityFrameworkTests
+public sealed partial class EntityFrameworkTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

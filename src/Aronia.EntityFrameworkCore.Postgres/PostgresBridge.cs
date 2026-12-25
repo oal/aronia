@@ -66,6 +66,9 @@ internal sealed class PostgresBridge(string schema) : BridgeProvider
             .TryAdd<IMethodCallTranslatorPlugin, FieldTranslatorPlugin>();
     }
 
+    public override void CheckServices(DbContext db) =>
+        Require<DecimalGuardFactory, IQueryTranslationPostprocessorFactory>(db);
+
     public override void Validate(IDbContextOptions options)
     {
         // The field expressions are Npgsql's (jsonb traversal): another provider would fail late and obscurely.
@@ -91,8 +94,7 @@ internal sealed class PostgresBridge(string schema) : BridgeProvider
         public QueryTranslationPostprocessor Create(QueryCompilationContext queryCompilationContext) =>
             DecimalGuard.Wrap(_inner.Create(queryCompilationContext), dependencies, queryCompilationContext, IsStoredDecimal);
 
-        /// <summary>A decimal read as the stored <c>jsonb</c>: Field() on a decimal, or anything that took its type mapping.</summary>
-        private static bool IsStoredDecimal(SqlExpression operand) =>
-            operand.TypeMapping is { StoreType: "jsonb" } mapping && (Nullable.GetUnderlyingType(mapping.ClrType) ?? mapping.ClrType) == typeof(decimal);
+        /// <summary>A decimal read from the stored <c>jsonb</c>: Field() on a decimal, or anything that took its type mapping.</summary>
+        private static bool IsStoredDecimal(SqlExpression operand) => operand.TypeMapping?.Converter is StoredJsonDecimalConverter;
     }
 }
