@@ -182,7 +182,7 @@ export function useEntryLinkMenu({
     if (!editor.isEditable || editor.isDestroyed) return;
     // Another choice cancels the one that came before it.
     if (pendingRef.current !== null) cancelPending();
-    const source = editor.state.doc.textBetween(range.from, range.to, undefined, "\ufffc");
+    const source = editor.state.doc.textBetween(range.from, range.to, "\n", "\ufffc");
     const token = ++pendingSeq.current;
     const choice: PendingChoice = {
       token,
@@ -227,9 +227,11 @@ export function useEntryLinkMenu({
     const current = pendingRef.current;
     if (current === null || current.token !== token) return;
     const inDoc = current.range.from >= 0 && current.range.to <= editor.state.doc.content.size && current.range.from <= current.range.to;
-    const nowText = inDoc ? editor.state.doc.textBetween(current.range.from, current.range.to, undefined, "\ufffc") : null;
+    const nowText = inDoc ? editor.state.doc.textBetween(current.range.from, current.range.to, "\n", "\ufffc") : null;
     if (nowText !== source) {
       cancelPending();
+      // The list still open is the old query's, and so is its range: Enter there would overwrite what is written now.
+      exitSuggestion(editor.view, ENTRY_LINK);
       ctx.announce(t("at.notInserted"));
       return;
     }

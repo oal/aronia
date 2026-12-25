@@ -1370,6 +1370,34 @@ describe("the @ menu", () => {
     expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"');
   });
 
+  it("closes the old list when the query was edited during the wait, so Enter overwrites nothing", async () => {
+    const read = deferred<Answer>();
+    const fake = host({
+      search: () => searchAnswer(summary(OTHER, "article", TITLE, "/another-article")),
+      get: () => read.promise,
+    });
+    await open(fake);
+    const { editor, dom } = editorOf("body");
+    startParagraph(editor, "See ");
+    type(editor, "@an");
+    await screen.findByRole("option", { name: new RegExp(TITLE) });
+    fireEvent.keyDown(dom, { key: "Enter" });
+    await waitFor(() => expect(within(screen.getByTestId("slash-menu")).getByRole("status").textContent).toBe("Linking…"));
+    const to = editor.state.doc.content.size - 1;
+    act(() => {
+      editor.commands.deleteRange({ from: to - 2, to });
+    });
+    type(editor, "guide");
+    // Past the search's debounce: nothing searches again by itself once the choice is gone.
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    read.resolve({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: TITLE, url: "/another-article" }, fields: {} } });
+    await waitFor(() => expect(announcer()).toBe("The link was not inserted because the text changed."));
+    expect(screen.queryByTestId("slash-menu")).toBeNull();
+    fireEvent.keyDown(dom, { key: "Enter" });
+    expect(editor.state.doc.textContent).toContain("See @guide");
+    expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"');
+  });
+
   it("cancels a pending choice on Escape and inserts nothing when its title read resolves", async () => {
     const read = deferred<Answer>();
     const fake = host({
