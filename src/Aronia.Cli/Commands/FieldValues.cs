@@ -90,7 +90,7 @@ internal static class FieldValues
         return set;
     }
 
-    private static JsonNode? Value(string kind, string text, bool markdown, bool html, string path)
+    internal static JsonNode? Value(string kind, string text, bool markdown, bool html, string path)
     {
         if (text.Length == 0)
         {
@@ -117,11 +117,13 @@ internal static class FieldValues
                 };
             case "refs":
                 return text.TrimStart().StartsWith('[') ? Json(text, path) : new JsonArray([.. text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(id => (JsonNode)id)]);
-            case "list" or "object" or "components" or "component" or "link" or "geo" or "json" or "asset":
+            case "list" or "object" or "objects" or "components" or "component" or "link" or "geo" or "json" or "asset":
                 var trimmed = text.TrimStart();
                 return trimmed.StartsWith('{') || trimmed.StartsWith('[') ? Json(text, path) : JsonValue.Create(text);
-            default:
+            case "" or "text" or "slug" or "enum" or "date" or "time" or "instant" or "decimal" or "ref" or "blob":
                 return JsonValue.Create(text);
+            default:
+                throw new InvalidOperationException($"Field kind '{kind}' has no CLI field value rule.");
         }
     }
 

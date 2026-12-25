@@ -236,8 +236,8 @@ its own and running it again is the retry), and `env status|adopt` (the database
   added, removed or reordered, conflict markers with both values, a created entry's fields without a before, and
   deleted, restored, unpublished (per locale) and moved entries said so, a move with its parent before and after. JSON
   output is `changesets.diff`'s result as it is.
-- `field=value` parses by the field's kind from the schema (numbers, booleans, refs, JSON for objects).
-  `field=@file` reads a file. Field names are checked against the type, with suggestions. As built: rich text takes
+- `field=value` parses by the field's kind from the schema (numbers, booleans, references as ids, JSON for objects,
+  lists and lists of plain objects). `field=@file` reads a file. Field names are checked against the type, with suggestions. As built: rich text takes
   Markdown (sent as `{ "$markdown" }`) unless the value is JSON, a `.md` file is Markdown, a `.html`/`.htm` file is
   HTML (sent as `{ "$html" }`) and `--markdown`/`--html` force that format even when the value looks like JSON,
   `refs` take comma-separated ids, an empty value is null, and a path (`seo.title=…`) is passed to `entries.update` as
