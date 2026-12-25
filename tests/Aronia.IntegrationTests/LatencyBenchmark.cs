@@ -17,7 +17,7 @@ namespace Aronia.IntegrationTests;
 /// read model (ARONIA_PERF_ENTRIES landing pages, default 100 000, under 100 section pages, with published documents,
 /// routes, placements and search documents written directly in SQL), drafts a few pages in the shared drafts, and
 /// measures server time in process (the HTTP pipeline, the engine and Postgres; no network, no CDN) for resolve,
-/// listings, batch, preview and search, reporting p50/p95/p99. Runs only with ARONIA_PERF=1; v0 measures and doesn't gate.
+/// listings, batch, preview and search, reporting p50/p95/p99. ARONIA_PERF_PADDING makes each document that many bytes larger. Runs only with ARONIA_PERF=1; v0 measures and doesn't gate.
 /// </summary>
 public sealed class LatencyBenchmark(ITestOutputHelper output)
 {
@@ -26,6 +26,8 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
     private static int Size => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_ENTRIES"), out var n) ? n : 100_000;
 
     private static int Samples => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_SAMPLES"), out var n) ? n : 1000;
+
+    private static int PaddingBytes => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_PADDING"), out var n) ? n : 0;
 
     private const int Sections = 100;
 
@@ -156,6 +158,10 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
     {
         await using var connection = new NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(ct);
+        // Text that doesn't compress, so that Postgres stores the documents out of line, where reading one costs most.
+        var padding = PaddingBytes > 0
+            ? $" || jsonb_build_object('padding', (SELECT string_agg(md5(p.n || '-' || k), '') FROM generate_series(1, {(PaddingBytes + 31) / 32}) k))"
+            : "";
         var sql = $"""
             SET search_path = aronia;
             CREATE TEMP TABLE seed AS
@@ -181,11 +187,11 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
                 FROM seed_pages p, LATERAL (SELECT jsonb_build_object(
                     'id', p.id, 'type', 'landingPage', 'locale', 'en',
                     'sys', jsonb_build_object('site', 'main', 'version', p.id, 'status', 'published', 'title', p.title, 'url', p.path,
-                        'createdAt', '2027-01-01T00:00:00Z', 'updatedAt', timestamptz '2027-01-01T00:00:00Z' - make_interval(secs => (p.n * 7919) % 100003), 'publishedAt', '2027-01-01T00:00:00Z',
+                        'createdAt', '2027-01-01T00:00:00Z', 'updatedAt', timestamptz '2027-01-01T00:00:00Z' - make_interval(secs => (p.n::bigint * 7919) % 100003), 'publishedAt', '2027-01-01T00:00:00Z',
                         'firstPublishedAt', '2027-01-01T00:00:00Z', 'parent', p.parent, 'requestedLocale', 'en'),
                     'fields', jsonb_build_object('slug', CASE WHEN p.section = 0 THEN 's' || p.n ELSE 'p' || (p.n - {sectionCount}) END, 'heading', p.title,
                         'summary', CASE WHEN p.n % 7 = 0 THEN NULL ELSE 'A summary of ' || p.title END, 'readingMinutes', p.n % 600,
-                        'publishedOn', (date '2026-01-01' + (p.n % 1000))::text, 'status', 'published', 'featured', p.n % 2 = 0)) AS doc) d;
+                        'publishedOn', (date '2026-01-01' + (p.n % 1000))::text, 'status', 'published', 'featured', p.n % 2 = 0)){padding} AS doc) d;
             {BulkSeeds.PublishedParts("SELECT id FROM seed_pages", root.ToString())}
             """;
         await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 600 };

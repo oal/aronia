@@ -729,7 +729,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   layers, with programs that tie keys on purpose), `TreeFixTests`, `NavigationTests` (paging under change, cursor tampering) and `TreeBenchmark` (`ARONIA_PERF=1`, the
   shapes in docs/perf/v1-readiness.md, finding 3). The routes listing pages by (locale, entry id) through one index
   range; don't sort routes by path there.
-- `LatencyBenchmark` is the Query API latency harness: `ARONIA_PERF=1` (and `ARONIA_PERF_ENTRIES`, `ARONIA_PERF_SAMPLES`,
+- `LatencyBenchmark` is the Query API latency harness: `ARONIA_PERF=1` (and `ARONIA_PERF_ENTRIES`, `ARONIA_PERF_SAMPLES`, `ARONIA_PERF_PADDING`,
   `ARONIA_PERF_OUT`) runs it against a seeded read model; otherwise it is skipped. Record new numbers in docs/perf.
 - `AroniaTestHost.RestartAsync()` starts a new host over the same database (a deploy), and `RemoteAddress` sets the
   address requests come from (loopback by default; an unknown one isn't loopback).

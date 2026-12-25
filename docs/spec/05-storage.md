@@ -81,7 +81,8 @@ last)` with Postgres's null placement, so index scans serve both directions. A t
 listing, sorted and containment filters use their indexes. **A listing is sorted and cut before its documents are
 written out:** the statement orders and limits the rows, and only then turns the page's documents into the answer (whole,
 or cut to a selection's fields). A sort no index gives (a preview stack, `updatedAt`, a fallback chain) still reads every
-match to order it, but doesn't write out every match's document. Both providers do this.
+match to order it, but doesn't write out every match's document. Both providers do this. On SQLite
+the page's rows go through a second sort with their documents, which only shows with very large ones (0.8 → 1.6 ms for 20 of 100 kB).
 
 The engine names its source (`ReadSource`), and storage turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
 
