@@ -1,5 +1,6 @@
 using Aronia.Content;
 using Npgsql;
+using NpgsqlTypes;
 using Aronia.Storage;
 
 namespace Aronia.Postgres;
@@ -1675,6 +1676,19 @@ internal sealed partial class PostgresContentStore
             EntryDraftRoutesSql,
             MapDraftRoute, ct, Sql.UuidArray(entryIds), Sql.Uuid(layerId)).ConfigureAwait(false);
 
+    internal static readonly string DraftRouteLockRowsSql =
+        $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = ANY($1) AND entry_id = ANY($2) AND kind = 'canonical' " +
+        "UNION ALL " +
+        $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = ANY($1) AND derived_from = ANY($2) " +
+        "UNION ALL " +
+        $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = ANY($1) AND site_id = ANY($3) AND kind = 'mount'";
+
+    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDraftRouteLockRowsAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> entryIds,
+        IReadOnlyCollection<string> siteIds, CancellationToken ct) =>
+        layerIds.Count == 0 || entryIds.Count == 0
+            ? []
+            : await ListAsync(DraftRouteLockRowsSql, MapDraftRoute, ct, Sql.UuidArray(layerIds), Sql.UuidArray(entryIds), Sql.TextArray(siteIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> derivedFrom, CancellationToken ct) =>
         await ListAsync(
             $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = ANY($1) AND derived_from = ANY($2) ORDER BY layer_id, entry_id, site_id, locale",
@@ -1703,8 +1717,13 @@ internal sealed partial class PostgresContentStore
     }
 
     private readonly HashSet<Guid> _heldDraftRoutes = [];
+    private readonly HashSet<Guid> _heldDraftRoutesSharedByLayer = [];
     private bool _heldAllDraftRoutes;
     private bool _holdsDraftRoutesShared;
+
+    internal static long DraftRoutesLockKey(string lockPrefix) => Migrator.LockKey(lockPrefix + "draftRoutes");
+
+    internal static long DraftRouteLayerLockKey(string lockPrefix, Guid layerId) => Migrator.LockKey(lockPrefix + $"draftRoutes:{layerId}");
 
     public async ValueTask LockDraftRoutesSharedAsync(CancellationToken ct)
     {
@@ -1714,6 +1733,90 @@ internal sealed partial class PostgresContentStore
         }
         _holdsDraftRoutesShared = true;
         await AdvisoryLockAsync("draftRoutes", exclusive: false, beforeWrites: false, ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask<bool> LockDraftRoutesLayersAsync(IReadOnlyCollection<Guid> exclusiveLayers, IReadOnlyCollection<Guid> sharedLayers, CancellationToken ct)
+    {
+        if (_heldAllDraftRoutes)
+        {
+            return false;
+        }
+        var requiresExclusive = exclusiveLayers.ToHashSet();
+        var wanted = new List<Guid>();
+        foreach (var id in exclusiveLayers.Concat(sharedLayers).Distinct().Order())
+        {
+            if (_heldDraftRoutes.Contains(id))
+            {
+                continue;
+            }
+            if (_heldDraftRoutesSharedByLayer.Contains(id) && !requiresExclusive.Contains(id))
+            {
+                continue;
+            }
+            wanted.Add(id);
+        }
+        if (wanted.Count == 0)
+        {
+            return false;
+        }
+        var globalHeld = _holdsDraftRoutesShared;
+        var keys = wanted.Select(id => DraftRouteLayerLockKey(_lockPrefix, id)).ToArray();
+        var exclusive = wanted.Select(requiresExclusive.Contains).ToArray();
+        var total = _heldDraftRoutes.Count + _heldDraftRoutesSharedByLayer.Count + wanted.Count;
+        // One round trip: decide whether the layer locks would take more than a quarter of the server's lock table, take
+        // the global lock exclusively instead if so (before any layer lock), and take the wanted locks in layer id order.
+        var sql = $"""
+            WITH decision AS MATERIALIZED (SELECT (NOT ($5::boolean) AND $4::bigint > ({EntriesOneByOne})) AS covers),
+                 locked_global AS MATERIALIZED (
+                     SELECT CASE
+                         WHEN $5::boolean THEN 1::bigint
+                         WHEN d.covers THEN (SELECT count(*) FROM (SELECT pg_advisory_xact_lock($1)) x)
+                         ELSE (SELECT count(*) FROM (SELECT pg_advisory_xact_lock_shared($1)) x)
+                     END AS n
+                     FROM decision d
+                 )
+            SELECT d.covers,
+                   CASE WHEN $5::boolean OR NOT d.covers THEN
+                     (SELECT coalesce(sum(CASE WHEN e THEN (SELECT count(*) FROM (SELECT pg_advisory_xact_lock(k)) x)
+                                               ELSE (SELECT count(*) FROM (SELECT pg_advisory_xact_lock_shared(k)) x) END), 0)
+                      FROM (SELECT k, e FROM unnest($2::bigint[], $3::boolean[]) WITH ORDINALITY AS t(k, e, n) ORDER BY n) a)
+                   ELSE 0 END
+            FROM decision d, locked_global g
+            """;
+        bool covers;
+        await using (var command = await CommandAsync(ct, sql,
+            Sql.Long(DraftRoutesLockKey(_lockPrefix)),
+            new NpgsqlParameter { Value = keys, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint },
+            new NpgsqlParameter { Value = exclusive, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Boolean },
+            Sql.Long(total),
+            new NpgsqlParameter { Value = globalHeld, NpgsqlDbType = NpgsqlDbType.Boolean }))
+        {
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            covers = reader.GetBoolean(0);
+        }
+        if (covers)
+        {
+            _heldAllDraftRoutes = true;
+            return true;
+        }
+        if (!globalHeld)
+        {
+            _holdsDraftRoutesShared = true;
+        }
+        foreach (var id in wanted)
+        {
+            if (requiresExclusive.Contains(id))
+            {
+                _heldDraftRoutesSharedByLayer.Remove(id);
+                _heldDraftRoutes.Add(id);
+            }
+            else
+            {
+                _heldDraftRoutesSharedByLayer.Add(id);
+            }
+        }
+        return true;
     }
 
     public async ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken ct)
@@ -1728,10 +1831,7 @@ internal sealed partial class PostgresContentStore
             await AdvisoryLockAsync("draftRoutes", exclusive: true, beforeWrites: false, ct).ConfigureAwait(false);
             return true;
         }
-        await LockDraftRoutesSharedAsync(ct).ConfigureAwait(false);
-        _heldDraftRoutes.Add(layer);
-        await AdvisoryLockAsync($"draftRoutes:{layer}", exclusive: true, beforeWrites: false, ct).ConfigureAwait(false);
-        return true;
+        return await LockDraftRoutesLayersAsync([layer], [], ct).ConfigureAwait(false);
     }
 
     public async ValueTask<string?> GetDraftRouteAsync(Guid layerId, string siteId, string locale, Guid entryId, CancellationToken ct)

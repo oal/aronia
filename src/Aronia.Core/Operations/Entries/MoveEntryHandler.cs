@@ -48,8 +48,11 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             await ApplyReKeysAsync(ctx, null, reKeys, ct).ConfigureAwait(false);
             await ctx.Content.SetDraftPlaceAsync(loaded.Entry.Id, parent, sortKey, ct).ConfigureAwait(false);
             ctx.RecordSharedStateChange(loaded.Entry.Id);
+            // Under another parent the page's path changes in the shared draft and in every changeset that drafts it: the
+            // projection takes those layers' draft-routes locks exclusively, all at once, before it reads them.
+            var movedParent = parent != loaded.CurrentParent;
             var after = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);
-            await DraftProjection.RefreshAsync(ctx, after.Entry.Id, ct).ConfigureAwait(false);
+            await DraftProjection.RefreshAsync(ctx, [after.Entry.Id], ct, lockDraftRoutes: !movedParent, moving: movedParent).ConfigureAwait(false);
             ctx.Emit(EventTypes.EntryMoved, after.Entry.Id, new EntryMovedPayload(after.Entry.Type, after.Entry.SiteId, parent, [], []), AroniaJson.Context.EntryMovedPayload);
             return Unpublishing.Result(ctx, await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false), unchanged: false);
         }

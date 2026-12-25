@@ -42,4 +42,34 @@ public sealed class ConcurrentProperties
             threads: 1,
             print: rounds => string.Join("\n", rounds.Select((r, i) => $"{i}: {string.Join(" | ", r.Select(c => c.ToString()))}")));
     }
+
+    /// <summary>
+    /// A changeset renames a page's section for the first time while another publishes headings of a page drafted in
+    /// the first: the drafted page's route there follows the new section in both orders (#652).
+    /// </summary>
+    [Fact]
+    public async Task Concurrent_first_section_renames_and_heading_publishes_keep_drafted_routes()
+    {
+        await RoutePrograms.LayerRace.SampleAsync(
+            async race =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+                var (section, renamed, page, publishFirst) = race;
+                RouteCommand rename = new DraftInLayer(0, 1, renamed, Rename: true);
+                RouteCommand publish = new PublishLayer(1);
+                await new RouteRunner(host).RunConcurrentAsync(
+                    [publishFirst ? [publish, rename] : [rename, publish]],
+                    setup:
+                    [
+                        new AddPage(0, section),
+                        new AddPage(1, page),
+                        new DraftInLayer(0, 2, page, Rename: false),
+                        new DraftInLayer(1, 2, page, Rename: false),
+                    ]);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(4, Iterations / 2),
+            threads: 1,
+            print: race => $"{race.Section} -> {race.Renamed}, page {race.Page}, publish first: {race.PublishFirst}");
+    }
 }

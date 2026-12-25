@@ -148,6 +148,12 @@ public sealed record SetVisibility(int Page, int Value, bool InChangeset) : Rout
 /// </summary>
 public sealed record PendingRename(int Page, int Slug) : RouteCommand;
 
+/// <summary>Drafts a page's summary (slot 0) or heading (other slots) in a changeset slot kept open across rounds.</summary>
+public sealed record DraftInLayer(int Layer, int Page, int Slug, bool Rename) : RouteCommand;
+
+/// <summary>Publishes the open changeset in a slot (if any); the next <see cref="DraftInLayer"/> opens a new one.</summary>
+public sealed record PublishLayer(int Layer) : RouteCommand;
+
 /// <summary>Creates a page in the open changeset, under a page or (with <c>UnderPending</c>) under one created there.</summary>
 public sealed record PendingAdd(int Parent, int Slug, bool UnderPending) : RouteCommand;
 
@@ -380,6 +386,11 @@ public static class RoutePrograms
 
     /// <summary>Rounds of two to four commands that run at the same time.</summary>
     public static readonly Gen<RouteCommand[][]> Rounds = Command.Array[2, 4].Array[1, 6];
+
+    /// <summary>The section's first slug, its new slug, the page's slug, and whether the publish starts first.</summary>
+    public static readonly Gen<(int Section, int Renamed, int Page, bool PublishFirst)> LayerRace = Gen.Select(
+        Slug, Gen.Int[1, Slugs.Length - 1], Slug, Gen.Bool,
+        (section, shift, page, publishFirst) => (section, (section + shift) % Slugs.Length, page, publishFirst));
 }
 
 /// <summary>
@@ -698,14 +709,23 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
     /// <summary>
     /// Runs rounds of commands, each round's commands at the same time, and checks the invariants after every round:
     /// concurrent moves, renames, publishes and mount changes are serialised by the publish lock and never break them.
+    /// <paramref name="setup"/> runs first, one command at a time, to leave drafts in changesets before the rounds.
     /// </summary>
-    public async Task RunConcurrentAsync(IReadOnlyList<RouteCommand[]> rounds)
+    public async Task RunConcurrentAsync(IReadOnlyList<RouteCommand[]> rounds, IReadOnlyList<RouteCommand>? setup = null)
     {
-        _concurrent = true;
         await CreateReaderAsync();
         await CreateAuthorAsync();
         var root = await CreatePageAsync("home", null);
         _pages.Add(root!.Value);
+        if (setup is not null)
+        {
+            foreach (var command in setup)
+            {
+                await ExecuteAsync(command);
+            }
+            await CheckAsync();
+        }
+        _concurrent = true;
         for (var round = 0; round < rounds.Count; round++)
         {
             try
@@ -1072,6 +1092,18 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             case PendingRename(var page, var slug):
                 await WriteAsync(HttpMethod.Patch, $"entries/{Page(page)}",
                     new JsonObject { ["changeset"] = (await OpenAsync()).ToString(), ["set"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug] } });
+                break;
+            case DraftInLayer(var layer, var page, var slug, var rename):
+                await WriteAsync(HttpMethod.Patch, $"entries/{Page(page)}", new JsonObject
+                {
+                    ["changeset"] = (await LayerAsync(layer)).ToString(),
+                    ["set"] = rename
+                        ? new JsonObject { ["slug"] = RoutePrograms.Slugs[slug] }
+                        : new JsonObject { [layer == 0 ? "summary" : "heading"] = "Layer " + layer },
+                });
+                break;
+            case PublishLayer(var layer):
+                await PublishLayerAsync(layer);
                 break;
             case PendingAdd(var parent, var slug, var underPending):
             {
@@ -1943,6 +1975,33 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
         var (status, json) = await SendAsync(HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Routes" });
         Expect(status == HttpStatusCode.Created, $"creating a changeset: {json}");
         return Guid.Parse((string)json!["id"]!);
+    }
+
+    private readonly Task<Guid>?[] _layers = new Task<Guid>?[4];
+
+    private async Task<Guid> LayerAsync(int slot)
+    {
+        Task<Guid> task;
+        lock (_gate)
+        {
+            task = _layers[slot] ??= ChangesetAsync();
+        }
+        return await task;
+    }
+
+    private async Task PublishLayerAsync(int slot)
+    {
+        Task<Guid>? task;
+        lock (_gate)
+        {
+            task = _layers[slot];
+            _layers[slot] = null;
+        }
+        if (task is null)
+        {
+            return;
+        }
+        await AllowedAsync($"changesets/{await task}/publish");
     }
 
     /// <summary>Runs a write; a typed refusal (4xx with a problem) is an allowed outcome, anything else fails.</summary>

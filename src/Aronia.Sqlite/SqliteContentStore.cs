@@ -1576,6 +1576,34 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             $"SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id IN (SELECT value FROM json_each($1)) AND kind = 'canonical' AND ($2 IS NULL OR layer_id = $2) ORDER BY layer_id, entry_id, site_id, locale",
             MapDraftRoute, ct, Sql.UuidArray(entryIds), Sql.Uuid(layerId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDraftRouteLockRowsAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> entryIds,
+        IReadOnlyCollection<string> siteIds, CancellationToken ct)
+    {
+        if (layerIds.Count == 0 || entryIds.Count == 0)
+        {
+            return [];
+        }
+        if (layerIds.Count == 1 && entryIds.Count == 1 && siteIds.Count == 1)
+        {
+            // One page's projection: equalities use the entry, derived and mount indexes (a list of keys would scan).
+            return await ListAsync(
+                $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = $1 AND entry_id = $2 AND kind = 'canonical' " +
+                "UNION ALL " +
+                $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = $1 AND derived_from = $2 " +
+                "UNION ALL " +
+                $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id = $1 AND site_id = $3 AND kind = 'mount'",
+                MapDraftRoute, ct, Sql.Uuid(layerIds.First()), Sql.Uuid(entryIds.First()), Sql.Text(siteIds.First())).ConfigureAwait(false);
+        }
+        return await ListAsync(
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE entry_id IN (SELECT value FROM json_each($2)) AND layer_id IN (SELECT value FROM json_each($1)) " +
+            "AND kind = 'canonical' " +
+            "UNION ALL " +
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id IN (SELECT value FROM json_each($1)) AND derived_from IN (SELECT value FROM json_each($2)) " +
+            "UNION ALL " +
+            $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id IN (SELECT value FROM json_each($1)) AND site_id IN (SELECT value FROM json_each($3)) AND kind = 'mount'",
+            MapDraftRoute, ct, Sql.UuidArray(layerIds), Sql.UuidArray(entryIds), Sql.TextArray(siteIds)).ConfigureAwait(false);
+    }
+
     public async ValueTask<IReadOnlyList<DraftRouteRow>> GetDerivedDraftRoutesAsync(IReadOnlyCollection<Guid> layerIds, IReadOnlyCollection<Guid> derivedFrom, CancellationToken ct) =>
         await ListAsync(
             $"SELECT {DraftRouteColumns} FROM draft_routes WHERE layer_id IN (SELECT value FROM json_each($1)) AND derived_from IN (SELECT value FROM json_each($2)) ORDER BY layer_id, entry_id, site_id, locale",
@@ -1599,6 +1627,13 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     /// <summary>One writer at a time: who writes is the only one, and what it read since is what is committed.</summary>
     public ValueTask LockDraftRoutesSharedAsync(CancellationToken ct) => Session.BecomeWriterAsync(ct);
+
+    /// <summary>One writer at a time: who writes is the only one, and what it read since is what is committed.</summary>
+    public async ValueTask<bool> LockDraftRoutesLayersAsync(IReadOnlyCollection<Guid> exclusiveLayers, IReadOnlyCollection<Guid> sharedLayers, CancellationToken ct)
+    {
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return false;
+    }
 
     /// <summary>One writer at a time: who writes is the only one, and what it read since is what is committed.</summary>
     public async ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken ct)
