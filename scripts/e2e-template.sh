@@ -196,6 +196,16 @@ free_after() {
   done
   return 0
 }
+# sqlite_closed DIR: waits until no process has the host's SQLite file open (DIR is the host's project). A host that stops frees
+# its port before it writes the last of its database, and a reset's confirm token is for the file as the dry run saw it.
+sqlite_closed() {
+  [[ "$STORAGE" == sqlite ]] || return 0
+  for _ in $(seq 1 300); do
+    [[ -n "$(find /proc/[0-9]*/fd -lname "$1/data/aronia.db*" -print -quit 2>/dev/null)" ]] || return 0
+    sleep 0.2
+  done
+  fail "a process still has $1/data/aronia.db open"
+}
 # refuses_without_url NAME DIR COMMAND…: a built front end ends at once, and says which variable it misses.
 refuses_without_url() {
   local name="$1" dir="$2" status=0; shift 2
@@ -281,6 +291,7 @@ require_free_volume() {
 cleanup() {
   local status=$?
   set +e
+  trap '' INT TERM
   if [[ -n "$DEV_PID" ]] && kill -0 "$DEV_PID" 2>/dev/null; then
     kill -TERM "$DEV_PID"
     for _ in $(seq 1 300); do kill -0 "$DEV_PID" 2>/dev/null || break; sleep 0.2; done
@@ -348,7 +359,9 @@ done
 for container in "${CONTAINERS[@]}"; do
   "$CONTAINER_CLI" container exists "$container" 2>/dev/null && fail "the container $container exists already"
 done
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap "exit 130" INT
+trap "exit 143" TERM
 
 rm -rf "$WORK"
 mkdir -p "$WORK/hive"
@@ -618,6 +631,7 @@ pass_razor() {
   sed -i 's/\[Site("main", "en")\]/[Site("shop", "en")]/' "$project/Acme.Web.Model/StarterModel.cs"
   sed -i 's/site: main/site: shop/g' "$project/seed/plan.yaml"
   sed -i 's|sites/main/resolve|sites/shop/resolve|g' "$project/Acme.Web.Tests/SiteTests.cs"
+  sqlite_closed "$project/Acme.Web.Cms"
   reset_token="$( (cd "$project" && export PATH="$nodeless" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10254)) --reset --dry-run --json) | json '$.meta.confirmToken')"
   [[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token (Razor project)"
   require_free_container "$RAZOR_CONTAINER"
@@ -1143,6 +1157,7 @@ pass_tanstack() {
   sed -i 's/^  page: PageTemplate,/  article: PageTemplate,/' "$PROJECT/web/src/templates/index.ts"
   sed -i 's/TemplateProps<Schema, "page">/TemplateProps<Schema, "article">/' "$PROJECT/web/src/templates/PageTemplate.tsx"
   for _ in $(seq 1 150); do pgrep -f "$PROJECT/web/node_modules" >/dev/null || break; sleep 0.2; done
+  sqlite_closed "$PROJECT/Example.Cms"
   reset_token="$( (cd "$PROJECT" && dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --dry-run --json) | json '$.meta.confirmToken')"
   [[ -n "$reset_token" && "$reset_token" != "null" ]] || fail "aronia dev --reset --dry-run returned no confirm token"
   (cd "$PROJECT" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10252)) --reset --confirm "$reset_token" --text) >"$WORK/dev-reset.log" 2>&1 &
@@ -1323,10 +1338,11 @@ pass_astro() {
 
 # A pass that is in no part would be skipped without a word; so would a front end of the template's without a blog.
 every_pass_is_in_a_part() {
-  local listed=" " row pass
+  local listed=" " row pass blogs
   for row in "${PARTS[@]}"; do read -r _ _ pass <<<"$row"; listed+="$pass "; done
-  for pass in $(compgen -A function pass_ | grep -vx pass_blog) \
-    $(json '$.symbols.frontend.choices.map(c => "pass_blog:" + c.choice).join(" ")' <"$ROOT/templates/Aronia.Templates/content/aronia/.template.config/template.json"); do
+  blogs="$(json '$.symbols.frontend.choices.map(c => "pass_blog:" + c.choice).join(" ")' <"$ROOT/templates/Aronia.Templates/content/aronia/.template.config/template.json")" \
+    && [[ -n "$blogs" ]] || fail "the template's front ends can't be read from its template.json"
+  for pass in $(compgen -A function pass_ | grep -vx pass_blog) $blogs; do
     [[ "$listed" == *" $pass "* ]] || fail "$pass is in no part (PARTS)"
   done
   for pass in $listed; do declare -F "${pass%%:*}" >/dev/null || fail "PARTS names $pass, which there is no function for"; done

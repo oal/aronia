@@ -48,10 +48,30 @@ check() {
   cat "$folder/VERSION"
 }
 
+# With ARONIA_E2E_PREBUILT nothing is built here, and git doesn't know the dist folders: one older than what it is built from
+# (src/EmbeddedUi.targets has the same list) would be packed as this tree's. The admin and the Razor script bundle the others.
+refuse_old_dist() {
+  local package built inputs newer
+  for package in "$ROOT"/packages/*/; do
+    built="$(find "$package/dist" -type f -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)"
+    [[ -n "$built" ]] || fail "${package#"$ROOT/"} has no dist (run pnpm build, or leave out ARONIA_E2E_PREBUILT)"
+    inputs=("$package")
+    case "$package" in */admin/ | */razor/) inputs=("$ROOT"/packages/*/) ;; esac
+    newer="$(find "${inputs[@]}" "$ROOT/tsconfig.base.json" "$ROOT/pnpm-lock.yaml" "$ROOT/pnpm-workspace.yaml" \
+      \( -name node_modules -o -name dist \) -prune -o -type f -newer "$built" \
+      \( -path '*/packages/*/src/*' ! -name '*.stories.tsx' ! -name '*.mdx' -o -regex '.*/packages/[^/]*/\(package\.json\|tsconfig[^/]*\.json\|index\.html\|vite\.config\.ts\)' \
+        -o -path "$ROOT/tsconfig.base.json" -o -path "$ROOT/pnpm-lock.yaml" -o -path "$ROOT/pnpm-workspace.yaml" \) -print | head -1)"
+    [[ -z "$newer" ]] || fail "${package#"$ROOT/"}dist is older than ${newer#"$ROOT/"} (run pnpm build, or leave out ARONIA_E2E_PREBUILT)"
+  done
+}
+
 pack() {
   local folder="$1" npm="$2" version source snapshot project dist package tarball
   mkdir -p "$folder"
   folder="$(cd "$folder" && pwd)"
+  # Held until the end: a second pack into this folder waits instead of emptying it under the first.
+  exec 8>"$folder/.lock"
+  flock 8
   rm -rf "$folder/SHA256SUMS" "$folder/VERSION" "$folder/SOURCE" "$folder/feed" "$folder/npm" "$folder/source"
   mkdir -p "$folder/feed" "$folder/npm"
   snapshot="$folder/source"
@@ -62,16 +82,19 @@ pack() {
   mkdir -p "$ROOT/artifacts"
   exec 9>"$ROOT/artifacts/e2e-pack.lock"
   flock 9
-  if [[ "${ARONIA_E2E_PREBUILT:-}" != 1 ]]; then
+  source="$(source_id)"
+  if [[ "${ARONIA_E2E_PREBUILT:-}" == 1 ]]; then
+    refuse_old_dist
+  else
     (cd "$ROOT" && pnpm install --frozen-lockfile --silent && pnpm --filter "./packages/*" build) >"$folder/pnpm.log" 2>&1 \
       || { tail -40 "$folder/pnpm.log" >&2; fail "building the npm packages failed"; }
   fi
-  source="$(source_id)"
+  [[ "$source" == "$(source_id)" ]] || fail "installing or building the npm packages changed files that git tracks (git status shows them)"
   mkdir -p "$snapshot"
   tree_files | (cd "$ROOT" && tar --null --no-recursion -T - -cf -) | tar -xf - -C "$snapshot"
   # What the build made and git ignores: the packages' dist, which the admin and the Razor front end embed.
   for dist in "$ROOT"/packages/*/; do
-    [[ -d "$dist/dist" ]] || fail "${dist#"$ROOT/"} has no dist (run pnpm build, or leave out ARONIA_E2E_PREBUILT)"
+    [[ -d "$dist/dist" ]] || fail "${dist#"$ROOT/"} has no dist"
     cp -a "$dist/dist" "$snapshot/${dist#"$ROOT/"}"
   done
   exec 9>&-
@@ -92,6 +115,12 @@ pack() {
 
   if [[ "$npm" == 1 ]]; then
     (cd "$snapshot" && node scripts/pack-npm.mjs "$version" "$folder/npm") || fail "packing the npm packages failed"
+    # A release packs in the repository itself, so what the packing stamps it must put back.
+    for package in "$ROOT"/packages/*/; do
+      package="${package#"$ROOT/"}"
+      cmp -s "$ROOT/${package}package.json" "$snapshot/${package}package.json" || fail "pack-npm.mjs didn't restore ${package}package.json"
+      [[ -e "$ROOT/${package}LICENSE" || ! -e "$snapshot/${package}LICENSE" ]] || fail "pack-npm.mjs left ${package}LICENSE behind"
+    done
     for package in client richtext preview react tanstack-start astro; do
       tarball="$folder/npm/aronia-cms-$package-$version.tgz"
       [[ -f "$tarball" ]] || fail "no $tarball: the npm packages aren't stamped with the NuGet version"
@@ -103,7 +132,7 @@ pack() {
         });' "$version" || fail "@aronia-cms/$package's package.json isn't at $version throughout"
     done
   fi
-  [[ -z "$(git -C "$ROOT" status --porcelain -- packages)" || "$source" == "$(source_id)" ]] || fail "packing changed tracked files under packages/"
+  [[ "$source" == "$(source_id)" ]] || fail "the tree changed while it was packed"
   rm -rf "$snapshot"
 
   echo "$version" >"$folder/VERSION"

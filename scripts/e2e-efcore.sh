@@ -135,6 +135,7 @@ build() {
 cleanup() {
   local status=$?
   set +e
+  trap '' INT TERM
   stop_host
   [[ -n "$HOLD_PID$WRITER_PID" ]] && kill $HOLD_PID $WRITER_PID 2>/dev/null
   [[ -n "$CONTAINER_CLI" ]] && "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
@@ -147,7 +148,9 @@ PORTS=("$CMS_PORT")
 for port in "${PORTS[@]}"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_EF_*_PORT)"; fi
 done
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap "exit 130" INT
+trap "exit 143" TERM
 
 rm -rf "$WORK"
 mkdir -p "$WORK/hive"
