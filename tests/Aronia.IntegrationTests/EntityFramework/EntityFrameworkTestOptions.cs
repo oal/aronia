@@ -1,5 +1,7 @@
 using Aronia.EntityFrameworkCore;
 using Aronia.Testing;
+using Aronia.TestStorage;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -15,8 +17,19 @@ internal static class EntityFrameworkTestOptions
     public static DbContextOptions<T> For<T>(AroniaTestHost host) where T : DbContext
     {
         var builder = new DbContextOptionsBuilder<T>();
-        builder.UseNpgsql(host.ConnectionString).UseAronia(host.Services)
-            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+        if (SqliteTestStorage.Selected)
+        {
+            // The app's file beside the host's own.
+            builder.UseSqlite(AppConnectionString(host), x => x.UseAronia(host.Services));
+        }
+        else
+        {
+            builder.UseNpgsql(host.ConnectionString, x => x.UseAronia(host.Services));
+        }
+        builder.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return builder.Options;
     }
+
+    private static string AppConnectionString(AroniaTestHost host) =>
+        $"Data Source={new SqliteConnectionStringBuilder(host.ConnectionString).DataSource}.app.db";
 }

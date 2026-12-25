@@ -146,7 +146,7 @@ internal sealed class SqliteDb : IDisposable
         // The schema's defaults name it, so it has to be marked harmless (SQLITE_INNOCUOUS) for a connection that doesn't trust the schema.
         SQLitePCL.raw.sqlite3_create_function(connection.Handle, "uuidv7", 0, SQLitePCL.raw.SQLITE_UTF8 | 0x200000, null,
             static (context, _, _) => SQLitePCL.raw.sqlite3_result_text(context, Sql.Id(Guid.CreateVersion7())));
-        connection.CreateFunction("visibility_admits", (string? v, string? seen) => Admits(v, seen), isDeterministic: true);
+        RegisterVisibility(connection);
         connection.CreateFunction("etag", (string doc) => "\"" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(doc)))[..32] + "\"", isDeterministic: true);
         // SQLite's own lower() knows ASCII only.
         connection.CreateFunction("fold", (string? text) => text?.ToLowerInvariant(), isDeterministic: true);
@@ -158,6 +158,10 @@ internal sealed class SqliteDb : IDisposable
         }, isDeterministic: true);
         connection.CreateFunction("time_text", (string? text) => text is null ? null : Sql.TimeText(Sql.ReadTime(text)), isDeterministic: true);
     }
+
+    /// <summary>The visibility rule as SQL calls it, on any connection that reads published documents (the EF Core bridge's too).</summary>
+    public static void RegisterVisibility(SqliteConnection connection) =>
+        connection.CreateFunction("visibility_admits", (string? v, string? seen) => Admits(v, seen), isDeterministic: true);
 
     /// <summary>The rule of the Postgres function of the same name: one of the names, or every requirement joined by &amp; met by one of its names.</summary>
     private static bool? Admits(string? visibility, string? seen)

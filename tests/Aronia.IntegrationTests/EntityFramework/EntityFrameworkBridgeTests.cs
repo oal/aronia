@@ -38,16 +38,32 @@ public sealed class ShopDb(DbContextOptions<ShopDb> options) : DbContext(options
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasDefaultSchema("shop");
+        // SQLite has no schemas.
+        if (Database.IsNpgsql())
+        {
+            modelBuilder.HasDefaultSchema("shop");
+        }
         modelBuilder.Entity<Review>().ToTable("reviews");
     }
 }
 
 public sealed class EntityFrameworkBridgeTests
 {
-    public EntityFrameworkBridgeTests() => Assert.SkipWhen(SqliteTestStorage.Selected, "The EF Core bridge reads Postgres (HostRuleTests.The_EF_Core_bridge_needs_Postgres).");
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string SqliteIndexes = "Postgres' EXPLAIN and indexes; SQLite's counterpart is Aronia.Sqlite.Tests' EntityFrameworkTests (EXPLAIN QUERY PLAN).";
+
+    /// <summary>How a field is read in SQL: the expression the storage's value indexes have.</summary>
+    private static string FieldSql(string key) => SqliteTestStorage.Selected ? $"-> 'fields' ->> '{key}'" : $"-> 'fields' -> '{key}'";
+
+    // EF Core's SQLite provider quotes every column, Npgsql's none of these.
+    private static string SortKeySql(string key) => SqliteTestStorage.Selected ? $"sort_keys\" ->> '$.\"{key}\"'" : $"sort_keys ->> '{key}'";
+
+    private static string AnySortKeySql => SqliteTestStorage.Selected ? "sort_keys\" ->>" : "sort_keys ->>";
+
+    private static string SortCollation => SqliteTestStorage.Selected ? "COLLATE BINARY" : "COLLATE \"C\"";
+
+    private static string FallbackSql => SqliteTestStorage.Selected ? "row_number()" : "DISTINCT ON";
 
     private static async Task<ShopDb> ShopAsync(AroniaTestHost host)
     {
@@ -91,7 +107,7 @@ public sealed class EntityFrameworkBridgeTests
             orderby d.Field(a => a.PublishedOn) descending
             select new { r.Rating, Heading = d.Field(a => a.Heading), On = d.Field(a => a.PublishedOn), Author = d.Field(a => a.Author), d.Locale };
         var sql = query.ToQueryString();
-        Assert.Contains("-> 'fields' -> 'publishedOn', 'null'::jsonb)", sql, StringComparison.Ordinal);
+        Assert.Contains(SqliteTestStorage.Selected ? FieldSql("publishedOn") : "-> 'fields' -> 'publishedOn', 'null'::jsonb)", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("#>", sql, StringComparison.Ordinal);
 
         var rows = await query.ToListAsync(Ct);
@@ -159,6 +175,7 @@ public sealed class EntityFrameworkBridgeTests
     [Fact]
     public async Task Filters_sorts_and_joins_use_the_read_models_indexes()
     {
+        Assert.SkipWhen(SqliteTestStorage.Selected, SqliteIndexes);
         await using var host = await SampleContent.StartAsync();
         await using var db = await ShopAsync(host);
         await SeedReviewsAsync(db);
@@ -381,8 +398,8 @@ public sealed class EntityFrameworkBridgeTests
         var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
         var query = pages.Where(d => d.Field(p => p.Summary) == "Short").Select(d => new { d.Id, Summary = d.Field(p => p.Summary), d.Entry });
         var afterSql = query.ToQueryString();
-        Assert.Contains("-> 'fields' -> 'lead'", afterSql, StringComparison.Ordinal);
-        Assert.DoesNotContain("-> 'fields' -> 'summary'", afterSql, StringComparison.Ordinal);
+        Assert.Contains(FieldSql("lead"), afterSql, StringComparison.Ordinal);
+        Assert.DoesNotContain(FieldSql("summary"), afterSql, StringComparison.Ordinal);
         Assert.NotEqual(beforeSql, afterSql);
         var found = await query.SingleAsync(Ct);
         Assert.Equal((first, "Short", "Short"), (found.Id.Id, found.Summary, found.Entry.Summary));
@@ -390,7 +407,7 @@ public sealed class EntityFrameworkBridgeTests
 
         // The applied model made tagline sortable, and its plan filled the stored sort keys: order by them.
         var sorted = pages.OrderBy(d => d.Field(p => p.Tagline)).Select(d => d.Id);
-        Assert.Contains("sort_keys ->> 'tagline'", sorted.ToQueryString(), StringComparison.Ordinal);
+        Assert.Contains(SortKeySql("tagline"), sorted.ToQueryString(), StringComparison.Ordinal);
         var expected = (await newer.Query.GetJson("entries?site=main&type=landingPage&locale=en&sort=tagline")).Expect(HttpStatusCode.OK).Json["items"]!
             .AsArray().Select(i => Guid.Parse((string)i!["id"]!)).ToList();
         Assert.Equal(expected, (await sorted.ToListAsync(Ct)).Select(r => r.Id).ToList());
@@ -440,7 +457,7 @@ public sealed class EntityFrameworkBridgeTests
         await using var db = TestModelDb(host);
         var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
         var query = pages.Select(d => new { d.Id, Tagline = d.Field(p => p.Tagline) });
-        Assert.Contains("-> 'fields' -> 'tagline'", query.ToQueryString(), StringComparison.Ordinal);
+        Assert.Contains(FieldSql("tagline"), query.ToQueryString(), StringComparison.Ordinal);
         var found = await query.SingleAsync(Ct);
         Assert.Equal(page, found.Id.Id);
     }
@@ -464,7 +481,7 @@ public sealed class EntityFrameworkBridgeTests
         var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
         var query = pages.Where(d => d.Field(p => p.Heading) == "Home").Select(d => new { d.Id, Heading = d.Field(p => p.Heading) });
         var sql = query.ToQueryString();
-        Assert.Contains("-> 'fields' -> 'heading'", sql, StringComparison.Ordinal);
+        Assert.Contains(FieldSql("heading"), sql, StringComparison.Ordinal);
         var found = await query.SingleAsync(Ct);
         Assert.Equal((page, "Home"), (found.Id.Id, found.Heading));
     }
@@ -760,9 +777,9 @@ public sealed class EntityFrameworkBridgeTests
         var sql = context.Published<SortedPage>(SortingSite.Definition, "sv")
             .OrderBy(d => d.Field(s => s.Lede))
             .ToQueryString();
-        Assert.Contains("sort_keys ->> 'lede'", sql, StringComparison.Ordinal);
-        Assert.Contains("COLLATE \"C\"", sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("-> 'fields' -> 'lede'", sql, StringComparison.Ordinal);
+        Assert.Contains(SortKeySql("lede"), sql, StringComparison.Ordinal);
+        Assert.Contains(SortCollation, sql, StringComparison.Ordinal);
+        Assert.DoesNotContain(FieldSql("lede"), sql, StringComparison.Ordinal);
 
         foreach (var (locale, ids) in seeded)
         {
@@ -892,8 +909,8 @@ public sealed class EntityFrameworkBridgeTests
             join b in context.Published<SortedPage>(SortingSite.Definition, "en") on a.Id equals b.Id
             orderby a.Field(s => s.Lede), b.Field(s => s.Subtitle)
             select a.Id).ToQueryString();
-        Assert.Contains("sort_keys ->> 'lede'", joinedSql, StringComparison.Ordinal);
-        Assert.Contains("sort_keys ->> 'subtitle'", joinedSql, StringComparison.Ordinal);
+        Assert.Contains(SortKeySql("lede"), joinedSql, StringComparison.Ordinal);
+        Assert.Contains(SortKeySql("subtitle"), joinedSql, StringComparison.Ordinal);
 
         // Inside a subquery.
         var nested = context.Published<SortedPage>(SortingSite.Definition, "en").Where(d =>
@@ -904,8 +921,8 @@ public sealed class EntityFrameworkBridgeTests
                 .Select(x => x.Id)
                 .First());
         var nestedSql = nested.ToQueryString();
-        Assert.Contains("sort_keys ->> 'lede'", nestedSql, StringComparison.Ordinal);
-        Assert.Contains("sort_keys ->> 'subtitle'", nestedSql, StringComparison.Ordinal);
+        Assert.Contains(SortKeySql("lede"), nestedSql, StringComparison.Ordinal);
+        Assert.Contains(SortKeySql("subtitle"), nestedSql, StringComparison.Ordinal);
         Assert.Equal(apiAscending[0], (await nested.Select(d => d.Id).SingleAsync(Ct)).Id);
 
         // Through the site's fallback chain: sv falls back to en, and the en keys order the entries.
@@ -914,7 +931,7 @@ public sealed class EntityFrameworkBridgeTests
             .OrderBy(d => d.Field(s => s.Lede))
             .ThenBy(d => d.Field(s => s.Subtitle))
             .ToQueryString();
-        Assert.Contains("DISTINCT ON", fallbackSql, StringComparison.Ordinal);
+        Assert.Contains(FallbackSql, fallbackSql, StringComparison.Ordinal);
         var viaFallback = await context.Published<SortedPage>(SortingSite.Definition, "sv")
             .Where(d => refs.Contains(d.Id))
             .OrderBy(d => d.Field(s => s.Lede))
@@ -989,10 +1006,14 @@ public sealed class EntityFrameworkBridgeTests
         Assert.Equal(apiAsc[0], firsts.Asc);
         Assert.Equal(apiDesc[0], firsts.Desc);
 
-        var joinedAsc = await groups.Select(g => string.Join(",", g.OrderBy(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Visibility))).SingleAsync(Ct);
-        var joinedDesc = await groups.Select(g => string.Join(",", g.OrderByDescending(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Visibility))).SingleAsync(Ct);
-        Assert.Equal(string.Join(",", apiAsc.Select(id => tags[id])), joinedAsc);
-        Assert.Equal(string.Join(",", apiDesc.Select(id => tags[id])), joinedDesc);
+        // EF Core's SQLite provider has no ordered string aggregate (string.Join over an ordered group), so only Npgsql's is here.
+        if (!SqliteTestStorage.Selected)
+        {
+            var joinedAsc = await groups.Select(g => string.Join(",", g.OrderBy(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Visibility))).SingleAsync(Ct);
+            var joinedDesc = await groups.Select(g => string.Join(",", g.OrderByDescending(d => d.Field(s => s.Lede)).ThenBy(d => d.Id).Select(d => d.Visibility))).SingleAsync(Ct);
+            Assert.Equal(string.Join(",", apiAsc.Select(id => tags[id])), joinedAsc);
+            Assert.Equal(string.Join(",", apiDesc.Select(id => tags[id])), joinedDesc);
+        }
     }
 
     [Fact]
@@ -1015,7 +1036,7 @@ public sealed class EntityFrameworkBridgeTests
         var query = context.Published<SortedText>(SortingSite.Definition, "nb")
             .Where(d => refs.Contains(d.Id))
             .OrderBy(d => d.Field(s => s.Deck));
-        Assert.Contains("sort_keys ->> 'deck'", query.ToQueryString(), StringComparison.Ordinal);
+        Assert.Contains(SortKeySql("deck"), query.ToQueryString(), StringComparison.Ordinal);
         var ordered = await query.Select(d => d.Id).ToListAsync(Ct);
         Assert.Equal(ids, ordered.Select(r => r.Id));
     }
@@ -1025,20 +1046,24 @@ public sealed class EntityFrameworkBridgeTests
     {
         await using var host = await StartSortingAsync();
         await using var context = SortingDbContext(host);
-        await using (var db = await TestDb.OpenAsync(host))
+        // Which shapes read the key, and which the value, is the same on both storages; each checks its own index.
+        if (!SqliteTestStorage.Selected)
         {
-            await db.ExecuteAsync("""
-                WITH e AS (
-                    INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
-                    SELECT uuidv7(), 'sortedPage', 'sorting', 'active', now(), '{"kind":"system","id":"seed"}'::jsonb FROM generate_series(1, 5000) RETURNING id)
-                INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys)
-                SELECT 'sorting', id, 'en', 'sortedPage',
-                       jsonb_build_object('fields', jsonb_build_object('heading', 'Seeded', 'lede', id::text)),
-                       'seed', now() - random() * interval '300 days', 'seed',
-                       jsonb_build_object('sys.title', 'x', 'lede', id::text)
-                FROM e
-                """);
-            await db.ExecuteAsync("ANALYZE aronia.published_documents");
+            await using (var db = await TestDb.OpenAsync(host))
+            {
+                await db.ExecuteAsync("""
+                    WITH e AS (
+                        INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+                        SELECT uuidv7(), 'sortedPage', 'sorting', 'active', now(), '{"kind":"system","id":"seed"}'::jsonb FROM generate_series(1, 5000) RETURNING id)
+                    INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys)
+                    SELECT 'sorting', id, 'en', 'sortedPage',
+                           jsonb_build_object('fields', jsonb_build_object('heading', 'Seeded', 'lede', id::text)),
+                           'seed', now() - random() * interval '300 days', 'seed',
+                           jsonb_build_object('sys.title', 'x', 'lede', id::text)
+                    FROM e
+                    """);
+                await db.ExecuteAsync("ANALYZE aronia.published_documents");
+            }
         }
 
         var sorted = context.Published<SortedPage>(SortingSite.Definition, "en")
@@ -1047,23 +1072,26 @@ public sealed class EntityFrameworkBridgeTests
             .Select(d => new { d.Id, Lede = d.Field(s => s.Lede) });
         var sql = sorted.ToQueryString();
         var orderBy = sql[sql.LastIndexOf("ORDER BY ", StringComparison.Ordinal)..];
-        Assert.Contains("sort_keys ->> 'lede'", orderBy, StringComparison.Ordinal);
-        Assert.Contains("COLLATE \"C\"", orderBy, StringComparison.Ordinal);
-        Assert.DoesNotContain("-> 'fields' -> 'lede'", orderBy, StringComparison.Ordinal);
-        Assert.Contains("aronia_s_sortedPage_lede", await ExplainAsync(context, sorted), StringComparison.Ordinal);
+        Assert.Contains(SortKeySql("lede"), orderBy, StringComparison.Ordinal);
+        Assert.Contains(SortCollation, orderBy, StringComparison.Ordinal);
+        Assert.DoesNotContain(FieldSql("lede"), orderBy, StringComparison.Ordinal);
+        if (!SqliteTestStorage.Selected)
+        {
+            Assert.Contains("aronia_s_sortedPage_lede", await ExplainAsync(context, sorted), StringComparison.Ordinal);
+        }
 
         // A text field that isn't [Sortable], a sortable number and sorting after a projection stay on the value.
         var noteSql = context.Published<SortedText>(SortingSite.Definition, "en")
             .OrderBy(d => d.Field(s => s.Note))
             .ToQueryString();
         var noteOrder = noteSql[noteSql.LastIndexOf("ORDER BY ", StringComparison.Ordinal)..];
-        Assert.Contains("-> 'fields' -> 'note'", noteOrder, StringComparison.Ordinal);
+        Assert.Contains(FieldSql("note"), noteOrder, StringComparison.Ordinal);
         Assert.DoesNotContain("sort_keys", noteOrder, StringComparison.Ordinal);
         var rankSql = context.Published<SortedText>(SortingSite.Definition, "en")
             .OrderBy(d => d.Field(s => s.Rank))
             .ToQueryString();
         var rankOrder = rankSql[rankSql.LastIndexOf("ORDER BY ", StringComparison.Ordinal)..];
-        Assert.Contains("-> 'fields' -> 'rank'", rankOrder, StringComparison.Ordinal);
+        Assert.Contains(FieldSql("rank"), rankOrder, StringComparison.Ordinal);
         Assert.DoesNotContain("sort_keys", rankOrder, StringComparison.Ordinal);
         var projectedSql = context.Published<SortedText>(SortingSite.Definition, "en")
             .Select(d => new { d.Id, Lede = d.Field(s => s.Lede) })
@@ -1071,13 +1099,13 @@ public sealed class EntityFrameworkBridgeTests
             .ToQueryString();
         var projectedOrder = projectedSql[projectedSql.LastIndexOf("ORDER BY ", StringComparison.Ordinal)..];
         Assert.DoesNotContain("sort_keys", projectedOrder, StringComparison.Ordinal);
-        Assert.Contains("-> 'fields' -> 'lede'", projectedOrder, StringComparison.Ordinal);
+        Assert.Contains(FieldSql("lede"), projectedOrder, StringComparison.Ordinal);
         // Filters and comparisons still read the value, not the key.
         var whereSql = context.Published<SortedText>(SortingSite.Definition, "en")
             .Where(d => d.Field(s => s.Lede) == "Alta")
             .ToQueryString();
-        Assert.Contains("-> 'fields' -> 'lede'", whereSql, StringComparison.Ordinal);
-        Assert.DoesNotContain("sort_keys ->> 'lede'", whereSql, StringComparison.Ordinal);
+        Assert.Contains(FieldSql("lede"), whereSql, StringComparison.Ordinal);
+        Assert.DoesNotContain(SortKeySql("lede"), whereSql, StringComparison.Ordinal);
     }
 
     /// <summary>The manifest of an older applied schema: <paramref name="changes"/> edits it in place.</summary>
@@ -1133,14 +1161,14 @@ public sealed class EntityFrameworkBridgeTests
             var entries = context.Published<SortedText>(SortingSite.Definition, "en").Where(d => references.Contains(d.Id));
             var before = entries.OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
             var beforeSql = before.ToQueryString();
-            Assert.DoesNotContain("sort_keys ->>", beforeSql, StringComparison.Ordinal);
-            Assert.Contains("-> 'fields' -> 'lede'", beforeSql, StringComparison.Ordinal);
+            Assert.DoesNotContain(AnySortKeySql, beforeSql, StringComparison.Ordinal);
+            Assert.Contains(FieldSql("lede"), beforeSql, StringComparison.Ordinal);
             Assert.Equal(2, await before.CountAsync(Ct));
 
             // A query with a captured parameter caches the same way.
             var wanted = "Two";
             var filteredBefore = entries.Where(d => d.Field(s => s.Heading) == wanted).OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
-            Assert.DoesNotContain("sort_keys ->>", filteredBefore.ToQueryString(), StringComparison.Ordinal);
+            Assert.DoesNotContain(AnySortKeySql, filteredBefore.ToQueryString(), StringComparison.Ordinal);
             Assert.Equal(ids[1], (await filteredBefore.SingleAsync(Ct)).Id);
 
             (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
@@ -1153,14 +1181,14 @@ public sealed class EntityFrameworkBridgeTests
                 .OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
             var freshContext = fresh.Published<SortedText>(SortingSite.Definition, "en").Where(d => references.Contains(d.Id))
                 .OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
-            Assert.Contains("sort_keys ->> 'lede'", sameContext.ToQueryString(), StringComparison.Ordinal);
-            Assert.Contains("sort_keys ->> 'lede'", freshContext.ToQueryString(), StringComparison.Ordinal);
+            Assert.Contains(SortKeySql("lede"), sameContext.ToQueryString(), StringComparison.Ordinal);
+            Assert.Contains(SortKeySql("lede"), freshContext.ToQueryString(), StringComparison.Ordinal);
             Assert.Equal(expected, (await sameContext.ToListAsync(Ct)).Select(r => r.Id));
             Assert.Equal(expected, (await freshContext.ToListAsync(Ct)).Select(r => r.Id));
 
             var filteredFresh = fresh.Published<SortedText>(SortingSite.Definition, "en").Where(d => references.Contains(d.Id))
                 .Where(d => d.Field(s => s.Heading) == wanted).OrderBy(d => d.Field(s => s.Lede)).Select(d => d.Id);
-            Assert.Contains("sort_keys ->> 'lede'", filteredFresh.ToQueryString(), StringComparison.Ordinal);
+            Assert.Contains(SortKeySql("lede"), filteredFresh.ToQueryString(), StringComparison.Ordinal);
             Assert.Equal(ids[1], (await filteredFresh.SingleAsync(Ct)).Id);
         }
         finally
@@ -1202,8 +1230,8 @@ public sealed class EntityFrameworkBridgeTests
             var context = SortingDbContext(host);
             var before = context.Published<SortedText>(SortingSite.Definition, "en").Where(d => d.Field(s => s.Deck) == "Deck value").Select(d => d.Id);
             var beforeSql = before.ToQueryString();
-            Assert.Contains("-> 'fields' -> 'blurb'", beforeSql, StringComparison.Ordinal);
-            Assert.DoesNotContain("-> 'fields' -> 'deck'", beforeSql, StringComparison.Ordinal);
+            Assert.Contains(FieldSql("blurb"), beforeSql, StringComparison.Ordinal);
+            Assert.DoesNotContain(FieldSql("deck"), beforeSql, StringComparison.Ordinal);
             Assert.Equal(id, (await before.SingleAsync(Ct)).Id);
 
             (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
@@ -1211,13 +1239,13 @@ public sealed class EntityFrameworkBridgeTests
 
             var sameContext = context.Published<SortedText>(SortingSite.Definition, "en").Where(d => d.Field(s => s.Deck) == "Deck value").Select(d => d.Id);
             var afterSql = sameContext.ToQueryString();
-            Assert.Contains("-> 'fields' -> 'deck'", afterSql, StringComparison.Ordinal);
-            Assert.DoesNotContain("-> 'fields' -> 'blurb'", afterSql, StringComparison.Ordinal);
+            Assert.Contains(FieldSql("deck"), afterSql, StringComparison.Ordinal);
+            Assert.DoesNotContain(FieldSql("blurb"), afterSql, StringComparison.Ordinal);
             Assert.Equal(id, (await sameContext.SingleAsync(Ct)).Id);
 
             await using var fresh = SortingDbContext(host);
             var freshQuery = fresh.Published<SortedText>(SortingSite.Definition, "en").Where(d => d.Field(s => s.Deck) == "Deck value").Select(d => d.Id);
-            Assert.Contains("-> 'fields' -> 'deck'", freshQuery.ToQueryString(), StringComparison.Ordinal);
+            Assert.Contains(FieldSql("deck"), freshQuery.ToQueryString(), StringComparison.Ordinal);
             Assert.Equal(id, (await freshQuery.SingleAsync(Ct)).Id);
         }
         finally

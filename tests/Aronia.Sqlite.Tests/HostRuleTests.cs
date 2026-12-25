@@ -80,11 +80,11 @@ public sealed class HostRuleTests
     private sealed class Reading(DbContextOptions<Reading> options) : DbContext(options);
 
     [Fact]
-    public async Task The_EF_Core_bridge_needs_Postgres()
+    public async Task The_Postgres_bridge_refuses_SQLite_storage()
     {
-        await using var host = await SqliteHost.StartAsync(cms => cms.Services.AddDbContext<Reading>((sp, o) => o.UseAronia(sp)));
+        await using var host = await SqliteHost.StartAsync(cms => cms.Services.AddDbContext<Reading>((sp, o) => o.UseNpgsql("Host=localhost", x => x.UseAronia(sp))));
         using var scope = host.Services.CreateScope();
-        Assert.Contains("reads Aronia's content in Postgres", Assert.Throws<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<Reading>()).Message, StringComparison.Ordinal);
+        Assert.Contains("this host's storage is another", Assert.Throws<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<Reading>()).Message, StringComparison.Ordinal);
     }
 
     [Fact]
