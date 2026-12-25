@@ -233,7 +233,8 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
             {Copy("draft_documents", "layer_id")}
             {Copy("draft_routes", "layer_id")}
             UPDATE drafts d SET revision = e.revision + l.n,
-                    field_revisions = (SELECT jsonb_object_agg(k, e.revision + l.n) FROM jsonb_object_keys(d.field_revisions) k)
+                    field_revisions = (SELECT jsonb_object_agg(f.key, CASE WHEN f.value = to_jsonb(d.revision) THEN to_jsonb(e.revision + l.n) ELSE f.value END)
+                        FROM jsonb_each(d.field_revisions) f)
                 FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM layers) l, entries e
                 WHERE d.changeset_id = l.id AND e.id = d.entry_id;
             UPDATE entries SET revision = revision + {count - 1} WHERE id = '{page}';
@@ -246,7 +247,7 @@ public sealed class ManyEntryLocksTests(SmallLockTable server, ITestOutputHelper
         {
             Assert.Equal(count, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE entry_id = $1::uuid AND {column} IN (SELECT id FROM aronia.changesets)", page));
         }
-        Assert.Equal(count, await Database.ScalarAsync(host, "SELECT count(DISTINCT revision) FROM aronia.drafts WHERE field_revisions = jsonb_build_object('summary', revision) AND entry_id = $1::uuid AND changeset_id IN (SELECT id FROM aronia.changesets)", page));
+        Assert.Equal(count, await Database.ScalarAsync(host, "SELECT count(DISTINCT revision) FROM aronia.drafts WHERE to_jsonb(revision) IN (SELECT value FROM jsonb_each(field_revisions)) AND entry_id = $1::uuid AND changeset_id IN (SELECT id FROM aronia.changesets)", page));
         // The rows are what drafting writes: the property suite's storage invariants hold for the page.
         await new Invariants(host.ConnectionString, [Guid.Parse(page)]).CheckAsync();
     }
