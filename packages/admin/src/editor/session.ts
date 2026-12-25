@@ -216,16 +216,16 @@ export class EditorSession {
   getVersion = (): number => this.version;
 
   /**
-   * Tells listeners something changed. `changedAt` is the path whose value changed (its descendants and the paths around
-   * it follow), null for a change of state only, and omitted when everything may have changed.
+   * Tells listeners something changed. `changedAt` is the path whose value changed when only one did (its descendants
+   * and the paths around it follow); omitted or null tells every path's reader, since a state change may come with any
+   * part of the draft changed (a save's answer, a refresh, Undo).
    */
-  private changed(changedAt: string | null | undefined = undefined): void {
+  private changed(changedAt?: string | null): void {
     this.followOthers();
     this.version++;
     for (const listener of this.listeners) listener();
-    if (changedAt === null) return;
     for (const [path, listeners] of this.valueListeners) {
-      if (changedAt === undefined || touchesPath(changedAt, path)) for (const listener of listeners) listener();
+      if (typeof changedAt !== "string" || touchesPath(changedAt, path)) for (const listener of listeners) listener();
     }
   }
 

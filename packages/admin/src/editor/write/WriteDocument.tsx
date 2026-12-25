@@ -143,10 +143,10 @@ export function WriteDocument({ type }: { type: TypeDef }) {
     const editable = (now: FormContextValue, field: FieldDef) => !(now.readOnly || field.readOnly || field.retired || field.computed || now.readOnlyFields.has(field.key));
     const list = (path: string): ElsewhereItem[] => {
       const now = ctxRef.current;
-      const out: (ElsewhereItem & { at: string })[] = [];
+      const out: { item: ElsewhereItem; at: string; run: () => boolean }[] = [];
       const add = (item: ElsewhereItem & { at: string }, run: () => boolean) => {
-        out.push(item);
-        runs.set(item, run);
+        const { at, ...rest } = item;
+        out.push({ item: rest, at, run });
       };
       for (const place of layout.places) {
         const field = place.field;
@@ -219,7 +219,12 @@ export function WriteDocument({ type }: { type: TypeDef }) {
           });
         }
       }
-      return out.filter((item) => !within(path, item.at)).map(({ at: _at, ...item }) => item);
+      return out
+        .filter(({ at }) => !within(path, at))
+        .map(({ item, run }) => {
+          runs.set(item, run);
+          return item;
+        });
     };
     return {
       heading: t("write.elsewhere", { type: typeName.toLocaleLowerCase(i18n.lang) }),
