@@ -131,7 +131,7 @@ export const SELECTION_ROWS = [
   [/^(packages\/astro\/|templates\/|src\/Aronia\.Aspire\.Hosting\/)/, ["e2e-template", "e2e-template-sqlite"], "astro/template/Aspire"],
   [/^packages\/testing\//, ["e2e-testing"], "testing package"],
   [/^(src\/Aronia\.Razor[^/]*\/|packages\/razor\/)/, ["e2e-razor", "e2e-template-sqlite"], "Razor"],
-  [/^src\/Aronia\.EntityFrameworkCore\//, ["e2e-efcore"], "EF Core"],
+  [/^src\/Aronia\.EntityFrameworkCore(\.(Postgres|Sqlite))?\//, ["e2e-efcore"], "EF Core"],
   [/^(src\/Aronia\.Cli\/|packages\/aronia-cms\/|packaging\/)/, ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"], "CLI/packaging"],
   [/^samples\//, ["e2e-admin", "e2e-razor", "e2e-testing", "e2e-sqlite"], "samples"],
   [/^src\/.+\.csproj$|^src\/.+\/packages(?:\.aot)?\.lock\.json$/, ["e2e-aot", "e2e-template", "e2e-efcore"], "project/lock files"],
@@ -211,7 +211,7 @@ const QUICK_DOTNET = ["dotnet-test-Aronia.Core.Tests", "dotnet-test-Aronia.Gener
   "openapi-current", "cli-reference-current", "codegen-check"];
 const QUICK_ROWS = [
   [/^(src\/Aronia\.(Core|GraphQL|Postgres|Sqlite)|tests\/Aronia\.(PropertyTests|TestModel|TestStorage))\//, ["dotnet-test-Aronia.PropertyTests-sqlite"], "content and storage"],
-  [/^(src\/Aronia\.(Postgres|EntityFrameworkCore|Search\.Vector|Testing)|tests\/Aronia\.TestStorage)\//, ["dotnet-test-Aronia.IntegrationTests"], "only Postgres has it"],
+  [/^(src\/Aronia\.(Postgres|EntityFrameworkCore(\.Postgres)?|Search\.Vector|Testing)|tests\/Aronia\.TestStorage)\//, ["dotnet-test-Aronia.IntegrationTests"], "only Postgres has it"],
   [/^(packages|samples|tests\/fixtures|docs\/openapi)\//, ["pnpm-test"], "read by the npm projects"],
   [/^samples\/web\//, ["codegen-check"], "generated front-end files"],
   [ADMIN_USES, ["storybook", "admin-demo-shots"], "admin dependency"],

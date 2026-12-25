@@ -16,6 +16,7 @@
     <ProjectReference Include="../../src/Aronia.EntityFrameworkCore.Sqlite/Aronia.EntityFrameworkCore.Sqlite.csproj" />
     <ProjectReference Include="../../src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
     <ProjectReference Include="../../samples/Example.Model/Example.Model.csproj" />
+    <ProjectReference Include="../Aronia.TestModel/Aronia.TestModel.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

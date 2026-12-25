@@ -263,6 +263,8 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("src/Aronia.Razor.Analyzers/X.cs", ["e2e-razor", "e2e-template-sqlite"]);
   expect("packages/razor/src/x.ts", ["e2e-razor", "e2e-template-sqlite"]);
   expect("src/Aronia.EntityFrameworkCore/X.cs", ["e2e-efcore"]);
+  expect("src/Aronia.EntityFrameworkCore.Postgres/X.cs", ["e2e-efcore"]);
+  expect("src/Aronia.EntityFrameworkCore.Sqlite/X.cs", ["e2e-efcore"]);
   expect("src/Aronia.Cli/CliContext.cs", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template", "cli-aot-publish"]);
   expect("packages/aronia-cms/package.json", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"]);
   expect("packaging/homebrew/x", ["e2e-cli-dist", "e2e-mcp", "e2e-sync", "e2e-template"]);

@@ -40,14 +40,14 @@ A host references `Aronia` and the optional packages it uses; a content-model pr
 | `Aronia.Media.NetVips` | Image probing and transforms |
 | `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores |
 | `Aronia.Search.Vector` | Vector and hybrid search on pgvector |
-| `Aronia.EntityFrameworkCore` | Your own EF Core tables beside Aronia: `Ref<T>` columns and published content in the same queries |
+| `Aronia.EntityFrameworkCore.Postgres`, `Aronia.EntityFrameworkCore.Sqlite` | Your own EF Core tables beside Aronia, on either storage: `Ref<T>` columns and published content in the same queries (both bring `Aronia.EntityFrameworkCore`) |
 | `Aronia.Razor` | A site in static Razor components, rendered by the host without Node |
 | `Aronia.Aspire.Hosting` | Aspire resources |
 | `Aronia.Testing` | Integration test support |
 | `Aronia.Cli` | The `aronia` CLI |
 | `Aronia.Templates` | `dotnet new aronia` |
 
-A host without `Aronia.Razor` and `Aronia.EntityFrameworkCore` can be published as native AOT: set `<PublishAot>true</PublishAot>`
+A host without `Aronia.Razor` and the `Aronia.EntityFrameworkCore` packages can be published as native AOT: set `<PublishAot>true</PublishAot>`
 in its project ([what is supported](https://github.com/oal/aronia/blob/main/docs/spec/02-architecture.md#native-aot)).
 
 Documentation is at [getaronia.com](https://getaronia.com); the specification and the source are at
