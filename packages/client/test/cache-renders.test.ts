@@ -192,6 +192,51 @@ describe("renders shared by requests at once", () => {
     expect(page.renders).toBe(2);
   });
 
+  it("has nobody wait for more than two renders that keep nothing", async () => {
+    const cache = createTagCache();
+    const page = held(undefined, () => true);
+    const all = [1, 2, 3, 4].map(() => ask(cache, page.render));
+    await settle();
+    // A render that began before a purge keeps nothing, so one of those waiting takes it over.
+    cache.purge(["e:1"]);
+    page.release(1);
+    await settle();
+    expect(page.renders).toBe(2);
+    cache.purge(["e:1"]);
+    page.release(2);
+    await settle();
+    // The two left have waited twice: neither waits for the other.
+    expect(page.renders).toBe(4);
+    page.release(3);
+    page.release(4);
+    await Promise.all(all);
+  });
+
+  it("has nobody wait where nothing is ever answered from the cache", async () => {
+    const cache = createTagCache({ ttlMs: 0 });
+    const page = held(undefined, () => true);
+    const all = [1, 2, 3].map(() => ask(cache, page.render));
+    await settle();
+    expect(page.renders).toBe(3);
+    for (let n = 1; n <= 3; n++) page.release(n);
+    await Promise.all(all);
+  });
+
+  it("doesn't refuse a page for what was rendered for a visitor who left", async () => {
+    const cache = createTagCache();
+    const leaving = new AbortController();
+    // The first visitor's render ends with an error page rather than throwing.
+    const page = held((n) => new Response(`v${n}`, n === 1 ? { status: 500, headers: PAGE } : { headers: PAGE }));
+    const first = ask(cache, page.render, undefined, { signal: leaving.signal });
+    const others = [1, 2, 3].map(() => ask(cache, page.render));
+    await settle();
+    leaving.abort();
+    page.release();
+    await first;
+    expect(await texts(others)).toEqual(["v2", "v2", "v2"]);
+    expect(page.renders).toBe(2);
+  });
+
   it("goes on without a slow render, and lets a later request take its place", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const cache = createTagCache();

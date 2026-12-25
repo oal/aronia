@@ -59,7 +59,7 @@ sequenceDiagram
     participant C as Page cache
     participant V2 as Others
     V1->>C: no page: take the render
-    V2->>C: no page: wait (at most 2 s)
+    V2->>C: no page: wait
     V1->>C: kept (or refused)
     C-->>V2: look again
     V2->>C: the kept page, else render their own
@@ -68,6 +68,8 @@ sequenceDiagram
 - **Waiters never get the render's answer**, only what the cache kept. So the rules above for what may be kept, and the ticket, apply to them
   unchanged: there is no second list of what may be shared.
 - **A stale or abandoned render is taken over** by one of those waiting; a refused or failed one isn't, and they render side by side.
+- **Nobody queues.** A request waits for at most two renders (the one it found and one that took it over), and at most two seconds in all,
+  then renders alone. Without that, renders that keep nothing, such as under one purge after another, would be done one at a time.
 - **A refused page isn't waited for again** until a page is kept at its key. What says so is a table of 4 096 hashes, so made-up addresses take no
   memory. A collision only means one page is rendered side by side.
 - **A render older than two seconds** is no longer joined: a hung one costs those who come meanwhile two seconds once.

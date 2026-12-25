@@ -49,6 +49,9 @@ const MAX_PURGED = 20_000;
 /** The longest a request waits for another's render of its page before it renders the page itself. */
 const MAX_WAIT_MS = 2_000;
 
+/** The most renders a request waits for: the one it found and one that took it over. Then it renders alone, so they don't queue. */
+const MOST_RENDERS_WAITED = 2;
+
 /** How many refusals are remembered: a table of a fixed size, so no address a visitor makes up takes memory. */
 const REFUSALS = 4096;
 
@@ -77,6 +80,11 @@ function hashOf(text: string, seed: number): number {
   let hash = seed;
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16_777_619);
   return (hash | 1) >>> 0;
+}
+
+/** A hash's place in the table of refusals. Its lowest bit is always set (`hashOf`), so it takes no part. */
+function placeOf(hash: number): number {
+  return (hash >>> 1) % REFUSALS;
 }
 
 /**
@@ -156,9 +164,11 @@ export interface TagCache {
    * Serves a GET from the cache, or renders it with `render` and keeps it when it is cacheable (200, tagged, public,
    * no `Vary: *`). A HEAD is answered from a kept GET without a body, or rendered and never kept.
    *
-   * GETs for a page that isn't kept, at the same host and key, share one render: the others wait for it, at most two
-   * seconds, and are answered from the cache if the page was kept; else each renders its own. A page whose last render
-   * couldn't be kept isn't waited for.
+   * GETs for a page that isn't kept, at the same host and key, share one render: the others wait for it and are
+   * answered from the cache if the page was kept. One that ends with nothing kept for now (a purge came meanwhile, its
+   * visitor left) is taken over by one of them; a failed or uncacheable one lets each render its own. A request waits
+   * for at most two renders and two seconds in all, then renders alone. A page whose last render couldn't be kept isn't
+   * waited for, and with `ttlMs: 0`, where nothing is answered from the cache, none is.
    */
   handle(request: Request, render: (request: Request) => Response | Promise<Response>): Promise<Response>;
   /** Drops every page tagged with one of the tags (`s:{site}`: every page of the site). Returns how many went. */
@@ -307,12 +317,12 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
 
   const isRefused = (flight: string): boolean => {
     const hash = hashOf(flight, seed);
-    return refused[hash % REFUSALS] === hash;
+    return refused[placeOf(hash)] === hash;
   };
 
   function unrefuse(flight: string): void {
     const hash = hashOf(flight, seed);
-    if (refused[hash % REFUSALS] === hash) refused[hash % REFUSALS] = 0;
+    if (refused[placeOf(hash)] === hash) refused[placeOf(hash)] = 0;
   }
 
   /** Makes this request's render the one others wait for. A render that has run too long gives up its place. */
@@ -325,7 +335,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         if (renders.get(flight) === render) renders.delete(flight);
         if (!again) {
           const hash = hashOf(flight, seed);
-          refused[hash % REFUSALS] = hash;
+          refused[placeOf(hash)] = hash;
         }
         resolve(again);
       },
@@ -451,6 +461,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
       let leading: Render | undefined;
       let flight = "";
       let until: number | undefined;
+      let waited = 0;
       // The kept page, else another request's render of it to wait for, else this request renders.
       for (;;) {
         const key = fullKey(base, varyByKey.get(base) ?? [], request);
@@ -468,7 +479,8 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         }
         if (hit && now() - hit.storedAt < ttl) return serve(key, hit, head);
         if (hit) drop(key);
-        if (head) break;
+        // With no ttl there is never a kept page to be answered with, so nothing to wait for.
+        if (head || ttl <= 0) break;
         flight = `${host}\n${key}`;
         if (isRefused(flight)) break;
         const other = renders.get(flight);
@@ -476,7 +488,9 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           leading = lead(flight);
           break;
         }
-        // One bound for all the renders a request waits for.
+        // Renders that keep nothing would otherwise have those left take turns, one render after another.
+        if (waited++ === MOST_RENDERS_WAITED) break;
+        // The two seconds are for all of its waiting, not for each render.
         until ??= now() + MAX_WAIT_MS;
         if (!(await within(other.ended, until - now()))) break;
       }
@@ -543,13 +557,10 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           again = true;
         }
         return new Response(body.slice(0), { status: response.status, headers: fresh });
-      } catch (error) {
-        // A render that failed because its visitor left is another's to try.
-        again = request.signal.aborted;
-        throw error;
       } finally {
         if (!head) endRender();
-        leading?.end(again);
+        // However the render ended, one whose visitor left says nothing about the page: it is another's to try.
+        leading?.end(again || request.signal.aborted);
       }
     },
     purge(tags) {

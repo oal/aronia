@@ -1246,7 +1246,8 @@ A site with no CDN in front of it can keep finished pages in the host's memory. 
 - **One render at a time per page.** GETs that arrive while another GET renders the same page (same site, path, host and query) wait for it
   and are answered from the cache, so a publish doesn't make everyone who asks at once render the page. They are never handed that render's answer, only
   what the cache kept: a page that turns out not to be cacheable (`private`, a cookie, an error) is its own visitor's, and the others render their own.
-  A page read before a publish isn't kept, so those waiting render it again, one for all of them. They go on without a render that fails, or that has run
+  A page read before a publish isn't kept, so those waiting render it again, one for all of them. A request waits for at most two renders (the one it
+  found and one that took it over) and two seconds in all, then renders alone. They go on without a render that fails, or that has run
   two seconds (a later request then takes its place); when its visitor leaves, one of them takes it over. A page whose last render couldn't be kept isn't
   waited for. A campaign link waits, and never renders for others; previews, visitors with groups, signed-in users, `HEAD` requests and other host
   names never wait.
@@ -2465,7 +2466,8 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   (`s:{site}` the whole site; `x:{site}` is an exact tag), and a page being rendered when one of its tags is purged
   (or its site, or any `s:` tag when its site isn't known) is sent but not kept. Purges are remembered only while
   renders are under way, bounded (20 000 tags); when that is full, the renders under way are refused rather than
-  keeping a possibly stale page. GETs that arrive while another renders the page at the same host and key wait for it, at most two seconds, and
+  keeping a possibly stale page. GETs that arrive while another renders the page at the same host and key wait for it, at most two renders and two
+  seconds in all (none with `ttlMs: 0`), and
   are answered only by what the cache kept: an answer that can't be kept (not 200, untagged, `private`, `no-store`, a cookie, too large) is never
   another's, and releases them as soon as its headers say so. They render their own when the render fails or is slow (a later request takes a slow one's
   place), one of them takes over when its visitor leaves or a purge made it stale, and a page whose last render couldn't be kept isn't waited for.

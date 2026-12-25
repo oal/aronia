@@ -195,6 +195,82 @@ public sealed class PageCacheRenderTests
     }
 
     [Fact]
+    public async Task A_request_waits_for_two_renders_at_most_and_then_renders_alone()
+    {
+        await using var started = await StartAsync();
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var others = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        started.Gate.Hold = (n, _) => (n == 1 ? started.Release : n == 2 ? second : others).Task.WaitAsync(Hang);
+        var leader = await LeaderAsync(started);
+        var waiters = await WaitersAsync(started, 3);
+
+        // A render that began before a purge keeps nothing, so one of those waiting takes it over.
+        started.Cache.Clear();
+        started.Release.SetResult();
+        await UntilAsync(() => started.Gate.Renders == 2 && started.Cache.Waits == 5);
+        started.Cache.Clear();
+        second.SetResult();
+
+        // The two left have waited twice: neither waits for the other.
+        await UntilAsync(() => started.Gate.Renders == 4 || started.Cache.Waits == 6);
+        Assert.Equal((4, 5), (started.Gate.Renders, started.Cache.Waits));
+        others.SetResult();
+        await Task.WhenAll(waiters.Append(leader));
+        Ended(started);
+    }
+
+    [Fact]
+    public async Task A_response_that_fails_to_start_ends_its_render()
+    {
+        await using var started = await StartAsync(more: cms => cms.Services.AddSingleton<IStartupFilter>(new FailingStart()));
+        var leader = await LeaderAsync(started, ("X-Fail-Start", "1"));
+        var waiters = await WaitersAsync(started, 3);
+        started.Release.SetResult();
+
+        // The first request fails, however the host says so. Those waiting aren't left with its render, whether one of them takes it over
+        // or each renders its own: the clock stands still, so they would wait for ever.
+        await Task.WhenAny(leader);
+        Assert.All(await Task.WhenAll(waiters).WaitAsync(Hang, TestContext.Current.CancellationToken), r => Assert.Equal(HttpStatusCode.OK, r.Status));
+        Ended(started);
+    }
+
+    /// <summary>An app's callback that throws as the response starts.</summary>
+    private sealed class FailingStart : IStartupFilter
+    {
+        public Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> Configure(Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> next) => app =>
+        {
+            Microsoft.AspNetCore.Builder.UseExtensions.Use(app, async (context, rest) =>
+            {
+                if (context.Request.Headers.ContainsKey("X-Fail-Start"))
+                {
+                    context.Response.OnStarting(() => throw new InvalidOperationException("The callback failed."));
+                }
+                await rest(context);
+            });
+            next(app);
+        };
+    }
+
+    [Fact]
+    public void A_page_kept_since_a_request_looked_for_it_is_taken_instead_of_a_render()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var cache = new PageCache(new PageCacheOptions { Megabytes = 1 }, clock);
+        cache.Followed(clock.GetUtcNow());
+        var view = (Aronia.Schema.SchemaView)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Aronia.Schema.SchemaView));
+        var key = PageKey.Of("main", new Uri("https://www.example.com/kept"));
+        Assert.Null(cache.Find(key, view));
+        Assert.True(cache.Keep(key, cache.Begin()!.Value, new KeptPage([1], [], null, [], view, Guid.Empty, "en"), TimeSpan.FromMinutes(1)));
+
+        var (kept, lead, wait) = cache.Turn(key, view);
+
+        Assert.NotNull(kept);
+        Assert.Null(lead);
+        Assert.Null(wait);
+        Assert.Equal(0, cache.Rendering);
+    }
+
+    [Fact]
     public async Task A_page_that_is_never_kept_is_waited_for_once()
     {
         // The search index trails publishing, so a page with results is never kept.
@@ -352,7 +428,7 @@ public sealed class PageCacheRenderTests
         var view = (Aronia.Schema.SchemaView)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Aronia.Schema.SchemaView));
         for (var i = 0; i < 100_000; i++)
         {
-            var (lead, wait) = cache.Turn(PageKey.Of("main", new Uri($"https://www.example.com/{i}")), view);
+            var (_, lead, wait) = cache.Turn(PageKey.Of("main", new Uri($"https://www.example.com/{i}")), view);
             Assert.Null(wait);
             if (lead is not null)
             {

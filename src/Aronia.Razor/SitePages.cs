@@ -120,24 +120,26 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// </summary>
     private async ValueTask<(KeptPage? Kept, PageRender? Render)> KeptOrRenderAsync(HttpContext context, PageKey key, SchemaView view)
     {
+        // Only a GET's page is kept, so only a GET renders for others or waits.
+        if (!HttpMethods.IsGet(context.Request.Method))
+        {
+            return (cache.Find(key, view), null);
+        }
         DateTimeOffset? until = null;
+        var waited = 0;
         while (true)
         {
-            if (cache.Find(key, view) is { } kept)
+            var (kept, lead, wait) = cache.Turn(key, view);
+            if (wait is null)
             {
-                return (kept, null);
+                return (kept, lead);
             }
-            // Only a GET's page is kept, so only a GET renders for others or waits.
-            if (!HttpMethods.IsGet(context.Request.Method))
+            // Renders that keep nothing would otherwise have those left take turns, one render after another.
+            if (waited++ == PageCache.MostRendersWaited)
             {
                 return default;
             }
-            var (lead, wait) = cache.Turn(key, view);
-            if (wait is null)
-            {
-                return (null, lead);
-            }
-            // One bound for all the renders a request waits for.
+            // The two seconds are for all of its waiting, not for each render.
             until ??= clock.GetUtcNow() + PageCache.MostWait;
             if (!await cache.WaitAsync(wait, until.Value - clock.GetUtcNow(), context.RequestAborted).ConfigureAwait(false))
             {
@@ -541,10 +543,6 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (keep is not null)
         {
             // The app's middleware may add to the headers as the response starts (a session's cookie, say), so what they came to decides.
-            if (request.Render is { } held)
-            {
-                held.Held = true;
-            }
             response.OnCompleted(() =>
             {
                 keep();
@@ -565,6 +563,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             // Started before the body is written, so those who wait for this page don't wait for a slow visitor to take it.
             await response.StartAsync(context.RequestAborted).ConfigureAwait(false);
+            // From here keeping the page ends the render. Where starting threw (an OnStarting callback), the caller ends it.
+            if (request.Render is { } held)
+            {
+                held.Held = true;
+            }
             if (response.HasStarted)
             {
                 keep();
