@@ -603,21 +603,243 @@ public static partial class Markdown
         return cells;
     }
 
+    private static bool IsTableStartLines(string first, string second) =>
+        first.Contains('|', StringComparison.Ordinal) && second.Contains('-', StringComparison.Ordinal)
+        && IsSeparator(second) && Cells(first).Count == Cells(second).Count;
+
     private static bool IsTableStart(Line[] lines, int i) =>
-        i + 1 < lines.Length && lines[i].Text.Contains('|', StringComparison.Ordinal) && lines[i + 1].Text.Contains('-', StringComparison.Ordinal)
-        && IsSeparator(lines[i + 1].Text) && Cells(lines[i].Text).Count == Cells(lines[i + 1].Text).Count;
+        i + 1 < lines.Length && IsTableStartLines(lines[i].Text, lines[i + 1].Text);
 
     private static bool StartsBlock(string line) => FenceOf(line) is not null || HeadingOf(line) is not null || IsRule(line) || QuoteMarker(line) >= 0;
 
     /// <summary>Whether a line starts a block that ends a paragraph.</summary>
-    private static bool Interrupts(Line[] lines, int i)
+    private static bool InterruptsLine(string text)
     {
-        if (StartsBlock(lines[i].Text))
+        if (StartsBlock(text))
         {
             return true;
         }
-        var list = ListMarkerOf(lines[i].Text);
+        var list = ListMarkerOf(text);
         return list is not null && Trim(list.Rest).Length > 0 && (!list.IsOrdered || list.Start == 1);
+    }
+
+    private static bool Interrupts(Line[] lines, int i) => InterruptsLine(lines[i].Text);
+
+    private enum TrailState
+    {
+        None,
+        Paragraph,
+        Fence,
+        Table,
+        Quote,
+        List,
+    }
+
+    private sealed class ListFrame(ListMarker first, OpenFrame item)
+    {
+        public ListMarker First { get; } = first;
+
+        public int Indent { get; } = first.ContentIndent;
+
+        public OpenFrame Item { get; set; } = item;
+
+        public bool AfterBlank { get; set; }
+    }
+
+    /// <summary>
+    /// One block sequence at a parse depth, tracking only whether the lines fed so far end in an open paragraph (the state
+    /// ParseBlocks reaches): paragraphs, fences, tables and nested quotes and lists. A quote or list item asks it whether a
+    /// line without a marker may continue the paragraph, so each line is read once and containers never rescan lines.
+    /// </summary>
+    private sealed class OpenFrame(int depth)
+    {
+        private TrailState _state;
+        private string _paragraphFirst = "";
+        private int _paragraphCount;
+        private FenceMarker? _fence;
+        private OpenFrame? _quoteChild;
+        private ListFrame? _list;
+        private Line? _pending;
+
+        public bool Open => _state switch
+        {
+            TrailState.Paragraph => true,
+            TrailState.Quote => _quoteChild!.Open,
+            TrailState.List => _list!.Item.Open,
+            _ => false,
+        };
+
+        public void Add(Line line)
+        {
+            if (_pending is { } pending)
+            {
+                _pending = null;
+                if (IsTableStartLines(pending.Text, line.Text))
+                {
+                    _state = TrailState.Table;
+                    return;
+                }
+                if (_state == TrailState.Quote)
+                {
+                    _quoteChild!.Add(pending);
+                }
+                else
+                {
+                    _list!.Item.Add(pending.From(LeadingSpace(pending.Text)));
+                }
+            }
+            while (true)
+            {
+                if (_state == TrailState.Fence)
+                {
+                    if (ClosesFence(line.Text, _fence!))
+                    {
+                        _state = TrailState.None;
+                    }
+                    return;
+                }
+                if (_state == TrailState.Table)
+                {
+                    if (!IsBlank(line.Text) && line.Text.Contains('|', StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+                    _state = TrailState.None;
+                }
+                if (_state == TrailState.Quote)
+                {
+                    var marker = QuoteMarker(line.Text);
+                    if (marker >= 0)
+                    {
+                        _quoteChild!.Add(line.From(marker));
+                        return;
+                    }
+                    if (_quoteChild!.Open && !IsBlank(line.Text) && !InterruptsLine(line.Text) && ListMarkerOf(line.Text) is null)
+                    {
+                        _pending = line;
+                        return;
+                    }
+                    _state = TrailState.None;
+                }
+                if (_state == TrailState.List)
+                {
+                    var list = _list!;
+                    if (IsBlank(line.Text))
+                    {
+                        list.Item.Add(new Line("", line.Number, 1));
+                        list.AfterBlank = true;
+                        return;
+                    }
+                    if (Indentation(line.Text) >= list.Indent)
+                    {
+                        list.AfterBlank = false;
+                        list.Item.Add(line.From(list.Indent));
+                        return;
+                    }
+                    if (list.AfterBlank)
+                    {
+                        var next = ListMarkerOf(line.Text);
+                        if (next is not null && next.IsOrdered == list.First.IsOrdered && next.Marker == list.First.Marker)
+                        {
+                            list.Item = new OpenFrame(depth + 1);
+                            list.AfterBlank = false;
+                            list.Item.Add(new Line(next.Rest, line.Number, line.Column + next.RestOffset));
+                            return;
+                        }
+                        _state = TrailState.None;
+                    }
+                    else
+                    {
+                        if (list.Item.Open && ListMarkerOf(line.Text) is null && !InterruptsLine(line.Text))
+                        {
+                            _pending = line;
+                            return;
+                        }
+                        var next = ListMarkerOf(line.Text);
+                        if (next is not null && next.IsOrdered == list.First.IsOrdered && next.Marker == list.First.Marker)
+                        {
+                            list.Item = new OpenFrame(depth + 1);
+                            list.Item.Add(new Line(next.Rest, line.Number, line.Column + next.RestOffset));
+                            return;
+                        }
+                        _state = TrailState.None;
+                    }
+                }
+                if (_state == TrailState.Paragraph)
+                {
+                    if (IsBlank(line.Text))
+                    {
+                        _state = TrailState.None;
+                        return;
+                    }
+                    if (_paragraphCount == 1 && IsTableStartLines(_paragraphFirst, line.Text))
+                    {
+                        _state = TrailState.Table;
+                        return;
+                    }
+                    if (!InterruptsLine(line.Text))
+                    {
+                        _paragraphCount++;
+                        return;
+                    }
+                    _state = TrailState.None;
+                }
+                if (IsBlank(line.Text))
+                {
+                    return;
+                }
+                var fence = FenceOf(line.Text);
+                if (fence is not null)
+                {
+                    _state = TrailState.Fence;
+                    _fence = fence;
+                    return;
+                }
+                if (HeadingOf(line.Text) is not null)
+                {
+                    _state = TrailState.None;
+                    return;
+                }
+                if (IsRule(line.Text))
+                {
+                    _state = TrailState.None;
+                    return;
+                }
+                if (depth < MaxNesting)
+                {
+                    var marker = QuoteMarker(line.Text);
+                    if (marker >= 0)
+                    {
+                        _state = TrailState.Quote;
+                        _quoteChild = new OpenFrame(depth + 1);
+                        _quoteChild.Add(line.From(marker));
+                        return;
+                    }
+                    var list = ListMarkerOf(line.Text);
+                    if (list is not null)
+                    {
+                        _state = TrailState.List;
+                        _list = new ListFrame(list, new OpenFrame(depth + 1));
+                        _list.Item.Add(new Line(list.Rest, line.Number, line.Column + list.RestOffset));
+                        return;
+                    }
+                }
+                _state = TrailState.Paragraph;
+                _paragraphFirst = line.Text;
+                _paragraphCount = 1;
+                return;
+            }
+        }
+    }
+
+    /// <summary>Whether a block sequence at <paramref name="depth"/> ends in an open paragraph, updated a line at a time.</summary>
+    private sealed class OpenParagraphTracker(int depth)
+    {
+        private readonly OpenFrame _root = new(depth);
+
+        public bool Open => _root.Open;
+
+        public void Add(Line line) => _root.Add(line);
     }
 
     private sealed record DirectiveMarker(int Colons, string Name, string? Key, JsonObject Fields);
@@ -939,10 +1161,28 @@ public static partial class Markdown
                 if (depth < MaxNesting && QuoteMarker(line.Text) >= 0)
                 {
                     var quoted = new List<Line>();
-                    while (i < lines.Length && QuoteMarker(lines[i].Text) is var marker && marker >= 0)
+                    var open = new OpenParagraphTracker(depth + 1);
+                    while (i < lines.Length)
                     {
-                        quoted.Add(lines[i].From(marker));
-                        i++;
+                        var current = lines[i];
+                        var marker = QuoteMarker(current.Text);
+                        if (marker >= 0)
+                        {
+                            var part = current.From(marker);
+                            quoted.Add(part);
+                            open.Add(part);
+                            i++;
+                            continue;
+                        }
+                        if (open.Open && !IsBlank(current.Text) && !Interrupts(lines, i) && !IsTableStart(lines, i)
+                            && ListMarkerOf(current.Text) is null && !(depth == 0 && DirectiveOf(current.Text, out _) is not null))
+                        {
+                            quoted.Add(current);
+                            open.Add(current);
+                            i++;
+                            continue;
+                        }
+                        break;
                     }
                     var node = Node("blockquote");
                     var content = ParseBlocks([.. quoted], depth + 1);
@@ -1079,8 +1319,8 @@ public static partial class Markdown
             {
                 var head = lines[i];
                 var itemLines = new List<Line> { new(marker.Rest, head.Number, head.Column + marker.RestOffset) };
-                // Where the item's last run of non-blank lines starts (a lazy continuation needs paragraph text there).
-                var run = IsBlank(marker.Rest) ? 1 : 0;
+                var open = new OpenParagraphTracker(depth + 1);
+                open.Add(itemLines[0]);
                 var indent = marker.ContentIndent;
                 i++;
                 while (i < lines.Length)
@@ -1097,25 +1337,29 @@ public static partial class Markdown
                         {
                             for (; i < j; i++)
                             {
-                                itemLines.Add(new Line("", lines[i].Number, 1));
+                                var blank = new Line("", lines[i].Number, 1);
+                                itemLines.Add(blank);
+                                open.Add(blank);
                             }
-                            run = itemLines.Count;
                             continue;
                         }
                         break;
                     }
                     if (Indentation(line.Text) >= indent)
                     {
-                        itemLines.Add(line.From(indent));
+                        var part = line.From(indent);
+                        itemLines.Add(part);
+                        open.Add(part);
                         i++;
                         continue;
                     }
                     // A lazy continuation of the item's last paragraph.
-                    if (!IsBlank(itemLines[^1].Text) && !Interrupts(lines, i) && !IsTableStart(lines, i) && ListMarkerOf(line.Text) is null
-                        && !(depth == 0 && DirectiveOf(line.Text, out _) is not null)
-                        && run < itemLines.Count && !StartsBlock(itemLines[run].Text) && ListMarkerOf(itemLines[run].Text) is null)
+                    if (open.Open && !IsBlank(itemLines[^1].Text) && !Interrupts(lines, i) && !IsTableStart(lines, i) && ListMarkerOf(line.Text) is null
+                        && !(depth == 0 && DirectiveOf(line.Text, out _) is not null))
                     {
-                        itemLines.Add(line.From(LeadingSpace(line.Text)));
+                        var part = line.From(LeadingSpace(line.Text));
+                        itemLines.Add(part);
+                        open.Add(part);
                         i++;
                         continue;
                     }

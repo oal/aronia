@@ -1,0 +1,28 @@
+{
+  "description": "A block quote continues over an unmarked line and then a marked one.",
+  "markdown": "> a\nb\n> c",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "blockquote",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a b c"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": false
+}

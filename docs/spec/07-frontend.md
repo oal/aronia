@@ -2245,7 +2245,9 @@ against it. TipTap's own export format is not the contract.
   - `toHtml`, `toPlainText` and `toMarkdown` are framework-free. `fromMarkdown` serves agents and imports.
     As built (M5-A), `@aronia-cms/richtext` has all four, with no dependencies. The Markdown is a GFM subset that maps onto
     the schema: ATX headings, paragraphs, hard breaks (`\` or two spaces at the end of a line; a soft break is a
-    space), bullet and ordered lists (nested, with a start), block quotes, fenced code with a language, thematic
+    space), bullet and ordered lists (nested, with a start), block quotes (a paragraph in a quote continues on a line
+    without `>` as CommonMark's lazy continuation, unless the line is blank or starts a block of its own, a table or a
+    top-level directive), fenced code with a language, thematic
     breaks, pipe tables (the first row is the header), bold, italic, strike, inline code, links with titles,
     autolinks, `[text](aronia:<entry id>?<query>#<anchor>)` for an internal link, and directives for components (below).
     A **key link**, `[text](aronia:$routes)` or `[text](aronia:$routes#anchor)`, names the entry by a plan's key:
@@ -2290,8 +2292,9 @@ against it. TipTap's own export format is not the contract.
     line of text that starts with `:::` is written as `\:::`. Lists, objects, references and shared components have
     no attribute syntax: such a component is sent as the AST.
     **Bounded input (M5-A2).** Both parsers are linear in their input whatever its shape: block quotes and list items
-    nest at most six deep (`MARKDOWN_MAX_NESTING`; deeper markers stay text and add `nesting`), brackets are matched on
-    a stack as CommonMark does (a link can't contain a link and an image can't contain an image, the inner one wins; a
+    nest at most six deep (`MARKDOWN_MAX_NESTING`; deeper markers stay text and add `nesting`), and a quote's or list
+    item's open paragraph is tracked as its lines are read, so a lazy continuation line is read once and never rescans
+    the container. Brackets are matched on a stack as CommonMark does (a link can't contain a link and an image can't contain an image, the inner one wins; a
     link around an image keeps the image's alt text, which is the plain text it encloses), link destinations and titles
     are looked up in indexes of the text, emphasis delimiters wait on a stack with per-kind bottoms, and one sweep
     applies the marks. A document with more nodes than `maxNodes` (`fromMarkdown(markdown, { maxNodes })`,

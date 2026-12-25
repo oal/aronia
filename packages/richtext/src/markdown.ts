@@ -413,14 +413,12 @@ function cells(line: string): { text: string; offset: number }[] {
   return out;
 }
 
+function isTableStartLines(first: string, second: string): boolean {
+  return first.includes("|") && second.includes("-") && isSeparator(second) && cells(first).length === cells(second).length;
+}
+
 function isTableStart(lines: readonly Line[], i: number): boolean {
-  return (
-    i + 1 < lines.length &&
-    lines[i]!.text.includes("|") &&
-    lines[i + 1]!.text.includes("-") &&
-    isSeparator(lines[i + 1]!.text) &&
-    cells(lines[i]!.text).length === cells(lines[i + 1]!.text).length
-  );
+  return i + 1 < lines.length && isTableStartLines(lines[i]!.text, lines[i + 1]!.text);
 }
 
 interface DirectiveMarker {
@@ -540,10 +538,184 @@ function closesFence(line: string, fence: FenceMarker): boolean {
 const startsBlock = (line: string): boolean => fenceOf(line) !== null || headingOf(line) !== null || isRule(line) || quoteMarker(line) >= 0;
 
 /** Whether a line starts a block that ends a paragraph. */
-function interrupts(lines: readonly Line[], i: number): boolean {
-  if (startsBlock(lines[i]!.text)) return true;
-  const list = listMarker(lines[i]!.text);
+function interruptsLine(text: string): boolean {
+  if (startsBlock(text)) return true;
+  const list = listMarker(text);
   return list !== null && trim(list.rest).length > 0 && (!list.ordered || list.start === 1);
+}
+
+function interrupts(lines: readonly Line[], i: number): boolean {
+  return interruptsLine(lines[i]!.text);
+}
+
+type FrameState = "none" | "paragraph" | "fence" | "table" | "quote" | "list";
+
+interface ListFrame {
+  first: ListMarker;
+  indent: number;
+  item: OpenFrame;
+  afterBlank: boolean;
+}
+
+/**
+ * One block sequence at a parse depth, tracking only whether the lines fed so far end in an open paragraph (the state
+ * parseBlocks reaches): paragraphs, fences, tables and nested quotes and lists. A quote or list item asks it whether a
+ * line without a marker may continue the paragraph, so each line is read once and containers never rescans lines.
+ */
+class OpenFrame {
+  private state: FrameState = "none";
+  private paragraphFirst = "";
+  private paragraphCount = 0;
+  private fence: FenceMarker | null = null;
+  private quoteChild: OpenFrame | null = null;
+  private list: ListFrame | null = null;
+  private pending: Line | null = null;
+
+  constructor(private readonly depth: number) {}
+
+  get open(): boolean {
+    if (this.state === "paragraph") return true;
+    if (this.state === "quote") return this.quoteChild!.open;
+    if (this.state === "list") return this.list!.item.open;
+    return false;
+  }
+
+  add(line: Line): void {
+    if (this.pending !== null) {
+      const pending = this.pending;
+      this.pending = null;
+      if (isTableStartLines(pending.text, line.text)) {
+        this.state = "table";
+        return;
+      }
+      if (this.state === "quote") this.quoteChild!.add(pending);
+      else this.list!.item.add(lineFrom(pending, leadingSpace(pending.text)));
+    }
+    for (;;) {
+      if (this.state === "fence") {
+        if (closesFence(line.text, this.fence!)) this.state = "none";
+        return;
+      }
+      if (this.state === "table") {
+        if (!isBlank(line.text) && line.text.includes("|")) return;
+        this.state = "none";
+      }
+      if (this.state === "quote") {
+        const marker = quoteMarker(line.text);
+        if (marker >= 0) {
+          this.quoteChild!.add(lineFrom(line, marker));
+          return;
+        }
+        if (this.quoteChild!.open && !isBlank(line.text) && !interruptsLine(line.text) && listMarker(line.text) === null) {
+          this.pending = line;
+          return;
+        }
+        this.state = "none";
+      }
+      if (this.state === "list") {
+        const list = this.list!;
+        if (isBlank(line.text)) {
+          list.item.add({ text: "", number: line.number, column: 1 });
+          list.afterBlank = true;
+          return;
+        }
+        if (indentation(line.text) >= list.indent) {
+          list.afterBlank = false;
+          list.item.add(lineFrom(line, list.indent));
+          return;
+        }
+        if (list.afterBlank) {
+          const next = listMarker(line.text);
+          if (next !== null && next.ordered === list.first.ordered && next.marker === list.first.marker) {
+            list.item = new OpenFrame(this.depth + 1);
+            list.afterBlank = false;
+            list.item.add({ text: next.rest, number: line.number, column: line.column + next.restOffset });
+            return;
+          }
+          this.state = "none";
+        } else {
+          if (list.item.open && listMarker(line.text) === null && !interruptsLine(line.text)) {
+            this.pending = line;
+            return;
+          }
+          const next = listMarker(line.text);
+          if (next !== null && next.ordered === list.first.ordered && next.marker === list.first.marker) {
+            list.item = new OpenFrame(this.depth + 1);
+            list.item.add({ text: next.rest, number: line.number, column: line.column + next.restOffset });
+            return;
+          }
+          this.state = "none";
+        }
+      }
+      if (this.state === "paragraph") {
+        if (isBlank(line.text)) {
+          this.state = "none";
+          return;
+        }
+        if (this.paragraphCount === 1 && isTableStartLines(this.paragraphFirst, line.text)) {
+          this.state = "table";
+          return;
+        }
+        if (!interruptsLine(line.text)) {
+          this.paragraphCount++;
+          return;
+        }
+        this.state = "none";
+      }
+      if (isBlank(line.text)) return;
+      const fence = fenceOf(line.text);
+      if (fence !== null) {
+        this.state = "fence";
+        this.fence = fence;
+        return;
+      }
+      if (headingOf(line.text) !== null) {
+        this.state = "none";
+        return;
+      }
+      if (isRule(line.text)) {
+        this.state = "none";
+        return;
+      }
+      if (this.depth < MARKDOWN_MAX_NESTING) {
+        const marker = quoteMarker(line.text);
+        if (marker >= 0) {
+          this.state = "quote";
+          this.quoteChild = new OpenFrame(this.depth + 1);
+          this.quoteChild.add(lineFrom(line, marker));
+          return;
+        }
+        const list = listMarker(line.text);
+        if (list !== null) {
+          this.state = "list";
+          this.list = { first: list, indent: list.contentIndent, item: new OpenFrame(this.depth + 1), afterBlank: false };
+          this.list.item.add({ text: list.rest, number: line.number, column: line.column + list.restOffset });
+          return;
+        }
+      }
+      this.state = "paragraph";
+      this.paragraphFirst = line.text;
+      this.paragraphCount = 1;
+      return;
+    }
+  }
+}
+
+/** Whether a block sequence at `depth` ends in an open paragraph, updated a line at a time. */
+class OpenParagraphTracker {
+  private readonly root: OpenFrame;
+
+  constructor(depth: number) {
+    this.root = new OpenFrame(depth);
+  }
+
+  add(line: Line): void {
+    this.root.add(line);
+  }
+
+  get open(): boolean {
+    return this.root.open;
+  }
 }
 
 type Origin = { at: number; line: number; column: number }[];
@@ -652,10 +824,31 @@ class Parser {
       }
       if (depth < MARKDOWN_MAX_NESTING && quoteMarker(line.text) >= 0) {
         const quoted: Line[] = [];
-        let marker: number;
-        while (i < lines.length && (marker = quoteMarker(lines[i]!.text)) >= 0) {
-          quoted.push(lineFrom(lines[i]!, marker));
-          i++;
+        const open = new OpenParagraphTracker(depth + 1);
+        while (i < lines.length) {
+          const current = lines[i]!;
+          const marker = quoteMarker(current.text);
+          if (marker >= 0) {
+            const part = lineFrom(current, marker);
+            quoted.push(part);
+            open.add(part);
+            i++;
+            continue;
+          }
+          if (
+            open.open &&
+            !isBlank(current.text) &&
+            !interrupts(lines, i) &&
+            !isTableStart(lines, i) &&
+            listMarker(current.text) === null &&
+            !(depth === 0 && directiveOf(current.text).directive !== null)
+          ) {
+            quoted.push(current);
+            open.add(current);
+            i++;
+            continue;
+          }
+          break;
         }
         const node = this.node({ type: "blockquote" as const });
         const content = this.parseBlocks(quoted, depth + 1) as BlockNode[];
@@ -755,8 +948,8 @@ class Parser {
     while (marker !== null) {
       const head = lines[i]!;
       const itemLines: Line[] = [{ text: marker.rest, number: head.number, column: head.column + marker.restOffset }];
-      // Where the item's last run of non-blank lines starts (a lazy continuation needs paragraph text there).
-      let run = isBlank(marker.rest) ? 1 : 0;
+      const open = new OpenParagraphTracker(depth + 1);
+      open.add(itemLines[0]!);
       const indent: number = marker.contentIndent;
       i++;
       while (i < lines.length) {
@@ -765,29 +958,34 @@ class Parser {
           let j = i + 1;
           while (j < lines.length && isBlank(lines[j]!.text)) j++;
           if (j < lines.length && indentation(lines[j]!.text) >= indent) {
-            for (; i < j; i++) itemLines.push({ text: "", number: lines[i]!.number, column: 1 });
-            run = itemLines.length;
+            for (; i < j; i++) {
+              const blank = { text: "", number: lines[i]!.number, column: 1 };
+              itemLines.push(blank);
+              open.add(blank);
+            }
             continue;
           }
           break;
         }
         if (indentation(line.text) >= indent) {
-          itemLines.push(lineFrom(line, indent));
+          const part = lineFrom(line, indent);
+          itemLines.push(part);
+          open.add(part);
           i++;
           continue;
         }
         // A lazy continuation of the item's last paragraph.
         if (
+          open.open &&
           !isBlank(itemLines[itemLines.length - 1]!.text) &&
           !interrupts(lines, i) &&
           !isTableStart(lines, i) &&
           listMarker(line.text) === null &&
-          !(depth === 0 && directiveOf(line.text).directive !== null) &&
-          run < itemLines.length &&
-          !startsBlock(itemLines[run]!.text) &&
-          listMarker(itemLines[run]!.text) === null
+          !(depth === 0 && directiveOf(line.text).directive !== null)
         ) {
-          itemLines.push(lineFrom(line, leadingSpace(line.text)));
+          const part = lineFrom(line, leadingSpace(line.text));
+          itemLines.push(part);
+          open.add(part);
           i++;
           continue;
         }
