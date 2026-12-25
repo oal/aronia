@@ -178,8 +178,13 @@ public sealed class DevChildExitTests
               spawn('/bin/sh', ['-c', 'trap "" TERM; while :; do sleep 1; done'], { stdio: 'ignore' });
             }
             process.on('SIGTERM', () => process.exit(0));
+            const token = process.env.Aronia__Authoring__DevelopmentToken;
             const server = http.createServer((request, response) => {
               if (request.url === '/health/ready') { response.writeHead(200); response.end('ok'); }
+              else if (request.url === '/api/authoring/v1/meta' && request.headers.authorization === `Bearer ${token}`) {
+                response.writeHead(200, { 'content-type': 'application/json' });
+                response.end(JSON.stringify({ environment: 'development', actor: { id: 'local-developer' } }));
+              }
               else { response.writeHead(404); response.end(); }
             });
             server.listen(port, '127.0.0.1', () => fs.writeFileSync(`${state}/host-${generation}.ready`, 'ready'));
