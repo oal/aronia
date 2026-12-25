@@ -178,7 +178,7 @@ public sealed class TypingRuleTests
     }
 
     [Fact]
-    public void Reserve_words_are_case_sensitive_and_property_and_enum_member_names_are_allowed()
+    public void Reserved_words_are_case_sensitive_and_property_and_enum_member_names_are_allowed()
     {
         var manifest = ModelCompiler.Manifest("""
             using Aronia;

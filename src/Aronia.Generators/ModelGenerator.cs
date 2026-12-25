@@ -880,7 +880,8 @@ public sealed class ModelGenerator : IIncrementalGenerator
                 // empty, and what that reader writes back must not clear it (clearing it is an explicit unset).
                 sb.Append("    private static global::System.Text.Json.Nodes.JsonObject ").Append(name).Append("ToFields(").Append(fullName).Append(" value)\n");
                 sb.Append("    {\n");
-                sb.Append("        var fields = new global::System.Text.Json.Nodes.JsonObject();\n");
+                // Not var, which would be the type of a model that names one @var.
+                sb.Append("        global::System.Text.Json.Nodes.JsonObject fields = new();\n");
                 foreach (var field in fields)
                 {
                     if (field.Visibility.Count > 0)

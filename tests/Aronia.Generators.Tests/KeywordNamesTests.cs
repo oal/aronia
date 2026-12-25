@@ -231,6 +231,7 @@ public sealed class KeywordNamesTests
         var source = new StringBuilder("""
             using System;
             using Aronia;
+            [assembly: VisibilityGroup("members")]
             namespace Sample.Model;
             public sealed partial class SampleModel : IContentModel;
             [Site("main", "en")] public sealed partial class MainSite : ISite;
@@ -238,6 +239,7 @@ public sealed class KeywordNamesTests
             public sealed partial record Sample : IEntry
             {
                 [Title] public required string Heading { get; init; }
+                [Visibility("members")] public string? Secret { get; init; }
 
             """);
         for (var i = 0; i < keywords.Count; i++)
