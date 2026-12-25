@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:bf95e455d59e3eb555144d15d6fe2bb8
+aronia-skill-hash: sha256:413db48d4476f56029db112798575ed2
 ---
 # Aronia
 
@@ -27,7 +27,7 @@ This project's content lives in an Aronia host. Change it only through `aronia` 
 - Review: `aronia cs show <id>`, `aronia cs diff <id>`, `aronia cs preview <id>` (a preview link for the user). `aronia cs review <id>` asks a person to approve it and prints the approval page; `aronia cs approve <id>` only opens that page (a person approves there with their passkey; the CLI can't).
 - Publish only when asked: `aronia cs publish <id>` fails with exit code 6 and `details.dryRun` plus a `fix` command carrying `--confirm <token>`. Show the user the dry run, and run the fix only after they agree.
 - Anything else: `aronia ops` lists every operation, `aronia op <name> --input '{…}'` runs one.
-- Seed and schema: `aronia apply <plan.yaml>` (idempotent), `aronia seed`, `aronia schema status`, `aronia codegen`.
+- Seed and schema: `aronia apply <plan.yaml>` (idempotent), `aronia seed`, `aronia schema status`, `aronia codegen`. When you apply a plan again after changing it, pass `--title "<what changed>"` to `apply` or `seed`: the plan's own title says what the plan is, and people tell changesets apart by their titles.
 - Something wrong with the setup: `aronia doctor`.
 
 ## Changing the model

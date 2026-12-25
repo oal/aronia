@@ -26,11 +26,13 @@ internal static class PlanCommands
         var skipRefused = SkipRefusedFiles();
         var noWait = Common.NoWait();
         var noPublish = NoPublish();
+        var title = Title();
+        var description = Description();
         var check = new Option<bool>("--check") { Description = "Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published; there is no transaction or dry-run limit (the host's Aronia:Plans:CheckStepLimit caps steps, 50,000 by default). Exits 5 when it finds problems." };
         var command = new Command("apply",
             "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction or dry-run limit; the host's check step cap applies, no uploads).")
         {
-            plan, files, skipRefused, noWait, noPublish, check,
+            plan, files, skipRefused, noWait, noPublish, title, description, check,
         };
         var write = Common.WriteOptions.Add(command);
         command.Validators.Add(result =>
@@ -58,7 +60,8 @@ internal static class PlanCommands
         });
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
-            var document = WithoutPublish(PlanFile.Read(context, parse.GetValue(plan)!, parse.GetValue(files)), parse.GetValue(noPublish));
+            var document = Named(WithoutPublish(PlanFile.Read(context, parse.GetValue(plan)!, parse.GetValue(files)), parse.GetValue(noPublish)),
+                parse.GetValue(title), parse.GetValue(description));
             if (parse.GetValue(check))
             {
                 return await CheckAsync(connection, document, ct).ConfigureAwait(false);
@@ -245,15 +248,19 @@ internal static class PlanCommands
         var files = Files();
         var skipRefused = SkipRefusedFiles();
         var noPublish = NoPublish();
+        var title = Title();
+        var description = Description();
         var command = new Command("seed", "Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It is idempotent: applying it again repairs what drifted.")
         {
-            files, skipRefused, noPublish,
+            files, skipRefused, noPublish, title, description,
         };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
             var path = SeedPath(connection);
-            return await ApplyAsync(connection, WithoutPublish(PlanFile.Read(context, path, parse.GetValue(files)), parse.GetValue(noPublish)), write.From(parse), parse.GetValue(skipRefused), ct).ConfigureAwait(false);
+            var document = Named(WithoutPublish(PlanFile.Read(context, path, parse.GetValue(files)), parse.GetValue(noPublish)),
+                parse.GetValue(title), parse.GetValue(description));
+            return await ApplyAsync(connection, document, write.From(parse), parse.GetValue(skipRefused), ct).ConfigureAwait(false);
         });
         return command;
     }
@@ -273,6 +280,38 @@ internal static class PlanCommands
     {
         Description = "Keep the plan's changeset open instead of publishing it (the plan's publish: false), for example where publishing needs a person's approval: request a review of it then.",
     };
+
+    private static Option<string?> Title() => new("--title")
+    {
+        Description = "Name the plan's new changeset this instead of the plan's changeset.title: say what changed since the plan was last applied. An open changeset the plan writes into (changeset.id) keeps its title.",
+        HelpName = "text",
+    };
+
+    private static Option<string?> Description() => new("--description")
+    {
+        Description = "Describe the plan's new changeset with this instead of the plan's changeset.description.",
+        HelpName = "text",
+    };
+
+    /// <summary>The plan with its changeset's title and description replaced by those given. The host checks them, as it does the plan's own.</summary>
+    private static JsonObject Named(JsonObject document, string? title, string? description)
+    {
+        if (title is null && description is null)
+        {
+            return document;
+        }
+        if (document["changeset"] is null)
+        {
+            document["changeset"] = new JsonObject();
+        }
+        // Anything else than an object is the host's to refuse.
+        if (document["changeset"] is JsonObject changeset)
+        {
+            ContentCommands.Put(changeset, "title", title);
+            ContentCommands.Put(changeset, "description", description);
+        }
+        return document;
+    }
 
     /// <summary>The plan with its <c>publish</c> set to false when <paramref name="noPublish"/> is given.</summary>
     private static JsonObject WithoutPublish(JsonObject document, bool noPublish)
