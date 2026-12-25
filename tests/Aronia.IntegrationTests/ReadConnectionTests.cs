@@ -80,7 +80,9 @@ public sealed class ReadConnectionTests
         string[] urls =
         [
             "sites/docs/resolve?path=/en/bikes", "search?site=docs&q=bike&snippet=true", "entries?site=docs&type=article&count=exact&sort=publishedAt",
-            "search?site=docs&q=bike&prefix=true&snippet=true", "entries/counts?site=docs&type=article&by=tags&locale=en", "sites/docs/tree?depth=3",
+            "entries?site=docs&where[ancestor]=" + root + "&limit=20",
+            "entries?site=docs&where[ancestor]=" + root + "&limit=20&count=exact",
+            "search?site=docs&q=bike&prefix=true&snippet=true", "entries/counts?site=docs&type=article&by=tags&locale=en&where[ancestor]=" + root, "sites/docs/tree?depth=3",
         ];
         foreach (var url in urls)
         {
@@ -102,7 +104,7 @@ public sealed class ReadConnectionTests
             {
                 await command.ExecuteNonQueryAsync(Ct);
             }
-            foreach (var url in urls[..3].Append(urls[^1]))
+            foreach (var url in urls[..5].Append(urls[^1]))
             {
                 (await host.Query.GetJson(url)).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "queryTimeout");
                 await CheckAsync("timed out: " + url);

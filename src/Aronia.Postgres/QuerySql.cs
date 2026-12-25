@@ -463,11 +463,12 @@ internal sealed class QuerySql
     private string Value(string value, SortExpression key) => Param(new NpgsqlParameter { Value = value, NpgsqlDbType = NpgsqlDbType.Text }) + "::" + key.Cast;
 
     /// <summary>
-    /// Whether a query walks a preview stack's tree (an <c>ancestor</c> filter through a stack). Its estimate is far above
-    /// what it costs (the walk's levels are guessed), and compiling it with JIT cost about 14 ms per statement, so the
-    /// read runs it without JIT.
+    /// Whether a query filters by <c>ancestor</c>. Its estimate can jump above what it reads from two ancestor terms on
+    /// (1 190 to 678 224 at 20 000 pages), so Postgres would compile the statement for seconds, and with enough terms the
+    /// read ended in <c>queryTimeout</c>. A preview stack's ancestor walk is estimated high too. Ancestor filters
+    /// therefore run without JIT.
     /// </summary>
-    public static bool WalksStackTree(DocumentQuery query)
+    public static bool FiltersByAncestor(DocumentQuery query)
     {
         static bool Walks(Predicate? predicate) => predicate switch
         {
@@ -477,7 +478,7 @@ internal sealed class QuerySql
             Comparison comparison => comparison.Field.System == SystemField.Ancestor,
             _ => false,
         };
-        return query.Source is StackSource && Walks(query.Where);
+        return Walks(query.Where);
     }
 
     private string Predicate(Predicate predicate) => predicate switch
