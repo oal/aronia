@@ -10,24 +10,26 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace Aronia.EntityFrameworkCore;
 
 /// <summary>
-/// Refuses SQL in which a value of content would be compared with other text. SQLite holds instants, decimals, times and ids
-/// as text, and compares them as text: content has Aronia's forms, the app's columns EF Core's, so <c>==</c> between them
-/// would silently miss. It is checked on the translated SQL of every statement, not by LINQ shapes. A value is content when it
-/// comes from a published document (a field, or a column traced through subqueries, unions and inline tables to
-/// <c>published_documents</c>), or when where it comes from can't be told; what it is compared with must be written as it is,
-/// as the two type mappings say for the same values. A cast, <c>ToString()</c> or a function on such a value of content is
-/// refused too, except that an id's text is the same whether it is read as a reference or as a string. An app's
-/// <see cref="Ref{T}"/> holds an id of content, so another form of id can't meet it either. A statement that reads
-/// no content is left alone, as plain EF Core has it.
+/// Refuses SQL in which a value of content would be compared with other text. SQLite holds instants, decimals, times, booleans,
+/// dates, strings and ids as text (or as numbers with a form), and compares them as they are: content has Aronia's forms, the
+/// app's columns EF Core's, so <c>==</c> between them would silently miss. It is checked on the translated SQL of every
+/// statement, not by LINQ shapes. A value is content when it comes from a published document (a field, or a column traced
+/// through subqueries, unions and inline tables to <c>published_documents</c>), or when where it comes from can't be told;
+/// what it is compared with must be written as it is, as the two type mappings say for the same values. A parameter list
+/// (a <c>VALUES</c> or <c>json_each</c> column) has one form for all its values, so it may not meet both content and an
+/// app's column of another form either. A cast, <c>ToString()</c> or a function on such a value of content is refused too,
+/// except that an id's text is the same whether it is read as a reference or as a string. An app's <see cref="Ref{T}"/>
+/// holds an id of content, so another form of id can't meet it either. A statement that reads no content is left alone, as
+/// plain EF Core has it.
 /// </summary>
 internal static class ContentTextGuard
 {
     public static QueryTranslationPostprocessor Wrap(QueryTranslationPostprocessor inner, QueryTranslationPostprocessorDependencies dependencies,
-        QueryCompilationContext context) =>
-        new Postprocessor(inner, dependencies, context);
+        QueryCompilationContext context, RelationalTypeMapping textMapping, RelationalTypeMapping decimalMapping) =>
+        new Postprocessor(inner, dependencies, context, textMapping, decimalMapping);
 
     private sealed class Postprocessor(QueryTranslationPostprocessor inner, QueryTranslationPostprocessorDependencies dependencies,
-        QueryCompilationContext context) : QueryTranslationPostprocessor(dependencies, context)
+        QueryCompilationContext context, RelationalTypeMapping textMapping, RelationalTypeMapping decimalMapping) : QueryTranslationPostprocessor(dependencies, context)
     {
         public override Expression Process(Expression query)
         {
@@ -39,7 +41,7 @@ internal static class ContentTextGuard
                 tables.Visit(statement);
                 if (tables.ReadsContent)
                 {
-                    new Checker(tables.ByAlias).Visit(statement);
+                    new Checker(tables.ByAlias, textMapping, decimalMapping).Visit(statement);
                 }
             }
             return processed;
@@ -52,6 +54,9 @@ internal static class ContentTextGuard
         Decimal,
         Time,
         Id,
+        Bool,
+        Date,
+        Text,
     }
 
     /// <summary>Where a value comes from, weakest first: a computed value takes the strongest of its operands'.</summary>
@@ -87,6 +92,9 @@ internal static class ContentTextGuard
         return type == typeof(DateTimeOffset) || type == typeof(DateTime) ? Kind.Instant
             : type == typeof(decimal) ? Kind.Decimal
             : type == typeof(TimeOnly) ? Kind.Time
+            : type == typeof(bool) ? Kind.Bool
+            : type == typeof(DateOnly) ? Kind.Date
+            : type == typeof(string) ? Kind.Text
             : type == typeof(Guid) || IsRef(type) ? Kind.Id
             : null;
     }
@@ -99,6 +107,9 @@ internal static class ContentTextGuard
 
     private static readonly decimal[] Decimals = [20.0m, 19.900m];
     private static readonly TimeOnly[] Times = [new(5, 6, 7), new(5, 6, 7, 500)];
+    private static readonly bool[] Bools = [true, false];
+    private static readonly DateOnly[] Dates = [new(2027, 3, 4), new(2027, 12, 31)];
+    private static readonly string[] Texts = ["Full", "Mixed Case", " padded "];
     private static readonly Guid Probe = new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
 
     private static string Quoted(IEnumerable<string> values) => string.Join(",", values.Select(v => $"'{v}'"));
@@ -117,6 +128,11 @@ internal static class ContentTextGuard
         {
             return null;
         }
+        // Text of the app's behind a converter of its own can be anything; only the provider's own text is known.
+        if (kind == Kind.Text && mapping.Converter is not null)
+        {
+            return null;
+        }
         var type = Nullable.GetUnderlyingType(mapping.ClrType) ?? mapping.ClrType;
         try
         {
@@ -125,6 +141,9 @@ internal static class ContentTextGuard
                 Kind.Instant => Instants.Select(i => type == typeof(DateTime) ? (object)i.UtcDateTime : i),
                 Kind.Decimal => Decimals.Cast<object>(),
                 Kind.Time => Times.Cast<object>(),
+                Kind.Bool => Bools.Cast<object>(),
+                Kind.Date => Dates.Cast<object>(),
+                Kind.Text => Texts.Cast<object>(),
                 _ => [type == typeof(Guid) ? Probe : Activator.CreateInstance(type, Probe)!],
             };
             return string.Join(",", values.Select(mapping.GenerateSqlLiteral));
@@ -164,9 +183,11 @@ internal static class ContentTextGuard
 
     private static bool IsPublished(FromSqlExpression from) => from.Sql.Contains(SqliteBridge.Schema + ".published_documents", StringComparison.Ordinal);
 
-    private sealed class Checker(Dictionary<string, TableExpressionBase> tables) : StatementVisitor
+    private sealed class Checker(Dictionary<string, TableExpressionBase> tables, RelationalTypeMapping textMapping, RelationalTypeMapping decimalMapping) : StatementVisitor
     {
         private readonly Dictionary<SqlExpression, Value> _values = new(ReferenceEqualityComparer.Instance);
+        private readonly RelationalTypeMapping _textMapping = textMapping;
+        private readonly RelationalTypeMapping _decimalMapping = decimalMapping;
 
         protected override Expression VisitExtension(Expression node)
         {
@@ -287,6 +308,11 @@ internal static class ContentTextGuard
             {
                 return;
             }
+            // A boolean computed in SQL is SQLite's 1 or 0, which is what a stored boolean reads as.
+            if (content.Kind == Kind.Bool && other.Kind == Kind.Bool && (content.Mapping is null || other.Mapping is null))
+            {
+                return;
+            }
             if (content.Kind == other.Kind && content.Text is { } text && text == other.Text)
             {
                 return;
@@ -302,7 +328,8 @@ internal static class ContentTextGuard
             foreach (var operand in operands)
             {
                 var value = Of(operand);
-                if (value is { Origin: Origin.Content, Kind: not null } && (value.Mapping is not null || value.JsonId)
+                if (value is { Origin: Origin.Content, Kind: Kind.Instant or Kind.Decimal or Kind.Time or Kind.Id }
+                    && (value.Mapping is not null || value.JsonId)
                     && !(value.Kind == Kind.Id && node is SqlUnaryExpression))
                 {
                     throw new NotSupportedException(
@@ -326,7 +353,11 @@ internal static class ContentTextGuard
             return value;
         }
 
-        private static Value Unknown(SqlExpression expression) => new(KindOf(expression.Type), Origin.Content, expression);
+        private static Value Unknown(SqlExpression expression)
+        {
+            var kind = KindOf(expression.Type);
+            return new(kind == Kind.Text ? null : kind, Origin.Content, expression);
+        }
 
         /// <summary>One of several values: content if any is, in that one's form.</summary>
         private Value Join(IEnumerable<SqlExpression> expressions, SqlExpression whole, int depth)
@@ -358,6 +389,10 @@ internal static class ContentTextGuard
                     return Of(only, depth);
                 case SqlFunctionExpression { Name: var name } when name.Equals("COUNT", StringComparison.OrdinalIgnoreCase):
                     return new(null, Origin.Variable, expression);
+                // EF Core's own decimal arithmetic (ef_multiply, ef_sum, ...) writes EF Core's decimal form, not content's.
+                case SqlFunctionExpression { Name: var name } when name.StartsWith("ef_", StringComparison.OrdinalIgnoreCase)
+                    && (Nullable.GetUnderlyingType(expression.Type) ?? expression.Type) == typeof(decimal):
+                    return new(Kind.Decimal, Origin.App, expression, _decimalMapping);
                 case CaseExpression choice:
                     return Join(Results(choice), expression, depth);
                 case ScalarSubqueryExpression { Subquery.Projection: [var projected] }:
@@ -383,17 +418,22 @@ internal static class ContentTextGuard
                     var operands = new Operands();
                     operands.Gather(expression);
                     var origin = operands.Found.Count == 0 ? Origin.Variable : operands.Found.Max(o => Of(o, depth).Origin);
-                    return new(KindOf(expression.Type), origin, expression);
+                    // A computed string has no known form of its own; a read one (Field, column, constant) does.
+                    var computedKind = KindOf(expression.Type);
+                    return new(computedKind == Kind.Text ? null : computedKind, origin, expression);
             }
         }
 
-        private static Value InJson(Origin origin, Type type, RelationalTypeMapping? mapping, SqlExpression from)
+        private Value InJson(Origin origin, Type type, RelationalTypeMapping? mapping, SqlExpression from)
         {
             var kind = KindOf(type);
             type = Nullable.GetUnderlyingType(type) ?? type;
             var asContent = IsRef(type)
                 && mapping?.JsonValueReaderWriter?.ToJsonString(Activator.CreateInstance(type, Probe)!) == $"\"{Probe}\"";
-            return new(kind, origin, from, JsonId: asContent);
+            // A string in a JSON column keeps its text unless a converter of the app's changes it.
+            return type == typeof(string)
+                ? new(Kind.Text, origin, from, mapping ?? _textMapping)
+                : new(kind, origin, from, JsonId: asContent);
         }
 
         private Value Column(ColumnExpression column, int depth)
@@ -421,25 +461,36 @@ internal static class ContentTextGuard
                         }
                     }
                     return Unknown(column);
-                // A VALUES table made of the query's own expressions is what they are, whatever mapping its column was given.
+                // A collection parameter has one form for all its values, given by the parameter's element mapping: it is
+                // content's when any comparison took it (json_each or VALUES, as EF Core writes it).
                 case ValuesExpression values:
-                    if (values.ColumnNames.ToList().IndexOf(column.Name) is var at && at >= 0 && values.RowValues is { } rows
-                        && rows.Any(r => r.Values[at] is not (SqlParameterExpression or SqlConstantExpression)))
+                    if (values.ColumnNames.ToList().IndexOf(column.Name) is var at && at >= 0)
                     {
-                        return Join(rows.Select(r => r.Values[at]), column, depth);
+                        if (values.ValuesParameter is { } parameter
+                            && (parameter.TypeMapping?.ElementTypeMapping as RelationalTypeMapping ?? column.TypeMapping) is { } element)
+                        {
+                            return new(KindOf(column.Type), Origin.Content, column, element);
+                        }
+                        if (values.RowValues is { } rows && rows.Any(r => r.Values[at] is not (SqlParameterExpression or SqlConstantExpression)))
+                        {
+                            return Join(rows.Select(r => r.Values[at]), column, depth);
+                        }
                     }
                     return new(KindOf(column.Type), Origin.Variable, column, column.TypeMapping);
                 // The values of a JSON array: a collection parameter's, or a column's.
                 case TableValuedFunctionExpression { Arguments: [var source, ..] }:
                     if (source is SqlParameterExpression or SqlConstantExpression)
                     {
-                        return new(KindOf(column.Type), Origin.Variable, column, column.TypeMapping);
+                        var mapping = source.TypeMapping?.ElementTypeMapping as RelationalTypeMapping ?? column.TypeMapping;
+                        return mapping is null
+                            ? new(KindOf(column.Type), Origin.Variable, column, column.TypeMapping)
+                            : new(KindOf(column.Type), Origin.Content, column, mapping);
                     }
                     var held = Of(source, depth).Origin;
                     // EF Core gives such a column the type mapping of what it is compared with, but it is text as the JSON
                     // holds it. An id's is what its own mapping writes.
-                    return source.TypeMapping?.ElementTypeMapping is RelationalTypeMapping element && KindOf(element.ClrType) is Kind.Id
-                        ? new(Kind.Id, held, column, element)
+                    return source.TypeMapping?.ElementTypeMapping is RelationalTypeMapping existing && KindOf(existing.ClrType) is Kind.Id
+                        ? new(Kind.Id, held, column, existing)
                         : InJson(held, column.Type, column.TypeMapping, column);
                 default:
                     return Unknown(column);

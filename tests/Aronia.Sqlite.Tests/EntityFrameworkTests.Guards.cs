@@ -59,11 +59,22 @@ public sealed partial class EntityFrameworkTests
         public Ref<Model.LandingPage> Page { get; set; } = null!;
     }
 
+    /// <summary>The app's own values behind converters that change bool, DateOnly and string forms.</summary>
+    public sealed class Converted
+    {
+        public int Id { get; set; }
+        public Ref<Model.LandingPage> Page { get; set; } = null!;
+        public bool Flag { get; set; }
+        public DateOnly On { get; set; }
+        public string Label { get; set; } = "";
+    }
+
     public sealed class GuardDb(DbContextOptions<GuardDb> options) : DbContext(options)
     {
         public DbSet<Order> Orders => Set<Order>();
         public DbSet<Odd> Odds => Set<Odd>();
         public DbSet<Box> Boxes => Set<Box>();
+        public DbSet<Converted> Converteds => Set<Converted>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -81,6 +92,12 @@ public sealed partial class EntityFrameworkTests
             {
                 e.OwnsOne(b => b.One, o => o.ToJson());
                 e.OwnsMany(b => b.Many, o => o.ToJson());
+            });
+            modelBuilder.Entity<Converted>(e =>
+            {
+                e.Property(c => c.Flag).HasConversion(v => v ? "Y" : "N", s => s == "Y");
+                e.Property(c => c.On).HasConversion(v => v.DayNumber, s => DateOnly.FromDayNumber(s));
+                e.Property(c => c.Label).HasConversion(v => v.ToUpperInvariant(), s => s);
             });
         }
 
@@ -377,5 +394,94 @@ public sealed partial class EntityFrameworkTests
             Assert.Contains("IQueryTranslationPostprocessorFactory", refused.Message, StringComparison.Ordinal);
         }
         SqliteConnection.ClearAllPools();
+    }
+
+    [Fact]
+    public async Task A_list_compared_with_content_and_the_apps_columns_is_refused_and_a_negated_delete_too()
+    {
+        await using var host = await StartAsync();
+        await PublishTypedAsync(host);
+        await using var db = await GuardAsync(host);
+        var pages = Pages(db);
+        var published = await pages.Select(d => d.PublishedAt).SingleAsync(Ct);
+        db.Orders.Add(new Order { Lines = [new Line { At = published, Price = 20m, Remarks = [new Remark { At = published }] }] });
+        await db.SaveChangesAsync(Ct);
+        db.ChangeTracker.Clear();
+        var orders = db.Orders;
+        var ats = new[] { published };
+
+        var refused = new (string Shape, Func<IQueryable> Query)[]
+        {
+            ("any, both", () => from o in orders from l in o.Lines from r in l.Remarks from d in pages where ats.Any(v => v == r.At && v == d.PublishedAt) select r.Id),
+            ("where contains, both", () => from o in orders from l in o.Lines from r in l.Remarks from d in pages where ats.Where(v => v == r.At).Contains(d.PublishedAt) select r.Id),
+        };
+        foreach (var (shape, query) in refused)
+        {
+            var thrown = Record.Exception(() => query().ToQueryString());
+            Assert.True(thrown is NotSupportedException, $"{shape}: {(thrown is null ? "not refused" : thrown.GetType().Name + " " + thrown.Message)}");
+        }
+        await RefusedAsync("negated delete", () => db.Set<Remark>()
+            .Where(r => pages.Any(d => !ats.Any(v => v == r.At && v == d.PublishedAt)))
+            .ExecuteDeleteAsync(Ct));
+        Assert.Equal(1, await db.Set<Remark>().CountAsync(Ct));
+
+        // Each side alone is still compared in its own form.
+        Assert.Equal(1, await (from o in orders from l in o.Lines from r in l.Remarks from d in pages
+                               where ats.Any(v => v == r.At) && ats.Any(v => v == d.PublishedAt) select r.Id).CountAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Converters_on_bool_DateOnly_and_string_columns_are_refused_against_content()
+    {
+        await using var host = await StartAsync();
+        var page = await PublishTypedAsync(host);
+        await using var db = await GuardAsync(host);
+        db.Converteds.Add(new Converted { Page = page, Flag = true, On = new DateOnly(2027, 3, 1), Label = "FULL" });
+        await db.SaveChangesAsync(Ct);
+        db.ChangeTracker.Clear();
+        var pages = Pages(db);
+        var mixed = from c in db.Converteds from d in pages select new { c, d };
+
+        var shapes = new (string Shape, Func<IQueryable> Query)[]
+        {
+            ("bool", () => mixed.Where(x => x.c.Flag == x.d.Field(p => p.Featured))),
+            ("DateOnly", () => mixed.Where(x => x.c.On == x.d.Field(p => p.PublishedOn))),
+            ("string", () => mixed.Where(x => x.c.Label == x.d.Field(p => p.Heading))),
+        };
+        foreach (var (shape, query) in shapes)
+        {
+            var thrown = Record.Exception(() => query().ToQueryString());
+            Assert.True(thrown is NotSupportedException, $"{shape}: {(thrown is null ? "not refused" : thrown.GetType().Name + " " + thrown.Message)}");
+            Assert.Contains("in memory", thrown!.Message, StringComparison.Ordinal);
+        }
+        // The app's own rows without content are left alone.
+        Assert.Equal(1, await db.Converteds.CountAsync(c => c.Flag, Ct));
+    }
+
+    [Fact]
+    public async Task Arithmetic_on_the_apps_decimals_over_a_field_stays_in_ef_cores_form()
+    {
+        await using var host = await StartAsync();
+        await PublishTypedAsync(host);
+        await using var db = await GuardAsync(host);
+        db.Orders.Add(new Order { Lines = [new Line { Price = 20m }] });
+        await db.SaveChangesAsync(Ct);
+        db.ChangeTracker.Clear();
+        var pages = Pages(db);
+        var lineId = await db.Set<Line>().Select(l => l.Id).SingleAsync(Ct);
+        var lines = from o in db.Orders from l in o.Lines from d in pages select new { l, d };
+
+        Assert.Equal(lineId, await (from o in db.Orders from l in o.Lines from d in pages
+                                    where l.Price * d.Field(p => p.ReadingMinutes) == 140m select l.Id).SingleAsync(Ct));
+        Assert.Equal(1, await (from o in db.Orders from l in o.Lines from d in pages
+                                where l.Price * d.Field(p => p.ReadingMinutes) > 100m select l.Id).CountAsync(Ct));
+        Assert.Equal([140m], await lines.Select(x => x.d.Field(p => p.ReadingMinutes) > 0 ? x.l.Price * x.d.Field(p => p.ReadingMinutes) : 0m).ToListAsync(Ct));
+        Assert.Equal([140m], await lines.Select(x => (decimal?)(x.l.Price * x.d.Field(p => p.ReadingMinutes)) ?? 0m).ToListAsync(Ct));
+        Assert.Equal(140m, await lines.Select(x => x.l.Price * x.d.Field(p => p.ReadingMinutes)).SumAsync(Ct));
+        Assert.Equal(140m, await lines.Select(x => x.l.Price * x.d.Field(p => p.ReadingMinutes)).MaxAsync(Ct));
+        Assert.Equal(140m, await lines.Select(x => x.l.Price * x.d.Field(p => p.ReadingMinutes)).AverageAsync(Ct));
+
+        Assert.Equal(1, await lines.ExecuteUpdateAsync(s => s.SetProperty(x => x.l.Price, x => x.l.Price * x.d.Field(p => p.ReadingMinutes)), Ct));
+        Assert.Equal(140m, await db.Set<Line>().Select(l => l.Price).SingleAsync(Ct));
     }
 }

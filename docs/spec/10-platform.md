@@ -1067,13 +1067,26 @@ what differs.
   `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)` (defined by `Aronia.Postgres.DocumentSql`, which the schema plan's
   indexes and the Query API's listings use; the bridge builds the same expression as an EF Core SQL tree), with parameters written as the stored JSON, so
   filters and comparisons compare as the Query API's `where` and use the `aronia_f_{type}_{field}` indexes. A
-  stored JSON null and a missing key both read as null (`== null`, `!= value`). It takes scalar fields (text, slug,
+  stored JSON null and a missing key both read as null (`== null`, `!= value`). A boolean field used where SQL needs a
+  boolean (a condition, `!`, `&&`/`||`, a `?:` test or result, `Count(f)`/`Any(f)`/`All(f)`/`g.Count(f)`, the operands of a
+  comparison with a computed condition, `p.Value`, `p ?? true`, `p ?? false`) is compared with JSON true or false in a pass
+  over the translated SQL: PostgreSQL writes `NULLIF(…) = 'true'::jsonb` instead of casting the field, so
+  `aronia_f_{type}_{field}` still matches; SQLite writes the stored `1`/`0`. A null or missing value matches neither
+  `== true` nor `== false`, `!f` as a filter matches `f == false` (null left out), and `p ?? true`/`p ?? false` mean what C#
+  says. A projection of a plain stored boolean stays the stored value; a negated projection is null for a null or missing
+  value (so materializing a non-nullable `bool` throws, as selecting any missing scalar does), and
+  `p.GetValueOrDefault()` isn't translated by EF Core (use `p ?? false`). Full boolean expressions (`&&`, `||`, `!`, `?:`
+  results including a projection) are SQL booleans; a plain `Select(f)`, a sort or a grouping reads the stored value.
+  It takes scalar fields (text, slug,
   number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
   `<`, `>`, sorts, `Min`, `Max`, `Sum` and `Average` on it are refused, as the Query API refuses them, and so is any arithmetic,
   cast or function in SQL (SQLite would compute with a float: 19.9 * 3 = 59.699999999999996); selecting it, null checks,
   `Count`, `Distinct` and `GroupBy` stay. The check runs on every statement of the translated SQL (a split query's
   collections and an `ExecuteUpdate`'s setters included), so a `let`, `??`, `CompareTo` or `Order()` that reaches one is
-  refused too. A decimal column of the app's own is never refused. Read the value and compute in memory) and reference fields, which read
+  refused too. A decimal column of the app's own is never refused: arithmetic over it with a field of another kind (for
+  example `l.Price * d.Field(p => p.ReadingMinutes)`) is EF Core's own decimal function, in EF Core's form, so it can be
+  selected, compared, used in `?:`/`??` and set by `ExecuteUpdate`; arithmetic on a stored decimal is still refused. Read
+  the stored value and compute in memory) and reference fields, which read
   as the target's `Ref<T>` (for joins; not indexed). The value is the stored JSON, not text: string functions
   (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) and `.Length` are refused, while `Contains` on a
   collection works.
@@ -1141,10 +1154,12 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   field), and a cast, `ToString()` or function on a content value (an id's text is the same, so it stays). Read the
   content value first and pass it to the query as a variable (it is then written as the other side is), or read both and
   compare in memory. Text that is the same on both still works: strings, booleans, numbers, `DateOnly` and `Ref<T>`
-  properties, one in a JSON column (`ToJson()`) too, as long as the column has no converter of your own (the check doesn't
-  look at those types' converters). A converter of your own on a `DateTimeOffset`, `decimal`, `TimeOnly`
-  or `Guid` column that writes Aronia's form compares; a `DateTime` column doesn't, whatever its converter writes, since
-  it meets an instant only through a cast.
+  properties, one in a JSON column (`ToJson()`) too. A converter of your own on a `DateTimeOffset`, `decimal`, `TimeOnly`
+  or `Guid` column that writes Aronia's form compares; a converter on a `bool`, `DateOnly` or `string` column that changes
+  its form is refused, as is a `DateTime` column, whatever its converter writes, since it meets an instant only through a
+  cast. A collection parameter compared with both content and the app's own columns
+  (`ats.Any(v => v == r.At && v == d.PublishedAt)`) is refused too: one parameter list has one form, so one of the two
+  comparisons would silently miss. Compare each with `ats.Contains(…)` on its own, or read the value first.
   - What is content is told by where a value comes from: a field, or a column traced through subqueries, unions and inline
     tables to a published document. Where that can't be told, it counts as content. The app's own values are left as they
     are, converters included, and a statement that reads no content isn't checked at all. In a query that does read it,
