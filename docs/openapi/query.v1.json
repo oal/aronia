@@ -3932,7 +3932,7 @@
             "code": "validation",
             "reason": "crossSite",
             "description": "A reference crosses sites in a way the model doesn't allow.",
-            "hint": "Reference an entry of the same site, or a shared entry."
+            "hint": "Create the entry in the referenced entry's site (set `site`), or reference an entry of the same site or a shared entry."
           },
           {
             "code": "validation",
