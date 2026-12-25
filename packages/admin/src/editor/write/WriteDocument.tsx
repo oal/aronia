@@ -47,7 +47,8 @@ export function WriteDocument({ type }: { type: TypeDef }) {
   const root = useRef<HTMLDivElement>(null);
   const [chip, setChip] = useState<string | null>(null);
   const [origin, setOrigin] = useState<Origin | null>(null);
-  const label = (field: FieldDef) => fieldLabel(ctx.model, owner, field, builtInLabel(t));
+  const model = ctx.model;
+  const label = useCallback((field: FieldDef) => fieldLabel(model, owner, field, builtInLabel(t)), [model, owner, t]);
   const typeName = typeLabel(ctx.model, type.key);
 
   const placeRow = (index: number) => root.current?.querySelector(`[data-place="${index}"]`) ?? null;

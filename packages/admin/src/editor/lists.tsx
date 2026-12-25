@@ -134,7 +134,7 @@ function sameKinds(a: readonly ItemKind[] | null, b: readonly ItemKind[] | null)
 /**
  * One item of a keyed list. Memoised on its own stored value, its place and the form's shared state: a key press in
  * another item leaves it untouched (its provider keeps the context it rendered with, which is equivalent because the
- * shared state compared equal). The fields inside a folded item aren't rendered at all.
+ * shared state compared equal). The fields inside a folded item stay mounted, hidden: they may hold text that isn't a value yet.
  */
 const ListItem = memo(function ListItem({ ctx, item, p, index, count, open, depth, title, subtitle, kinds, fields, owner, actions }: ListItemProps) {
   const path = itemPath(p.path, item.key);

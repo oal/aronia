@@ -533,6 +533,7 @@ async function settle(): Promise<void> {
 
 type Command =
   | { c: "type"; pick: number; value: string }
+  | { c: "both"; value: string }
   | { c: "unset"; pick: number }
   | { c: "insert"; list: number; anchor: number; value: string }
   | { c: "remove"; list: number; pick: number }
@@ -565,6 +566,7 @@ const AUTHORS = ["A1", "A2", null] as const;
 
 const command: fc.Arbitrary<Command> = fc.oneof(
   { weight: 6, arbitrary: fc.record({ c: fc.constant("type" as const), pick: fc.nat(40), value: fc.constantFrom(...OLA) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("both" as const), value: fc.constantFrom(...OLA) }) },
   { weight: 1, arbitrary: fc.record({ c: fc.constant("unset" as const), pick: fc.nat(40) }) },
   { weight: 2, arbitrary: fc.record({ c: fc.constant("insert" as const), list: fc.nat(1), anchor: fc.nat(5), value: fc.constantFrom(...OLA) }) },
   { weight: 2, arbitrary: fc.record({ c: fc.constant("remove" as const), list: fc.nat(1), pick: fc.nat(5) }) },
@@ -610,6 +612,23 @@ const inField: fc.Arbitrary<Command> = fc.oneof(
 );
 /** A few steps, then a field opened and worked on. */
 const onField = fc.tuple(fc.array(command, { maxLength: 6 }), fc.nat(40), fc.array(inField, { minLength: 6, maxLength: 30 })).map(([before, pick, then]): Command[] => [...before, { c: "fieldClose" }, { c: "fieldOpen", pick, widen: false }, ...then]);
+
+/** Paths something may read before there is anything there. */
+const UNSET_PATHS = ["heading", "summary", "author", "sections", "seo", "seo.title", "sections[k:missing].headline", "box", "box.title", "box.source.name"];
+
+/** Every path with a value under these fields, the way the form addresses them. */
+function valuePaths(value: JsonValue | undefined, at = ""): string[] {
+  const out = at ? [at] : [];
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (isObject(item) && typeof item["key"] === "string") out.push(...valuePaths(isObject(item["fields"]) ? item["fields"] : item, `${at}[k:${item["key"]}]`));
+    }
+  } else if (isObject(value)) {
+    const fields = at && isObject(value["fields"]) ? value["fields"] : value;
+    for (const [key, inner] of Object.entries(fields)) if (!at || (key !== "key" && key !== "type")) out.push(...valuePaths(inner, at ? `${at}.${key}` : key));
+  }
+  return out;
+}
 
 /** The text paths a form over these fields can write (the host's navigation, so the test doesn't trust the admin's): a shared component's are its entry's. */
 function textPaths(fields: JsonObject): string[] {
@@ -668,11 +687,25 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
   });
   ref.current = session;
   if (limits) session.buffer.limits = limits;
-  // What reads a path is told whenever that path's value changes (and only then is it guaranteed; a change of a
-  // descendant or an ancestor may tell it too). Checked after every command against the values before and after.
-  const watchedPaths = ["heading", "summary", "author", "sections", "seo", "seo.title", "sections[k:s1].headline", "sections[k:s2].text", "sections[k:missing].headline", "box", "box.title", "box.facts[k:f1].text", "box.source.name"];
-  let notified = new Set<string>();
-  for (const path of watchedPaths) session.subscribeValue(path, () => notified.add(path));
+  // What reads a path shows what it last read, and reads again only when told (`useFormValueAt`): every path the draft
+  // ever had, and some it hasn't yet, must show the value it has now after every command.
+  const shownBy = new Map<string, string>();
+  const readAll = () => {
+    for (const path of [...UNSET_PATHS, ...valuePaths(session.values)]) {
+      if (shownBy.has(path)) continue;
+      const read = () => shownBy.set(path, canonical(session.valueAt(path) ?? null));
+      read();
+      session.subscribeValue(path, read);
+    }
+  };
+  readAll();
+  const noneStale = () => {
+    for (const [path, shows] of shownBy) {
+      const now = canonical(session.valueAt(path) ?? null);
+      if (now !== shows) host.violations.push({ kind: "stale", detail: `${path} shows ${shows}, and is ${now}` });
+    }
+    readAll();
+  };
   // A refusal's problems held on the changes they name: a held change carrying a BAD value's message is at (or around)
   // a place the host named, and every place the host named has its change held.
   const refuse = session.buffer.refuse.bind(session.buffer);
@@ -936,13 +969,19 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
     shown = session.buffer.revision;
   };
 
+  const typedAt = (path: string, value: string) => {
+    changeIn(path);
+    // Typed back to what it held as the field opened: nothing changed, so nothing of it can be lost.
+    const back = field !== null && field.before.has(path) && same(field.before.get(path), value);
+    if (back) typed.delete(path);
+    else typed.set(path, { value, saved: sameStored(hostGet(host.fields, path).value, value) });
+  };
+
   for (const cmd of commands) {
     const values = session.values;
-    const watched = watchedPaths.map((path) => [path, canonical(session.valueAt(path) ?? null)] as const);
-    notified = new Set();
     /** What `note` saw last, where the command took several steps. */
     let noted: JsonObject | null = null;
-    if (["type", "unset", "ref", "insert", "remove", "move", "box", "keep", "theirs", "retryHeld", "discardHeld", "own"].includes(cmd.c)) {
+    if (["type", "both", "unset", "ref", "insert", "remove", "move", "box", "keep", "theirs", "retryHeld", "discardHeld", "own"].includes(cmd.c)) {
       offPage();
       // What is sent from here on is (or may be) the form's own typing or choice, made over what the form shows.
       host.onPage.clear();
@@ -994,11 +1033,15 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
         const path = pickOf(reach(textPaths(values)), cmd.pick);
         if (!path) break;
         session.set(path, cmd.value);
-        changeIn(path);
-        // Typed back to what it held as the field opened: nothing changed, so nothing of it can be lost.
-        const back = field !== null && field.before.has(path) && same(field.before.get(path), cmd.value);
-        if (back) typed.delete(path);
-        else typed.set(path, { value: cmd.value, saved: sameStored(hostGet(host.fields, path).value, cmd.value) });
+        typedAt(path, cmd.value);
+        break;
+      }
+      case "both": {
+        // Two fields in one change, as the title and the slug made from it.
+        const paths = reach(["heading", "summary"]);
+        if (paths.length < 2) break;
+        session.setMany(paths.map((path) => ({ path, value: cmd.value })));
+        for (const path of paths) typedAt(path, cmd.value);
         break;
       }
       case "unset": {
@@ -1284,16 +1327,13 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
     }
     for (const [path, t] of typed) mine(path, t.value);
     const after = session.values;
-    const byPerson = ["type", "unset", "ref", "insert", "remove", "move", "box", "keep", "theirs", "retryHeld", "discardHeld", "fieldOpen", "fieldUndo"].includes(cmd.c);
+    const byPerson = ["type", "both", "unset", "ref", "insert", "remove", "move", "box", "keep", "theirs", "retryHeld", "discardHeld", "fieldOpen", "fieldUndo"].includes(cmd.c);
     if (byPerson && cmd.c !== "fieldOpen" && cmd.c !== "fieldUndo") note(values, after, true);
     await settle();
     note(noted ?? (byPerson ? after : values), session.values, false);
     look();
     markThere();
-    for (const [path, before] of watched) {
-      const after = canonical(session.valueAt(path) ?? null);
-      if (before !== after && !notified.has(path)) host.violations.push({ kind: "unnotified", detail: `${path}: ${before} -> ${after}` });
-    }
+    noneStale();
     check();
   }
 
@@ -1306,6 +1346,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
     await settle();
     look();
     markThere();
+    noneStale();
     check();
   }
   expect(session.dirty, "the form still had changes waiting after the host answered everything").toBe(false);
