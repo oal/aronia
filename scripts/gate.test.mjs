@@ -10,7 +10,7 @@ import {
   STEPS, selectSteps, stepDefinition, resultKey, environmentForStep, parseTrx, verifyTrx, missingRequiredTests,
   looksSeededSource, looksSeededMessage, displayNameFilter, summarize, formatSummaryTable,
   SELECTION_ROWS, isEverythingPath, isAllowedEnv, isKeyedEnv, scrubEnvironment, NATIVE_CLI,
-  testArguments, mayRunFullGate, TIMING_PACKAGES,
+  testArguments, mayRunFullGate, TIMING_PACKAGES, effectiveStep, runsAlone, e2eRow, e2eSlotsFor, PLAYWRIGHT_VERSION,
 } from "./gate-lib.mjs";
 import {
   runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
@@ -219,11 +219,13 @@ test("table covers projects, src/packages folders and E2E scripts; native output
   assert.equal(STEPS.find((s) => s.name === "build").retryClr, true);
   assert.equal(STEPS.find((s) => s.name === "cli-aot-publish").retryClr, true);
   assert.match(STEPS.find((s) => s.name === "cli-aot-publish").command, new RegExp(`rm -rf ${NATIVE_CLI}`));
-  assert.match(fs.readFileSync(path.join(repoRoot, "scripts/e2e-aot.sh"), "utf8"), /rm -rf samples\/Example\.Cms\/obj\/Release\/net10\.0\/linux-x64\/native/);
-  assert.match(fs.readFileSync(path.join(repoRoot, "scripts/e2e-cli-dist.sh"), "utf8"), /rm -rf src\/Aronia\.Cli\/obj\/Release\/net10\.0\/linux-x64\/native/);
+  // Each removes the native compiler's output where its publish puts it, so it compiles (and warns) again.
+  for (const [file, native] of [["e2e-aot.sh", "samples/Example.Cms/obj/Release/net10.0/linux-x64/native"], ["e2e-cli-dist.sh", "src/Aronia.Cli/obj/Release/net10.0/linux-x64/native"]]) {
+    const text = fs.readFileSync(path.join(repoRoot, "scripts", file), "utf8");
+    assert.ok(text.includes(`NATIVE=${native}\n`) && text.includes("NATIVE=artifacts/e2e-build/") && text.includes('rm -rf "$1" && exec dotnet publish'), file);
+  }
   assert.equal(STEPS.find((s) => s.name === "openapi-current").requiredTests.length, 2);
   assert.equal(STEPS.find((s) => s.name === "cli-reference-current").requiredTests.length, 2);
-  assert.ok(STEPS.filter((s) => s.kind === "e2e").every((s) => s.exclusive));
   assert.deepEqual(STEPS.find((s) => s.name === "e2e-template").nameLocks, ["e2e-template"]);
   const portNames = new Set(STEPS.flatMap((s) => (s.ports || []).map((p) => p.env)));
   for (const env of ["ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_ADMIN_WEB_PORT",
@@ -232,7 +234,7 @@ test("table covers projects, src/packages folders and E2E scripts; native output
 
 test("selection: branch base plus matching rows; docs prose stays its own rule; unknown/root paths run everything", () => {
   const BASE = new Set(["build", "pnpm-install", "pnpm-build", ...STEPS.filter((s) => s.kind === "dotnet-test").map((s) => s.name),
-    "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "timing-npm", "e2e-m1", "gate-tests"]);
+    "openapi-current", "cli-reference-current", "codegen-check", "pnpm-test", "timing-npm", "e2e-m1", "gate-tests", "playwright"]);
   const allNames = STEPS.filter((s) => !s.nightlyOnly).map((s) => s.name).sort();
   const expect = (file, extras = []) => {
     const got = selectSteps({ changedFiles: [file] }).selected.map((i) => i.step.name).sort();
@@ -1660,4 +1662,145 @@ test("partial runs name their scope and --only cannot be combined with --all/--n
     assert.equal(r.exitCode, 2);
     assert.match(err.text, /cannot be combined/);
   }
+});
+
+// The scheduling of E2E steps. A step "beside" another is proven by a barrier (each waits for the other to have started),
+// one "alone" by counting overlaps in what ran.
+const barrier = (aux, me, other) => `touch '${path.join(aux, me)}'; for i in $(seq 1 1500); do [ -e '${path.join(aux, other)}' ] && exit 0; sleep 0.01; done; exit 1`;
+const fakeE2e = (name, command, extra = {}) => step(name, command, { kind: "e2e", runs: [], ...extra });
+function recorder(t, aux) {
+  const events = path.join(aux, "events.jsonl"), agent = path.join(aux, "agent.mjs");
+  fs.writeFileSync(agent, `import fs from "node:fs";
+const note = (event) => fs.appendFileSync(${JSON.stringify(events)}, JSON.stringify({ gate: process.argv[2], event, t: Date.now() }) + "\\n");
+note("start"); setTimeout(() => note("end"), Number(process.argv[3]));
+`);
+  const read = () => parseIntervals(fs.readFileSync(events, "utf8"));
+  return {
+    run: (name, ms = 150) => `node '${agent}' ${name} ${ms}`,
+    order: () => read().sort((a, b) => a.start - b.start).map((i) => i.gate),
+    overlap: (...names) => maxOverlap(read().filter((i) => !names.length || names.includes(i.gate))),
+    of: (name) => read().find((i) => i.gate === name),
+  };
+}
+const overlaps = (a, b) => a.start < b.end && b.start < a.end;
+
+test("E2E steps run beside the suites, in a queue of their own", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t);
+  // With one plain slot, held by a suite, an E2E step still runs; neither ends until both have started.
+  const r = await runFake(repo, [step("suite", barrier(aux, "suite", "e2e")), fakeE2e("e2e-a", barrier(aux, "e2e", "suite"))], { t, aux, slots: 1, e2eSlots: 1 });
+  assert.equal(r.result.exitCode, 0, r.out);
+});
+
+test("no more E2E steps run at once than their queue has, over every worktree; longest start first", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), rec = recorder(t, aux);
+  const rows = ["a", "b", "c", "d"].map((n) => fakeE2e(n, rec.run(n)));
+  assert.equal((await runFake(repo, rows, { t, aux, slots: 4, e2eSlots: 2 })).result.exitCode, 0);
+  assert.equal(rec.overlap(), 2);
+
+  // Longest first, a step counting what waits for it: pack (10 s) before long (300 s) because its part takes 400 s.
+  const aux2 = tempDir(t), rec2 = recorder(t, aux2);
+  const ordered = [
+    fakeE2e("short", rec2.run("short", 30), { seconds: 20 }), fakeE2e("long", rec2.run("long", 30), { seconds: 300 }),
+    fakeE2e("part", rec2.run("part", 30), { seconds: 400, deps: ["pack"] }), fakeE2e("pack", rec2.run("pack", 30), { seconds: 10 }),
+  ];
+  assert.equal((await runFake(repo, ordered, { t, aux: aux2, e2eSlots: 1 })).result.exitCode, 0);
+  assert.deepEqual(rec2.order(), ["pack", "part", "long", "short"]);
+
+  // Two worktrees of one clone share the queue.
+  const aux3 = tempDir(t), rec3 = recorder(t, aux3), shared = path.join(aux3, "shared"), repoB = makeRepo(t);
+  const run = (root, name) => runFake(root, [fakeE2e(name, rec3.run(name, 300))], { t, aux: aux3, sharedDir: shared, e2eSlots: 1 });
+  const both = await Promise.all([run(repo, "A"), run(repoB, "B")]);
+  assert.deepEqual(both.map((x) => x.result.exitCode), [0, 0]);
+  assert.equal(rec3.overlap(), 1);
+});
+
+test("a timing step runs beside nothing, E2E steps included, and after them", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), rec = recorder(t, aux);
+  const rows = [step("timing", rec.run("timing"), { exclusive: true, timing: true }), fakeE2e("e2e-a", rec.run("e2e-a", 300)), step("suite", rec.run("suite"))];
+  assert.equal((await runFake(repo, rows, { t, aux, slots: 3, e2eSlots: 2 })).result.exitCode, 0);
+  assert.ok(overlaps(rec.of("e2e-a"), rec.of("suite")));
+  assert.ok(!overlaps(rec.of("timing"), rec.of("e2e-a")) && !overlaps(rec.of("timing"), rec.of("suite")));
+  assert.equal(rec.order()[2], "timing");
+});
+
+test("an E2E script that doesn't read ARONIA_E2E_PREBUILT, or runs one that doesn't, runs alone", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), rec = recorder(t, aux);
+  fs.mkdirSync(path.join(repo, "scripts"));
+  const scripts = { "aware.sh": 'source "$ROOT/scripts/prebuilt.sh"\n', "asks.sh": '[[ "${ARONIA_E2E_PREBUILT:-}" == 1 ]] || dotnet build\n',
+    "old.sh": "# Says ARONIA_E2E_PREBUILT in a comment only.\ndotnet build\n" };
+  for (const [name, text] of Object.entries(scripts)) fs.writeFileSync(path.join(repo, "scripts", name), text);
+  git(repo, ["add", "scripts"]); git(repo, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "scripts"]);
+  const read = (file) => fs.readFileSync(path.join(repo, file), "utf8");
+  assert.equal(runsAlone(fakeE2e("x", "", { runs: ["scripts/aware.sh", "scripts/asks.sh"] }), read), null);
+  assert.match(runsAlone(fakeE2e("x", "", { runs: ["scripts/aware.sh", "scripts/old.sh"] }), read), /old\.sh/);
+  const rows = [fakeE2e("old", rec.run("old"), { runs: ["scripts/old.sh"] }), fakeE2e("a", rec.run("a", 300), { runs: ["scripts/aware.sh"] }),
+    fakeE2e("b", rec.run("b", 300), { runs: ["scripts/asks.sh"] })];
+  assert.equal((await runFake(repo, rows, { t, aux, slots: 3, e2eSlots: 3 })).result.exitCode, 0);
+  assert.ok(overlaps(rec.of("a"), rec.of("b")));
+  assert.ok(!overlaps(rec.of("old"), rec.of("a")) && !overlaps(rec.of("old"), rec.of("b")));
+});
+
+test("a step waiting for another's name lock holds no place in the E2E queue", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t);
+  const rows = [fakeE2e("one", barrier(aux, "one", "other"), { nameLocks: ["x"], seconds: 3 }), fakeE2e("two", "true", { nameLocks: ["x"], seconds: 2 }),
+    fakeE2e("other", barrier(aux, "other", "one"), { seconds: 1 })];
+  const r = await runFake(repo, rows, { t, aux, e2eSlots: 2 });
+  assert.equal(r.result.exitCode, 0, r.out);
+});
+
+test("the E2E queue's length follows the CPU count", () => {
+  assert.deepEqual([4, 8, 16, 24, 32, 64].map(e2eSlotsFor), [1, 1, 1, 2, 3, 4]);
+});
+
+test("every E2E row is told the tree is built, and this branch's scripts skip their builds then", () => {
+  const read = (file) => fs.readFileSync(path.join(repoRoot, file), "utf8");
+  for (const s of STEPS.filter((x) => x.kind === "e2e" && !x.nightlyOnly)) {
+    assert.equal(s.env.ARONIA_E2E_PREBUILT, "1", s.name);
+    assert.ok(!s.exclusive, `${s.name} runs beside others once its script lets it`);
+    assert.ok(s.seconds > 0, `${s.name} has no duration to order it by`);
+  }
+  for (const name of ["m1", "mcp", "sync", "testing", "razor", "sqlite", "cli-dist", "aot"]) {
+    assert.equal(runsAlone(STEPS.find((s) => s.name === `e2e-${name}`), read), null, name);
+  }
+  assert.ok(STEPS.filter((s) => s.nightlyOnly).every((s) => s.exclusive), "stress steps run alone");
+  for (const file of fs.globSync("scripts/*.{sh,mjs}", { cwd: repoRoot }).filter((f) => !f.endsWith(".test.mjs"))) {
+    for (const [, version] of read(file).matchAll(/PLAYWRIGHT_VERSION\s*=\s*"([^"]+)"/g)) assert.equal(version, PLAYWRIGHT_VERSION, file);
+  }
+});
+
+test("a row for part of a script is one line, with what it needs before it", () => {
+  const part = e2eRow("template-part", "e2e-template.sh", [], { needs: ["e2e-template-pack"], env: { ARONIA_E2E_TPL_ONLY: "razor" } });
+  assert.deepEqual(part.deps, ["pnpm-build", "e2e-template-pack"]);
+  assert.equal(part.env.ARONIA_E2E_PREBUILT, "1");
+  assert.deepEqual(part.runs, ["scripts/e2e-template.sh"]);
+});
+
+test("e2e-aot's admin run is nightly's: named when left out, and a pass without it is never a nightly pass", async (t) => {
+  const aot = STEPS.find((s) => s.name === "e2e-aot"), nightly = effectiveStep(aot, { nightly: true });
+  assert.equal(aot.env.ARONIA_E2E_AOT_ADMIN, "0");
+  assert.equal(nightly.env.ARONIA_E2E_AOT_ADMIN, "1");
+  assert.ok(nightly.runs.includes("scripts/e2e-admin.sh") && !aot.runs.includes("scripts/e2e-admin.sh"));
+  assert.ok(nightly.nameLocks.includes("e2e-admin-work"));
+  assert.deepEqual(effectiveStep(nightly, { nightly: true }), nightly);
+  for (const mode of [{ all: true }, { changedFiles: ["scripts/e2e-aot.sh"] }, { only: "e2e-aot" }]) {
+    assert.equal(selectSteps(mode).selected.find((i) => i.step.name === "e2e-aot").step.env.ARONIA_E2E_AOT_ADMIN, "0", JSON.stringify(mode));
+  }
+  assert.equal(selectSteps({ nightly: true }).selected.find((i) => i.step.name === "e2e-aot").step.env.ARONIA_E2E_AOT_ADMIN, "1");
+  const key = (s) => resultKey({ tree: "t", name: s.name, definition: stepDefinition(s, {}), dotnet: "d", node: "n" });
+  assert.notEqual(key(aot), key(nightly));
+
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
+  const fake = { ...aot, command: 'echo "admin=$ARONIA_E2E_AOT_ADMIN"', deps: [], ports: [], runs: [] };
+  const full = await runFake(repo, [fake], { t, aux, sharedDir: shared, mode: "all" });
+  assert.equal(full.result.summary.lastLine, "PASSED (left to nightly: e2e-aot's admin browser run)");
+  assert.deepEqual(full.result.summary.leftOut, ["e2e-aot's admin browser run"]);
+  assert.match(fs.readFileSync(full.result.summaryMdPath, "utf8"), /- left out: e2e-aot's admin browser run/);
+  const only = await runFake(repo, [fake], { t, aux, sharedDir: shared, mode: "only", fresh: true });
+  assert.equal(only.result.summary.lastLine, "PASSED (only: e2e-aot; left to nightly: e2e-aot's admin browser run)");
+  const night = await runFake(repo, [fake], { t, aux, sharedDir: shared, mode: "nightly", nightly: true });
+  assert.ok(!night.out.includes("REUSED"), night.out);
+  assert.equal(night.result.summary.lastLine, "PASSED");
+  assert.match(fs.readFileSync(path.join(night.logsDir, "e2e-aot.log"), "utf8"), /admin=1/);
+  // And the other way round: a nightly pass is not what a full gate runs, so it runs its own.
+  assert.match((await runFake(repo, [fake], { t, aux, sharedDir: shared, mode: "all" })).out, /^PASS   step=e2e-aot/m);
 });

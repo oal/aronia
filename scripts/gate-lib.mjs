@@ -37,13 +37,24 @@ const TEST_ENV = { ARONIA_TEST_STORAGE: null, ARONIA_PROPERTY_ITERATIONS: null, 
 
 // One row helper: every step is a plain step depending on pnpm-build unless options say otherwise.
 const row = (name, command, options = {}) => ({ name, command, deps: ["pnpm-build"], kind: "plain", env: {}, ...options });
-const e2e = (name, script, portEnvs = [], extra = {}) => {
-  const { env, ...rest } = extra;
+// An E2E step runs beside others (runsAlone below). One row is one line:
+//   seconds  about how long it takes; the longest start first, a step others need counting theirs
+//   browser  it drives headless Chromium: the `playwright` step installs that first
+//   needs    other steps it needs (a packing step, say), beside the prelude
+//   runs     the other scripts it runs, so that each of them is asked about ARONIA_E2E_PREBUILT too
+export const e2eRow = (name, script, portEnvs = [], extra = {}) => {
+  const { env, browser, needs = [], runs = [], ...rest } = extra;
   return row(`e2e-${name}`, `scripts/${script}`, {
-    kind: "e2e", exclusive: true, script: `scripts/${script}`, ports: portEnvs.map((e) => (typeof e === "string" ? port(e) : e)),
-    ...rest, env: { ARONIA_E2E_STORAGE: null, ...(env || {}) },
+    kind: "e2e", script: `scripts/${script}`, runs: [`scripts/${script}`, ...runs.map((r) => `scripts/${r}`)],
+    ports: portEnvs.map((e) => (typeof e === "string" ? port(e) : e)), deps: ["pnpm-build", ...(browser ? ["playwright"] : []), ...needs],
+    ...rest, env: { ARONIA_E2E_STORAGE: null, ARONIA_E2E_PREBUILT: "1", ...(env || {}) },
   });
 };
+// The version every script that installs playwright-core pins (gate.test.mjs holds them to it).
+export const PLAYWRIGHT_VERSION = "1.65.0";
+const MCP_PORTS = ["ARONIA_E2E_MCP_PG_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_MCP_OIDC_PORT"];
+const ADMIN_PORTS = ["ARONIA_E2E_ADMIN_PG_PORT", "ARONIA_E2E_ADMIN_CMS_PORT", "ARONIA_E2E_ADMIN_OIDC_PORT",
+  "ARONIA_E2E_ADMIN_WEB_PORT", "ARONIA_E2E_ADMIN_MODEL_PORT"];
 const dotnetTest = (project, sqlite = false) =>
   row(`dotnet-test-${project}${sqlite ? "-sqlite" : ""}`, `dotnet test tests/${project} --no-build`, {
     kind: "dotnet-test", project, dotnetTest: true, propertySuite: project === "Aronia.PropertyTests",
@@ -56,12 +67,17 @@ const timingTest = (project, sqlite = false) => {
     exclusive: true, runSettings: "xUnit.MaxParallelThreads=1" };
 };
 export const TIMING_PACKAGES = ["@aronia-cms/admin", "@aronia-cms/preview", "@aronia-cms/richtext"];
-const NATIVE_CLI = "src/Aronia.Cli/obj/Release/net10.0/linux-x64/native";
+// The AOT publish has folders of its own: its restore would rewrite files in src/ that steps beside it read.
+const CLI_AOT = "artifacts/e2e-build/cli-aot";
+const NATIVE_CLI = `${CLI_AOT}/obj/Aronia.Cli/release_linux-x64/native`;
 
 export const STEPS = [
   row("build", "dotnet restore Aronia.slnx --locked-mode && dotnet build Aronia.slnx --no-restore", { deps: [], kind: "prelude", alwaysRun: true, retryClr: true }),
   row("pnpm-install", "pnpm install --frozen-lockfile", { deps: ["build"], kind: "prelude", alwaysRun: true }),
   row("pnpm-build", "pnpm build", { deps: ["pnpm-install"], kind: "prelude", alwaysRun: true }),
+  // Once, before the steps that would otherwise install into the user's cache at the same time.
+  row("playwright", `source scripts/prebuilt.sh && e2e_playwright "\${XDG_CACHE_HOME:-$HOME/.cache}/aronia/playwright" ${PLAYWRIGHT_VERSION}`,
+    { kind: "prelude", alwaysRun: true }),
   ...TEST_PROJECTS.map((p) => dotnetTest(p)),
   ...STORAGE_SUITES.map((p) => dotnetTest(p, true)),
   row("openapi-current",
@@ -72,37 +88,40 @@ export const STEPS = [
     'dotnet test tests/Aronia.Cli.IntegrationTests --no-build --filter "FullyQualifiedName~DocsTests.The_CLI_reference_is_current|FullyQualifiedName~DocsTests.The_samples_skill_is_current"',
     { kind: "check", dotnetTest: true, requiredTests: ["DocsTests.The_CLI_reference_is_current", "DocsTests.The_samples_skill_is_current"],
       after: "git diff --exit-code -- docs/reference/ samples/.claude/", env: { ...TEST_ENV } }),
-  row("cli-aot-publish", `rm -rf ${NATIVE_CLI} && dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror`, { retryClr: true }),
+  row("cli-aot-publish", `rm -rf ${NATIVE_CLI} && dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror --artifacts-path ${CLI_AOT}`, { retryClr: true }),
   row("codegen-check", "cd samples && dotnet run --no-build --project ../src/Aronia.Cli -- codegen --check --text"),
   // Vitest's timing tests have [timing] in their names; pnpm hands the pattern to each project's vitest, and goes on past a project that fails.
   row("pnpm-test", "pnpm -r --no-bail test -t '^(?!.*\\[timing\\])'"),
   row("storybook", "pnpm --filter @aronia-cms/admin build-storybook"),
-  row("admin-demo-shots", "pnpm --filter @aronia-cms/admin build:demo && scripts/admin-demo-shots.sh"),
+  row("admin-demo-shots", "pnpm --filter @aronia-cms/admin build:demo && scripts/admin-demo-shots.sh", { deps: ["pnpm-build", "playwright"] }),
   row("gate-tests", "node --test scripts/gate.test.mjs", { deps: [] }),
   ...TIMING_SUITES.map(([p, sqlite]) => timingTest(p, sqlite)),
   row("timing-npm", TIMING_PACKAGES.map((p) => `pnpm --filter ${p} exec vitest run --no-file-parallelism -t '\\[timing\\]'`).join(" && "),
     { timing: true, exclusive: true, retryFlaky: true }),
-  e2e("m1", "e2e-m1.sh", ["ARONIA_E2E_PG_PORT", "ARONIA_E2E_CMS_PORT", "ARONIA_E2E_WEB_PORT", "ARONIA_E2E_PROD_PORT",
-    "ARONIA_E2E_PROD_WEB_PORT", "ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT"]),
-  e2e("mcp", "e2e-mcp.sh", ["ARONIA_E2E_MCP_PG_PORT", "ARONIA_E2E_MCP_CMS_PORT", "ARONIA_E2E_MCP_OIDC_PORT"]),
-  e2e("admin", "e2e-admin.sh", ["ARONIA_E2E_ADMIN_PG_PORT", "ARONIA_E2E_ADMIN_CMS_PORT", "ARONIA_E2E_ADMIN_OIDC_PORT",
-    "ARONIA_E2E_ADMIN_WEB_PORT", "ARONIA_E2E_ADMIN_MODEL_PORT"]),
-  e2e("sync", "e2e-sync.sh", ["ARONIA_E2E_SYNC_PG_PORT", "ARONIA_E2E_SYNC_PROD_PORT", "ARONIA_E2E_SYNC_DEV_PORT", "ARONIA_E2E_SYNC_STAGING_PORT"]),
-  e2e("testing", "e2e-testing.sh", ["ARONIA_E2E_TESTING_PG_PORT", "ARONIA_E2E_TESTING_CMS_PORT", "ARONIA_E2E_TESTING_WEB_PORT"]),
-  e2e("razor", "e2e-razor.sh", ["ARONIA_E2E_RAZOR_PG_PORT", "ARONIA_E2E_RAZOR_PORT", "ARONIA_E2E_RAZOR_SITE_PORT", "ARONIA_E2E_RAZOR_WEB_PORT"]),
-  e2e("cli-dist", "e2e-cli-dist.sh"),
-  e2e("sqlite", "e2e-sqlite.sh", ["ARONIA_E2E_SQLITE_CMS_PORT", "ARONIA_E2E_SQLITE_OTHER_PORT", "ARONIA_E2E_SQLITE_WEB_PORT",
-    "ARONIA_E2E_SQLITE_HOOK_PORT", "ARONIA_E2E_SQLITE_PG_PORT"]),
-  e2e("efcore", "e2e-efcore.sh", ["ARONIA_E2E_EF_PG_PORT", "ARONIA_E2E_EF_CMS_PORT"]),
-  e2e("efcore-sqlite", "e2e-efcore.sh", ["ARONIA_E2E_EF_SQLITE_CMS_PORT"], { env: { ARONIA_E2E_STORAGE: "sqlite" } }),
-  e2e("template", "e2e-template.sh", [], { command: TEMPLATE_COMMAND, ports: templatePorts, nameLocks: ["e2e-template"] }),
-  e2e("template-sqlite", "e2e-template.sh", [], {
-    command: TEMPLATE_COMMAND, env: { ARONIA_E2E_STORAGE: "sqlite", ARONIA_E2E_TPL_ONLY: "razor" },
+  e2eRow("m1", "e2e-m1.sh", ["ARONIA_E2E_PG_PORT", "ARONIA_E2E_CMS_PORT", "ARONIA_E2E_WEB_PORT", "ARONIA_E2E_PROD_PORT",
+    "ARONIA_E2E_PROD_WEB_PORT", "ARONIA_E2E_HOOK_PORT", "ARONIA_E2E_CACHE_PORT"], { seconds: 100, browser: true }),
+  e2eRow("mcp", "e2e-mcp.sh", MCP_PORTS, { seconds: 30 }),
+  // e2e-aot.sh runs e2e-admin.sh nightly, into the same folders under artifacts/: the name lock keeps the two apart.
+  e2eRow("admin", "e2e-admin.sh", ADMIN_PORTS, { seconds: 950, browser: true, nameLocks: ["e2e-admin-work"] }),
+  e2eRow("sync", "e2e-sync.sh", ["ARONIA_E2E_SYNC_PG_PORT", "ARONIA_E2E_SYNC_PROD_PORT", "ARONIA_E2E_SYNC_DEV_PORT", "ARONIA_E2E_SYNC_STAGING_PORT"], { seconds: 90 }),
+  e2eRow("testing", "e2e-testing.sh", ["ARONIA_E2E_TESTING_PG_PORT", "ARONIA_E2E_TESTING_CMS_PORT", "ARONIA_E2E_TESTING_WEB_PORT"], { seconds: 50, browser: true }),
+  e2eRow("razor", "e2e-razor.sh", ["ARONIA_E2E_RAZOR_PG_PORT", "ARONIA_E2E_RAZOR_PORT", "ARONIA_E2E_RAZOR_SITE_PORT", "ARONIA_E2E_RAZOR_WEB_PORT"], { seconds: 200, browser: true }),
+  e2eRow("cli-dist", "e2e-cli-dist.sh", [], { seconds: 45 }),
+  e2eRow("sqlite", "e2e-sqlite.sh", ["ARONIA_E2E_SQLITE_CMS_PORT", "ARONIA_E2E_SQLITE_OTHER_PORT", "ARONIA_E2E_SQLITE_WEB_PORT",
+    "ARONIA_E2E_SQLITE_HOOK_PORT", "ARONIA_E2E_SQLITE_PG_PORT"], { seconds: 100 }),
+  e2eRow("efcore", "e2e-efcore.sh", ["ARONIA_E2E_EF_PG_PORT", "ARONIA_E2E_EF_CMS_PORT"], { seconds: 170 }),
+  e2eRow("efcore-sqlite", "e2e-efcore.sh", ["ARONIA_E2E_EF_SQLITE_CMS_PORT"], { seconds: 110, env: { ARONIA_E2E_STORAGE: "sqlite" } }),
+  e2eRow("template", "e2e-template.sh", [], { seconds: 580, browser: true, command: TEMPLATE_COMMAND, ports: templatePorts, nameLocks: ["e2e-template"] }),
+  e2eRow("template-sqlite", "e2e-template.sh", [], {
+    seconds: 180, browser: true, command: TEMPLATE_COMMAND, env: { ARONIA_E2E_STORAGE: "sqlite", ARONIA_E2E_TPL_ONLY: "razor" },
     ports: templatePorts, nameLocks: ["e2e-template"],
   }),
-  e2e("aot", "e2e-aot.sh", ["ARONIA_E2E_AOT_PG_PORT", "ARONIA_E2E_AOT_CMS_PORT", "ARONIA_E2E_MCP_PG_PORT", "ARONIA_E2E_MCP_CMS_PORT",
-    "ARONIA_E2E_MCP_OIDC_PORT", "ARONIA_E2E_ADMIN_PG_PORT", "ARONIA_E2E_ADMIN_CMS_PORT", "ARONIA_E2E_ADMIN_OIDC_PORT",
-    "ARONIA_E2E_ADMIN_WEB_PORT", "ARONIA_E2E_ADMIN_MODEL_PORT"]),
+  // The admin's browser run on the native binary is nightly's (effectiveStep).
+  e2eRow("aot", "e2e-aot.sh", ["ARONIA_E2E_AOT_PG_PORT", "ARONIA_E2E_AOT_CMS_PORT", ...MCP_PORTS, ...ADMIN_PORTS], {
+    seconds: 250, browser: true, runs: ["e2e-mcp.sh"], env: { ARONIA_E2E_AOT_ADMIN: "0" },
+    nightly: { env: { ARONIA_E2E_AOT_ADMIN: "1" }, runs: ["scripts/e2e-admin.sh"], nameLocks: ["e2e-admin-work"] },
+    nightlyPart: "e2e-aot's admin browser run",
+  }),
   row("stress-load", "scripts/stress/stress.sh load", { kind: "e2e", exclusive: true, nightlyOnly: true, script: "scripts/stress/stress.sh",
     ports: [port("STRESS_PG_PORT"), port("STRESS_CMS_PORT"), port("STRESS_RECEIVER_PORT")] }),
   row("stress-upgrade", "scripts/stress/upgrade.sh", { kind: "e2e", exclusive: true, nightlyOnly: true, script: "scripts/stress/upgrade.sh",
@@ -161,8 +180,8 @@ export const SELECTION_ROWS = [
   [/^scripts\/pack-cli-npm\.mjs$/, ["e2e-cli-dist"], "CLI packaging helper"],
   [/^scripts\/pack-npm\.mjs$/, ["e2e-cli-dist", "e2e-template", "e2e-template-sqlite"], "npm packaging helper"],
   [/^scripts\/packaging\.mjs$/, ["e2e-cli-dist"], "packaging helper"],
-  [/^scripts\/build-retry\.sh$/, ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
-    "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", "e2e-template", "e2e-template-sqlite", "e2e-aot"], "build retry helper"],
+  [/^scripts\/(build-retry|prebuilt)\.sh$/, ["e2e-m1", "e2e-mcp", "e2e-admin", "e2e-sync", "e2e-testing", "e2e-razor", "e2e-cli-dist",
+    "e2e-sqlite", "e2e-efcore", "e2e-efcore-sqlite", "e2e-template", "e2e-template-sqlite", "e2e-aot"], "E2E shell helpers"],
   [/^scripts\/admin-demo-shots\.(sh|mjs)$/, ["admin-demo-shots"], "demo shots helper"],
 ];
 export const isEverythingPath = (p) => /^(Directory\.[^/]+|global\.json|nuget\.config|[^/]+\.slnx|pnpm-lock\.yaml|pnpm-workspace\.yaml|package\.json|tsconfig\.base\.json|src\/EmbeddedUi\.targets|scripts\/build-embedded-ui\.mjs|scripts\/gate.*)$/i.test(p);
@@ -171,8 +190,29 @@ const NOT_PROSE = /^docs\/(reference|openapi)\//;
 const DOC_STEPS = new Set(["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Cli.IntegrationTests",
   "dotnet-test-Aronia.Razor.Tests", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"]);
 const ADMIN_USES = /^packages\/(admin|client|react|richtext|preview)\//;
-export const effectiveStep = (step, { nightly = false } = {}) =>
-  nightly && step.kind === "dotnet-test" ? { ...step, env: { ...step.env, ARONIA_PROPERTY_ITERATIONS: "300" } } : step;
+/** What nightly adds to a step: longer property runs, and the parts a row keeps for it (`nightly`). Applying it twice gives the same. */
+export function effectiveStep(step, { nightly = false } = {}) {
+  if (!nightly) return step;
+  if (step.kind === "dotnet-test") return { ...step, env: { ...step.env, ARONIA_PROPERTY_ITERATIONS: "300" } };
+  if (!step.nightly) return step;
+  const { env = {}, runs = [], nameLocks = [] } = step.nightly;
+  const union = (a, b) => [...new Set([...(a || []), ...b])];
+  return { ...step, env: { ...step.env, ...env }, runs: union(step.runs, runs), nameLocks: union(step.nameLocks, nameLocks), nightlyPart: null, nightly: null };
+}
+// A script shares the tree once it reads ARONIA_E2E_PREBUILT, itself or through scripts/prebuilt.sh.
+const READS_PREBUILT = /\$\{?ARONIA_E2E_PREBUILT\b|^source "\$ROOT\/scripts\/prebuilt\.sh"/m;
+/**
+ * Why a step must not run beside another of its gate, or null: it times something (`exclusive`), or it is an E2E script that would
+ * still build into the tree the others read.
+ */
+export function runsAlone(step, readFile) {
+  if (step.exclusive) return "exclusive";
+  if (step.kind !== "e2e") return null;
+  const builds = (step.runs || []).find((file) => !READS_PREBUILT.test(readFile(file)));
+  return builds ? `${builds} doesn't read ARONIA_E2E_PREBUILT, so it builds into the tree others read` : null;
+}
+/** How many E2E steps run at once: each takes 15 to 30 % of a 32-thread machine, beside three suites that take half of it. */
+export const e2eSlotsFor = (cpus) => Math.max(1, Math.min(4, Math.floor(cpus / 10)));
 const sortDeep = (v) => Array.isArray(v) ? v.map(sortDeep)
   : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortDeep(v[k])])) : v;
 /** The arguments a .NET test step adds: its own filter and a retry's together, and what goes to the runner itself last. */

@@ -11,6 +11,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 WORK="$ROOT/artifacts/e2e-cli-dist"
 VERSION="0.1.0-e2e.$(date +%s)"
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
@@ -26,7 +27,10 @@ mkdir -p "$WORK/bin/linux-x64" "$WORK/dist" "$WORK/npm" "$WORK/project"
 cd "$ROOT"
 
 step "Native AOT publish for linux-x64 ($VERSION)"
-build_retry "$ROOT" "$WORK/publish.log" bash -c 'rm -rf src/Aronia.Cli/obj/Release/net10.0/linux-x64/native && exec dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror -p:Version="$1" -o "$2"' _ "$VERSION" "$WORK/publish" \
+publish_args cli-dist
+NATIVE=src/Aronia.Cli/obj/Release/net10.0/linux-x64/native
+if prebuilt; then NATIVE=artifacts/e2e-build/cli-dist/obj/Aronia.Cli/release_linux-x64/native; fi
+build_retry "$ROOT" "$WORK/publish.log" bash -c 'rm -rf "$1" && exec dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror -p:Version="$2" -o "$3" "${@:4}"' _ "$NATIVE" "$VERSION" "$WORK/publish" "${PUBLISH_ARGS[@]}" \
   || { tail -30 "$WORK/publish.log" >&2; fail "the native AOT publish failed"; }
 git diff --quiet -- src/Aronia.Cli/packages.lock.json src/Aronia.Cli/packages.aot.lock.json || fail "the publish changed a lock file"
 [[ "$("$WORK/publish/aronia" --version)" == "$VERSION"* ]] || fail "the binary doesn't report $VERSION"
@@ -39,9 +43,23 @@ tar -C "$WORK/publish" -czf "$WORK/dist/aronia-$VERSION-linux-x64.tar.gz" aronia
 ok "archived with LICENSE and its SHA-256"
 
 step "npm: the aronia-cms wrapper and @aronia-cms/cli-linux-x64, installed from tarballs; npx aronia-cms"
-pnpm install --frozen-lockfile >"$WORK/pnpm.log" 2>&1 && pnpm --filter aronia-cms build >>"$WORK/pnpm.log" 2>&1 || { tail -20 "$WORK/pnpm.log" >&2; fail "building the wrapper failed"; }
+# pack-npm.mjs stamps the version into packages/*/package.json and restores them afterwards. Other steps read those files
+# (and the gate fails a run that sees the tree change), so beside them it packs a copy of the workspace.
+PACK_ROOT="$ROOT"
+if prebuilt; then
+  require_built packages/aronia-cms/dist/platform.js
+  PACK_ROOT="$WORK/workspace"
+  mkdir -p "$PACK_ROOT/scripts"
+  cp scripts/pack-npm.mjs "$PACK_ROOT/scripts/"
+  # Not what other steps write under packages/ meanwhile. pnpm's links in node_modules are relative, so they hold in the copy.
+  tar --exclude=storybook-static --exclude=.vite --exclude=.vite-temp --exclude=test-results -cf - package.json pnpm-workspace.yaml pnpm-lock.yaml LICENSE packages \
+    | tar -xf - -C "$PACK_ROOT"
+  ln -s "$ROOT/node_modules" "$PACK_ROOT/node_modules"
+else
+  pnpm install --frozen-lockfile >"$WORK/pnpm.log" 2>&1 && pnpm --filter aronia-cms build >>"$WORK/pnpm.log" 2>&1 || { tail -20 "$WORK/pnpm.log" >&2; fail "building the wrapper failed"; }
+fi
 node scripts/pack-cli-npm.mjs "$VERSION" "$WORK/bin" "$WORK/npm" >"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing the platform package failed"; }
-node scripts/pack-npm.mjs "$VERSION" "$WORK/npm-all" >>"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing the wrapper failed"; }
+node "$PACK_ROOT/scripts/pack-npm.mjs" "$VERSION" "$WORK/npm-all" >>"$WORK/pack.log" 2>&1 || { cat "$WORK/pack.log" >&2; fail "packing the wrapper failed"; }
 git diff --quiet -- packages || fail "packing changed a tracked package.json"
 WRAPPER="$WORK/npm-all/aronia-cms-$VERSION.tgz"
 PLATFORM="$WORK/npm/aronia-cms-cli-linux-x64-$VERSION.tgz"

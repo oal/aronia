@@ -17,6 +17,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 CMS_PORT="${ARONIA_E2E_SQLITE_CMS_PORT:-5206}"
 OTHER_PORT="${ARONIA_E2E_SQLITE_OTHER_PORT:-5207}"
 WEB_PORT="${ARONIA_E2E_SQLITE_WEB_PORT:-3206}"
@@ -133,13 +134,19 @@ rm -rf "$WORK"
 mkdir -p "$WORK/data"
 cd "$ROOT"
 
-step "Publishing the sample host (Release), and building the CLI and the front end"
-build_retry "$ROOT" "$WORK/publish.log" dotnet publish samples/Example.Cms -c Release -o "$WORK/host" -nologo -v q \
+step "Publishing the sample host (Release)"
+publish_args sqlite
+build_retry "$ROOT" "$WORK/publish.log" dotnet publish samples/Example.Cms -c Release -o "$WORK/host" "${PUBLISH_ARGS[@]}" -nologo -v q \
   || { tail -30 "$WORK/publish.log" >&2; fail "the publish failed"; }
-build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
-  || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
-pnpm install --frozen-lockfile --silent
-pnpm --filter "./packages/*" build >"$WORK/web-build.log" 2>&1 && pnpm --filter example-web build >>"$WORK/web-build.log" 2>&1 || { tail -40 "$WORK/web-build.log" >&2; fail "the front end didn't build"; }
+if prebuilt; then
+  require_built src/Aronia.Cli/bin/Debug/net10.0/aronia.dll samples/web/dist/server/server.js
+else
+  step "Building the CLI and the front end"
+  build_retry "$ROOT" "$WORK/cli-build.log" dotnet build src/Aronia.Cli -nologo -v q -clp:ErrorsOnly \
+    || { cat "$WORK/cli-build.log" >&2; fail "the CLI didn't build"; }
+  pnpm install --frozen-lockfile --silent
+  pnpm --filter "./packages/*" build >"$WORK/web-build.log" 2>&1 && pnpm --filter example-web build >>"$WORK/web-build.log" 2>&1 || { tail -40 "$WORK/web-build.log" >&2; fail "the front end didn't build"; }
+fi
 ok "built"
 
 step "Starting it in Production on data/aronia.db"
