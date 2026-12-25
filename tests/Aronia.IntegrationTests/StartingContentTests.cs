@@ -1,5 +1,9 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Aronia.AspNetCore;
+using Aronia.Hosting;
+using Aronia.TestStorage;
+using Microsoft.Extensions.DependencyInjection;
 using Argon = Aronia.Operations.Access;
 using Aronia.Operations;
 using Aronia.Operations.Entries;
@@ -287,11 +291,88 @@ public sealed class StartingContentTests
     }
 
     [Fact]
-    public async Task A_host_refuses_to_start_when_a_manifest_starting_content_is_invalid()
+    public async Task A_host_refuses_to_start_when_its_own_model_starting_content_is_invalid()
     {
         EditedModel.Use(manifest => SchemaPlanTests.Type(manifest, "starter")["startingContent"] = new JsonObject { ["nope"] = "x" });
-        var error = await Assert.ThrowsAnyAsync<Exception>(() => EditedModel.StartAsync());
-        Assert.Contains("has no field 'nope'", error.ToString(), StringComparison.Ordinal);
+        var error = await Assert.ThrowsAsync<AroniaStartupException>(() => EditedModel.StartAsync());
+        Assert.Contains("'starter'", error.Message, StringComparison.Ordinal);
+        Assert.Contains("/nope", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_host_refuses_to_start_when_its_starting_content_exceeds_the_configured_rich_text_limit()
+    {
+        var error = await Assert.ThrowsAsync<AroniaStartupException>(() => Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:RichText:MaxNodes"] = "2",
+        }));
+        Assert.Contains("rich text", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Records a stored applied manifest whose starting content this version refuses (a later Aronia could write it).</summary>
+    private static async Task StoreUnsupportedAppliedManifestAsync(AroniaTestHost host)
+    {
+        var bad = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
+        SchemaPlanTests.Type(bad, "starter")["startingContent"] = new JsonObject { ["summary"] = 123 };
+        bad["hash"] = "sha256:unsupported-starting";
+        await Database.ExecuteAsync(host,
+            "INSERT INTO aronia.schema_revisions (id, number, hash, manifest, plan, applied_at, applied_by) SELECT gen_random_uuid(), 2, 'sha256:unsupported-starting', $1::jsonb, '{}', now(), applied_by FROM aronia.schema_revisions WHERE number = 1",
+            bad.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_running_host_keeps_serving_and_creating_when_the_stored_manifest_has_starting_content_it_refuses()
+    {
+        await using var host = await Hosts.StartAsync();
+        await StoreUnsupportedAppliedManifestAsync(host);
+        await RunningHostTests.FollowAsync(host);
+        Assert.True(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+        Assert.Equal(HttpStatusCode.OK, await RunningHostTests.HealthAsync(host, "ready"));
+
+        var created = await host.Authoring.PostJson("entries", CreateStarter());
+        created.Expect(HttpStatusCode.Created);
+        var id = (string)created.Json["entry"]!["id"]!;
+        Assert.Equal("Starting summary", (string?)created.Json["entry"]!["fields"]!["summary"]);
+        var read = await host.Authoring.GetJson($"entries/{id}");
+        read.Expect(HttpStatusCode.OK);
+        Assert.Equal("Starting tagline", (string?)read.Json["fields"]!["tagline"]);
+    }
+
+    [Fact]
+    public async Task Schema_plan_and_apply_do_not_check_a_stored_manifest_starting_content()
+    {
+        await using var host = await Hosts.StartAsync();
+        await StoreUnsupportedAppliedManifestAsync(host);
+        (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.OK, await RunningHostTests.HealthAsync(host, "ready"));
+    }
+
+    [Fact]
+    public async Task A_restart_goes_on_when_the_stored_manifest_has_starting_content_this_version_refuses()
+    {
+        await using var host = await Hosts.StartAsync();
+        await StoreUnsupportedAppliedManifestAsync(host);
+        var restarted = await host.RestartAsync();
+        Assert.Equal(HttpStatusCode.OK, await RunningHostTests.HealthAsync(restarted, "ready"));
+        var created = await restarted.Authoring.PostJson("entries", CreateStarter());
+        created.Expect(HttpStatusCode.Created);
+        Assert.Equal("Starting summary", (string?)created.Json["entry"]!["fields"]!["summary"]);
+    }
+
+    [Fact]
+    public async Task A_site_only_host_starts_when_the_stored_manifest_has_starting_content_this_version_refuses()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses.");
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            cms.Services.AddSingleton(new RenderedSite("main"));
+        });
+        await StoreUnsupportedAppliedManifestAsync(host);
+        await using var site = await host.StartReplicaAsync(new Dictionary<string, string?> { ["Aronia:Roles"] = "site" });
+        using var client = new HttpClient(site.CreateHandler()) { BaseAddress = new Uri("http://localhost") };
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/__aronia/health/ready", Ct)).StatusCode);
     }
 
     [Fact]

@@ -140,7 +140,7 @@ internal sealed record TypeModel(
     EquatableArray<string> Visibility = default,
     bool WriteMode = false,
     bool IsRecord = false,
-    string? StartingContent = null,
+    JObject? StartingContent = null,
     LocationInfo? StartingContentLocation = null,
     EquatableArray<StartingContentSite> StartingContentSites = default)
 {
@@ -530,7 +530,7 @@ internal static class ModelParser
             Visibility: visibility.ToEquatableArray(),
             WriteMode: writeMode,
             IsRecord: type.IsRecord,
-            StartingContent: startingContent.Json,
+            StartingContent: startingContent.Content,
             StartingContentLocation: startingContent.Location,
             StartingContentSites: startingContent.Sites);
     }
@@ -1635,6 +1635,12 @@ internal static class ModelParser
         if (context.Objects.TryGetValue(fullName, out var known))
         {
             return known;
+        }
+        if (type.GetMembers("StartingContent").FirstOrDefault(m => m.IsStatic) is { } starting)
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent,
+                starting.Locations.FirstOrDefault() ?? usedAt, type.Name,
+                "a plain object has no entries; put StartingContent on the entry or page type that holds it"));
         }
 
         var constructible = !type.IsAbstract && !type.IsStatic &&

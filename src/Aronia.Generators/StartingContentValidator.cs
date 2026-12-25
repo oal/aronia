@@ -15,121 +15,10 @@ namespace Aronia.Generators;
 /// </summary>
 internal static class StartingContentValidator
 {
-    private static readonly HashSet<string> ImpliedNodes = new(StringComparer.Ordinal)
-        { "text", "listItem", "tableRow", "tableHeader", "tableCell", "component" };
-
-    private static readonly HashSet<string> KnownNodes = new(StringComparer.Ordinal)
-    {
-        "doc", "paragraph", "heading", "bulletList", "orderedList", "listItem", "blockquote", "codeBlock", "horizontalRule",
-        "table", "tableRow", "tableHeader", "tableCell", "hardBreak", "text", "component",
-    };
-
-    private static readonly HashSet<string> KnownMarks = new(StringComparer.Ordinal)
-        { "bold", "italic", "underline", "strike", "code", "subscript", "superscript", "link" };
-
-    /// <summary>
-    /// The starting content as the manifest keeps it: component keys, list item keys and rich-text component keys removed,
-    /// since each entry gets fresh ones when it is created.
-    /// </summary>
-    public static string Clean(TypeModel type, IReadOnlyList<TypeModel> types, IReadOnlyList<ObjectModel> objects)
-    {
-        if (type.StartingContent is null)
-        {
-            return type.StartingContent!;
-        }
-        try
-        {
-            if (JsonReader.Parse(type.StartingContent) is not JObject content)
-            {
-                return type.StartingContent;
-            }
-            var typesByKey = types.GroupBy(t => t.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-            var objectsByFullName = objects.GroupBy(o => o.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-
-            void StripFields(IEnumerable<FieldModel> fields, JObject values)
-            {
-                foreach (var field in fields)
-                {
-                    if (!values.TryGet(field.Key, out var value) || value is null)
-                    {
-                        continue;
-                    }
-                    switch (field.Kind)
-                    {
-                        case "component" when value is JObject component:
-                            StripComponent(component);
-                            break;
-                        case "components" when value is JArray components:
-                            foreach (var item in components.Items.OfType<JObject>())
-                            {
-                                StripComponent(item);
-                            }
-                            break;
-                        case "object" when value is JObject obj && field.ObjectName is { } objectName && objectsByFullName.TryGetValue(objectName, out var objectModel):
-                            StripFields(objectModel.Fields, obj);
-                            break;
-                        case "objects" when value is JArray items && field.ObjectName is { } itemObjectName && objectsByFullName.TryGetValue(itemObjectName, out var itemObject):
-                            foreach (var item in items.Items.OfType<JObject>())
-                            {
-                                item.Remove("key");
-                                if (item.TryGet("fields", out var itemFields) && itemFields is JObject given)
-                                {
-                                    StripFields(itemObject.Fields, given);
-                                }
-                            }
-                            break;
-                        case "richText" when value is JObject doc:
-                            StripRichText(doc);
-                            break;
-                    }
-                }
-            }
-
-            void StripComponent(JObject component)
-            {
-                component.Remove("key");
-                if (component.TryGet("type", out var typeNode) && typeNode is JString typeKey
-                    && typesByKey.TryGetValue(typeKey.Value, out var componentType)
-                    && component.TryGet("fields", out var fieldsNode) && fieldsNode is JObject fields)
-                {
-                    StripFields(componentType.Fields, fields);
-                }
-            }
-
-            void StripRichText(JObject doc)
-            {
-                if (doc.TryGet("content", out var contentNode) && contentNode is JArray blocks)
-                {
-                    foreach (var block in blocks.Items.OfType<JObject>())
-                    {
-                        if (block.TryGet("type", out var typeNode) && typeNode is JString { Value: "component" }
-                            && block.TryGet("attrs", out var attrsNode) && attrsNode is JObject attrs)
-                        {
-                            attrs.Remove("key");
-                            if (attrs.TryGet("componentType", out var componentTypeNode) && componentTypeNode is JString componentKey
-                                && typesByKey.TryGetValue(componentKey.Value, out var componentType)
-                                && attrs.TryGet("fields", out var fieldsNode) && fieldsNode is JObject fields)
-                            {
-                                StripFields(componentType.Fields, fields);
-                            }
-                        }
-                    }
-                }
-            }
-
-            StripFields(type.Fields, content);
-            return content.Render();
-        }
-        catch (FormatException)
-        {
-            return type.StartingContent;
-        }
-    }
-
     public static void Validate(TypeModel type, IReadOnlyList<TypeModel> types, IReadOnlyList<ObjectModel> objects, IReadOnlyList<EnumModel> enums,
         List<Diagnostic> diagnostics)
     {
-        if (type.StartingContent is null)
+        if (type.StartingContent is not { } content)
         {
             return;
         }
@@ -149,22 +38,6 @@ internal static class StartingContentValidator
             Report("", "a component type that isn't standalone can't have starting content (it lives inside entries, not as one)");
             return;
         }
-        JNode parsed;
-        try
-        {
-            parsed = JsonReader.Parse(type.StartingContent);
-        }
-        catch (FormatException ex)
-        {
-            Report("", $"the JSON {ex.Message}");
-            return;
-        }
-        if (parsed is not JObject content)
-        {
-            Report("", "must be a JSON object of field values");
-            return;
-        }
-
         var typesByKey = types.GroupBy(t => t.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var objectsByFullName = objects.GroupBy(o => o.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var enumsByFullName = enums.GroupBy(e => e.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -283,11 +156,11 @@ internal static class StartingContentValidator
                     }
                     else if (decimal.TryParse(value is JString decimalText ? decimalText.Value : ((JNumber)value).Raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
                     {
-                        if (field.Minimum is { } minDecimal && exact < (decimal)minDecimal)
+                        if (field.Minimum is { } minDecimal && CompareDecimal(exact, minDecimal) < 0)
                         {
                             Report(path, $"is {(value is JString d ? d.Value : ((JNumber)value).Raw)}; the minimum is {minDecimal.ToString(CultureInfo.InvariantCulture)}");
                         }
-                        if (field.Maximum is { } maxDecimal && exact > (decimal)maxDecimal)
+                        if (field.Maximum is { } maxDecimal && CompareDecimal(exact, maxDecimal) > 0)
                         {
                             Report(path, $"is {(value is JString d2 ? d2.Value : ((JNumber)value).Raw)}; the maximum is {maxDecimal.ToString(CultureInfo.InvariantCulture)}");
                         }
@@ -393,6 +266,22 @@ internal static class StartingContentValidator
                     }
                     break;
                 }
+            }
+        }
+
+        static int CompareDecimal(decimal value, double bound)
+        {
+            if (double.IsNaN(bound))
+            {
+                return 0;
+            }
+            try
+            {
+                return value.CompareTo((decimal)bound);
+            }
+            catch (OverflowException)
+            {
+                return bound < 0 ? 1 : -1;
             }
         }
 
@@ -557,143 +446,14 @@ internal static class StartingContentValidator
 
         void CheckRichText(TypeModel owner, FieldModel field, JNode value, string path)
         {
-            if (value is JObject wrapper && wrapper.Properties.Count == 1 && wrapper.TryGet("$markdown", out var markdown))
+            if (value is not JObject wrapper || wrapper.Count != 1 || !wrapper.TryGet("$markdown", out var markdown) || markdown is not JString md)
             {
-                if (markdown is not JString md)
-                {
-                    Report(path + "/$markdown", "must be Markdown as a string");
-                }
-                else if (md.Value.Length > 200_000)
-                {
-                    Report(path + "/$markdown", $"is {md.Value.Length:N0} characters of Markdown; at most 200000 are taken in one value");
-                }
+                Report(path, "must be Markdown, written as { \"$markdown\": \"…\" }");
                 return;
             }
-            if (value is not JObject doc)
+            if (md.Value.Length > 200_000)
             {
-                Report(path, "must be a rich-text document: an object with \"type\": \"doc\"");
-                return;
-            }
-            if (doc.TryGet("type", out var docType) && docType is JString t && t.Value == "doc")
-            {
-                if (!doc.TryGet("attrs", out var attrs) || attrs is not JObject attrsObj
-                    || !attrsObj.TryGet("schemaVersion", out var version) || version is not JNumber v || v.AsDouble != 1)
-                {
-                    Report(path + "/attrs", "must be { \"schemaVersion\": 1 }");
-                }
-            }
-            else
-            {
-                Report(path + "/type", "must have \"type\": \"doc\" at the top");
-            }
-            void CheckNode(JNode node, string at, bool topLevel)
-            {
-                if (node is not JObject obj)
-                {
-                    Report(at, "must be a node object");
-                    return;
-                }
-                var nodeType = obj.TryGet("type", out var typeNode) && typeNode is JString s ? s.Value : null;
-                if (nodeType is null)
-                {
-                    Report(at + "/type", "must be a node type");
-                    return;
-                }
-                if (!KnownNodes.Contains(nodeType))
-                {
-                    Report(at, $"contains the node type '{nodeType}', which the rich-text schema doesn't allow");
-                    return;
-                }
-                if (field.AllowDeclared && nodeType != "doc" && !ImpliedNodes.Contains(nodeType) && !field.AllowedNodes.Any(n => n == nodeType))
-                {
-                    Report(at, $"can't contain '{nodeType}' nodes; the field allows {(field.AllowedNodes.Count == 0 ? "no block nodes" : string.Join(", ", field.AllowedNodes))}");
-                }
-                if (nodeType == "component")
-                {
-                    if (!topLevel)
-                    {
-                        Report(at, "has an embedded component inside another node; components go at the top level of the document");
-                        return;
-                    }
-                    if (obj.TryGet("attrs", out var attrsNode) && attrsNode is JObject attrs)
-                    {
-                        if (attrs.Contains("ref") || attrs.TryGet("sys", out var sys) && sys is JObject sysObj && sysObj.Contains("ref"))
-                        {
-                            Report(at + "/attrs", "a shared component is a reference, and references aren't supported in starting content");
-                            return;
-                        }
-                        if (!attrs.TryGet("componentType", out var typeValue) || typeValue is not JString componentKey)
-                        {
-                            Report(at + "/attrs/componentType", "must name a component type");
-                        }
-                        else if (!field.TargetKeys.Any(k => k == componentKey.Value) || !typesByKey.TryGetValue(componentKey.Value, out var componentType))
-                        {
-                            Report(at + "/attrs/componentType", $"doesn't allow the component type '{componentKey.Value}'; the field allows: {(field.TargetKeys.Count == 0 ? "none" : string.Join(", ", field.TargetKeys))}");
-                        }
-                        else if (attrs.TryGet("fields", out var componentFields) && componentFields is JObject given)
-                        {
-                            CheckFields(componentType, componentType.Fields, given, at + "/attrs/fields");
-                        }
-                    }
-                    else
-                    {
-                        Report(at + "/attrs", "a component node needs attrs { \"componentType\", \"fields\" }");
-                    }
-                }
-                if (obj.TryGet("marks", out var marksNode))
-                {
-                    if (marksNode is not JArray marks)
-                    {
-                        Report(at + "/marks", "must be a list of marks");
-                    }
-                    else
-                    {
-                        for (var i = 0; i < marks.Count; i++)
-                        {
-                            var markAt = $"{at}/marks/{i}";
-                            if (marks[i] is not JObject mark || !mark.TryGet("type", out var markType) || markType is not JString markKey)
-                            {
-                                Report(markAt, "must be a mark object with a \"type\"");
-                                continue;
-                            }
-                            if (!KnownMarks.Contains(markKey.Value))
-                            {
-                                Report(markAt, $"contains the mark '{markKey.Value}', which the rich-text schema doesn't allow");
-                                continue;
-                            }
-                            if (field.AllowDeclared && !field.AllowedMarks.Any(m => m == markKey.Value))
-                            {
-                                Report(markAt, $"can't contain '{markKey.Value}' marks; the field allows {(field.AllowedMarks.Count == 0 ? "no marks" : string.Join(", ", field.AllowedMarks))}");
-                            }
-                            if (markKey.Value == "link" && mark.TryGet("attrs", out var linkAttrs) && linkAttrs is JObject link)
-                            {
-                                if (link.TryGet("kind", out var kind) && kind is JString k && k.Value == "internal" || link.Contains("ref"))
-                                {
-                                    Report(markAt, "an internal link is a reference, and references aren't supported in starting content");
-                                }
-                            }
-                        }
-                    }
-                }
-                if (obj.TryGet("content", out var contentNode))
-                {
-                    if (contentNode is not JArray children)
-                    {
-                        Report(at + "/content", "must be a list of nodes");
-                        return;
-                    }
-                    for (var i = 0; i < children.Count; i++)
-                    {
-                        CheckNode(children[i], $"{at}/content/{i}", topLevel: false);
-                    }
-                }
-            }
-            if (doc.TryGet("content", out var blocks) && blocks is JArray list)
-            {
-                for (var i = 0; i < list.Count; i++)
-                {
-                    CheckNode(list[i], $"{path}/content/{i}", topLevel: true);
-                }
+                Report(path + "/$markdown", $"is {md.Value.Length:N0} characters of Markdown; at most 200,000 are taken in one value");
             }
         }
     }

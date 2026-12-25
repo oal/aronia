@@ -68,6 +68,13 @@ public sealed class StartingContentTests
         return ContentSchema.Parse(manifest.ToJsonString());
     }
 
+    private static ContentSchema Checked(string startingContent, string type = "article", string? nodes = null, string? marks = null, int? maxNodes = null)
+    {
+        var schema = Parse(startingContent, type, nodes, marks);
+        StartingContentCheck.Check(schema, maxNodes is { } limit ? new RichTextOptions { MaxNodes = limit } : null);
+        return schema;
+    }
+
     private static string RepositoryRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
@@ -125,6 +132,16 @@ public sealed class StartingContentTests
     }
 
     [Fact]
+    public void Parsing_a_manifest_does_not_run_the_starting_content_check()
+    {
+        // A stored/applied manifest may hold starting content this version refuses; only the host's own model is checked, once, at startup.
+        var schema = Parse("""{ "short": "123456" }""");
+        Assert.NotNull(schema.FindType("article")!.Manifest.StartingContent);
+        var error = Assert.Throws<InvalidManifestException>(() => StartingContentCheck.Check(schema));
+        Assert.Contains("the maximum is 5", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Refuses_starting_content_the_generator_refuses_with_the_same_rule()
     {
         var path = Path.Combine(RepositoryRoot(), "tests", "fixtures", "starting-content", "cases.json");
@@ -135,7 +152,7 @@ public sealed class StartingContentTests
             var field = (string)fixture["field"]!;
             var key = char.ToLowerInvariant(field[0]) + field[1..];
             var starting = new JsonObject { [key] = fixture["json"]?.DeepClone() };
-            var error = Assert.Throws<InvalidManifestException>(() => Parse(starting.ToJsonString()));
+            var error = Assert.Throws<InvalidManifestException>(() => Checked(starting.ToJsonString()));
             Assert.True(error.Message.Contains((string)fixture["error"]!, StringComparison.Ordinal),
                 $"{fixture["name"]}: expected '{fixture["error"]}' in '{error.Message}'");
         }
@@ -144,43 +161,74 @@ public sealed class StartingContentTests
     [Fact]
     public void Refuses_rich_text_markdown_whose_nodes_or_marks_the_field_does_not_allow()
     {
-        var heading = Assert.Throws<InvalidManifestException>(() => Parse("""{ "body": { "$markdown": "## Heading" } }"""));
+        var heading = Assert.Throws<InvalidManifestException>(() => Checked("""{ "body": { "$markdown": "## Heading" } }"""));
         Assert.Contains("can't contain 'heading' nodes", heading.Message, StringComparison.Ordinal);
 
-        var bold = Assert.Throws<InvalidManifestException>(() => Parse("""{ "body": { "$markdown": "**Bold**" } }"""));
+        var bold = Assert.Throws<InvalidManifestException>(() => Checked("""{ "body": { "$markdown": "**Bold**" } }"""));
         Assert.Contains("can't contain 'bold' marks", bold.Message, StringComparison.Ordinal);
 
         // The same document with heading allowed passes, and stays Markdown in the manifest.
-        var allowed = Parse("""{ "body": { "$markdown": "## Heading\nText" } }""", nodes: """["paragraph", "heading"]""");
+        var allowed = Checked("""{ "body": { "$markdown": "## Heading\nText" } }""", nodes: """["paragraph", "heading"]""");
         Assert.Equal("## Heading\nText", (string?)allowed.FindType("article")!.Manifest.StartingContent!["body"]!["$markdown"]);
 
         // A Markdown internal link is a reference: refused when the manifest loads.
         var link = Assert.Throws<InvalidManifestException>(() =>
-            Parse("""{ "body": { "$markdown": "[Guide](aronia:0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90)" } }""", nodes: """["paragraph"]""", marks: """["link"]"""));
+            Checked("""{ "body": { "$markdown": "[Guide](aronia:0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90)" } }""", nodes: """["paragraph"]""", marks: """["link"]"""));
         Assert.Contains("references aren't supported", link.Message, StringComparison.Ordinal);
 
         var tooLong = new string('a', 200_001);
-        var longError = Assert.Throws<InvalidManifestException>(() => Parse($$"""{ "body": { "$markdown": "{{tooLong}}" } }""", nodes: """["paragraph", "heading"]"""));
+        var longError = Assert.Throws<InvalidManifestException>(() => Checked($$"""{ "body": { "$markdown": "{{tooLong}}" } }""", nodes: """["paragraph", "heading"]"""));
         Assert.Contains("characters of Markdown", longError.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Uses_the_configured_rich_text_limit()
+    {
+        // The Markdown document's nodes (the document, heading, text, paragraph and text) fit a limit of 5, not 4.
+        _ = Checked("""{ "body": { "$markdown": "## Heading\nText" } }""", nodes: """["paragraph", "heading"]""", maxNodes: 5);
+        var error = Assert.Throws<InvalidManifestException>(() =>
+            Checked("""{ "body": { "$markdown": "## Heading\nText" } }""", nodes: """["paragraph", "heading"]""", maxNodes: 4));
+        Assert.Contains("rich text", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
     public void Refuses_unknown_retired_slug_singleton_key_and_reference_fields_on_startup()
     {
-        Assert.Contains("has no field 'nope'", Assert.Throws<InvalidManifestException>(() => Parse("""{ "nope": "x" }""")).Message, StringComparison.Ordinal);
+        Assert.Contains("has no field 'nope'", Assert.Throws<InvalidManifestException>(() => Checked("""{ "nope": "x" }""")).Message, StringComparison.Ordinal);
         Assert.Contains("references, assets and links aren't supported",
-            Assert.Throws<InvalidManifestException>(() => Parse("""{ "author": null }""")).Message, StringComparison.Ordinal);
+            Assert.Throws<InvalidManifestException>(() => Checked("""{ "author": null }""")).Message, StringComparison.Ordinal);
         Assert.Contains("singleton's Key",
-            Assert.Throws<InvalidManifestException>(() => Parse("""{ "key": "fixed" }""", type: "panel")).Message, StringComparison.Ordinal);
-        var slugError = Assert.Throws<InvalidManifestException>(() => TestSchemas.With("sha256:slug-start",
-            ("\"titleField\": \"heading\",", "\"titleField\": \"heading\",\n\"startingContent\": { \"slug\": \"start\" },")));
+            Assert.Throws<InvalidManifestException>(() => Checked("""{ "key": "fixed" }""", type: "panel")).Message, StringComparison.Ordinal);
+        var slugSchema = TestSchemas.With("sha256:slug-start",
+            ("\"titleField\": \"heading\",", "\"titleField\": \"heading\",\n\"startingContent\": { \"slug\": \"start\" },"));
+        var slugError = Assert.Throws<InvalidManifestException>(() => StartingContentCheck.Check(slugSchema));
         Assert.Contains("page's address", slugError.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_decimal_range_bound_beyond_decimal_range_does_not_throw()
+    {
+        ContentSchema WithBounds(JsonObject constraints)
+        {
+            var manifest = JsonNode.Parse(BaseManifest)!.AsObject();
+            var amount = manifest["types"]![0]!["fields"]!.AsArray().Single(f => (string?)f!["key"] == "amount")!;
+            amount["constraints"] = constraints;
+            return ContentSchema.Parse(manifest.ToJsonString());
+        }
+        var field = WithBounds(new JsonObject { ["min"] = -1e300, ["max"] = 1e300 }).FindType("article")!.FindField("amount")!;
+        Assert.Empty(FieldValues.CheckField(field, new JsonObject { ["amount"] = "10" }, "/fields"));
+        Assert.Empty(FieldValues.CheckField(field, new JsonObject { ["amount"] = "-10" }, "/fields"));
+        // A bound past decimal's range still decides: every decimal is above -1e300 and below 1e300.
+        var above = WithBounds(new JsonObject { ["min"] = 1e300 }).FindType("article")!.FindField("amount")!;
+        Assert.Contains(FieldValues.CheckField(above, new JsonObject { ["amount"] = "10" }, "/fields"), i => i.Message.Contains("the minimum is 1E+300", StringComparison.Ordinal));
+        var below = WithBounds(new JsonObject { ["max"] = -1e300 }).FindType("article")!.FindField("amount")!;
+        Assert.Contains(FieldValues.CheckField(below, new JsonObject { ["amount"] = "10" }, "/fields"), i => i.Message.Contains("the maximum is -1E+300", StringComparison.Ordinal));
     }
 
     [Fact]
     public void Component_keys_are_stripped_from_component_lists_object_lists_and_rich_text()
     {
-        var schema = Parse("""{ "summary": "Start" }""");
+        var schema = Checked("""{ "summary": "Start" }""");
         var type = schema.FindType("article")!;
 
         var sections = JsonNode.Parse("""[ { "key": "fixed", "type": "hero", "fields": { "headline": "H" } } ]""")!;

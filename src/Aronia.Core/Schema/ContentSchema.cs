@@ -1040,7 +1040,6 @@ public sealed class ContentSchema
             }
         }
         _typeAliases = TypeAliases(SchemaHistory.Empty);
-        Content.StartingContentCheck.Check(this);
     }
 
     /// <summary>

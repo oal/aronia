@@ -1,18 +1,26 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace Aronia.Generators;
 
 /// <summary>
 /// A tiny ordered JSON tree and writer. The manifest must be byte-for-byte deterministic, so the generator writes it
-/// itself instead of loading a JSON library into the compiler. A starting content's JSON text is read with
-/// <see cref="JsonReader"/> into the same tree.
+/// itself instead of loading a JSON library into the compiler.
 /// </summary>
 internal abstract class JNode
 {
     public abstract void Write(StringBuilder sb, int indent);
+
+    public abstract bool ValueEquals(JNode other);
+
+    public abstract int ValueHash();
+
+    public override bool Equals(object? obj) => obj is JNode other && ValueEquals(other);
+
+    public override int GetHashCode() => ValueHash();
 
     public string Render()
     {
@@ -31,9 +39,9 @@ internal sealed class JObject : JNode
 
     public IReadOnlyList<KeyValuePair<string, JNode>> Properties => _properties;
 
-    public bool Contains(string key) => _properties.Exists(p => p.Key == key);
+    public int Count => _properties.Count;
 
-    public bool Remove(string key) => _properties.RemoveAll(p => p.Key == key) > 0;
+    public bool Contains(string key) => _properties.Exists(p => p.Key == key);
 
     public bool TryGet(string key, out JNode? value)
     {
@@ -60,6 +68,21 @@ internal sealed class JObject : JNode
     public JObject Add(string key, bool value) => Add(key, new JBool(value));
 
     public bool IsEmpty => _properties.Count == 0;
+
+    public override bool ValueEquals(JNode other) =>
+        other is JObject obj && obj._properties.Count == _properties.Count
+        && _properties.Zip(obj._properties, (a, b) => a.Key == b.Key && a.Value.ValueEquals(b.Value)).All(same => same);
+
+    public override int ValueHash()
+    {
+        var hash = 17;
+        foreach (var property in _properties)
+        {
+            hash = unchecked(hash * 31 + StringComparer.Ordinal.GetHashCode(property.Key));
+            hash = unchecked(hash * 31 + property.Value.ValueHash());
+        }
+        return hash;
+    }
 
     public override void Write(StringBuilder sb, int indent)
     {
@@ -95,6 +118,20 @@ internal sealed class JArray(IEnumerable<JNode> items) : JNode
     public int Count => _items.Count;
 
     public JNode this[int index] => _items[index];
+
+    public override bool ValueEquals(JNode other) =>
+        other is JArray array && array._items.Count == _items.Count
+        && _items.Zip(array._items, (a, b) => a.ValueEquals(b)).All(same => same);
+
+    public override int ValueHash()
+    {
+        var hash = 19;
+        foreach (var item in _items)
+        {
+            hash = unchecked(hash * 31 + item.ValueHash());
+        }
+        return hash;
+    }
 
     public override void Write(StringBuilder sb, int indent)
     {
@@ -138,6 +175,10 @@ internal sealed class JArray(IEnumerable<JNode> items) : JNode
 internal sealed class JString(string value) : JNode
 {
     public string Value { get; } = value;
+
+    public override bool ValueEquals(JNode other) => other is JString s && s.Value == Value;
+
+    public override int ValueHash() => StringComparer.Ordinal.GetHashCode(Value);
 
     public override void Write(StringBuilder sb, int indent) => WriteString(sb, Value);
 
@@ -186,12 +227,20 @@ internal sealed class JNumber(string raw) : JNode
         return new JNumber(value.ToString("R", CultureInfo.InvariantCulture));
     }
 
+    public override bool ValueEquals(JNode other) => other is JNumber n && n.Raw == Raw;
+
+    public override int ValueHash() => StringComparer.Ordinal.GetHashCode(Raw);
+
     public override void Write(StringBuilder sb, int indent) => sb.Append(Raw);
 }
 
 internal sealed class JBool(bool value) : JNode
 {
     public bool Value { get; } = value;
+
+    public override bool ValueEquals(JNode other) => other is JBool b && b.Value == Value;
+
+    public override int ValueHash() => Value ? 1 : 0;
 
     public override void Write(StringBuilder sb, int indent) => sb.Append(Value ? "true" : "false");
 }
@@ -200,244 +249,9 @@ internal sealed class JNull : JNode
 {
     public static readonly JNull Instance = new();
 
+    public override bool ValueEquals(JNode other) => other is JNull;
+
+    public override int ValueHash() => 0;
+
     public override void Write(StringBuilder sb, int indent) => sb.Append("null");
-}
-
-/// <summary>A strict JSON reader into <see cref="JNode"/> for the manifest generator (the model's starting content).</summary>
-internal sealed class JsonReader
-{
-    private const int MaxDepth = 128;
-    private readonly string _text;
-    private int _at;
-
-    private JsonReader(string text) => _text = text;
-
-    public static JNode Parse(string text)
-    {
-        var reader = new JsonReader(text);
-        var value = reader.ReadValue(0);
-        reader.SkipSpace();
-        if (reader._at != text.Length)
-        {
-            throw new FormatException($"has text after the JSON value at character {reader._at + 1}");
-        }
-        return value;
-    }
-
-    private void SkipSpace()
-    {
-        while (_at < _text.Length && _text[_at] is ' ' or '\t' or '\r' or '\n')
-        {
-            _at++;
-        }
-    }
-
-    private JNode ReadValue(int depth)
-    {
-        if (depth > MaxDepth)
-        {
-            throw new FormatException($"nests more than {MaxDepth} levels deep");
-        }
-        SkipSpace();
-        if (_at >= _text.Length)
-        {
-            throw new FormatException("ends before a JSON value");
-        }
-        return _text[_at] switch
-        {
-            '{' => ReadObject(depth),
-            '[' => ReadArray(depth),
-            '"' => new JString(ReadString()),
-            't' => ReadLiteral("true", new JBool(true)),
-            'f' => ReadLiteral("false", new JBool(false)),
-            'n' => ReadLiteral("null", JNull.Instance),
-            '-' or >= '0' and <= '9' => ReadNumber(),
-            var c => throw new FormatException($"has an unexpected character '{c}' at character {_at + 1}"),
-        };
-    }
-
-    private JNode ReadLiteral(string literal, JNode value)
-    {
-        if (_at + literal.Length > _text.Length || string.CompareOrdinal(_text, _at, literal, 0, literal.Length) != 0)
-        {
-            throw new FormatException($"has an unexpected value at character {_at + 1}");
-        }
-        _at += literal.Length;
-        return value;
-    }
-
-    private JObject ReadObject(int depth)
-    {
-        _at++;
-        var result = new JObject();
-        SkipSpace();
-        if (_at < _text.Length && _text[_at] == '}')
-        {
-            _at++;
-            return result;
-        }
-        while (true)
-        {
-            SkipSpace();
-            if (_at >= _text.Length || _text[_at] != '"')
-            {
-                throw new FormatException($"expects a property name at character {_at + 1}");
-            }
-            var key = ReadString();
-            if (result.Contains(key))
-            {
-                throw new FormatException($"has the property '{key}' more than once");
-            }
-            SkipSpace();
-            if (_at >= _text.Length || _text[_at] != ':')
-            {
-                throw new FormatException($"expects ':' after '{key}' at character {_at + 1}");
-            }
-            _at++;
-            result.Add(key, ReadValue(depth + 1));
-            SkipSpace();
-            if (_at < _text.Length && _text[_at] == ',')
-            {
-                _at++;
-                continue;
-            }
-            if (_at < _text.Length && _text[_at] == '}')
-            {
-                _at++;
-                return result;
-            }
-            throw new FormatException($"expects ',' or '}}' at character {_at + 1}");
-        }
-    }
-
-    private JArray ReadArray(int depth)
-    {
-        _at++;
-        var items = new List<JNode>();
-        SkipSpace();
-        if (_at < _text.Length && _text[_at] == ']')
-        {
-            _at++;
-            return new JArray(items);
-        }
-        while (true)
-        {
-            items.Add(ReadValue(depth + 1));
-            SkipSpace();
-            if (_at < _text.Length && _text[_at] == ',')
-            {
-                _at++;
-                continue;
-            }
-            if (_at < _text.Length && _text[_at] == ']')
-            {
-                _at++;
-                return new JArray(items);
-            }
-            throw new FormatException($"expects ',' or ']' at character {_at + 1}");
-        }
-    }
-
-    private string ReadString()
-    {
-        _at++;
-        var sb = new StringBuilder();
-        while (_at < _text.Length)
-        {
-            var c = _text[_at++];
-            if (c == '"')
-            {
-                return sb.ToString();
-            }
-            if (c < 0x20)
-            {
-                throw new FormatException($"has a control character in a string at character {_at}");
-            }
-            if (c != '\\')
-            {
-                sb.Append(c);
-                continue;
-            }
-            if (_at >= _text.Length)
-            {
-                throw new FormatException("ends inside an escape");
-            }
-            var escaped = _text[_at++];
-            switch (escaped)
-            {
-                case '"': sb.Append('"'); break;
-                case '\\': sb.Append('\\'); break;
-                case '/': sb.Append('/'); break;
-                case 'b': sb.Append('\b'); break;
-                case 'f': sb.Append('\f'); break;
-                case 'n': sb.Append('\n'); break;
-                case 'r': sb.Append('\r'); break;
-                case 't': sb.Append('\t'); break;
-                case 'u':
-                    if (_at + 4 > _text.Length || !int.TryParse(_text.Substring(_at, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code))
-                    {
-                        throw new FormatException($"has an invalid \\u escape at character {_at}");
-                    }
-                    sb.Append((char)code);
-                    _at += 4;
-                    break;
-                default:
-                    throw new FormatException($"has an invalid escape '\\{escaped}' at character {_at}");
-            }
-        }
-        throw new FormatException("ends inside a string");
-    }
-
-    private JNumber ReadNumber()
-    {
-        var start = _at;
-        if (_text[_at] == '-')
-        {
-            _at++;
-        }
-        if (_at >= _text.Length || !char.IsDigit(_text[_at]))
-        {
-            throw new FormatException($"has an invalid number at character {start + 1}");
-        }
-        if (_text[_at] == '0')
-        {
-            _at++;
-        }
-        else
-        {
-            while (_at < _text.Length && char.IsDigit(_text[_at]))
-            {
-                _at++;
-            }
-        }
-        if (_at < _text.Length && _text[_at] == '.')
-        {
-            _at++;
-            if (_at >= _text.Length || !char.IsDigit(_text[_at]))
-            {
-                throw new FormatException($"has an invalid number at character {start + 1}");
-            }
-            while (_at < _text.Length && char.IsDigit(_text[_at]))
-            {
-                _at++;
-            }
-        }
-        if (_at < _text.Length && _text[_at] is 'e' or 'E')
-        {
-            _at++;
-            if (_at < _text.Length && _text[_at] is '+' or '-')
-            {
-                _at++;
-            }
-            if (_at >= _text.Length || !char.IsDigit(_text[_at]))
-            {
-                throw new FormatException($"has an invalid number at character {start + 1}");
-            }
-            while (_at < _text.Length && char.IsDigit(_text[_at]))
-            {
-                _at++;
-            }
-        }
-        return new JNumber(_text.Substring(start, _at - start));
-    }
 }

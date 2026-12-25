@@ -173,11 +173,16 @@ choice between templates.
   reports the same fields. A `required` field with no starting content still has to be filled in before publishing;
   starting content may satisfy one.
 - **What the declaration accepts.** Constants (strings, raw strings, constant string interpolation, numbers, booleans,
-  enum members and `const` fields), decimals, collection expressions, and `new T { … }` / `new() { … }` of components
-  and plain objects, nested; a field is selected with a lambda. Rich text is written with `.Markdown(field, "…")` at
-  the type level, and with `StartingMarkdown.From("…")` (or `new StartingMarkdown("…")`) inside a component or plain
-  object initializer. Everything else (method calls, `DateTime.Now`, variables, references) is `ARN0042` on the
-  offending expression, saying what may be written. Dates and times have no constant form the model accepts as a
+  enum members and `const` fields), decimals, collection expressions without spread elements, and `new T { … }` /
+  `new() { … }` of components and plain objects, nested; a field is selected by a member directly on the lambda's own
+  parameter (`a => a.Summary`; `a => a.Seo.Title` and `a => Defaults.Summary` are `ARN0042`). The value must convert
+  implicitly to the field's own C# type (`ClassifyConversion`), never only to an inferred `TValue` (a `double` or
+  `decimal` is not rounded into an `int`). `StartingContent.For<T>()` must name the type it is declared on. Rich text is
+  written with `.Markdown(field, "…")` at the type level, and with `StartingMarkdown.From("…")` (or
+  `new StartingMarkdown("…")`) inside a component or plain object initializer, for `RichText` and `RichText<T>` alike.
+  A partial type may declare its fields and the static property in different files, and a model project needs no
+  implicit usings. Everything else (method calls, `DateTime.Now`, variables, references, spread elements) is `ARN0042` on
+  the offending expression, saying what may be written. Dates and times have no constant form the model accepts as a
   default, so they can't be set by starting content.
 - **The type's starting content is not a field default.** `fields[].default` (from a property initializer) is what
   every empty value is: old versions, `entries.replacePart`, a new locale, and `schema.plan`'s default for a field
@@ -193,35 +198,38 @@ choice between templates.
   (`entries.create`'s `locale`, else the site's default); invariant fields go into the invariant part. Adding a locale
   later (`entries.addLocale`) does not apply starting content: a new locale starts as a translation. Per-locale starting
   values are not declared; a locale created directly gets the declared starting value in that locale.
-- **Component keys are always fresh.** Keys written in starting component lists, plain-object lists or rich-text
-  component nodes (Markdown directives included) are dropped: the generator removes them from object initializers and
-  the core strips them again after Markdown conversion, so `ComponentKeys.Assign` gives every new entry new keys and no
-  key is shared between entries.
+- **Component keys are always fresh.** The generator writes no component or item keys, and the core strips any keys from starting component lists, plain-object lists and rich-text component nodes (Markdown directives included) after normalization, before `ComponentKeys.Assign` makes new ones. Every new entry gets fresh keys and no key is shared between entries.
 - **Nothing else applies it.** An existing entry never gets it. Plan steps (`create` or `upsert`), environment sync,
   restores and version restores, duplicates, `components.extract` and schema plans do not apply it: a plan creating an
   entry with an omitted field leaves it at its default, so applying a plan twice changes nothing and `aronia export`
   followed by apply elsewhere gives the same entry (a seed or import never silently gains text). Changing a type's
   starting content changes the manifest hash and produces no schema plan step.
 - **Refused fields.** Starting content may not set a reference field (`ref`, `refs`, `asset`), a `link`, a blob, a
-  `[Unique]` field, a page's built-in `slug` or a singleton's `Key`. C# already makes a field that isn't on the type,
-  a wrong value type and a failed `required` member of a component compile errors.
+  `[Unique]` field, a page's built-in `slug` or a singleton's `Key`, a computed, `[Retired]` or unknown field, or a
+  field twice. C# already makes a field that isn't on the type, a wrong value type and a failed `required` member of a
+  component compile errors. Starting content on an inline component type or a plain object is `ARN0042`.
 - **Markdown and build checks.** The manifest holds `{ "$markdown": "…" }` for Markdown (the form the core already
   converts as input). Compiling the core's Markdown reader into the generator wasn't possible without changing it for
-  `netstandard2.0` (it uses `[GeneratedRegex]`, `System.Text.Json.Nodes` and `net10` string overloads), so marking
-  writes `$markdown` and the core converts it on create. The build (`ARN0042`) therefore refuses non-constant Markdown,
-  Markdown over 200 000 characters, and every other invalid typed value (unknown/computed/retired field, reference,
-  wrong kind, `MaxLength`/`MinLength`/range/pattern/format/item count, disallowed component type, or a value on a
-  non-standalone component type). It no longer checks Markdown's nodes and marks against `[RichText(Allow = …)]`,
-  internal Markdown links, or components a directive embeds; those are checked when the host loads the manifest
-  (`StartingContentCheck` runs the core normaliser and field checks and refuses to start on a problem), and in the
-  tests.
-- **Startup check and older/newer manifests.** When the host parses a manifest it runs the core's own normalisation and
-  field check over every type's `startingContent`, throwing `InvalidManifestException` on anything the create would
-  refuse, so a gap shows at startup and never in somebody's create. The manifest member is optional: a host on an older
-  manifest reads no starting content, and a host that doesn't know the member ignores it. An older or newer host never
-  changes an existing entry. If a type declares a member named `StartingContent`, it is either the declaration's static
-  property (the one the generator reads) or an ordinary content field when it is an instance member; nothing generated
-  collides with it, and a static member of another shape is a clear `ARN0042`.
+  `netstandard2.0` (it uses `[GeneratedRegex]`, `System.Text.Json.Nodes` and `net10` string overloads), so `.Markdown`
+  and `StartingMarkdown.From` write `$markdown` and the core converts it on create. The build (`ARN0042`) therefore
+  refuses non-constant Markdown, Markdown over 200 000 characters, and every other invalid typed value (non-field or
+  nested/static selector, spread element, value that doesn't convert implicitly to the field's type, unknown/computed/
+  retired field, reference, `[Unique]` field, page `slug`, singleton `Key`, wrong kind, `MaxLength`/`MinLength`/
+  `Range`/`Pattern`/`Format`/`MaxItems`, integer outside its range or ±2^53 for `long`, disallowed component type,
+  more than 16 levels of nesting, or a value on a non-standalone component type). It no longer checks Markdown's nodes
+  and marks against `[RichText(Allow = …)]`, internal Markdown links, or components a directive embeds; those are
+  checked by the host's startup check and in the model tests.
+- **Startup check and older/newer manifests.** When a host starts, it runs the core's own normalisation and field check
+  once over **its own compiled model's** starting content, using its configured `Aronia:RichText:MaxNodes` limit, and
+  refuses to start (`AroniaStartupException` from `InvalidManifestException`, naming the type and field) on anything a
+  create would refuse, so a gap shows at startup and never in somebody's create. It never runs that check on a stored or
+  applied manifest (in `SchemaFollower`, `schema.plan` or `schema.apply`): a running host, a restarted host and a
+  site-only host keep running and reading when the database holds starting content this version doesn't support. A
+  create goes by the host's own model. The manifest member is optional: a host on an older manifest reads no starting
+  content, and a host that doesn't know the member ignores it. An older or newer host never changes an existing entry.
+  If a type declares a member named `StartingContent`, it is either the declaration's static property (the one the
+  generator reads) or an ordinary content field when it is an instance member; nothing generated collides with it, and
+  a static member of another shape is a clear `ARN0042`.
 
 ## Invariant part and variants
 

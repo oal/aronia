@@ -30,6 +30,22 @@ public readonly struct StartingContent<T> where T : class
         return this;
     }
 
+    /// <summary>Sets a slug field's starting value from a string.</summary>
+    public StartingContent<T> Set(Func<T, Slug> field, string value)
+    {
+        _ = field;
+        _ = value;
+        return this;
+    }
+
+    /// <summary>Sets a nullable slug field's starting value from a string.</summary>
+    public StartingContent<T> Set(Func<T, Slug?> field, string value)
+    {
+        _ = field;
+        _ = value;
+        return this;
+    }
+
     /// <summary>Sets a rich-text field's starting value from Markdown.</summary>
     public StartingContent<T> Markdown(Func<T, RichText> field, string markdown)
     {

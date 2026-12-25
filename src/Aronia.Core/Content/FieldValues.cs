@@ -318,11 +318,11 @@ public static class FieldValues
             decimal.TryParse(value.GetValue<string>(), NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
         {
             // Compared as decimals: as doubles, 1000.0000000000000000000001 would pass a maximum of 1000.
-            if (constraints.Min is { } min && exact < (decimal)min)
+            if (constraints.Min is { } min && CompareDecimal(exact, min) < 0)
             {
                 issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the minimum is {min.ToString(CultureInfo.InvariantCulture)}"));
             }
-            if (constraints.Max is { } max && exact > (decimal)max)
+            if (constraints.Max is { } max && CompareDecimal(exact, max) > 0)
             {
                 issues(new FieldIssue(path, "fieldInvalid", $"'{field.Key}' is {value.GetValue<string>()}; the maximum is {max.ToString(CultureInfo.InvariantCulture)}"));
             }
@@ -542,6 +542,25 @@ public static class FieldValues
     }
 
     /// <summary>
+    /// Compares a decimal with a <c>[Range]</c> bound (a double), which may lie beyond decimal's own range:
+    /// negative when <paramref name="value"/> is below <paramref name="bound"/>, positive when above.
+    /// </summary>
+    internal static int CompareDecimal(decimal value, double bound)
+    {
+        if (double.IsNaN(bound))
+        {
+            return 0;
+        }
+        try
+        {
+            return value.CompareTo((decimal)bound);
+        }
+        catch (OverflowException)
+        {
+            return bound < 0 ? 1 : -1;
+        }
+    }
+
     /// Why a text doesn't have a <c>[Format]</c> (docs/spec/04-schema.md#editor-and-query-metadata), or null when it does:
     /// <c>email</c> is one <c>@</c> with text on both sides, a dot in the domain and no whitespace; <c>url</c> an absolute
     /// <c>https</c> or <c>http</c> URL with a host; <c>color</c> <c>#rgb</c> or <c>#rrggbb</c> in hexadecimal. Linear in the text.

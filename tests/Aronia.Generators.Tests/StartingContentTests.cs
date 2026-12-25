@@ -63,6 +63,12 @@ public sealed class StartingContentTests
             public Components<FaqItem> Items { get; init; } = [];
         }
 
+        [Component("deck")]
+        public sealed partial record Deck : IComponent
+        {
+            public RichText<Hero> Body { get; init; } = RichText<Hero>.Empty;
+        }
+
         [Entry("author")]
         public sealed partial record Author : IEntry
         {
@@ -77,11 +83,13 @@ public sealed class StartingContentTests
             private const bool FeaturedConstant = true;
             private const Level DefaultLevel = Level.Custom;
             private static readonly string DynamicText = "not constant";
+            private static readonly Article Defaults = new() { Heading = "D", Alias = new Slug("d") };
 
         %STARTING%
 
             [Title, MaxLength(20)] public required string Heading { get; init; }
             public string? Summary { get; init; }
+            public required Slug Alias { get; init; }
             [MaxLength(5)] public string? Short { get; init; }
             [MinLength(2)] public string? Longer { get; init; }
             [Range(0, 10)] public int Score { get; init; }
@@ -94,6 +102,9 @@ public sealed class StartingContentTests
             public long Views { get; init; }
             public bool Featured { get; init; }
             public decimal Price { get; init; }
+            [Range(0, double.MaxValue)] public decimal Huge { get; init; }
+            public double Rating { get; init; }
+            public int? OptionalScore { get; init; }
             public Level Rank { get; init; }
             [MaxItems(2)] public IReadOnlyList<string> Keywords { get; init; } = [];
             public IReadOnlyList<Level> Levels { get; init; } = [];
@@ -103,6 +114,7 @@ public sealed class StartingContentTests
             public Components<ISection> Sections { get; init; } = [];
             [AllowComponents<Hero>] public Components<ISection> AllowedHero { get; init; } = [];
             public Component<Hero>? Feature { get; init; }
+            public Component<Deck>? Deck { get; init; }
             public Ref<Author>? Author { get; init; }
             public Link? CallToAction { get; init; }
             public DateTimeOffset? StartsAt { get; init; }
@@ -151,6 +163,7 @@ public sealed class StartingContentTests
             StartingContent.For<Article>()
                 .Set(a => a.Heading, """A start""")
                 .Set(a => a.Summary, $"{Prefix} summary")
+                .Set(a => a.Alias, "start-slug")
                 .Set(a => a.Count, CountConstant)
                 .Set(a => a.Views, 9L)
                 .Set(a => a.Featured, FeaturedConstant)
@@ -169,6 +182,7 @@ public sealed class StartingContentTests
                     new Faq { Items = [new FaqItem { Question = "Q", Answer = StartingMarkdown.From("## Answer") }] }
                 ])
                 .Set(a => a.Feature, new Hero { Headline = "Feature" })
+                .Set(a => a.Deck, new Deck { Body = StartingMarkdown.From("## Deck") })
             """";
         var run = Run(chain);
         Assert.Empty(run.GeneratorDiagnostics);
@@ -178,6 +192,7 @@ public sealed class StartingContentTests
             {
               "heading": "A start",
               "summary": "A summary",
+              "alias": "start-slug",
               "count": 7,
               "views": 9,
               "featured": true,
@@ -192,7 +207,8 @@ public sealed class StartingContentTests
                 { "type": "hero", "fields": { "headline": "Banner", "answer": { "$markdown": "**Bold** answer" } } },
                 { "type": "faq", "fields": { "items": [ { "type": "faqItem", "fields": { "question": "Q", "answer": { "$markdown": "## Answer" } } } ] } }
               ],
-              "feature": { "type": "hero", "fields": { "headline": "Feature" } }
+              "feature": { "type": "hero", "fields": { "headline": "Feature" } },
+              "deck": { "type": "deck", "fields": { "body": { "$markdown": "## Deck" } } }
             }
             """;
         var manifest = Manifest(run);
@@ -435,6 +451,201 @@ public sealed class StartingContentTests
 
     private static string Source(GeneratorRunResult result, string hintName) =>
         result.GeneratedSources.Single(s => s.HintName == hintName).SourceText.ToString();
+
+    [Fact]
+    public void Nullable_values_and_plain_object_lists_convert()
+    {
+        var run = Run("""
+            StartingContent.For<Article>()
+                .Set(a => a.OptionalScore, 5)
+                .Set(a => a.Seo, new Seo { Title = "Named", Note = "N" })
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("""{"optionalScore":5,"seo":{"title":"Named","note":"N"}}""",
+            Manifest(run).FindType("article")!.Manifest.StartingContent!.ToJsonString());
+    }
+
+    [Fact]
+    public void Refuses_spreads_nested_selectors_and_values_that_dont_convert_to_the_field_type()
+    {
+        var spread = Run("""StartingContent.For<Article>().Set(a => a.Keywords, [.. new[] { "a" }, "b"])""");
+        var spreadError = Assert.Single(Errors(spread));
+        Assert.Contains("spread elements", spreadError.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var nested = Run("""StartingContent.For<Article>().Set(a => a.Seo.Title, "abc")""");
+        Assert.Contains("directly on the lambda's own parameter", Assert.Single(Errors(nested)).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var other = Run("""StartingContent.For<Article>().Set(a => Defaults.Summary, "abc")""");
+        Assert.Contains("directly on the lambda's own parameter", Assert.Single(Errors(other)).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var spreadSections = Run("""StartingContent.For<Article>().Set(a => a.Sections, [.. new Component<ISection>[] { new Hero { Headline = "a" } }])""");
+        Assert.Contains("spread elements", Assert.Single(Errors(spreadSections)).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        foreach (var value in new[] { "1.5", "2.7m" })
+        {
+            var rounding = Run($"StartingContent.For<Article>().Set(a => a.Count, {value})");
+            var error = Assert.Single(Errors(rounding));
+            Assert.Contains("must convert implicitly to 'int'", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+
+        var boxed = Run("""StartingContent.For<Article>().Set<object>(a => a.Count, "x")""");
+        Assert.Contains("must convert implicitly to 'int'", Assert.Single(Errors(boxed)).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.DoesNotContain(boxed.GeneratorDiagnostics, d => d.Id == "CS8785");
+    }
+
+    [Fact]
+    public void Refuses_integer_values_outside_the_json_safe_range()
+    {
+        var tooBig = Run("""StartingContent.For<Article>().Set(a => a.Views, 9007199254740992L)""");
+        Assert.Contains("outside ±9007199254740991", Assert.Single(Errors(tooBig)).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var tooBigInt = Run("""StartingContent.For<Article>().Set<long>(a => a.Count, 99999999999L)""");
+        Assert.Single(Errors(tooBigInt));
+    }
+
+    [Fact]
+    public void A_range_beyond_decimals_and_a_char_are_refused_without_crashing()
+    {
+        var huge = Run("""StartingContent.For<Article>().Set(a => a.Huge, 10m)""");
+        Assert.Empty(huge.GeneratorDiagnostics);
+        Assert.Empty(huge.CompileErrors);
+        Assert.Equal("""{"huge":"10"}""", Manifest(huge).FindType("article")!.Manifest.StartingContent!.ToJsonString());
+
+        foreach (var chain in new[] { """StartingContent.For<Article>().Set(a => a.Rating, 'a')""", """StartingContent.For<Article>().Set(a => a.Price, 'a')""" })
+        {
+            var fromChar = Run(chain);
+            var error = Assert.Single(Errors(fromChar));
+            Assert.Contains("char", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.DoesNotContain(fromChar.GeneratorDiagnostics, d => d.Id == "CS8785");
+        }
+    }
+
+    [Fact]
+    public void Refuses_For_of_another_type_and_starting_content_on_a_type_that_cannot_have_one()
+    {
+        var wrongType = Run("""StartingContent.For<Author>().Set(a => a.Summary, "x")""");
+        var typeError = Assert.Single(Errors(wrongType));
+        Assert.Contains("must name 'Article'", typeError.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var plain = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("thing")]
+            public sealed partial record Thing : IEntry
+            {
+                public static StartingContent<Thing> StartingContent { get; } = StartingContent.For<Thing>();
+                public Seo? Seo { get; init; }
+                [Title] public required string Name { get; init; }
+            }
+            public sealed record Seo
+            {
+                public static StartingContent<Seo> StartingContent { get; } = StartingContent.For<Seo>();
+                public string? Title { get; init; }
+            }
+            """);
+        Assert.Contains("a plain object has no entries", Assert.Single(Errors(plain)).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var component = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Component("badge")]
+            public sealed partial record Badge : IComponent
+            {
+                public static StartingContent<Badge> StartingContent { get; } = StartingContent.For<Badge>();
+                public string? Text { get; init; }
+            }
+            """);
+        Assert.Contains("a component type that isn't standalone can't have starting content", Assert.Single(Errors(component)).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var inherited = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            public abstract record Base : IEntry
+            {
+                public static StartingContent<Base> StartingContent { get; } = StartingContent.For<Base>();
+            }
+            [Entry("thing")]
+            public sealed partial record Thing : Base
+            {
+                [Title] public required string Name { get; init; }
+            }
+            """);
+        Assert.Contains("base type", Assert.Single(Errors(inherited)).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reads_an_expression_bodied_property_and_named_arguments()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("thing")]
+            public sealed partial record Thing : IEntry
+            {
+                public static StartingContent<Thing> StartingContent => StartingContent.For<Thing>().Set(value: "Named", field: t => t.Name);
+                [Title] public required string Name { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("""{"name":"Named"}""", Manifest(run).FindType("thing")!.Manifest.StartingContent!.ToJsonString());
+    }
+
+    [Fact]
+    public void Reads_a_partial_type_split_over_two_files()
+    {
+        var first = """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("article")]
+            public sealed partial record Article : IEntry
+            {
+                [Title] public required string Heading { get; init; }
+                public string? Summary { get; init; }
+            }
+            """;
+        var second = """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial record Article
+            {
+                public const string Prefix = "A";
+                public static StartingContent<Article> StartingContent { get; } = StartingContent.For<Article>()
+                    .Set(a => a.Summary, $"{Prefix} summary");
+            }
+            """;
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), first, second);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("""{"summary":"A summary"}""", Manifest(run).FindType("article")!.Manifest.StartingContent!.ToJsonString());
+    }
+
+    [Fact]
+    public void A_model_without_implicit_usings_compiles_with_starting_content()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            namespace Sample.Model;
+            public sealed partial class SampleModel : Aronia.IContentModel;
+            [Aronia.Site("main", "en")] public sealed partial class MainSite : Aronia.ISite;
+            [Aronia.Entry("article")]
+            public sealed partial record Article : Aronia.IEntry
+            {
+                public static Aronia.StartingContent<Article> StartingContent { get; } = Aronia.StartingContent.For<Article>()
+                    .Set(a => a.Summary, "Without usings");
+                [Aronia.Title, Aronia.MaxLength(40)] public required string Heading { get; init; }
+                public string? Summary { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.Equal("""{"summary":"Without usings"}""", Manifest(run).FindType("article")!.Manifest.StartingContent!.ToJsonString());
+    }
 
     [Fact]
     public void Snapshot_of_the_typed_manifest_matches_the_model_schema()

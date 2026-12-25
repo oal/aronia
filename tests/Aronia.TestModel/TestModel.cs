@@ -236,7 +236,7 @@ public sealed partial record StarterBanner : IStarterBlock
     [Title]
     public required string Headline { get; init; }
 
-    public RichText Answer { get; init; } = RichText.Empty;
+    public RichText<StarterNotice> Answer { get; init; } = RichText<StarterNotice>.Empty;
 }
 
 /// <summary>Allowed in Starter's fields but not used by its starting content, with a restricted field.</summary>

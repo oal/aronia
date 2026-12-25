@@ -13,7 +13,8 @@ namespace Aronia.Hosting;
 /// of it (<see cref="SchemaFollower"/>).
 /// </summary>
 public sealed partial class AroniaInitializer(IStorage storage, OperationExecutor executor, ILogger<AroniaInitializer> logger,
-    IEnumerable<Webhooks.IAroniaStartupTask>? tasks = null, HostInfo? host = null, SchemaFollower? siteOnly = null)
+    IEnumerable<Webhooks.IAroniaStartupTask>? tasks = null, HostInfo? host = null, SchemaFollower? siteOnly = null,
+    Schema.SchemaRegistry? registry = null, Content.RichTextOptions? richText = null)
 {
     private bool _completed;
 
@@ -22,6 +23,19 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
+        if (registry is not null)
+        {
+            try
+            {
+                // Once, on this host's own compiled model: never on a stored or applied manifest, which another
+                // version may have written with something this one doesn't support (it still runs and reads).
+                Content.StartingContentCheck.Check(Schema.ContentSchema.From(registry.Model), richText);
+            }
+            catch (Schema.InvalidManifestException ex)
+            {
+                throw new AroniaStartupException($"Aronia can't start: {ex.Message}", ex);
+            }
+        }
         if (host?.SiteOnly == true && siteOnly is not null)
         {
             siteOnly.Begin();

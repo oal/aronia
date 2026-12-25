@@ -11,12 +11,12 @@ namespace Aronia.Generators;
 /// <summary>A place in a type's starting content and where in the model it was written, for a diagnostic.</summary>
 internal sealed record StartingContentSite(string Path, LocationInfo Location);
 
-internal sealed record ParsedStartingContent(string? Json, LocationInfo? Location, EquatableArray<StartingContentSite> Sites);
+internal sealed record ParsedStartingContent(JObject? Content, LocationInfo? Location, EquatableArray<StartingContentSite> Sites);
 
 /// <summary>
 /// Reads a type's static <c>StartingContent</c> property: the builder chain's syntax through the semantic model,
 /// as the route pattern is read. No model code runs at build time. Constants, collection expressions and object
-/// initializers of components and plain objects become the same JSON <c>entries.create</c> takes; Markdown becomes
+/// initializers of components and plain objects become the JSON <c>entries.create</c> takes; Markdown becomes
 /// <c>{ "$markdown": "…" }</c>.
 /// </summary>
 internal static class StartingContentParser
@@ -30,12 +30,28 @@ internal static class StartingContentParser
     public static ParsedStartingContent Parse(INamedTypeSymbol type, Compilation compilation, List<FieldModel> fields, List<FieldModel> computed,
         List<DiagnosticInfo> diagnostics)
     {
+        for (var baseType = type.BaseType; baseType is not null && baseType.SpecialType != SpecialType.System_Object; baseType = baseType.BaseType)
+        {
+            if (baseType.GetMembers("StartingContent").FirstOrDefault(m => m.IsStatic) is { } inherited)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent,
+                    inherited.Locations.FirstOrDefault() ?? type.Locations.FirstOrDefault(), type.Name,
+                    $"starting content is declared on the base type '{baseType.Name}'; declare the static StartingContent property on '{type.Name}' itself"));
+                return new ParsedStartingContent(null, LocationInfo.From(inherited.Locations.FirstOrDefault() ?? type.Locations.FirstOrDefault()), default);
+            }
+        }
         var members = type.GetMembers("StartingContent");
         var statics = members.Where(m => m.IsStatic).ToList();
         if (statics.Count == 0)
         {
             // An instance field or property named StartingContent is just a content field.
             return new ParsedStartingContent(null, null, default);
+        }
+        if (type.IsAbstract)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, statics[0].Locations.FirstOrDefault(), type.Name,
+                $"'{type.Name}' is abstract, so it can't be constructed and can't have starting content"));
+            return new ParsedStartingContent(null, LocationInfo.From(statics[0].Locations.FirstOrDefault()), default);
         }
         var property = statics.OfType<IPropertySymbol>().FirstOrDefault(p => !p.IsIndexer && p.GetMethod is not null);
         var memberLocation = statics[0].Locations.FirstOrDefault();
@@ -52,7 +68,8 @@ internal static class StartingContentParser
         var expression = syntax?.Initializer?.Value ?? syntax?.ExpressionBody?.Expression;
         if (expression is null)
         {
-            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, property.Locations.FirstOrDefault() ?? memberLocation, type.Name,
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent,
+                property.Locations.FirstOrDefault() ?? memberLocation, type.Name,
                 $"the starting content of '{type.Name}' must be initialized with StartingContent.For<{type.Name}>()"));
             return new ParsedStartingContent(null, settingsLocation, default);
         }
@@ -67,7 +84,15 @@ internal static class StartingContentParser
             {
                 if (model.GetSymbolInfo(invocation).Symbol is IMethodSymbol { Name: "For" } method)
                 {
-                    var containing = method.ContainingType?.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
+                    var containing = method.ContainingType?.OriginalDefinition.ToDisplayString(
+                        SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
+                    var namesType = method.TypeArguments.Length == 1 && SymbolEqualityComparer.Default.Equals(method.TypeArguments[0], type);
+                    if (!namesType)
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, invocation.GetLocation(), type.Name,
+                            $"StartingContent.For<{method.TypeArguments.FirstOrDefault()?.Name ?? "…"}>() must name '{type.Name}', the type it is declared on"));
+                        return new ParsedStartingContent(null, settingsLocation, default);
+                    }
                     sawFor = containing is "Aronia.StartingContent" or "Aronia.StartingContent<T>";
                 }
                 break;
@@ -103,23 +128,31 @@ internal static class StartingContentParser
             }
             var fieldArg = args.FirstOrDefault(a => a.NameColon?.Name.Identifier.ValueText == "field") ?? args[0];
             var valueArg = args.FirstOrDefault(a => a.NameColon?.Name.Identifier.ValueText is "value" or "markdown") ?? args[1];
-            var body = LambdaBody(fieldArg.Expression);
+
+            var body = SelectorBody(fieldArg.Expression, out var parameter);
             if (body is null)
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, fieldArg.Expression.GetLocation(), type.Name,
                     "must select a field with a lambda such as a => a.Summary"));
                 continue;
             }
-            var selected = model.GetSymbolInfo(body).Symbol as IPropertySymbol;
-            if (selected is null)
+            if (body is not MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax target } access
+                || target.Identifier.ValueText != parameter)
             {
                 if (body is MemberAccessExpressionSyntax)
                 {
-                    // An unknown property is an error C# itself reports (CS1061); nothing to add.
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, body.GetLocation(), type.Name,
+                        "must select a member directly on the lambda's own parameter, such as a => a.Summary (not a nested member or another object)"));
                     continue;
                 }
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, fieldArg.Expression.GetLocation(), type.Name,
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, body.GetLocation(), type.Name,
                     "must select a field with a lambda such as a => a.Summary"));
+                continue;
+            }
+            var selected = model.GetSymbolInfo(access).Symbol as IPropertySymbol;
+            if (selected is null)
+            {
+                // An unknown property is an error C# itself reports (CS1061); nothing to add.
                 continue;
             }
             var field = fields.FirstOrDefault(f => f.PropertyName == selected.Name);
@@ -162,22 +195,31 @@ internal static class StartingContentParser
                 content.Add(field.Key, new JObject().Add("$markdown", text));
                 continue;
             }
-            var parsed = ParseValue(type.Name, field.PropertyName, selected.Type, valueArg.Expression, path, model, compilation, diagnostics, sites, 0);
+            var parsed = ParseValue(type.Name, selected.Type, valueArg.Expression, path, model, compilation, diagnostics, sites, 0);
             if (parsed is not null)
             {
                 content.Add(field.Key, parsed);
             }
         }
-        return new ParsedStartingContent(content.Render(), settingsLocation, sites.ToEquatableArray());
+        return new ParsedStartingContent(content, settingsLocation, sites.ToEquatableArray());
     }
 
-    /// <summary>The expression body of a selector lambda (<c>a =&gt; a.Field</c>), or null when it isn't one.</summary>
-    private static ExpressionSyntax? LambdaBody(ExpressionSyntax expression) => expression switch
+    /// <summary>The expression body of a selector lambda (<c>a =&gt; a.Field</c>), and its parameter's name.</summary>
+    private static ExpressionSyntax? SelectorBody(ExpressionSyntax expression, out string? parameter)
     {
-        SimpleLambdaExpressionSyntax { ExpressionBody: { } body } => body,
-        ParenthesizedLambdaExpressionSyntax { ExpressionBody: { } body } => body,
-        _ => null,
-    };
+        parameter = null;
+        switch (expression)
+        {
+            case SimpleLambdaExpressionSyntax { ExpressionBody: { } simpleBody } simple:
+                parameter = simple.Parameter.Identifier.ValueText;
+                return simpleBody;
+            case ParenthesizedLambdaExpressionSyntax { ExpressionBody: { } parenBody, ParameterList.Parameters.Count: 1 } paren:
+                parameter = paren.ParameterList.Parameters[0].Identifier.ValueText;
+                return parenBody;
+            default:
+                return null;
+        }
+    }
 
     private static bool TryConstant(SemanticModel model, ExpressionSyntax expression, out object? value)
     {
@@ -191,7 +233,7 @@ internal static class StartingContentParser
         return false;
     }
 
-    private static JNode? ParseValue(string typeName, string fieldName, ITypeSymbol targetType, ExpressionSyntax expression, string path,
+    private static JNode? ParseValue(string typeName, ITypeSymbol targetType, ExpressionSyntax expression, string path,
         SemanticModel model, Compilation compilation, List<DiagnosticInfo> diagnostics, List<StartingContentSite> sites, int depth)
     {
         void Report(ExpressionSyntax at, string message) =>
@@ -212,13 +254,24 @@ internal static class StartingContentParser
             : targetType;
         var originalName = unwrapped.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
 
-        // null is a value of a reference type (or a nullable value type); whether the field accepts it is checked later.
+        // null is a value of a reference type (or a nullable value type); whether the field accepts it is checked in the validator.
         if (expression is LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression })
         {
             return JNull.Instance;
         }
 
-        // References, assets, links and blobs are out of scope.
+        // The value must convert to the FIELD's own type, not only to the inferred generic argument.
+        var sourceType = model.GetTypeInfo(expression).Type;
+        if (sourceType is not null && sourceType.TypeKind != TypeKind.Error && !expression.IsMissing)
+        {
+            var conversion = model.ClassifyConversion(expression, targetType);
+            if (!conversion.IsImplicit && !conversion.IsIdentity)
+            {
+                Report(expression, $"must convert implicitly to '{targetType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}' (the field's type)");
+                return null;
+            }
+        }
+
         if (originalName is "Aronia.Ref<T>" or "Aronia.Refs<T>" or "Aronia.Asset<T>" or "Aronia.Link" or "Aronia.AssetBlob")
         {
             Report(expression, "references, assets and links aren't supported in starting content");
@@ -235,10 +288,9 @@ internal static class StartingContentParser
             return ParseRichText(expression, path, model, diagnostics, typeName);
         }
 
-        if (originalName == "Aronia.Component<T>" || originalName == "Aronia.Components<T>")
+        if (originalName is "Aronia.Component<T>" or "Aronia.Components<T>")
         {
-            var isList = originalName == "Aronia.Components<T>";
-            if (isList)
+            if (originalName == "Aronia.Components<T>")
             {
                 if (expression is not CollectionExpressionSyntax collection)
                 {
@@ -247,18 +299,25 @@ internal static class StartingContentParser
                 }
                 var items = new List<JNode>();
                 var index = 0;
-                foreach (var element in collection.Elements.OfType<ExpressionElementSyntax>())
+                foreach (var item in collection.Elements)
                 {
-                    var parsed = ParseComponent(typeName, fieldName, element.Expression, $"{path}/{index++}", model,
-                        compilation, diagnostics, sites, depth + 1);
+                    if (item is not ExpressionElementSyntax element)
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, item.GetLocation(), typeName,
+                            $"{path}/{index}: spread elements ('..') aren't supported in starting content; write every item"));
+                        index++;
+                        continue;
+                    }
+                    var parsed = ParseComponent(typeName, element.Expression, $"{path}/{index}", model, compilation, diagnostics, sites, depth + 1);
                     if (parsed is not null)
                     {
                         items.Add(parsed);
                     }
+                    index++;
                 }
                 return new JArray(items);
             }
-            return ParseComponent(typeName, fieldName, expression, path, model, compilation, diagnostics, sites, depth + 1);
+            return ParseComponent(typeName, expression, path, model, compilation, diagnostics, sites, depth + 1);
         }
 
         if (originalName == "System.Collections.Generic.IReadOnlyList<T>")
@@ -276,18 +335,25 @@ internal static class StartingContentParser
             var itemName = itemType.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
             var items = new List<JNode>();
             var index = 0;
-            foreach (var element in collection.Elements.OfType<ExpressionElementSyntax>())
+            foreach (var element in collection.Elements)
             {
+                if (element is not ExpressionElementSyntax expressionElement)
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, element.GetLocation(), typeName,
+                        $"{path}/{index}: spread elements ('..') aren't supported in starting content; write every item"));
+                    index++;
+                    continue;
+                }
                 var itemPath = $"{path}/{index++}";
                 if (itemName is "Aronia.Ref<T>" or "Aronia.Refs<T>" or "Aronia.Asset<T>" or "Aronia.Link" or "Aronia.AssetBlob")
                 {
-                    Report(element.Expression, "references aren't supported in starting content");
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, expressionElement.Expression.GetLocation(), typeName,
+                        $"{itemPath}: references aren't supported in starting content"));
                     continue;
                 }
-                var isObject = !IsScalarType(itemType);
-                if (isObject)
+                if (!IsScalarType(itemType))
                 {
-                    var fields = ParseObjectFields(typeName, itemType, element.Expression, itemPath, model, compilation, diagnostics, sites, depth + 1);
+                    var fields = ParseObjectFields(typeName, itemType, expressionElement.Expression, itemPath, model, compilation, diagnostics, sites, depth + 1);
                     if (fields is not null)
                     {
                         items.Add(new JObject().Add("fields", fields));
@@ -295,7 +361,7 @@ internal static class StartingContentParser
                 }
                 else
                 {
-                    var item = ParseValue(typeName, fieldName, itemType, element.Expression, itemPath, model, compilation, diagnostics, sites, depth + 1);
+                    var item = ParseValue(typeName, itemType, expressionElement.Expression, itemPath, model, compilation, diagnostics, sites, depth + 1);
                     if (item is not null)
                     {
                         items.Add(item);
@@ -305,7 +371,6 @@ internal static class StartingContentParser
             return new JArray(items);
         }
 
-        // Plain objects, components as plain values, and constants.
         if (!IsScalarType(unwrapped))
         {
             return ParseObjectFields(typeName, unwrapped, expression, path, model, compilation, diagnostics, sites, depth + 1);
@@ -314,26 +379,40 @@ internal static class StartingContentParser
         {
             if (!TryConstant(model, expression, out var enumValue) || enumValue is null)
             {
-                Report(expression, "must be a constant enum member");
+                Report(expression, "must be a constant enum member (a member or a const field)");
                 return null;
             }
             var enumMembers = enumType.GetMembers().OfType<IFieldSymbol>().Where(f => f.IsConst && f.HasConstantValue).ToList();
             var member = enumMembers.FirstOrDefault(f => Convert.ToInt64(f.ConstantValue, CultureInfo.InvariantCulture) == Convert.ToInt64(enumValue, CultureInfo.InvariantCulture));
             if (member is null)
             {
-                Report(expression, $"must be one of: {string.Join(", ", enumMembers.Select(f => $"\"{ModelParser.EnumMemberKey(f)}\"") )}");
+                Report(expression, $"must be one of: {string.Join(", ", enumMembers.Select(f => $"\"{ModelParser.EnumMemberKey(f)}\""))}");
                 return null;
             }
             return new JString(ModelParser.EnumMemberKey(member));
         }
         if (originalName == "Aronia.GeoPoint")
         {
-            if (expression is BaseObjectCreationExpressionSyntax creation && creation.ArgumentList?.Arguments is { Count: 2 } args
+            if (expression is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: { Count: 2 } args }
                 && TryConstant(model, args[0].Expression, out var lat) && TryConstant(model, args[1].Expression, out var lng)
                 && lat is not null && lng is not null)
             {
-                return new JObject().Add("lat", JNumber.From(Convert.ToDouble(lat, CultureInfo.InvariantCulture)))
-                    .Add("lng", JNumber.From(Convert.ToDouble(lng, CultureInfo.InvariantCulture)));
+                try
+                {
+                    var latitude = Convert.ToDouble(lat, CultureInfo.InvariantCulture);
+                    var longitude = Convert.ToDouble(lng, CultureInfo.InvariantCulture);
+                    if (double.IsNaN(latitude) || double.IsInfinity(latitude) || double.IsNaN(longitude) || double.IsInfinity(longitude))
+                    {
+                        Report(expression, "must be new GeoPoint(latitude, longitude) with finite constant numbers");
+                        return null;
+                    }
+                    return new JObject().Add("lat", JNumber.From(latitude)).Add("lng", JNumber.From(longitude));
+                }
+                catch (Exception ex) when (ex is InvalidCastException or OverflowException or FormatException)
+                {
+                    Report(expression, "must be new GeoPoint(latitude, longitude) with constant numbers");
+                    return null;
+                }
             }
             Report(expression, "must be new GeoPoint(latitude, longitude) with constant numbers");
             return null;
@@ -348,14 +427,18 @@ internal static class StartingContentParser
             Report(expression, "must be a constant (a string, number, boolean, enum member, const field or constant interpolation); method calls, DateTime.Now and variables can't be read at build time");
             return null;
         }
-        return ConstantNode(fieldName, unwrapped, originalName, expression, value, diagnostics, path);
+        return ConstantNode(unwrapped, originalName, expression, value, diagnostics, path);
 
-        JNode? ConstantNode(string fieldName, ITypeSymbol target, string name, ExpressionSyntax at, object? value,
-            List<DiagnosticInfo> diagnostics, string path)
+        JNode? ConstantNode(ITypeSymbol target, string name, ExpressionSyntax at, object? value, List<DiagnosticInfo> diagnostics, string path)
         {
             if (value is null)
             {
                 return JNull.Instance;
+            }
+            if (value is char)
+            {
+                Report(at, "a char isn't a starting value; write a string or a number");
+                return null;
             }
             if (name == "Aronia.Slug")
             {
@@ -378,7 +461,43 @@ internal static class StartingContentParser
                 case SpecialType.System_Boolean when value is bool flag:
                     return new JBool(flag);
                 case SpecialType.System_Int32:
+                {
+                    long number;
+                    try
+                    {
+                        number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                    }
+                    catch (Exception ex) when (ex is InvalidCastException or OverflowException or FormatException)
+                    {
+                        Report(at, "must be a constant whole number");
+                        return null;
+                    }
+                    if (number < int.MinValue || number > int.MaxValue)
+                    {
+                        Report(at, $"is {number.ToString(CultureInfo.InvariantCulture)}, outside the range of an int (-2147483648 to 2147483647)");
+                        return null;
+                    }
+                    return new JNumber(number.ToString(CultureInfo.InvariantCulture));
+                }
                 case SpecialType.System_Int64:
+                {
+                    long number;
+                    try
+                    {
+                        number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                    }
+                    catch (Exception ex) when (ex is InvalidCastException or OverflowException or FormatException)
+                    {
+                        Report(at, "must be a constant whole number");
+                        return null;
+                    }
+                    if (number < -9_007_199_254_740_991L || number > 9_007_199_254_740_991L)
+                    {
+                        Report(at, $"is {number.ToString(CultureInfo.InvariantCulture)}, outside ±9007199254740991, which JSON numbers hold exactly");
+                        return null;
+                    }
+                    return new JNumber(number.ToString(CultureInfo.InvariantCulture));
+                }
                 case SpecialType.System_Int16:
                 case SpecialType.System_Byte:
                 case SpecialType.System_SByte:
@@ -390,16 +509,25 @@ internal static class StartingContentParser
                     {
                         return new JNumber(Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture));
                     }
-                    catch (OverflowException)
+                    catch (Exception ex) when (ex is InvalidCastException or OverflowException or FormatException)
                     {
-                        Report(at, "is outside the range of a whole number");
+                        Report(at, "must be a constant whole number");
                         return null;
                     }
                 }
                 case SpecialType.System_Double:
                 case SpecialType.System_Single:
                 {
-                    var number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    double number;
+                    try
+                    {
+                        number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                    }
+                    catch (Exception ex) when (ex is InvalidCastException or OverflowException or FormatException)
+                    {
+                        Report(at, "must be a constant number");
+                        return null;
+                    }
                     if (double.IsNaN(number) || double.IsInfinity(number))
                     {
                         Report(at, "must be a finite number");
@@ -413,9 +541,9 @@ internal static class StartingContentParser
                     {
                         return new JString(ModelParser.FormatDecimal(Convert.ToDecimal(value, CultureInfo.InvariantCulture)));
                     }
-                    catch (OverflowException)
+                    catch (Exception ex) when (ex is InvalidCastException or OverflowException or FormatException)
                     {
-                        Report(at, "is outside the range of a decimal");
+                        Report(at, "must be a constant decimal number");
                         return null;
                     }
                 }
@@ -444,14 +572,13 @@ internal static class StartingContentParser
             }
             return new JObject().Add("$markdown", fromText);
         }
-        if (expression is BaseObjectCreationExpressionSyntax creation
+        if (expression is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: { Count: 1 } arguments }
             && model.GetTypeInfo(expression).Type?.ToDisplayString() == "Aronia.StartingMarkdown"
-            && creation.ArgumentList?.Arguments.Count == 1
-            && TryConstant(model, creation.ArgumentList.Arguments[0].Expression, out var newValue) && newValue is string newText)
+            && TryConstant(model, arguments[0].Expression, out var newValue) && newValue is string newText)
         {
             if (newText.Length > MaxMarkdownLength)
             {
-                Report(creation.ArgumentList.Arguments[0].Expression, $"is {newText.Length:N0} characters of Markdown; at most {MaxMarkdownLength:N0} are taken in one value");
+                Report(arguments[0].Expression, $"is {newText.Length:N0} characters of Markdown; at most {MaxMarkdownLength:N0} are taken in one value");
                 return null;
             }
             return new JObject().Add("$markdown", newText);
@@ -460,7 +587,7 @@ internal static class StartingContentParser
         return null;
     }
 
-    private static JNode? ParseComponent(string typeName, string fieldName, ExpressionSyntax expression, string path, SemanticModel model,
+    private static JNode? ParseComponent(string typeName, ExpressionSyntax expression, string path, SemanticModel model,
         Compilation compilation, List<DiagnosticInfo> diagnostics, List<StartingContentSite> sites, int depth)
     {
         if (depth > MaxDepth)
@@ -476,13 +603,19 @@ internal static class StartingContentParser
         {
             if (wrapper.ArgumentList?.Arguments is { Count: >= 1 } args)
             {
-                return ParseComponent(typeName, fieldName, args[0].Expression, path, model, compilation, diagnostics, sites, depth + 1);
+                if (args.Count > 1)
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, args[1].Expression.GetLocation(), typeName,
+                        $"{path}: component keys aren't written in starting content; each new entry gets fresh ones"));
+                    return null;
+                }
+                return ParseComponent(typeName, args[0].Expression, path, model, compilation, diagnostics, sites, depth + 1);
             }
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, expression.GetLocation(), typeName,
                 $"{path}: must hold a component, as new Hero {{ … }}"));
             return null;
         }
-        if (expression is not BaseObjectCreationExpressionSyntax creation)
+        if (expression is not BaseObjectCreationExpressionSyntax)
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidStartingContent, expression.GetLocation(), typeName,
                 $"{path}: must be a component creation, such as new Hero {{ … }}"));
@@ -548,12 +681,12 @@ internal static class StartingContentParser
             var symbol = model.GetSymbolInfo(name).Symbol as IPropertySymbol;
             if (symbol is null)
             {
-                // An unknown property is C#'s own error (CS0117); nothing to add.
+                Report(name, $"'{name.Identifier.ValueText}' isn't a property of '{objectType.Name}'");
                 continue;
             }
             var key = ModelParser.CamelCase(symbol.Name);
             var fieldPath = path + "/" + key;
-            var parsed = ParseValue(typeName, symbol.Name, symbol.Type, value, fieldPath, model, compilation, diagnostics, sites, depth + 1);
+            var parsed = ParseValue(typeName, symbol.Type, value, fieldPath, model, compilation, diagnostics, sites, depth + 1);
             if (parsed is not null)
             {
                 result.Add(key, parsed);

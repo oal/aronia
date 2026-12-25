@@ -5,15 +5,17 @@ using Aronia.Schema;
 namespace Aronia.Content;
 
 /// <summary>
-/// Checks a manifest's <c>types[].startingContent</c> when the host loads the model: the core's own normalisation and
+/// Checks a host's own compiled model's <c>types[].startingContent</c> once at startup: the core's own normalisation and
 /// field checks, so anything a starting value can't write is a startup error (<see cref="InvalidManifestException"/>),
-/// never a failure of somebody's <c>entries.create</c>. The generator checks what it can at build time (ARN0042); this
-/// is the final check for the rest, Markdown's conversion and nodes/marks included.
+/// never a failure of somebody's <c>entries.create</c>. Never called on a stored or applied manifest. The generator
+/// checks what it can at build time (ARN0042); this is the final check for the rest, Markdown's conversion and
+/// nodes/marks included.
 /// </summary>
 internal static class StartingContentCheck
 {
-    public static void Check(ContentSchema schema)
+    public static void Check(ContentSchema schema, RichTextOptions? richText = null)
     {
+        var maxNodes = richText?.MaxNodes ?? RichTextValidator.DefaultMaxNodes;
         foreach (var type in schema.Types)
         {
             if (type.Manifest.StartingContent is not { } content)
@@ -24,7 +26,7 @@ internal static class StartingContentCheck
             {
                 throw Invalid(type, "a component type that isn't standalone can't have starting content");
             }
-            var normalizer = new ValueNormalizer(schema);
+            var normalizer = new ValueNormalizer(schema) { MaxRichTextNodes = maxNodes };
             var normalized = new JsonObject();
             foreach (var property in content)
             {
