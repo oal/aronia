@@ -601,9 +601,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (it can't call `DocumentSql`), so a change to `DocumentSql.Scalar` or `DocumentSql.SortKey` is a change to the plugin too.
   On SQLite `AroniaSqlGenerator` writes `Aronia.Sqlite.DocumentSql`'s own text (and `NULLS LAST`/`FIRST` on orderings by
   content), and `AttachedContent` attaches Aronia's file to the app's connections, read-only and no other way (anew after a host
-  takes the file again, `ProcessLock.Generation`; per-open work is cached, so keep it cheap). `ContentTextGuard` refuses, on the
-  translated SQL and by type mappings, a content instant, decimal, time or id meeting another text form (EF Core's own), or being
-  cast or computed with: a new way for two expressions to meet in SQL gets a case in `Meet`'s callers, and a new kind of value
+  takes that file again, `ProcessLock.Generation(path)`; per-open work is cached by Aronia's file, so keep it cheap). `ContentTextGuard` refuses, on every
+  statement of the translated SQL (`TranslatedStatements`: split collections' selects sit in the shaper) and by type mappings, a
+  content instant, decimal, time or id meeting another text form (EF Core's own), or being
+  cast or computed with. What is content is where a value comes from (unknown counts as content), never what a mapping writes, and
+  a statement that reads none is left alone, as are the app's converters. A new way for two expressions to meet in SQL gets a case in `Meet`'s callers, and a new kind of value
   SQLite holds as text of its own a `Kind`. Its tests are
   `EntityFrameworkBridgeTests` on both storages and `Aronia.Sqlite.Tests`' `EntityFrameworkTests`.
   A direct `OrderBy`/`ThenBy` (and descending forms) on `d.Field(x => x.SomeText)` of a `[Sortable]` text field is
@@ -611,7 +613,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `nullif(sort_keys ->> 'key', '!!') COLLATE "C"` (`Published<T>` selects `sort_keys` internally); every other shape
   reads the value and the database's collation. Decimal fields are
   refused in ordering comparisons, sorts, `MIN`/`MAX`, sums, arithmetic and any function on the translated SQL
-  (`DecimalGuard`, which wraps each provider's postprocessor), not on LINQ shapes. `Published<T>` mirrors each storage's
+  (`DecimalGuard`, which wraps each provider's postprocessor), not on LINQ shapes. `Published<T>` refuses a context whose
+  postprocessor or SQL generator was replaced (`BridgeProvider.CheckServices`): a new service the bridge needs joins it. `Published<T>` mirrors each storage's
   `QuerySql.From` (site or shared, the fallback chain's `DISTINCT ON` or, on SQLite, `row_number()`, visibility after it);
   a change to how listings read documents changes both. `EntityFrameworkBridgeTests` check the SQL shape and, with `EXPLAIN`, the indexes;
   `d.Field(...)` is rewritten before compilation (`FieldRewriter`) and translated by `FieldTranslatorPlugin`, whose

@@ -1071,8 +1071,9 @@ what differs.
   number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
   `<`, `>`, sorts, `Min`, `Max`, `Sum` and `Average` on it are refused, as the Query API refuses them, and so is any arithmetic,
   cast or function in SQL (SQLite would compute with a float: 19.9 * 3 = 59.699999999999996); selecting it, null checks,
-  `Count`, `Distinct` and `GroupBy` stay. The check runs on the translated SQL, so a `let`, `??`, `CompareTo` or `Order()` that
-  reaches one is refused too. Read the value and compute in memory) and reference fields, which read
+  `Count`, `Distinct` and `GroupBy` stay. The check runs on every statement of the translated SQL (a split query's
+  collections and an `ExecuteUpdate`'s setters included), so a `let`, `??`, `CompareTo` or `Order()` that reaches one is
+  refused too. A decimal column of the app's own is never refused. Read the value and compute in memory) and reference fields, which read
   as the target's `Ref<T>` (for joins; not indexed). The value is the stored JSON, not text: string functions
   (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) and `.Length` are refused, while `Contains` on a
   collection works.
@@ -1126,8 +1127,6 @@ connections as `aronia`, **read-only**, so one statement joins the two.
 - **Aronia's own file is refused** as the app's database.
 - **A file replaced while the host is stopped** (a restore) is read by the next host of the same process too: each host
   that takes the file again makes the bridge attach it anew to the pooled connections.
-- **The bridge's SQL generator.** `Field()` is written by it; a `ReplaceService` of `IQuerySqlGeneratorFactory` is refused
-  by name when a query reads a field.
 - **The same as on Postgres:** references, `Published<T>`, the fallback chain, the reader's visibility, `Field`, sorting
   a `[Sortable]` text field by its language key, key history and the refusals. Ids, dates and instants are compared as
   text, so the bridge writes parameters and constants as Aronia stores them. Empty values that come from content (a field,
@@ -1139,12 +1138,19 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   the query is refused when it compiles (`NotSupportedException`, naming both): a comparison, a join, `Contains` over a
   subquery, a list of columns or the app's JSON collection, `Union`/`Intersect`/`Except`, `??`, `?:`, the setter of
   `ExecuteUpdate`, the predicate of `ExecuteDelete`, two content values of different forms (`PublishedAt` and a date-time
-  field), and a cast, `ToString()` or function on such a content value (an id's text is the same, so it stays). Read the
+  field), and a cast, `ToString()` or function on a content value (an id's text is the same, so it stays). Read the
   content value first and pass it to the query as a variable (it is then written as the other side is), or read both and
   compare in memory. Text that is the same on both still works: strings, booleans, numbers, `DateOnly` and `Ref<T>`
-  columns. A converter of your own that writes Aronia's form compares. The check is on the type mappings in the
-  translated SQL, so it covers query shapes no one listed; raw SQL isn't checked, nor is what you save with
-  `SaveChanges` (it writes the value you read in your column's own form).
+  properties, one in a JSON column (`ToJson()`) too. A converter of your own on a `DateTimeOffset`, `decimal`, `TimeOnly`
+  or `Guid` column that writes Aronia's form compares; a `DateTime` column doesn't, whatever its converter writes, since
+  it meets an instant only through a cast.
+  - What is content is told by where a value comes from: a field, or a column traced through subqueries, unions and inline
+    tables to a published document. Where that can't be told, it counts as content. The app's own values are left as they
+    are, converters included, and a statement that reads no content isn't checked at all. In a query that does read it,
+    another form of id (a `Guid` cast to `Ref<T>`) can't meet a `Ref<T>` of the app's either; in a query that reads no
+    content, nothing stops it.
+  - The check is on the type mappings in every statement of the translated SQL, a split query's collections included. Raw
+    SQL isn't checked, nor is what you save with `SaveChanges` (it writes the value you read in your column's own form).
 - **What differs:**
   - The app's own columns keep SQLite's order: empty values first ascending.
   - A text field that isn't `[Sortable]` compares byte by byte, not by a database collation.
@@ -1158,6 +1164,9 @@ connections as `aronia`, **read-only**, so one statement joins the two.
 
 ### On both storages
 
+- **The bridge's services.** The bridge writes and checks SQL through EF Core services of its own. A `ReplaceService` (or
+  an extension after `UseAronia`) that replaces the `IQueryTranslationPostprocessorFactory`, or on SQLite the
+  `IQuerySqlGeneratorFactory`, is refused by name by `Published<T>`, whatever the query reads.
 - **Not with native AOT** ([02](02-architecture.md#native-aot)): the bridge builds types and queries at runtime.
 - **Not in the bridge:** previews, routes and URLs, reference expansion, field fallback and cache tags are the Query
   API's (`QueryEngine` in process, or HTTP). A page rendered from a bridge query has no cache tags to revalidate by,
