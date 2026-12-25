@@ -46,6 +46,28 @@ internal readonly record struct PageKey(string Site, string Path, string Variant
 internal sealed record PageKeeping(PageKey Key, long Ticket, SchemaView View, IReadOnlyDictionary<string, StringValues> Before);
 
 /// <summary>
+/// A render of a page that others wait for (<see cref="PageCache.Turn"/>). It ends once, with whether they should look for the page again, and
+/// claim its next render if it isn't there, or go on each with their own. They are never handed its answer: only what the cache kept.
+/// </summary>
+internal sealed class PageRender(PageKey key, SchemaView view, DateTimeOffset began)
+{
+    private readonly TaskCompletionSource<bool> _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public PageKey Key { get; } = key;
+
+    public SchemaView View { get; } = view;
+
+    public DateTimeOffset Began { get; } = began;
+
+    public Task<bool> Ended => _ended.Task;
+
+    /// <summary>Whether what keeps the page has taken over ending it: it does once the page is kept or is not.</summary>
+    public bool Held { get; set; }
+
+    public void Complete(bool again) => _ended.TrySetResult(again);
+}
+
+/// <summary>
 /// A finished page, with the headers the site gave it. <c>ETag</c> is the strong form of the tag the site gave it (null when it has none, or
 /// one of the app's own), and <c>Tags</c> every tag it read, not only those its header had room for.
 /// </summary>
@@ -72,6 +94,18 @@ internal sealed class PageCache
     /// <summary>The most purged tags remembered for pages being rendered; past it those pages aren't kept.</summary>
     private const int MaxPurged = 20_000;
 
+    /// <summary>The longest a request waits, for all the renders of its page together, before it renders the page itself.</summary>
+    public static readonly TimeSpan MostWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>The most renders a request waits for: the one it found and one that took it over. Then it renders alone, so they don't queue.</summary>
+    public const int MostRendersWaited = 2;
+
+    /// <summary>
+    /// How many refusals are remembered: a table of hashes of a fixed size, so no address a visitor makes up takes memory. Two keys in one
+    /// place only means that the earlier one's next renders are waited for again.
+    /// </summary>
+    private const int Refusals = 4096;
+
     private readonly TimeProvider _clock;
     private readonly long _maxBytes;
     private readonly Lock _lock = new();
@@ -80,6 +114,10 @@ internal sealed class PageCache
     private readonly Dictionary<string, HashSet<LinkedListNode<Slot>>> _tags = new(StringComparer.Ordinal);
     private readonly LinkedList<Slot> _recent = [];
     private readonly Dictionary<string, long> _purged = new(StringComparer.Ordinal);
+    private readonly Dictionary<PageKey, PageRender> _renders = [];
+    private readonly int[] _refused = new int[Refusals];
+    private int _waiting;
+    private int _waits;
     private long _bytes;
     private long _generation;
     private long _uses;
@@ -131,21 +169,130 @@ internal sealed class PageCache
     {
         lock (_lock)
         {
-            if (!Follows() || !_pages.TryGetValue(key, out var node))
-            {
-                return null;
-            }
-            if (node.Value.Until <= _clock.GetUtcNow() || !ReferenceEquals(node.Value.Page.View, view))
-            {
-                Remove(node);
-                return null;
-            }
-            _recent.Remove(node);
-            _recent.AddFirst(node);
-            node.Value.Used = ++_uses;
-            return node.Value.Page;
+            return Lookup(key, view);
         }
     }
+
+    private KeptPage? Lookup(PageKey key, SchemaView view)
+    {
+        if (!Follows() || !_pages.TryGetValue(key, out var node))
+        {
+            return null;
+        }
+        if (node.Value.Until <= _clock.GetUtcNow() || !ReferenceEquals(node.Value.Page.View, view))
+        {
+            Remove(node);
+            return null;
+        }
+        _recent.Remove(node);
+        _recent.AddFirst(node);
+        node.Value.Used = ++_uses;
+        return node.Value.Page;
+    }
+
+    /// <summary>The renders others may wait for, under way now.</summary>
+    public int Rendering
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _renders.Count;
+            }
+        }
+    }
+
+    /// <summary>The requests waiting for one of them.</summary>
+    public int Waiting => Volatile.Read(ref _waiting);
+
+    /// <summary>The waits begun so far.</summary>
+    public int Waits => Volatile.Read(ref _waits);
+
+    /// <summary>
+    /// What a request that found no page does (docs/spec/07-frontend.md#the-page-cache): take the page, where it has been kept since (<c>Kept</c>), render it for those who come meanwhile (<c>Lead</c>, which it
+    /// ends with <see cref="End"/>), wait for the one who does (<c>Wait</c>), or neither, and render alone. Nobody waits for a page whose last render
+    /// couldn't be kept, nor for a render that has run for <see cref="MostWait"/>, whose place the next takes. A tracked key's page is never
+    /// kept, so it only waits.
+    /// </summary>
+    public (KeptPage? Kept, PageRender? Lead, PageRender? Wait) Turn(PageKey key, SchemaView view)
+    {
+        lock (_lock)
+        {
+            // Under the same lock as taking the render: a page kept just before is never rendered again.
+            if (Lookup(key, view) is { } kept)
+            {
+                return (kept, null, null);
+            }
+            if (!Follows() || _refused[Place(key)] == Mark(key))
+            {
+                return default;
+            }
+            var now = _clock.GetUtcNow();
+            if (_renders.TryGetValue(key, out var other) && ReferenceEquals(other.View, view) && now - other.Began < MostWait)
+            {
+                return (null, null, other);
+            }
+            if (key.Tracked)
+            {
+                return default;
+            }
+            return (null, _renders[key] = new PageRender(key, view, now), null);
+        }
+    }
+
+    /// <summary>Waits for a render, at most <paramref name="atMost"/>: what it ended with, or false when it hasn't.</summary>
+    public async Task<bool> WaitAsync(PageRender render, TimeSpan atMost, CancellationToken cancellationToken)
+    {
+        if (atMost <= TimeSpan.Zero)
+        {
+            return false;
+        }
+        // Counted once it is waiting: its bound runs from here.
+        var ended = render.Ended.WaitAsync(atMost, _clock, cancellationToken);
+        Interlocked.Increment(ref _waiting);
+        Interlocked.Increment(ref _waits);
+        try
+        {
+            return await ended.ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _waiting);
+        }
+    }
+
+    /// <summary>
+    /// Ends a render, once. <paramref name="again"/> says that its page may well be kept another time (it was kept, something it read was purged
+    /// meanwhile, or its visitor left); else its key is remembered as one not to wait for, until a page is kept there.
+    /// </summary>
+    public void End(PageRender render, bool again)
+    {
+        lock (_lock)
+        {
+            if (render.Ended.IsCompleted)
+            {
+                return;
+            }
+            if (_renders.TryGetValue(render.Key, out var current) && ReferenceEquals(current, render))
+            {
+                _renders.Remove(render.Key);
+            }
+            if (!again)
+            {
+                _refused[Place(render.Key)] = Mark(render.Key);
+            }
+            render.Complete(again);
+        }
+    }
+
+    private static int Place(PageKey key) => (int)((uint)key.GetHashCode() % Refusals);
+
+    /// <summary>Never 0, which an empty place has.</summary>
+    private static int Mark(PageKey key) => key.GetHashCode() | 1;
 
     /// <summary>A ticket for a page about to be read, before its first read; null while nothing may be kept.</summary>
     public long? Begin()
@@ -157,8 +304,12 @@ internal sealed class PageCache
     }
 
     /// <summary>Keeps a page, unless something it read was purged after its ticket.</summary>
-    public bool Keep(PageKey key, long ticket, KeptPage page, TimeSpan lifetime)
+    public bool Keep(PageKey key, long ticket, KeptPage page, TimeSpan lifetime) => Keep(key, ticket, page, lifetime, out _);
+
+    /// <summary>The same, saying whether it is <paramref name="stale"/>: not kept for what has happened since its ticket, not for what it is.</summary>
+    public bool Keep(PageKey key, long ticket, KeptPage page, TimeSpan lifetime, out bool stale)
     {
+        stale = false;
         // The site's own tag purges all of its pages, whether they name it or not.
         page = page with { Tags = [.. page.Tags.Append("s:" + key.Site).Distinct(StringComparer.Ordinal)] };
         var bytes = SizeOf(key, page);
@@ -170,6 +321,7 @@ internal sealed class PageCache
         {
             if (!Follows() || ticket < _oldestTicket || page.Tags.Any(t => _purged.TryGetValue(t, out var at) && at > ticket))
             {
+                stale = true;
                 return false;
             }
             if (_pages.TryGetValue(key, out var earlier))
@@ -179,6 +331,10 @@ internal sealed class PageCache
             if (_paths.TryGetValue((key.Site, key.Path), out var variants) && variants.Count >= MaxVariants)
             {
                 Remove(variants.OrderByDescending(v => v.Value.Key.Queried).ThenBy(v => v.Value.Used).First());
+            }
+            if (_refused[Place(key)] == Mark(key))
+            {
+                _refused[Place(key)] = 0;
             }
             var node = _recent.AddFirst(new Slot(key, page, _clock.GetUtcNow() + lifetime, bytes) { Used = ++_uses });
             _pages[key] = node;

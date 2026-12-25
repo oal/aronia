@@ -60,6 +60,49 @@ public sealed class ListingTests
         Assert.All(plan.Where(step => step.StartsWith("SEARCH", StringComparison.Ordinal)), step => Assert.Contains(name, step, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A listing is sorted and cut before its documents' fields are cut. SQLite makes a row's result columns before it knows the row
+    /// stays among the first ones, so a sort that meets the rows in the opposite order would cut every document (Postgres' counterpart is
+    /// <c>ListingCutTests</c>). Counted in the statement's steps: cutting a document takes some for every field, so the order that
+    /// meets the newest last costs what the other does, and not that many times every document.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_listing_cuts_the_documents_of_its_page_only(bool fallback)
+    {
+        const int Pages = 300;
+        await using var host = await SqliteHost.StartAsync();
+        var fields = "json_object(" + string.Join(", ", Enumerable.Range(0, 100).Select(i => $"'f{i}', i")) + ")";
+        var id = "printf('01990000-0000-7000-8000-%012d', i)";
+        var numbers = $"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {Pages})";
+        await WriteAsync(host,
+            $"""
+            {numbers} INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+            SELECT {id}, 'landingPage', 'main', 'active', '2027-01-01T00:00:00.0000000+00:00', (SELECT created_by FROM entries LIMIT 1), 1 FROM n
+            """,
+            $"""
+            {numbers} INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, schema_hash, published_at, etag, doc)
+            SELECT 'main', {id}, 'en', 'landingPage', 'public', 'x', printf('2027-01-01T00:00:00.%07d+00:00', i), 'x',
+                json_object('sys', json_object('updatedAt', printf('2027-01-01T00:00:00.%07d+00:00', i)), 'fields', {fields}) FROM n
+            """);
+        var cut = new DocumentFieldCut(new Dictionary<string, IReadOnlyList<string>?> { ["landingPage"] = ["f1"] });
+        async Task<(int Steps, int Items)> ReadAsync(string sort)
+        {
+            var query = Query(host, "landingPage", sort) with { Chain = fallback ? ["nb", "en"] : ["en"], Limit = 5, Fields = cut };
+            await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+            var (page, _, parameters) = QuerySql.Compile(session.Db, query);
+            ManyPagesTests.Steps(session.Db);
+            var items = session.Db.List(page, r => r.GetString(5), parameters);
+            return (ManyPagesTests.Steps(session.Db).Values.Sum(), items.Count);
+        }
+        var oldest = await ReadAsync("updatedAt");
+        var newest = await ReadAsync("-updatedAt");
+
+        Assert.Equal((6, 6), (oldest.Items, newest.Items));
+        Assert.True(newest.Steps < oldest.Steps * 3 / 2, $"{newest.Steps} steps newest first, {oldest.Steps} oldest first, over {Pages} pages");
+    }
+
     [Fact]
     public async Task Pages_drafted_under_a_parent_are_found_through_an_index()
     {

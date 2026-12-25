@@ -78,8 +78,13 @@ with the type and field keys inlined (manifest identifiers), so the partial expr
 `published_documents_listing` apply; with a fallback chain it reads `DISTINCT ON (entry_id)` over the chain's locales
 first, then filters and sorts. Keyset predicates expand to `(k1 after v1) OR (k1 = v1 AND k2 after v2) … OR (… AND id >
 last)` with Postgres's null placement, so index scans serve both directions. A test checks with `EXPLAIN` that the
-listing, sorted and containment filters use their indexes. The engine names its source (`ReadSource`), and storage
-turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
+listing, sorted and containment filters use their indexes. **A listing is sorted and cut before its documents are
+written out:** the statement orders and limits the rows, and only then turns the page's documents into the answer (whole,
+or cut to a selection's fields). A sort no index gives (a preview stack, `updatedAt`, a fallback chain) still reads every
+match to order it, but doesn't write out every match's document. Both providers do this. On SQLite
+the page's rows go through a second sort with their documents, which only shows with very large ones (0.8 → 1.6 ms for 20 of 100 kB).
+
+The engine names its source (`ReadSource`), and storage turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
 
 **Preview reads** run the same queries over the published rows plus the stack's layers, taking the highest-priority
 row per entry (the sketch; the built form follows):
@@ -404,7 +409,7 @@ every language mixes in one list.
 - `draft_documents (layer_id, entry_id)`, and `draft_routes (layer_id, site_id, locale, path)`. Layers are small, so
   preview filters and sorts them without expression indexes. A layer that renames a page or a mount has a route for every page
   below it, though, so its own mounts have an index too: `(layer_id, site_id, locale, anchor_key) WHERE kind = 'mount'`.
-- `search_documents USING gin (tsv)`; HNSW on `embedding` when vector search is enabled.
+- `search_documents USING gin (tsv)`, and `(type, locale, entry_id)` for a search of some types; HNSW on `embedding` when vector search is enabled.
 - `draft_documents ((head->'sys'->>'parent'))`: the drafted children of a page.
 - Field indexes on scalars are built on `NULLIF(doc->'fields'->'key', 'null'::jsonb)` (M4-B), so a `null` field sorts like a missing one and the listing expressions match the indexes.
 - `events (position)`, `(tx_id, position)` for consumers, plus `(entry_id, position)` for an entry's history.

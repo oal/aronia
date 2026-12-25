@@ -48,6 +48,32 @@ sequenceDiagram
   empty at its end, since the database may have been restored meanwhile.
 - **Another content model** (`SchemaRegistry.View`) makes every kept page a miss.
 
+## One render at a time
+
+A publish drops a popular page, and everyone who asks for it at that moment would render it. So a GET that finds none takes the render
+(`PageCache.Turn`), and those who come meanwhile wait for it.
+
+```mermaid
+sequenceDiagram
+    participant V1 as First visitor
+    participant C as Page cache
+    participant V2 as Others
+    V1->>C: no page: take the render
+    V2->>C: no page: wait
+    V1->>C: kept (or refused)
+    C-->>V2: look again
+    V2->>C: the kept page, else render their own
+```
+
+- **Waiters never get the render's answer**, only what the cache kept. So the rules above for what may be kept, and the ticket, apply to them
+  unchanged: there is no second list of what may be shared.
+- **A stale or abandoned render is taken over** by one of those waiting; a refused or failed one isn't, and they render side by side.
+- **Nobody queues.** A request waits for at most two renders (the one it found and one that took it over), and at most two seconds in all,
+  then renders alone. Without that, renders that keep nothing, such as under one purge after another, would be done one at a time.
+- **A refused page isn't waited for again** until a page is kept at its key. What says so is a table of 4 096 hashes, so made-up addresses take no
+  memory. A collision only means one page is rendered side by side.
+- **A render older than two seconds** is no longer joined: a hung one costs those who come meanwhile two seconds once.
+
 ## Bounds
 
 One setting, in megabytes; 0, the default, is off. The page used longest ago goes first. A page over a quarter of the size isn't kept, a path has at most eight
@@ -58,4 +84,3 @@ variants (made-up queries push out each other, not the page without one), and a 
 - **On by default.** A layout that greets a visitor by a cookie, or shows the app's own data, works today without a CDN and would be wrong with the cache. The site's
   developer says it isn't so by turning it on.
 - **404s, redirects, page endpoints and the sitemap.** They can follow; pages are most of the traffic.
-- **One render at a time per page.** After a publish, visitors who come at once each render the page, as they do now.

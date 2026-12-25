@@ -187,7 +187,7 @@ internal static class SkillGenerator
         text.Append("and prints the approval page; `aronia cs approve <id>` only opens that page (a person approves there with their passkey; the CLI can't).\n");
         text.Append("- Publish only when asked: `aronia cs publish <id>` fails with exit code 6 and `details.dryRun` plus a `fix` command carrying `--confirm <token>`. Show the user the dry run, and run the fix only after they agree.\n");
         text.Append("- Anything else: `aronia ops` lists every operation, `aronia op <name> --input '{…}'` runs one.\n");
-        text.Append("- Seed and schema: `aronia apply <plan.yaml>` (idempotent), `aronia seed`, `aronia schema status`, `aronia codegen`.\n");
+        text.Append("- Seed and schema: `aronia apply <plan.yaml>` (idempotent), `aronia seed`, `aronia schema status`, `aronia codegen`. When you apply a plan again after changing it, pass `--title \"<what changed>\"` to `apply` or `seed`: the plan's own title says what the plan is, and people tell changesets apart by their titles.\n");
         text.Append("- Something wrong with the setup: `aronia doctor`.\n\n");
         if (hasModel)
         {

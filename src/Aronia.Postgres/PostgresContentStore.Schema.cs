@@ -331,6 +331,16 @@ internal sealed partial class PostgresContentStore
                 """,
                 ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
         }
+        // A search of some types filters on its search documents' own (and chunks'), before the indexer has seen the plan. An indexer that writes
+        // the same rows now can end in a deadlock with this: Postgres stops one of the two, and either runs again.
+        foreach (var table in new[] { "search_documents", "draft_search_documents" })
+        {
+            await WriteAsync($"UPDATE {table} SET type = $2 WHERE type = $1", ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        }
+        if (await HasVectorChunksAsync(ct).ConfigureAwait(false))
+        {
+            await WriteAsync("UPDATE vector_chunks SET type = $2 WHERE type = $1", ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        }
         // Anchor keys name the type of a reference prefix (ref:{type}.{field}) and the settings type of a mount.
         foreach (var table in new[] { "routes", "draft_routes" })
         {
