@@ -417,6 +417,8 @@ size and `twitter:card`, a relative URL made absolute on the site's origin and a
   A page shell (menus, settings: the reads around every page that need only the site and locale) is read by a root loader
   beside the page's own `loadPage` loader, both through `withRequest`, so they run in parallel; the locale comes from
   `localeFromPath` (or `localeOfRequest` on a site with a host per locale).
+  Both take `deadlineMs` too (the most the reads of that call may take, in milliseconds from now: the earliest of it and
+  the page view's deadline applies); without `aroniaHandler` around them there is no page limit unless one is given.
 - `aroniaHandler({ revalidateSecret, cache, purge, tagHeader, maxTags, site, contentSecurity, frameAncestors, deadlineMs, visitor })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
   preview bypass it).
