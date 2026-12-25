@@ -169,6 +169,21 @@ public sealed class PlanCommandTests
         var unnamed = Path.Combine(cli.Home, "unnamed.yaml");
         File.WriteAllText(unnamed, "version: 1\nnamespace: 7a2e3d4c-5b6f-4081-9bac-1d2e3f4a5b6c\n" + Steps);
         Assert.Equal("Add Kari again", (string?)(await ChangesetOfAsync(await cli.RunAsync("apply", unnamed, "--title", "Add Kari again")))["title"]);
+
+        // An empty title (an unset shell variable, say) is refused, by the check too.
+        var empty = await cli.RunAsync("apply", named, "--title", " ");
+        Assert.NotEqual(0, empty.Exit);
+        Assert.Contains("'title' can't be empty", empty.Problem.ToJsonString(System.Text.Json.JsonSerializerOptions.Default).Replace("\\u0027", "'", StringComparison.Ordinal), StringComparison.Ordinal);
+        var check = await cli.RunAsync("apply", named, "--title", "", "--check");
+        Assert.Contains(check.Data!["problems"]!.AsArray(), p => (string?)p!["path"] == "/changeset/title");
+
+        // An open changeset the plan names keeps its own title.
+        var open = (string)applied["id"]!;
+        var resumed = Path.Combine(cli.Home, "resumed.yaml");
+        File.WriteAllText(resumed, $"version: 1\nnamespace: 6f1d2c3b-4a5e-4f70-8a9b-0c1d2e3f4a5b\nchangeset:\n  id: {open}\n  title: Authors\n" + Steps.Replace("Kari Nordmann", "Kari N.", StringComparison.Ordinal));
+        var kept = await ChangesetOfAsync(await cli.RunAsync("apply", resumed, "--title", "Rename Kari"));
+        Assert.Equal(open, (string?)kept["id"]);
+        Assert.Equal("Add Kari", (string?)kept["title"]);
     }
 
     [Fact]
