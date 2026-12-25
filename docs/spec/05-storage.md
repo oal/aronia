@@ -409,7 +409,7 @@ every language mixes in one list.
 - `draft_documents (layer_id, entry_id)`, and `draft_routes (layer_id, site_id, locale, path)`. Layers are small, so
   preview filters and sorts them without expression indexes. A layer that renames a page or a mount has a route for every page
   below it, though, so its own mounts have an index too: `(layer_id, site_id, locale, anchor_key) WHERE kind = 'mount'`.
-- `search_documents USING gin (tsv)`; HNSW on `embedding` when vector search is enabled.
+- `search_documents USING gin (tsv)`, and `(type, locale, entry_id)` for a search of some types; HNSW on `embedding` when vector search is enabled.
 - `draft_documents ((head->'sys'->>'parent'))`: the drafted children of a page.
 - Field indexes on scalars are built on `NULLIF(doc->'fields'->'key', 'null'::jsonb)` (M4-B), so a `null` field sorts like a missing one and the listing expressions match the indexes.
 - `events (position)`, `(tx_id, position)` for consumers, plus `(entry_id, position)` for an entry's history.

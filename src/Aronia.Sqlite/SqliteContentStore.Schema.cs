@@ -257,6 +257,11 @@ internal sealed partial class SqliteContentStore
             await WriteAsync($"UPDATE {table} SET type = $2, doc = json_set(doc, '$.type', $2), etag = etag(json_set(doc, '$.type', $2)) WHERE type = $1",
                 ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
         }
+        // A search of some types filters on its search documents' own, before the indexer has seen the plan.
+        foreach (var table in (string[])["search_documents", "draft_search_documents"])
+        {
+            await WriteAsync($"UPDATE {table} SET type = $2 WHERE type = $1", ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        }
         // Anchor keys name the type of a reference prefix (ref:{type}.{field}) and the settings type of a mount.
         foreach (var table in (string[])["routes", "draft_routes"])
         {
