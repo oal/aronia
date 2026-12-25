@@ -440,9 +440,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     public async ValueTask<DocumentPage> QueryDocumentsAsync(DocumentQuery query, CancellationToken ct)
     {
         var (page, count, parameters) = QuerySql.Compile(query);
-        return await PageAsync(page, count, parameters, query.Sort.Count, ct, QuerySql.WalksStackTree(query) ? "SET LOCAL jit = off" : null,
-            // A merged page's ranges are estimated far above what they read, so Postgres would compile it for longer than it runs.
-            withoutJit: query.RangeTypes is not null).ConfigureAwait(false);
+        // A merged page's ranges, and a filter with ancestor terms, are estimated far above what they read, so Postgres
+        // would compile them for longer than they run. The setting is the batch's own transaction, never left on the connection.
+        return await PageAsync(page, count, parameters, query.Sort.Count, ct,
+            withoutJit: query.RangeTypes is not null || QuerySql.FiltersByAncestor(query)).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<ValueCountRow>> CountValuesAsync(ValueCountQuery query, CancellationToken ct)
@@ -477,11 +478,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     }
 
     private async ValueTask<DocumentPage> PageAsync(string page, string? count, IReadOnlyList<NpgsqlParameter> parameters, int sortValues, CancellationToken ct,
-        string? prelude = null, bool withoutJit = false)
+        bool withoutJit = false)
     {
         try
         {
-            return await ReadPageAsync(page, count, parameters, sortValues, ct, prelude, withoutJit).ConfigureAwait(false);
+            return await ReadPageAsync(page, count, parameters, sortValues, ct, withoutJit).ConfigureAwait(false);
         }
         catch (Exception ex) when (Timeout(ex, ct) is { } problem)
         {
@@ -490,23 +491,20 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     }
 
     private async ValueTask<DocumentPage> ReadPageAsync(string page, string? count, IReadOnlyList<NpgsqlParameter> parameters, int sortValues, CancellationToken ct,
-        string? prelude, bool withoutJit)
+        bool withoutJit)
     {
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         // One snapshot for the page and its count; a page alone is one statement, and needs no transaction (whose end is a round trip).
-        await using var transaction = count is null && prelude is null ? null
+        await using var transaction = count is null ? null
             : await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false);
         var items = new List<DocumentHit>();
         long? total = null;
         await using (var batch = new NpgsqlBatch(connection, transaction))
         {
-            foreach (var setting in prelude?.Split(';', StringSplitOptions.TrimEntries) ?? [])
-            {
-                batch.BatchCommands.Add(new NpgsqlBatchCommand(setting));
-            }
             if (withoutJit)
             {
-                // For the batch's own transaction, which needs no BEGIN or COMMIT of its own (SET LOCAL would warn outside one).
+                // For the batch's own transaction: one implicit transaction when there is no count, which ends with the
+                // batch, or the count's explicit one (SET LOCAL would warn outside one).
                 batch.BatchCommands.Add(new NpgsqlBatchCommand("SELECT set_config('jit', 'off', true)"));
             }
             var command = new NpgsqlBatchCommand(page);

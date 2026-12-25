@@ -102,7 +102,10 @@ A listing has **two shapes**, chosen in one place (`DocumentQuery.RangeTypes`):
   terms than the bounds, and one locale with a filter over types that can be shared (reading each scope in order there cost far more on
   Postgres than filtering the whole type). With a fallback chain it reads `DISTINCT ON (entry_id)` over the chain's locales first (SQLite a
   window over them), then filters and sorts, and reads every match. Keyset predicates expand to `(k1 after v1) OR (k1 = v1 AND k2 after v2)
-  … OR (… AND id > last)` with Postgres's null placement. Counts always read every match.
+  … OR (… AND id > last)` with Postgres's null placement. Counts always read every match. On Postgres a listing whose filter has an
+  `ancestor` term, its count and its preview-stack form run without JIT (`set_config('jit', 'off', true)` in the same batch, local to the
+  batch's transaction), since from two ancestor terms the estimate can jump past `jit_above_cost`
+  ([docs/perf/listing-ranges.md](../perf/listing-ranges.md#listings-filtered-by-ancestor-710)). `entries/counts` runs without JIT always.
 
 **What a merged page costs** is its ranges times the page, when the site is read in its own order. The worst case is a
 range that gives few rows of what it holds: a later locale whose entries have a variant earlier in the chain that the
