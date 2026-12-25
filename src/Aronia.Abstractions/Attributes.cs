@@ -479,7 +479,7 @@ public enum RichTextFeatures : long
 
 /// <summary>
 /// Labels for the admin (docs/spec/04-schema.md#editor-and-query-metadata): on a content, component or asset type
-/// (<see cref="Name"/> and <see cref="Description"/>), on a field (all five, <see cref="Placeholder"/> included), and on an enum member (<see cref="Name"/>).
+/// (<see cref="Name"/> and <see cref="Description"/>), on a field (all five, <see cref="Placeholder"/> included), on a <c>[Computed]</c> property (all but <see cref="Placeholder"/>), and on an enum member (<see cref="Name"/>).
 /// The text is the default (English by convention); <c>Labels.{language}.resx</c> files in the model project translate it.
 /// They are recorded in the manifest and change no storage.
 /// </summary>
@@ -506,7 +506,7 @@ public sealed class DisplayAttribute : Attribute
 
     /// <summary>
     /// A hint the admin shows in an empty field (<c>"Say it in a sentence"</c>), translated like <see cref="Description"/>.
-    /// Fields only: a type, an enum member or a site takes none.
+    /// Fields only: a computed property, a type, an enum member or a site takes none.
     /// </summary>
     public string? Placeholder { get; set; }
 
@@ -517,7 +517,7 @@ public sealed class DisplayAttribute : Attribute
     public int Order { get; set; }
 }
 
-/// <summary>The admin doesn't show the field (the API still reads and writes it).</summary>
+/// <summary>The admin's forms don't show the field or <c>[Computed]</c> property (the API still reads it, and writes a field).</summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class HiddenAttribute : Attribute;
 
