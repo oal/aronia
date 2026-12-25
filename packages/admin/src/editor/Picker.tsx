@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp } from "../app.js";
+import { mayRun, useAccess, useApp, useSite } from "../app.js";
 import { AssetThumb } from "../components/assets.js";
 import { UploadList, useUploadQueue } from "../pages/assets/uploads.js";
 import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../components/sharedDraft.js";
@@ -136,8 +136,9 @@ function PickerBody({
 }) {
   const { t } = useI18n();
   const access = useAccess();
+  const { sites } = useSite();
   const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef }>({ kind: "search" });
-  const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference) : [];
+  const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference, sites.map((s) => s.id)) : [];
   const heading = (
     <Heading slot="title" className="dialog-title">
       {step.kind === "search" ? title : t("picker.create.heading")}

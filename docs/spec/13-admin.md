@@ -189,9 +189,9 @@ cards and in the changeset site chips: the site's favicon, else its letters on i
   entry of another site (another origin) keeps working: messages go to, and are taken only from, the frame's own origin.
 - **Types by site:** a type with `[AllowedIn]` (the manifest's `allowedSites`, `TypeDef.sites`) is offered only in
   its sites: the Content index, New page and New child page in the tree, and the palette's New … (`allowedIn` in
-  `model/form.ts`). Creating an entry always sends the site it belongs to: the only possible site, else the open
-  entry's or the switcher's site when the type is allowed there, else the site chosen in a site field of the create
-  step. A type with no `[AllowedIn]` that may be shared is still created without a site. A reference field's
+  `model/form.ts`). Creating an entry always sends the site it belongs to: the only possible site among those the
+  person can see, else the open entry's or the switcher's site when the type is allowed there, else the site chosen
+  in a site field of the create step. A type with no `[AllowedIn]` that may be shared is still created without a site. A reference field's
   **Create new…** offers only the types the reference may point at (`referenceTargetAllowed`): in an entry of a site,
   types allowed in that site; in a shared entry, a required reference only types that may be shared. The core refuses
   the rest as before.

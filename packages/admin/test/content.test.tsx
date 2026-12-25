@@ -797,6 +797,46 @@ describe("a type's list", () => {
       expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "quote", site: "docs", target: "shared", fields: { text: "In docs" } }),
     );
   });
+
+  it("creates a shared localized type in the chosen site's default locale", async () => {
+    sessionStorage.setItem("aronia:site", "docs");
+    const withNote: Json = {
+      ...manifest,
+      types: [
+        ...(manifest["types"] as Json[]),
+        {
+          key: "note",
+          kind: "entry",
+          name: "Note",
+          label: "Note",
+          localized: true,
+          titleField: "title",
+          fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }],
+        },
+      ],
+    };
+    const sites: Json = [
+      { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main" } },
+      { id: "docs", locales: ["en", "nb"], defaultLocale: "nb", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs", labels: { en: "Docs" } },
+    ];
+    const h = host((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, sites: [{ site: "main", types: [] }, { site: "docs", types: [] }] }) };
+      if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: withNote } };
+      if (path === `${BASE}/sites`) return { status: 200, body: { items: sites } };
+      if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: writeResult("0195f3b0-0000-7000-8000-0000000000ef", "note") };
+      return undefined;
+    });
+    renderAt("/admin/content/types/note", h);
+    await screen.findByRole("heading", { level: 1, name: "Note" });
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    const step = await screen.findByTestId("create-step");
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Hei" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "note", locale: "nb", target: "shared", fields: { title: "Hei" } }),
+    );
+  });
 });
 
 describe("singletons and menus", () => {

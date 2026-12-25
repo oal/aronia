@@ -297,13 +297,14 @@ describe("global search", () => {
     expect(await screen.findByRole("heading", { name: "New author" })).toBeTruthy();
   });
 
-  const siteItems: Json = [
+  const siteItems: Json[] = [
     { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main", nb: "Hoved" } },
     { id: "docs", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs", labels: { en: "Docs", nb: "Dokumentasjon" } },
   ];
   const createdId = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e30";
 
-  function siteHost() {
+  function siteHost(options: { served?: Json[]; extraTypes?: Json[]; refuseFirst?: boolean } = {}) {
+    const served = options.served ?? siteItems;
     const base = manifest as { [key: string]: Json };
     const siteManifest: Json = {
       ...base,
@@ -311,9 +312,11 @@ describe("global search", () => {
         ...(base["types"] as Json[]),
         { key: "quote", kind: "entry", name: "Quote", label: "Quote", titleField: "text", allowedSites: ["main", "docs"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] },
         { key: "guide", kind: "entry", name: "Guide", label: "Guide", titleField: "text", allowedSites: ["docs"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] },
+        ...(options.extraTypes ?? []),
       ],
     };
     let made: { type: string; site: string | null; text: string } | null = null;
+    let posts = 0;
     const entryOf = (type: string, site: string | null, text: string): Json => ({
       id: createdId,
       type,
@@ -323,10 +326,16 @@ describe("global search", () => {
     });
     return fakeHost((call) => {
       const path = pathOf(call);
-      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, sites: [{ site: "main", types: [] }, { site: "docs", types: [] }] }) };
+      if (path === `${BASE}/access`)
+        return {
+          status: 200,
+          body: accessOf({ operations, sites: served.map((s) => ({ site: (s as { id: string }).id, types: [] })) }),
+        };
       if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: siteManifest } };
-      if (path === `${BASE}/sites`) return { status: 200, body: { items: siteItems } };
+      if (path === `${BASE}/sites`) return { status: 200, body: { items: served } };
       if (path === `${BASE}/entries` && call.method === "POST") {
+        posts++;
+        if (options.refuseFirst && posts === 1) return problem(400, "validation", "badInput", "The request is invalid.", "Choose another site.");
         const body = call.body as { type: string; site?: string; fields: { text: string } };
         made = { type: body.type, site: body.site ?? null, text: body.fields.text };
         return { status: 201, body: { entry: entryOf(made.type, made.site, made.text) } };
@@ -394,6 +403,62 @@ describe("global search", () => {
     await waitFor(() =>
       expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "quote", site: "main", target: "shared", fields: { text: "In main" } }),
     );
+  });
+
+  it("uses the one visible site when another allowed site is not served", async () => {
+    const h = siteHost({ served: [siteItems[0]!] });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new quote");
+    expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Text" }), { target: { value: "Only main" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "quote", site: "main", target: "shared", fields: { text: "Only main" } }),
+    );
+  });
+
+  it("doesn't offer a type with no visible allowed site", async () => {
+    const h = siteHost({ served: [siteItems[0]!] });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "new guide" } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(options(palette).map((o) => o.textContent)).not.toContain("New guide");
+  });
+
+  it("doesn't offer a type allowed only in a site the person can't see under All sites", async () => {
+    const third: Json = { key: "third", kind: "entry", name: "Third", label: "Third", titleField: "text", allowedSites: ["third"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] };
+    const h = siteHost({ served: siteItems, extraTypes: [third] });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "new third" } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(options(palette).map((o) => o.textContent)).not.toContain("New third");
+  });
+
+  it("clears a refusal when another site is chosen in the create dialog", async () => {
+    const h = siteHost({ refuseFirst: true });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new quote");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Text" }), { target: { value: "Try again" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    expect(await within(dialog).findByText("The request is invalid.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Site/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Docs" }));
+    expect(within(dialog).queryByText("The request is invalid.")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: /Site/ }).textContent).toContain("Docs");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => {
+      const posts = h.calls.filter((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST");
+      expect(posts).toHaveLength(2);
+      expect(posts[1]!.body).toEqual({ type: "quote", site: "docs", target: "shared", fields: { text: "Try again" } });
+    });
   });
 
   it("speaks Norwegian", async () => {

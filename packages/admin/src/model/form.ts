@@ -427,6 +427,17 @@ export function referenceTargetAllowed(type: TypeDef, site: string | null, requi
   return !required || !needsSite(type);
 }
 
+/**
+ * The sites an entry of the type may be created in, among the sites the person can see: the visible sites it is
+ * allowed in. A type whose entries may be shared has none. While the host's site list is empty, the open entry's site
+ * is kept when the type allows it.
+ */
+export function creatableSites(type: TypeDef, siteIds: readonly string[], current: string | null): string[] {
+  if (!needsSite(type)) return [];
+  if (siteIds.length === 0) return current !== null && allowedIn(type, current) ? [current] : [];
+  return siteIds.filter((id) => allowedIn(type, id));
+}
+
 export function parentTypesFor(model: FormModel, child: TypeDef): string[] {
   if (!child.tree) return [];
   return [...model.types.values()]

@@ -58,10 +58,16 @@ interface Option {
  * The types New … offers: entries and top-level pages, in the site chosen in the switcher (`[AllowedIn]`; null under
  * All sites, where the create step picks or asks for the site).
  */
-function quickTypes(model: FormModel | null, site: string | null): TypeDef[] {
+function quickTypes(model: FormModel | null, site: string | null, siteIds: readonly string[]): TypeDef[] {
   if (!model) return [];
   return [...model.types.values()].filter(
-    (type) => type.kind !== "component" && !type.singleton && type.assetKind === null && (!type.tree || type.parentTypes === null) && allowedIn(type, site),
+    (type) =>
+      type.kind !== "component" &&
+      !type.singleton &&
+      type.assetKind === null &&
+      (!type.tree || type.parentTypes === null) &&
+      allowedIn(type, site) &&
+      (type.sites == null || siteIds.length === 0 || siteIds.some((id) => allowedIn(type, id))),
   );
 }
 
@@ -288,7 +294,8 @@ function PaletteBody({
       });
   }
   if (!address && mayRun(access.data, "entries.create")) {
-    for (const type of quickTypes(model, scope)) {
+    const siteIds = sites.map((s) => s.id);
+    for (const type of quickTypes(model, scope, siteIds)) {
       const label = t("palette.new", { type: asNoun(typeLabel(model!, type.key)) });
       if (matches(label)) options.push({ id: `n:${type.key}`, group: "actions", label, icon: "plus", run: () => onCreate(type) });
     }

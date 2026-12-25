@@ -12,7 +12,7 @@ import { mayRun, useAccess, useApp, useSite } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, SelectField, TextInputField } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
-import { fieldLabel, needsSite, parentTypesFor, referenceTargetAllowed, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { creatableSites, fieldLabel, needsSite, parentTypesFor, referenceTargetAllowed, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { siteLabelOf } from "../model/site.js";
 import { isValidSlug, slugify } from "../model/slug.js";
 import { FormContext } from "./context.js";
@@ -57,27 +57,39 @@ export function creatableTypes(
   targets: readonly string[],
   access: ReturnType<typeof useAccess>["data"],
   reference?: ReferenceScope,
+  siteIds: readonly string[] = [],
 ): TypeDef[] {
   if (!mayRun(access, "entries.create")) return [];
   const keys = targets.length > 0 ? targets : [...model.types.keys()];
   return keys.flatMap((key) => {
     const type = model.types.get(key);
     if (!type) return [];
-    if (reference && !referenceTargetAllowed(type, reference.site, reference.required)) return [];
+    if (reference) {
+      if (!referenceTargetAllowed(type, reference.site, reference.required)) return [];
+      if (type.sites != null && siteIds.length > 0 && creatableSites(type, siteIds, reference.site).length === 0) return [];
+    }
     return [type];
   });
 }
 
 /**
- * The sites an entry of the type may be in: the type's [AllowedIn] sites when it has them, else the sites the host
- * serves; a type whose entries may be shared has none. The open entry's site is kept when the type allows it, even if
- * the host's list isn't in yet.
+ * The locale a new entry starts in: the form's locale when the entry's site has it, or always for a shared entry;
+ * otherwise the site's default locale (for a shared entry, the form's site's default, as on main).
  */
-function sitesForType(type: TypeDef, siteIds: readonly string[], current: string | null): string[] {
-  if (!needsSite(type)) return [];
-  const list = type.sites ? [...type.sites] : [...siteIds];
-  if (current !== null && (type.sites ? type.sites.includes(current) : true) && !list.includes(current)) list.push(current);
-  return list;
+function creationLocale(
+  type: TypeDef,
+  entrySite: string | null,
+  formSite: string | null,
+  formLocale: string | null,
+  sites: readonly { id: string; locales: readonly string[]; defaultLocale: string }[],
+): string | null {
+  if (!type.localized) return null;
+  if (entrySite !== null) {
+    const target = sites.find((s) => s.id === entrySite);
+    const kept = formLocale !== null && (target === undefined || target.locales.includes(formLocale)) ? formLocale : null;
+    return kept ?? target?.defaultLocale ?? formLocale ?? null;
+  }
+  return formLocale ?? sites.find((s) => s.id === formSite)?.defaultLocale ?? null;
 }
 
 /** A page a new one can go under: its id and how it is named in the list. */
@@ -241,7 +253,7 @@ export function CreateStep({
   // Which site the entry goes in: a type with [AllowedIn], a page, a singleton or a redirect always needs one. The
   // only possible site is used; else the open entry's or switcher's site when the type allows it; else the site is
   // chosen in the dialog.
-  const siteIds = type ? sitesForType(type, sites.map((s) => s.id), form.site) : [];
+  const siteIds = type ? creatableSites(type, sites.map((s) => s.id), form.site) : [];
   const oneSite = type && needsSite(type) && siteIds.length === 1 ? (siteIds[0] ?? null) : null;
   const currentSite = form.site !== null && siteIds.includes(form.site) ? form.site : null;
   const askSite = type !== undefined && needsSite(type) && oneSite === null && currentSite === null && siteIds.length > 1;
@@ -251,9 +263,7 @@ export function CreateStep({
   const slugDef = type?.fields.find((f) => f.kind === "slug");
   const slugValue = slug ?? slugify(title);
   const slugInvalid = slugValue.length > 0 && !isValidSlug(slugValue);
-  const locale = type?.localized
-    ? ((form.site === entrySite ? form.locale : null) ?? sites.find((s) => s.id === entrySite)?.defaultLocale ?? form.locale ?? null)
-    : null;
+  const locale = type ? creationLocale(type, entrySite, form.site, form.locale, sites) : null;
   const parentTypes = useMemo(() => (type ? parentTypesFor(model, type) : []), [model, type]);
   const rootAllowed = type ? type.tree && type.parentTypes === null : false;
   useEffect(() => {
@@ -318,7 +328,10 @@ export function CreateStep({
           <SelectField
             label={t("picker.create.site")}
             value={entrySite}
-            onChange={setPickedSite}
+            onChange={(value) => {
+              setPickedSite(value);
+              setError(null);
+            }}
             options={siteIds.map((id) => ({ id, label: siteLabelOf(sites, id, i18n.lang) }))}
           />
         ) : null}
