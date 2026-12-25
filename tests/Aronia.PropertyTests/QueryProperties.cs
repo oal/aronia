@@ -353,7 +353,7 @@ public sealed class QueryProperties
     public async Task Reading_a_stack_returns_what_publishing_its_layers_in_order_returns(string localized)
     {
         var hosts = localized == "hosts";
-        await PreviewProgram(hosts).SampleAsync(async program =>
+        await Lanes.RunAsync(Iterations, programs => PreviewProgram(hosts).SampleAsync(async program =>
         {
             await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
             {
@@ -674,7 +674,7 @@ public sealed class QueryProperties
             {
                 Assert.True(JsonNode.DeepEquals(value, published[name]), $"{name}:\npreview   {value?.ToJsonString()}\npublished {published[name]?.ToJsonString()}");
             }
-        }, seed: Seed, iter: Iterations, threads: 1, print: p => string.Join(",", p.Minutes) + " | " + string.Join("; ", p.Changes.Select(c => c.ToString())));
+        }, seed: Seed, iter: programs, threads: 1, print: p => string.Join(",", p.Minutes) + " | " + string.Join("; ", p.Changes.Select(c => c.ToString()))));
     }
 
     private static JsonObject Story(string slug) => new()

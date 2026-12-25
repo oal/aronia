@@ -19,7 +19,7 @@ public sealed class SharedPostgres : IAsyncDisposable
 /// </summary>
 public sealed class DraftsAndChangesetsProperties
 {
-    private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? n : 25;
+    internal static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? n : 25;
 
     [Fact]
     public async Task Drafts_changesets_and_publishes_follow_the_field_level_merge_rules()
@@ -34,12 +34,15 @@ public sealed class DraftsAndChangesetsProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+}
 
-    /// <summary>
-    /// The same programs on a host whose edit leases block (<c>Aronia:Leases:Blocking</c>): every write to a part the
-    /// other editor holds is refused with <c>draftLeased</c> and changes nothing (the advisory run above checks the
-    /// <c>leasedBy</c> warnings instead).
-    /// </summary>
+/// <summary>
+/// The same programs on a host whose edit leases block (<c>Aronia:Leases:Blocking</c>): every write to a part the
+/// other editor holds is refused with <c>draftLeased</c> and changes nothing (the advisory run above checks the
+/// <c>leasedBy</c> warnings instead).
+/// </summary>
+public sealed class BlockingLeaseProperties
+{
     [Fact]
     public async Task Blocking_edit_leases_refuse_the_writes_they_would_warn()
     {
@@ -49,17 +52,20 @@ public sealed class DraftsAndChangesetsProperties
         await Programs.Program.SampleAsync(
             async program => await runner.RunAsync(program),
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Iterations,
+            iter: DraftsAndChangesetsProperties.Iterations,
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+}
 
-    /// <summary>
-    /// The same programs written by the admin assistant for its person (M22-B, docs/spec/08-agents.md#where-its-writes-go)
-    /// on a host whose leases block: a lease of the same user through another client (an agent of theirs) neither warns
-    /// nor refuses its writes, while the other editor's leases refuse them as before. (The runs above check that lease
-    /// against a writer who isn't the assistant: there it is another holder's.)
-    /// </summary>
+/// <summary>
+/// The same programs written by the admin assistant for its person (M22-B, docs/spec/08-agents.md#where-its-writes-go)
+/// on a host whose leases block: a lease of the same user through another client (an agent of theirs) neither warns
+/// nor refuses its writes, while the other editor's leases refuse them as before. (The runs above check that lease
+/// against a writer who isn't the assistant: there it is another holder's.)
+/// </summary>
+public sealed class AssistantWriterProperties
+{
     [Fact]
     public async Task The_assistant_is_not_held_back_by_its_persons_own_leases()
     {
@@ -69,17 +75,20 @@ public sealed class DraftsAndChangesetsProperties
         await Programs.Program.SampleAsync(
             async program => await runner.RunAsync(program),
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Iterations,
+            iter: DraftsAndChangesetsProperties.Iterations,
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+}
 
-    /// <summary>
-    /// The same programs written by a person whose grant covers only the entries they created (grant limits, M21-A):
-    /// one of the notes is someone else's, and every change to it (a draft write, a publish, a take-down, a recorded
-    /// delete or restore, and a changeset's publish, schedule or abandon while it holds that note) is refused with
-    /// <c>missingPermission</c> and changes nothing.
-    /// </summary>
+/// <summary>
+/// The same programs written by a person whose grant covers only the entries they created (grant limits, M21-A):
+/// one of the notes is someone else's, and every change to it (a draft write, a publish, a take-down, a recorded
+/// delete or restore, and a changeset's publish, schedule or abandon while it holds that note) is refused with
+/// <c>missingPermission</c> and changes nothing.
+/// </summary>
+public sealed class LimitedWriterProperties
+{
     [Fact]
     public async Task A_writer_limited_to_their_own_entries_changes_only_those()
     {
@@ -89,8 +98,9 @@ public sealed class DraftsAndChangesetsProperties
         await Programs.Program.SampleAsync(
             async program => await runner.RunAsync(program),
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
-            iter: Iterations,
+            iter: DraftsAndChangesetsProperties.Iterations,
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
 }
+
