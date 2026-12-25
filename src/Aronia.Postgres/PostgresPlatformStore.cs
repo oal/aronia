@@ -424,7 +424,8 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         SingleAsync($"SELECT {RunColumns} FROM job_runs WHERE id = $1", MapRun, ct, Sql.Uuid(id));
 
     public async ValueTask<IReadOnlyList<JobRunRow>> ListJobRunsAsync(string? job, int limit, CancellationToken ct) =>
-        await ListAsync($"SELECT {RunColumns} FROM job_runs WHERE ($1::text IS NULL OR job = $1) ORDER BY created_at DESC, id DESC LIMIT $2", MapRun, ct, Sql.Text(job), Sql.Int(limit)).ConfigureAwait(false);
+        // Cut first: with no job named no index gives this order, and every run's input and result would be written out before the sort.
+        await ListAsync($"SELECT {RunColumns} FROM (SELECT * FROM job_runs WHERE ($1::text IS NULL OR job = $1) ORDER BY created_at DESC, id DESC LIMIT $2) r ORDER BY created_at DESC, id DESC", MapRun, ct, Sql.Text(job), Sql.Int(limit)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyDictionary<string, JobRunRow>> GetLatestJobRunsAsync(CancellationToken ct) =>
         (await ListAsync($"SELECT DISTINCT ON (job) {RunColumns} FROM job_runs ORDER BY job, created_at DESC, id DESC", MapRun, ct).ConfigureAwait(false))
