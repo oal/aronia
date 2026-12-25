@@ -908,10 +908,15 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   published with `-p:ExampleAot=true` (`PublishAot` can't be global in this repository), checked on its own (ports 55451 and 5202,
   `ARONIA_E2E_AOT_*`), then under `e2e-mcp.sh` and `e2e-admin.sh`, which run a published host named by `ARONIA_E2E_HOST_BINARY`
   (`ARONIA_E2E_AOT_ADMIN=0` skips the browser). `Aronia.Razor` and `Aronia.EntityFrameworkCore` are left out on purpose.
+- `scripts/e2e-pack.sh` packs what `e2e-template.sh` and `e2e-efcore.sh` test (the NuGet packages and npm tarballs, at one
+  `0.1.0-e2e.*` version) into a folder; `ARONIA_E2E_PACKED=<folder>` makes them use it instead of packing, and refuses one from
+  another commit or tree, a half-finished one or a changed one (`--check`). It packs a copy of the tree in one parallel
+  `dotnet pack` (`artifacts/e2e-pack` by default), so nothing lands in the tree's `bin/` and `obj/`. `ARONIA_E2E_PREBUILT=1`
+  (the tree is built) also leaves out `pnpm install` and `pnpm build`. A new project under `src/` is packed with no change here.
 - `scripts/e2e-efcore.sh` is the EF Core bridge's proof, on Postgres and, with `ARONIA_E2E_STORAGE=sqlite`, on SQLite
   (`artifacts/e2e-efcore-sqlite`, no container, port 5261 by `ARONIA_E2E_EF_SQLITE_CMS_PORT`; the app differs only in
-  `Storage.Postgres.cs`/`Storage.Sqlite.cs`, and the two can run at once, packing one at a time): it packs the packages the app
-  uses into `artifacts/e2e-efcore/feed`, runs `dotnet new aronia --frontend none` and writes the app in
+  `Storage.Postgres.cs`/`Storage.Sqlite.cs`, and the two can run at once, and beside the template's parts): it takes the packages
+  from `e2e-pack.sh`, runs `dotnet new aronia --frontend none` and writes the app in
   `scripts/e2e-efcore/` over the starter (a model with localized articles, a shared author and a product allowed in one
   of two sites; the host with `ShopDb` and a pooled `ReadDb`; the app's endpoints; the seed), then `dotnet ef migrations
   add` and `database update` (the migration holds the app's table only; the snapshot lists the published-document types
@@ -921,8 +926,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   optimize`. It needs nuget.org (dotnet-ef, EF Core's design package) and ports 55496 and 5260 (`ARONIA_E2E_EF_*`). A
   change to the bridge's surface changes the app's endpoints there. Both runs also publish while the app writes; the SQLite
   one checks that `dotnet ef` neither makes nor takes Aronia's file.
-- `scripts/e2e-template.sh` is the M6 proof: it packs every NuGet package (one `0.1.0-e2e.*` version) into
-  `artifacts/e2e-template/feed` and the npm packages as tarballs, runs `dotnet new aronia` from the packed template (a
+- `scripts/e2e-template.sh` is the M6 proof: it takes the packages from `e2e-pack.sh` (packing them into its work folder
+  unless `ARONIA_E2E_PACKED` names one), runs `dotnet new aronia` from the packed template (a
   private template hive), wires the project to the feed and tarballs (a `nuget.config` with the user's package cache as
   a read-only fallback, npm `overrides`; packages land in `artifacts/e2e-template/nuget-packages`), builds and tests it,
   starts the AppHost (`aspire run --detach` with `ARONIA_E2E_ASPIRE=<aspire CLI>`; install one into a scratch path with
@@ -978,6 +983,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   fences' `example=…`): change both.
 - The Razor starter is in the template's `AroniaStarter.Cms` (`App.razor`, `Layouts`, `Templates`, `wwwroot`; left out of the other front ends).
   `ARONIA_E2E_TPL_ONLY=razor scripts/e2e-template.sh` proves it alone, in about a minute.
+- The template E2E's parts: `ARONIA_E2E_TPL_ONLY` is `tanstack` (with the dotted name and the skills), `astro`, `razor`,
+  `blog-razor`, `blog-tanstack`, `blog-astro`, `blog-none` or `blog` (the four). Parts run at the same time as each other and as
+  the EF Core runs, each with its own work folder (`artifacts/e2e-template-parts/<part>`), ports (blocks of 10 from 6180 and
+  15180, 100 higher on SQLite), volumes and containers. `PARTS` in the script is the table: a `pass_*` function, or a front end
+  of the template's, that is in no part fails the script.
 - The blog starter (`--starter blog`, with any front end) is the template's `starters/blog/`, laid over the rest by a second source in `template.json`:
   it holds only files that differ, and a base file it replaces must be in the base source's `(blog)` excludes. Shared files differ by `//#if (blog)`.
   The same site is written three times (`AroniaStarter.Cms`, `web`, `web-astro`): a change to what it shows is a change to all three. `web-shared/` (the
