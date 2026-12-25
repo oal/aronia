@@ -1438,7 +1438,8 @@ function beforeDeadline<T>(promise: Promise<T>, deadline: number | null, late: (
       },
       (error: unknown) => {
         clearTimeout(timer);
-        reject(error);
+        // The deadline ran out as the shared read failed: this caller's reason is the deadline, not the read's.
+        reject(Date.now() >= deadline ? late() : error);
       },
     );
   });

@@ -56,6 +56,28 @@ internal sealed class PageDeadline : IDisposable
     public static PageDeadline? Current(HttpContext context) => context.Items[typeof(PageDeadline)] as PageDeadline;
 
     /// <summary>
+    /// Waits for a read until <paramref name="token"/> is cancelled, then throws that cancellation at once, without
+    /// waiting for the read (what it started goes on in the background).
+    /// </summary>
+    public static async Task<T> Within<T>(Task<T> task, CancellationToken token)
+    {
+        if (!token.CanBeCanceled)
+        {
+            return await task.ConfigureAwait(false);
+        }
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            return await task.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested && !task.IsCompleted)
+        {
+            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    /// <summary>
     /// The request's page deadline, starting it now if there isn't one yet: null when <paramref name="limit"/> is zero or
     /// less (the limit is off). <c>Owned</c> says whether this call started it and so disposes it.
     /// </summary>

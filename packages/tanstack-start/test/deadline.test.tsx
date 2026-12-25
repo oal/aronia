@@ -118,9 +118,14 @@ describe("a page view's time limit", () => {
       }
       expect(cache.size).toBe(0);
 
+      // A fresh client, so the abandoned in-flight reads of the first two requests aren't shared with this one.
       cms.state.hang = false;
-      await new Promise((resolve) => setTimeout(resolve, 220));
-      const next = await handler(new Request("https://www.example.com/"), render);
+      const laterClient = createClient<Schema>({ baseUrl, site: "main", schema, fetch: cms.impl, timeoutMs: 100, retries: 1 });
+      const laterHandler = aroniaHandler({ baseUrl, cache, statistics: false, deadlineMs: 100 });
+      const next = await laterHandler(new Request("https://www.example.com/"), async () => {
+        await loadPage(laterClient, "/", { baseUrl, fetch: cms.impl });
+        return new Response("ok", { headers: { "content-type": "text/html", "Cache-Tag": responseHeaders.get("Cache-Tag") ?? "" } });
+      });
       expect(next.status).toBe(200);
       expect(next.headers.get("X-Aronia-Cache")).toBe("miss");
       expect(cache.size).toBe(1);

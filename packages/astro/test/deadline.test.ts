@@ -83,6 +83,48 @@ describe("a page view's time limit", () => {
     }
   });
 
+  it("[timing] requests waiting for the same render get the deadline error too, leave nothing kept, and the next request tries again", async () => {
+    const cms = fakeCms();
+    cms.state.hang = true;
+    const cache = createTagCache();
+    const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl, timeoutMs: 5000, retries: 1 });
+    const middleware = aroniaMiddleware(client, { baseUrl: "https://cms.example.com", fetch: cms.impl, cache, statistics: false, deadlineMs: 100 });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const ask = (request: Request) => {
+        const context = contextFor(request);
+        return (middleware(context, async () => {
+          const result = await resolvePage(context);
+          return result.kind === "page" ? new Response(result.page.entry.fields.heading, { headers: { "content-type": "text/html" } }) : result.response;
+        }) as Promise<Response>).then(() => null, (e: unknown) => e);
+      };
+      const started = Date.now();
+      const both = await Promise.all([ask(new Request("https://www.example.com/")), ask(new Request("https://www.example.com/"))]);
+      expect(Date.now() - started).toBeLessThan(2000);
+      for (const error of both) {
+        expect(isDeadlineError(error)).toBe(true);
+        expect(error).toMatchObject({ code: "unavailable", reason: "deadline" });
+      }
+      expect(cache.size).toBe(0);
+
+      // A fresh client, so the abandoned in-flight reads of the first two requests aren't shared with this one.
+      cms.state.hang = false;
+      const later = aroniaMiddleware(createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", schema, fetch: cms.impl }), {
+        baseUrl: "https://cms.example.com", fetch: cms.impl, cache, statistics: false, deadlineMs: 100,
+      });
+      const context = contextFor(new Request("https://www.example.com/"));
+      const next = (await later(context, async () => {
+        const result = await resolvePage(context);
+        return result.kind === "page" ? new Response(result.page.entry.fields.heading, { headers: { "content-type": "text/html" } }) : result.response;
+      })) as Response;
+      expect(next.status).toBe(200);
+      expect(next.headers.get("X-Aronia-Cache")).toBe("miss");
+      expect(cache.size).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("[timing] a page that hangs in its own render shares the limit, and the next request tries again", async () => {
     const cms = fakeCms();
     const cache = createTagCache();

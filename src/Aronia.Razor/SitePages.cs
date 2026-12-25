@@ -170,7 +170,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     private async Task ResolveAndAnswerAsync(HttpContext context, SiteRequest request, RequestTarget target)
     {
         var path = PathOf(context.Request);
-        var resolved = await request.Site.ResolveAsync(path, ReadToken(context)).ConfigureAwait(false);
+        var resolved = await request.Site.ResolveAsync(path, context.RequestAborted).ConfigureAwait(false);
         if (resolved is ResolvedNothing && pageEndpoints.Split(path.Path) is var (parent, name) && await EndpointAsync(context, request, RequestedPath.OfServer(parent, ParentOf(path.Written)), name).ConfigureAwait(false))
         {
             return;
@@ -217,7 +217,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             request.Open(context, readers.Open(request.Site.Scope with { Stega = false }, request.RequestedLocale, map.Current.Includes),
                 request.Address, request.Preview, request.OffOrigin, request.SitePerRequest);
         }
-        switch (await request.Site.ResolveAsync(parent, ReadToken(context)).ConfigureAwait(false))
+        switch (await request.Site.ResolveAsync(parent, context.RequestAborted).ConfigureAwait(false))
         {
             case ResolvedPage page when pageEndpoints.Find(page.Page.Entry.GetType(), name) is { } endpoint:
                 request.Page = page;
@@ -337,7 +337,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     {
         var token = ReadToken(context);
         var url = UrlOf(context.Request);
-        var preview = await PreviewRoutes.SessionAsync(context, token).ConfigureAwait(false);
+        // The reads themselves are given the visitor's token, never the page's deadline: Npgsql runs its cancellation
+        // callbacks synchronously, and a database that never answers would keep them waiting. The deadline only bounds
+        // how long the page waits for them.
+        var requestAborted = context.RequestAborted;
+        var preview = await PageDeadline.Within(PreviewRoutes.SessionAsync(context, requestAborted), token).ConfigureAwait(false);
         var site = Site(url, preview, out var known);
         if (preview is not null && preview.Site != site.Id)
         {
@@ -347,7 +351,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var target = !known ? new RequestTarget(null, Unknown: true, OffOrigin: true)
             : HostRules.Target(site, address, url is null ? null : origins.Match(url), url, preview is null ? null : PreviewRules.RequestedLocale(url ?? Nowhere, Header(context.Request)), preview is not null);
         var locale = target.Locale ?? (named && site.PathsNameLocale ? site.LocaleOfPath(context.Request.Path.Value ?? "/") : null);
-        var scope = await scopes.CreateAsync(new ReadRequest
+        var scope = await PageDeadline.Within(scopes.CreateAsync(new ReadRequest
         {
             Site = site.Id,
             VisitorGroups = preview is null && options.VisitorGroups is { } groups ? await groups(context).ConfigureAwait(false) : null,
@@ -357,7 +361,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             // Hints are for any preview (a tab of its own shows them too); nothing outside one.
             Hints = preview is not null,
             AssetUrls = _urls,
-        }, token).ConfigureAwait(false);
+        }, requestAborted).AsTask(), token).ConfigureAwait(false);
         var reader = readers.Open(scope with { RateKeys = RateLimiting.CountedKeys(context) }, locale, map.Current.Includes, token);
         request.Open(context, reader, address, preview, target.OffOrigin, sitePerRequest: options.Site is null && registry.ServedSites.Count > 1);
         request.RequestedLocale = locale;
