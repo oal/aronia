@@ -22,6 +22,16 @@
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
   </ItemGroup>
+  <!--
+    A plain publish is portable. `dotnet publish -c Release -p:PublishFor=linux-x64` compiles the host ahead (ReadyToRun), so it starts
+    in about two thirds of the time, and the output runs only on that platform (linux-arm64 and linux-musl-x64 work too). Where
+    restore is a step of its own, give it the property as well. With a locked restore, also add
+    <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers> here and commit packages.lock.json (Aronia's docs: "starting faster").
+  -->
+  <PropertyGroup>
+    <RuntimeIdentifier Condition="'$(PublishFor)' != ''">$(PublishFor)</RuntimeIdentifier>
+    <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != '' And '$(PublishAot)' != 'true'">true</PublishReadyToRun>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AroniaStarter.Model/AroniaStarter.Model.csproj" />
   </ItemGroup>

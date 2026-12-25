@@ -187,7 +187,6 @@ internal sealed class QuerySql
         string? count = query.Count ? $"SELECT count(*) FROM {from} WHERE {filter}" : null;
 
         var keys = query.Sort.Select(Sort).ToList();
-        var keyset = query.After is { } after ? sql.Keyset(keys, after) : "true";
         var limit = sql.Param(Sql.Int(query.Limit + 1));
         var document = DocumentCutSql.Text("d", "d.type", query.Fields, sql.Param);
         var select = new StringBuilder("SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, " + document);
@@ -198,8 +197,128 @@ internal sealed class QuerySql
         var order = string.Join(", ", keys.Select(k => k.Expression + (k.Descending ? " DESC" : " ASC")).Append("d.entry_id ASC"));
         // Sorted and cut first, then written out: Postgres makes a statement's select list before it sorts, so a sort no index
         // gives would otherwise write out, and detoast, every matching document to return a page.
-        var page = $"{select} FROM (SELECT d.* FROM {from} WHERE {filter} AND {keyset} ORDER BY {order} LIMIT {limit}) d ORDER BY {order}";
+        // The two shapes of a page (DocumentQuery.RangeTypes): merged from index ranges, or read as one statement over all of them.
+        var page = query.RangeTypes is { } types
+            ? sql.Merged(query, types, keys, filter, order, limit, select.ToString())
+            : $"{select} FROM (SELECT d.* FROM {from} WHERE {filter} AND {(query.After is { } at ? sql.Keyset(keys, at.Values, at.EntryId) : "true")} "
+                + $"ORDER BY {order} LIMIT {limit}) d ORDER BY {order}";
         return (page, count, sql.Parameters);
+    }
+
+    /// <summary>
+    /// A page merged from the index ranges it is in (<see cref="DocumentQuery.RangeTypes"/>). A later locale of the chain gives the entries with no
+    /// document in an earlier one, whatever the filter or the reader makes of that one: the variant is chosen first. The filter then applies to the
+    /// chosen variants, so the top of the union is the top of each locale's own. A later locale is read only up to the key of the row that filled the
+    /// page from the earlier ones, so a site translated whole doesn't read the other locales through. A range that is mostly shadowed, hidden or
+    /// filtered away is read until it has given its page or ends: at most once, with one key probe for each row the filter and the reader keep.
+    /// </summary>
+    private string Merged(DocumentQuery query, IReadOnlyList<string> types, IReadOnlyList<SortExpression> keys, string filter, string order, string limit,
+        string select)
+    {
+        var site = Param(Sql.Text(query.SiteId));
+        string[] scopes = query.SiteScopedOnly ? [$"= {site}"] : [$"= {site}", "IS NULL"];
+        var locales = query.Chain.Select(l => Param(Sql.Text(l))).ToList();
+        var after = query.After is { } position ? After(keys, position) : [new Part("true", Holds.Any)];
+        // The shared documents' range names its site_id in its order, though it is null in all of them: Postgres takes a column out of an index's
+        // order for "= value" but not for IS NULL, and would read the range whole and sort it. The direction is the one the index is read in.
+        var shared = $"d.site_id {(keys[0].Descending == keys[0].DescendingIndex ? "ASC" : "DESC")}, ";
+        var full = locales.Count > 1 ? Param(Sql.Int(query.Limit)) : "";
+        List<string> Ranges(int i, string? filled) =>
+        [
+            .. from type in types
+            from scope in scopes
+            from part in after
+            from bound in filled is null ? ["true"] : Until(keys[0], filled, part.Holds)
+            // OFFSET 0 keeps the probe a probe: as a join, the planner may read every document of the earlier locales first.
+            let shadowed = i == 0 ? "" : $" AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE x.site_id {scope} AND x.entry_id = d.entry_id "
+                + $"AND x.locale IN ({string.Join(", ", locales.Take(i))}) OFFSET 0)"
+            select $"(SELECT d.* FROM published_documents d WHERE d.site_id {scope} AND d.locale = {locales[i]} AND d.type = {Literal(type)} "
+                + $"AND {filter} AND {part.Sql} AND {bound}{shadowed} ORDER BY {(scope == "IS NULL" ? shared : "")}{order} LIMIT {limit})",
+        ];
+        string Union(IReadOnlyList<string> ranges) => ranges.Count == 1 ? $"SELECT * FROM {ranges[0]} d"
+            : $"SELECT * FROM ({string.Join(" UNION ALL ", ranges.Select(r => r[0] == '(' ? r : $"SELECT * FROM {r}"))}) d ORDER BY {order} LIMIT {limit}";
+        string rows;
+        var ctes = new List<string>();
+        if (locales.Count == 1)
+        {
+            var ranges = Ranges(0, null);
+            rows = ranges.Count == 1 ? ranges[0] : $"({Union(ranges)})";
+        }
+        else
+        {
+            for (var i = 0; i < locales.Count; i++)
+            {
+                if (i > 0)
+                {
+                    var earlier = string.Join(" UNION ALL ", Enumerable.Range(0, i).Select(n => $"SELECT * FROM c{n}"));
+                    ctes.Add($"f{i} AS MATERIALIZED (SELECT {keys[0].Expression} AS k FROM ({earlier}) d ORDER BY {order} OFFSET {full} LIMIT 1)");
+                }
+                ctes.Add($"c{i} AS MATERIALIZED ({Union(Ranges(i, i > 0 ? $"f{i}" : null))})");
+            }
+            rows = $"({Union([.. locales.Select((_, n) => $"c{n}")])})";
+        }
+        var with = ctes.Count == 0 ? "" : $"WITH {string.Join(",\n", ctes)}\n";
+        return $"{with}{select} FROM {rows} d ORDER BY {order}";
+    }
+
+    /// <summary>
+    /// The rows after the previous page's last one as parts that are each one index range: those tied with it on the first sort key (and after it on
+    /// the others), those after that key's value, and those without a value where they come after.
+    /// </summary>
+    private List<Part> After(IReadOnlyList<SortExpression> keys, KeysetPosition after)
+    {
+        var key = keys[0];
+        var rest = Keyset([.. keys.Skip(1)], [.. after.Values.Skip(1)], after.EntryId);
+        if (after.Values[0] is not { } value)
+        {
+            var tied = $"{key.Expression} IS NULL AND {rest}";
+            return key.Descending ? [new(tied, Holds.Tied), new($"{key.Expression} IS NOT NULL", Holds.Values)] : [new(tied, Holds.Tied)];
+        }
+        var p = Value(value, key);
+        List<Part> parts = [new($"{key.Expression} = {p} AND {rest}", Holds.Tied), new($"{key.Expression} {(key.Descending ? "<" : ">")} {p}", Holds.Values)];
+        if (!key.Descending && !key.NeverNull)
+        {
+            parts.Add(new($"{key.Expression} IS NULL", Holds.NoValues));
+        }
+        return parts;
+    }
+
+    /// <summary>One index range of a page's rows, and what they hold of the first sort key, which says what bounds them (<see cref="Until"/>).</summary>
+    private sealed record Part(string Sql, Holds Holds);
+
+    private enum Holds
+    {
+        Any,
+
+        /// <summary>The value the cursor has (or none, as it): never after the row that fills the page.</summary>
+        Tied,
+        Values,
+        NoValues,
+    }
+
+    /// <summary>
+    /// What of a later locale can still be on the page, given <paramref name="filled"/>, which has the first key of the row that filled it from the
+    /// earlier ones (or no row, when they didn't). Ranges of their own, since an index range can't end at "or",
+    /// but only those that can hold a row of the part: each is a scan to plan.
+    /// </summary>
+    private static List<string> Until(SortExpression key, string filled, Holds part)
+    {
+        if (part == Holds.Tied)
+        {
+            return ["true"];
+        }
+        var (e, end) = (key.Expression, $"(SELECT k FROM {filled})");
+        if (key.NeverNull)
+        {
+            return [key.Descending ? $"{e} >= coalesce({end}, '-infinity')" : $"{e} <= coalesce({end}, 'infinity')"];
+        }
+        return (key.Descending, part) switch
+        {
+            (true, Holds.Values) => [$"{e} >= {end}", $"NOT EXISTS (SELECT 1 FROM {filled})"],
+            (true, _) => [$"{e} >= {end}", $"{e} IS NULL AND EXISTS (SELECT 1 FROM {filled})", $"NOT EXISTS (SELECT 1 FROM {filled})"],
+            (false, Holds.NoValues) => [$"{end} IS NULL"],
+            (false, _) => [$"{e} <= {end}", $"{end} IS NULL"],
+        };
     }
 
     /// <summary>
@@ -289,11 +408,11 @@ internal sealed class QuerySql
 
     private static string ScalarExpression(QueryField field) => ByType(field.AppliedKeysByType, field.Content!.AppliedKey, k => DocumentSql.Scalar(k));
 
-    private sealed record SortExpression(string Expression, string Cast, bool Descending);
+    private sealed record SortExpression(string Expression, string Cast, bool Descending, bool NeverNull = false, bool DescendingIndex = false);
 
     private static SortExpression Sort(SortKey key) => key.Field.System switch
     {
-        SystemField.PublishedAt => new("d.published_at", "timestamptz", key.Descending),
+        SystemField.PublishedAt => new("d.published_at", "timestamptz", key.Descending, NeverNull: true, DescendingIndex: true),
         SystemField.UpdatedAt => new("((d.head -> 'sys' ->> 'updatedAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.CreatedAt => new("((d.head -> 'sys' ->> 'createdAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.FirstPublishedAt => new("((d.head -> 'sys' ->> 'firstPublishedAt')::timestamptz)", "timestamptz", key.Descending),
@@ -309,9 +428,9 @@ internal sealed class QuerySql
     /// (all equal AND id &gt; last id)</c>. NULLs sort last ascending and first descending (Postgres's defaults, which
     /// btree scans give in both directions).
     /// </summary>
-    private string Keyset(IReadOnlyList<SortExpression> keys, KeysetPosition after)
+    private string Keyset(IReadOnlyList<SortExpression> keys, IReadOnlyList<string?> values, Guid entryId)
     {
-        if (after.Values.Count != keys.Count)
+        if (values.Count != keys.Count)
         {
             throw new InvalidOperationException("The keyset position doesn't match the sort.");
         }
@@ -320,27 +439,28 @@ internal sealed class QuerySql
         for (var i = 0; i < keys.Count; i++)
         {
             var key = keys[i];
-            var value = after.Values[i];
             string greater;
             string same;
-            if (value is null)
+            if (values[i] is not { } value)
             {
                 greater = key.Descending ? $"{key.Expression} IS NOT NULL" : "false";
                 same = $"{key.Expression} IS NULL";
             }
             else
             {
-                var p = Param(new NpgsqlParameter { Value = value, NpgsqlDbType = NpgsqlDbType.Text }) + "::" + key.Cast;
+                var p = Value(value, key);
                 greater = key.Descending ? $"{key.Expression} < {p}" : $"({key.Expression} > {p} OR {key.Expression} IS NULL)";
                 same = $"{key.Expression} = {p}";
             }
             alternatives.Add(equal.Count == 0 ? greater : "(" + string.Join(" AND ", equal) + " AND " + greater + ")");
             equal.Add(same);
         }
-        var id = Param(Sql.Uuid(after.EntryId));
+        var id = Param(Sql.Uuid(entryId));
         alternatives.Add("(" + string.Join(" AND ", equal.Append($"d.entry_id > {id}")) + ")");
         return "(" + string.Join(" OR ", alternatives) + ")";
     }
+
+    private string Value(string value, SortExpression key) => Param(new NpgsqlParameter { Value = value, NpgsqlDbType = NpgsqlDbType.Text }) + "::" + key.Cast;
 
     /// <summary>
     /// Whether a query walks a preview stack's tree (an <c>ancestor</c> filter through a stack). Its estimate is far above

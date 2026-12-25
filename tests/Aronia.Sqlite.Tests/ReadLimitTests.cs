@@ -29,7 +29,7 @@ public sealed class ReadLimitTests
         await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
         await session.BecomeWriterAsync(Ct);
         session.Db.Run(slow
-            ? $"ALTER TABLE published_documents RENAME TO real_documents; CREATE VIEW published_documents AS SELECT d.* FROM real_documents d WHERE length(d.etag) > ({Endless})"
+            ? $"ALTER TABLE published_documents RENAME TO real_documents; CREATE VIEW published_documents AS SELECT d.rowid AS rowid, d.* FROM real_documents d WHERE length(d.etag) > ({Endless})"
             : "DROP VIEW published_documents; ALTER TABLE real_documents RENAME TO published_documents");
         await session.CommitAsync(Ct);
     }
