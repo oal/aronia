@@ -77,7 +77,8 @@ As built (M4-A), a listing reads the documents of the site and the shared ones w
 (manifest identifiers), so the partial expression indexes and `published_documents_listing` apply. A test checks with
 `EXPLAIN` that the listing, sorted and containment filters use their indexes. **A listing is sorted and cut before its
 documents are written out:** the statement orders and limits the rows, and only then turns the page's documents into the
-answer (whole, or cut to a selection's fields). Both providers do this.
+answer (whole, or cut to a selection's fields). Both providers do this. On SQLite
+the page's rows go through a second sort with their documents, which only shows with very large ones (0.8 → 1.6 ms for 20 of 100 kB).
 
 A listing has **two shapes**, chosen in one place (`DocumentQuery.RangeTypes`):
 
