@@ -22,6 +22,7 @@ import { readVisible } from "../src/pages/preview/useVisible.js";
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
 const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e99";
+const LINK_TARGET = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e88";
 const ORIGIN = "https://www.example.com";
 const FEATURES = ["stega", "patch", "edit", "point", "open"];
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
@@ -141,10 +142,13 @@ function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[
       return {
         status: 200,
         body: {
-          items: [{ entry: { id: AUTHOR, type: "article", locale: "en", title: "Another article", status: "published", site: "main", url: "/news/another", locales: ["en"], parent: null, updatedAt: "2026-11-20T08:00:00Z" }, score: 1, highlights: [] }],
+          items: [{ entry: { id: LINK_TARGET, type: "article", locale: "en", title: "Another article", status: "published", site: "main", url: "/news/another", locales: ["en"], parent: null, updatedAt: "2026-11-20T08:00:00Z" }, score: 1, highlights: [] }],
           next: null,
         },
       };
+    }
+    if (path === `${BASE}/entries/${LINK_TARGET}` && call.method === "GET") {
+      return { status: 200, body: { id: LINK_TARGET, type: "article", locale: "en", sys: { title: "Another article", url: "/news/another" }, fields: {} } };
     }
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: entry() };
     if (path === `${BASE}/entries/${AUTHOR}`)

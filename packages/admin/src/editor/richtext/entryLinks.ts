@@ -2,6 +2,7 @@
 // entry becomes. The search is the entry picker's own (entries.search with a query, else entries.find), in the field's
 // site and layer, over the types links may point at; the link it makes is an ordinary internal link mark.
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
+import type { Node } from "@tiptap/pm/model";
 import type { LinkAttrs } from "./LinkDialog.js";
 
 /** An entry `@` may link to, as the menu lists it. */
@@ -10,6 +11,8 @@ export interface EntryLink {
   type: string;
   title: string | null;
   url: string | null;
+  /** The changeset view read it from the shared draft ("shared"), when it did. */
+  layer?: string | null;
 }
 
 /** Where `@` searches: the types links may point at (none: every type), the site and the layer. */
@@ -27,16 +30,37 @@ export const ENTRY_LINK_MAX_QUERY = 200;
 
 export const entryLinkItemId = (id: string) => `entry:${id}`;
 
-/** The text a link to an entry gets: its title, else "Untitled" (the picker's and link bar's own name for one). */
-export function entryLinkText(entry: Pick<EntryLink, "title">, untitled: string): string {
-  return entry.title ?? untitled;
+/** What the menu calls an entry: its title, else Untitled (never the text the link gets). */
+export function entryLinkLabel(entry: Pick<EntryLink, "title">, untitled: string): string {
+  return entry.title !== null && entry.title.trim().length > 0 ? entry.title : untitled;
+}
+
+/**
+ * The text a chosen link gets: its title (the one the choosing read in the form's locale, else the one listed), else
+ * the query as typed, else the entry's address. Null when there is none (the entry isn't offered then).
+ */
+export function entryLinkText(title: string | null | undefined, query: string, url: string | null | undefined): string | null {
+  if (typeof title === "string" && title.trim().length > 0) return title;
+  const typed = query.trim();
+  if (typed.length > 0) return typed;
+  return typeof url === "string" && url.length > 0 ? url : null;
+}
+
+/** Whether the character before `pos` lets `@` open: start of a block, a space, an opening bracket or a quote. */
+export function entryLinkPrefixAllowed(doc: Node, pos: number): boolean {
+  const $pos = doc.resolve(pos);
+  if ($pos.parentOffset === 0) return true;
+  // The whole text before the @ in this block, across formatted runs, with a leaf (a hard break) read as a space.
+  const before = $pos.parent.textBetween(0, $pos.parentOffset, undefined, " ");
+  const last = before.slice(-1);
+  return last.length === 0 || ENTRY_LINK_PREFIXES.includes(last);
 }
 
 /** The link mark's attributes for an internal link to an entry (as the link dialog's picker sets them). */
-export function entryLinkAttrs(entry: EntryLink): LinkAttrs {
+export function entryLinkAttrs(entry: Pick<EntryLink, "id" | "type" | "url">, title: string | null): LinkAttrs {
   return {
     kind: "internal",
-    ref: { id: entry.id, type: entry.type, sys: { title: entry.title, url: entry.url ?? null } },
+    ref: { id: entry.id, type: entry.type, sys: { title, url: entry.url ?? null } },
   };
 }
 
@@ -50,29 +74,39 @@ export function entryLinkQueryAllowed(query: string): boolean {
 
 /**
  * What `@` offers for a query: the entry picker's search, in the form's site and layer, limited to the types links may
- * point at. An empty query lists the latest edited entries, as the picker does.
+ * point at. An empty query lists the latest edited entries, as the picker does. No locale filter is sent: an entry
+ * written in another language must still be found; its title is read in the form's locale when it is chosen.
  */
-export async function searchEntryLinks(api: AuthoringClient, scope: EntryLinkScope, query: string): Promise<EntryLink[]> {
+export async function searchEntryLinks(api: AuthoringClient, scope: EntryLinkScope, query: string, signal?: AbortSignal): Promise<EntryLink[]> {
   const types = scope.types.length > 0 ? [...scope.types] : null;
   const layer = { ...(scope.changeset ? { changeset: scope.changeset } : {}), ...(scope.site ? { site: scope.site } : {}) };
+  const options = signal ? { signal } : undefined;
   const q = query.trim();
   const rows =
     q.length > 0
       ? (
-          await api.call("entries.search", {
-            q,
-            ...(types ? { type: types } : {}),
-            ...layer,
-            limit: 20,
-          })
+          await api.call(
+            "entries.search",
+            {
+              q,
+              ...(types ? { type: types } : {}),
+              ...layer,
+              limit: 20,
+            },
+            options,
+          )
         ).items.map((hit) => hit.entry)
       : (
-          await api.call("entries.find", {
-            ...(types ? { type: types } : {}),
-            ...layer,
-            sort: "-updatedAt",
-            limit: 20,
-          })
+          await api.call(
+            "entries.find",
+            {
+              ...(types ? { type: types } : {}),
+              ...layer,
+              sort: "-updatedAt",
+              limit: 20,
+            },
+            options,
+          )
         ).items;
-  return rows.map((entry) => ({ id: entry.id, type: entry.type, title: entry.title ?? null, url: entry.url ?? null }));
+  return rows.map((entry) => ({ id: entry.id, type: entry.type, title: entry.title ?? null, url: entry.url ?? null, layer: entry.layer ?? null }));
 }

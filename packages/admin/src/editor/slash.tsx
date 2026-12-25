@@ -17,6 +17,8 @@ export interface SlashItem {
   label: string;
   /** What it is, or the Markdown that makes it as you type ("## and a space"). */
   hint: string | null;
+  /** A mark beside the hint ("Shared draft only", for an entry a changeset would otherwise not hold). */
+  badge?: ReactNode;
   /** Where it lands, when that isn't where the caret is (a field's label). */
   to: string | null;
   /** More words it is found by (lowercase, space-separated). */
@@ -152,6 +154,7 @@ export function SlashMenu<T extends SlashItem>({
                 <span className="slash-text">
                   <span className="slash-label">{item.label}</span>
                   {item.hint ? <span className="slash-hint">{item.hint}</span> : null}
+                  {item.badge ? <span className="slash-badge">{item.badge}</span> : null}
                 </span>
                 {item.to ? <span className="slash-to">{t("slash.to", { place: item.to })}</span> : null}
               </div>

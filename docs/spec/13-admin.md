@@ -489,27 +489,36 @@ and writes it with no converter, and `@aronia-cms/richtext`'s types check what i
   (`## and a space`), and a hint under the field while it has focus names the shortcuts the field allows (it is the
   text's description for screen readers too). In write mode the menu also
   offers other places ([Write mode](#write-mode)).
-- **The `@` menu**: `@` at the start of a text block or after a space, an opening bracket or a quote (never inside an
-  email address) opens a menu of the entries the field may link to: the link dialog's types with an address, in the
-  field's site and layer, searched as the person types (spaces included) with the picker's own operation and including
-  drafts they can read. Each entry shows its title, type and address under it, so two with the same title are told
-  apart; an entry without a title is Untitled. Choosing one replaces only `@` and its query with an ordinary internal link mark
-  whose text is the entry's title (Untitled when it has none); the caret ends after the link, typing on isn't linked,
-  and one undo takes it back to what was typed. Loading, no match and failure are shown and announced. Escape closes
-  the menu and leaves the text; after no match, writing on closes it and leaves the text plain. It opens nowhere links
-  aren't allowed: a field whose `allow` has no `link` mark, code blocks, inline code and read-only fields. The hint
-  under the field mentions `@` where links are allowed.
+- **The `@` menu**: `@` at the start of a text block or after a space, an opening bracket or a quote (across formatted
+  runs too; never inside an email address) opens a menu of the entries the field may link to: the link dialog's types
+  with an address, in the field's site and layer, searched as the person types (spaces included) with the picker's own
+  operation and including drafts they can read. It opens only on a typed change: moving the caret into old text,
+  pasting or an external change never opens it, so Enter in old text makes a new line. Each entry shows its title and,
+  under it, its type and address, so two with the same title are told apart. An entry without a title is labelled
+  Untitled; the word is never stored as text. Choosing replaces only `@` and its query with an ordinary internal link
+  mark, keeping the marks at `@` (bold stays bold), whose text is the entry's title in the form's locale (falling back
+  to the title listed), else the typed query, else the entry's address; an untitled entry with neither is not offered.
+  The title is read when choosing, never by filtering the search by locale, so untranslated entries are still found.
+  The caret ends after the link, typing on isn't linked, and one undo takes it back to what was typed. In a changeset an
+  entry that exists only as a shared draft is marked **Shared draft only** and added to the changeset first (as the
+  picker does), with a refusal shown; the range is mapped while that waits. Loading, no match and failure are shown and
+  announced; Enter is swallowed while searching. Escape closes the menu and leaves the text; after no match, writing on
+  dismisses the menu for that `@` for good and leaves the text plain. The menu also closes when focus leaves the text
+  or the field turns read-only. It opens nowhere links aren't allowed: a field whose `allow` has no `link` mark, code
+  blocks, inline code and read-only fields. The hint under the field mentions `@` where links are allowed.
 
 *As built (the `/` menu and the `@` menu)*: `@tiptap/suggestion` (MIT, pinned at the other TipTap packages' version)
 drives `editor/slash.tsx`'s `SlashMenu`, a fixed `role="listbox"` the editable points at with `aria-controls` and
 `aria-activedescendant` (`aria-expanded` is not allowed on a `textbox`), announced through the form's announcer; the
 items are `richtext/slashItems.tsx`'s, from the same allowed set as the toolbar. Its position is set through CSSOM (the
 CSP). The `@` menu is a second `Suggestion` over the same listbox (`richtext/entryLinks.ts` holds its search, prefixes
-and link attributes): it debounces typing, drops an answer for an older query, and uses `entries.search` with a query
-(else `entries.find` for the latest), limited to the linkable types, the form's site and its layer. Its loading, no
-match and error lines have `role="status"`/`role="alert"` and are announced too. Tests: `test/richtext-editor.test.tsx`
-("the / menu", "the @ menu"), `test/entry-links.test.ts`, `test/write-mode.test.tsx` and
-`test/field-surface.test.tsx`.
+and link attributes): it debounces typing (250 ms), aborts an older query's request, drops a late answer, uses
+`entries.search` with a query (else `entries.find` for the latest), limited to the linkable types, the form's site and
+its layer, with no locale filter. A shared-draft-only entry is added through `useAddToChangeset` before insertion; a
+failure shows in the menu and is announced. Its loading, no-match and error lines have `role="status"`/`role="alert"`
+and are announced too. In a field over the full-screen preview, the surface reads the menu marker in the capture phase
+so one Escape closes only the menu, for both `/` and `@`. Tests: `test/richtext-editor.test.tsx` ("the / menu", "the @
+menu"), `test/entry-links.test.ts`, `test/write-mode.test.tsx` and `test/field-surface.test.tsx`.
 
 *As built (M13-A)*: rich-text editing is TipTap 3.35.0 (`@tiptap/core`, `react`, `pm`, `extensions` and one package
 per node and mark, all MIT, pinned exactly; no Pro extensions) in `packages/admin/src/editor/richtext/`, loaded as its

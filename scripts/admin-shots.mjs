@@ -5298,6 +5298,18 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
   await a.page.waitForTimeout(400);
   await shoot(a.page, "formatted-text-en-light-desktop");
   await check(a.page, a.errors, "formatted text over the page (en, light)", { strict: true });
+  // One Escape closes only the open menu (the / and @ menus), not the field and not with its question: in a real
+  // browser the menu's marker is gone before the surface's handler runs unless it reads it on the way down.
+  for (const typed of [" /", " @"]) {
+    await a.page.keyboard.type(typed, { delay: 15 });
+    const menu = a.page.getByTestId("slash-menu");
+    await menu.waitFor({ timeout: 10_000 }).catch(() => fail(`${typed.trim()} over the page didn't open its menu`));
+    await a.page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail(`Escape didn't close the ${typed.trim()} menu over the page`));
+    if ((await a.surface.count()) !== 1) fail(`Escape in the ${typed.trim()} menu closed the field over the page`);
+    if ((await a.page.getByTestId("field-surface-question").count()) !== 0) fail(`Escape in the ${typed.trim()} menu asked about the field`);
+  }
+  ok("one Escape closes the / and @ menus in a field over the page without closing or asking");
   await a.page.keyboard.press("Control+End");
   await a.page.keyboard.type(" Put it back on at the top.", { delay: 15 });
   await until(async () => `the formatted text typed over the page was never saved: ${plain((await read()).fields.body)}`, async () => plain((await read()).fields.body).includes("Put it back on at the top."));

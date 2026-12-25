@@ -503,10 +503,13 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
   `--surface-2` saying what it is.
 - **Back to where you were**: a pill in `--text` on `--surface` at the document's foot, sticky, with **Esc** as a `kbd`,
   only while there is somewhere to go back to.
-- **The `/` menu** (`.slash-menu`, every layout): a listbox at the caret, `min(340px, 100vw - 16px)` wide and at most 380 px
-  high, the popover's surface, shadow and radius; groups with a small heading ("In the text", "Elsewhere in this
-  article"), each item an icon in a 28 px tile, its name and, quieter, its shortcut or where it lands; the active one on
-  `--accent-soft`. z-index 60, over a chip's popover.
+- **The `/` and `@` menus** (`.slash-menu`, every layout): one listbox at the caret, `min(340px, 100vw - 16px)` wide and
+  at most 380 px high, the popover's surface, shadow and radius; groups with a small heading ("In the text", "Elsewhere
+  in this article"; for `@`, "Entries"), each item an icon in a 28 px tile, its name and, quieter, its shortcut or where
+  it lands (for an entry, its type and address on the line under the title, wrapping anywhere); the active one on
+  `--accent-soft`. A shared-draft-only entry carries the "Shared draft only" chip and why it is added on choosing. The
+  menu also holds its own state lines: loading (`.slash-none`, `role="status"`), no match (`.slash-none`), and a failed
+  search (`.slash-error` in `--danger`, `role="alert"`). z-index 60, over a chip's popover.
 - **Insert points** between list items: a hairline with a round plus at its middle, shown on hover only; from the
   keyboard, the item's More menu (Add above, Add below).
 

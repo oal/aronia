@@ -687,7 +687,7 @@
       "name": "Slash Menu",
       "kind": "custom",
       "refersTo": "slash-menu",
-      "description": "The / menu in rich text: a listbox at the caret, grouped (In the text, Elsewhere in this article), each item an icon tile, its name and its shortcut or where it lands.",
+      "description": "The / and @ menus in rich text, sharing one listbox at the caret: grouped (In the text, Elsewhere in this article, Entries), each item an icon tile, its name and its shortcut or where it lands (or type and address); loading, no match and search failure lines of its own.",
       "html": "<div class=\"ds-slash\" role=\"listbox\" aria-label=\"Insert into Text\"><div class=\"ds-slash-g\">In the text</div><div class=\"ds-slash-i ds-on\" role=\"option\" aria-selected=\"true\"><b>H</b> Heading 2 <small>## and a space</small></div><div class=\"ds-slash-g\">Elsewhere in this article</div><div class=\"ds-slash-i\" role=\"option\" aria-selected=\"false\"><b>+</b> Banner <small>→ Sections</small></div></div>",
       "css": ".ds-slash{width:340px;padding:6px;background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;box-shadow:var(--shadow-lg)}.ds-slash-g{font-size:.75rem;color:var(--text-2);padding:6px 8px}.ds-slash-i{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:6px}.ds-slash-i small{margin-left:auto;color:var(--text-3)}.ds-on{background:var(--accent-soft)}"
     },

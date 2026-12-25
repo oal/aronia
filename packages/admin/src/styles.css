@@ -4649,6 +4649,14 @@ img.ProseMirror-separator {
 .slash-item[data-active] .slash-hint {
   color: inherit;
 }
+.slash-badge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: 2px;
+  font-size: var(--text-xs);
+}
 .slash-to {
   margin-left: auto;
   flex: none;

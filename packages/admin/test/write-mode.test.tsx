@@ -17,6 +17,7 @@ import { textLikeType, writeLayout } from "../src/model/writeMode.js";
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
 const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e99";
+const TARGET = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e88";
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const url = (call: Call) => new URL(call.path, "https://cms.example.com");
 const pathOf = (call: Call) => url(call).pathname;
@@ -124,10 +125,13 @@ function host({ readOnlyFields = [], uses, sitesRead, warnings = [] }: { readOnl
       return {
         status: 200,
         body: {
-          items: [{ entry: { id: AUTHOR, type: "article", locale: "en", title: "Another article", status: "published", site: "main", url: "/news/another", locales: ["en"], parent: null, updatedAt: "2026-11-20T08:00:00Z" }, score: 1, highlights: [] }],
+          items: [{ entry: { id: TARGET, type: "article", locale: "en", title: "Another article", status: "published", site: "main", url: "/news/another", locales: ["en"], parent: null, updatedAt: "2026-11-20T08:00:00Z" }, score: 1, highlights: [] }],
           next: null,
         },
       };
+    }
+    if (path === `${BASE}/entries/${TARGET}` && call.method === "GET") {
+      return { status: 200, body: { id: TARGET, type: "article", locale: "en", sys: { title: "Another article", url: "/news/another" }, fields: {} } };
     }
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article(url(call).searchParams.get("locale") ?? "en", fields, revision) };
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
@@ -411,7 +415,7 @@ describe("write mode", () => {
     expect(link.text).toBe("Another article");
     expect(link.marks.find((m) => m.type.name === "link")!.attrs).toMatchObject({
       kind: "internal",
-      ref: { id: AUTHOR, type: "article", sys: { title: "Another article", url: "/news/another" } },
+      ref: { id: TARGET, type: "article", sys: { title: "Another article", url: "/news/another" } },
     });
 
     // Escape closes the @ menu without leaving the write document, and leaves what was typed.

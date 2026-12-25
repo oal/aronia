@@ -196,13 +196,23 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     else close();
   };
   useImperativeHandle(control, () => ({ escape, mayLeave }));
+  // The menu's marker is gone by the time the event bubbles (the menu closed in the meantime), so read it on the way
+  // down, as WriteDocument does.
+  const menuEscape = useRef<Element | null>(null);
+  const onKeyDownCapture = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    const at = event.target instanceof Element ? event.target : null;
+    menuEscape.current = at !== null ? at.closest("[data-slash-open]") : null;
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     const at = event.target as HTMLElement;
     // Something inside that is open takes Escape first: a menu or picker (drawn outside the surface), a list of
     // suggestions, the formatting toolbar, a composition. The formatted text itself has no use for it, though its editor
     // always prevents the browser's.
+    const menuTook = event.key === "Escape" && menuEscape.current !== null;
+    if (event.key === "Escape") menuEscape.current = null;
     const taken = event.defaultPrevented && !at.matches(".ProseMirror");
-    if (event.key !== "Escape" || taken || event.nativeEvent.isComposing || !root.current?.contains(at) || at.matches("[role=combobox][aria-expanded=true]") || at.closest("[data-slash-open]")) {
+    if (event.key !== "Escape" || taken || menuTook || event.nativeEvent.isComposing || !root.current?.contains(at) || at.matches("[role=combobox][aria-expanded=true]")) {
       if (event.key !== "Escape" && event.key !== "Tab") typed.current = true;
       return;
     }
@@ -306,7 +316,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     wide: placed.rows.some((r) => WIDE.has(r.field.kind)),
   };
   return (
-    <div className="field-surface-scope" onKeyDown={onKeyDown}>
+    <div className="field-surface-scope" onKeyDownCapture={onKeyDownCapture} onKeyDown={onKeyDown}>
       {surface === "drawer" ? (
         <FieldDrawer {...parts} switched={open.switched === true} />
       ) : surface === "dialog" ? (
