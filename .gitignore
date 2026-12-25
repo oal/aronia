@@ -20,7 +20,9 @@ TestResults/
 .env
 .env.*
 !.env.example
-data/
+**/data/blobs/
+**/data/backups/
+**/data/aronia.db*
 appsettings.*.local.json
 .claude/settings.local.json
 

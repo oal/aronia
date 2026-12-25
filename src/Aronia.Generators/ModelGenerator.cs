@@ -781,7 +781,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         IReadOnlyList<EnumModel> enums)
     {
         var names = UniqueNames(types.Select(t => t.FullName).Concat(objects.Select(o => o.FullName)).Concat(enums.Select(e => e.FullName)),
-            n => n.Substring(n.LastIndexOf('.') + 1));
+            ShortName);
         var emitter = new SerializerEmitter(types, names, enums);
         var sb = new StringBuilder(Header(marker.Namespace));
         sb.Append("partial class ").Append(marker.ClassName).Append('\n');
@@ -1105,6 +1105,14 @@ public sealed class ModelGenerator : IIncrementalGenerator
             "object" => $"new {field.Default.Text}()",
             _ => throw new InvalidOperationException(field.Default.Kind),
         };
+    }
+
+    /// <summary>A type's C# name without its namespace: <c>global::Sample.Model.Article</c> and <c>global::Article</c> are both <c>Article</c>.</summary>
+    private static string ShortName(string fullName)
+    {
+        var name = fullName.Replace("global::", "");
+        var dot = name.LastIndexOf('.');
+        return dot < 0 ? name : name.Substring(dot + 1);
     }
 
     private static Dictionary<string, string> UniqueNames(IEnumerable<string> fullNames, Func<string, string> shortName)

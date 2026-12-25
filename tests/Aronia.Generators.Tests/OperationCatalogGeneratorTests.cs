@@ -16,6 +16,32 @@ public sealed class OperationCatalogGeneratorTests
         """;
 
     [Fact]
+    public void A_catalog_in_the_global_namespace_compiles()
+    {
+        var run = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(), """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Aronia.Operations;
+
+            [OperationCatalog]
+            public static partial class GlobalOperations;
+
+            [Operation("greetings.say", Effect = Effect.Read, Scope = "greetings:read")]
+            public sealed record SayHello(string Name) : IOperation<string>;
+
+            internal sealed class SayHelloHandler : IOperationHandler<SayHello, string>
+            {
+                public ValueTask<string> Handle(SayHello op, OperationContext ctx, CancellationToken ct) => ValueTask.FromResult(op.Name);
+            }
+            """);
+
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        Assert.DoesNotContain("namespace ", run.Source("GlobalOperations.Catalog.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("OperationDescriptor.Create<global::SayHello, string, global::SayHelloHandler>", run.Source("GlobalOperations.Catalog.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Binds_operations_to_handlers_with_metadata_and_http_projection()
     {
         var run = GeneratorHarness.RunGenerator(new OperationCatalogGenerator(), Header + """

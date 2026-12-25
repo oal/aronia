@@ -402,6 +402,11 @@ razor_pass() {
   json '[$.codegen, $.dev.web, $.dev.webPort].every(v => v === undefined) && $.dev.host === "Acme.Web.Cms" && $.preview === undefined' "$CMS_PORT" <"$project/aronia.json" \
     | grep -qx true || { cat "$project/aronia.json" >&2; fail "aronia.json for --frontend razor is wrong"; }
   cp "$WORK/nuget.config" "$project/nuget.config"
+  # Code in Data/ is not Aronia's data/ folder: it must build before and after the host makes data/.
+  mkdir -p "$project/Acme.Web.Cms/Data"
+  printf 'namespace Acme.Web.Cms.Data; public sealed class ShopDb;\n' > "$project/Acme.Web.Cms/Data/ShopDb.cs"
+  sed -i '1i using Acme.Web.Cms.Data;' "$project/Acme.Web.Cms/Program.cs"
+  sed -i 's|^var app = builder.Build();|_ = typeof(ShopDb);\nvar app = builder.Build();|' "$project/Acme.Web.Cms/Program.cs"
   sed -i "s|<UserSecretsId>[^<]*</UserSecretsId>|<UserSecretsId>$SECRETS_ID-razor</UserSecretsId>|" "$project/Acme.Web.AppHost/Acme.Web.AppHost.csproj"
   sed -i "s|localhost:15180|localhost:$DASHBOARD_PORT|; s|localhost:19180|localhost:$((DASHBOARD_PORT + 4000))|; s|localhost:20180|localhost:$((DASHBOARD_PORT + 5000))|" \
     "$project/Acme.Web.AppHost/Properties/launchSettings.json"
@@ -483,9 +488,23 @@ razor_pass() {
   DEV_PID=""
   free_after "the Razor dev server" "$CMS_PORT"
 
+  step "The Razor starter's Data/ folder still builds once data/ exists"
+  [[ -d "$project/Acme.Web.Cms/data" ]] || fail "the host didn't make data/"
+  build_in "$project" "$WORK/build-razor-data.log" Acme.Web.Cms -nologo || { tail -40 "$WORK/build-razor-data.log" >&2; fail "the Razor project didn't build with both Data/ and data/"; }
+  grep -q " 0 Warning(s)" "$WORK/build-razor-data.log" || { grep -i "warning" "$WORK/build-razor-data.log" | sort -u >&2; fail "the build with Data/ and data/ has warnings"; }
+  (cd "$project" && git init -q --initial-branch=main . 2>/dev/null; true)
+  git -C "$project" -c core.ignorecase=true check-ignore -q Acme.Web.Cms/Data/ShopDb.cs && fail "git would ignore Acme.Web.Cms/Data/ShopDb.cs" || true
+  for file in Acme.Web.Cms/data/aronia.db Acme.Web.Cms/data/aronia.db-wal Acme.Web.Cms/data/aronia.db-shm Acme.Web.Cms/data/aronia.db-lock \
+    Acme.Web.Cms/data/aronia.db-wal-replaced Acme.Web.Cms/data/aronia.db-before-upgrade-3-to-5 \
+    Acme.Web.Cms/data/blobs/ab/cd/blob Acme.Web.Cms/data/backups/aronia-20260101T000000Z.db; do
+    git -C "$project" -c core.ignorecase=true check-ignore -q "$file" || fail "git would take $file"
+  done
+  ok "Acme.Web builds with Data/ShopDb.cs whether or not data/ exists, and git keeps the code and ignores the data"
+
   step "The Razor starter's dotnet publish output in Production"
   build_retry "$project" "$WORK/publish-razor.log" env PATH="$nodeless" dotnet publish Acme.Web.Cms -c Release -o "$WORK/razor-publish" -nologo \
     || { tail -40 "$WORK/publish-razor.log" >&2; fail "dotnet publish failed (Razor project)"; }
+  [[ -z "$(find "$WORK/razor-publish" -ipath '*/data/*' -print -quit)" ]] || fail "the Razor publish output has files from data/"
   local -a database=("ConnectionStrings__aronia=Host=127.0.0.1;Port=$((DASHBOARD_PORT + 10254));Username=postgres;Password=postgres;Database=aronia" "Blobs__Root=$WORK/razor-blobs")
   if [[ "$STORAGE" == sqlite ]]; then
     only_a_file "$project/Acme.Web.Cms"

@@ -7,5 +7,7 @@ dist/
 .vinxi/
 *.user
 .env
-data/
+**/data/blobs/
+**/data/backups/
+**/data/aronia.db*
 .astro/
