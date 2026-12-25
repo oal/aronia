@@ -822,8 +822,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             : request.Site.Personal ? OneVisitors
             : !tagged || LeavesTheSite(response) ? "no-store"
             : options.CacheControl;
-        // A request that carried a preview cookie that was refused is still never public.
-        return request.PreviewPresented && !KeptFromOthers(answer) ? OneVisitors : answer;
+        // A request that carried a preview cookie that was refused is never public: at most private, max-age=0
+        // (no-store is stronger and stays), whatever the template set.
+        return request.PreviewPresented && !answer.Contains("no-store", StringComparison.OrdinalIgnoreCase) ? OneVisitors : answer;
     }
 
     /// <summary>How an answer read with a visitor's groups is kept: by their browser alone.</summary>
