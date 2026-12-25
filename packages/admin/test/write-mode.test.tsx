@@ -104,7 +104,7 @@ const ingrid: Json = {
 const authorUse: Json = { from: { id: ID, type: "article", sys: { title: "Hello", url: "/news/hello" } }, to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } }, locale: "en", path: "author", kind: "ref", required: false, published: true, draft: false, changeset: null };
 
 /** `uses` holds back the answer of which pages use the author, `sites` the sites' (and with them whether there is a preview). */
-function host({ readOnlyFields = [], uses, sitesRead, warnings = [], fields: initial = {} }: { readOnlyFields?: string[]; uses?: Promise<void>; sitesRead?: Promise<void>; warnings?: Json[]; fields?: { [key: string]: Json } } = {}) {
+function host({ readOnlyFields = [], uses, sitesRead, warnings = [], fields: initial = {}, manifest: model = manifest, hold }: { readOnlyFields?: string[]; uses?: Promise<void>; sitesRead?: Promise<void>; warnings?: Json[]; fields?: { [key: string]: Json }; manifest?: Json; hold?: Promise<void> } = {}) {
   let fields = { ...start(), ...initial };
   let revision = 2;
   const sites: Json = [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true, publishApproval: null, readOnlyFields }] }];
@@ -120,7 +120,7 @@ function host({ readOnlyFields = [], uses, sitesRead, warnings = [], fields: ini
       return { status: 200, body: { items: [authorUse], next: null } };
     }
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, ...(readOnlyFields.length > 0 ? { sites } : {}) }) };
-    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: model } };
     if (path === `${BASE}/entries/search` && call.method === "GET") {
       return {
         status: 200,
@@ -135,6 +135,7 @@ function host({ readOnlyFields = [], uses, sitesRead, warnings = [], fields: ini
     }
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article(url(call).searchParams.get("locale") ?? "en", fields, revision) };
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
+      await hold;
       const patch = (call.body ?? {}) as { set?: { [path: string]: JsonValue }; ops?: ListOp[] };
       const changes: Change[] = [
         ...Object.entries(patch.set ?? {}).map(([at, value]): Change => ({ kind: "set", path: at, value, base: undefined })),
@@ -511,6 +512,34 @@ describe("write mode", () => {
     expect(screen.getByTestId("write-back")).toBeTruthy();
   });
 
+  it("doesn't offer a single component that was just filled in, and never replaces it", async () => {
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    const withFact = JSON.parse(JSON.stringify(manifest)) as { types: { key: string; fields: { [key: string]: Json }[] }[] };
+    const articleFields = withFact.types.find((t) => t["key"] === "article")!.fields;
+    articleFields.splice(articleFields.findIndex((f) => f["key"] === "sections"), 0, { key: "fact", kind: "component", components: ["banner"], label: "Fact box", localized: true, nullable: true });
+    const fake = host({ manifest: withFact as unknown as Json, hold });
+    await open(fake);
+    fireEvent.click(within(document.querySelector('[data-path="fact"]') as HTMLElement).getByRole("button", { name: /Banner/ }));
+    const headline = await waitFor(() => {
+      const el = document.querySelector('[data-path="fact.headline"] input') as HTMLInputElement | null;
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    fireEvent.change(headline, { target: { value: "My important fact" } });
+    const { editor } = body();
+    act(() => {
+      editor.commands.focus("end");
+      editor.commands.insertContent(" /ban");
+    });
+    const listbox = await screen.findByRole("listbox", { name: "Insert into Text" });
+    const options = within(listbox).getAllByRole("option").map((o) => o.textContent ?? "");
+    expect(options.some((text) => text.includes("Fact box"))).toBe(false);
+    expect(options).toEqual(["Banner→ Sections"]);
+    release();
+    expect((document.querySelector('[data-path="fact.headline"] input') as HTMLInputElement).value).toBe("My important fact");
+  });
+
   it("keeps the focus where it is in a chip's popover while the field changes", async () => {
     const fake = host();
     await open(fake);
@@ -522,6 +551,8 @@ describe("write mode", () => {
     fireEvent.change(within(popover).getByLabelText("Published on"), { target: { value: "2026-10-01" } });
     await new Promise((r) => setTimeout(r, 50));
     expect(document.activeElement).toBe(done);
+    // The chip outside the popover shows the new value at once (it is a row of its own).
+    await waitFor(() => expect(document.querySelector('[data-chip="publishedOn"]')?.textContent).toContain("2026"));
   });
 
   it("offers no elsewhere item for a place the actor may not change", async () => {
