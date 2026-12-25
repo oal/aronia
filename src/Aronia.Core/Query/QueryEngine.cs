@@ -486,6 +486,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             After = request.Cursor is { Length: > 0 } cursor ? QueryCursor.Decode(cursor, fingerprint, key, sort.Count, (i, value) => QueryParser.IsSortValue(sort[i], value)) : null,
             Count = request.Count,
             SiteScopedOnly = types.Count > 0 && types.All(t => t.SiteScoped),
+            StoredTypes = typeKeys is null ? [.. (scope.View?.StoredSchema ?? schema).Types.Where(t => t.CanBeEntry).Select(t => t.Key)] : null,
             Fields = StoredFields(selection, types.Count > 0 ? types : AllEntryTypes(schema), schema, scope.Reader),
         };
         var page = await Store.QueryDocumentsAsync(query, ct).ConfigureAwait(false);

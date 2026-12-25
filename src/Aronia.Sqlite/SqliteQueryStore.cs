@@ -421,7 +421,7 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         ReadAsync(query.Source, db =>
         {
             var (page, count, parameters) = QuerySql.Compile(db, query);
-            var items = db.List(page, r =>
+            DocumentHit Map(SqliteDataReader r)
             {
                 var values = new string?[query.Sort.Count];
                 for (var i = 0; i < values.Length; i++)
@@ -429,7 +429,9 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
                     values[i] = r.GetText(6 + i);
                 }
                 return MapHit(r) with { SortValues = values };
-            }, parameters);
+            }
+            // The two shapes of a page (DocumentQuery.RangeTypes): merged from index ranges, or one statement over all matches.
+            var items = query.RangeTypes is { } types ? QuerySql.ReadRanges(db, query, types, Map) : db.List(page, Map, parameters);
             return new DocumentPage(items, count is null ? null : db.List(count, r => r.GetInt64(0), parameters)[0]);
         }, ct);
 

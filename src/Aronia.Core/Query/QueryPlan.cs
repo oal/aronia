@@ -258,6 +258,41 @@ public sealed record DocumentQuery(
     /// <summary>Only site-scoped documents of the site (pages, singletons): the listing can use the index on (site, locale, …) as is.</summary>
     public bool SiteScopedOnly { get; init; }
 
+    /// <summary>Every type that stored documents may have, for a listing without <see cref="Types"/>: each is read by its own index range.</summary>
+    public IReadOnlyList<string>? StoredTypes { get; init; }
+
+    /// <summary>The most index ranges, over types, locales of the chain and scopes, a page is merged from; beyond it one statement reads them all.</summary>
+    public const int MaxRanges = 128;
+
+    /// <summary>
+    /// The types whose index ranges a page is merged from: one range per type, locale of the chain and scope (the site's documents, the shared
+    /// ones), each in the page's order and cut at its length. Null where storage reads the listing as one statement over all of them: a preview
+    /// stack, named entries, a sort no index gives, more ranges than <see cref="MaxRanges"/>, or one locale with a filter over both scopes.
+    /// That one statement names both scopes in one condition, so no index gives it in order and the planner reads a filter's index where a
+    /// filter matches little; ranges in order would be read through for it.
+    /// </summary>
+    public IReadOnlyList<string>? RangeTypes
+    {
+        get
+        {
+            var types = Types is { Count: > 0 } named ? named : StoredTypes;
+            return Source is PublishedSource && EntryIds is null && types is { Count: > 0 } && Sort is [var first, ..] && HasIndex(first)
+                && !(Chain.Count == 1 && Where is not null && !SiteScopedOnly)
+                && types.Count * Chain.Count * (SiteScopedOnly ? 1 : 2) <= MaxRanges ? types : null;
+        }
+    }
+
+    /// <summary>
+    /// Whether an index gives a type's documents in the order of a sort: publication time, the title, and a content field (sortable ones have an
+    /// index) under one stored key. The other system dates have none, so each range would be read whole and sorted.
+    /// </summary>
+    private static bool HasIndex(SortKey key) => key.Field.System switch
+    {
+        SystemField.PublishedAt or SystemField.Title => true,
+        null => key.Field.AppliedKeysByType is null,
+        _ => false,
+    };
+
     /// <summary>Only these entries' documents (a webhook dispatch's batch, <see cref="QueryEngine.DeliveryDocumentsAsync"/>); null for every entry.</summary>
     public IReadOnlyCollection<Guid>? EntryIds { get; init; }
 

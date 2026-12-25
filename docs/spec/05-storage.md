@@ -73,15 +73,35 @@ Query API reads are designed to need:
 - **listings:** one query on `published_documents`, with expression indexes on filterable fields and keyset
   pagination.
 
-As built (M4-A), a listing is one statement over `(SELECT * FROM published_documents WHERE site, locale, type) d`
-with the type and field keys inlined (manifest identifiers), so the partial expression indexes and
-`published_documents_listing` apply; with a fallback chain it reads `DISTINCT ON (entry_id)` over the chain's locales
-first, then filters and sorts. Keyset predicates expand to `(k1 after v1) OR (k1 = v1 AND k2 after v2) … OR (… AND id >
-last)` with Postgres's null placement, so index scans serve both directions. A test checks with `EXPLAIN` that the
-listing, sorted and containment filters use their indexes. **A listing is sorted and cut before its documents are
-written out:** the statement orders and limits the rows, and only then turns the page's documents into the answer (whole,
-or cut to a selection's fields). A sort no index gives (a preview stack, `updatedAt`, a fallback chain) still reads every
-match to order it, but doesn't write out every match's document. Both providers do this.
+As built (M4-A), a listing reads the documents of the site and the shared ones with the type and field keys inlined
+(manifest identifiers), so the partial expression indexes and `published_documents_listing` apply. A test checks with
+`EXPLAIN` that the listing, sorted and containment filters use their indexes. **A listing is sorted and cut before its
+documents are written out:** the statement orders and limits the rows, and only then turns the page's documents into the
+answer (whole, or cut to a selection's fields). Both providers do this.
+
+A listing has **two shapes**, chosen in one place (`DocumentQuery.RangeTypes`):
+
+- **Merged from index ranges:** published documents, sorted first by `publishedAt`, `title` or a content field (which an
+  index gives in order), with at most 128 ranges. A range is one type, one locale of the fallback chain and one scope (the
+  site's documents, the shared ones), read in the page's order and cut at its length; a cursor splits it into the rows tied
+  with the last one on the first sort key, those after its value and those without one, so each part is a seek. A later
+  locale's range only gives entries with no document in an earlier locale (a key probe per row), and the filter and the
+  reader judge the variant chosen, so a hidden or filtered variant never falls back to a later one. A later locale is read
+  only up to the sort key of the row that filled the page from the earlier ones. Postgres merges the ranges in one
+  statement; SQLite runs a kept statement for each and orders the rows they give, since one statement over all of them
+  would be too long to keep prepared.
+- **One statement over every match** for the rest: preview stacks, `updatedAt`, `createdAt` and `firstPublishedAt` (no
+  index), a field stored under different keys by type (an older host), named entries (webhook dispatch), more than 128
+  ranges, and one locale with a filter over types that can be shared (reading each scope in order there cost far more on
+  Postgres than filtering the whole type). With a fallback chain it reads `DISTINCT ON (entry_id)` over the chain's locales first (SQLite a window over
+  them), then filters and sorts, and reads every match. Keyset predicates expand to `(k1 after v1) OR (k1 = v1 AND k2
+  after v2) … OR (… AND id > last)` with Postgres's null placement. Counts always read every match.
+
+**What a merged page costs** is its ranges times the page, when the site is read in its own order. The worst case is a
+range that gives few rows of what it holds: a later locale whose entries have a variant earlier in the chain that the
+reader doesn't see or the filter doesn't match, or one translated whole but published long after the translation. It is
+read once to its end, with one key probe for each row the filter and reader keep: never more than the listing's matches
+once, and no repeated rounds. Measured in [docs/perf/listing-ranges.md](../perf/listing-ranges.md).
 
 The engine names its source (`ReadSource`), and storage turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
 

@@ -67,20 +67,18 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         }
         var filter = Filter();
         var keys = query.Sort.Select(Sort).ToList();
-        var keyset = query.After is { } after ? Keyset(keys, after) : "true";
-        // Postgres's order of NULLs: last ascending, first descending (SQLite's own is the other way round).
-        string Order(IEnumerable<SortExpression> by) => string.Join(", ", by.Select(k => k.Expression + (k.Descending ? " DESC NULLS FIRST" : " ASC NULLS LAST")).Append("d.entry_id ASC"));
         var order = Order(keys);
         var limit = Param(Sql.Int(query.Limit + 1));
-        string Select(string columns, string from, Part part) =>
-            $"SELECT {columns} FROM {from} WHERE {filter} AND {keyset} AND {part.Condition} ORDER BY {(part.Missing ? Order(keys.Skip(1)) : order)} LIMIT {limit}";
         var document = query.Fields is null ? "d.doc" : DocumentCutSql.Expression("d", "d.type", query.Fields, Param);
         var page = $"d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}" + string.Concat(keys.Select(k => ", " + k.Text));
-        var parts = query.Chain.Count == 1 ? Parts(keys) : [new("true")];
-        var stack = query.Source is StackSource && query.Chain.Count == 1;
         // The rows are sorted and cut first, and the page's documents written out after: SQLite makes a row's result columns
         // before it knows the row stays among the first ones, so a sort no index gives would cut every document it goes through.
         const string row = "d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.sort_keys, d.doc, d.head, d.published_at";
+        var keyset = query.After is { } after ? Keyset(keys, after.Values, after.EntryId) : "true";
+        string Select(string columns, string from, Part part) =>
+            $"SELECT {columns} FROM {from} WHERE {filter} AND {keyset} AND {part.Condition} ORDER BY {(part.Level ? Order(keys.Skip(1)) : order)} LIMIT {limit}";
+        var parts = query.Chain.Count == 1 ? Parts(keys) : [new("true")];
+        var stack = query.Source is StackSource && query.Chain.Count == 1;
         string all;
         if (query.Chain.Count > 1 || (!stack && sites.Count == 1 && parts.Count == 1))
         {
@@ -98,6 +96,146 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             all = string.Join(" UNION ALL ", sides.SelectMany(side => parts.Select(part => $"SELECT * FROM ({Select(row, side, part)})")));
         }
         return ($"SELECT {page} FROM ({all}) d ORDER BY {order} LIMIT {limit}", count, [.. _parameters]);
+    }
+
+    /// <summary>Postgres's order of NULLs: last ascending, first descending (SQLite's own is the other way round).</summary>
+    private static string Order(IEnumerable<SortExpression> by) =>
+        string.Join(", ", by.Select(k => k.Expression + (k.Descending ? " DESC NULLS FIRST" : " ASC NULLS LAST")).Append("d.entry_id ASC"));
+
+    /// <summary>
+    /// A page merged from the index ranges it is in (<see cref="DocumentQuery.RangeTypes"/>): one statement per type, locale of the chain,
+    /// scope and part, each in the page's order and cut at its length, and the page made of the rows they give. SQLite runs in this process,
+    /// so a statement costs no round trip, and one statement over every range would be too long to keep prepared. The caller's transaction
+    /// gives them one view.
+    ///
+    /// A later locale of the chain gives the entries with no document in an earlier one, whatever the filter or the reader makes of that one:
+    /// the variant is chosen first. The filter then applies to the chosen variants, so the top of the union is the top of each locale's own.
+    /// A later locale is read only up to the key of the row that filled the page from the earlier ones, so a site translated whole doesn't read
+    /// the other locales through. A range that is mostly shadowed, hidden or filtered away is read until it has given its page or ends: at
+    /// most once, with one key probe for each row the filter and the reader keep.
+    /// </summary>
+    public static List<T> ReadRanges<T>(SqliteDb db, DocumentQuery query, IReadOnlyList<string> types, Func<SqliteDataReader, T> map) =>
+        new QuerySql(db, query).Ranges(types, map);
+
+    private List<T> Ranges<T>(IReadOnlyList<string> types, Func<SqliteDataReader, T> map)
+    {
+        var filter = Filter();
+        var keys = query.Sort.Select(Sort).ToList();
+        var order = Order(keys);
+        var limit = Param(Sql.Int(query.Limit + 1));
+        var site = Param(Sql.Text(query.SiteId));
+        (string Where, string Key)[] scopes = query.SiteScopedOnly ? [($"d.site_id = {site}", site)] : [($"d.site_id = {site}", site), ("d.site_id IS NULL", "''")];
+        var locales = query.Chain.Select(l => Param(Sql.Text(l))).ToList();
+        var parts = After(keys);
+        var full = Param(Sql.Int(query.Limit));
+        var candidates = new SqliteParameter { Value = "[]" };
+        var chosen = Param(candidates);
+        // The rows of the candidates, in the page's order.
+        var among = $"FROM published_documents d WHERE d.rowid IN (SELECT value FROM json_each({chosen})) ORDER BY {order}";
+        var found = new List<long>();
+        void Choose() => candidates.Value = "[" + string.Join(",", found) + "]";
+        for (var i = 0; i < locales.Count; i++)
+        {
+            // The key of the row that filled the page from the earlier locales, when they did.
+            var filled = false;
+            string? end = null;
+            if (i > 0)
+            {
+                Choose();
+                var last = db.List($"SELECT {keys[0].Expression} {among} LIMIT 1 OFFSET {full}", r => r.IsDBNull(0) ? null : r.GetValue(0), [.. _parameters]);
+                filled = last.Count > 0;
+                if (filled && last[0] is { } value)
+                {
+                    end = Param(new SqliteParameter { Value = value });
+                }
+            }
+            var shadowed = i == 0 ? "" : " AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE coalesce(x.site_id, '') = {0} AND x.entry_id = d.entry_id "
+                + $"AND x.locale IN ({string.Join(", ", locales.Take(i))}))";
+            foreach (var part in parts)
+            {
+                if (Until(keys[0], part, filled, end) is not { } until)
+                {
+                    continue;
+                }
+                foreach (var type in types)
+                {
+                    foreach (var scope in scopes)
+                    {
+                        found.AddRange(db.List(
+                            $"SELECT d.rowid FROM published_documents d WHERE {scope.Where} AND d.locale = {locales[i]} AND d.type = {DocumentSql.Literal(type)} "
+                            + $"AND {filter} AND {part.Condition}{until}{string.Format(CultureInfo.InvariantCulture, shadowed, scope.Key)} "
+                            + $"ORDER BY {(part.Level ? Order(keys.Skip(1)) : order)} LIMIT {limit}", r => r.GetInt64(0), [.. _parameters]));
+                    }
+                }
+            }
+            if (found.Count > query.Limit + 1)
+            {
+                Choose();
+                found = db.List($"SELECT d.rowid {among} LIMIT {limit}", r => r.GetInt64(0), [.. _parameters]);
+            }
+        }
+        Choose();
+        var document = query.Fields is null ? "d.doc" : DocumentCutSql.Expression("d", "d.type", query.Fields, Param);
+        var page = $"d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}" + string.Concat(keys.Select(k => ", " + k.Text));
+        return db.List($"SELECT {page} {among} LIMIT {limit}", map, [.. _parameters]);
+    }
+
+    /// <summary>
+    /// The rows after the previous page's last one, or all of them, as parts that are each one index range: those with a value for the first
+    /// key and those without one, and after a row, those tied with it on that key (and after it on the others) before those after its value.
+    /// </summary>
+    private List<Part> After(List<SortExpression> keys)
+    {
+        var key = keys[0];
+        var present = new Part(Present(key));
+        var missing = new Part($"{key.Expression} IS NULL", Level: true, Missing: true);
+        var nullable = key.Expression != System(SystemField.PublishedAt);
+        if (query.After is not { } after)
+        {
+            return nullable ? [present, missing] : [new("true")];
+        }
+        if (after.Values.Count != keys.Count)
+        {
+            throw new InvalidOperationException("The keyset position doesn't match the sort.");
+        }
+        var rest = Keyset([.. keys.Skip(1)], [.. after.Values.Skip(1)], after.EntryId);
+        if (after.Values[0] is not { } value)
+        {
+            var tied = new Part($"{missing.Condition} AND {rest}", Level: true, Missing: true);
+            return key.Descending ? [tied, present] : [tied];
+        }
+        var p = Value(value, key);
+        List<Part> parts = [new($"{key.Expression} = {p} AND {rest}", Level: true), new($"{key.Expression} {(key.Descending ? "<" : ">")} {p}")];
+        if (!key.Descending && nullable)
+        {
+            parts.Add(missing);
+        }
+        return parts;
+    }
+
+    /// <summary>Not null, said as a range of the index: numbers and text all come after minus infinity, and text after the empty one.</summary>
+    private static string Present(SortExpression key) => key.IsJson ? $"{key.Expression} >= -9e999" : $"{key.Expression} >= ''";
+
+    /// <summary>
+    /// The condition that holds what of a later locale's part can still be on the page, or null when none of it can, given whether the earlier
+    /// locales filled the page and the first key of the row that did (null: it has none). Those without a value come last ascending and first
+    /// descending.
+    /// </summary>
+    private static string? Until(SortExpression key, Part part, bool filled, string? end)
+    {
+        if (!filled)
+        {
+            return "";
+        }
+        if (part.Missing)
+        {
+            return key.Descending || end is null ? "" : null;
+        }
+        if (end is null)
+        {
+            return key.Descending ? null : "";
+        }
+        return $" AND {key.Expression} {(key.Descending ? ">=" : "<=")} {end}";
     }
 
     /// <summary>The counts of a field's values, as Postgres's statement has them: every match grouped, and each reference's target looked up once.</summary>
@@ -145,8 +283,11 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         return query.Visibility is { } seen ? filter + $" AND visibility_admits(d.visibility, {Param(Sql.TextArray(seen))})" : filter;
     }
 
-    /// <summary>A part of a listing, in order by itself: those without a value (<c>Missing</c>) are all equal in the first key.</summary>
-    private sealed record Part(string Condition, bool Missing = false);
+    /// <summary>
+    /// A part of a listing, in order by itself. Where all of it has one value of the first key (<c>Level</c>) it is ordered by the others;
+    /// <c>Missing</c> where that value is none.
+    /// </summary>
+    private sealed record Part(string Condition, bool Level = false, bool Missing = false);
 
     /// <summary>
     /// The parts of a listing sorted by a content field, each one range of the field's index: the documents with a value, from
@@ -161,7 +302,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         var key = keys[0];
         // Not null, said as a range of the index: numbers and text all come after minus infinity.
         var present = new Part($"{key.Expression} >= -9e999");
-        var missing = new Part($"{key.Expression} IS NULL", Missing: true);
+        var missing = new Part($"{key.Expression} IS NULL", Level: true, Missing: true);
         if (query.After is not { } after)
         {
             return [present, missing];
@@ -240,9 +381,9 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         return new(scalar, $"CASE WHEN {scalar} IS NOT NULL THEN {fieldExpression} END", true, key.Descending);
     }
 
-    private string Keyset(List<SortExpression> keys, KeysetPosition after)
+    private string Keyset(IReadOnlyList<SortExpression> keys, IReadOnlyList<string?> values, Guid entryId)
     {
-        if (after.Values.Count != keys.Count)
+        if (values.Count != keys.Count)
         {
             throw new InvalidOperationException("The keyset position doesn't match the sort.");
         }
@@ -253,22 +394,23 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             var key = keys[i];
             string greater;
             string same;
-            if (after.Values[i] is not { } value)
+            if (values[i] is not { } value)
             {
                 (greater, same) = (key.Descending ? $"{key.Expression} IS NOT NULL" : "false", $"{key.Expression} IS NULL");
             }
             else
             {
-                var p = Param(Sql.Text(value));
-                p = key.IsJson ? $"({p} ->> '$')" : p;
+                var p = Value(value, key);
                 (greater, same) = (key.Descending ? $"{key.Expression} < {p}" : $"({key.Expression} > {p} OR {key.Expression} IS NULL)", $"{key.Expression} = {p}");
             }
             alternatives.Add("(" + string.Join(" AND ", equal.Append(greater)) + ")");
             equal.Add(same);
         }
-        alternatives.Add("(" + string.Join(" AND ", equal.Append($"d.entry_id > {Param(Sql.Uuid(after.EntryId))}")) + ")");
+        alternatives.Add("(" + string.Join(" AND ", equal.Append($"d.entry_id > {Param(Sql.Uuid(entryId))}")) + ")");
         return "(" + string.Join(" OR ", alternatives) + ")";
     }
+
+    private string Value(string value, SortExpression key) => key.IsJson ? $"({Param(Sql.Text(value))} ->> '$')" : Param(Sql.Text(value));
 
     /// <summary>Conditions joined by halves: SQLite takes a chain of them as one level each, and refuses more than 1 000 levels.</summary>
     private static string Joined(string by, ReadOnlySpan<string> conditions) => conditions.Length <= 8 ? "(" + string.Join(by, conditions) + ")"
