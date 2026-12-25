@@ -273,17 +273,8 @@ mkdir -p "$WORK/mail"
 cd "$ROOT"
 
 step "Playwright and headless Chromium ($PLAYWRIGHT)"
-mkdir -p "$PLAYWRIGHT"
-# Parts starting together install it once.
-exec 9>"$PLAYWRIGHT/install.lock"
-if command -v flock >/dev/null; then flock 9; fi
-if [[ ! -f "$PLAYWRIGHT/node_modules/playwright-core/package.json" ]] || [[ "$(json '$.version' <"$PLAYWRIGHT/node_modules/playwright-core/package.json")" != "$PLAYWRIGHT_VERSION" ]]; then
-  (cd "$PLAYWRIGHT" && [[ -f package.json ]] || echo '{"private":true}' >"$PLAYWRIGHT/package.json")
-  (cd "$PLAYWRIGHT" && npm install --no-audit --no-fund --no-save "playwright-core@$PLAYWRIGHT_VERSION" >"$WORK/playwright-install.log" 2>&1) || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core failed"; }
-fi
+e2e_playwright "$PLAYWRIGHT" "$PLAYWRIGHT_VERSION" >"$WORK/playwright-install.log" 2>&1 || { cat "$WORK/playwright-install.log" >&2; fail "installing Playwright failed"; }
 export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
-node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
-exec 9>&-
 ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
 step "The database ($STORAGE), the fake OIDC provider, the sample host and its front end"
