@@ -668,6 +668,11 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
   });
   ref.current = session;
   if (limits) session.buffer.limits = limits;
+  // What reads a path is told whenever that path's value changes (and only then is it guaranteed; a change of a
+  // descendant or an ancestor may tell it too). Checked after every command against the values before and after.
+  const watchedPaths = ["heading", "summary", "author", "sections", "seo", "seo.title", "sections[k:s1].headline", "sections[k:s2].text", "sections[k:missing].headline", "box", "box.title", "box.facts[k:f1].text", "box.source.name"];
+  let notified = new Set<string>();
+  for (const path of watchedPaths) session.subscribeValue(path, () => notified.add(path));
   // A refusal's problems held on the changes they name: a held change carrying a BAD value's message is at (or around)
   // a place the host named, and every place the host named has its change held.
   const refuse = session.buffer.refuse.bind(session.buffer);
@@ -933,6 +938,8 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
 
   for (const cmd of commands) {
     const values = session.values;
+    const watched = watchedPaths.map((path) => [path, canonical(session.valueAt(path) ?? null)] as const);
+    notified = new Set();
     /** What `note` saw last, where the command took several steps. */
     let noted: JsonObject | null = null;
     if (["type", "unset", "ref", "insert", "remove", "move", "box", "keep", "theirs", "retryHeld", "discardHeld", "own"].includes(cmd.c)) {
@@ -1283,6 +1290,10 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"]):
     note(noted ?? (byPerson ? after : values), session.values, false);
     look();
     markThere();
+    for (const [path, before] of watched) {
+      const after = canonical(session.valueAt(path) ?? null);
+      if (before !== after && !notified.has(path)) host.violations.push({ kind: "unnotified", detail: `${path}: ${before} -> ${after}` });
+    }
     check();
   }
 
