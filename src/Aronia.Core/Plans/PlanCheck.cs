@@ -1842,7 +1842,7 @@ internal sealed class PlanChecker
             }
             try
             {
-                Aronia.Content.ReferenceResolver.Check(pending.Reference, _allHeads, _layer, pending.SiteId);
+                Aronia.Content.ReferenceResolver.Check(pending.Reference, _allHeads, _ctx.Schema, _layer, pending.SiteId);
             }
             catch (ProblemException ex)
             {
