@@ -377,7 +377,8 @@ to the new page's heading either).
 
 A type marked **`[WriteMode]`** ([04](04-schema.md#editor-and-query-metadata)) opens as **one document** instead of a form beside the
 preview: for articles, guides and other entries that are mostly writing. The layout comes from the model alone, with no
-main field and no per-field roles:
+main field and no per-field roles. A new entry opens with its type's starting content ([03](03-content-model.md#starting-content))
+already in its places, read from the entry like any other value; the admin holds no rule of its own about it:
 
 - **Every field without a `Group` is a place in the flow**, in the form's order (`[Display(Order)]`, then declaration
   order; hidden fields left out). The first place, when it is a text field, is the **title** (large); a text field
@@ -656,9 +657,11 @@ the site's tree a parent among the pages the manifest's tree rules allow (a pare
 child, and the child's parent types; "No parent (the site's root)" only when the child has no parent types), found with
 `entries.find` in the form's layer. `entries.create` writes where the form's edits go (the working changeset or the
 shared draft), with the form's site for pages and singletons and its locale for a localized type; the core checks every
-rule again and a refusal shows in the dialog. The new entry then opens in the dialog in the editor's own form (`editor/CreatedForm.tsx`, a second
-`EditorSession` and `useFormValue`, autosaving as the editor does); **Done** writes what is left and picks it. Once the
-entry exists, the dialog closes only through Done.
+rule again and a refusal shows in the dialog. The dialog sends only the title and slug it asked for: the fields the
+call leaves out come back filled from the type's starting content ([03](03-content-model.md#starting-content)), in the
+entry it reads straight after the create, with no rule of the admin's own. The new entry then opens in the dialog in the
+editor's own form (`editor/CreatedForm.tsx`, a second `EditorSession` and `useFormValue`, autosaving as the editor does);
+**Done** writes what is left and picks it. Once the entry exists, the dialog closes only through Done.
 
 *M12-B2*: each create attempt has its own idempotency key, kept while the input stays the same, so a retry after a
 lost answer doesn't make a second entry; when the create succeeded and reading the new entry failed, the dialog only

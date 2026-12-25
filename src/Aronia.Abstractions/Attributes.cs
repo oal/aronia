@@ -549,6 +549,19 @@ public sealed class StegaAttribute(bool enabled) : Attribute
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class WriteModeAttribute : Attribute;
 
+/// <summary>
+/// Values a new entry of this type starts with (docs/spec/03-content-model.md#starting-content): a JSON object of field
+/// values in the same wire form as <c>entries.create</c>'s <c>fields</c>, applied by <c>entries.create</c> to the fields
+/// the input leaves out. Written into the manifest as the type's <c>startingContent</c>. One per type.
+/// <c>[StartingContent("""{ "summary": "…" }""")]</c>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class StartingContentAttribute(string json) : Attribute
+{
+    /// <summary>The starting field values, as JSON text.</summary>
+    public string Json { get; } = json;
+}
+
 /// <summary>A text field the admin edits in a textarea rather than a one-line input.</summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class MultiLineAttribute : Attribute;

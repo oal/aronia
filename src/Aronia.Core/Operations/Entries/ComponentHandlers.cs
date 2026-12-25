@@ -34,7 +34,7 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
                 "Mark the component type Standalone = true in the model to share its components.");
         }
         var fields = (JsonObject)(component["fields"]?.DeepClone() ?? new JsonObject());
-        var created = await new CreateEntryHandler().Handle(new CreateEntry
+        var created = await CreateEntryHandler.CreateAsync(new CreateEntry
         {
             Type = componentType.Key,
             Fields = fields,

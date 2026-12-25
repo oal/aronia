@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:4256e4195837fe4fc5f6eed14e544fcb9f99e9e28ee029edde613d00a6e5c96a",
+  "hash": "sha256:01efa8e40dd6dff10856e43779811e3f17d1afeb24fe9bf381277f47154bf6fc",
   "sites": [
     {
       "id": "docs",
@@ -32,6 +32,68 @@
       "label": "Article",
       "description": "A journal story, listed under the journal by year.",
       "writeMode": true,
+      "startingContent": {
+        "summary": "What this story is about, in a sentence or two.",
+        "body": {
+          "type": "doc",
+          "attrs": {
+            "schemaVersion": 1
+          },
+          "content": [
+            {
+              "type": "heading",
+              "attrs": {
+                "level": 2
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Overview"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Start with what the reader will learn."
+                }
+              ]
+            },
+            {
+              "type": "heading",
+              "attrs": {
+                "level": 2
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Details"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Then the details that back it up."
+                }
+              ]
+            }
+          ]
+        },
+        "sections": [
+          {
+            "type": "hero",
+            "fields": {
+              "headline": "A banner that sits after the text",
+              "text": "Open with why this story matters."
+            }
+          }
+        ]
+      },
       "fields": [
         {
           "key": "slug",

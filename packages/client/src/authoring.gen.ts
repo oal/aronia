@@ -2617,7 +2617,7 @@ export interface EntriesCreateInput {
   after?: string | null;
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   before?: string | null;
-  /** First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document, { "$markdown": "…" } (a directive writes a component: :::callout{tone=tip} … :::) or { "$html": "…" }; a reference takes an entry id; a component list takes [{ "type": "hero", "fields": { … } }]. */
+  /** First field values, keyed by field key (a draft may be incomplete; fields left out take the type's starting content, when it has one). A rich-text field takes a document, { "$markdown": "…" } (a directive writes a component: :::callout{tone=tip} … :::) or { "$html": "…" }; a reference takes an entry id; a component list takes [{ "type": "hero", "fields": { … } }]. */
   fields?: { [key: string]: JsonValue } | null;
   locale?: string | null;
   changeset?: string | null;
@@ -7317,7 +7317,7 @@ export interface AuthoringOperations {
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
   /** Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values. */
   "entries.addLocale": { input: EntriesAddLocaleInput; result: EntriesAddLocaleResult };
-  /** Create an entry, with an optional first set of field values in its shared draft. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out). */
+  /** Create an entry, with an optional first set of field values in its shared draft. Fields left out take the type's starting content, when it has one. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out). */
   "entries.create": { input: EntriesCreateInput; result: EntriesCreateResult };
   /** Delete an entry: unpublish every part and mark it deleted. Refused while published content requires it. Deleting moves nothing, so entries.restore reverses it. */
   "entries.delete": { input: EntriesDeleteInput; result: EntriesDeleteResult };

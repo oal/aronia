@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:fc5a6256f522aaaea5c4fd16eb99bcddb81c96a4e688cf47afd6656b179ef7bc",
+  "hash": "sha256:2bce87f0594863db7211e0a2a1fb4e0f792ea3aa667c9e58697c1f8f6769beeb",
   "sites": [
     {
       "id": "canonical",
@@ -1518,6 +1518,143 @@
           "constraints": {},
           "builtIn": false,
           "targets": ["landingPage"]
+        }
+      ]
+    },
+    {
+      "key": "starter",
+      "name": "Starter",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "heading",
+      "route": null,
+      "startingContent": {
+        "summary": "Starting summary",
+        "body": {
+          "type": "doc",
+          "attrs": {
+            "schemaVersion": 1
+          },
+          "content": [
+            {
+              "type": "heading",
+              "attrs": {
+                "level": 2
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Before you start"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Fill in the details."
+                }
+              ]
+            },
+            {
+              "type": "component",
+              "attrs": {
+                "componentType": "hero",
+                "fields": {
+                  "headline": "Inline starting banner"
+                }
+              }
+            }
+          ]
+        },
+        "tagline": "Starting tagline",
+        "sections": [
+          {
+            "type": "hero",
+            "fields": {
+              "headline": "Starting banner"
+            }
+          }
+        ],
+        "restricted": "Starting restricted"
+      },
+      "fields": [
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "body",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "components": ["faq", "hero"]
+        },
+        {
+          "key": "tagline",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "sections",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["faq", "hero"],
+          "interface": "ISection"
+        },
+        {
+          "key": "restricted",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "requiresPermission": "SeoPermission"
         }
       ]
     },

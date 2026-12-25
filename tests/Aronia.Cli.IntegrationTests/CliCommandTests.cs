@@ -27,6 +27,20 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Create_fills_in_the_type_starting_content()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var author = (string)(await cli.RunAsync("create", "author", "name=Kari", "--shared")).Ok().Data!["entry"]!["id"]!;
+        var created = (await cli.RunAsync("create", "article", "slug=guide", "heading=Guide", "publishedOn=2027-03-01", $"author={author}", "--site", "main", "--shared")).Ok();
+        var fields = created.Data!["entry"]!["fields"]!;
+        Assert.Equal("What this story is about, in a sentence or two.", (string?)fields["summary"]);
+        Assert.Equal("Overview", (string?)fields["body"]!["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("A banner that sits after the text", (string?)fields["sections"]![0]!["fields"]!["headline"]);
+    }
+
+    [Fact]
     public async Task A_slug_with_an_underscore_and_repeated_hyphens_is_created_and_published()
     {
         await using var host = await SampleHost.StartAsync();

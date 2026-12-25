@@ -143,6 +143,50 @@ content where it belongs, without a modelled date field every listing must remem
   the actor syncing holds `content.backdate` without grant limits; otherwise it records the moment it publishes there
   ([11](11-dx-testing.md#environment-sync)).
 
+### Starting content
+
+A content type may declare **starting content**: one set of field values a new entry of it begins with (issue 242), such
+as an article's usual headings and a banner in its sections. It is declared once per type in the C# model, with
+`[StartingContent("""{ … }""")]` ([04](04-schema.md#editor-and-query-metadata)): a compile-time constant JSON object of
+field values in the same wire form as `entries.create`'s `fields` (`richText` as a ProseMirror document, `components`
+as `[{ "type": "…", "fields": { … } }]`, plain values as JSON). The generator writes it into the manifest as the type's
+`startingContent`, which is the one source every host reads it from. There is exactly one starting set per type;
+there is no choice between templates.
+
+- **Applied only by `entries.create`**, on every surface (admin, CLI, MCP, REST, code), to every top-level field the
+  call's `fields` leaves out. A field given as `null`, `""`, `[]` or an empty document was given and stays as sent. The
+  merged values go through the ordinary write path: `draft.changedFields`, `changes` and `entry.fields` in the result
+  show the starting fields as written, so an agent can see what was filled in. The dry run runs the same code and
+  reports the same fields. A `required` field with no starting content still has to be filled in before publishing;
+  starting content may satisfy one.
+- **The type's starting content is not a field default.** `fields[].default` (from a property initializer) is what
+  every empty value is: old versions, `entries.replacePart`, a new locale, and `schema.plan`'s default for a field
+  added later. Starting content is only for creation. The two are separate mechanisms.
+- **Field permissions.** Starting content is applied only to fields the actor may write (`[RequiresPermission]`, and
+  what a limited grant allows). It never gives an actor a value in a field they may not write, never makes a create fail
+  because of one, and naming such a field in the call is refused (or checked) as any write is. If a top-level field
+  holds a nested field the actor may not write, that whole top-level field's starting value is left out.
+- **Locales.** Localized starting fields go into the variant of the locale the entry is created in
+  (`entries.create`'s `locale`, else the site's default); invariant fields go into the invariant part. Adding a locale
+  later (`entries.addLocale`) does not apply starting content: a new locale starts as a translation. Per-locale starting
+  values are not declared; a locale created directly gets the declared starting value in that locale.
+- **Component keys are always fresh.** Any `key` in starting component lists, plain-object lists or rich-text component
+  nodes is ignored: the core strips it and gives the new entry newly generated keys, so no key is shared between
+  entries.
+- **Nothing else applies it.** An existing entry never gets it. Plan steps (`create` or `upsert`), environment sync,
+  restores and version restores, duplicates, `components.extract` and schema plans do not apply it: a plan creating an
+  entry with an omitted field leaves it at its default, so applying a plan twice changes nothing and `aronia export`
+  followed by apply elsewhere gives the same entry (a seed or import never silently gains text). Changing a type's
+  starting content changes the manifest hash and produces no schema plan step.
+- **Checked at build time.** `ARN0042` refuses invalid starting content: invalid JSON or not an object, a key that
+  isn't a non-retired field (a computed value included), references (`ref`, `refs`, `asset`, `link`, shared components,
+  internal rich-text links), a value of the wrong kind, text over `MaxLength` (or under `MinLength`), too many items, a
+  component type the field doesn't allow, or rich-text nodes/marks the field's `[RichText(Allow = …)]` doesn't allow,
+  inside components, plain objects and rich text too. The runtime normaliser remains the final check for a manifest
+  not written by this generator.
+- **Older and newer manifests.** The member is optional: a host on an older manifest reads no starting content, and a
+  host that doesn't know the member ignores it. An older or newer host never changes an existing entry.
+
 ## Invariant part and variants
 
 Per-locale variants were chosen in [ADR 0003](../adr/0003-per-locale-variants.md).

@@ -226,6 +226,46 @@ public sealed partial record LegalPage : IPage<LegalPage>
     public required string Heading { get; init; }
 }
 
+/// <summary>A type with starting content (issue 242): plain values, a rich text document, a component list and a field with a permission.</summary>
+[Entry("starter"), Localized]
+[StartingContent("""
+{
+  "summary": "Starting summary",
+  "body": {
+    "type": "doc",
+    "attrs": { "schemaVersion": 1 },
+    "content": [
+      { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Before you start" }] },
+      { "type": "paragraph", "content": [{ "type": "text", "text": "Fill in the details." }] },
+      { "type": "component", "attrs": { "key": "shared", "componentType": "hero", "fields": { "headline": "Inline starting banner" } } }
+    ]
+  },
+  "tagline": "Starting tagline",
+  "sections": [
+    { "key": "shared", "type": "hero", "fields": { "headline": "Starting banner" } }
+  ],
+  "restricted": "Starting restricted"
+}
+""")]
+public sealed partial record Starter : IEntry
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    public string? Summary { get; init; }
+
+    public RichText<ISection> Body { get; init; } = RichText<ISection>.Empty;
+
+    [Invariant]
+    public string? Tagline { get; init; }
+
+    [Invariant]
+    public Components<ISection> Sections { get; init; } = [];
+
+    [RequiresPermission<SeoPermission>]
+    public string? Restricted { get; init; }
+}
+
 /// <summary>A shared, localized entry with an invariant component list (for the property suite).</summary>
 [Entry("note"), Localized]
 public sealed partial record Note : IEntry

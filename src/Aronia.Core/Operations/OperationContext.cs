@@ -67,7 +67,9 @@ public sealed class OperationContext
         }
         var outer = LimitPermissions;
         var inStep = InStep;
+        var startingContent = AppliesStartingContent;
         InStep = true;
+        AppliesStartingContent = false;
         LimitPermissions = LimitPermissionsOf(operation, input);
         var done = false;
         try
@@ -86,8 +88,16 @@ public sealed class OperationContext
             }
             LimitPermissions = outer;
             InStep = inStep;
+            AppliesStartingContent = startingContent;
         }
     }
+
+    /// <summary>
+    /// Whether <c>entries.create</c> applies its type's starting content: true for the operation itself, false while
+    /// another operation runs a handler as a step (a plan's create step, sync, a migration), which never fills it in
+    /// (docs/spec/03-content-model.md#starting-content).
+    /// </summary>
+    internal bool AppliesStartingContent { get; set; } = true;
 
     /// <summary>
     /// What a plan read of its entries up front (<see cref="Plans.PlanEntries"/>), while its steps run; null otherwise. A step

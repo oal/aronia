@@ -139,7 +139,9 @@ internal sealed record TypeModel(
     string? Description = null,
     EquatableArray<string> Visibility = default,
     bool WriteMode = false,
-    bool IsRecord = false)
+    bool IsRecord = false,
+    string? StartingContent = null,
+    LocationInfo? StartingContentLocation = null)
 {
     /// <summary>A page whose route pattern follows its tree parent.</summary>
     public bool IsTreePage => Kind == "page" && RouteTokens.Contains("parent");
@@ -485,6 +487,11 @@ internal static class ModelParser
         // Read before the diagnostics are copied into the model: what is wrong with it is among them.
         var visibility = ReadVisibility(type, kind, location, diagnostics);
         var writeMode = ReadWriteMode(type, kind, fields, diagnostics);
+        var startingContentAttribute = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.StartingContentAttribute");
+        var startingContent = startingContentAttribute is null ? null
+            : startingContentAttribute.ConstructorArguments.Length == 1 ? startingContentAttribute.ConstructorArguments[0].Value as string ?? "" : "";
+        var startingContentLocation = startingContentAttribute is null ? null
+            : LocationInfo.From(startingContentAttribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? type.Locations.FirstOrDefault());
 
         return new TypeModel(
             key,
@@ -525,7 +532,9 @@ internal static class ModelParser
             Description: display?.Description,
             Visibility: visibility.ToEquatableArray(),
             WriteMode: writeMode,
-            IsRecord: type.IsRecord);
+            IsRecord: type.IsRecord,
+            StartingContent: startingContent,
+            StartingContentLocation: startingContentLocation);
     }
 
     /// <summary>

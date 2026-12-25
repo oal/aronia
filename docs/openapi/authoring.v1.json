@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:f07e20a4166e6e9c35c0857decac986a929427bcdc2b807156583dd20a3e6c29"
+    "x-aronia-catalog-hash": "sha256:6177c6e5f1d4cd7210a5183f597674e0456805f94b0efae3fe9b92e96a354043"
   },
   "servers": [
     {
@@ -2440,7 +2440,7 @@
     "/entries": {
       "post": {
         "operationId": "entries.create",
-        "summary": "Create an entry, with an optional first set of field values in its shared draft. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out).",
+        "summary": "Create an entry, with an optional first set of field values in its shared draft. Fields left out take the type's starting content, when it has one. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out).",
         "tags": [
           "entries"
         ],
@@ -26534,7 +26534,7 @@
               "object",
               "null"
             ],
-            "description": "First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document, { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }]."
+            "description": "First field values, keyed by field key (a draft may be incomplete; fields left out take the type's starting content, when it has one). A rich-text field takes a document, { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::) or { \"$html\": \"…\" }; a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }]."
           },
           "locale": {
             "type": [

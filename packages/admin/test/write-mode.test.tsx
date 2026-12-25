@@ -103,8 +103,8 @@ const ingrid: Json = {
 const authorUse: Json = { from: { id: ID, type: "article", sys: { title: "Hello", url: "/news/hello" } }, to: { id: AUTHOR, type: "author", sys: { title: "Ingrid", url: null } }, locale: "en", path: "author", kind: "ref", required: false, published: true, draft: false, changeset: null };
 
 /** `uses` holds back the answer of which pages use the author, `sites` the sites' (and with them whether there is a preview). */
-function host({ readOnlyFields = [], uses, sitesRead, warnings = [] }: { readOnlyFields?: string[]; uses?: Promise<void>; sitesRead?: Promise<void>; warnings?: Json[] } = {}) {
-  let fields = start();
+function host({ readOnlyFields = [], uses, sitesRead, warnings = [], fields: initial = {} }: { readOnlyFields?: string[]; uses?: Promise<void>; sitesRead?: Promise<void>; warnings?: Json[]; fields?: { [key: string]: Json } } = {}) {
+  let fields = { ...start(), ...initial };
   let revision = 2;
   const sites: Json = [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true, publishApproval: null, readOnlyFields }] }];
   return fakeHost(async (call) => {
@@ -173,6 +173,12 @@ const body = (): { dom: HTMLElement; editor: Editor } => {
 };
 
 describe("the layout", () => {
+  it("shows the starting content the core filled in as ordinary field values", async () => {
+    const h = host({ fields: { summary: "Starting summary", body: doc({ type: "paragraph", content: [{ type: "text", text: "Before you start" }] }) } });
+    await open(h);
+    expect(screen.getByRole("textbox", { name: "Summary" })).toHaveProperty("value", "Starting summary");
+    expect(body().dom.textContent).toContain("Before you start");
+  });
   it("makes the first text field the title and the next the subtitle, every grouped (or built-in) field a chip, and labels the places after the first long one", () => {
     const model = readForm(manifest, "en");
     const layout = writeLayout(model.types.get("article")!);

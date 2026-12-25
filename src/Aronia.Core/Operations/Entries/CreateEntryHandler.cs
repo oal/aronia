@@ -10,10 +10,15 @@ namespace Aronia.Operations.Entries;
 
 internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryWriteResult>
 {
-    public ValueTask<EntryWriteResult> Handle(CreateEntry op, OperationContext ctx, CancellationToken ct) => CreateAsync(op, ctx, ct);
+    public ValueTask<EntryWriteResult> Handle(CreateEntry op, OperationContext ctx, CancellationToken ct) => CreateAsync(op, ctx, ct, applyStartingContent: ctx.AppliesStartingContent);
 
-    /// <summary>Creates an entry; <paramref name="stored"/> is the source's fields when it is a copy.</summary>
-    internal static async ValueTask<EntryWriteResult> CreateAsync(CreateEntry op, OperationContext ctx, CancellationToken ct, JsonObject? stored = null)
+    /// <summary>
+    /// Creates an entry; <paramref name="stored"/> is the source's fields when it is a copy.
+    /// <paramref name="applyStartingContent"/> is true only for <c>entries.create</c>: plans, copies and internal creates
+    /// never fill a type's starting content (docs/spec/03-content-model.md#starting-content).
+    /// </summary>
+    internal static async ValueTask<EntryWriteResult> CreateAsync(CreateEntry op, OperationContext ctx, CancellationToken ct, JsonObject? stored = null,
+        bool applyStartingContent = false)
     {
         var type = ResolveType(ctx.Schema, op.Type);
         var siteId = CheckSite(ctx, type, op.Site);
@@ -50,7 +55,11 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             throw Fail.Conflict(ConflictReason.EntryExists, $"An entry with the id '{id}' already exists.", "Leave out 'id' to have one generated, or update the existing entry.");
         }
 
-        var singletonKey = type.IsSingleton ? await SingletonKeyAsync(ctx, type, siteId!, op.Fields, ct).ConfigureAwait(false) : null;
+        // Starting content is merged under this call's own input: only fields it leaves out, only where the actor may
+        // write, with component keys stripped so each entry gets fresh ones.
+        var fields = applyStartingContent ? StartingContent.Apply(ctx, type, op.Fields) : op.Fields;
+
+        var singletonKey = type.IsSingleton ? await SingletonKeyAsync(ctx, type, siteId!, fields, ct).ConfigureAwait(false) : null;
 
         // A tree page's place among its siblings: after or before the one named (published or not), else after them all,
         // in the shared draft or as the changeset leaves its pages. The shared draft records it as the page's drafted place,
@@ -89,7 +98,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         }
 
         var defaults = type.CreateDefaults();
-        var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, op.Fields, null, siteId, FieldRights.ForNew(ctx, type), ct, target.Layer, stored).ConfigureAwait(false);
+        var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, fields, null, siteId, FieldRights.ForNew(ctx, type), ct, target.Layer, stored).ConfigureAwait(false);
         const long revision = 1;
         // Grant limits: a page is created where its parent (or its route's anchor) is, in the layer written (ADR 0033).
         await EntryLimits.RequireCreateAsync(ctx, id, siteId, type, parentId, outcome.Snapshot, target.Layer, type.HasVariants ? [null, locale] : [null], ct).ConfigureAwait(false);
