@@ -611,7 +611,7 @@ close button. It never leaves by itself and there is one at a time; use it only 
 - **Do** take every word from `src/i18n/en.ts` and `nb.ts` and lay out for Norwegian, which runs longer: let labels
   wrap or ellipsize, never fix widths to English.
 - **Do** give every new component stories in a `*.stories.tsx` in its own folder (every variant and state, long
-  Norwegian text); `test/story-coverage.test.ts` fails otherwise, and `test/stories.test.tsx` runs axe on each story
+  Norwegian text); `test/story-coverage.test.ts` fails otherwise, and the `test/stories*.test.tsx` files run axe on each story
   in English/light and Norwegian/dark.
 
 ### Don't:

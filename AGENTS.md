@@ -253,7 +253,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `packages/admin/testing/fixtures.ts` (a page's host: `changesetHost`, `assetHost`, `peopleHost`, `settingsHost`,
   `schemaHost`). `test/story-coverage.test.ts` fails on a `.tsx` exporting a component that no stories file beside it
   imports or names in a `// Covers: a.tsx, b.tsx` line (its allow-list says why for the few exceptions), and
-  `test/stories.test.tsx` renders every story in English/light and Norwegian/dark with axe (a story can't fix its own
+  the `test/stories*.test.tsx` files (shares of `test/stories.tsx`, run beside each other) render every story in English/light and Norwegian/dark with axe (a story can't fix its own
   language: `<html lang>` follows the run). Tokens live on `:root` in `styles.css` with the dark values twice
   (`data-theme` and the media query); `test/tokens.test.ts` checks them, `pages.css` and AA contrast. The design system as built (tokens, the named rules, the frame and layouts, how to add a component) is
   [packages/admin/DESIGN.md](packages/admin/DESIGN.md) (sidecar `packages/admin/.impeccable/design.json`); keep it in step with `styles.css`. Its hashed files are served under `/admin/static/` (Vite's

@@ -754,7 +754,7 @@
       "**Do** give motion a reduced form: `prefers-reduced-motion` cuts every transition and animation to 0.01 ms and stops the spinners.",
       "**Do** set computed geometry from JS as custom properties through the CSSOM (`el.style.setProperty(\"--fx\", …)`, as the focal point and the preview's scale do), read by rules in `styles.css`.",
       "**Do** take every word from `src/i18n/en.ts` and `nb.ts` and lay out for Norwegian, which runs longer: let labels wrap or ellipsize, never fix widths to English.",
-      "**Do** give every new component stories in a `*.stories.tsx` in its own folder (every variant and state, long Norwegian text); `test/story-coverage.test.ts` fails otherwise, and `test/stories.test.tsx` runs axe on each story in English/light and Norwegian/dark."
+      "**Do** give every new component stories in a `*.stories.tsx` in its own folder (every variant and state, long Norwegian text); `test/story-coverage.test.ts` fails otherwise, and the `test/stories*.test.tsx` files run axe on each story in English/light and Norwegian/dark."
     ],
     "donts": [
       "**Don't** give a changeset, an agent or a person a colour of their own.",
