@@ -1125,7 +1125,7 @@ DEV_CONTAINER_MADE=0
 step "dotnet new aronia -n AstroSite --frontend astro: the Astro starter"
 ASTRO_PROJECT="$WORK/AstroSite"
 dotnet new aronia -n AstroSite --frontend astro --storage "$STORAGE" --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$ASTRO_PROJECT" --debug:custom-hive "$WORK/hive" >>"$WORK/new.log" 2>&1 || { cat "$WORK/new.log" >&2; fail "dotnet new aronia --frontend astro failed"; }
-for path in web/astro.config.mjs "web/src/pages/[...path].astro" web/src/pages/404.astro web/src/middleware.ts web/src/aronia.gen.ts web/src/templates/PageTemplate.astro; do
+for path in web/astro.config.mjs "web/src/pages/[...path].astro" web/src/pages/404.astro web/src/pages/500.astro web/src/middleware.ts web/src/aronia.gen.ts web/src/templates/PageTemplate.astro; do
   [[ -f "$ASTRO_PROJECT/$path" ]] || fail "the Astro project has no $path"
 done
 [[ ! -e "$ASTRO_PROJECT/web/vite.config.ts" && ! -e "$ASTRO_PROJECT/web-astro" ]] || fail "the Astro project has the TanStack front end's files"
@@ -1237,6 +1237,26 @@ for _ in $(seq 1 60); do
 done
 grep -qE "<h1( [^>]*)?>Draft welcome</h1>" "$WORK/astro-prod-after.html" || { tail -30 "$WORK/astro-production.log" >&2; fail "after the publish the Astro production server still serves its cached page (the revalidate webhook didn't purge it)"; }
 ok "the publish's signed revalidate webhook purged the Astro production server's page cache"
+stop_pid "the Astro production server" "$ASTRO_PROD_PID"
+ASTRO_PROD_PID=""
+free_after "the Astro production server" "$ASTRO_PROD_PORT"
+# The CMS out of reach: the built starter answers 500 with its error page, no-store and the security headers, and
+# nothing of the CMS's address in the body.
+(cd "$ASTRO_PROJECT/web" && exec env NODE_ENV=production HOST=localhost PORT="$ASTRO_PROD_PORT" ARONIA_URL="http://127.0.0.1:$((ASTRO_PROD_PORT + 1))" node ./dist/server/entry.mjs) >"$WORK/astro-production.log" 2>&1 &
+ASTRO_PROD_PID=$!
+status=""
+for _ in $(seq 1 60); do
+  status="$(curl -sS --max-time 10 -o "$WORK/astro-error.html" -D "$WORK/astro-error.headers" -w '%{http_code}' "$ASTRO_PROD/" 2>/dev/null)" || status=""
+  [[ "$status" == "500" ]] && break
+  kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/astro-production.log" >&2; fail "the Astro production server exited with the CMS out of reach"; }
+  sleep 0.5
+done
+[[ "$status" == "500" ]] || { cat "$WORK/astro-error.headers" >&2; fail "with the CMS out of reach the Astro starter answered $status, not a 500"; }
+expect_contains "$WORK/astro-error.html" "Something went wrong" "with the CMS out of reach the Astro starter shows its 500 page"
+grep -qi "^cache-control: no-store" "$WORK/astro-error.headers" || { cat "$WORK/astro-error.headers" >&2; fail "the Astro starter's 500 page isn't no-store"; }
+grep -qi "^content-security-policy:" "$WORK/astro-error.headers" || { cat "$WORK/astro-error.headers" >&2; fail "the Astro starter's 500 page has no Content-Security-Policy header"; }
+grep -q "$((ASTRO_PROD_PORT + 1))" "$WORK/astro-error.html" && fail "the Astro starter's 500 page names the CMS's address"
+ok "with the CMS out of reach the built Astro starter answers 500 with its error page, no-store and the security headers"
 stop_pid "the Astro production server" "$ASTRO_PROD_PID"
 ASTRO_PROD_PID=""
 free_after "the Astro production server" "$ASTRO_PROD_PORT"

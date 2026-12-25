@@ -103,11 +103,13 @@ describe("contentSecurity", () => {
         return answer;
       });
       expect(read.headers.get("Content-Security-Policy")).toMatch(/frame-ancestors 'self' https:\/\/cms\.example\.com$/);
-      expect(asked).toEqual([]);
+      // The handler checks the preview token once for the request (a server function uses its answer), never a second time here.
+      expect(asked).toEqual(["https://cms.example.com/api/query/v1/preview"]);
       const failed = await handler(preview("https://cms.example.com"), () => new Response("<h1>Failed</h1>", { status: 500, headers: { "Content-Type": "text/html" } }));
       expect(failed.headers.get("Content-Security-Policy")).toMatch(/frame-ancestors 'self' https:\/\/cms\.example\.com$/);
       const stranger = await handler(preview("https://evil.example.net"), () => new Response("<h1>Failed</h1>", { status: 500, headers: { "Content-Type": "text/html" } }));
       expect(stranger.headers.get("Content-Security-Policy")).toMatch(/frame-ancestors 'self'$/);
+      expect(asked).toHaveLength(3);
     } finally {
       vi.unstubAllGlobals();
     }

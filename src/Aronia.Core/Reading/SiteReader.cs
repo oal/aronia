@@ -38,11 +38,21 @@ public sealed class SiteReaders(QueryEngine engine, SchemaRegistry registry, Rea
     }
 
     /// <summary>A reader in a scope made already.</summary>
-    public SiteReader Open(ReadScope scope, string? locale = null, ReadIncludes? includes = null)
+    /// <param name="scope">The site, source and reader.</param>
+    /// <param name="locale">The locale the reads are in; null for the path's own.</param>
+    /// <param name="includes">What the front end's templates and component views declare.</param>
+    /// <param name="cancellationToken">
+    /// The most the reader's reads may take (a page view's time limit, for one): a read still waiting when it is
+    /// cancelled stops waiting at once with a <see cref="PageTimeoutException"/>, and a read that starts after it fails
+    /// the same way without starting. What the read started goes on without this reader.
+    /// </param>
+    /// <param name="limit">The limit behind <paramref name="cancellationToken"/>, for the <see cref="PageTimeoutException"/>'s message; default when unknown.</param>
+    /// <param name="requestAborted">The visitor's own cancellation (the request was aborted): it stops the reader's waits too, as a plain cancellation, never as a timeout.</param>
+    public SiteReader Open(ReadScope scope, string? locale = null, ReadIncludes? includes = null, CancellationToken cancellationToken = default, TimeSpan limit = default, CancellationToken requestAborted = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
         var view = scope.View ?? registry.View;
-        return new SiteReader(engine, ModelOf(view), registry, clock, scope with { View = view, Typed = true }, locale, includes ?? ReadIncludes.None);
+        return new SiteReader(engine, ModelOf(view), registry, clock, scope with { View = view, Typed = true }, locale, includes ?? ReadIncludes.None, cancellationToken, limit, requestAborted);
     }
 
     /// <summary>Checks declared includes against the model: throws for one that names no reference. For startup; reads check what they use too.</summary>
@@ -70,6 +80,9 @@ public sealed class SiteReader
     private readonly TimeProvider _clock;
     private readonly ReadIncludes _includes;
     private readonly string? _requested;
+    private readonly CancellationToken _cancellation;
+    private readonly TimeSpan _limit;
+    private readonly CancellationToken _requestAborted;
 
     private readonly HashSet<string> _tags = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
@@ -77,11 +90,14 @@ public sealed class SiteReader
     private bool _failed;
     private bool _cacheable = true;
 
-    internal SiteReader(QueryEngine engine, ReadModel model, SchemaRegistry registry, TimeProvider clock, ReadScope scope, string? locale, ReadIncludes includes)
+    internal SiteReader(QueryEngine engine, ReadModel model, SchemaRegistry registry, TimeProvider clock, ReadScope scope, string? locale, ReadIncludes includes, CancellationToken cancellationToken = default, TimeSpan limit = default, CancellationToken requestAborted = default)
     {
         _engine = engine;
         _clock = clock;
         _includes = includes;
+        _cancellation = cancellationToken;
+        _limit = limit;
+        _requestAborted = requestAborted;
         Model = model;
         Registry = registry;
         Scope = scope;
@@ -182,7 +198,7 @@ public sealed class SiteReader
         Locale = _requested ?? (Scope.Site.PathsNameLocale ? Scope.Site.LocaleOfPath(path) : null);
         var types = Model.EntryTypes(typeof(IPage), Scope.Site);
         var selection = Model.Select(Scope.Site, typeof(IPage), types, _includes, template: true, own: []);
-        var result = await Track(_engine.ResolveAsync(Scope, requested, _requested, selection, _clock.GetUtcNow(), cancellationToken)).ConfigureAwait(false);
+        var result = await Track(() => _engine.ResolveAsync(Scope, requested, _requested, selection, _clock.GetUtcNow(), cancellationToken), cancellationToken).ConfigureAwait(false);
         if (result.Problem is { } problem)
         {
             return problem.Reason == "restricted" ? new ResolvedRestricted(problem) : new ResolvedNothing(problem);
@@ -223,7 +239,7 @@ public sealed class SiteReader
     {
         var types = Model.EntryTypes(typeof(T), Scope.Site);
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, Paths(include));
-        var result = await Track(_engine.EntryAsync(Scope, id, Locale, selection, cancellationToken)).ConfigureAwait(false);
+        var result = await Track(() => _engine.EntryAsync(Scope, id, Locale, selection, cancellationToken), cancellationToken).ConfigureAwait(false);
         if (result.Problem is { Reason: "restricted" } restricted)
         {
             // Live, but not for this reader: the caller can ask the visitor to sign in (docs/spec/09-security.md#visibility).
@@ -295,7 +311,7 @@ public sealed class SiteReader
             return null;
         }
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, Paths(include));
-        var result = await Track(_engine.SingletonAsync(Scope, typeKey, key, Locale, selection, cancellationToken)).ConfigureAwait(false);
+        var result = await Track(() => _engine.SingletonAsync(Scope, typeKey, key, Locale, selection, cancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Body is { } body ? Read<T>(body, selection, query: false) : null;
     }
 
@@ -327,7 +343,7 @@ public sealed class SiteReader
     public async Task<TreePage> TreeAsync(Guid? root = null, int? depth = null, int? limit = null, string? after = null, CancellationToken cancellationToken = default)
     {
         var request = new TreeRequest { Root = root, Depth = depth, Limit = limit, Locale = Locale, Cursor = string.IsNullOrEmpty(after) ? null : after, Selection = s_sysOnly };
-        var result = await Track(_engine.TreeAsync(Scope, request, cancellationToken)).ConfigureAwait(false);
+        var result = await Track(() => _engine.TreeAsync(Scope, request, cancellationToken), cancellationToken).ConfigureAwait(false);
         return result.Body is not { } body ? new TreePage([], null)
             : new TreePage([.. body["items"]!.AsArray().OfType<JsonObject>().Select(item => new TreeItem(item))], (string?)body["next"]);
     }
@@ -336,7 +352,7 @@ public sealed class SiteReader
         CancellationToken cancellationToken) where T : class
     {
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
-        var result = await Track(_engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
+        var result = await Track(() => _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken), cancellationToken).ConfigureAwait(false);
         return new EntryPage<T>([.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))], (string?)result.Body["next"])
         {
             Total = (int?)(long?)result.Body["total"],
@@ -347,7 +363,7 @@ public sealed class SiteReader
         IReadOnlyList<IReadOnlyList<string>> include, TypedProjection<T, TResult> projection, CancellationToken cancellationToken) where T : class
     {
         var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, _includes, projection, Scope.Reader);
-        var result = await Track(_engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
+        var result = await Track(() => _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken), cancellationToken).ConfigureAwait(false);
         return new EntryValuePage<TResult>(Project(result, types, selection, projection), (string?)result.Body!["next"])
         {
             Total = (int?)(long?)result.Body["total"],
@@ -373,14 +389,14 @@ public sealed class SiteReader
     }
 
     internal async Task<JsonObject> CountsAsync(CountsRequest request, CancellationToken cancellationToken) =>
-        (await Track(_engine.CountsAsync(Scope, request with { Locale = Locale }, cancellationToken)).ConfigureAwait(false)).Body!;
+        (await Track(() => _engine.CountsAsync(Scope, request with { Locale = Locale }, cancellationToken), cancellationToken).ConfigureAwait(false)).Body!;
 
     internal async Task<SearchPage<T>> SearchAsync<T>(SearchRequest request, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> include,
         CancellationToken cancellationToken) where T : class
     {
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
         Searched = true;
-        var result = await Track(_engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
+        var result = await Track(() => _engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken), cancellationToken).ConfigureAwait(false);
         var items = result.Body!["items"]!.AsArray().OfType<JsonObject>()
             .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true)));
         return new SearchPage<T>([.. items], (string?)result.Body["next"]);
@@ -391,7 +407,7 @@ public sealed class SiteReader
     {
         var selection = Model.SelectionForProjection<T, TResult>(Scope.Site, typeof(T), types, include, _includes, projection, Scope.Reader);
         Searched = true;
-        var result = await Track(_engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken)).ConfigureAwait(false);
+        var result = await Track(() => _engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken), cancellationToken).ConfigureAwait(false);
         return new SearchValuePage<TResult>([.. Project(result, types, selection, projection).Select(e => new SearchValue<TResult>(e))], (string?)result.Body!["next"]);
     }
 
@@ -421,13 +437,55 @@ public sealed class SiteReader
         }
     }
 
+    /// <summary>
+    /// Waits for a read until the reader's own cancellation (a page view's time limit) or the caller's token is
+    /// cancelled, or the read ends. A read that starts after either is cancelled fails at once without starting; one
+    /// still waiting is given up on, and what it started goes on without this reader. When the reader's own time limit
+    /// is what stopped it, it throws <see cref="PageTimeoutException"/> (not a cancellation Blazor would ignore).
+    /// </summary>
+    private async ValueTask<QueryResult> Limited(Func<ValueTask<QueryResult>> read, CancellationToken cancellationToken)
+    {
+        using var linked = _cancellation.CanBeCanceled || _requestAborted.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cancellation, _requestAborted)
+            : null;
+        var token = linked?.Token ?? cancellationToken;
+        if (!token.CanBeCanceled)
+        {
+            return await read().ConfigureAwait(false);
+        }
+        if (token.IsCancellationRequested)
+        {
+            throw Stopped(token);
+        }
+        var task = read().AsTask();
+        try
+        {
+            return await task.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception) when (token.IsCancellationRequested && !task.IsCompleted)
+        {
+            // The database call goes on in the background; its failure must not surface as unobserved.
+            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw Stopped(token, exception);
+        }
+    }
+
+    /// <summary>
+    /// What a stopped read throws: a <see cref="PageTimeoutException"/> when the reader's own limit ended it, else
+    /// the cancellation (the visitor left, or the caller's token was cancelled).
+    /// </summary>
+    private Exception Stopped(CancellationToken token, Exception? inner = null) =>
+        _cancellation.IsCancellationRequested && !_requestAborted.IsCancellationRequested
+            ? new PageTimeoutException(_limit, inner ?? new OperationCanceledException(token))
+            : new OperationCanceledException("The read was cancelled.", inner, token);
+
     /// <summary>A read's answer, once its tags are kept.</summary>
-    private async Task<QueryResult> Track(ValueTask<QueryResult> read)
+    private async Task<QueryResult> Track(Func<ValueTask<QueryResult>> read, CancellationToken cancellationToken = default)
     {
         QueryResult result;
         try
         {
-            result = await read.ConfigureAwait(false);
+            result = await Limited(read, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not ProblemException { Problem: { Code: ProblemCode.Usage, Reason: "badCursor" } })
         {

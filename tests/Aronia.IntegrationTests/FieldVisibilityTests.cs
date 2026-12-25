@@ -219,7 +219,7 @@ public sealed class FieldVisibilityTests
             _ => ValueTask.FromResult(scope), Ct);
         Assert.True(gql.Restricted);
         Assert.Null(gql.Body["errors"]);
-        var reader = host.Services.GetRequiredService<SiteReaders>().Open(scope, "en");
+        var reader = host.Services.GetRequiredService<SiteReaders>().Open(scope, "en", cancellationToken: Ct);
         var typed = await reader.Query<Aronia.TestModel.Article>().Where(a => a.MemberNote, $"Members {Secret}").OrderBy(a => a.MemberNote).ToListAsync(Ct);
         Assert.Equal([child], typed.Select(t => t.Id.ToString()));
         Assert.True(reader.Personal);
@@ -383,20 +383,20 @@ public sealed class FieldVisibilityTests
             new QueryAccess(Reader.WithGroups(["members"]), ReadSource.Published, Personal: false), false, Ct);
 
         // Asking for the summary lends from the restricted en document: the answer carries restricted content.
-        var withSummary = readers.Open(await MemberScopeAsync(), "nb");
+        var withSummary = readers.Open(await MemberScopeAsync(), "nb", cancellationToken: Ct);
         var got = await withSummary.Query<Note>().Where("id", Guid.Parse(id)).Select(p => new { p.Summary }).ToListAsync(Ct);
         Assert.Equal("English summary", Assert.Single(got).Value.Summary);
         Assert.True(withSummary.Personal);
 
         // Asking only for the heading: the restricted lender only has the unselected, empty field, so it isn't read and the answer stays public.
-        var headingOnly = readers.Open(await MemberScopeAsync(), "nb");
+        var headingOnly = readers.Open(await MemberScopeAsync(), "nb", cancellationToken: Ct);
         var heading = await headingOnly.Query<Note>().Where("id", Guid.Parse(id)).Select(p => new { p.Heading }).ToListAsync(Ct);
         Assert.Equal("Hjem", Assert.Single(heading).Value.Heading);
         Assert.False(headingOnly.Personal);
         Assert.False(heading[0].Document["fields"]!.AsObject().ContainsKey("summary"));
 
         // Without Select the same read still falls back on every field and carries restricted content.
-        var whole = readers.Open(await MemberScopeAsync(), "nb");
+        var whole = readers.Open(await MemberScopeAsync(), "nb", cancellationToken: Ct);
         var all = await whole.Query<Note>().Where("id", Guid.Parse(id)).ToListAsync(Ct);
         Assert.Equal("English summary", Assert.Single(all).Entry.Summary);
         Assert.True(whole.Personal);

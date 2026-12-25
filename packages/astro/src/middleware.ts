@@ -5,6 +5,7 @@
 
 import type { MiddlewareHandler } from "astro";
 import {
+  DEFAULT_DEADLINE_MS,
   ENTRY_HEADER,
   ORIGIN_HEADER,
   SITE_HEADER,
@@ -102,6 +103,17 @@ export interface AroniaMiddlewareOptions {
    * without it, that header is the way. An endpoint's `Response`, or a middleware after this one in a `sequence`, may set the header in both.
    */
   frameAncestors?: readonly string[];
+  /**
+   * The most a page view may take, in milliseconds, from the request to its answer: every read the page makes (its
+   * site, its resolve, the page's own reads, and the error page Astro renders for it), with every attempt and retry,
+   * shares it. When it runs out, reads fail with a `DeadlineError` (`unavailable`/`deadline`), late reads fail at once,
+   * and the error page gets only what is left. Default 10 000 (`DEFAULT_DEADLINE_MS`); 0 turns it off.
+   * Prerendered pages (static builds), preview's routes and stream, statistics and change feeds aren't page views and
+   * aren't limited by it. It covers the site's own endpoints that read through `Astro.locals.aronia.client` too:
+   * `Astro.locals.aronia.client.withDeadline(null)` gives one without the limit there. In development the limit covers
+   * a cold start's first compile as well; raise it if needed.
+   */
+  deadlineMs?: number;
 }
 
 const PUBLIC = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
@@ -171,6 +183,9 @@ function isPrerenderedRefusal(error: unknown): boolean {
   return error instanceof Error && (error.name === "ForbiddenRewrite" || error.message.startsWith("Unexpectedly unable to find a component instance"));
 }
 
+/** The longest a JavaScript timer (and so a deadline) can be set for: 2^31 - 1 ms, about 24.8 days. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 /**
  * The Aronia middleware: export it from `src/middleware.ts` (`export const onRequest = aroniaMiddleware(cms);`, or in a
  * `sequence`). For a prerendered page (a static build) it only binds the client, as a visitor who isn't signed in, since
@@ -193,10 +208,19 @@ function isPrerenderedRefusal(error: unknown): boolean {
  */
 export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, options: AroniaMiddlewareOptions = {}): MiddlewareHandler {
   const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
+  const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
+  if (!Number.isFinite(deadlineMs) || deadlineMs < 0) {
+    throw new TypeError(`deadlineMs must be a number of milliseconds, 0 or more; it is ${String(deadlineMs)}.`);
+  }
   const maxTags = options.maxTags ?? 200;
   const tagHeader = options.tagHeader ?? "Cache-Tag";
   /** Each request's resolved site, so the page cache caps with the same bound site the response was read for. */
   const requestSites = new WeakMap<Request, string>();
+  /**
+   * Each request's one page-view deadline, shared by every pass of the middleware for it: Astro renders the error page
+   * with the same Request, and its reads get only what is left of the limit.
+   */
+  const requestDeadlines = new WeakMap<Request, number>();
   const cache = options.cache === undefined
     ? (configuredSecret() && !isDevelopment()
       ? createTagCache({
@@ -250,6 +274,8 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   });
   /** Requests whose missing page is counted: Astro runs the middleware for the 404 page with the same one. */
   const missed = new WeakSet<Request>();
+  /** Requests whose visitor hook threw: their error page runs without the hook and without the page cache. */
+  const hookFailed = new WeakSet<Request>();
   /** What a request read before it answered an empty 404: Astro renders 404.astro with the same request, whose answer carries it. */
   const missing = new WeakMap<Request, { tags: readonly string[]; headers: readonly [string, string][]; cacheControl: string | null }>();
   // Probe hosts are matched against the served sites' configured origins. The client keeps its answer a minute; after
@@ -289,14 +315,14 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     }
     return originsLoading;
   };
-  const loadOriginsWithin = async (): Promise<readonly string[] | null> => {
+  const loadOriginsWithin = async (atMost: number): Promise<readonly string[] | null> => {
     const loading = loadOrigins();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
         loading,
         new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), ORIGINS_TIMEOUT_MS);
+          timer = setTimeout(() => resolve(null), atMost);
         }),
       ]);
     } finally {
@@ -312,7 +338,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
    * Astro's URL gives the first site as before; otherwise keep Astro's URL, which `allowedDomains` has then validated.
    * A failed origin read keeps Astro's URL and says so, so the response stays out of caches.
    */
-  const publicUrlOf = async (request: Request): Promise<{ url: URL; failed: boolean }> => {
+  const publicUrlOf = async (request: Request, deadline: number | null): Promise<{ url: URL; failed: boolean }> => {
     const url = new URL(request.url);
     const host = request.headers.get("host")?.trim();
     if (host === undefined || host.length === 0 || !isProbeHost(url.hostname) || /[\s/\\?#@,]/.test(host)) return { url, failed: false };
@@ -329,9 +355,11 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       return { url: matchesOrigins(knownOrigins, host) ? named : url, failed: false };
     }
     if (Date.now() < originsFailedUntil) return { url, failed: true };
+    const waitMs = deadline === null ? ORIGINS_TIMEOUT_MS : Math.min(ORIGINS_TIMEOUT_MS, deadline - Date.now());
+    if (waitMs <= 0) return { url, failed: true };
     let origins: readonly string[] | null;
     try {
-      origins = await loadOriginsWithin();
+      origins = await loadOriginsWithin(waitMs);
     } catch {
       origins = null;
     }
@@ -345,6 +373,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   return async (context, next) => {
     if (context.isPrerendered) {
       // A static page has no visitor: it reads as one who isn't signed in, whatever groups the token holds (as the loader does).
+      // Nor is there a page view to limit: a static build has no request deadline.
       const bound = options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms;
       setAronia(context.locals, { client: bound.withVisitor(null), preview: null, page: null, tags: createTagCollector() });
       return next();
@@ -356,9 +385,17 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       );
     }
     const request = context.request;
+    // One limit for the whole page view: the first pass for a request sets it, and Astro's later passes for its error
+    // page keep it (same Request), so an error page's reads get only what is left, never a new wait.
+    let deadline = requestDeadlines.get(request);
+    if (deadline === undefined && deadlineMs > 0) {
+      deadline = Date.now() + Math.min(deadlineMs, MAX_TIMER_MS);
+      requestDeadlines.set(request, deadline);
+    }
+    const requestDeadline = deadline ?? null;
     const requestUrl = new URL(request.url);
     const revalidating = requestUrl.pathname === revalidatePath;
-    const { url, failed: originsUnread } = revalidating ? { url: requestUrl, failed: false } : await publicUrlOf(request);
+    const { url, failed: originsUnread } = revalidating ? { url: requestUrl, failed: false } : await publicUrlOf(request, requestDeadline);
     // A GET or HEAD has no body, so it can be wrapped with the public URL (the page cache keys on the request's URL). Any
     // other method keeps its request, since rebuilding it would consume the body the page reads; it gets the URL beside it.
     const address = request.method === "GET" || request.method === "HEAD" ? new Request(url, request) : request;
@@ -394,13 +431,30 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     if (collected) return collected;
 
     // A visitor who isn't signed in (the hook says null, or there is no hook) reads as such, never with the token's groups:
-    // a page read with groups is the visitor's alone, and one read without them may be cached publicly.
-    const visitor = options.visitor ? ((await options.visitor(context)) ?? null) : null;
+    // a page read with groups is the visitor's alone, and one read without them may be cached publicly. The hook is
+    // always asked, even with a preview cookie: a valid preview still reads its token's stack, but the hook's answer
+    // is what the page reads as when the preview token is refused (and an answer with a preview cookie is never
+    // public). If the hook throws, this request's error page is still rendered, without the hook and without touching
+    // the cache: never the public page.
+    let visitor: Visitor | null = null;
+    if (options.visitor && !hookFailed.has(request)) {
+      try {
+        visitor = (await options.visitor(context)) ?? null;
+      } catch (error) {
+        hookFailed.add(request);
+        console.error("Aronia: the visitor hook failed.", error);
+        throw error;
+      }
+    }
     const signedIn = visitor !== null;
     let renderedSite: string | null = options.site ?? cms.siteId;
     let adminOrigin: string | null = null;
     const render = async (): Promise<Response> => {
-      const session = await previewSessionOfRequest(address, { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) });
+      const previewCheck = { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) };
+      const session = await previewSessionOfRequest(
+        address,
+        requestDeadline === null ? previewCheck : { ...previewCheck, timeoutMs: Math.max(1, requestDeadline - Date.now()) },
+      );
       adminOrigin = session?.session.adminOrigin ?? null;
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);
@@ -414,13 +468,16 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       // The request's site (the option, the client's own, the preview token's, or the host name's): every read through
       // the client goes there. An app serving several sites picks it per request, so its pages vary on the host. A host
       // that is no site's leaves the client unbound and resolvePage answers 404.
-      let bound: AroniaClient<S> = cms;
+      // Every read of this page shares the page view's deadline: the site's choice, the resolve, the page's own reads
+      // and its error page's.
+      const limited: AroniaClient<S> = requestDeadline === null ? cms : cms.withDeadline(requestDeadline);
+      let bound: AroniaClient<S> = limited;
       let unknownHost: AroniaError | undefined;
       try {
-        const { site, perRequest } = await siteOfRequest(cms, { url: url.href }, { site: options.site ?? null, preview: session?.session ?? null });
+        const { site, perRequest } = await siteOfRequest(limited, { url: url.href }, { site: options.site ?? null, preview: session?.session ?? null });
         renderedSite = site;
         requestSites.set(address, site);
-        bound = cms.forSite(site as SiteOf<S>);
+        bound = limited.forSite(site as SiteOf<S>);
         if (perRequest) added.set("Vary", "Host");
       } catch (error) {
         if (!isAroniaError(error, "not_found")) throw error;
@@ -439,16 +496,22 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         console.error("Aronia: the 404 page failed:", error);
         return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain" } });
       }
+      // An error (a 500, the CMS unavailable or out of time) is never kept, also when the page read nothing or set
+      // private, max-age=0: the protection headers are added on the way out.
+      if (!cacheableStatus(response.status) && !/\bno-store\b/i.test(response.headers.get("Cache-Control") ?? "")) {
+        added.set("Cache-Control", session ? "private, no-store" : "no-store");
+      }
       if (missingRead === undefined && response.status === 404 && response.body === null) {
         const own = response.headers.get("Cache-Control");
-        const ownPrivate = own !== null && /\b(private|no-store)\b/i.test(own);
+        // With a preview cookie only the answer's own no-store stands: its own private could still be kept by the browser.
+        const ownPrivate = own !== null && (inPreview ? /\bno-store\b/i : /\b(private|no-store)\b/i).test(own);
         missing.set(request, {
           tags: [...tags.tags],
           headers: [...added],
           cacheControl: ownPrivate ? own : null,
         });
         // Astro may send this answer as it is (an endpoint's) or around a prerendered page, so what may not be shared says so here.
-        const unshared = added.get("Cache-Control") ?? (session ? "private, no-store" : signedIn ? "private, max-age=0" : null);
+        const unshared = added.get("Cache-Control") ?? (session ? "private, no-store" : signedIn || inPreview ? "private, max-age=0" : null);
         if (ownPrivate || unshared === null) return response;
         const headers = new Headers(response.headers);
         headers.set("Cache-Control", unshared);
@@ -496,9 +559,11 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         if (noStore !== null) headers.set("Cache-Control", noStore);
       };
       if (tags.tags.length === 0 && !session && !signedIn) {
-        if (!html && !response.headers.has(tagHeader) && entry === null && !added.has("Vary") && !added.has("Cache-Control")) return response;
+        if (!inPreview && !html && !response.headers.has(tagHeader) && entry === null && !added.has("Vary") && !added.has("Cache-Control")) return response;
         const headers = new Headers(response.headers);
         addTo(headers);
+        // A refused preview cookie is still never public, whatever the route set (no-store is stronger and stays).
+        if (inPreview && !/\bno-store\b/i.test(headers.get("Cache-Control") ?? "")) headers.set("Cache-Control", "private, max-age=0");
         if (entry !== null) headers.set(ENTRY_HEADER, entry);
         if (renderedSite !== null) headers.set(SITE_HEADER, renderedSite);
         return new Response(body, { status: response.status, statusText: response.statusText, headers });
@@ -514,21 +579,30 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       if (merged.length > 0) headers.set(tagHeader, merged.join(","));
       const previous = headers.get("Cache-Control");
       // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect, a not-found or gone is.
-      // A page read for a signed-in visitor is theirs alone; a restricted page's 401 or 403 is never kept.
+      // A page read for a signed-in visitor is theirs alone; a restricted page's 401 or 403 is never kept. A valid
+      // preview is always private, no-store, whatever the route set; a request that carried a preview cookie that
+      // was refused is never public either: at least private, max-age=0.
       const mine = session
         ? "private, no-store"
         : !cacheableStatus(response.status)
           ? "no-store"
-          : signedIn
+          : signedIn || inPreview
             ? "private, max-age=0"
             : (options.cacheControl ?? PUBLIC);
-      headers.set("Cache-Control", previous && /\b(private|no-store)\b/i.test(previous) ? previous : mine);
+      // A page's own private or no-store wins on a cacheable status, but never over a valid preview and never over a
+      // refused preview cookie (which is at least private, max-age=0); on an error only no-store does, so a signed-in
+      // visitor's error page is never private, max-age=0 either.
+      const previousWins = previous !== null
+        && !session
+        && (/\bno-store\b/i.test(previous) || (!inPreview && cacheableStatus(response.status) && /\bprivate\b/i.test(previous)));
+      headers.set("Cache-Control", previous !== null && previousWins ? previous : mine);
       return new Response(body, { status: response.status, statusText: response.statusText, headers });
     };
 
-    // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's.
-    // A request whose origin lookup failed may have fallen back to the first site, so it is never kept or answered from it.
-    const response = cache && !inPreview && !signedIn && !originsUnread ? await cache.handle(address, render) : await render();
+    // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's
+    // or one whose visitor hook failed. A request whose origin lookup failed may have fallen back to the first site, so
+    // it is never kept or answered from it.
+    const response = cache && !inPreview && !signedIn && !originsUnread && !hookFailed.has(request) ? await cache.handle(address, render, { deadline: requestDeadline }) : await render();
     // Outside the cache, so a page it answers counts too. Astro shows 404.astro for an empty 404, through this middleware
     // again or, when that page is prerendered, without it: so it counts here, as the page it becomes, and only once.
     if (collector && !missed.has(request)) {
