@@ -1782,6 +1782,25 @@ test("scripts that run beside others keep what they write apart", () => {
   assert.match(read("e2e-cli-dist.sh"), /^node "\$PACK_ROOT\/scripts\/pack-npm\.mjs"/m, "the packing rewrites package.json, so it works on a copy");
 });
 
+test("a script told the tree is built refuses a dist that is missing or older than its sources", (t) => {
+  const root = path.join(tempDir(t), "src/clone"); // a folder named src above the tree says nothing
+  const write = (file, seconds) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), ""); fs.utimesSync(path.join(root, file), seconds, seconds);
+  };
+  for (const dir of ["packages/admin", "packages/client", "samples/web"]) { write(`${dir}/src/a.ts`, 100); write(`${dir}/dist/a.js`, 200); }
+  for (const file of ["tsconfig.base.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) write(file, 100);
+  for (const file of ["packages/client/README.md", "packages/client/test/src/a.ts", "packages/client/src/a.stories.tsx"]) write(file, 300);
+  const check = () => spawnSync("bash", ["-c", `set -euo pipefail; ROOT="$1"; source ${repoRoot}/scripts/prebuilt.sh; require_built packages/admin/dist/a.js`, "_", root], { encoding: "utf8" });
+  assert.equal(check().status, 0, check().stderr);
+  write("packages/client/src/a.ts", 300);
+  assert.match(check().stderr, /packages\/admin\/dist is older than packages\/client\/src\/a\.ts/); // the admin bundles it
+  write("packages/admin/dist/a.js", 400); write("packages/client/dist/a.js", 400);
+  assert.match(check().stderr, /samples\/web\/dist is older/);
+  fs.rmSync(path.join(root, "samples/web/dist"), { recursive: true });
+  assert.match(check().stderr, /samples\/web\/ has no dist/);
+});
+
 test("a Playwright that can't be installed stops the script, called with || too", (t) => {
   const dir = tempDir(t), bin = path.join(dir, "bin"), old = path.join(dir, "pw/node_modules/playwright-core");
   fs.mkdirSync(bin); fs.mkdirSync(old, { recursive: true });

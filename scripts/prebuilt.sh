@@ -9,9 +9,29 @@
 
 prebuilt() { [[ "${ARONIA_E2E_PREBUILT:-}" == 1 ]]; }
 
-# require_built FILE…: what a skipped build should have left, so that a missing one says so.
+# refuse_old_dist: fails when the dist of a package, or of the sample front end, is missing or older than what it is built from
+# (src/EmbeddedUi.targets has the same list): by hand, the variable can be set on a tree edited since its build. What bundles
+# other packages is compared with all of them. A .NET assembly's age says nothing (a build leaves an unchanged one alone).
+refuse_old_dist() {
+  local package built inputs newer
+  for package in "$ROOT"/packages/*/ "$ROOT/samples/web/"; do
+    built="$(find "$package/dist" -type f -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)" || true
+    [[ -n "$built" ]] || { printf 'FAIL: ARONIA_E2E_PREBUILT=1, but %s has no dist (pnpm build)\n' "${package#"$ROOT/"}" >&2; exit 1; }
+    inputs=("$package")
+    case "$package" in */admin/ | */razor/) inputs=("$ROOT"/packages/*/) ;; */web/) inputs+=("$ROOT"/packages/*/) ;; esac
+    # Tests running beside this one make and remove files under test/.
+    newer="$(find "${inputs[@]}" "$ROOT/tsconfig.base.json" "$ROOT/pnpm-lock.yaml" "$ROOT/pnpm-workspace.yaml" \
+      \( -name node_modules -o -name dist -o -name test \) -prune -o -type f -newer "$built" \
+      \( \( -path "$ROOT/packages/*/src/*" -o -path "$ROOT/samples/web/src/*" \) ! -name '*.stories.tsx' ! -name '*.mdx' -o -regex '.*/\(packages/[^/]*\|samples/web\)/\(package\.json\|tsconfig[^/]*\.json\|index\.html\|vite\.config\.ts\)' \
+        -o -path "$ROOT/tsconfig.base.json" -o -path "$ROOT/pnpm-lock.yaml" -o -path "$ROOT/pnpm-workspace.yaml" \) -print 2>/dev/null | sed -n 1p)" || true
+    [[ -z "$newer" ]] || { printf 'FAIL: ARONIA_E2E_PREBUILT=1, but %sdist is older than %s (pnpm build)\n' "${package#"$ROOT/"}" "${newer#"$ROOT/"}" >&2; exit 1; }
+  done
+}
+
+# require_built FILE…: what a skipped build should have left, so that a missing or old one says so.
 require_built() {
   local file
+  refuse_old_dist
   for file in "$@"; do
     [[ -e "$ROOT/$file" ]] || { printf 'FAIL: ARONIA_E2E_PREBUILT=1, but %s is not built\n' "$file" >&2; exit 1; }
   done

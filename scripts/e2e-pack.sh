@@ -19,6 +19,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/build-retry.sh"
+source "$ROOT/scripts/prebuilt.sh"
 
 fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
 
@@ -48,23 +49,6 @@ check() {
   cat "$folder/VERSION"
 }
 
-# With ARONIA_E2E_PREBUILT nothing is built here, and git doesn't know the dist folders: one older than what it is built from
-# (src/EmbeddedUi.targets has the same list) would be packed as this tree's. The admin and the Razor script bundle the others.
-refuse_old_dist() {
-  local package built inputs newer
-  for package in "$ROOT"/packages/*/; do
-    built="$(find "$package/dist" -type f -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)"
-    [[ -n "$built" ]] || fail "${package#"$ROOT/"} has no dist (run pnpm build, or leave out ARONIA_E2E_PREBUILT)"
-    inputs=("$package")
-    case "$package" in */admin/ | */razor/) inputs=("$ROOT"/packages/*/) ;; esac
-    newer="$(find "${inputs[@]}" "$ROOT/tsconfig.base.json" "$ROOT/pnpm-lock.yaml" "$ROOT/pnpm-workspace.yaml" \
-      \( -name node_modules -o -name dist \) -prune -o -type f -newer "$built" \
-      \( -path '*/packages/*/src/*' ! -name '*.stories.tsx' ! -name '*.mdx' -o -regex '.*/packages/[^/]*/\(package\.json\|tsconfig[^/]*\.json\|index\.html\|vite\.config\.ts\)' \
-        -o -path "$ROOT/tsconfig.base.json" -o -path "$ROOT/pnpm-lock.yaml" -o -path "$ROOT/pnpm-workspace.yaml" \) -print | head -1)"
-    [[ -z "$newer" ]] || fail "${package#"$ROOT/"}dist is older than ${newer#"$ROOT/"} (run pnpm build, or leave out ARONIA_E2E_PREBUILT)"
-  done
-}
-
 pack() {
   local folder="$1" npm="$2" version source snapshot project dist package tarball
   mkdir -p "$folder"
@@ -83,8 +67,8 @@ pack() {
   exec 9>"$ROOT/artifacts/e2e-pack.lock"
   flock 9
   source="$(source_id)"
-  if [[ "${ARONIA_E2E_PREBUILT:-}" == 1 ]]; then
-    refuse_old_dist
+  if prebuilt; then
+    refuse_old_dist # git ignores dist, so SOURCE can't tell
   else
     (cd "$ROOT" && pnpm install --frozen-lockfile --silent && pnpm --filter "./packages/*" build) >"$folder/pnpm.log" 2>&1 \
       || { tail -40 "$folder/pnpm.log" >&2; fail "building the npm packages failed"; }
