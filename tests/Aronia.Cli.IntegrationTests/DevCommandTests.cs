@@ -563,14 +563,21 @@ public sealed class DevCommandTests
         }
     }
 
-    [Fact]
-    public async Task A_host_port_in_use_is_refused_with_and_without_reset_and_keeps_the_sqlite_database()
+    /// <param name="shares">The other program lets others listen beside it (<c>SO_REUSEPORT</c> on Unix), which the host doesn't do.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_host_port_in_use_is_refused_with_and_without_reset_and_keeps_the_sqlite_database(bool shares)
     {
         var project = Directory.CreateTempSubdirectory("aronia-dev-port-").FullName;
         var configDir = Directory.CreateTempSubdirectory("aronia-dev-config-").FullName;
         try
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);
+            if (shares && !OperatingSystem.IsWindows())
+            {
+                listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            }
             listener.Start();
             var port = ((IPEndPoint)listener.LocalEndpoint).Port;
             var database = MakeSqliteProject(project, port);

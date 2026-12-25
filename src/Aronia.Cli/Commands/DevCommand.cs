@@ -1040,8 +1040,9 @@ internal static class DevCommand
     private static string PortHint(int port) => $"Free port {port}, or use another one: {Invocation.Prefix} dev --pg-port <port> (or \"dev.pgPort\" in aronia.json).";
 
     /// <summary>
-    /// Refuses a host port something else listens on, before a reset or a container is touched. The host's own port is
-    /// checked with <c>SO_REUSEADDR</c> on Unix, so connections in TIME_WAIT after a stopped dev don't count.
+    /// Refuses a host port something else listens on, before a reset or a container is touched. The listener
+    /// that tries the port has no socket option set: .NET already lets it bind beside connections in TIME_WAIT after a stopped dev,
+    /// and its <c>ReuseAddress</c> would also set <c>SO_REUSEPORT</c> on Unix, with which it binds beside another listener that has it.
     /// </summary>
     internal static void CheckHostPortIsFree(Uri url, string baseUrl)
     {
@@ -1080,10 +1081,6 @@ internal static class DevCommand
         try
         {
             using var listener = new TcpListener(address, port);
-            if (!OperatingSystem.IsWindows())
-            {
-                listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            }
             listener.Start();
             listener.Stop();
             return true;
@@ -1158,7 +1155,7 @@ internal static class DevCommand
         var seconds = waited.TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
         return new CliProblemException(new CliProblem("conflict", "hostNotOurs",
             $"The server at {baseUrl} kept answering /health/ready with 200 for {seconds} seconds, but it isn't the host this {Invocation.Prefix} dev run started: its answer had {seen}, and it didn't accept this run's development token.",
-            Hint: $"Something else is using the host's port. Stop it, then run {Invocation.Prefix} dev again."));
+            Hint: $"Something else is using the host's port. Stop it, then run {Invocation.Prefix} dev again. If it is this project's host, update its Aronia packages to the version of this command."));
     }
 
     private static async Task<bool> IsRunningAsync(string runtime, string name, CancellationToken cancellationToken)
