@@ -1585,7 +1585,7 @@ internal static class ModelParser
             context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidEnum, usedAt, type.Name, "it has no members"));
             return null;
         }
-        var duplicate = members.GroupBy(m => Convert.ToInt64(m.ConstantValue, System.Globalization.CultureInfo.InvariantCulture)).FirstOrDefault(g => g.Count() > 1);
+        var duplicate = members.GroupBy(m => EnumValue(m.ConstantValue)).FirstOrDefault(g => g.Count() > 1);
         if (duplicate is not null)
         {
             context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidEnum, usedAt, type.Name,
@@ -1695,7 +1695,7 @@ internal static class ModelParser
                 "decimal" => new FieldDefault("decimal", "0"),
                 "bool" => new FieldDefault("bool", "false"),
                 // default(TEnum) is the member with the value 0.
-                "enum" => EnumDefault(property.Type, enumModel, 0L),
+                "enum" => EnumDefault(property.Type, enumModel, 0m),
                 _ => null,
             };
         }
@@ -1733,7 +1733,7 @@ internal static class ModelParser
                 case "slug" when constant.Value is string slug:
                     return new FieldDefault("string", slug);
                 case "enum" when constant.Value is not null:
-                    return EnumDefault(property.Type, enumModel, Convert.ToInt64(constant.Value, System.Globalization.CultureInfo.InvariantCulture));
+                    return EnumDefault(property.Type, enumModel, EnumValue(constant.Value));
                 case "double" when constant.Value is int or long or double or float:
                     var d = Convert.ToDouble(constant.Value, System.Globalization.CultureInfo.InvariantCulture);
                     if (double.IsNaN(d) || double.IsInfinity(d))
@@ -1760,15 +1760,23 @@ internal static class ModelParser
     internal static string FormatDecimal(decimal value) =>
         value.ToString("0.############################", System.Globalization.CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// The numeric value of an enum member or constant as a decimal, so every underlying type fits, including
+    /// <c>ulong</c> values above <see cref="long.MaxValue"/>. The generator only compares values (duplicate
+    /// members, zero and constant defaults, starting content); the manifest stores member keys, not values.
+    /// </summary>
+    internal static decimal EnumValue(object? value) =>
+        Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>The default of an enum field: the key of the member with <paramref name="value"/>, or none.</summary>
-    private static FieldDefault? EnumDefault(ITypeSymbol type, EnumModel? model, long value)
+    private static FieldDefault? EnumDefault(ITypeSymbol type, EnumModel? model, decimal value)
     {
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
         {
             type = nullable.TypeArguments[0];
         }
         var member = type.GetMembers().OfType<IFieldSymbol>()
-            .FirstOrDefault(f => f.IsConst && f.HasConstantValue && Convert.ToInt64(f.ConstantValue, System.Globalization.CultureInfo.InvariantCulture) == value);
+            .FirstOrDefault(f => f.IsConst && f.HasConstantValue && EnumValue(f.ConstantValue) == value);
         return member is null || model is null ? null : new FieldDefault("enum", EnumMemberKey(member));
     }
 
