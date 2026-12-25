@@ -14,7 +14,7 @@ import {
 } from "./gate-lib.mjs";
 import {
   runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
-  groupAlive, signalGroup,
+  groupAlive, signalGroup, findMemoryGroup, groupMemory,
 } from "./gate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -907,6 +907,47 @@ test("memory is awaited before a slot and rechecked after winning it (releasing 
   assert.equal(r2.result.exitCode, 0);
   assert.ok(Date.now() - quickStart < 400);
   assert.ok(calls >= 2, "memory is also checked before taking the slot");
+});
+
+test("a step waits for a limit on the session's memory too, however much the computer has free", async (t) => {
+  const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared"), GB = 1024 ** 3;
+  const run = async (name, seq) => {
+    let calls = 0;
+    const r = await runFake(repo, [step(name, "true")], {
+      t, aux, shared, minMemoryBytes: 100, memoryPollMs: 10, availableMemoryBytes: () => 100 * GB,
+      groupMemory: () => seq[Math.min(calls++, seq.length - 1)],
+    });
+    assert.equal(r.result.exitCode, 0);
+    return r.out;
+  };
+  assert.match(await run("group-low", [{ available: 2 * GB, limit: 32 * GB }, { available: 9 * GB, limit: 32 * GB }]),
+    /Waiting for memory for group-low: 2\.0 GB available within this session's memory limit, need 8\.0 GB/);
+  assert.doesNotMatch(await run("group-none", [null]), /Waiting for memory/);
+  // A small limit with nothing else in it doesn't stop the gate for good.
+  assert.doesNotMatch(await run("group-small", [{ available: 3 * GB, limit: 4 * GB }]), /Waiting for memory/);
+});
+
+test("the session's memory limit is the tightest one above it, found from inside a container too", (t) => {
+  const mount = tempDir(t), GB = 1024 ** 3;
+  const group = (rel, files) => {
+    const folder = path.join(mount, rel);
+    fs.mkdirSync(folder, { recursive: true });
+    for (const [name, text] of Object.entries({ "cgroup.procs": "", ...files })) fs.writeFileSync(path.join(folder, name), text);
+  };
+  group("user.slice/other", {});
+  group("user.slice/me/app/agents", { "memory.high": "max\n", "memory.max": `${100 * GB}\n`, "memory.current": `${9 * GB}\n`, "memory.stat": `inactive_file ${GB}\n` });
+  group("user.slice/me/app", { "memory.high": `${20 * GB}\n`, "memory.max": `${28 * GB}\n`, "memory.current": `${15 * GB}\n`, "memory.stat": `anon 5\ninactive_file ${GB}\n` });
+  group("user.slice/me/app/agents/leaf", { "memory.high": "max\n", "memory.max": "max\n" });
+  const leaf = path.join(mount, "user.slice/me/app/agents/leaf");
+  const mountinfo = (root) => `1 0 0:1 / /proc rw - proc proc rw\n2 0 0:2 / ${mount}-hidden rw - cgroup2 cgroup2 rw\n3 0 0:2 ${root} ${mount} rw shared:1 - cgroup2 cgroup2 rw\n`;
+
+  assert.deepEqual(findMemoryGroup(mountinfo("/"), "0::/user.slice/me/app/agents/leaf\n"), { mount, folder: leaf });
+  // A namespace whose root is user.slice/me/box: the group is one level up from it, the host's mount three.
+  assert.deepEqual(findMemoryGroup(mountinfo("/../../.."), "0::/../app/agents/leaf\n"), { mount, folder: leaf });
+  assert.equal(findMemoryGroup(mountinfo("/"), "0::/gone\n"), null);
+  assert.equal(findMemoryGroup("", "1:name=systemd:/\n"), null);
+  assert.deepEqual(groupMemory({ mount, folder: leaf }), { available: 6 * GB, limit: 20 * GB });
+  assert.equal(groupMemory({ mount, folder: path.join(mount, "user.slice/other") }), null);
 });
 
 test("ports are chosen by locking in order, probed by listening, below 32768 and disjoint between reservations", async (t) => {
