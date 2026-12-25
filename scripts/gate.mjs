@@ -251,32 +251,34 @@ export function findMemoryGroup(mountinfo, cgroup) {
   return null;
 }
 /**
- * What is left before a limit on this process's control group, or on one above it, slows it down (memory.high) or ends it (memory.max), and that limit;
- * null without one. Files the kernel can drop from its cache don't count as used. The computer can have plenty free meanwhile: a desktop's memory
- * guard (systemd-oomd) then ends whole sessions, the gate's among them.
+ * What is left before a limit on this process's control group, or on one above it, slows it down (memory.high) or ends it (memory.max), and how much a step
+ * needs there: at the level that is shortest of it, or null without a limit. What the kernel can take back (files in its cache, reclaimable slab) doesn't
+ * count as used. The computer can have plenty free meanwhile: a desktop's memory guard (systemd-oomd) then ends whole sessions, the gate's among them.
  */
 export function groupMemory({ mount, folder }) {
-  let least = null;
+  let shortest = null;
   for (let f = folder; f.startsWith(mount); f = path.dirname(f)) {
     try {
       const read = (name) => fs.readFileSync(path.join(f, name), "utf8").trim();
       const limit = Math.min(...["memory.high", "memory.max"].map((n) => (read(n) === "max" ? Infinity : Number(read(n)))));
       if (Number.isFinite(limit)) {
-        const cache = Number(/^inactive_file (\d+)$/m.exec(read("memory.stat"))?.[1] ?? 0);
-        const available = limit - (Number(read("memory.current")) - cache);
-        if (!least || available < least.available) least = { available, limit };
+        const reclaimable = [...read("memory.stat").matchAll(/^(?:inactive_file|active_file|slab_reclaimable) (\d+)$/gm)].reduce((sum, m) => sum + Number(m[1]), 0);
+        const available = limit - Math.max(0, Number(read("memory.current")) - reclaimable);
+        // Half of a small limit: a step must be able to start where nothing else runs.
+        const min = Math.min(DEFAULT_MIN_GROUP_MEMORY, limit / 2);
+        if (!shortest || available - min < shortest.available - shortest.min) shortest = { available, min };
       }
     } catch { /* the root has no such files */ }
     if (f === mount) break;
   }
-  return least;
+  return shortest;
 }
 let ownGroup;
-function readGroup(options) {
+export function readGroup(options = {}, read = (name) => fs.readFileSync(name, "utf8")) {
   if (options.groupMemory) return options.groupMemory();
   if (options.availableMemoryBytes) return null;
   if (ownGroup === undefined) {
-    try { ownGroup = findMemoryGroup(fs.readFileSync("/proc/self/mountinfo", "utf8"), fs.readFileSync("/proc/self/cgroup", "utf8")); } catch { ownGroup = null; }
+    try { ownGroup = findMemoryGroup(read("/proc/self/mountinfo"), read("/proc/self/cgroup")); } catch { ownGroup = null; }
   }
   return ownGroup && groupMemory(ownGroup);
 }
@@ -287,9 +289,7 @@ function memoryShortage(options) {
   const available = readMemory(options);
   if (available < min) return { available, min, where: "" };
   const group = readGroup(options);
-  // Half of a small limit: a step must be able to start where nothing else runs.
-  const groupMin = group && Math.min(DEFAULT_MIN_GROUP_MEMORY, group.limit / 2);
-  return group && group.available < groupMin ? { available: group.available, min: groupMin, where: " within this session's memory limit" } : null;
+  return group && group.available < group.min ? { ...group, where: " within this session's memory limit" } : null;
 }
 const memoryOk = (ctx) => !memoryShortage(ctx.options);
 async function waitForMemory(ctx, stepName) {

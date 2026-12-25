@@ -14,7 +14,7 @@ import {
 } from "./gate-lib.mjs";
 import {
   runGate, runCli, reservePorts, acquireSlot, readLastResult, resultFile, git, gitStatus, probePort, tailLog, executeStep, parseArgs, fullGateLock,
-  groupAlive, signalGroup, findMemoryGroup, groupMemory,
+  groupAlive, signalGroup, findMemoryGroup, groupMemory, readGroup,
 } from "./gate.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -920,11 +920,10 @@ test("a step waits for a limit on the session's memory too, however much the com
     assert.equal(r.result.exitCode, 0);
     return r.out;
   };
-  assert.match(await run("group-low", [{ available: 2 * GB, limit: 32 * GB }, { available: 9 * GB, limit: 32 * GB }]),
+  assert.match(await run("group-low", [{ available: 2 * GB, min: 8 * GB }, { available: 9 * GB, min: 8 * GB }]),
     /Waiting for memory for group-low: 2\.0 GB available within this session's memory limit, need 8\.0 GB/);
   assert.doesNotMatch(await run("group-none", [null]), /Waiting for memory/);
-  // A small limit with nothing else in it doesn't stop the gate for good.
-  assert.doesNotMatch(await run("group-small", [{ available: 3 * GB, limit: 4 * GB }]), /Waiting for memory/);
+  assert.doesNotMatch(await run("group-enough", [{ available: 3 * GB, min: 2 * GB }]), /Waiting for memory/);
 });
 
 test("the session's memory limit is the tightest one above it, found from inside a container too", (t) => {
@@ -936,7 +935,7 @@ test("the session's memory limit is the tightest one above it, found from inside
   };
   group("user.slice/other", {});
   group("user.slice/me/app/agents", { "memory.high": "max\n", "memory.max": `${100 * GB}\n`, "memory.current": `${9 * GB}\n`, "memory.stat": `inactive_file ${GB}\n` });
-  group("user.slice/me/app", { "memory.high": `${20 * GB}\n`, "memory.max": `${28 * GB}\n`, "memory.current": `${15 * GB}\n`, "memory.stat": `anon 5\ninactive_file ${GB}\n` });
+  group("user.slice/me/app", { "memory.high": `${20 * GB}\n`, "memory.max": `${28 * GB}\n`, "memory.current": `${15 * GB}\n`, "memory.stat": `anon 5\ninactive_file ${GB / 4}\nactive_file ${GB / 2}\nslab_reclaimable ${GB / 4}\nshmem ${GB}\n` });
   group("user.slice/me/app/agents/leaf", { "memory.high": "max\n", "memory.max": "max\n" });
   const leaf = path.join(mount, "user.slice/me/app/agents/leaf");
   const mountinfo = (root) => `1 0 0:1 / /proc rw - proc proc rw\n2 0 0:2 / ${mount}-hidden rw - cgroup2 cgroup2 rw\n3 0 0:2 ${root} ${mount} rw shared:1 - cgroup2 cgroup2 rw\n`;
@@ -946,8 +945,30 @@ test("the session's memory limit is the tightest one above it, found from inside
   assert.deepEqual(findMemoryGroup(mountinfo("/../../.."), "0::/../app/agents/leaf\n"), { mount, folder: leaf });
   assert.equal(findMemoryGroup(mountinfo("/"), "0::/gone\n"), null);
   assert.equal(findMemoryGroup("", "1:name=systemd:/\n"), null);
-  assert.deepEqual(groupMemory({ mount, folder: leaf }), { available: 6 * GB, limit: 20 * GB });
+  // A mount of another part of the tree, and hidden levels that two groups fit: no answer rather than a wrong one.
+  assert.equal(findMemoryGroup(mountinfo("/system.slice"), "0::/mine.slice/user.slice/me/app/agents/leaf\n"), null);
+  group("other.slice/me/app/agents/leaf", {});
+  assert.equal(findMemoryGroup(mountinfo("/../../.."), "0::/../app/agents/leaf\n"), null);
+  assert.deepEqual(groupMemory({ mount, folder: leaf }), { available: 6 * GB, min: 8 * GB });
   assert.equal(groupMemory({ mount, folder: path.join(mount, "user.slice/other") }), null);
+
+  const files = { "/proc/self/mountinfo": mountinfo("/"), "/proc/self/cgroup": "0::/user.slice/me/app/agents/leaf\n" };
+  assert.deepEqual(readGroup({}, (name) => files[name]), { available: 6 * GB, min: 8 * GB });
+});
+
+test("of several memory limits the one that is shortest of what a step needs counts, not the one with the least left", (t) => {
+  const mount = tempDir(t), GB = 1024 ** 3;
+  const group = (rel, high, max, current) => {
+    fs.mkdirSync(path.join(mount, rel), { recursive: true });
+    for (const [name, value] of Object.entries({ "memory.high": high, "memory.max": max, "memory.current": current })) fs.writeFileSync(path.join(mount, rel, name), `${value}\n`);
+    fs.writeFileSync(path.join(mount, rel, "memory.stat"), "anon 1\n");
+  };
+  group("outer", "max", 32 * GB, 27 * GB);
+  group("outer/inner", 4 * GB, "max", GB);
+  // The inner one has 3 of the 2 GB it needs, half of its small limit; the outer one, with only a hard limit, 5 of 8.
+  assert.deepEqual(groupMemory({ mount, folder: path.join(mount, "outer/inner") }), { available: 5 * GB, min: 8 * GB });
+  group("outer", "max", 32 * GB, 2 * GB);
+  assert.deepEqual(groupMemory({ mount, folder: path.join(mount, "outer/inner") }), { available: 3 * GB, min: 2 * GB });
 });
 
 test("ports are chosen by locking in order, probed by listening, below 32768 and disjoint between reservations", async (t) => {
