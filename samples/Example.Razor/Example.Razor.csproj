@@ -4,8 +4,8 @@
     <AroniaRazorProject>true</AroniaRazorProject>
     <!-- The pages are plain HTML: Blazor's own script isn't needed. -->
     <RequiresAspNetWebAssets>false</RequiresAspNetWebAssets>
-    <!-- Uploads and image transforms (data/blobs) aren't part of the project: dotnet watch would restart the host on each. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
+    <!-- What Aronia writes under data (the database and its side files, uploads and image transforms, backups) isn't part of the project: dotnet watch would restart the host on each write. Code in a Data/ folder stays in the build. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);data/blobs/**;data/backups/**;data/*.db;data/*.db-*</DefaultItemExcludes>
   </PropertyGroup>
   <!--
     One collector heap that gives memory back (docs/spec/02-architecture.md#on-a-small-machine): about 100 MB less for a host on a small

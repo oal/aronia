@@ -402,6 +402,12 @@ by the text, `spark` among them.
   (`FieldProblems`, `.field-problems`), in sight while the card is collapsed, the card's border in `--danger`
   (`.item-card-invalid`), and the toggle described by it. Over the full-screen preview, where an item's fields have no card, it is above them.
 - **Error:** red border and halo, the message under it (`FieldError`). **Disabled:** `--surface-2`, `--text-3`.
+- **Rows render when their own value or shared state changes:** `FieldRow` and list items compare their value, place and
+  `sameFormShared` before rendering, so a key press never repaints the whole form. An editor that reads another field's
+  value subscribes with `useFormValueAt` (the slug reads its title, the blob editor reads its alt text). A folded list
+  item stays mounted, hidden, so half-typed text, uploads and nested folds survive; its memoised rows don't render while
+  typing elsewhere, and a reveal from the preview, Problems or the field path still opens it. An answered save replaces
+  the draft's values, so every row renders once then.
 
 ### Notices
 - A tinted box in its tone (success, warning, danger, info) with a 3 px edge; words stay in ink, the title takes the

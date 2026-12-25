@@ -1,4 +1,4 @@
-// Covers: lists.tsx, FieldProblems.tsx (the list editors builtins.ts registers, through the scratch form)
+// Covers: lists.tsx, ItemCard.tsx, FieldProblems.tsx (the list editors builtins.ts registers, through the scratch form)
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { Json } from "../../testing/fakeHost.js";
 import { FieldStates, formHost, ScratchForm, statesHost, type FieldStatesProps, type Scratch } from "../../testing/editorStory.js";

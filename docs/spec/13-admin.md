@@ -415,7 +415,8 @@ renders `editor/write/WriteDocument.tsx` in place of the sections: each place is
 group (`About this {type}`) of buttons with `aria-expanded` and `aria-controls` on a `role="dialog"` popover placed by
 `fieldPlacement`'s `placeOn`. "Elsewhere" is a context (`editor/elsewhere.ts`) the document provides and the `/` menu and
 the list line read; going there records where focus was, and Escape (while no menu, chip or dialog is open) or the Back
-pill returns to it. The list line (`ListLine.tsx`) is a combobox over the same menu. The choice is
+pill returns to it. The menu reads the form's values when it opens, and each action checks again before writing (a
+single component that was filled in since is never replaced). The list line (`ListLine.tsx`) is a combobox over the same menu. The choice is
 `aronia:arrangement:{user}:{type}` in `localStorage`. Strings are `write.*`. Tests: `test/write-mode.test.tsx`; the
 browser's is `writemodeFlow` (`E2E_ONLY=writemode`), and the demonstration's `write` scene.
 
@@ -430,6 +431,19 @@ Required fields and constraints are marked from the manifest; they are hints, an
 
 Invariant fields carry a mark saying they are shared by every locale (the globe above), and editing one in any locale's
 form changes the invariant part.
+
+*As built (typing with many fields)*: a field's row (`FieldRow`) and a list's item (`ListItem`) are memoised, so a key
+press renders only the row it changes and what depends on it (the heading, slug, counts, state, preview and warnings),
+never the form around it. A row compares its own value (by identity: the edit buffer shares every branch it didn't
+change), its place, and the form's shared state (`sameFormShared`: model and UI language, read-only, read-only fields,
+translation, changed fields, on-page field, problems, conflicts, refused changes, markers, sys and rights). A row that
+doesn't render keeps its context, which is equivalent because that comparison said so. An editor that reads a value other
+than its own field must subscribe to it (`useFormValueAt`), since another field's change won't render its row. A list
+item's body stays mounted and hidden while it is folded, so half-typed text, uploads and nested fold state survive; the
+memoised rows keep a folded item cheap while typing, and reveal from the preview, Problems or the field path still opens
+it. A save's answer replaces the draft's values, so all rows render once after an answered save, not on each key press.
+Tests: `test/editor-render.test.tsx` counts editor and item renders and holds the shared state, list operations and
+folded items.
 
 ### Field editors
 

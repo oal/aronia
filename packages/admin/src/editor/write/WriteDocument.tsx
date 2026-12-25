@@ -15,7 +15,7 @@ import { isObject, isRichText } from "../../model/diff.js";
 import { emptyValue, fieldLabel, groupLabel, typeDescription, typeLabel, type FieldDef, type TypeDef } from "../../model/form.js";
 import { topOf } from "../../model/patch.js";
 import { allowedComponents, writeLayout, type Place } from "../../model/writeMode.js";
-import { useForm } from "../context.js";
+import { useForm, useFormValueAt, type FormContextValue } from "../context.js";
 import { ElsewhereContext, within, type Elsewhere, type ElsewhereItem, type Origin } from "../elsewhere.js";
 import { FieldRow, idFor } from "../Form.js";
 import { defaultsOf, newItemKey, REVEAL_EVENT } from "../lists.js";
@@ -47,7 +47,8 @@ export function WriteDocument({ type }: { type: TypeDef }) {
   const root = useRef<HTMLDivElement>(null);
   const [chip, setChip] = useState<string | null>(null);
   const [origin, setOrigin] = useState<Origin | null>(null);
-  const label = (field: FieldDef) => fieldLabel(ctx.model, owner, field, builtInLabel(t));
+  const model = ctx.model;
+  const label = useCallback((field: FieldDef) => fieldLabel(model, owner, field, builtInLabel(t)), [model, owner, t]);
   const typeName = typeLabel(ctx.model, type.key);
 
   const placeRow = (index: number) => root.current?.querySelector(`[data-place="${index}"]`) ?? null;
@@ -127,89 +128,116 @@ export function WriteDocument({ type }: { type: TypeDef }) {
     };
   }, [origin, chip, back]);
 
-  // What the `/` menu reaches from a place: the entry's other places, and its grouped references' chips.
+  // What the `/` menu reaches from a place: the entry's other places, and its grouped references' chips. The values
+  // (is a single component empty?) are read each time the menu opens, and checked again before writing, so a component
+  // filled in since the menu opened is never replaced.
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
   const elsewhere = useMemo((): Elsewhere => {
-    type Go = () => void;
-    const actions = new Map<string, Go>();
-    const all: (ElsewhereItem & { at: string })[] = [];
-    const add = (item: ElsewhereItem & { at: string }, go: Go) => {
-      all.push(item);
-      actions.set(item.id, go);
-    };
+    const runs = new WeakMap<ElsewhereItem, () => boolean>();
     const focusNew = (path: string, key: string) =>
       whenDrawn(
         () => document.querySelector(`[data-item-path="${CSS.escape(`${path}[k:${key}]`)}"] .item-body`),
         (body) => whenDrawn(() => writable(body), () => focusInto(body, "start")),
       );
     // A place the form shows read-only (the entry's, the field's own, a permission the actor lacks) takes nothing from here.
-    const editable = (field: FieldDef) => !(ctx.readOnly || field.readOnly || field.retired || field.computed || ctx.readOnlyFields.has(field.key));
-    for (const place of layout.places) {
-      const field = place.field;
-      const to = label(field);
-      if (!editable(field)) continue;
-      if (place.role === "list") {
-        for (const ty of allowedComponents(ctx.model, field)) {
-          add(
-            { id: `list:${field.key}:${ty}`, at: field.key, icon: <Icon name="plus" />, label: typeLabel(ctx.model, ty), hint: typeDescription(ctx.model, ty), to, keywords: `${ty.toLowerCase()} ${to.toLowerCase()}` },
-            () => {
-              const items = ctx.valueAt(field.key);
-              const last = Array.isArray(items) ? items[items.length - 1] : undefined;
-              const key = newItemKey();
-              ctx.op({
-                op: "insert",
-                path: field.key,
-                value: { key, type: ty, fields: defaultsOf(ctx.model.types.get(ty)?.fields ?? []) },
-                ...(isObject(last) && typeof last["key"] === "string" ? { after: last["key"] } : {}),
-              });
-              ctx.announce(t("write.added", { type: typeLabel(ctx.model, ty), label: to }));
-              focusNew(field.key, key);
-            },
-          );
-        }
-      } else if (place.role === "component" && !isObject(ctx.valueAt(field.key) ?? null)) {
-        for (const ty of field.components) {
-          add(
-            { id: `component:${field.key}:${ty}`, at: field.key, icon: <Icon name="plus" />, label: typeLabel(ctx.model, ty), hint: typeDescription(ctx.model, ty), to, keywords: `${ty.toLowerCase()} ${to.toLowerCase()}` },
-            () => {
-              ctx.set(field.key, { key: newItemKey(), type: ty, fields: defaultsOf(ctx.model.types.get(ty)?.fields ?? []) });
-              ctx.flush();
+    const editable = (now: FormContextValue, field: FieldDef) => !(now.readOnly || field.readOnly || field.retired || field.computed || now.readOnlyFields.has(field.key));
+    const list = (path: string): ElsewhereItem[] => {
+      const now = ctxRef.current;
+      const out: { item: ElsewhereItem; at: string; run: () => boolean }[] = [];
+      const add = (item: ElsewhereItem & { at: string }, run: () => boolean) => {
+        const { at, ...rest } = item;
+        out.push({ item: rest, at, run });
+      };
+      for (const place of layout.places) {
+        const field = place.field;
+        const to = label(field);
+        if (!editable(now, field)) continue;
+        if (place.role === "list") {
+          for (const ty of allowedComponents(now.model, field)) {
+            add(
+              { id: `list:${field.key}:${ty}`, at: field.key, icon: <Icon name="plus" />, label: typeLabel(now.model, ty), hint: typeDescription(now.model, ty), to, keywords: `${ty.toLowerCase()} ${to.toLowerCase()}` },
+              () => {
+                const at = ctxRef.current;
+                if (!editable(at, field)) return false;
+                const items = at.valueAt(field.key);
+                const last = Array.isArray(items) ? items[items.length - 1] : undefined;
+                const key = newItemKey();
+                at.op({
+                  op: "insert",
+                  path: field.key,
+                  value: { key, type: ty, fields: defaultsOf(at.model.types.get(ty)?.fields ?? []) },
+                  ...(isObject(last) && typeof last["key"] === "string" ? { after: last["key"] } : {}),
+                });
+                at.announce(t("write.added", { type: typeLabel(at.model, ty), label: to }));
+                focusNew(field.key, key);
+                return true;
+              },
+            );
+          }
+        } else if (place.role === "component") {
+          if (isObject(now.valueAt(field.key) ?? null)) continue;
+          for (const ty of field.components) {
+            add(
+              { id: `component:${field.key}:${ty}`, at: field.key, icon: <Icon name="plus" />, label: typeLabel(now.model, ty), hint: typeDescription(now.model, ty), to, keywords: `${ty.toLowerCase()} ${to.toLowerCase()}` },
+              () => {
+                const at = ctxRef.current;
+                if (!editable(at, field) || isObject(at.valueAt(field.key) ?? null)) return false;
+                at.set(field.key, { key: newItemKey(), type: ty, fields: defaultsOf(at.model.types.get(ty)?.fields ?? []) });
+                at.flush();
+                whenDrawn(
+                  () => {
+                    const row = root.current?.querySelector(`[data-path="${CSS.escape(field.key)}"] .object-editor`);
+                    return row && writable(row) ? row : null;
+                  },
+                  (row) => focusInto(row, "start"),
+                );
+                return true;
+              },
+            );
+          }
+        } else if (place.role === "asset") {
+          add({ id: `asset:${field.key}`, at: field.key, icon: <Icon name="image" />, label: to, hint: t("write.elsewhere.asset"), to, keywords: "image picture photo" }, () =>
+            {
+              if (!editable(ctxRef.current, field)) return false;
               whenDrawn(
-                () => {
-                  const row = root.current?.querySelector(`[data-path="${CSS.escape(field.key)}"] .object-editor`);
-                  return row && writable(row) ? row : null;
-                },
-                (row) => focusInto(row, "start"),
+                () => root.current?.querySelector(`[data-path="${CSS.escape(field.key)}"] button:not([tabindex="-1"])`) ?? null,
+                (button) => (button as HTMLElement).focus(),
               );
+              return true;
             },
           );
         }
-      } else if (place.role === "asset") {
-        add({ id: `asset:${field.key}`, at: field.key, icon: <Icon name="image" />, label: to, hint: t("write.elsewhere.asset"), to, keywords: "image picture photo" }, () =>
-          whenDrawn(
-            () => root.current?.querySelector(`[data-path="${CSS.escape(field.key)}"] button:not([tabindex="-1"])`) ?? null,
-            (button) => (button as HTMLElement).focus(),
-          ),
-        );
       }
-    }
-    for (const group of layout.chips) {
-      for (const field of group.fields) {
-        if ((field.kind !== "ref" && field.kind !== "refs") || !editable(field)) continue;
-        const to = group.group ? groupLabel(ctx.model, group.group) : t("write.elsewhere.own");
-        add({ id: `chip:${field.key}`, at: field.key, icon: <Icon name="link" />, label: label(field), hint: t("write.elsewhere.chip", { group: to }), to: label(field), keywords: "reference" }, () => setChip(field.key));
+      for (const group of layout.chips) {
+        for (const field of group.fields) {
+          if ((field.kind !== "ref" && field.kind !== "refs") || !editable(now, field)) continue;
+          const to = group.group ? groupLabel(now.model, group.group) : t("write.elsewhere.own");
+          add({ id: `chip:${field.key}`, at: field.key, icon: <Icon name="link" />, label: label(field), hint: t("write.elsewhere.chip", { group: to }), to: label(field), keywords: "reference" }, () => {
+            if (!editable(ctxRef.current, field)) return false;
+            setChip(field.key);
+            return true;
+          });
+        }
       }
-    }
+      return out
+        .filter(({ at }) => !within(path, at))
+        .map(({ item, run }) => {
+          runs.set(item, run);
+          return item;
+        });
+    };
     return {
       heading: t("write.elsewhere", { type: typeName.toLocaleLowerCase(i18n.lang) }),
-      items: (path) => all.filter((item) => !within(path, item.at)).map(({ at: _at, ...item }) => item),
+      items: list,
       go: (item, from) => {
+        const run = runs.get(item);
+        if (!run || !run()) return;
         setOrigin(from);
-        actions.get(item.id)?.();
-        ctx.announce(t("write.went", { place: item.to }));
+        ctxRef.current.announce(t("write.went", { place: item.to }));
       },
     };
-    // The menu reads values as it opens; rebuilt with the layout, the language and the session's version.
-  }, [layout, ctx, t, i18n.lang, typeName, owner]);
+  }, [layout, t, i18n.lang, typeName, label, setChip]);
 
   // Enter in the title or the subtitle: on to the next place; ArrowUp at a place's start: back.
   const onKeyDown = (index: number, place: Place) => (event: KeyboardEvent<HTMLDivElement>) => {
@@ -302,7 +330,6 @@ function Chips({
               key={field.key}
               field={field}
               name={nameOf(field)}
-              value={ctx.valueAt(field.key) ?? emptyValue(field)}
               open={open === field.key}
               buttonRef={(el) => {
                 if (el) buttons.current.set(field.key, el);
@@ -367,9 +394,10 @@ function ChipValue({ field, value }: { field: FieldDef; value: JsonValue }) {
   );
 }
 
-function Chip({ field, name, value, open, buttonRef, onPress }: { field: FieldDef; name: string; value: JsonValue; open: boolean; buttonRef: (el: HTMLButtonElement | null) => void; onPress: () => void }) {
+function Chip({ field, name, open, buttonRef, onPress }: { field: FieldDef; name: string; open: boolean; buttonRef: (el: HTMLButtonElement | null) => void; onPress: () => void }) {
   const { t } = useI18n();
   const ctx = useForm();
+  const value = useFormValueAt(field.key) ?? emptyValue(field);
   const empty = isEmpty(value);
   const attention = ctx.hasProblems(field.key) || ctx.heldAt(field.key).length > 0 || ctx.conflictAt(field.key) !== undefined || ctx.markerAt(field.key) !== undefined;
   const popover = `${idFor(field.key)}-chip`;

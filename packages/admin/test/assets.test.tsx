@@ -444,6 +444,14 @@ describe("an asset's form", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("updates the image's alt text as the title is typed, through the memoised blob row", async () => {
+    const h = editorHost();
+    renderAt(`/admin/entries/${IMG}`, h);
+    await screen.findByRole("slider", { name: "Focal point" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Alt text" }), { target: { value: "A lake at dusk" } });
+    await waitFor(() => expect(document.querySelector(".focal-frame img")?.getAttribute("alt")).toBe("A lake at dusk"));
+  });
+
   it("lists where it is used in the form's layer, each entry once with its fields, and pages with Show more", async () => {
     const h = editorHost();
     renderAt(`/admin/entries/${IMG}`, h);

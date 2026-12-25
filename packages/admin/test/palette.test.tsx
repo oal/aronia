@@ -283,7 +283,7 @@ describe("global search", () => {
     expect(go.map((o) => o.textContent)).toEqual(["Go to Assets"]);
     fireEvent.click(go[0]!);
     await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
-    await screen.findByTestId("asset-library").catch(() => screen.findByRole("heading", { level: 1, name: "Assets" }));
+    await screen.findByRole("heading", { level: 1, name: "Assets" });
   });
 
   it("starts a new entry from its quick action", async () => {

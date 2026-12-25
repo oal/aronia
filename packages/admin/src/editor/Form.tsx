@@ -1,7 +1,7 @@
 // The generated form (docs/spec/13-admin.md#the-form): a type's fields in sections by group, each field a row with its
 // label and description from the manifest in the UI language, its hints (required, constraints, shared by every
 // locale), the core's problems on it, a conflict when someone else changed it, and its editor from the registry.
-import { useEffect, useMemo, type ReactNode } from "react";
+import { memo, useEffect, useMemo, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
@@ -10,7 +10,7 @@ import { canonical, isObject, isRichText } from "../model/diff.js";
 import { emptyValue, fieldDescription, fieldLabel, fieldPlaceholder, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
 import { fieldVisibilityLabel } from "../model/visibility.js";
 import type { Held } from "../model/patch.js";
-import { FormContext, useForm, type FormContextValue } from "./context.js";
+import { FormContext, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
@@ -56,15 +56,54 @@ export function hintsFor(field: FieldDef, i18n: Pick<I18n, "t" | "number">): str
   return out;
 }
 
+export interface FieldRowProps {
+  field: FieldDef;
+  owner: FieldOwner;
+  path: string;
+  depth?: number;
+  appearance?: Appearance;
+  quiet?: boolean;
+}
+
 /**
  * One field: its label, hints, editor, problems and any conflict. Write mode lays the same row out by its `appearance`
  * (docs/spec/13-admin.md#write-mode): the label kept for assistive technology only on the title, the subtitle and a place
  * written in the flow before the first long one (`quiet`), the hints made quiet; everything else is the form's row.
+ * A row renders again only when its own value or something the form shares that it shows changes, so one key press
+ * renders one row (docs/spec/13-admin.md#the-form).
  */
-export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = false }: { field: FieldDef; owner: FieldOwner; path: string; depth?: number; appearance?: Appearance; quiet?: boolean }) {
+export function FieldRow(props: FieldRowProps) {
+  const ctx = useForm();
+  const { lang } = useI18n();
+  const value = useFormValueAt(props.path);
+  return <MemoFieldRow {...props} depth={props.depth ?? 0} quiet={props.quiet ?? false} lang={lang} ctx={ctx} value={value} />;
+}
+
+interface MemoFieldRowProps extends FieldRowProps {
+  depth: number;
+  quiet: boolean;
+  lang: string;
+  ctx: FormContextValue;
+  value: JsonValue | undefined;
+}
+
+function sameFieldRow(a: MemoFieldRowProps, b: MemoFieldRowProps): boolean {
+  return (
+    a.field === b.field &&
+    sameFieldOwner(a.owner, b.owner) &&
+    a.path === b.path &&
+    a.depth === b.depth &&
+    a.appearance === b.appearance &&
+    a.quiet === b.quiet &&
+    a.lang === b.lang &&
+    Object.is(a.value, b.value) &&
+    sameFormShared(a.ctx, b.ctx)
+  );
+}
+
+const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, appearance, quiet, ctx, value: raw }: MemoFieldRowProps) {
   const i18n = useI18n();
   const { t } = i18n;
-  const ctx = useForm();
   const registered = ctx.registry.find(field);
   const label = fieldLabel(ctx.model, owner, field, builtInLabel(t));
   const description = fieldDescription(ctx.model, owner, field);
@@ -74,7 +113,7 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
   const unlabelled = quiet || appearance === "title" || appearance === "lede";
   // In a chip's popover the popover's heading names the field.
   const labelHidden = unlabelled || appearance === "chip";
-  const value = ctx.valueAt(path) ?? emptyValue(field);
+  const value = raw ?? emptyValue(field);
   const isTop = depth === 0 && path === field.key;
   const why = whyReadOnly(field, isTop, ctx.readOnlyFields, t) ?? (registered === undefined ? t("form.noEditor") : null);
   const readOnly = ctx.readOnly || why !== null;
@@ -226,7 +265,7 @@ export function FieldRow({ field, owner, path, depth = 0, appearance, quiet = fa
       {marker ? <MarkerBox marker={marker} field={field} label={label} /> : null}
     </div>
   );
-}
+}, sameFieldRow);
 
 /** A required field's asterisk; the legend above the form explains it, and the field's description says it aloud. */
 function RequiredMark() {
