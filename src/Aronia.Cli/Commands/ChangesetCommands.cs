@@ -428,7 +428,7 @@ internal static class ChangesetCommands
     /// The signed-in agent's own changeset, while it is still open (or in review): the one its writes go to. Only agent
     /// changesets under way are read, so finished ones (any agent's) can't push it off the page.
     /// </summary>
-    public static async Task<string?> AgentChangesetAsync(Connection connection, CancellationToken ct)
+    private static async Task<string?> AgentChangesetAsync(Connection connection, CancellationToken ct)
     {
         var actor = (await connection.MetaAsync(ct).ConfigureAwait(false)).Actor;
         var result = await Exec.RunAsync(connection, "changesets.list", new JsonObject { ["kind"] = "agent", ["finished"] = false, ["limit"] = 100 }, new ExecOptions(), ct).ConfigureAwait(false);
