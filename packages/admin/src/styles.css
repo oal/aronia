@@ -4644,6 +4644,7 @@ img.ProseMirror-separator {
   font-size: var(--text-xs);
   color: var(--text-3);
   font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 .slash-item[data-active] .slash-hint {
   color: inherit;
@@ -4661,6 +4662,11 @@ img.ProseMirror-separator {
   margin: 0;
   padding: var(--space-3);
   color: var(--text-3);
+}
+.slash-error {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--danger);
 }
 .slash-foot {
   margin: 0;

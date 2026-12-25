@@ -202,7 +202,7 @@ export function FieldSurface({ open, type, target, channel, why, said, control, 
     // suggestions, the formatting toolbar, a composition. The formatted text itself has no use for it, though its editor
     // always prevents the browser's.
     const taken = event.defaultPrevented && !at.matches(".ProseMirror");
-    if (event.key !== "Escape" || taken || event.nativeEvent.isComposing || !root.current?.contains(at) || at.matches("[role=combobox][aria-expanded=true]")) {
+    if (event.key !== "Escape" || taken || event.nativeEvent.isComposing || !root.current?.contains(at) || at.matches("[role=combobox][aria-expanded=true]") || at.closest("[data-slash-open]")) {
       if (event.key !== "Escape" && event.key !== "Tab") typed.current = true;
       return;
     }

@@ -1,20 +1,25 @@
 // The rich-text field editor (docs/spec/13-admin.md#rich-text): TipTap on ProseMirror over Aronia' document format
-// (schema.ts, convert.ts), loaded as its own chunk when a form shows a rich-text field (lazy.tsx). The field is written
-// whole: every change the person makes is the field's new value, set through the form's edit buffer like any field
-// (sent about a second later, at once on blur), and the core decides (node limit, nesting, allowed nodes and marks,
-// links): a refusal shows on the field and the text stays as typed, held. A value from outside (a conflict's "take
-// theirs", a restore, another person's save taken in) replaces the editor's content without an undo step; the editor's
-// own value coming back (normalised by the core, or with a link's title read) leaves the text and the cursor alone.
+// (schema.ts, convert.ts), loaded as its own chunk when a form shows a rich-text field (lazy.tsx). The `/` menu inserts
+// blocks and components and the `@` menu links an entry (the same listbox, docs/spec/13-admin.md#the--menu). The field
+// is written whole: every change the person makes is the field's new value, set through the form's edit buffer like any
+// field (sent about a second later, at once on blur), and the core decides (node limit, nesting, allowed nodes and
+// marks, links): a refusal shows on the field and the text stays as typed, held. A value from outside (a conflict's
+// "take theirs", a restore, another person's save taken in) replaces the editor's content without an undo step; the
+// editor's own value coming back (normalised by the core, or with a link's title read) leaves the text and the cursor
+// alone.
 import { Extension, type Editor, type Range } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import { Slice } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { EditorContent, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { JsonValue } from "@aronia-cms/client";
-import { useI18n } from "../../i18n/i18n.js";
+import { useApp } from "../../app.js";
+import { describeProblem } from "../../api.js";
+import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { canonical } from "../../model/diff.js";
-import { typeLabel } from "../../model/form.js";
+import { typeLabel, type FormModel } from "../../model/form.js";
 import { identityOf } from "../../model/patch.js";
 import { useForm } from "../context.js";
 import { defaultsOf, newItemKey } from "../lists.js";
@@ -23,6 +28,7 @@ import { componentKeys, fixPastedComponents, insertComponent, moveComponent } fr
 import { ComponentView, RichTextFieldContext } from "./ComponentView.js";
 import { useEntryTitle } from "../entryTitle.js";
 import { fromEditorNode, hasStructure, identityKey, looksLikeMarkdown, markdownToDoc, reduce, toEditorJson, type ComponentShape } from "./convert.js";
+import { entryLinkAttrs, entryLinkItemId, entryLinkQueryAllowed, entryLinkText, ENTRY_LINK_PREFIXES, searchEntryLinks, type EntryLink } from "./entryLinks.js";
 import { RichIcon } from "./icons.js";
 import { LinkDialog, linkName, type LinkAttrs } from "./LinkDialog.js";
 import { allowedOf, richTextExtensions, type ComponentAttrs } from "./schema.js";
@@ -35,6 +41,9 @@ import { PLACE_BACK_EVENT } from "./events.js";
 /** The `/` menu's plugin (one key: each editor has its own state under it). */
 const SLASH = new PluginKey("aroniaSlash");
 
+/** The `@` menu's plugin. */
+const ENTRY_LINK = new PluginKey("aroniaEntryLink");
+
 
 /** An item of the `/` menu in rich text: what choosing it does where the `/` was typed. */
 type SlashEntry = SlashItem & { run: (editor: Editor, range: Range) => void };
@@ -46,6 +55,42 @@ interface SlashState {
   active: number;
   rect: DOMRect | null;
   choose: (item: SlashEntry) => void;
+}
+
+/** An entry the `@` menu offers, and what choosing it does where the `@` and its query were typed. */
+type EntryLinkEntry = SlashItem & { entry: EntryLink; run: (editor: Editor, range: Range) => void };
+
+/** The `@` menu while it is open: its entries, or why there are none yet. */
+interface EntryLinkState {
+  query: string;
+  items: EntryLinkEntry[];
+  active: number;
+  rect: DOMRect | null;
+  loading: boolean;
+  error: string | null;
+  choose: (item: EntryLinkEntry) => void;
+}
+
+/** One entry as an item of the `@` menu: its title, its type and its address, so same-named entries are told apart. */
+function entryLinkItem(
+  entry: EntryLink,
+  model: FormModel,
+  t: I18n["t"],
+  group: string,
+  run: (editor: Editor, range: Range, entry: EntryLink) => void,
+): EntryLinkEntry {
+  return {
+    id: entryLinkItemId(entry.id),
+    group,
+    icon: <RichIcon name="link" />,
+    label: entryLinkText(entry, t("entry.untitled")),
+    // Type and address on the line under the title, so two same-named entries are told apart and a long path wraps.
+    hint: entry.url ? `${typeLabel(model, entry.type)} · ${entry.url}` : typeLabel(model, entry.type),
+    to: null,
+    keywords: `${entry.type.toLowerCase()} ${entry.url ?? ""}`,
+    entry,
+    run: (editor, range) => run(editor, range, entry),
+  };
 }
 
 /** Where the caret is in a rich-text editor, to put it back exactly there (a ProseMirror bookmark). */
@@ -103,8 +148,11 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const ctx = useForm();
+  const { api } = useApp();
   const allowKey = `${canonical((p.field.allow as unknown as JsonValue) ?? null)}|${p.field.components.join(",")}`;
   const allowed = useMemo(() => allowedOf(p.field.allow, p.field.components), [allowKey]);
+  // The entry types an internal link may point at: those with an address (the link dialog's picker and `@` use these).
+  const targets = useMemo(() => [...ctx.model.types.values()].filter((ty) => ty.hasRoute).map((ty) => ty.key), [ctx.model]);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [link, setLink] = useState<{ open: boolean; current: LinkAttrs | null; needsText: boolean }>({ open: false, current: null, needsText: false });
   // The latest props and handlers, read by the editor's callbacks (made once per editor).
@@ -114,11 +162,19 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const openLinkRef = useRef<() => void>(() => {});
   const elsewhere = useElsewhere();
   const menuId = `${useId().replace(/:/g, "")}-slash`;
+  const entryMenuId = `${useId().replace(/:/g, "")}-entry-link`;
   const hintId = `${p.id}-markdown`;
   // The `/` menu: its state, and what the editor's plugin calls (made once per editor, reading the latest).
   const [slash, setSlash] = useState<SlashState | null>(null);
   const slashRef = useRef<SlashState | null>(null);
   slashRef.current = slash;
+  // The `@` menu: its state, the search's failure and last empty query, and what the plugin calls.
+  const [entryMenu, setEntryMenu] = useState<EntryLinkState | null>(null);
+  const entryMenuRef = useRef<EntryLinkState | null>(null);
+  entryMenuRef.current = entryMenu;
+  const entryFailure = useRef<{ query: string; message: string } | null>(null);
+  const entryEmptyQuery = useRef<string | null>(null);
+  const entrySaid = useRef<{ loading: boolean; key: string }>({ loading: false, key: "" });
   const insertRef = useRef<(type: string) => void>(() => {});
   const slashApi = useRef({
     items: (_query: string): SlashEntry[] => [],
@@ -154,6 +210,98 @@ export default function RichTextEditor(p: FieldEditorProps) {
       if (event.key === "Enter" || event.key === "Tab") {
         const item = s.items[s.active];
         if (!item) return false;
+        s.choose(item);
+        return true;
+      }
+      return false;
+    },
+  };
+
+  /** Puts a link to an entry where `@` and its query were: the entry's title as the link's text, and nothing else. */
+  const insertEntryLink = (editor: Editor, range: Range, entry: EntryLink) => {
+    const attrs = entryLinkAttrs(entry);
+    const text = entryLinkText(entry, t("entry.untitled"));
+    editor
+      .chain()
+      .focus()
+      // One undo takes the link back to the @ and the query as typed, even right after typing them.
+      .command(({ tr }) => {
+        closeHistory(tr);
+        return true;
+      })
+      .insertContentAt(range, { type: "text", text, marks: [{ type: "link", attrs }] })
+      .run();
+    ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url });
+    ctx.announce(t("rt.link.applied"));
+  };
+
+  // The `@` menu, and what the editor's plugin calls (made once per editor, reading the latest).
+  const entryLinkApi = useRef({
+    items: async (_query: string, _signal: AbortSignal): Promise<EntryLinkEntry[]> => [],
+    show: (_props: SuggestionProps<EntryLinkEntry, EntryLinkEntry>) => {},
+    hide: () => {},
+    key: (_event: KeyboardEvent): boolean => false,
+  });
+  entryLinkApi.current = {
+    items: async (query, signal) => {
+      try {
+        const entries = await searchEntryLinks(api, { types: targets, site: ctx.site, changeset: ctx.changeset }, query);
+        if (signal.aborted) return [];
+        entryFailure.current = null;
+        entryEmptyQuery.current = query.trim().length > 0 && entries.length === 0 ? query : null;
+        return entries.map((entry) => entryLinkItem(entry, ctx.model, t, t("at.group"), insertEntryLink));
+      } catch (error) {
+        if (signal.aborted) return [];
+        entryFailure.current = { query, message: describeProblem(error, i18n).message };
+        entryEmptyQuery.current = null;
+        return [];
+      }
+    },
+    show: (props) => {
+      const failed = entryFailure.current !== null && entryFailure.current.query === props.query ? entryFailure.current.message : null;
+      const loading = props.loading && failed === null;
+      setEntryMenu((was) => ({
+        query: props.query,
+        items: props.items,
+        active: was && was.query === props.query ? Math.min(was.active, Math.max(0, props.items.length - 1)) : 0,
+        rect: props.clientRect?.() ?? null,
+        loading,
+        error: failed,
+        choose: (item) => props.command(item),
+      }));
+      const say = (key: string, message: string, loadingNow = false) => {
+        if (entrySaid.current.key === key) return;
+        entrySaid.current = { loading: loadingNow, key };
+        ctx.announce(message);
+      };
+      if (loading) {
+        if (!entrySaid.current.loading) say(`loading:${props.query}`, t("at.searching"), true);
+      } else if (failed !== null) {
+        say(`error:${props.query}:${failed}`, failed);
+      } else if (props.items.length === 0) {
+        say(`none:${props.query}`, t("at.none"));
+      } else {
+        say(`found:${props.query}:${props.items.length}`, t("slash.opened", { count: props.items.length }));
+      }
+    },
+    hide: () => {
+      entryFailure.current = null;
+      entryEmptyQuery.current = null;
+      entrySaid.current = { loading: false, key: "" };
+      setEntryMenu(null);
+    },
+    key: (event) => {
+      const s = entryMenuRef.current;
+      if (!s) return false;
+      if (event.key === "Escape") return true;
+      const moved = event.key === "ArrowDown" || event.key === "ArrowUp" ? slashMove(event.key, s.active, s.items.length) : null;
+      if (moved !== null) {
+        setEntryMenu({ ...s, active: moved });
+        return true;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        const item = s.items[s.active];
+        if (!item || s.loading || s.error !== null) return false;
         s.choose(item);
         return true;
       }
@@ -251,11 +399,54 @@ export default function RichTextEditor(p: FieldEditorProps) {
         ];
       },
     });
+    // The `@` menu (docs/spec/13-admin.md#the--menu): links to entries this field may link to, searched as the entry
+    // picker searches. Off where links aren't allowed, in code, and in read-only fields.
+    const entryLinks = Extension.create({
+      name: "aroniaEntryLinks",
+      priority: 999,
+      addProseMirrorPlugins() {
+        return [
+          Suggestion<EntryLinkEntry, EntryLinkEntry>({
+            editor: this.editor,
+            pluginKey: ENTRY_LINK,
+            char: "@",
+            allowSpaces: true,
+            allowedPrefixes: [...ENTRY_LINK_PREFIXES],
+            debounce: 250,
+            items: ({ query, signal }) => entryLinkApi.current.items(query, signal),
+            command: ({ editor: e, range, props: item }) => item.run(e, range),
+            allow: ({ editor: e }) => allowed.marks.has("link") && e.isEditable,
+            shouldShow: ({ query, range, transaction }) => {
+              if (!entryLinkQueryAllowed(query)) return false;
+              // Nowhere links aren't allowed: code blocks and inline code (checked on the text as it is being written).
+              if (transaction.doc.resolve(range.from).parent.type.spec.code) return false;
+              const typed = transaction.doc.nodeAt(range.from);
+              if (typed !== null && typed.marks.some((m) => m.type.name === "code")) return false;
+              const empty = entryEmptyQuery.current;
+              // Nothing matched what was typed, and the person went on writing: the text stays plain.
+              if (empty !== null && query.length > empty.length && query.startsWith(empty)) return false;
+              return true;
+            },
+            render: () => ({
+              onStart: (props) => {
+                entryFailure.current = null;
+                entryEmptyQuery.current = null;
+                entrySaid.current = { loading: false, key: "" };
+                entryLinkApi.current.show(props);
+              },
+              onUpdate: (props) => entryLinkApi.current.show(props),
+              onExit: () => entryLinkApi.current.hide(),
+              onKeyDown: ({ event }) => entryLinkApi.current.key(event),
+            }),
+          }),
+        ];
+      },
+    });
     return richTextExtensions({
       allowed,
       componentView: allowed.components.length > 0 ? ReactNodeViewRenderer(ComponentView, { stopEvent, className: "rt-component-view" }) : null,
       placeholder: () => latest.current.p.placeholder ?? t("rt.placeholder"),
-      extra: [keys, paste, slashMenu],
+      extra: [keys, paste, slashMenu, entryLinks],
     });
   }, [allowed, t]);
 
@@ -294,6 +485,14 @@ export default function RichTextEditor(p: FieldEditorProps) {
   const labelId = `${p.id}-label`;
   const slashOpen = slash !== null;
   const slashActive = slash && slash.items.length > 0 ? slash.active : null;
+  const entryMenuOpen = entryMenu !== null;
+  const entryMenuActive = entryMenu && entryMenu.items.length > 0 ? entryMenu.active : null;
+  const menuOpen = slashOpen || entryMenuOpen;
+  const openMenu = slashOpen
+    ? { id: menuId, active: slashActive }
+    : entryMenuOpen
+      ? { id: entryMenuId, active: entryMenuActive }
+      : null;
   useEffect(() => {
     if (editor.isDestroyed) return;
     const attributes: { [name: string]: string } = {
@@ -305,11 +504,11 @@ export default function RichTextEditor(p: FieldEditorProps) {
       ...(p.describedBy || !p.readOnly ? { "aria-describedby": [p.describedBy, p.readOnly ? null : hintId].filter(Boolean).join(" ") } : {}),
       ...(p.invalid ? { "aria-invalid": "true" } : {}),
       ...(p.readOnly ? { "aria-readonly": "true" } : {}),
-      // The `/` menu is driven from the text: it names the listbox and its active option while it is open.
-      ...(slashOpen ? { "aria-controls": menuId, ...(slashActive !== null ? { "aria-activedescendant": slashOptionId(menuId, slashActive) } : {}) } : {}),
+      // The open menu is driven from the text: it names the listbox and its active option while it is open.
+      ...(openMenu ? { "aria-controls": openMenu.id, ...(openMenu.active !== null ? { "aria-activedescendant": slashOptionId(openMenu.id, openMenu.active) } : {}) } : {}),
     };
     editor.setOptions({ editorProps: { ...editor.options.editorProps, attributes } });
-  }, [editor, p.id, labelId, p.describedBy, p.invalid, p.readOnly, hintId, menuId, slashOpen, slashActive]);
+  }, [editor, p.id, labelId, p.describedBy, p.invalid, p.readOnly, hintId, menuId, entryMenuId, openMenu?.id, openMenu?.active]);
 
   useEffect(() => {
     if (!editor.isDestroyed && editor.isEditable === p.readOnly) editor.setEditable(!p.readOnly, false);
@@ -333,7 +532,6 @@ export default function RichTextEditor(p: FieldEditorProps) {
     equalityFn: (a, b) => canonical((a as unknown as JsonValue) ?? null) === canonical((b as unknown as JsonValue) ?? null),
   });
 
-  const targets = useMemo(() => [...ctx.model.types.values()].filter((ty) => ty.hasRoute).map((ty) => ty.key), [ctx.model]);
   const fieldInfo = useMemo(() => ({ path: p.path, label: p.label, readOnly: p.readOnly }), [p.path, p.label, p.readOnly]);
 
   const insert = (type: string) => {
@@ -357,7 +555,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
         className={`rt${p.readOnly ? " rt-readonly" : ""}${p.invalid ? " rt-invalid" : ""}${p.appearance ? ` rt-${p.appearance}` : ""}`}
         data-testid="rich-text"
         data-path={p.path}
-        data-slash-open={slashOpen ? "" : undefined}
+        data-slash-open={menuOpen ? "" : undefined}
       >
         {p.readOnly ? null : (
           <Toolbar
@@ -409,6 +607,20 @@ export default function RichTextEditor(p: FieldEditorProps) {
             rect={slash.rect}
             onActive={(active) => setSlash({ ...slash, active })}
             onPick={(item) => slash.choose(item)}
+          />
+        ) : null}
+        {entryMenu ? (
+          <SlashMenu
+            id={entryMenuId}
+            label={t("at.label", { label: p.label })}
+            items={entryMenu.items}
+            active={entryMenu.active}
+            rect={entryMenu.rect}
+            loading={entryMenu.loading ? t("at.searching") : undefined}
+            error={entryMenu.error}
+            empty={t("at.none")}
+            onActive={(active) => setEntryMenu({ ...entryMenu, active })}
+            onPick={(item) => entryMenu.choose(item)}
           />
         ) : null}
         <LinkDialog

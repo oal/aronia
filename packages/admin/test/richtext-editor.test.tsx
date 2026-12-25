@@ -87,17 +87,36 @@ const operations = ["access.mine", "entries.find", "entries.get", "entries.searc
 interface Options {
   update?: (call: Call, n: number) => Answer | undefined;
   read?: (locale: string, n: number) => Json | undefined;
+  manifest?: Json;
+  readOnlyFields?: string[];
+  search?: (params: URLSearchParams, n: number, call: Call) => Answer | Promise<Answer> | undefined;
+  find?: (params: URLSearchParams, n: number, call: Call) => Answer | Promise<Answer> | undefined;
 }
+
+/** One entry as entries.find lists it and entries.search wraps it. */
+function summary(id: string, type: string, title: string | null, url: string | null, extra: Json = {}): Json {
+  return { id, type, locale: "en", title, status: "published", site: "main", url, locales: ["en"], parent: null, updatedAt: "2026-11-20T08:00:00Z", ...(extra as { [key: string]: Json }) };
+}
+const searchHit = (entry: Json) => ({ entry, score: 1, highlights: [] });
+const searchAnswer = (...entries: Json[]): Answer => ({ status: 200, body: { items: entries.map(searchHit), next: null } });
+const findAnswer = (...entries: Json[]): Answer => ({ status: 200, body: { items: entries, next: null } });
 
 function host(options: Options = {}) {
   const fields: { [locale: string]: Fields } = { en: start(), nb: startNb() };
   let revision = 3;
   let updates = 0;
   let reads = 0;
-  return fakeHost((call) => {
+  let searches = 0;
+  let finds = 0;
+  return fakeHost(async (call) => {
     const path = pathOf(call);
-    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
-    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/access`) {
+      const sites = options.readOnlyFields
+        ? [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true, publishApproval: null, readOnlyFields: options.readOnlyFields }] }]
+        : [{ site: "main", types: [] }];
+      return { status: 200, body: accessOf({ operations, sites }) };
+    }
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: options.manifest ?? manifest } };
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") {
       const locale = url(call).searchParams.get("locale") ?? "en";
       return { status: 200, body: options.read?.(locale, reads++) ?? entryBody(locale, fields[locale]!, revision) };
@@ -116,8 +135,15 @@ function host(options: Options = {}) {
     }
     if (path === `${BASE}/entries/${ID}/leases/release`) return { status: 200, body: { released: true } };
     if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: [], next: null } };
+    if (path === `${BASE}/entries/search` && call.method === "GET") {
+      const answer = await options.search?.(url(call).searchParams, searches++, call);
+      if (answer) return answer;
+      return { status: 200, body: { items: [], next: null } };
+    }
     if (path === `${BASE}/entries` && call.method === "GET") {
-      return { status: 200, body: { items: [{ id: OTHER, type: "article", title: "Another article", status: "published", locales: ["en"], updatedAt: "2026-11-20T08:00:00Z" }], next: null } };
+      const answer = await options.find?.(url(call).searchParams, finds++, call);
+      if (answer) return answer;
+      return findAnswer(summary(OTHER, "article", "Another article", null));
     }
     return undefined;
   });
@@ -132,11 +158,11 @@ function editorOf(field: string): { dom: HTMLElement; editor: Editor } {
   return { dom, editor: dom.editor };
 }
 
-async function open(fake: ReturnType<typeof fakeHost>, path = `/admin/entries/${ID}?locale=en`, languages?: string[]) {
+async function open(fake: ReturnType<typeof fakeHost>, path = `/admin/entries/${ID}?locale=en`, languages?: string[], editors = 2) {
   const rendered = renderAt(path, fake, languages ? { browserLanguages: languages } : {});
   await screen.findByRole("textbox", { name: /Heading/ });
   // The editor is its own chunk: the field shows the text read-only until it has loaded.
-  await waitFor(() => expect(document.querySelectorAll(".rt .ProseMirror")).toHaveLength(2));
+  await waitFor(() => expect(document.querySelectorAll(".rt .ProseMirror")).toHaveLength(editors));
   return rendered;
 }
 
@@ -279,6 +305,9 @@ describe("the rich-text editor", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: /Choose/ }));
     const choice = await screen.findByRole("button", { name: /Another article/ });
     expect(screen.getByRole("button", { name: /Create new/ })).toBeTruthy();
+    // The picker searches the entry's site, as the @ menu does.
+    const find = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries`).at(-1)!;
+    expect(new URL(find.path, "https://cms.example.com").searchParams.get("site")).toBe("main");
     fireEvent.click(choice);
     await waitFor(() => expect(within(dialog).getByText("Another article")).toBeTruthy());
     expect(await axeViolations()).toEqual([]);
@@ -579,9 +608,9 @@ describe("the / menu", () => {
     const listbox = await screen.findByRole("listbox", { name: "Insert into Note" });
     expect(within(listbox).getAllByRole("option").map((o) => o.querySelector(".slash-label")!.textContent)).toEqual(["Paragraph"]);
     const hint = document.querySelector('.rt[data-path="note"] .rt-hint')!;
-    expect(hint.textContent).toBe("Type / to insert.");
+    expect(hint.textContent).toBe("Type / to insert, or @ to link.");
     const body = document.querySelector('.rt[data-path="body"] .rt-hint')!;
-    expect(body.textContent).toMatch(/^Type \/ to insert, or # for a heading, - for a list/);
+    expect(body.textContent).toMatch(/^Type \/ to insert, or @ to link, # for a heading, - for a list/);
   });
 
   it("doesn't open in the middle of a word", async () => {
@@ -594,5 +623,308 @@ describe("the / menu", () => {
     });
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByRole("listbox")).toBeNull();
+  });
+});
+
+describe("the @ menu", () => {
+  const GUIDE = "0195f3b0-0000-7000-8000-000000000b02";
+  const UNTITLED = "0195f3b0-0000-7000-8000-000000000b03";
+  const BOX = "0195f3b0-0000-7000-8000-000000000b04";
+  const TITLE = "Another article";
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  /** Appends a paragraph (with optional text before the @) and puts the caret at its end. */
+  function startParagraph(editor: Editor, before = "") {
+    act(() => {
+      editor.commands.insertContentAt(editor.state.doc.content.size, { type: "paragraph" });
+      editor.commands.focus("end");
+      if (before.length > 0) editor.commands.insertContent(before);
+    });
+  }
+
+  function type(editor: Editor, text: string) {
+    act(() => {
+      editor.commands.insertContent(text);
+    });
+  }
+
+  const findCalls = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => c.method === "GET" && pathOf(c) === `${BASE}/entries`);
+  const searchCalls = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => c.method === "GET" && pathOf(c) === `${BASE}/entries/search`);
+  const announcer = () => screen.getByTestId("announcer").textContent;
+
+  it("opens at the start of a paragraph or after a space, bracket or quote, and never inside an email address", async () => {
+    const fake = host({ find: () => findAnswer(summary(OTHER, "article", TITLE, "/another-article")) });
+    await open(fake);
+    const { editor, dom } = editorOf("body");
+
+    startParagraph(editor);
+    type(editor, "@");
+    const listbox = await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+    expect(within(listbox).getAllByRole("option").map((o) => o.querySelector(".slash-label")!.textContent)).toEqual([TITLE]);
+    expect(within(listbox).getByRole("option", { name: new RegExp(TITLE) }).textContent).toContain("Article · /another-article");
+    // The text box keeps focus, names the menu and its active option; the menu lists what the field may link to.
+    expect(dom.getAttribute("aria-controls")).toBe(listbox.id);
+    await waitFor(() => expect(dom.getAttribute("aria-activedescendant")).toBe(within(listbox).getAllByRole("option")[0]!.id));
+    const find = findCalls(fake).at(-1)!;
+    expect(Object.fromEntries(url(find).searchParams)).toMatchObject({ type: "article", site: "main", sort: "-updatedAt", limit: "20" });
+    expect(url(find).searchParams.has("changeset")).toBe(false);
+
+    // Escape closes the menu and keeps what was typed.
+    fireEvent.keyDown(dom, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    expect(editor.state.doc.lastChild!.textContent).toBe("@");
+    expect(dom.hasAttribute("aria-controls")).toBe(false);
+
+    for (const before of ["see ", "(", "«", "\""]) {
+      startParagraph(editor, `${before}@`);
+      await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+      fireEvent.keyDown(dom, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+      expect(editor.state.doc.lastChild!.textContent).toBe(`${before}@`);
+    }
+
+    const calls = findCalls(fake).length + searchCalls(fake).length;
+    startParagraph(editor, "name@example.com");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.queryByTestId("slash-menu")).toBeNull();
+    expect(findCalls(fake).length + searchCalls(fake).length).toBe(calls);
+  });
+
+  it("searches the linkable types in the field's site and layer, debounces, drops late answers, and shows loading, none found and failure", async () => {
+    const first = deferred<Answer>();
+    const waiting = new Map<string, ReturnType<typeof deferred<Answer>>>();
+    const asked: string[] = [];
+    const fake = host({
+      find: () => first.promise,
+      search: (params) => {
+        const q = params.get("q") ?? "";
+        asked.push(q);
+        const d = deferred<Answer>();
+        waiting.set(q, d);
+        return d.promise;
+      },
+    });
+    await open(fake);
+    const { editor, dom } = editorOf("body");
+    startParagraph(editor);
+    type(editor, "@");
+    // Loading is shown in the menu and announced while the first list is on its way.
+    await waitFor(() => expect(within(screen.getByTestId("slash-menu")).getByRole("status").textContent).toBe("Searching entries…"));
+    await waitFor(() => expect(announcer()).toBe("Searching entries…"));
+    first.resolve(findAnswer(summary(OTHER, "article", TITLE, "/another-article")));
+    await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+    await waitFor(() => expect(announcer()).toBe("1 suggestion. Use the up and down arrows to choose."));
+
+    // A space in the query works, and the search is sent with the field's types and site, after a pause.
+    type(editor, "berg");
+    expect(asked).toEqual([]);
+    await waitFor(() => expect(asked).toEqual(["berg"]));
+    const search = searchCalls(fake).at(-1)!;
+    expect(Object.fromEntries(url(search).searchParams)).toEqual({ q: "berg", type: "article", site: "main", limit: "20" });
+    expect(within(screen.getByTestId("slash-menu")).getByText("Searching entries…")).toBeTruthy();
+
+    // A late answer for "berg" never replaces the newer answer for "berg guide".
+    type(editor, " guide");
+    await waitFor(() => expect(asked).toContain("berg guide"));
+    waiting.get("berg guide")!.resolve(searchAnswer(summary(OTHER, "article", "Bergen guide", "/journal/bergen")));
+    await screen.findByRole("option", { name: /Bergen guide/ });
+    waiting.get("berg")!.resolve(searchAnswer(summary(GUIDE, "article", "Old guide", "/journal/old")));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.getByRole("option", { name: /Bergen guide/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Old guide/ })).toBeNull();
+
+    // Nothing matches: shown and announced; writing on closes the menu and leaves the text plain.
+    type(editor, " x");
+    await waitFor(() => expect(asked).toContain("berg guide x"));
+    waiting.get("berg guide x")!.resolve(searchAnswer());
+    await waitFor(() => expect(within(screen.getByTestId("slash-menu")).getByText("No entries match.")).toBeTruthy());
+    await waitFor(() => expect(announcer()).toBe("No entries match."));
+    type(editor, "y");
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    expect(editor.state.doc.lastChild!.textContent).toBe("@berg guide xy");
+    expect(asked).not.toContain("berg guide xy");
+
+    // A failed search is shown and announced; Escape closes and keeps the text.
+    startParagraph(editor);
+    type(editor, "@fail");
+    await waitFor(() => expect(asked).toContain("fail"));
+    waiting.get("fail")!.resolve({ status: 500, body: { type: "about:blank", title: "Search failed", status: 500, code: "internal", detail: "The search failed." } });
+    await waitFor(() => expect(within(screen.getByTestId("slash-menu")).getByRole("alert").textContent).toBe("The search failed."));
+    await waitFor(() => expect(announcer()).toBe("The search failed."));
+    fireEvent.keyDown(dom, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    expect(editor.state.doc.lastChild!.textContent).toBe("@fail");
+  });
+
+  it("tells same-named entries apart by type and address, inserts an ordinary internal link with the title, and one undo restores the typed text", async () => {
+    const fake = host({
+      search: (params) => {
+        const q = params.get("q") ?? "";
+        if (q === "same") return searchAnswer(summary(OTHER, "article", "Same title", "/journal/a"), summary(GUIDE, "landingPage", "Same title", "/guide"));
+        return searchAnswer(summary(UNTITLED, "article", null, "/journal/untitled"));
+      },
+    });
+    await open(fake);
+    const { editor, dom } = editorOf("body");
+    startParagraph(editor, "Read ");
+    type(editor, "@same");
+    const listbox = await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+    const options = within(listbox).getAllByRole("option");
+    expect(options.map((o) => o.querySelector(".slash-label")!.textContent)).toEqual(["Same title", "Same title"]);
+    expect(options[0]!.textContent).toContain("Article · /journal/a");
+    expect(options[1]!.textContent).toContain("Landing page · /guide");
+
+    // Choosing with the keyboard replaces only @ and its query, with the entry's title as the link's text.
+    fireEvent.keyDown(dom, { key: "ArrowDown" });
+    fireEvent.keyDown(dom, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    const last = editor.state.doc.lastChild!;
+    expect(last.textContent).toBe("Read Same title");
+    expect(last.content.childCount).toBe(2);
+    expect(last.content.child(0).text).toBe("Read ");
+    expect(last.content.child(0).marks).toEqual([]);
+    expect(last.content.child(1).text).toBe("Same title");
+    const mark = last.content.child(1).marks.find((m) => m.type.name === "link")!;
+    expect(mark.attrs).toMatchObject({ kind: "internal", ref: { id: GUIDE, type: "landingPage", sys: { title: "Same title", url: "/guide" } } });
+    // The caret ends after the link.
+    expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 1);
+
+    // One undo takes the link back to what was typed.
+    act(() => {
+      editor.commands.undo();
+    });
+    expect(editor.state.doc.lastChild!.textContent).toBe("Read @same");
+    expect(editor.state.doc.lastChild!.content.childCount).toBe(1);
+    act(() => {
+      editor.commands.redo();
+    });
+
+    // Typing on isn't linked (Enter and a pointer pick the same way).
+    type(editor, " and more");
+    const after = editor.state.doc.lastChild!;
+    expect(after.textContent).toBe("Read Same title and more");
+    const trailing = after.content.child(after.content.childCount - 1);
+    expect(trailing.text).toBe(" and more");
+    expect(trailing.marks).toEqual([]);
+
+    // An entry without a title is shown as Untitled and the link's text is Untitled.
+    startParagraph(editor);
+    type(editor, "@un");
+    const untitled = await screen.findByRole("option", { name: /Untitled/ });
+    expect(untitled.textContent).toContain("Article · /journal/untitled");
+    fireEvent.click(untitled);
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    const linked = editor.state.doc.lastChild!;
+    expect(linked.textContent).toBe("Untitled");
+    const untitledMark = linked.content.child(0).marks.find((m) => m.type.name === "link")!;
+    expect(untitledMark.attrs).toMatchObject({ kind: "internal", ref: { id: UNTITLED, type: "article", sys: { title: null, url: "/journal/untitled" } } });
+  });
+
+  it("opens nowhere links aren't allowed: a field without links, code blocks, inline code and read-only fields", async () => {
+    const withoutLinks = JSON.parse(JSON.stringify(manifest)) as { types: { key: string; fields: { key: string; allow?: { nodes?: string[]; marks?: string[] } }[] }[] };
+    const article = withoutLinks.types.find((t) => t.key === "article")!;
+    article.fields.find((f) => f.key === "note")!.allow = { nodes: ["paragraph"], marks: ["bold", "italic"] };
+    const noLinksHost = host({ manifest: withoutLinks });
+    await open(noLinksHost);
+    const note = editorOf("note");
+    startParagraph(note.editor);
+    type(note.editor, "@");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.queryByTestId("slash-menu")).toBeNull();
+    expect(findCalls(noLinksHost).length + searchCalls(noLinksHost).length).toBe(0);
+    expect(document.querySelector('.rt[data-path="note"] .rt-hint')!.textContent).toBe("Type / to insert.");
+    cleanup();
+
+    const fake = host();
+    await open(fake);
+    const { editor } = editorOf("body");
+    // In a code block.
+    startParagraph(editor);
+    act(() => {
+      editor.commands.setCodeBlock();
+    });
+    type(editor, "@");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(editor.state.doc.lastChild!.type.name).toBe("codeBlock");
+    expect(editor.state.doc.lastChild!.textContent).toBe("@");
+    expect(screen.queryByTestId("slash-menu")).toBeNull();
+    // In inline code.
+    startParagraph(editor);
+    act(() => {
+      editor.commands.insertContent({ type: "text", text: "@", marks: [{ type: "code" }] });
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(editor.state.doc.lastChild!.textContent).toBe("@");
+    expect(screen.queryByTestId("slash-menu")).toBeNull();
+    cleanup();
+
+    const readOnly = host({ readOnlyFields: ["note"] });
+    await open(readOnly);
+    const locked = editorOf("note");
+    expect(locked.dom.getAttribute("contenteditable")).toBe("false");
+    act(() => {
+      locked.editor.commands.focus("end");
+      locked.editor.commands.insertContent(" @");
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.queryByTestId("slash-menu")).toBeNull();
+    expect(findCalls(readOnly).length + searchCalls(readOnly).length).toBe(0);
+  });
+
+  it("works in Norwegian", async () => {
+    const fake = host();
+    await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
+    const { editor } = editorOf("body");
+    startParagraph(editor);
+    type(editor, "@");
+    const listbox = await screen.findByRole("listbox", { name: "Lenk til en oppføring i Tekst" });
+    expect(within(listbox).getByRole("group", { name: "Oppføringer" })).toBeTruthy();
+    expect(document.querySelector('.rt[data-path="body"] .rt-hint')!.textContent).toMatch(/^Skriv \/ for å sette inn, eller @ for å lenke/);
+  });
+
+  it("works in rich text inside a component", async () => {
+    const withBox = JSON.parse(JSON.stringify(manifest)) as {
+      types: { key: string; fields: { key: string; components?: string[] }[] }[];
+    };
+    withBox.types.push({
+      key: "noteBox",
+      kind: "component",
+      name: "Note box",
+      label: "Note box",
+      titleField: "title",
+      fields: [
+        { key: "title", kind: "text", label: "Note title" },
+        { key: "text", kind: "richText", label: "Note text", allow: { nodes: ["paragraph"], marks: ["bold", "italic", "link"] } },
+      ],
+    } as never);
+    withBox.types.find((t) => t.key === "article")!.fields.find((f) => f.key === "body")!.components = ["quote", "noteBox"];
+    const withBoxValue = doc(
+      p(text("Before.")),
+      { type: "component", attrs: { key: "b1", componentType: "noteBox", fields: { title: "Box", text: doc(p(text("Inside."))) } } },
+      p(text("After.")),
+    );
+    const fake = host({
+      manifest: withBox as unknown as Json,
+      read: (locale) => (locale === "en" ? entryBody("en", { ...start(), body: withBoxValue }, 3) : undefined),
+      search: () => searchAnswer(summary(OTHER, "article", TITLE, "/another-article")),
+    });
+    await open(fake, `/admin/entries/${ID}?locale=en`, undefined, 3);
+    const inside = editorOf("body[k:b1].text");
+    startParagraph(inside.editor);
+    type(inside.editor, "@an");
+    const listbox = await screen.findByRole("listbox", { name: "Link to an entry in Note text" });
+    expect(within(listbox).getByRole("option").textContent).toContain(TITLE);
+    fireEvent.keyDown(inside.dom, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    const last = inside.editor.state.doc.lastChild!;
+    expect(last.textContent).toBe(TITLE);
+    expect(last.content.child(0).marks[0]!.type.name).toBe("link");
   });
 });

@@ -53,7 +53,7 @@ const manifest: Json = {
   labels: { nb: { article: "Artikkel", "group:Details": "Detaljer", "article.heading:placeholder": "Gi den en overskrift" } },
 };
 
-const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "entries.whereUsed", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "entries.publish"];
+const operations = ["access.mine", "entries.find", "entries.get", "entries.search", "entries.update", "entries.whereUsed", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "entries.publish"];
 
 const doc = (...content: Json[]): Json => ({ type: "doc", attrs: { schemaVersion: 1 }, content });
 
@@ -120,6 +120,15 @@ function host({ readOnlyFields = [], uses, sitesRead, warnings = [] }: { readOnl
     }
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, ...(readOnlyFields.length > 0 ? { sites } : {}) }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/entries/search` && call.method === "GET") {
+      return {
+        status: 200,
+        body: {
+          items: [{ entry: { id: AUTHOR, type: "article", locale: "en", title: "Another article", status: "published", site: "main", url: "/news/another", locales: ["en"], parent: null, updatedAt: "2026-11-20T08:00:00Z" }, score: 1, highlights: [] }],
+          next: null,
+        },
+      };
+    }
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article(url(call).searchParams.get("locale") ?? "en", fields, revision) };
     if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
       const patch = (call.body ?? {}) as { set?: { [path: string]: JsonValue }; ops?: ListOp[] };
@@ -379,6 +388,41 @@ describe("write mode", () => {
     await waitFor(() => expect(ops()).toHaveLength(2));
     expect(ops()[0]).toMatchObject({ op: "insert", path: "sections", after: "s1", value: { type: "banner" } });
     expect(ops()[1]).toMatchObject({ op: "insert", path: "sections", value: { type: "quote", fields: { text: "W" } } });
+  });
+
+  it("links an entry with @ in write mode and Escape closes the menu, keeping the text and the document", async () => {
+    const fake = host();
+    await open(fake);
+    const { dom, editor } = body();
+    act(() => {
+      editor.commands.focus("end");
+      editor.commands.insertContent(" @another");
+    });
+    const listbox = await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+    expect(within(listbox).getAllByRole("option")).toHaveLength(1);
+    const inside = within(listbox).getByRole("option");
+    expect(inside.textContent).toContain("Another article");
+    expect(inside.textContent).toContain("Article · /news/another");
+    fireEvent.keyDown(dom, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    const last = editor.state.doc.lastChild!;
+    expect(last.textContent).toBe("Some text. Another article");
+    const link = last.content.child(last.content.childCount - 1);
+    expect(link.text).toBe("Another article");
+    expect(link.marks.find((m) => m.type.name === "link")!.attrs).toMatchObject({
+      kind: "internal",
+      ref: { id: AUTHOR, type: "article", sys: { title: "Another article", url: "/news/another" } },
+    });
+
+    // Escape closes the @ menu without leaving the write document, and leaves what was typed.
+    act(() => {
+      editor.commands.insertContent(" @ban");
+    });
+    await screen.findByRole("listbox", { name: "Link to an entry in Text" });
+    fireEvent.keyDown(dom, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
+    expect(screen.getByTestId("write-document")).toBeTruthy();
+    expect(editor.state.doc.lastChild!.textContent).toBe("Some text. Another article @ban");
   });
 
   it("goes from the text to another place by the / menu, and Escape brings the caret back where it was", async () => {

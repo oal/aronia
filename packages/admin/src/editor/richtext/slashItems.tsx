@@ -70,11 +70,12 @@ export function textSlashItems(allowed: Allowed, model: FormModel, i18n: Pick<I1
   return out;
 }
 
-/** The hint under a rich-text field: `/` and the Markdown its blocks take, as far as it allows them. */
+/** The hint under a rich-text field: `/` and the Markdown its blocks take, and `@` for a link, as far as it allows them. */
 export function markdownHint(allowed: Allowed, i18n: Pick<I18n, "t" | "list">): string {
   const { t } = i18n;
   const n = allowed.nodes;
   const parts = [
+    allowed.marks.has("link") ? t("slash.hint.link") : null,
     n.has("heading") ? t("slash.hint.heading") : null,
     n.has("bulletList") ? t("slash.hint.bullet") : null,
     n.has("orderedList") ? t("slash.hint.ordered") : null,
