@@ -638,11 +638,14 @@ public static partial class Markdown
         List,
     }
 
-    private sealed class ListFrame(ListMarker first, OpenParagraphTracker item)
+    private sealed class ListFrame(ListMarker first, OpenParagraphTracker item, bool direct)
     {
         public ListMarker First { get; } = first;
 
-        public int Indent { get; } = first.ContentIndent;
+        public int Indent { get; set; } = first.ContentIndent;
+
+        /// <summary>Whether this list directly follows the sequence's own content, not the start of a container.</summary>
+        public bool Direct { get; } = direct;
 
         public OpenParagraphTracker Item { get; set; } = item;
 
@@ -665,6 +668,9 @@ public static partial class Markdown
         private OpenParagraphTracker? _quoteChild;
         private ListFrame? _list;
         private Line? _pending;
+        private bool _began;
+        private bool _startsWithContainer;
+        private bool _ownContentSeen;
 
         public bool Open => _state switch
         {
@@ -674,8 +680,47 @@ public static partial class Markdown
             _ => false,
         };
 
-        /// <summary>Whether the open paragraph is this sequence's own, not one inside a quote or a list.</summary>
-        public bool OwnParagraph => _state == TrailState.Paragraph;
+        /// <summary>Whether the current block is this sequence's own: its paragraph, fence, table, or a list directly after its own content.</summary>
+        public bool OwnLevel
+        {
+            get
+            {
+                if (_startsWithContainer)
+                {
+                    return false;
+                }
+                if (_state is TrailState.Paragraph or TrailState.Fence or TrailState.Table)
+                {
+                    return true;
+                }
+                if (_state == TrailState.List)
+                {
+                    return _list!.Direct;
+                }
+                return _state == TrailState.None && _ownContentSeen;
+            }
+        }
+
+        /// <summary>Whether a line indented four or more spaces, but less than <paramref name="indent"/>, is this sequence's own content rather than a lazy line.</summary>
+        public bool TakesOwnContent(Line line, int indent)
+        {
+            if (line.Lazy)
+            {
+                return false;
+            }
+            var spaces = Indentation(line.Text);
+            return spaces >= 4 && spaces < indent && OwnLevel;
+        }
+
+        private void Begin(bool container)
+        {
+            if (!_began)
+            {
+                _began = true;
+                _startsWithContainer = container;
+            }
+            _ownContentSeen = !container;
+        }
 
         public void Add(Line line)
         {
@@ -765,6 +810,7 @@ public static partial class Markdown
                             if (next is not null && next.IsOrdered == list.First.IsOrdered && next.Marker == list.First.Marker)
                             {
                                 list.Item = new OpenParagraphTracker(depth + 1);
+                                list.Indent = next.ContentIndent;
                                 list.AfterBlank = false;
                                 list.Item.Add(new Line(next.Rest, line.Number, line.Column + next.RestOffset));
                                 return;
@@ -774,17 +820,16 @@ public static partial class Markdown
                     }
                     else
                     {
+                        if (list.Item.TakesOwnContent(line, list.Indent))
+                        {
+                            list.Item.Add(line.From(LeadingSpace(line.Text)));
+                            return;
+                        }
                         if (list.Item.Open && (line.Lazy || (ListMarkerOf(line.Text) is null && !InterruptsLine(line))))
                         {
                             if (line.Lazy)
                             {
                                 list.Item.Add(line.From(LeadingSpace(line.Text)));
-                                return;
-                            }
-                            var part = line.From(LeadingSpace(line.Text));
-                            if (list.Item.OwnParagraph && ListMarkerOf(part.Text) is not null)
-                            {
-                                list.Item.Add(part);
                                 return;
                             }
                             _pending = line;
@@ -794,6 +839,7 @@ public static partial class Markdown
                         if (next is not null && next.IsOrdered == list.First.IsOrdered && next.Marker == list.First.Marker)
                         {
                             list.Item = new OpenParagraphTracker(depth + 1);
+                            list.Indent = next.ContentIndent;
                             list.Item.Add(new Line(next.Rest, line.Number, line.Column + next.RestOffset));
                             return;
                         }
@@ -828,12 +874,14 @@ public static partial class Markdown
                     var fence = FenceOf(line.Text);
                     if (fence is not null)
                     {
+                        Begin(false);
                         _state = TrailState.Fence;
                         _fence = fence;
                         return;
                     }
                     if (HeadingOf(line.Text) is not null || IsRule(line.Text))
                     {
+                        Begin(false);
                         _state = TrailState.None;
                         return;
                     }
@@ -842,6 +890,7 @@ public static partial class Markdown
                         var marker = QuoteMarker(line.Text);
                         if (marker >= 0)
                         {
+                            Begin(true);
                             _state = TrailState.Quote;
                             _quoteChild = new OpenParagraphTracker(depth + 1);
                             _quoteChild.Add(line.From(marker));
@@ -850,13 +899,16 @@ public static partial class Markdown
                         var list = ListMarkerOf(line.Text);
                         if (list is not null)
                         {
+                            var direct = !_startsWithContainer && _ownContentSeen;
+                            Begin(true);
                             _state = TrailState.List;
-                            _list = new ListFrame(list, new OpenParagraphTracker(depth + 1));
+                            _list = new ListFrame(list, new OpenParagraphTracker(depth + 1), direct);
                             _list.Item.Add(new Line(list.Rest, line.Number, line.Column + list.RestOffset));
                             return;
                         }
                     }
                 }
+                Begin(false);
                 _state = TrailState.Paragraph;
                 _paragraphFirst = line;
                 _paragraphCount = 1;
@@ -1201,7 +1253,7 @@ public static partial class Markdown
                             }
                             if (open.Open && !IsBlank(current.Text)
                                 && (current.Lazy || (!Interrupts(lines, i) && !IsTableStart(lines, i)
-                                    && ListMarkerOf(current.Text) is null && !(depth == 0 && DirectiveOf(current.Text, out _) is not null))))
+                                    && ListMarkerOf(current.Text) is null && !(depth == 0 && (DirectiveOf(current.Text, out var malformedQuoteDirective) is not null || malformedQuoteDirective)))))
                             {
                                 var part = current.Lazy ? current : current with { Lazy = true };
                                 quoted.Add(part);
@@ -1382,15 +1434,22 @@ public static partial class Markdown
                         i++;
                         continue;
                     }
+                    // A line indented four or more spaces, but less than the item's content, is the item's own content when it is at its own level.
+                    if (open.TakesOwnContent(line, indent))
+                    {
+                        var part = line.From(LeadingSpace(line.Text));
+                        itemLines.Add(part);
+                        open.Add(part);
+                        i++;
+                        continue;
+                    }
                     // A lazy continuation of the item's last paragraph.
                     if (open.Open && !IsBlank(itemLines[^1].Text)
                         && (line.Lazy || (!Interrupts(lines, i) && !IsTableStart(lines, i) && ListMarkerOf(line.Text) is null
                             && !(depth == 0 && DirectiveOf(line.Text, out _) is not null))))
                     {
                         var part = line.From(LeadingSpace(line.Text));
-                        // A list marker indented less than the item's content still starts a nested list when the open paragraph is the item's own.
-                        var nested = !part.Lazy && open.OwnParagraph && ListMarkerOf(part.Text) is not null;
-                        var lazyPart = nested || part.Lazy ? part : part with { Lazy = true };
+                        var lazyPart = part.Lazy ? part : part with { Lazy = true };
                         itemLines.Add(lazyPart);
                         open.Add(lazyPart);
                         i++;

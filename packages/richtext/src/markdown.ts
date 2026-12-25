@@ -565,6 +565,8 @@ type FrameState = "none" | "paragraph" | "fence" | "table" | "quote" | "list";
 interface ListFrame {
   first: ListMarker;
   indent: number;
+  /** Whether this list directly follows the sequence's own content, not the start of a container. */
+  direct: boolean;
   item: OpenParagraphTracker;
   afterBlank: boolean;
 }
@@ -584,6 +586,9 @@ class OpenParagraphTracker {
   private quoteChild: OpenParagraphTracker | null = null;
   private list: ListFrame | null = null;
   private pending: Line | null = null;
+  private began = false;
+  private startsWithContainer = false;
+  private ownContentSeen = false;
 
   constructor(private readonly depth: number) {}
 
@@ -594,9 +599,27 @@ class OpenParagraphTracker {
     return false;
   }
 
-  /** Whether the open paragraph is this sequence's own, not one inside a quote or a list. */
-  get ownParagraph(): boolean {
-    return this.state === "paragraph";
+  /** Whether the current block is this sequence's own: its paragraph, fence, table, or a list directly after its own content. */
+  get ownLevel(): boolean {
+    if (this.startsWithContainer) return false;
+    if (this.state === "paragraph" || this.state === "fence" || this.state === "table") return true;
+    if (this.state === "list") return this.list!.direct;
+    return this.state === "none" && this.ownContentSeen;
+  }
+
+  /** Whether a line indented four or more spaces, but less than `indent`, is this sequence's own content rather than a lazy line. */
+  takesOwnContent(line: Line, indent: number): boolean {
+    if (line.lazy) return false;
+    const spaces = indentation(line.text);
+    return spaces >= 4 && spaces < indent && this.ownLevel;
+  }
+
+  private begin(container: boolean): void {
+    if (!this.began) {
+      this.began = true;
+      this.startsWithContainer = container;
+    }
+    this.ownContentSeen = !container;
   }
 
   add(line: Line): void {
@@ -657,6 +680,7 @@ class OpenParagraphTracker {
             const next = listMarker(line.text);
             if (next !== null && next.ordered === list.first.ordered && next.marker === list.first.marker) {
               list.item = new OpenParagraphTracker(this.depth + 1);
+              list.indent = next.contentIndent;
               list.afterBlank = false;
               list.item.add({ text: next.rest, number: line.number, column: line.column + next.restOffset });
               return;
@@ -664,14 +688,13 @@ class OpenParagraphTracker {
             this.state = "none";
           }
         } else {
+          if (list.item.takesOwnContent(line, list.indent)) {
+            list.item.add(lineFrom(line, leadingSpace(line.text)));
+            return;
+          }
           if (list.item.open && (line.lazy || (listMarker(line.text) === null && !interruptsLine(line)))) {
             if (line.lazy) {
               list.item.add(lineFrom(line, leadingSpace(line.text)));
-              return;
-            }
-            const part = lineFrom(line, leadingSpace(line.text));
-            if (list.item.ownParagraph && listMarker(part.text) !== null) {
-              list.item.add(part);
               return;
             }
             this.pending = line;
@@ -680,6 +703,7 @@ class OpenParagraphTracker {
           const next = listMarker(line.text);
           if (next !== null && next.ordered === list.first.ordered && next.marker === list.first.marker) {
             list.item = new OpenParagraphTracker(this.depth + 1);
+            list.indent = next.contentIndent;
             list.item.add({ text: next.rest, number: line.number, column: line.column + next.restOffset });
             return;
           }
@@ -705,17 +729,20 @@ class OpenParagraphTracker {
       if (!line.lazy) {
         const fence = fenceOf(line.text);
         if (fence !== null) {
+          this.begin(false);
           this.state = "fence";
           this.fence = fence;
           return;
         }
         if (headingOf(line.text) !== null || isRule(line.text)) {
+          this.begin(false);
           this.state = "none";
           return;
         }
         if (this.depth < MARKDOWN_MAX_NESTING) {
           const marker = quoteMarker(line.text);
           if (marker >= 0) {
+            this.begin(true);
             this.state = "quote";
             this.quoteChild = new OpenParagraphTracker(this.depth + 1);
             this.quoteChild.add(lineFrom(line, marker));
@@ -723,13 +750,16 @@ class OpenParagraphTracker {
           }
           const list = listMarker(line.text);
           if (list !== null) {
+            const direct = !this.startsWithContainer && this.ownContentSeen;
+            this.begin(true);
             this.state = "list";
-            this.list = { first: list, indent: list.contentIndent, item: new OpenParagraphTracker(this.depth + 1), afterBlank: false };
+            this.list = { first: list, indent: list.contentIndent, direct, item: new OpenParagraphTracker(this.depth + 1), afterBlank: false };
             this.list.item.add({ text: list.rest, number: line.number, column: line.column + list.restOffset });
             return;
           }
         }
       }
+      this.begin(false);
       this.state = "paragraph";
       this.paragraphFirst = line;
       this.paragraphCount = 1;
@@ -856,6 +886,7 @@ class Parser {
               i++;
               continue;
             }
+            const opener = depth === 0 ? directiveOf(current.text) : null;
             if (
               open.open &&
               !isBlank(current.text) &&
@@ -863,7 +894,7 @@ class Parser {
                 (!interrupts(lines, i) &&
                   !isTableStart(lines, i) &&
                   listMarker(current.text) === null &&
-                  !(depth === 0 && directiveOf(current.text).directive !== null)))
+                  !(opener !== null && (opener.directive !== null || opener.malformed))))
             ) {
               const part = current.lazy ? current : { ...current, lazy: true };
               quoted.push(part);
@@ -1003,6 +1034,14 @@ class Parser {
           i++;
           continue;
         }
+        // A line indented four or more spaces, but less than the item's content, is the item's own content when it is at its own level.
+        if (open.takesOwnContent(line, indent)) {
+          const part = lineFrom(line, leadingSpace(line.text));
+          itemLines.push(part);
+          open.add(part);
+          i++;
+          continue;
+        }
         // A lazy continuation of the item's last paragraph.
         if (
           open.open &&
@@ -1014,9 +1053,7 @@ class Parser {
               !(depth === 0 && directiveOf(line.text).directive !== null)))
         ) {
           const part = lineFrom(line, leadingSpace(line.text));
-          // A list marker indented less than the item's content still starts a nested list when the open paragraph is the item's own.
-          const nested = !part.lazy && open.ownParagraph && listMarker(part.text) !== null;
-          const lazyPart = nested || part.lazy ? part : { ...part, lazy: true };
+          const lazyPart = part.lazy ? part : { ...part, lazy: true };
           itemLines.push(lazyPart);
           open.add(lazyPart);
           i++;
