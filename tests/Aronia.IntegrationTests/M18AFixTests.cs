@@ -351,7 +351,7 @@ public sealed class M18AFixTests
         var counts = await Task.WhenAll(scheduler.RunPendingAsync(Ct), scheduler.RunPendingAsync(Ct));
         Assert.Equal(10, counts.Sum());
         var probe = host.Services.GetRequiredService<FixProbe>();
-        Assert.InRange(probe.MostRunning, 2, 6);
+        Assert.Equal(3, probe.MostRunning);
         Assert.Equal(1, probe.MostByKey["shared"]);
         Assert.Equal(10, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.job_runs WHERE job = 'test.overlap' AND state = 'succeeded'"));
 

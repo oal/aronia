@@ -377,10 +377,20 @@ A small scheduler kept in the database, with no external dependency.
 - **Restored databases don't run jobs** until an operator turns the scheduler on for that environment. A copy of
   production started on a laptop never empties a recycle bin or sends emails. Local copies need the scheduler off for exactly this reason.
 - As built (M6-A): schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
-  `1d`). The jobs loop (the worker role's `JobService`, with `Aronia:Jobs:Enabled`, default on, every
-  `Aronia:Jobs:Interval`, default 15 s, or when a run is queued) first moves each due job's `jobs.next_run_at` to its
-  next time with one conditional update (so one replica takes each slot and queues the run), then claims queued runs
-  with `FOR UPDATE SKIP LOCKED`, one running run per concurrency key (the job's name by default; claims of one key are
+  `1d`). The jobs loop (the worker role's `JobService`, with `Aronia:Jobs:Enabled`, default on) turns every
+  `Aronia:Jobs:Interval` (default 15 s), when a run is queued, or when a running run ends. Each turn moves each due
+  job's `jobs.next_run_at` to its next time with one conditional update (so one replica takes each slot and queues
+  the run), then claims queued runs with `FOR UPDATE SKIP LOCKED` while a slot is free, without waiting for the runs it
+  started, up to `Aronia:Jobs:MaxConcurrent` (default 4) in the whole process. Each job runs on the thread pool, so
+  one that blocks synchronously before its first await doesn't hold the loop. Stopping the host cancels the running
+  runs and waits for them to unwind. A job's schedule skips a slot while an earlier scheduled run of the same job is
+  still queued and has never been attempted (`state = 'queued'` and `attempts = 0`), so slots of a slow job don't
+  pile up: the update advances `jobs.next_run_at` and queues nothing. A run that is only running doesn't block
+  queueing the next one, runs queued from code or by hand are never skipped, and a run waiting for a retry
+  (`attempts > 0`) doesn't make the schedule skip slots. Both providers decide this in storage, so it holds with
+  several workers: Postgres locks the `jobs` row with its conditional update and checks for a waiting scheduled run
+  in a second statement with a fresh snapshot, and SQLite makes the same decision as its one writer. Queued runs
+  are claimed one running run per concurrency key (the job's name by default; claims of one key are
   serialised by a transaction-scoped advisory lock and re-checked on a fresh snapshot, so two workers can't both claim
   it), under a lease (`Aronia:Jobs:Lease`, default 1 min) that a heartbeat extends a third of the way through. On
   SQLite a lease counts from when the claim or the heartbeat gets to write, not from when it asked: it may have waited for the one writer. A
@@ -437,7 +447,8 @@ on a schedule or queued.
   uses its own. A run queued in a handler or an operation records who queued it as the run's actor. `Key` deduplicates: while a run of the job with that key is queued, queueing again returns that run (this
   generalises the `request` trigger, which becomes `code`). `NotBefore` delays it.
 - **Concurrency per run.** `ConcurrencyKey` can be given per run, falling back to the definition's key and then the
-  job's name; `Aronia:Jobs:MaxConcurrent` (default 4) caps the running runs per worker.
+  job's name; `Aronia:Jobs:MaxConcurrent` (default 4) caps the runs in progress in the process, shared by the worker
+  loop and direct `RunPendingAsync`/`RunDueAsync` calls.
 - **Input from the CLI and the admin** is JSON (`aronia jobs run render-pdf --input '{…}'` or `--input @file.json`; the
   admin's JSON editor validates against the schema), checked by `jobs.run` in the core, which refuses with the schema's
   errors. A job whose input is required has no plain "run now".
@@ -453,7 +464,11 @@ on a schedule or queued.
   `jobs.run` refuses it with `badInput` and the errors under `/input`. `Key` deduplicates only against a run that is
   queued and was never attempted (`job_runs_waiting_key`), so a run being retried or running doesn't swallow new work.
   `job_runs` has `input jsonb` and `key text`; the trigger is `schedule`, `manual` or `code` (rows that said `request`
-  became `code`). `Aronia:Jobs:MaxConcurrent` (default 4) runs that many at once in `RunPendingAsync` too. `jobs.get`
+  became `code`). `Aronia:Jobs:MaxConcurrent` (default 4) caps the runs in progress in the process for the worker loop
+  and for `RunPendingAsync`/`RunDueAsync` too; those direct calls still run queued runs until none is left, and await
+  them. They return without waiting for a slot when nothing is runnable, even beside a loop whose slots are all busy,
+  and throw `InvalidOperationException` when called from inside a running job, because a job queues work with
+  `IJobQueue` instead. A slot freed by a direct call wakes the worker loop. `jobs.get`
   shows `inputSchema` and `inputRequired`, a run its `input`, `key`, `concurrencyKey` and `notBefore`. Deviation:
   `aronia sync pull` carries no job runs, so there is nothing to scrub there; instead adopting a restored database
   (`aronia env adopt`) empties every run's input, which came from another environment. `JobContext.ExecuteAsync` runs

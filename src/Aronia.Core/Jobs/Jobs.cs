@@ -274,7 +274,7 @@ public sealed class JobOptions
     /// <summary>How long a claimed run's lease lasts between heartbeats (default 1 minute).</summary>
     public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(1);
 
-    /// <summary>The most runs one worker runs at once (default 4).</summary>
+    /// <summary>The most runs in progress at once in this process (default 4).</summary>
     public int MaxConcurrent { get; set; } = 4;
 }
 
@@ -330,17 +330,37 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
 
     public JobRegistration? Find(string name) => _jobs.GetValueOrDefault(name);
 
+    private static readonly AsyncLocal<bool> InsideJob = new();
+
+    private const string CalledFromJob = "RunPendingAsync and RunDueAsync can't be called from inside a running job. Queue the run with IJobQueue instead.";
+
     private TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // One worker's slots for the whole process: the loop's runs and direct RunPendingAsync calls share them.
+    private readonly SemaphoreSlim _slots = new(Math.Max(1, options.MaxConcurrent));
+
+    private static void EnsureNotInJob()
+    {
+        if (InsideJob.Value)
+        {
+            throw new InvalidOperationException(CalledFromJob);
+        }
+    }
 
     /// <summary>Completes when a run is queued in this process (the loop then runs it without waiting for its interval).</summary>
     public Task Woken => Volatile.Read(ref _wake).Task;
 
-    /// <summary>Wakes this process's loop (a run was queued); other replicas wake through <c>LISTEN/NOTIFY</c> or their interval.</summary>
+    /// <summary>Wakes this process's loop (a run was queued, or a slot was freed); other replicas wake through <c>LISTEN/NOTIFY</c> or their interval.</summary>
     public void Wake() => Interlocked.Exchange(ref _wake, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
 
-    /// <summary>Queues the runs whose schedule came due, then runs what is queued. Returns the runs finished.</summary>
+    /// <summary>
+    /// Queues the runs whose schedule came due, then runs what is queued until none is runnable. Returns the runs
+    /// finished. Throws <see cref="InvalidOperationException"/> when called from inside a running job: queue the run
+    /// with <see cref="IJobQueue"/> instead.
+    /// </summary>
     public async Task<int> RunDueAsync(CancellationToken cancellationToken = default)
     {
+        EnsureNotInJob();
         await QueueDueAsync(cancellationToken).ConfigureAwait(false);
         return await RunPendingAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -438,11 +458,86 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         new(Guid.CreateVersion7(now), job.Definition.Name, job.ConcurrencyKey, trigger, JobRunStates.Queued, actor, 0, now, null, null, null, null, null, null, now);
 
     /// <summary>
-    /// Runs queued runs until none is runnable, at most <see cref="JobOptions.MaxConcurrent"/> at once. Returns how many
-    /// finished (succeeded, failed or requeued for a retry).
+    /// One turn of the worker loop: starts the next runnable run if a slot is free (at most
+    /// <see cref="JobOptions.MaxConcurrent"/> runs are in progress in this process, across every caller), and returns
+    /// its task. Null when nothing is runnable, every slot is taken, or this host doesn't take work now.
+    /// </summary>
+    public Task<Task?> StartNextAsync(CancellationToken cancellationToken = default) => StartNextAsync(false, cancellationToken);
+
+    private async Task<Task?> StartNextAsync(bool waitForSlot, CancellationToken cancellationToken)
+    {
+        if (!AcceptsWork || !await AllowedAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+        if (waitForSlot)
+        {
+            await _slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else if (!_slots.Wait(0))
+        {
+            return null;
+        }
+        JobRunRow? run;
+        try
+        {
+            // Asked again after waiting: this host may no longer take work now.
+            if (!AcceptsWork || !await AllowedAsync(cancellationToken).ConfigureAwait(false))
+            {
+                _slots.Release();
+                return null;
+            }
+            run = await ClaimAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            _slots.Release();
+            throw;
+        }
+        if (run is null)
+        {
+            _slots.Release();
+            return null;
+        }
+        return RunInSlotAsync(run, cancellationToken);
+    }
+
+    private async Task<JobRunRow?> ClaimAsync(CancellationToken cancellationToken)
+    {
+        await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        var run = await session.Platform.ClaimJobRunAsync(clock, options.Lease, cancellationToken).ConfigureAwait(false);
+        await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return run;
+    }
+
+    private async Task<bool> HasRunnableAsync(CancellationToken cancellationToken)
+    {
+        await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
+        return await session.Platform.HasRunnableJobRunAsync(clock, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RunInSlotAsync(JobRunRow run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ExecuteAsync(run, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _slots.Release();
+            Wake();
+        }
+    }
+
+    /// <summary>
+    /// Runs queued runs until none is runnable, at most <see cref="JobOptions.MaxConcurrent"/> at once in the process.
+    /// Returns how many finished (succeeded, failed or requeued for a retry), and returns without waiting for a slot
+    /// when nothing is runnable. Throws <see cref="InvalidOperationException"/> when called from inside a running job:
+    /// queue the run with <see cref="IJobQueue"/> instead.
     /// </summary>
     public async Task<int> RunPendingAsync(CancellationToken cancellationToken = default)
     {
+        EnsureNotInJob();
         var finished = 0;
         if (!await AllowedAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -450,30 +545,36 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             return 0;
         }
         var running = new List<Task>();
-        var max = Math.Max(1, options.MaxConcurrent);
         while (!cancellationToken.IsCancellationRequested)
         {
-            JobRunRow? run = null;
-            if (running.Count < max && AcceptsWork)
+            var started = await StartNextAsync(false, cancellationToken).ConfigureAwait(false);
+            if (started is not null)
             {
-                await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-                run = await session.Platform.ClaimJobRunAsync(clock, options.Lease, cancellationToken).ConfigureAwait(false);
-                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            if (run is not null)
-            {
-                running.Add(ExecuteAsync(run, cancellationToken));
+                running.Add(started);
                 continue;
             }
-            if (running.Count == 0)
+            if (running.Count > 0)
+            {
+                // Wait for a run of ours to finish: it frees a slot and may free a concurrency key.
+                var done = await Task.WhenAny(running).ConfigureAwait(false);
+                running.Remove(done);
+                await done.ConfigureAwait(false);
+                finished++;
+                continue;
+            }
+            // No slot was free (or this host doesn't take work now). Wait for one only when something is runnable:
+            // beside a loop holding every slot with nothing queued, RunPendingAsync still returns.
+            if (!AcceptsWork || !await AllowedAsync(cancellationToken).ConfigureAwait(false)
+                || !await HasRunnableAsync(cancellationToken).ConfigureAwait(false))
             {
                 return finished;
             }
-            // Full, or nothing more to claim now: wait for a run to finish (it may free a concurrency key), then look again.
-            var done = await Task.WhenAny(running).ConfigureAwait(false);
-            running.Remove(done);
-            await done.ConfigureAwait(false);
-            finished++;
+            started = await StartNextAsync(true, cancellationToken).ConfigureAwait(false);
+            if (started is null)
+            {
+                return finished;
+            }
+            running.Add(started);
         }
         await Task.WhenAll(running).ConfigureAwait(false);
         return finished + running.Count;
@@ -532,9 +633,13 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         {
             await using var scope = services.CreateAsyncScope();
             var context = new JobContext(run, clock, storage, Heartbeat, scope.ServiceProvider);
-            // On a storage that keeps its caller's thread, a job would otherwise keep the scheduler from starting the next one beside it.
-            var result = await (storage.KeepsCallersThread ? Task.Run(() => job.Invoke(scope.ServiceProvider, context, timeout.Token), CancellationToken.None)
-                : job.Invoke(scope.ServiceProvider, context, timeout.Token)).ConfigureAwait(false);
+            // A job always runs on the thread pool: one that blocks synchronously before its first await must not keep the
+            // scheduler from starting other runs beside it. InsideJob marks the job's flow for RunPendingAsync/RunDueAsync.
+            var result = await Task.Run(() =>
+            {
+                InsideJob.Value = true;
+                return job.Invoke(scope.ServiceProvider, context, timeout.Token);
+            }, CancellationToken.None).ConfigureAwait(false);
             ended = true;
             if (!await FinishAsync(run, JobRunStates.Succeeded, result, null, null, cancellationToken).ConfigureAwait(false))
             {
