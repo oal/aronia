@@ -36,7 +36,9 @@ public sealed class SchemaConcurrentDraftTests
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await HoldAsync(host, transaction, held);
         var applying = host.Authoring.PostJson("schema/apply", apply);
-        for (var i = 0; i < 200 && await Database.ScalarAsync(host, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") == 0; i++)
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline && !applying.IsCompleted
+               && await Database.ScalarAsync(host, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") == 0)
         {
             await Task.Delay(25, Ct);
         }

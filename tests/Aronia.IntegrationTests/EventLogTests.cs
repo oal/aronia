@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Events;
 using Aronia.Storage;
+using Aronia.Testing;
 using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
@@ -22,37 +23,20 @@ public sealed class EventLogTests
     }
 
     /// <summary>
-    /// Reads until <paramref name="count"/> events have arrived. The visibility horizon is cluster-wide, so transactions
-    /// of other tests' databases on the same server can hold events back for a moment; that delays them, never skips them.
+    /// What the consumer reads once every committed event is readable. The visibility horizon is cluster-wide, so
+    /// transactions of other tests' databases on the same server can hold events back; that delays them, never skips them.
     /// </summary>
-    private static async Task<List<string>> DrainAsync(IEventLog log, string consumer, int count)
+    private static async Task<List<string>> DrainReadableAsync(AroniaTestHost host, IEventLog log, string consumer)
     {
-        var seen = new List<string>();
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (seen.Count < count && DateTime.UtcNow < deadline)
-        {
-            seen.AddRange(await DrainAsync(log, consumer));
-            if (seen.Count < count)
-            {
-                await Task.Delay(50, TestContext.Current.CancellationToken);
-            }
-        }
-        return seen;
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
+        return await DrainAsync(log, consumer);
     }
 
-    /// <summary>Reads the whole log until it satisfies <paramref name="done"/> (see <see cref="DrainAsync(IEventLog, string, int)"/> for why it may take a moment).</summary>
-    private static async Task<IReadOnlyList<LoggedEvent>> ReadUntilAsync(IEventLog log, Func<IReadOnlyList<LoggedEvent>, bool> done)
+    /// <summary>The whole log once every committed event is readable (see <see cref="DrainReadableAsync"/>).</summary>
+    private static async Task<IReadOnlyList<LoggedEvent>> ReadAllAsync(AroniaTestHost host, IEventLog log)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (true)
-        {
-            var events = await log.ReadAsync(EventCursor.Start, 10_000, TestContext.Current.CancellationToken);
-            if (done(events) || DateTime.UtcNow > deadline)
-            {
-                return events;
-            }
-            await Task.Delay(50, TestContext.Current.CancellationToken);
-        }
+        await host.WaitForEventsAsync(TestContext.Current.CancellationToken);
+        return await log.ReadAsync(EventCursor.Start, 10_000, TestContext.Current.CancellationToken);
     }
 
     private static async Task<List<string>> DrainAsync(IEventLog log, string consumer)
@@ -76,18 +60,18 @@ public sealed class EventLogTests
     {
         await using var host = await Hosts.StartAsync();
         var log = host.Services.GetRequiredService<IStorage>().EventLog;
-        var start = await DrainAsync(log, "test", 1);
+        var start = await DrainReadableAsync(host, log, "test");
 
         var id = await Entries.CreateAsync(host, Entries.LandingPage("home", site: "main"));
         await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
 
-        var read = await DrainAsync(log, "test", 6);
+        var read = await DrainReadableAsync(host, log, "test");
         Assert.Equal(["entry.created", "entry.draftSaved", "entry.created", "entry.draftSaved", "entry.draftSaved", "entry.published"], read);
         Assert.Empty(await DrainAsync(log, "test"));
         Assert.NotNull(await log.GetCursorAsync("test", TestContext.Current.CancellationToken));
         Assert.Contains("schema.applied", start);
 
-        var all = await ReadUntilAsync(log, events => events.Any(e => e.Event.Type == "entry.published"));
+        var all = await ReadAllAsync(host, log);
         var created = all.First(e => e.Event.Type == "entry.created");
         Assert.Equal(Guid.Parse(id), created.Event.EntryId);
         Assert.Equal("landingPage", (string?)created.Event.Payload["type"]);
@@ -103,7 +87,7 @@ public sealed class EventLogTests
         Assert.SkipWhen(SqliteTestStorage.Selected, "With one writer, transactions commit in the order of their events.");
         await using var host = await Hosts.StartAsync();
         var log = host.Services.GetRequiredService<IStorage>().EventLog;
-        await DrainAsync(log, "test", 1);
+        await DrainReadableAsync(host, log, "test");
         var ct = TestContext.Current.CancellationToken;
 
         // A (the late transaction) starts first. Either it writes its event first, so its position is lower than B's
@@ -139,7 +123,7 @@ public sealed class EventLogTests
         Assert.Empty(await DrainAsync(log, "test"));
 
         await ta.CommitAsync(ct);
-        Assert.Equal(["test.a", "test.b"], await DrainAsync(log, "test", 2));
+        Assert.Equal(["test.a", "test.b"], await DrainReadableAsync(host, log, "test"));
         Assert.Empty(await DrainAsync(log, "test"));
         Assert.Equal(lateWritesFirst ? 1 : 0, await Database.ScalarAsync(host,
             "SELECT count(*) FROM aronia.events a, aronia.events b WHERE a.type = 'test.a' AND b.type = 'test.b' AND a.position < b.position"));
@@ -169,7 +153,7 @@ public sealed class EventLogTests
         await using var host = await Hosts.StartAsync();
         var (author, root) = await Entries.DocsRootAsync(host);
         var log = host.Services.GetRequiredService<IStorage>().EventLog;
-        var events = await ReadUntilAsync(log, all => all.Any(e => e.Event.Type == "entry.published" && e.Event.EntryId == Guid.Parse(root)));
+        var events = await ReadAllAsync(host, log);
 
         Assert.All(events, e => Assert.Equal(EventTypes.All.Single(t => t.Name == e.Event.Type).Retention, e.Event.Retention));
         var published = events.Last(e => e.Event.Type == "entry.published" && e.Event.EntryId == Guid.Parse(root)).Event;
