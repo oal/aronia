@@ -5,16 +5,18 @@
 #   2. Start the binary on Postgres 18 in Podman, and seed it with the CLI (aronia login, aronia seed).
 #   3. Check the Query API, search, the tree, GraphQL, the OpenAPI documents (against the committed ones), the Authoring
 #      API (an operation by name, an edit with a dry run), an image preset, a job with typed input, and the admin's page.
-#   4. Run scripts/e2e-mcp.sh on the same binary: sign-in through an OIDC provider, OAuth with PKCE, the device flow and
-#      dynamic registration, and the remote MCP server's tools as the signed-in person.
-#   5. Run scripts/e2e-admin.sh on it (E2E_ONLY=m22b): passkeys, the review with step-up, the entry editor, previews and the
+#   4. Publish the package-model host with PublishAot (tests/Aronia.PackageModel.Host, -p:PackageHostAot=true) and check
+#      that its package entry and components are written, published and read over REST, GraphQL and a typed read.
+#   5. Run scripts/e2e-mcp.sh on the same sample binary: sign-in through an OIDC provider, OAuth with PKCE, the device flow
+#      and dynamic registration, and the remote MCP server's tools as the signed-in person.
+#   6. Run scripts/e2e-admin.sh on it (E2E_ONLY=m22b): passkeys, the review with step-up, the entry editor, previews and the
 #      assistant in headless Chromium. It needs `pnpm build` first; ARONIA_E2E_AOT_ADMIN=0 skips it.
 #
-# ARONIA_E2E_STORAGE=sqlite runs it on a SQLite file, without step 4, whose script is written for Postgres.
+# ARONIA_E2E_STORAGE=sqlite runs it on a SQLite file, without step 5, whose script is written for Postgres.
 #
 # Needs podman (or docker), dotnet, node, pnpm, curl, and the AOT toolchain (clang and zlib's headers). Ports:
-# ARONIA_E2E_AOT_{PG,CMS}_PORT, and the other two scripts' own. Everything it starts is stopped and removed on exit (by
-# PID, in a uniquely named container); it changes no tracked file.
+# ARONIA_E2E_AOT_{PG,CMS,PACKAGE}_PORT, and the other scripts' own. Everything it starts is stopped and removed on exit
+# (by PID, in a uniquely named container); it changes no tracked file.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,9 +24,11 @@ source "$ROOT/scripts/build-retry.sh"
 source "$ROOT/scripts/prebuilt.sh"
 PG_PORT="${ARONIA_E2E_AOT_PG_PORT:-55451}"
 CMS_PORT="${ARONIA_E2E_AOT_CMS_PORT:-5202}"
+PACKAGE_PORT="${ARONIA_E2E_AOT_PACKAGE_PORT:-5204}"
 CONTAINER="aronia-e2e-aot-pg-$$"
 WORK="$ROOT/artifacts/e2e-aot"
 CMS="http://127.0.0.1:$CMS_PORT"
+PACKAGE="http://127.0.0.1:$PACKAGE_PORT"
 QUERY="$CMS/api/query/v1"
 AUTHORING="$CMS/api/authoring/v1"
 DEV_TOKEN="aru_dev_local_example_token"
@@ -35,6 +39,7 @@ if [[ "$STORAGE" == postgres ]]; then CONTAINER_CLI="$(command -v podman || comm
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
 
 CMS_PID=""
+PACKAGE_PID=""
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
 ok() { printf '  ok: %s\n' "$*"; }
@@ -47,12 +52,13 @@ cleanup() {
   local status=$?
   set +e
   [[ -n "$CMS_PID" ]] && kill "$CMS_PID" 2>/dev/null && wait "$CMS_PID" 2>/dev/null
+  [[ -n "$PACKAGE_PID" ]] && kill "$PACKAGE_PID" 2>/dev/null && wait "$PACKAGE_PID" 2>/dev/null
   "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
   [[ $status -ne 0 ]] && echo "Logs are in $WORK (publish.log, cms.log)." >&2
   exit $status
 }
 # Another process's host on the port would answer every check below.
-for port in "$PG_PORT" "$CMS_PORT" "${ARONIA_E2E_MCP_PG_PORT:-55433}" "${ARONIA_E2E_MCP_CMS_PORT:-5183}" "${ARONIA_E2E_MCP_OIDC_PORT:-3290}" \
+for port in "$PG_PORT" "$CMS_PORT" "$PACKAGE_PORT" "${ARONIA_E2E_MCP_PG_PORT:-55433}" "${ARONIA_E2E_MCP_CMS_PORT:-5183}" "${ARONIA_E2E_MCP_OIDC_PORT:-3290}" \
   "${ARONIA_E2E_ADMIN_PG_PORT:-55434}" "${ARONIA_E2E_ADMIN_CMS_PORT:-5184}" "${ARONIA_E2E_ADMIN_OIDC_PORT:-3291}" "${ARONIA_E2E_ADMIN_WEB_PORT:-3292}" "${ARONIA_E2E_ADMIN_MODEL_PORT:-3293}"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_{AOT,MCP,ADMIN}_*_PORT)"; fi
 done
@@ -165,6 +171,40 @@ curl -fsS "$CMS/admin/" | grep -q '<div id="root">' || fail "the host doesn't se
 ok "the admin's page"
 kill "$CMS_PID"; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""
+
+step "Content types from a package in a native AOT host"
+publish_args package-aot
+PACKAGE_NATIVE=tests/Aronia.PackageModel.Host/obj/Release/net10.0/linux-x64/native
+if prebuilt; then PACKAGE_NATIVE=artifacts/e2e-build/package-aot/obj/Aronia.PackageModel.Host/release/native; fi
+build_retry "$ROOT" "$WORK/package-publish.log" bash -c 'rm -rf "$1" && exec dotnet publish tests/Aronia.PackageModel.Host -p:PackageHostAot=true -warnaserror -o "$2" "${@:3}"' _ "$PACKAGE_NATIVE" "$WORK/package-host" "${PUBLISH_ARGS[@]}" \
+  || { tail -30 "$WORK/package-publish.log" >&2; fail "the package host's AOT publish failed"; }
+[[ -d "$PACKAGE_NATIVE" ]] || fail "the native compiler's output isn't at $PACKAGE_NATIVE"
+if grep -E '(warning|error) IL[0-9]{4}' "$WORK/package-publish.log" >&2; then fail "the package host's AOT publish has trim or AOT warnings"; fi
+PACKAGE_BINARY="$WORK/package-host/Aronia.PackageModel.Host"
+[[ -x "$PACKAGE_BINARY" && ! -e "$WORK/package-host/Aronia.PackageModel.Host.dll" ]] || fail "the package host's publish isn't a native binary"
+mkdir -p "$WORK/package"
+PACKAGE_TOKEN="aru_dev_package_aot_token"
+(
+  cd tests/Aronia.PackageModel.Host
+  exec env ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="$PACKAGE" \
+    "ConnectionStrings__aronia=Data Source=$WORK/package/data.db" \
+    Aronia__Environment=development Aronia__Authoring__DevelopmentToken="$PACKAGE_TOKEN" "$PACKAGE_BINARY"
+) >"$WORK/package-host.log" 2>&1 &
+PACKAGE_PID=$!
+for _ in $(seq 1 120); do curl -fsS -o /dev/null "$PACKAGE/health/ready" 2>/dev/null && break; kill -0 "$PACKAGE_PID" 2>/dev/null || { tail -30 "$WORK/package-host.log" >&2; fail "the package host exited"; }; sleep 0.5; done
+curl -fsS -o /dev/null "$PACKAGE/health/ready" || fail "the package host didn't become ready"
+package_authoring() { curl -fsS -H "Authorization: Bearer $PACKAGE_TOKEN" -H 'Content-Type: application/json' "$@"; }
+package_authoring -X POST "$PACKAGE/api/authoring/v1/entries" --data '{"type":"surveyForm","site":"main","fields":{"name":"How was your stay?","tags":["one"],"meta":{"source":"web","public":true},"inputs":[{"type":"surveyText","key":"question","fields":{"prompt":"How are we?","required":true}},{"type":"surveyNote","key":"note","fields":{"text":"A note from the site"}}]}}' >"$WORK/package-created.json" || fail "creating package content failed"
+PACKAGE_ID="$(json '$.entry.id' <"$WORK/package-created.json")"
+package_authoring -X POST "$PACKAGE/api/authoring/v1/entries/$PACKAGE_ID/publish" --data '{}' >"$WORK/package-publish.json" || fail "publishing package content failed"
+curl -fsS "$PACKAGE/api/query/v1/entries/$PACKAGE_ID?site=main" >"$WORK/package-rest.json" || fail "REST reading package content failed"
+[[ "$(json '$.fields.name + "|" + $.fields.anonymous + "|" + $.fields.rounds + "|" + $.fields.hint + "|" + $.fields.tone + "|" + $.fields.meta.source + "|" + $.fields.inputs[0].type + ":" + $.fields.inputs[0].fields.prompt + "|" + $.fields.inputs[1].type + ":" + $.fields.inputs[1].fields.text' <"$WORK/package-rest.json")" == "How was your stay?|true|3|Say it plainly|friendly|web|surveyText:How are we?|surveyNote:A note from the site" ]] || { cat "$WORK/package-rest.json" >&2; fail "REST reading package content didn't match"; }
+curl -fsS -X POST "$PACKAGE/api/query/v1/graphql" -H 'Content-Type: application/json' --data '{"query":"{ surveyForms(site: "main") { nodes { name anonymous rounds hint tone tags meta { source } inputs { __typename ... on SurveyText { prompt required } ... on SurveyNote { text } } } } }"}' >"$WORK/package-graphql.json" || fail "GraphQL reading package content failed"
+[[ "$(json '$.data.surveyForms.nodes[0].name + "|" + $.data.surveyForms.nodes[0].anonymous + "|" + $.data.surveyForms.nodes[0].rounds + "|" + $.data.surveyForms.nodes[0].hint + "|" + $.data.surveyForms.nodes[0].tone + "|" + $.data.surveyForms.nodes[0].inputs[0].__typename + ":" + $.data.surveyForms.nodes[0].inputs[0].prompt + ":" + $.data.surveyForms.nodes[0].inputs[0].required + "|" + $.data.surveyForms.nodes[0].inputs[1].__typename + ":" + $.data.surveyForms.nodes[0].inputs[1].text' <"$WORK/package-graphql.json")" == "How was your stay?|true|3|Say it plainly|friendly|SurveyText:How are we?:true|SurveyNote:A note from the site" ]] || { cat "$WORK/package-graphql.json" >&2; fail "GraphQL reading package content didn't match"; }
+[[ "$(curl -fsS "$PACKAGE/typed/$PACKAGE_ID")" == "How was your stay?|True|3|Say it plainly|Friendly|one|web|text:How are we?:True,note:A note from the site" ]] || fail "the typed read of package content didn't match"
+kill "$PACKAGE_PID"; wait "$PACKAGE_PID" 2>/dev/null || true
+PACKAGE_PID=""
+ok "package entry and both components written, published and read over REST, GraphQL and a typed read in native AOT"
 
 export ARONIA_E2E_HOST_BINARY="$BINARY"
 if [[ "$STORAGE" == postgres ]]; then

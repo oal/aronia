@@ -163,6 +163,18 @@ internal static class Diagnostics
         "ARN0042", "Invalid starting content", "The starting content of '{0}' is invalid: {1}",
         Model, DiagnosticSeverity.Error, true);
 
+    public static readonly DiagnosticDescriptor InvalidContentModelInclude = new(
+        "ARN0043", "Invalid content model include", "[ContentModel(Include = typeof({0}))] doesn't work: {1}",
+        Model, DiagnosticSeverity.Error, true);
+
+    public static readonly DiagnosticDescriptor ContentPackageError = new(
+        "ARN0044", "Content package error", "'{0}' in assembly '{1}': {2}",
+        Model, DiagnosticSeverity.Error, true);
+
+    public static readonly DiagnosticDescriptor DefaultAttributeMisuse = new(
+        "ARN0045", "Default attribute doesn't apply", "[Default] doesn't apply to '{0}': {1}",
+        Model, DiagnosticSeverity.Error, true);
+
     public static readonly DiagnosticDescriptor MissingHandler = new(
         "ARN0101", "Operation has no handler", "The operation '{0}' ({1}) has no IOperationHandler implementation",
         Catalog, DiagnosticSeverity.Error, true);

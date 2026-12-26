@@ -29,20 +29,42 @@ internal static class GeneratorHarness
         public IReadOnlyList<string> HintNames => [.. Result.Results.SelectMany(r => r.GeneratedSources).Select(s => s.HintName).Order(StringComparer.Ordinal)];
     }
 
-    public static Run RunGenerator(IIncrementalGenerator generator, params string[] sources) => RunGenerator(generator, [], sources);
+    public static Run RunGenerator(IIncrementalGenerator generator, params string[] sources) => RunGenerator(generator, Array.Empty<(string Path, string Text)>(), sources);
 
     /// <summary>Runs the generator with additional files (a model's <c>Labels.{language}.resx</c>), each a path and its text.</summary>
-    public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles, params string[] sources)
+    public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles, params string[] sources) =>
+        RunGenerator(generator, additionalFiles, [], sources);
+
+    /// <summary>Runs the generator with additional metadata references (a compiled package assembly).</summary>
+    public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<MetadataReference> extraReferences, params string[] sources) =>
+        RunGenerator(generator, [], extraReferences, sources);
+
+    public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles,
+        IReadOnlyList<MetadataReference> extraReferences, params string[] sources)
     {
         var compilation = CSharpCompilation.Create(
             "Sample.Model",
             sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, ParseOptions, path: $"Source{i}.cs")),
-            References,
+            [.. References, .. extraReferences],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()],
             additionalTexts: [.. additionalFiles.Select(f => (AdditionalText)new InMemoryText(f.Path, f.Text))], parseOptions: ParseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
         return new Run(driver.GetRunResult(), output);
+    }
+
+    /// <summary>Compiles an assembly to reference from a model (such as a content package built separately).</summary>
+    public static MetadataReference CompileAssembly(string name, params string[] sources)
+    {
+        var compilation = CSharpCompilation.Create(
+            name,
+            sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, ParseOptions, path: $"{name}{i}.cs")),
+            References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        using var stream = new MemoryStream();
+        var emit = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emit.Success, string.Join("\n", emit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        return MetadataReference.CreateFromImage(stream.ToArray());
     }
 
     private sealed class InMemoryText(string path, string text) : AdditionalText

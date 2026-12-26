@@ -822,6 +822,13 @@
           "NetVips.Native": "[8.17.1, )"
         }
       },
+      "aronia.packagemodel": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Abstractions": "[0.1.0, )",
+          "Aronia.TestPackage": "[0.1.0, )"
+        }
+      },
       "aronia.postgres": {
         "type": "Project",
         "dependencies": {
@@ -869,6 +876,12 @@
         }
       },
       "aronia.testmodel": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Abstractions": "[0.1.0, )"
+        }
+      },
+      "aronia.testpackage": {
         "type": "Project",
         "dependencies": {
           "Aronia.Abstractions": "[0.1.0, )"

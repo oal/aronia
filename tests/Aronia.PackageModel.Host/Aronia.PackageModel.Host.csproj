@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- A headless host of the content model that brings a package's types, published as a native AOT binary by scripts/e2e-aot.sh. -->
+  <PropertyGroup Condition="'$(PackageHostAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <NuGetLockFilePath>obj/packages.aot.lock.json</NuGetLockFilePath>
+    <RestoreLockedMode>false</RestoreLockedMode>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PublishAot)' != 'true'">
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(PublishFor)' != ''">$(PublishFor)</RuntimeIdentifier>
+    <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
+  </PropertyGroup>
+  <Target Name="NoRuntimePacks" BeforeTargets="ProcessFrameworkReferences" Condition="'$(RuntimeIdentifier)' == '' And '$(PublishAot)' != 'true'">
+    <PropertyGroup>
+      <EnableRuntimePackDownload>false</EnableRuntimePackDownload>
+      <EnableAppHostPackDownload>false</EnableAppHostPackDownload>
+    </PropertyGroup>
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.PackageModel/Aronia.PackageModel.csproj" />
+    <ProjectReference Include="../../src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Aronia.Sqlite/Aronia.Sqlite.csproj" />
+  </ItemGroup>
+</Project>

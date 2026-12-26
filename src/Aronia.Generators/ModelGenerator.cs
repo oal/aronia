@@ -72,25 +72,40 @@ public sealed class ModelGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (l, _) => l.OrderBy(x => x.Path, StringComparer.Ordinal).ToEquatableArray());
 
-        context.RegisterSourceOutput(types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels).Combine(groups), static (spc, input) =>
+        context.RegisterSourceOutput(types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels).Combine(groups).Combine(context.CompilationProvider), static (spc, input) =>
         {
-            var (((((typeModels, builtInModels), siteModels), markerModels), labelFiles), groupModels) = input;
-            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles, groupModels);
+            var ((((((typeModels, builtInModels), siteModels), markerModels), labelFiles), groupModels), compilation) = input;
+            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles, groupModels, compilation);
         });
     }
 
     private static void Emit(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<TypeModel> builtIns, EquatableArray<SiteModel> sites, EquatableArray<ModelMarker> markers,
-        EquatableArray<LabelFile> labelFiles, GroupsModel groups)
+        EquatableArray<LabelFile> labelFiles, GroupsModel groups, Compilation compilation)
     {
-        var resolved = ModelResolver.Resolve(declared.Items, builtIns.Items);
+        if (ModelParser.ReadPackage(compilation.Assembly, metadata: false) is { } sourcePackage)
+        {
+            EmitPackage(context, declared, sites, sourcePackage, compilation);
+            return;
+        }
+        var declaredAll = declared;
+        var includeDiagnostics = new List<DiagnosticInfo>();
+        if (markers.Count == 1)
+        {
+            var packageTypes = ModelParser.ReadIncludedPackages(compilation, markers[0].Includes.Items, includeDiagnostics);
+            if (packageTypes.Count > 0)
+            {
+                declaredAll = declared.Concat(packageTypes).ToEquatableArray();
+            }
+        }
+        var resolved = ModelResolver.Resolve(declaredAll.Items, builtIns.Items);
         var types = resolved.Types;
         var hasErrors = false;
-        foreach (var diagnostic in ModelParser.CheckVisibility(declared, groups))
+        foreach (var diagnostic in ModelParser.CheckVisibility(declaredAll, groups))
         {
             context.ReportDiagnostic(diagnostic);
             hasErrors = true;
         }
-        foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)).Concat(groups.Diagnostics))
+        foreach (var diagnostic in includeDiagnostics.Concat(declaredAll.SelectMany(t => t.Diagnostics)).Concat(sites.SelectMany(s => s.Diagnostics)).Concat(groups.Diagnostics))
         {
             context.ReportDiagnostic(diagnostic.ToDiagnostic());
             hasErrors |= diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error;
@@ -113,7 +128,15 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             foreach (var type in group)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DuplicateKey, type.Location?.ToLocation(), group.Key, "content type"));
+                if (type.PackageAssembly is { } package)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ContentPackageError, type.Location?.ToLocation(), type.Name, package,
+                        $"The key '{group.Key}' is used by more than one content type ({Diagnostics.DuplicateKey.Id})"));
+                }
+                else
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DuplicateKey, type.Location?.ToLocation(), group.Key, "content type"));
+                }
             }
             hasErrors = true;
         }
@@ -189,6 +212,34 @@ public sealed class ModelGenerator : IIncrementalGenerator
             context.AddSource("aronia.graphql.g.cs", EmitGraphQL(marker, graphql.Sdl));
         }
         context.AddSource($"{marker.ClassName}.Model.g.cs", EmitModel(marker, orderedTypes, orderedSites, resolved.Objects, resolved.Enums));
+    }
+
+    /// <summary>A package's own build: checks what a compiled assembly can express and writes no manifest.</summary>
+    private static void EmitPackage(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<SiteModel> sites, PackageInfo package, Compilation compilation)
+    {
+        var hasErrors = false;
+        if (!ModelParser.IsValidPackagePrefix(package.Prefix))
+        {
+            var attribute = compilation.Assembly.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ModelParser.ContentPackageAttribute);
+            var location = attribute?.ApplicationSyntaxReference?.GetSyntax().GetLocation();
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ContentPackageError, location, "[assembly: ContentPackage]", package.AssemblyName,
+                $"its prefix '{package.Prefix}' isn't a valid key (start with a lowercase letter, then letters and digits)"));
+            hasErrors = true;
+        }
+        foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)))
+        {
+            context.ReportDiagnostic(diagnostic.ToDiagnostic());
+            hasErrors |= diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error;
+        }
+        foreach (var group in declared.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
+        {
+            foreach (var type in group)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DuplicateKey, type.Location?.ToLocation(), group.Key, "content type"));
+            }
+            hasErrors = true;
+        }
+        _ = hasErrors;
     }
 
     /// <summary>Builds the manifest text and its hash. The hash covers the manifest rendered without the hash property.</summary>
@@ -646,6 +697,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             .Add("attrs", new JObject().Add("schemaVersion", JNumber.From(1)))
             .Add("content", new JArray([])),
         "emptyList" => new JArray([]),
+        "list" => new JArray(value.Items.Select(item => (JNode)DefaultJson(item, objects))),
         "object" when objects.TryGetValue(value.Text!, out var obj) => ObjectDefault(obj, objects),
         _ => JNull.Instance,
     };
@@ -1141,9 +1193,38 @@ public sealed class ModelGenerator : IIncrementalGenerator
             "decimal" => field.Default.Text + "m",
             "enum" => $"{field.EnumName}.{CSharpNames.Identifier(_enums[field.EnumName!].Members.First(m => m.Key == field.Default.Text).Name)}",
             "emptyList" => "[]",
+            "list" => ListDefaultCode(field),
             "object" => $"new {field.Default.Text}()",
             _ => throw new InvalidOperationException(field.Default.Kind),
         };
+
+        private string ListDefaultCode(FieldModel field)
+        {
+            if (field.Default.Items.Count == 0)
+            {
+                return "[]";
+            }
+            var itemType = field.ItemType ?? "object";
+            var items = field.Default.Items.Select(item => ItemDefaultCode(field, item));
+            return "new " + itemType + "[] { " + string.Join(", ", items) + " }";
+        }
+
+        private string ItemDefaultCode(FieldModel field, FieldDefault item)
+        {
+            var accessor = field.ItemAccessor;
+            return item.Kind switch
+            {
+                "string" when accessor == "slug" => $"new global::Aronia.Slug({Literal(item.Text!)})",
+                "string" => Literal(item.Text!),
+                "bool" => item.Text!,
+                "number" when accessor == "int64" => item.Text + "L",
+                "number" when accessor == "double" => item.Text!.Contains('.') || item.Text.Contains('E') ? item.Text + "d" : item.Text + ".0",
+                "number" => item.Text!,
+                "decimal" => item.Text + "m",
+                "enum" => $"{field.EnumName}.{CSharpNames.Identifier(_enums[field.EnumName!].Members.First(m => m.Key == item.Text).Name)}",
+                _ => throw new InvalidOperationException(item.Kind),
+            };
+        }
     }
 
     /// <summary>A type's C# name without its namespace or <c>@</c>: <c>global::Sample.Model.Article</c> and <c>global::Article</c> are both <c>Article</c>.</summary>

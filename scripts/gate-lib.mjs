@@ -140,7 +140,7 @@ export const STEPS = [
   ...Object.entries(TEMPLATE_PARTS).map(([part, seconds]) => templateRow(part, part, seconds)),
   templateRow("sqlite", "razor", 100, { ARONIA_E2E_STORAGE: "sqlite" }),
   // The admin's browser run on the native binary is nightly's (effectiveStep).
-  e2eRow("aot", "e2e-aot.sh", ["ARONIA_E2E_AOT_PG_PORT", "ARONIA_E2E_AOT_CMS_PORT", ...MCP_PORTS, ...ADMIN_PORTS], {
+  e2eRow("aot", "e2e-aot.sh", ["ARONIA_E2E_AOT_PG_PORT", "ARONIA_E2E_AOT_CMS_PORT", "ARONIA_E2E_AOT_PACKAGE_PORT", ...MCP_PORTS, ...ADMIN_PORTS], {
     seconds: 250, browser: true, runs: ["e2e-mcp.sh"], env: { ARONIA_E2E_AOT_ADMIN: "0" },
     nightly: { env: { ARONIA_E2E_AOT_ADMIN: "1" }, runs: ["scripts/e2e-admin.sh"], nameLocks: ADMIN_STEPS },
     nightlyPart: "e2e-aot's admin browser run",

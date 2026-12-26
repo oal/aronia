@@ -1029,8 +1029,10 @@ one that does more than read and does neither; where it is meant for everyone wh
 around its `[Operation]`. It can't see an input whose `RequiredPermissions` names nothing for some values, and it passes over files marked as generated.
 
 Not built yet ([12](12-roadmap.md#after-v1)): `IAroniaModule`, `AddModule` and the module builder (`AddContentTypes`,
-`AddMigrations`, `ConfigureModel`); content types and field types from a module (a host has one content model,
-`AddContentModel`, and the field kinds of [04](04-schema.md#field-types)); and the validation and save hooks
+`AddMigrations`, `ConfigureModel`); content types and field types registered by a module at startup (a host has one
+content model, `AddContentModel`, and the field kinds of [04](04-schema.md#field-types); a NuGet package brings entry
+and component types to that one model at compile time by `[ContentModel(Include = …)]`, [04](04-schema.md#content-types-from-packages));
+and the validation and save hooks
 (`IValidator<T>`, `IChangesetValidator`, `IBeforeSave<T>`; [04](04-schema.md#validation)). Event consumers come with
 M18-A's event handlers, and admin extensions later. What a module does today, from the host's `AddAronia`:
 

@@ -4,12 +4,13 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Aronia.Generators;
 
 /// <summary>A field's default value as the manifest records it.</summary>
-internal sealed record FieldDefault(string Kind, string? Text)
+internal sealed record FieldDefault(string Kind, string? Text, EquatableArray<FieldDefault> Items = default)
 {
     public static readonly FieldDefault None = new("null", null);
     public static readonly FieldDefault EmptyRichText = new("richTextEmpty", null);
@@ -17,6 +18,9 @@ internal sealed record FieldDefault(string Kind, string? Text)
 
     /// <summary>A plain object at its fields' defaults (<c>= new()</c>); <see cref="Text"/> is the object type's full name.</summary>
     public static FieldDefault Object(string fullName) => new("object", fullName);
+
+    /// <summary>A non-empty list's item defaults, in order.</summary>
+    public static FieldDefault List(EquatableArray<FieldDefault> items) => items.Count == 0 ? EmptyList : new("list", null, items);
 }
 
 /// <summary>
@@ -91,7 +95,8 @@ internal sealed record EnumModel(
     string Name,
     string FullName,
     EquatableArray<EnumMemberModel> Members,
-    LocationInfo? Location);
+    LocationInfo? Location,
+    string? PackageAssembly = null);
 
 internal sealed record EnumMemberModel(string Key, string Name, EquatableArray<string> RenamedFrom, string? Label = null, LocationInfo? Location = null);
 
@@ -100,7 +105,8 @@ internal sealed record ObjectModel(
     string Name,
     string FullName,
     EquatableArray<FieldModel> Fields,
-    LocationInfo? Location);
+    LocationInfo? Location,
+    string? PackageAssembly = null);
 
 internal sealed record TypeModel(
     string Key,
@@ -142,7 +148,8 @@ internal sealed record TypeModel(
     bool IsRecord = false,
     JObject? StartingContent = null,
     LocationInfo? StartingContentLocation = null,
-    EquatableArray<StartingContentSite> StartingContentSites = default)
+    EquatableArray<StartingContentSite> StartingContentSites = default,
+    string? PackageAssembly = null)
 {
     /// <summary>A page whose route pattern follows its tree parent.</summary>
     public bool IsTreePage => Kind == "page" && RouteTokens.Contains("parent");
@@ -177,7 +184,16 @@ internal sealed record ModelMarker(string? Namespace, string ClassName, string F
 {
     /// <summary>The image presets declared on the model class (<c>[ImagePreset]</c>), by name.</summary>
     public EquatableArray<PresetModel> Presets { get; init; } = default;
+
+    /// <summary>The package assemblies named by <c>[ContentModel(Include = typeof(…))]</c>.</summary>
+    public EquatableArray<ContentInclude> Includes { get; init; } = default;
 }
+
+/// <summary>A package type named to <c>[ContentModel(Include = typeof(…))]</c>: where to find it and where it was named.</summary>
+internal sealed record ContentInclude(string TypeName, string MetadataName, string AssemblyName, LocationInfo? Location);
+
+/// <summary>A package assembly: its prefix, name and whether its types are being read from metadata or built in its own project.</summary>
+internal sealed record PackageInfo(string Prefix, string AssemblyName, bool Metadata);
 
 /// <summary>A visibility group (<c>[assembly: VisibilityGroup]</c>): its name, labels and earlier names.</summary>
 internal sealed record GroupModel(string Name, string? Label, string? Description, EquatableArray<string> RenamedFrom, LocationInfo? Location);
@@ -198,6 +214,9 @@ internal static class ModelParser
     public const string SiteAttribute = "Aronia.SiteAttribute";
     public const string VisibilityAttribute = "Aronia.VisibilityAttribute";
     public const string VisibilityGroupAttribute = "Aronia.VisibilityGroupAttribute";
+    public const string ContentModelAttribute = "Aronia.ContentModelAttribute";
+    public const string ContentPackageAttribute = "Aronia.ContentPackageAttribute";
+    public const string DefaultAttribute = "Aronia.DefaultAttribute";
 
     /// <summary>The built-in asset types, included in a manifest when a field references them.</summary>
     public static readonly string[] BuiltInAssetTypes = ["Aronia.Assets.Image", "Aronia.Assets.Video", "Aronia.Assets.Audio", "Aronia.Assets.File"];
@@ -214,8 +233,11 @@ internal static class ModelParser
         ["Aronia.IFile"] = "file",
     };
 
-    public static TypeModel ParseType(INamedTypeSymbol type, AttributeData attribute, Compilation compilation, bool builtIn = false)
+    public static TypeModel ParseType(INamedTypeSymbol type, AttributeData attribute, Compilation compilation, bool builtIn = false,
+        PackageInfo? package = null, HashSet<string>? allowedAssemblies = null)
     {
+        package ??= builtIn ? null : ReadPackage(compilation.Assembly, metadata: false);
+        allowedAssemblies ??= new HashSet<string>(StringComparer.Ordinal) { compilation.Assembly.Name };
         var diagnostics = new List<DiagnosticInfo>();
         var location = type.Locations.FirstOrDefault();
         var attributeName = attribute.AttributeClass?.ToDisplayString();
@@ -232,6 +254,19 @@ internal static class ModelParser
         if (!KeyPattern.IsMatch(key))
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidKey, location, key));
+        }
+        if (package is not null)
+        {
+            CheckPackageType(type, package, diagnostics, location);
+            if (kind == "page")
+            {
+                ReportPackage(diagnostics, location, type.Name, package, "page types can't come from a package");
+            }
+            if (!IsPackageKey(package.Prefix, key))
+            {
+                ReportPackage(diagnostics, location, type.Name, package,
+                    $"its key '{key}' doesn't start with the package prefix '{package.Prefix}' (a key is the prefix itself or the prefix followed by an uppercase letter)");
+            }
         }
 
         if (type.GetAttributes().Count(a => a.AttributeClass?.ToDisplayString() is PageAttribute or EntryAttribute or ComponentAttribute or AssetAttribute) > 1)
@@ -261,11 +296,17 @@ internal static class ModelParser
                 break;
         }
 
-        var constructible = !type.IsAbstract && !type.IsStatic && type.TypeParameters.Length == 0 &&
-            type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal);
-        if (!constructible)
+        var hasPublicParameterless = type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Accessibility.Public);
+        var hasAccessibleParameterless = type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal);
+        var constructible = !type.IsAbstract && !type.IsStatic && type.TypeParameters.Length == 0 && hasAccessibleParameterless;
+        if (!constructible && package is null)
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotConstructible, location, type.Name));
+        }
+        else if (package is not null && (!constructible || !hasPublicParameterless))
+        {
+            ReportPackage(diagnostics, location, type.Name, package,
+                "it needs a public parameterless constructor: the site's generated code constructs it");
         }
 
         var standalone = kind == "component" &&
@@ -319,7 +360,7 @@ internal static class ModelParser
         foreach (var property in FieldProperties(type))
         {
             var context = new FieldContext(compilation, diagnostics, objects, kind == "component" && !standalone ? null : localized, ImmutableStack<string>.Empty,
-                InComponent: kind == "component", Enums: enums);
+                InComponent: kind == "component", Enums: enums, AllowedAssemblies: allowedAssemblies, Package: package, DeclaringTypeName: type.Name);
             var field = ParseField(property, context);
             if (field is null)
             {
@@ -404,13 +445,20 @@ internal static class ModelParser
                     "only entry types have computed properties (they are computed when the entry is published)"));
                 continue;
             }
-            var context = new FieldContext(compilation, diagnostics, objects, null, ImmutableStack<string>.Empty, Enums: enums, Computed: true);
+            var context = new FieldContext(compilation, diagnostics, objects, null, ImmutableStack<string>.Empty, Enums: enums, Computed: true,
+                AllowedAssemblies: allowedAssemblies, Package: package, DeclaringTypeName: type.Name);
             if (ParseField(property, context) is not { } field)
             {
                 continue;
             }
             if (property.IsPartialDefinition || field.Visibility.Count > 0)
             {
+                if (package is not null)
+                {
+                    ReportPackage(diagnostics, property.Locations.FirstOrDefault(), $"{type.Name}.{property.Name}", package,
+                        "a computed value with a visibility can't come from a package");
+                    continue;
+                }
                 // Its getter would otherwise be code that runs for every reader of an instance (docs/spec/04-schema.md#computed-values-rules).
                 if (GuardProblem(type, property, compilation) is { } problem)
                 {
@@ -489,6 +537,13 @@ internal static class ModelParser
         var visibility = ReadVisibility(type, kind, location, diagnostics);
         var writeMode = ReadWriteMode(type, kind, fields, diagnostics);
         var startingContent = StartingContentParser.Parse(type, compilation, fields, computed, diagnostics);
+        if (package is not null && type.GetMembers("StartingContent").Any(m => m.IsStatic))
+        {
+            ReportPackage(diagnostics, location, type.Name, package, "starting content can't come from a package");
+        }
+        var reported = package is { Metadata: true }
+            ? diagnostics.Select(d => WrapPackageDiagnostic(d, type.Name, package.AssemblyName)).ToList()
+            : diagnostics;
 
         return new TypeModel(
             key,
@@ -498,7 +553,7 @@ internal static class ModelParser
             titleField,
             routeTokens.ToEquatableArray(),
             fields.ToEquatableArray(),
-            diagnostics.ToEquatableArray(),
+            reported.ToEquatableArray(),
             LocationInfo.From(location),
             localized,
             standalone,
@@ -532,7 +587,8 @@ internal static class ModelParser
             IsRecord: type.IsRecord,
             StartingContent: startingContent.Content,
             StartingContentLocation: startingContent.Location,
-            StartingContentSites: startingContent.Sites);
+            StartingContentSites: startingContent.Sites,
+            PackageAssembly: package is { Metadata: true } ? package.AssemblyName : null);
     }
 
     /// <summary>
@@ -646,37 +702,47 @@ internal static class ModelParser
     public static IEnumerable<Diagnostic> CheckVisibility(IEnumerable<TypeModel> types, GroupsModel groups)
     {
         var declared = new HashSet<string>(groups.Groups.Select(g => g.Name), StringComparer.Ordinal) { "signedIn" };
+        Diagnostic Make(TypeModel type, LocationInfo? location, string message)
+        {
+            var diagnostic = Diagnostic.Create(Diagnostics.InvalidVisibility, location?.ToLocation(), type.Name, message);
+            if (type.PackageAssembly is null)
+            {
+                return diagnostic;
+            }
+            return Diagnostic.Create(Diagnostics.ContentPackageError, location?.ToLocation(), type.Name, type.PackageAssembly,
+                $"{message} ({Diagnostics.InvalidVisibility.Id})");
+        }
         foreach (var type in types)
         {
             foreach (var name in type.Visibility.Where(n => !declared.Contains(n)))
             {
-                yield return Diagnostic.Create(Diagnostics.InvalidVisibility, type.Location?.ToLocation(), type.Name,
+                yield return Make(type, type.Location,
                     $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
             }
             foreach (var field in type.Fields.Concat(type.Computed).Where(f => f.Visibility.Count > 0))
             {
                 if (type.Kind == "component")
                 {
-                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                    yield return Make(type, field.Location,
                         "[Visibility] goes on an entry type's own fields, not on a component's (it is read with the entry that holds it)");
                     continue;
                 }
                 if (field.Key == type.TitleField)
                 {
-                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                    yield return Make(type, field.Location,
                         "the title can't have a visibility (every listing, reference and tree reads it)");
                     continue;
                 }
                 if (type.RouteTokens.Any(t => t == field.Key || t == "field:" + field.Key || t.StartsWith("field:" + field.Key + ":", StringComparison.Ordinal)
                     || t.StartsWith("ref:" + field.Key + ":", StringComparison.Ordinal)))
                 {
-                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                    yield return Make(type, field.Location,
                         "a field the route pattern uses can't have a visibility (the page's URL shows it)");
                     continue;
                 }
                 foreach (var name in field.Visibility.Where(n => n != "nobody" && !declared.Contains(n)))
                 {
-                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                    yield return Make(type, field.Location,
                         $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
                 }
             }
@@ -883,6 +949,23 @@ internal static class ModelParser
         {
             return null;
         }
+        var includes = new List<ContentInclude>();
+        foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == ContentModelAttribute))
+        {
+            var value = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Include").Value;
+            if (value.IsNull && attribute.ConstructorArguments.Length == 1)
+            {
+                value = attribute.ConstructorArguments[0];
+            }
+            if (value.Value is INamedTypeSymbol included && included.ContainingAssembly is { } assembly)
+            {
+                var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation();
+                if (!includes.Any(i => i.MetadataName == MetadataName(included) && i.AssemblyName == assembly.Name))
+                {
+                    includes.Add(new ContentInclude(included.Name, MetadataName(included), assembly.Name, LocationInfo.From(location)));
+                }
+            }
+        }
         var presets = new List<PresetModel>();
         foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.ImagePresetAttribute"))
         {
@@ -905,7 +988,181 @@ internal static class ModelParser
             LocationInfo.From(type.Locations.FirstOrDefault()))
         {
             Presets = presets.OrderBy(p => p.Name, StringComparer.Ordinal).ToEquatableArray(),
+            Includes = includes.ToEquatableArray(),
         };
+    }
+
+    /// <summary>The metadata name of a type (<c>Namespace.Outer+Inner</c>), for <see cref="IAssemblySymbol.GetTypeByMetadataName"/>.</summary>
+    private static string MetadataName(INamedTypeSymbol type)
+    {
+        var name = type.MetadataName;
+        for (var outer = type.ContainingType; outer is not null; outer = outer.ContainingType)
+        {
+            name = outer.MetadataName + "+" + name;
+        }
+        var parts = new List<string>();
+        for (var ns = type.ContainingNamespace; ns is { IsGlobalNamespace: false }; ns = ns.ContainingNamespace)
+        {
+            parts.Insert(0, ns.Name);
+        }
+        return parts.Count == 0 ? name : string.Join(".", parts) + "." + name;
+    }
+
+    /// <summary>The package declaration on an assembly, or null when it has none.</summary>
+    public static PackageInfo? ReadPackage(IAssemblySymbol assembly, bool metadata)
+    {
+        var attribute = assembly.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ContentPackageAttribute);
+        var prefix = attribute?.ConstructorArguments.FirstOrDefault().Value as string ?? "";
+        return attribute is null ? null : new PackageInfo(prefix, assembly.Name, metadata);
+    }
+
+    /// <summary>Whether a package prefix is a valid key itself.</summary>
+    internal static bool IsValidPackagePrefix(string prefix) => KeyPattern.IsMatch(prefix);
+
+    /// <summary>Whether a type key starts with its package's prefix: the prefix itself, or the prefix followed by an uppercase letter.</summary>
+    internal static bool IsPackageKey(string prefix, string key) =>
+        key == prefix || (key.Length > prefix.Length && key.StartsWith(prefix, StringComparison.Ordinal) && key[prefix.Length] is >= 'A' and <= 'Z');
+
+    private static void ReportPackage(List<DiagnosticInfo> diagnostics, Location? location, string type, PackageInfo package, string reason) =>
+        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ContentPackageError, location, type, package.AssemblyName, reason));
+
+    private static DiagnosticInfo WrapPackageDiagnostic(DiagnosticInfo diagnostic, string type, string assembly)
+    {
+        if (diagnostic.Descriptor.Id == Diagnostics.ContentPackageError.Id)
+        {
+            return diagnostic;
+        }
+        var original = diagnostic.ToDiagnostic().GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        return DiagnosticInfo.Create(Diagnostics.ContentPackageError, diagnostic.Location?.ToLocation(), type, assembly,
+            $"{original} ({diagnostic.Descriptor.Id})");
+    }
+
+    /// <summary>
+    /// Reads the content types of the package assemblies named by <c>[ContentModel(Include = typeof(…))]</c>. Only the
+    /// named assemblies' own metadata is walked; an Include whose assembly has no <c>[assembly: ContentPackage]</c>, or
+    /// isn't a public type, is ARN0043.
+    /// </summary>
+    public static EquatableArray<TypeModel> ReadIncludedPackages(Compilation compilation, IReadOnlyList<ContentInclude> includes,
+        List<DiagnosticInfo> diagnostics)
+    {
+        var types = new List<TypeModel>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var allowed = new HashSet<string>(StringComparer.Ordinal) { compilation.Assembly.Name };
+        var packages = new List<(ContentInclude Include, IAssemblySymbol Assembly, PackageInfo Package)>();
+        foreach (var include in includes)
+        {
+            var location = include.Location?.ToLocation();
+            var included = compilation.SourceModule.ReferencedAssemblySymbols
+                .Where(a => a.Name == include.AssemblyName)
+                .Select(a => a.GetTypeByMetadataName(include.MetadataName))
+                .FirstOrDefault(t => t is not null)
+                ?? compilation.GetTypeByMetadataName(include.MetadataName);
+            if (included is null)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentModelInclude, location, include.TypeName,
+                    $"the type wasn't found in assembly '{include.AssemblyName}'"));
+                continue;
+            }
+            if (included.DeclaredAccessibility != Accessibility.Public)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentModelInclude, location, include.TypeName,
+                    $"it isn't public in assembly '{include.AssemblyName}'; Include names any public type of the package's assembly"));
+                continue;
+            }
+            var assembly = included.ContainingAssembly;
+            var package = ReadPackage(assembly, metadata: true);
+            if (package is null)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentModelInclude, location, include.TypeName,
+                    $"assembly '{assembly.Name}' has no [assembly: ContentPackage(\"…\")] attribute"));
+                continue;
+            }
+            if (!IsValidPackagePrefix(package.Prefix))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidContentModelInclude, location, include.TypeName,
+                    $"assembly '{assembly.Name}' declares the prefix '{package.Prefix}', which isn't a valid key (start with a lowercase letter, then letters and digits)"));
+                continue;
+            }
+            if (seen.Add(assembly.Name))
+            {
+                allowed.Add(assembly.Name);
+                packages.Add((include, assembly, package));
+            }
+        }
+        foreach (var (_, assembly, package) in packages)
+        {
+            foreach (var type in AllTypes(assembly.GlobalNamespace).OrderBy(t => MetadataName(t), StringComparer.Ordinal))
+            {
+                var attribute = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() is PageAttribute or EntryAttribute or ComponentAttribute or AssetAttribute);
+                if (attribute is null)
+                {
+                    continue;
+                }
+                types.Add(ParseType(type, attribute, compilation, builtIn: false, package: package, allowedAssemblies: allowed));
+            }
+        }
+        return types.ToEquatableArray();
+    }
+
+    private static IEnumerable<INamedTypeSymbol> AllTypes(INamespaceOrTypeSymbol container)
+    {
+        foreach (var member in container.GetMembers())
+        {
+            if (member is INamespaceSymbol ns)
+            {
+                foreach (var nested in AllTypes(ns))
+                {
+                    yield return nested;
+                }
+            }
+            else if (member is INamedTypeSymbol type)
+            {
+                yield return type;
+                if (type.TypeKind == TypeKind.Class || type.TypeKind == TypeKind.Struct)
+                {
+                    foreach (var nested in AllTypes(type))
+                    {
+                        yield return nested;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The rules a package's own build enforces on its types (docs/spec/04-schema.md#content-types-from-packages):
+    /// public types, members and constructors; no page types, starting content or computed values with a visibility.
+    /// </summary>
+    private static void CheckPackageType(INamedTypeSymbol type, PackageInfo package, List<DiagnosticInfo> diagnostics, Location? location)
+    {
+        if (type.DeclaredAccessibility != Accessibility.Public)
+        {
+            ReportPackage(diagnostics, location, type.Name, package,
+                "the type isn't public; the site's generated code uses it directly");
+        }
+        CheckPackageMembers(type, package, diagnostics, location);
+    }
+
+    private static void CheckPackageMembers(INamedTypeSymbol type, PackageInfo package, List<DiagnosticInfo> diagnostics, Location? location)
+    {
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (property.IsStatic || property.IsIndexer || property.Name == "EqualityContract" ||
+                    HasAttribute(property, "Aronia.ComputedAttribute") || property.GetMethod is null || property.SetMethod is null)
+                {
+                    continue;
+                }
+                if (property.DeclaredAccessibility != Accessibility.Public ||
+                    property.GetMethod.DeclaredAccessibility != Accessibility.Public ||
+                    property.SetMethod.DeclaredAccessibility != Accessibility.Public)
+                {
+                    ReportPackage(diagnostics, property.Locations.FirstOrDefault() ?? location, $"{type.Name}.{property.Name}", package,
+                        "the property and its setter must be public: the site's generated code reads and sets it");
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -920,7 +1177,10 @@ internal static class ModelParser
         ImmutableStack<string> ObjectPath,
         bool InComponent = false,
         Dictionary<string, EnumModel>? Enums = null,
-        bool Computed = false);
+        bool Computed = false,
+        HashSet<string>? AllowedAssemblies = null,
+        PackageInfo? Package = null,
+        string? DeclaringTypeName = null);
 
     private static FieldModel? ParseField(IPropertySymbol property, FieldContext context)
     {
@@ -968,7 +1228,7 @@ internal static class ModelParser
                 return null;
             }
             var itemMapped = MapScalar(item);
-            if (itemMapped is null && !context.Computed && IsPlainObject(item))
+            if (itemMapped is null && !context.Computed && IsPlainObject(item, context))
             {
                 // A list of plain objects: each item gets a key (like a component) when saved.
                 var itemObject = ParseObject((INamedTypeSymbol)item, location, context);
@@ -998,7 +1258,12 @@ internal static class ModelParser
                     .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.RenamedFromAttribute" && a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is string)
                     .Select(a => (string)a.ConstructorArguments[0].Value!)
                     .ToEquatableArray();
-                return new FieldModel(
+                if (HasAttribute(property, DefaultAttribute))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name,
+                        "a list of plain objects starts empty; it has no [Default]"));
+                }
+                var listModel = new FieldModel(
                     listKey, property.Name, "objects", null, "objects", Required: false, Nullable: false, ClrNullable: false,
                     FieldDefault.EmptyList, null, null, null, null, BuiltIn: false,
                     Localized: listLocalized,
@@ -1009,6 +1274,11 @@ internal static class ModelParser
                     Location: LocationInfo.From(location),
                     ItemType: CSharpNames.FullName(item),
                     Editor: listEditor.IsEmpty ? null : listEditor);
+                if (context.Package is { } listPackage)
+                {
+                    CheckPackageInitializer(property, listModel, context, listPackage, diagnostics);
+                }
+                return listModel;
             }
             if (itemMapped is null && item.TypeKind == TypeKind.Enum && item is INamedTypeSymbol itemEnum)
             {
@@ -1035,7 +1305,7 @@ internal static class ModelParser
         }
 
         ObjectModel? objectModel = null;
-        if (mapped is null && !context.Computed && IsPlainObject(type))
+        if (mapped is null && !context.Computed && IsPlainObject(type, context))
         {
             objectModel = ParseObject((INamedTypeSymbol)type, location, context);
             if (objectModel is null)
@@ -1095,7 +1365,7 @@ internal static class ModelParser
             {
                 var attributeClass = attribute.AttributeClass;
                 var attributeName = attributeClass?.ToDisplayString();
-                if (attributeName is "Aronia.SearchableAttribute" or "Aronia.FilterableAttribute" or "Aronia.SortableAttribute" or "Aronia.RetiredAttribute" or "Aronia.RenamedFromAttribute")
+                if (attributeName is "Aronia.SearchableAttribute" or "Aronia.FilterableAttribute" or "Aronia.SortableAttribute" or "Aronia.RetiredAttribute" or "Aronia.RenamedFromAttribute" or "Aronia.DefaultAttribute")
                 {
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
                         $"[{AttributeName(attributeClass!)}] doesn't apply to a computed value: it is never searched, filtered, sorted, retired or renamed"));
@@ -1136,12 +1406,33 @@ internal static class ModelParser
         var required = property.IsRequired;
         var nullable = clrNullable && !required;
         var fieldDefault = FieldDefault.None;
+        var defaultAttribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
+        if (defaultAttribute is not null && (required || clrNullable))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name,
+                required ? "a required field has no default" : "a nullable field's default is null"));
+        }
         if (!required && !clrNullable)
         {
-            var resolved = ResolveDefault(property, accessor, objectModel, enumName is not null && context.Enums is { } enums && enums.TryGetValue(enumName, out var enumModelForDefault) ? enumModelForDefault : null, context.Compilation);
+            var enumModelForDefault = enumName is not null && context.Enums is { } enums && enums.TryGetValue(enumName, out var foundEnum) ? foundEnum : null;
+            var resolved = ResolveDefault(property, accessor, objectModel, enumModelForDefault, context, kind, itemKind, itemAccessor, itemType, out var defaultProblem);
             if (resolved is null)
             {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NoDefault, location, property.Name));
+                if (defaultProblem is not null)
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.DefaultAttributeMisuse, location, property.Name, defaultProblem));
+                }
+                else if (context.Package is { } failedPackage &&
+                    property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().Any(s => s.Initializer?.Value is not null))
+                {
+                    var owner = context.DeclaringTypeName is { } declaringFailed ? $"{declaringFailed}.{property.Name}" : property.Name;
+                    ReportPackage(diagnostics, location, owner, failedPackage,
+                        "its initializer can't be read from a compiled assembly; use an empty value, 0, false, the first enum member, or [Default(…)]");
+                }
+                else
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NoDefault, location, property.Name));
+                }
                 return null;
             }
             fieldDefault = resolved;
@@ -1348,7 +1639,7 @@ internal static class ModelParser
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidKey, location, key));
         }
 
-        return new FieldModel(
+        var fieldModel = new FieldModel(
             key, property.Name, kind, kind == "text" ? textFormat : format, accessor, required, nullable, clrNullable, fieldDefault,
             maxLength, minLength, minimum, maximum, BuiltIn: false,
             Localized: localized,
@@ -1378,6 +1669,11 @@ internal static class ModelParser
             Editor: editor.IsEmpty ? null : editor,
             NoStega: noStega,
             Visibility: visibility.ToEquatableArray());
+        if (context.Package is { } package)
+        {
+            CheckPackageInitializer(property, fieldModel, context, package, diagnostics);
+        }
+        return fieldModel;
     }
 
     /// <summary>The permission a field's or a computed value's <c>[RequiresPermission&lt;T&gt;]</c> names, or null.</summary>
@@ -1621,15 +1917,25 @@ internal static class ModelParser
             }
             result.Add(new EnumMemberModel(key, member.Name, renamed.ToEquatableArray(), memberDisplay?.Name, LocationInfo.From(member.Locations.FirstOrDefault())));
         }
-        var model = new EnumModel(type.Name, fullName, result.ToEquatableArray(), LocationInfo.From(type.Locations.FirstOrDefault()));
+        if (context.Package is { } package && type.DeclaredAccessibility != Accessibility.Public)
+        {
+            ReportPackage(context.Diagnostics, usedAt, type.Name, package, "the enum type isn't public; the site's generated code uses it directly");
+        }
+        var model = new EnumModel(type.Name, fullName, result.ToEquatableArray(), LocationInfo.From(type.Locations.FirstOrDefault()),
+            context.Package is { Metadata: true } ? context.Package.AssemblyName : null);
         context.Enums?.Add(fullName, model);
         return model;
     }
 
-    /// <summary>A plain record declared in the model: a class or record from source that isn't a content or component type.</summary>
-    private static bool IsPlainObject(ITypeSymbol type) =>
+    /// <summary>Whether a type may be read: source types, and metadata types of the model's own assembly or a named package assembly.</summary>
+    private static bool IsReadable(ITypeSymbol type, FieldContext context) =>
+        type.Locations.Any(l => l.IsInSource) ||
+        (context.AllowedAssemblies is not null && type.ContainingAssembly is { } assembly && context.AllowedAssemblies.Contains(assembly.Name));
+
+    /// <summary>A plain record declared in the model: a class or record from source or a named package assembly that isn't a content or component type.</summary>
+    private static bool IsPlainObject(ITypeSymbol type, FieldContext context) =>
         type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsGenericType: false } named &&
-        named.Locations.Any(l => l.IsInSource) &&
+        IsReadable(named, context) &&
         !named.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() is PageAttribute or EntryAttribute or ComponentAttribute or AssetAttribute) &&
         !Implements(named, "Aronia.IEntry") && !Implements(named, "Aronia.IComponent");
 
@@ -1652,11 +1958,28 @@ internal static class ModelParser
                 "a plain object has no entries; put StartingContent on the entry or page type that holds it"));
         }
 
-        var constructible = !type.IsAbstract && !type.IsStatic &&
-            type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal);
+        var hasPublicParameterless = type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Accessibility.Public);
+        var hasAccessibleParameterless = type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal);
+        var constructible = !type.IsAbstract && !type.IsStatic && hasAccessibleParameterless;
+        if (context.Package is { } package)
+        {
+            if (type.DeclaredAccessibility != Accessibility.Public)
+            {
+                ReportPackage(context.Diagnostics, usedAt, type.Name, package, "the plain object type isn't public; the site's generated code uses it directly");
+            }
+            CheckPackageMembers(type, package, context.Diagnostics, type.Locations.FirstOrDefault());
+            if (!hasPublicParameterless)
+            {
+                ReportPackage(context.Diagnostics, usedAt, type.Name, package,
+                    "it needs a public parameterless constructor: the site's generated code constructs it");
+            }
+        }
         if (!constructible)
         {
-            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidObject, usedAt, type.Name, "it needs an accessible parameterless constructor and init or set accessors on its fields"));
+            if (context.Package is null)
+            {
+                context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidObject, usedAt, type.Name, "it needs an accessible parameterless constructor and init or set accessors on its fields"));
+            }
             return null;
         }
 
@@ -1672,7 +1995,7 @@ internal static class ModelParser
                 "it is a plain object; write mode lays out entry and page types"));
         }
 
-        var inner = context with { TypeLocalized = null, ObjectPath = context.ObjectPath.Push(fullName) };
+        var inner = context with { TypeLocalized = null, ObjectPath = context.ObjectPath.Push(fullName), DeclaringTypeName = type.Name };
         var fields = new List<FieldModel>();
         foreach (var property in FieldProperties(type))
         {
@@ -1681,14 +2004,40 @@ internal static class ModelParser
                 fields.Add(field);
             }
         }
-        var model = new ObjectModel(type.Name, fullName, fields.ToEquatableArray(), LocationInfo.From(type.Locations.FirstOrDefault()));
+        var model = new ObjectModel(type.Name, fullName, fields.ToEquatableArray(), LocationInfo.From(type.Locations.FirstOrDefault()),
+            context.Package is { Metadata: true } ? context.Package.AssemblyName : null);
         context.Objects[fullName] = model;
         return model;
     }
 
-    private static FieldDefault? ResolveDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel, Compilation compilation)
+    private static FieldDefault? ResolveDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel,
+        FieldContext context, string kind, string? itemKind, string? itemAccessor, string? itemType, out string? problem)
     {
+        problem = null;
+        var defaultAttribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == DefaultAttribute);
+        if (defaultAttribute is not null)
+        {
+            return ResolveDefaultAttribute(property, defaultAttribute, accessor, objectModel, enumModel, kind, itemKind, itemAccessor, out problem);
+        }
+
         var syntax = property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+        if (syntax is null && context.Package is { Metadata: true })
+        {
+            // A compiled assembly has no initializer to read: a package's build has already refused anything other than
+            // the canonical default (empty, zero, false or the first enum member), or [Default] was read above.
+            return accessor switch
+            {
+                "refs" or "components" or "list" => FieldDefault.EmptyList,
+                "string" or "slug" => new FieldDefault("string", ""),
+                "bool" => new FieldDefault("bool", "false"),
+                "int32" or "int64" or "double" => new FieldDefault("number", "0"),
+                "decimal" => new FieldDefault("decimal", "0"),
+                "enum" => enumModel?.Members.FirstOrDefault() is { } first ? new FieldDefault("enum", first.Key) : null,
+                "richText" => FieldDefault.EmptyRichText,
+                "object" => objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null,
+                _ => null,
+            };
+        }
         var initializer = syntax?.Initializer?.Value;
         if (syntax is null && accessor is "refs" or "components" or "list")
         {
@@ -1725,7 +2074,7 @@ internal static class ModelParser
             return isNew && objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null;
         }
 
-        var model = compilation.GetSemanticModel(initializer.SyntaxTree);
+        var model = context.Compilation.GetSemanticModel(initializer.SyntaxTree);
         var constant = model.GetConstantValue(initializer);
         if (constant.HasValue)
         {
@@ -1764,6 +2113,322 @@ internal static class ModelParser
             _ => null,
         };
     }
+
+    /// <summary>Reads a <c>[Default(…)]</c>: a scalar constant, or several values or an array for a list field.</summary>
+    private static FieldDefault? ResolveDefaultAttribute(IPropertySymbol property, AttributeData attribute, string accessor, ObjectModel? objectModel,
+        EnumModel? enumModel, string kind, string? itemKind, string? itemAccessor, out string? problem)
+    {
+        problem = null;
+        if (accessor == "object" || kind == "object" || kind == "objects" || accessor is "refs" or "components" or "ref" or "refs" or "component" or "components" or "richText")
+        {
+            problem = "this field has no constant default to give; plain objects start from their own fields' defaults, and rich text from RichText.Empty";
+            return null;
+        }
+        if (attribute.ConstructorArguments.Length != 1)
+        {
+            problem = "it needs one value";
+            return null;
+        }
+        var argument = attribute.ConstructorArguments[0];
+        if (accessor == "list")
+        {
+            var items = new List<FieldDefault>();
+            if (argument.Kind == TypedConstantKind.Array || argument.Type is IArrayTypeSymbol)
+            {
+                foreach (var element in argument.Values)
+                {
+                    if (DefaultFromConstant(element, itemAccessor ?? "", property.Type, enumModel, fromList: true, out var itemProblem) is not { } item)
+                    {
+                        problem = itemProblem ?? "one of its items has no default the manifest can record";
+                        return null;
+                    }
+                    items.Add(item);
+                }
+            }
+            else if (!argument.IsNull)
+            {
+                if (DefaultFromConstant(argument, itemAccessor ?? "", property.Type, enumModel, fromList: true, out var itemProblem) is not { } item)
+                {
+                    problem = itemProblem ?? "its value has no default the manifest can record";
+                    return null;
+                }
+                items.Add(item);
+            }
+            return FieldDefault.List(items.ToEquatableArray());
+        }
+        if (argument.Kind == TypedConstantKind.Array || argument.Type is IArrayTypeSymbol)
+        {
+            problem = "a list value is for a list field";
+            return null;
+        }
+        return DefaultFromConstant(argument, accessor, property.Type, enumModel, fromList: false, out problem);
+    }
+
+    private static FieldDefault? DefaultFromConstant(TypedConstant constant, string accessor, ITypeSymbol fieldType, EnumModel? enumModel, bool fromList, out string? problem)
+    {
+        problem = null;
+        if (constant.IsNull)
+        {
+            problem = "null isn't a default the manifest can record";
+            return null;
+        }
+        switch (accessor)
+        {
+            case "string" or "slug":
+                if (constant.Value is string text)
+                {
+                    return new FieldDefault("string", text);
+                }
+                problem = "a text field wants text";
+                return null;
+            case "bool":
+                if (constant.Value is bool flag)
+                {
+                    return new FieldDefault("bool", flag ? "true" : "false");
+                }
+                problem = "a boolean field wants true or false";
+                return null;
+            case "int32":
+                if (!TryInteger(constant.Value, out var intValue))
+                {
+                    problem = "a number field wants a whole number";
+                    return null;
+                }
+                if (intValue < int.MinValue || intValue > int.MaxValue)
+                {
+                    problem = "the value doesn't fit an int";
+                    return null;
+                }
+                return new FieldDefault("number", intValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            case "int64":
+                if (!TryInteger(constant.Value, out var longValue))
+                {
+                    problem = "a number field wants a whole number";
+                    return null;
+                }
+                return new FieldDefault("number", longValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            case "double":
+                if (!TryDouble(constant.Value, out var doubleValue) || double.IsNaN(doubleValue) || double.IsInfinity(doubleValue))
+                {
+                    problem = "a number field wants a finite number";
+                    return null;
+                }
+                return new FieldDefault("number", doubleValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            case "decimal":
+                decimal decimalValue;
+                if (constant.Value is string decimalText)
+                {
+                    if (!decimal.TryParse(decimalText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimalValue))
+                    {
+                        problem = "a decimal field wants a number such as \"1.5\"";
+                        return null;
+                    }
+                }
+                else if (!TryDecimal(constant.Value, out decimalValue))
+                {
+                    problem = "a decimal field wants a number";
+                    return null;
+                }
+                return new FieldDefault("decimal", FormatDecimal(decimalValue));
+            case "enum":
+                var enumType = EnumTypeOf(fieldType, fromList);
+                if (enumType is null)
+                {
+                    problem = "the enum type wasn't found";
+                    return null;
+                }
+                var members = enumType.GetMembers().OfType<IFieldSymbol>().Where(m => m.IsConst && m.HasConstantValue).ToList();
+                IFieldSymbol? member;
+                if (constant.Value is string memberName)
+                {
+                    member = members.FirstOrDefault(m => EnumMemberKey(m) == memberName || m.Name == memberName);
+                }
+                else
+                {
+                    var numeric = EnumValue(constant.Value);
+                    member = members.FirstOrDefault(m => EnumValue(m.ConstantValue) == numeric);
+                }
+                if (member is null)
+                {
+                    problem = "no member of the enum has that value";
+                    return null;
+                }
+                return new FieldDefault("enum", EnumMemberKey(member));
+            default:
+                problem = "this field kind has no [Default]";
+                return null;
+        }
+    }
+
+    private static ITypeSymbol? EnumTypeOf(ITypeSymbol type, bool fromList)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            type = nullable.TypeArguments[0];
+        }
+        if (fromList && type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } list)
+        {
+            type = list.TypeArguments[0];
+        }
+        return type.TypeKind == TypeKind.Enum ? type : null;
+    }
+
+    private static bool TryInteger(object? value, out long result)
+    {
+        switch (value)
+        {
+            case sbyte or byte or short or ushort or int or uint or long:
+                result = Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            case ulong u when u <= long.MaxValue:
+                result = (long)u;
+                return true;
+            case double d when !double.IsNaN(d) && !double.IsInfinity(d) && Math.Truncate(d) == d && d >= long.MinValue && d <= long.MaxValue:
+                result = (long)d;
+                return true;
+            case decimal m when Math.Truncate(m) == m && m >= long.MinValue && m <= long.MaxValue:
+                result = (long)m;
+                return true;
+            default:
+                result = 0;
+                return false;
+        }
+    }
+
+    private static bool TryDouble(object? value, out double result)
+    {
+        switch (value)
+        {
+            case sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal:
+                result = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            default:
+                result = 0;
+                return false;
+        }
+    }
+
+    private static bool TryDecimal(object? value, out decimal result)
+    {
+        switch (value)
+        {
+            case sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal:
+                try
+                {
+                    result = Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
+                    return true;
+                }
+                catch (OverflowException)
+                {
+                    break;
+                }
+            default:
+                break;
+        }
+        result = 0;
+        return false;
+    }
+
+    /// <summary>A package's build refuses an initializer it can't read from metadata, unless [Default] says the value.</summary>
+    private static void CheckPackageInitializer(IPropertySymbol property, FieldModel field, FieldContext context, PackageInfo package, List<DiagnosticInfo> diagnostics)
+    {
+        if (HasAttribute(property, DefaultAttribute))
+        {
+            return;
+        }
+        var syntax = property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+        if (syntax?.Initializer?.Value is not { } initializer)
+        {
+            return;
+        }
+        if (IsCanonicalPackageInitializer(property, field, initializer, context))
+        {
+            return;
+        }
+        var owner = context.DeclaringTypeName is { } declaring ? $"{declaring}.{property.Name}" : property.Name;
+        ReportPackage(diagnostics, property.Locations.FirstOrDefault(), owner, package,
+            "its initializer can't be read from a compiled assembly; use an empty value, 0, false, the first enum member, or [Default(…)]");
+    }
+
+    private static bool IsCanonicalPackageInitializer(IPropertySymbol property, FieldModel field, ExpressionSyntax initializer, FieldContext context)
+    {
+        var semantic = context.Compilation.GetSemanticModel(initializer.SyntaxTree);
+        var constant = semantic.GetConstantValue(initializer);
+        if (constant.HasValue && constant.Value is null)
+        {
+            return field.ClrNullable;
+        }
+        if (field.Kind is "objects" or "list" or "refs" or "components")
+        {
+            return IsEmptyList(initializer);
+        }
+        if (field.Kind == "richText")
+        {
+            var symbolName = semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString();
+            return symbolName == "Aronia.RichText.Empty" ||
+                (symbolName is { } generic && generic.StartsWith("Aronia.RichText<", StringComparison.Ordinal) && generic.EndsWith(">.Empty", StringComparison.Ordinal));
+        }
+        if (field.Kind == "object")
+        {
+            return initializer switch
+            {
+                ImplicitObjectCreationExpressionSyntax { Initializer: null, ArgumentList.Arguments.Count: 0 } => true,
+                ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
+                _ => false,
+            };
+        }
+        if (field.Kind == "boolean")
+        {
+            return constant.HasValue && constant.Value is false;
+        }
+        if (field.Kind is "text" or "slug")
+        {
+            if (constant.HasValue && constant.Value is string text)
+            {
+                return text.Length == 0;
+            }
+            return semantic.GetSymbolInfo(initializer).Symbol?.ToDisplayString() == "string.Empty";
+        }
+        if (field.Kind == "number")
+        {
+            if (!constant.HasValue || constant.Value is null)
+            {
+                return false;
+            }
+            return TryDouble(constant.Value, out var number) && number == 0;
+        }
+        if (field.Kind == "decimal")
+        {
+            if (!constant.HasValue || constant.Value is null)
+            {
+                return false;
+            }
+            return TryDecimal(constant.Value, out var decimalValue) && decimalValue == 0;
+        }
+        if (field.Kind == "enum")
+        {
+            if (!constant.HasValue || constant.Value is null)
+            {
+                return false;
+            }
+            var enumType = EnumTypeOf(property.Type, fromList: false);
+            var first = enumType?.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(m => m.IsConst && m.HasConstantValue);
+            return first is not null && EnumValue(first.ConstantValue) == EnumValue(constant.Value);
+        }
+        return false;
+    }
+
+    private static bool IsEmptyList(ExpressionSyntax initializer) => initializer switch
+    {
+        CollectionExpressionSyntax { Elements.Count: 0 } => true,
+        ImplicitObjectCreationExpressionSyntax { Initializer: null, ArgumentList.Arguments.Count: 0 } => true,
+        ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
+        ArrayCreationExpressionSyntax creation => creation.Initializer is null &&
+            creation.Type.RankSpecifiers.FirstOrDefault()?.Sizes.Count == 1 &&
+            creation.Type.RankSpecifiers.FirstOrDefault()!.Sizes[0] is LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NumericLiteralExpression } literal &&
+            literal.Token.Value is 0,
+        _ => false,
+    };
 
     /// <summary>A decimal in the wire's canonical form: invariant culture, no exponent, no trailing zeros.</summary>
     internal static string FormatDecimal(decimal value) =>

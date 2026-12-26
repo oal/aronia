@@ -43,6 +43,9 @@ ARN0039 | Aronia.Model | Error | Write mode doesn't apply
 ARN0040 | Aronia.Model | Warning | A retired field or type is still needed
 ARN0041 | Aronia.Model | Warning | A computed value has no rule where a field it reads has one
 ARN0042 | Aronia.Model | Error | Invalid starting content
+ARN0043 | Aronia.Model | Error | Invalid content model include
+ARN0044 | Aronia.Model | Error | Content package error
+ARN0045 | Aronia.Model | Error | Default attribute doesn't apply
 ARN0101 | Aronia.Catalog | Error | Operation has no handler
 ARN0102 | Aronia.Catalog | Error | Operation has more than one handler
 ARN0103 | Aronia.Catalog | Error | Two operations share a name
