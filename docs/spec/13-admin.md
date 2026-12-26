@@ -352,8 +352,9 @@ spark, or a neutral *Shared draft*), the type, the locale switcher, Translate, w
 agent as its spark) and, at its end, the amber "{n} problems to fix", which opens the Problems tab. **The form** takes
 M16's look: flat sections, hairline fields with 6 px radii, a red asterisk after the label of a required field and
 a small grey globe after an invariant one's (both explained by a one-line legend above the form, and said in the field's
-description for screen readers; in a locale other than the site's first, focusing an invariant field says a change
-reaches every locale), help text, the slug in a box with the page's place before it (host and parent
+description for screen readers; in a locale other than the site's first, a writable invariant field's globe has
+"Shared by all languages" beside it), help text, the
+slug in a box with the page's place before it (host and parent
 path, hidden from screen readers), the conflict and conflict-marker boxes in amber with the two values side by side
 (stacked in a column under 560 px: the inspector), and leases as neutral notes (an agent's by its spark and name, no
 tinted box). In a changeset, top fields the changeset changes are marked "Changed in {changeset}" in its colour, from
@@ -448,6 +449,15 @@ Required fields and constraints are marked from the manifest; they are hints, an
 
 Invariant fields carry a mark saying they are shared by every locale (the globe above), and editing one in any locale's
 form changes the invariant part.
+
+*As built (#741)*: in a locale other than the site's first, a writable shared field shows "Shared by all languages"
+beside the globe in the field's head, always, so focusing the field moves nothing and one click opens its control. The
+full sentence ("a change here changes every language") is the globe's title and the field's description for screen
+readers. The words take what is left of the head's one line: where they don't fit, and in write mode's empty
+picture place, whose own name is centred beside its marks, the globe is shown alone. In the single-field
+surface, which has no label before the globe, another language than the default shows the whole sentence beside it,
+and the default one "Shared by all languages". `firstClickFlow` in `scripts/admin-shots.mjs` clicks once with a real
+mouse at the centre and bottom edge of controls in shared fields.
 
 *As built (typing with many fields)*: a field's row (`FieldRow`) and a list's item (`ListItem`) are memoised, so a key
 press renders only the row it changes and what depends on it (the heading, slug, counts, state, preview and warnings),
@@ -813,6 +823,13 @@ dry run's confirm token to an `onConfirmToken` callback (`@aronia-cms/client/aut
 Restore and resolving a marker go through `EditorSession.serverWrite`: what was typed is written first, no batch goes
 out while the operation runs (with `baseRevision`, the revision the form saw), and then the draft is read again with
 anything typed meanwhile rebased on it, as on any newer state (the property test's `own` command writes this way).
+*Since #737*: the Versions tab asks `entries.versions` by the entry id alone. Only when that answers `not_found` does
+it ask again with the form's target changeset, inside the same query, so no error shows in between; the layer that
+answered the first page serves the following pages. An entry that exists outside the changeset, including one created
+in a changeset that has since been published, is answered by the first call, so the changeset's checkpoint filter
+never hides its shared versions. `entries.diff` and `entries.restoreVersion` already take the target changeset;
+`entries.events` and `entries.getVersion` find an entry created in a changeset on their own.
+
 **Conflict markers** are read with the entry (`entries.get` gives `sys.conflicts` since M12-B) and after every write;
 each shows on its top-level field with the value before both changes (`entries.getVersion` of the marker's base),
 the published value and this draft's, and **Keep this draft's** / **Take the published** (`drafts.resolveConflicts`);

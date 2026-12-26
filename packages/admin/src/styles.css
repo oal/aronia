@@ -3145,32 +3145,30 @@ table.list tbody tr:hover td {
   width: 14px;
   height: 14px;
 }
-/* Shared by all languages: a small grey globe after the label (its words for screen readers and on hover). */
+/* Shared by all languages: a small grey globe after the label and, in a locale other than the site's first on a
+   writable field, the short words beside it. It takes what is left of the head's line, never a line of its own: where
+   the words don't fit they wrap under the globe, out of sight, and the globe stays alone. */
 .field-shared {
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-content: flex-start;
   align-self: center;
+  column-gap: 6px;
+  min-width: 16px;
+  max-width: max-content;
+  height: 16px;
+  overflow: hidden;
   color: var(--text-3);
+  font-size: var(--text-xs);
 }
 .field-shared .icon {
   width: 16px;
   height: 16px;
 }
-/* In a language other than the site's first, focusing a shared field says what a change does. */
-.field-shared-hint {
-  display: none;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--text-sm);
-}
-.field-shared-hint .icon {
-  width: 15px;
-  height: 15px;
-  color: var(--text-3);
-}
-.form-field:focus-within > .field-shared-hint {
-  display: flex;
+.field-shared-text {
+  line-height: 16px;
+  white-space: nowrap;
 }
 /* Required: an asterisk after the label, explained by the legend above the form. */
 .field-required-mark {
@@ -5576,6 +5574,10 @@ a.editor-layer:hover {
   right: var(--space-3);
   z-index: 1;
 }
+/* The box's own name is centred beside that corner, so the globe stands there without its words. */
+.write-doc .form-field-place.form-field-unlabelled:has(.asset-editor-empty) > .form-field-head .field-shared-text {
+  display: none;
+}
 /* A picture's place, empty: what it is, large and dashed, with the ways to fill it. */
 .asset-editor-place.asset-editor-empty {
   display: grid;
@@ -7034,12 +7036,20 @@ a.published-entry-title:hover {
 .field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head:not(:has(.field-shared, .field-visibility, .field-readonly)) {
   position: absolute;
 }
-/* Without the label before it, the globe says what it means. */
+/* Without the label before it, the globe says what it means: the whole sentence, never the short words too. */
 .field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-shared {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  max-width: none;
+  height: auto;
+  overflow: visible;
   color: var(--text-2);
   font-size: var(--text-xs);
+}
+.field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-shared > .field-shared-text {
+  display: none;
 }
 .field-surface-rows[data-one] > .form-fields > div > .form-field > .form-field-head > .field-shared > .visually-hidden {
   position: static !important;
@@ -7050,9 +7060,6 @@ a.published-entry-title:hover {
   clip: auto;
   clip-path: none;
   white-space: normal;
-}
-.field-surface-rows[data-one] > .form-fields > div > .form-field > .field-shared-hint {
-  display: none;
 }
 .field-surface-foot {
   display: flex;

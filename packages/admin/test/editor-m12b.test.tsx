@@ -2,6 +2,7 @@
 // a diff and Restore, Discard, conflict markers, the picker's Create new, and the working-in switch. The editor holds no
 // rules; these check what it sends (dry runs first, confirm tokens, base revisions) and how it shows what comes back.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
@@ -311,6 +312,120 @@ describe("history in a changeset", () => {
     await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     expect(await within(await screen.findByTestId("history-diff")).findByText("Ingrid Berg")).toBeTruthy();
+    // The entry wasn't created in the changeset: its versions are asked by id alone, so shared versions aren't filtered out.
+    expect(calls(h, "GET", `${BASE}/entries/${ID}/versions`).map((c) => url(c).searchParams.get("changeset"))).toEqual([null]);
+  });
+
+  it("finds an entry created in the changeset by asking again with it after not_found, and pages in the layer that answered", async () => {
+    const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ec2";
+    const asked: { changeset: string | null; cursor: string | null }[] = [];
+    const notFound = { status: 404, body: { type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "entry", detail: "There is no entry.", hint: null, fix: null, errors: [] } };
+    const h = host((call) => {
+      const path = pathOf(call);
+      // The cached changeset view doesn't know about the entry that was just created in it: the drawer must not rely
+      // on it.
+      if (path === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, title: "Spring", description: null, kind: "named", state: "open", contentHash: "h", version: 1, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "ola@example.com", client: null, name: null }, entries: [] } };
+      if (path === `${BASE}/entries/${ID}/versions`) {
+        const changeset = url(call).searchParams.get("changeset");
+        const cursor = url(call).searchParams.get("cursor");
+        asked.push({ changeset, cursor });
+        // The entry exists only in the changeset's layer.
+        if (changeset !== CS) return notFound;
+        if (cursor === "cursor-2") {
+          return {
+            status: 200,
+            body: {
+              items: [{ id: "v-0", number: 0, locale: "en", kind: "checkpoint", reason: "save", note: null, changeset: null, actor: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, createdAt: "2026-11-01T08:00:00Z", parents: [], current: false }],
+              next: null,
+            },
+          };
+        }
+        return { status: 200, body: { items: (VERSIONS as { items: Json[] }).items, next: "cursor-2" } };
+      }
+      if (path === `${BASE}/entries/${ID}/diff`) return { status: 200, body: { entry: ID, type: "article", from: "published", to: "draft", parts: [] } };
+      return undefined;
+    });
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const drawer = await screen.findByTestId("history");
+    const list = await within(drawer).findByTestId("history-versions");
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    // The first question is by id alone; only its not_found was followed by the changeset.
+    expect(asked).toEqual([
+      { changeset: null, cursor: null },
+      { changeset: CS, cursor: null },
+    ]);
+    expect(within(drawer).queryByText("There is no entry.")).toBeNull();
+    // The next page stays in the layer that answered the first one.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(3));
+    expect(asked).toEqual([
+      { changeset: null, cursor: null },
+      { changeset: CS, cursor: null },
+      { changeset: CS, cursor: "cursor-2" },
+    ]);
+  });
+
+  it("asks by id again when the first page is refetched, so a changeset published while the drawer is open shows the entry's versions", async () => {
+    const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ec4";
+    const asked: { changeset: string | null; cursor: string | null }[] = [];
+    let published = false;
+    const notFound = { status: 404, body: { type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "entry", detail: "There is no entry.", hint: null, fix: null, errors: [] } };
+    const h = host((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/entries/${ID}/versions`) {
+        const changeset = url(call).searchParams.get("changeset");
+        const cursor = url(call).searchParams.get("cursor");
+        asked.push({ changeset, cursor });
+        if (changeset === null) return published ? { status: 200, body: VERSIONS } : notFound;
+        // Once published, the changeset's own checkpoint filter holds nothing for this entry.
+        return published ? { status: 200, body: { items: [], next: null } } : { status: 200, body: VERSIONS };
+      }
+      if (path === `${BASE}/entries/${ID}/diff`) return { status: 200, body: { entry: ID, type: "article", from: "published", to: "draft", parts: [] } };
+      return undefined;
+    });
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const drawer = await screen.findByTestId("history");
+    const list = await within(drawer).findByTestId("history-versions");
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    expect(asked).toEqual([
+      { changeset: null, cursor: null },
+      { changeset: CS, cursor: null },
+    ]);
+    // The changeset is published while the drawer is open; the window coming back refetches the first page.
+    published = true;
+    act(() => focusManager.setFocused(true));
+    await waitFor(() => expect(asked).toEqual([
+      { changeset: null, cursor: null },
+      { changeset: CS, cursor: null },
+      { changeset: null, cursor: null },
+    ]));
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    expect(within(drawer).queryByText("No versions yet")).toBeNull();
+  });
+
+  it("asks entries.versions by id alone when the entry exists outside the changeset, even if the changeset says it created it", async () => {
+    const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ec3";
+    const asked: (string | null)[] = [];
+    const h = host((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/changesets/${CS}`) {
+        return { status: 200, body: { id: CS, title: "Spring", description: null, kind: "named", state: "published", contentHash: "h", version: 1, conflicts: 0, publishAt: null, publishedAt: "2026-11-29T09:00:00Z", owner: { kind: "user", id: "ola@example.com", client: null, name: null }, entries: [{ id: ID, type: "article", title: "Hello", created: true, parts: [], changes: [] }] } };
+      }
+      if (path === `${BASE}/entries/${ID}/versions`) {
+        asked.push(url(call).searchParams.get("changeset"));
+        return { status: 200, body: VERSIONS };
+      }
+      if (path === `${BASE}/entries/${ID}/diff`) return { status: 200, body: { entry: ID, type: "article", from: "published", to: "draft", parts: [] } };
+      return undefined;
+    });
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const list = await within(await screen.findByTestId("history")).findByTestId("history-versions");
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    // The entry is found by id alone, so the changeset's checkpoint filter never hides its shared versions.
+    expect(asked).toEqual([null]);
   });
 });
 

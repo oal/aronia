@@ -160,8 +160,8 @@ describe("the entry editor's form", () => {
     expect(within(screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).getByText("*")).toBeTruthy();
     expect(document.querySelector(".form-legend")?.textContent).toBe("* Required Shared by all languages");
     expect(screen.queryByText("Optional")).toBeNull();
-    // In the site's first language, focusing a shared field adds nothing.
-    expect(publishedRow.querySelector(".field-shared-hint")).toBeNull();
+    // In the site's first language, a shared field has no focus hint.
+    expect(publishedRow.querySelector(".field-shared-text")).toBeNull();
     expect(screen.queryByText("secret")).toBeNull();
     // Computed and rich text are shown, not edited.
     expect(screen.getByLabelText("Reading time")).toHaveProperty("readOnly", true);
@@ -246,13 +246,16 @@ describe("the entry editor's form", () => {
     await open(fake, `/admin/entries/${ID}?locale=nb`);
     const publishedOn = screen.getByLabelText("Published on");
     const row = publishedOn.closest("[data-path]") as HTMLElement;
-    // Once the site's languages are read (its first is English).
-    await waitFor(() => expect(row.querySelector(".field-shared-hint")?.textContent).toBe("Shared by all languages: a change here changes every language."));
-    expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain(
-      "Shared by all languages: a change here changes every language.",
-    );
+    // Once the site's languages are read (its first is English): the short words sit beside the globe in the field's
+    // head, and the full sentence is the globe's title and the field's description. The layout is held by
+    // firstClickFlow in the browser.
+    const shared = "Shared by all languages: a change here changes every language.";
+    await waitFor(() => expect(row.querySelector(".field-shared-text")?.textContent).toBe("Shared by all languages"));
+    expect(within(row).getByTestId("field-shared").getAttribute("title")).toBe(shared);
+    expect(row.querySelector(".field-shared .visually-hidden")?.textContent).toBe(shared);
+    expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain(shared);
     // Only shared fields carry it.
-    expect((screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).querySelector(".field-shared-hint")).toBeNull();
+    expect((screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).querySelector(".field-shared-text")).toBeNull();
     expect(await axeViolations()).toEqual([]);
   });
 
