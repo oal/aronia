@@ -759,7 +759,7 @@ step's parent path is looked up in the moved page's own site, since only that si
 may be left out; an unknown one, or one the actor doesn't read, is refused as a `create` step's is, and one that isn't the
 page's is refused (`usage`/`badInput`, `/steps/{i}/site`). A target (`set`, `move`, `delete`, `unpublish`, `parent`, `after`,
 `before`) is an id or an object, and its `$key`, `id`, `path` and `locale` are texts: a value of another type is refused with a
-pointer to it (`usage`/`badInput`; `plans.check` lists it). A `null` `locale` is one left out. `{ "$key": "…" }`
+pointer to it (`usage`/`badInput`; `plans.check` lists it), and so are an empty `path` and a name starting with `$` among a step's `fields`. A `null` `locale` is one left out. `{ "$key": "…" }`
 anywhere in field values is the id `UUIDv5(namespace, key)`, or the `id` of the create step that gives the key one
 too (an entry made elsewhere, kept in a seed under a key; one key with two ids is `usage`/`badInput`); `{ "$markdown": "…" }` with inline Markdown goes to the
 rich-text field, which converts it (M5-A), and `{ "$html": "…" }` with inline HTML goes to it too (converted by the

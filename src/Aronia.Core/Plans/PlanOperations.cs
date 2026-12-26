@@ -53,8 +53,8 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
                 var keys = name == "parent" ? ParentKeys : TargetKeys;
                 foreach (var unknown in (target as JsonObject)?.Select(p => p.Key).Where(k => !keys.Contains(k, StringComparer.Ordinal)) ?? [])
                 {
-                    yield return new ProblemError($"/plan/steps/{index}/{name}/{InputBinding.Escape(unknown)}", "badInput",
-                        $"'{unknown}' isn't a property of step {index}'s {name} (properties: {string.Join(", ", keys)})" +
+                    yield return new ProblemError($"/plan/steps/{index}/{name}/{InputBinding.Segment(unknown)}", "badInput",
+                        $"'{InputBinding.Shorten(unknown)}' isn't a property of step {index}'s {name} (properties: {string.Join(", ", keys)})" +
                         (unknown == "locale" ? $"; locale goes beside {name}, in the step" : ""));
                 }
                 foreach (var error in WrongTypes(target, keys, $"/plan/steps/{index}/{name}", $"Step {index}'s {name}"))
@@ -62,8 +62,16 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
                     yield return error;
                 }
             }
+            // "$key", "$asset", "$markdown" and "$html" stand for a field's value, never for all of a step's fields.
+            foreach (var directive in step.Fields?.Select(p => p.Key).Where(IsDirective) ?? [])
+            {
+                yield return new ProblemError($"/plan/steps/{index}/fields/{InputBinding.Segment(directive)}", "badInput",
+                    $"'{InputBinding.Shorten(directive)}' isn't a field: step {index}'s fields are given by name, and a name starting with '$' goes in a field's value");
+            }
         }
     }
+
+    internal static bool IsDirective(string field) => field.StartsWith('$');
 
     /// <summary>A target is an id or an object, and what it names its entry by is a text. A <c>null</c> locale is one left out.</summary>
     private static IEnumerable<ProblemError> WrongTypes(JsonNode? target, string[] keys, string pointer, string named)
@@ -75,6 +83,10 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
                 if (o.TryGetPropertyValue(key, out var value) && !PlanExecutor.TryString(value, out _) && (value is not null || key != "locale"))
                 {
                     yield return new ProblemError($"{pointer}/{key}", "badInput", $"{named} {key} must be string, not {InputBinding.KindOf(value)}");
+                }
+                else if (key == "path" && PlanExecutor.TryString(value, out var path) && path.Length == 0)
+                {
+                    yield return new ProblemError($"{pointer}/{key}", "badInput", $"{named} {key} can't be empty: the site's front page is '/'");
                 }
             }
         }
@@ -1433,7 +1445,7 @@ internal static class PlanExecutor
     }
 
     private static ProblemException BadTarget(JsonNode node) =>
-        Fail.Usage(UsageReason.BadRef, $"'{node.ToJsonString()}' isn't a target: use {{ \"$key\": \"…\" }}, {{ \"id\": \"…\" }} or an id.");
+        Fail.Usage(UsageReason.BadRef, $"'{InputBinding.Shorten(node.ToJsonString())}' isn't a target: use {{ \"$key\": \"…\" }}, {{ \"id\": \"…\" }} or an id.");
 
     /// <summary>A step's target: <c>{ "$key": "…" }</c>, <c>{ "id": "…" }</c> or an id.</summary>
     internal static Guid Target(JsonNode node, Func<string, Guid> idOf) => node switch
@@ -1458,14 +1470,14 @@ internal static class PlanExecutor
             var site = (siteId is not null ? ctx.Schema.FindSite(siteId) : null)
                 ?? ctx.Registry.ServedSites.FirstOrDefault(s => ctx.Actor.ReadsSite(s.Id))
                 ?? ctx.Registry.ServedSites.FirstOrDefault() ?? ctx.Schema.Sites[0];
-            var normalized = RoutePaths.Normalize(path) ?? path;
+            var normalized = RoutePaths.Normalize(path);
             var named = (string?)o["locale"];
             var holders = new List<Guid>();
-            IEnumerable<string> locales = !ctx.Actor.ReadsSite(site.Id) ? []
+            IEnumerable<string> locales = normalized is null || !ctx.Actor.ReadsSite(site.Id) ? []
                 : named is not null && !site.PathsNameLocale ? [named] : site.LocalesOfPath(normalized);
             foreach (var locale in locales)
             {
-                if ((await ctx.Content.FindRouteHoldersAsync(site.Id, locale, normalized, ct).ConfigureAwait(false)).FirstOrDefault() is { } holder && !holders.Contains(holder.EntryId))
+                if ((await ctx.Content.FindRouteHoldersAsync(site.Id, locale, normalized!, ct).ConfigureAwait(false)).FirstOrDefault() is { } holder && !holders.Contains(holder.EntryId))
                 {
                     holders.Add(holder.EntryId);
                 }
@@ -1473,8 +1485,8 @@ internal static class PlanExecutor
             return holders.Count switch
             {
                 1 => holders[0],
-                0 => throw Fail.NotFound(NotFoundReason.Route, $"No page is published at '{path}' in '{site.Id}'."),
-                _ => throw Fail.Usage(UsageReason.BadRef, $"'{path}' is a page in several locales of '{site.Id}'.", "Name the locale beside the path: { path, locale }."),
+                0 => throw Fail.NotFound(NotFoundReason.Route, $"No page is published at '{InputBinding.Shorten(path)}' in '{site.Id}'."),
+                _ => throw Fail.Usage(UsageReason.BadRef, $"'{InputBinding.Shorten(path)}' is a page in several locales of '{site.Id}'.", "Name the locale beside the path: { path, locale }."),
             };
         }
         return Target(step.Parent!, idOf);
@@ -1525,14 +1537,14 @@ internal static class PlanExecutor
             case JsonObject o when o.Count == 1 && o["$key"] is { } keyNode:
                 if (!TryString(keyNode, out var key))
                 {
-                    throw Fail.Usage(UsageReason.BadRef, $"'{o.ToJsonString()}' isn't a key reference: \"$key\" takes a plan key (a string).");
+                    throw Fail.Usage(UsageReason.BadRef, $"'{InputBinding.Shorten(o.ToJsonString())}' isn't a key reference: \"$key\" takes a plan key (a string).");
                 }
                 return JsonValue.Create(idOf(key).ToString());
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue escaping && escaping.TryGetValue<string>(out var path) && IsEscapingFileReference(path):
-                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{path}' must be a relative path inside the plan's folder.",
+                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{InputBinding.Shorten(path)}' must be a relative path inside the plan's folder.",
                     "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/hello.md). For Markdown that is literally such a path, write \\@ instead of @.");
             case JsonObject o when o.Count == 1 && o["$html"] is JsonValue escapingHtml && escapingHtml.TryGetValue<string>(out var htmlPath) && IsEscapingHtmlFileReference(htmlPath):
-                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{htmlPath}' must be a relative path inside the plan's folder.",
+                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{InputBinding.Shorten(htmlPath)}' must be a relative path inside the plan's folder.",
                     "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/page.html).");
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
                 // Markdown for a rich-text field: the field's normaliser converts it (Aronia.Content.Markdown), its key
@@ -1545,7 +1557,7 @@ internal static class PlanExecutor
             case JsonObject o:
                 if (o.Select(p => p.Key).FirstOrDefault(k => k.StartsWith('$')) is { } directive)
                 {
-                    throw Fail.Usage(UsageReason.NotSupported, $"The plan directive '{directive}' isn't supported here (files, '@path', are read by the CLI's plan apply, M5).");
+                    throw Fail.Usage(UsageReason.NotSupported, $"The plan directive '{InputBinding.Shorten(directive)}' isn't supported here (files, '@path', are read by the CLI's plan apply, M5).");
                 }
                 var copy = new JsonObject();
                 foreach (var (k, v) in o)

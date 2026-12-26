@@ -295,7 +295,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
     }
 
     internal static ProblemException UnservedSite(OperationContext ctx, string site) =>
-        Fail.Usage(UsageReason.BadInput, $"This host doesn't serve a site '{site}'.", $"The sites are: {ctx.ServedSiteIds}.");
+        Fail.Usage(UsageReason.BadInput, $"This host doesn't serve a site '{InputBinding.Shorten(site)}'.", $"The sites are: {ctx.ServedSiteIds}.");
 
     private static string? ResolveSite(OperationContext ctx, string? named, bool isPage)
     {

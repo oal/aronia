@@ -302,9 +302,9 @@ public static class InputBinding
     }
 
     /// <summary>Text from the input as an error repeats it: an error is about the size of what it says, not of what was sent.</summary>
-    private static string Shorten(string text) => text.Length <= 200 ? text : text[..(char.IsHighSurrogate(text[199]) ? 199 : 200)] + "…";
+    internal static string Shorten(string text) => text.Length <= 200 ? text : text[..(char.IsHighSurrogate(text[199]) ? 199 : 200)] + "…";
 
-    private static string Segment(string name) => Escape(Shorten(name));
+    internal static string Segment(string name) => Escape(Shorten(name));
 
     /// <summary>
     /// The string values in <paramref name="value"/> at entry reference positions of <paramref name="schema"/> (a

@@ -1456,6 +1456,11 @@ internal sealed class PlanChecker
         foreach (var (key, value) in step.Fields)
         {
             Visit();
+            if (!asset && ApplyPlan.IsDirective(key))
+            {
+                // Refused with the step's targets (ApplyPlan.Validate).
+                continue;
+            }
             var top = EntryWrites.TopField(key);
             if (!byTop.TryGetValue(top, out var at))
             {

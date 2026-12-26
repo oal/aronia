@@ -119,6 +119,83 @@ public sealed class PlanInputTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_empty_parent_path_and_a_directive_for_all_of_a_steps_fields_are_refused(bool inChunks)
+    {
+        await using var host = await StartAsync(inChunks);
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("page", site: "main", parent: home));
+        var sha = new string('a', 64);
+
+        var cases = new List<(string Pointer, JsonObject Step)>
+        {
+            ("/parent/path", new() { ["move"] = page, ["parent"] = new JsonObject { ["path"] = "" } }),
+            ("/parent/path", Page("made", parent: new JsonObject { ["path"] = "" })),
+        };
+        foreach (var (name, value) in new (string, JsonNode)[]
+        {
+            ("$key", "x"), ("$markdown", "x"), ("$html", "x"), ("$asset", new JsonObject { ["sha256"] = sha, ["name"] = "a.png" }), ("$other", 5),
+        })
+        {
+            JsonObject Fields() => new() { [name] = value.DeepClone() };
+            cases.Add(($"/fields/{name}", new() { ["set"] = page, ["fields"] = Fields() }));
+            cases.Add(($"/fields/{name}", new() { ["create"] = "landingPage", ["key"] = "made", ["site"] = "main", ["fields"] = Fields() }));
+            cases.Add(($"/fields/{name}", new() { ["move"] = page, ["fields"] = Fields() }));
+            cases.Add(($"/fields/{name}", new() { ["delete"] = page, ["fields"] = Fields() }));
+        }
+
+        var wrong = new List<string>();
+        var index = inChunks ? 1 : 0;
+        foreach (var (pointer, step) in cases)
+        {
+            JsonArray Steps() => inChunks ? [Page("first"), step.DeepClone()] : [step.DeepClone()];
+            foreach (var path in inChunks ? new[] { "plans/apply" } : ["plans/apply?dryRun=true", "plans/apply"])
+            {
+                var reply = await host.Authoring.PostJson(path, Plan(Steps()));
+                if (reply.Status != HttpStatusCode.BadRequest || (string?)reply.Json["errors"]?[0]?["pointer"] != $"/plan/steps/{index}{pointer}")
+                {
+                    wrong.Add($"{step.ToJsonString()}, {path}: {(int)reply.Status} {reply.Json.ToJsonString()}");
+                }
+            }
+            var check = (await host.Authoring.PostJson("plans/check", Plan(Steps()))).Expect(HttpStatusCode.OK).Json;
+            if (check["problems"]!.AsArray().Count(p => (string?)p!["path"] == $"/steps/{index}{pointer}") != 1)
+            {
+                wrong.Add($"{step.ToJsonString()}, check: {check["problems"]!.ToJsonString()}");
+            }
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count}: " + string.Join(Environment.NewLine, wrong.Take(20)));
+    }
+
+    [Fact]
+    public async Task A_refusal_quotes_no_more_than_the_start_of_a_long_text()
+    {
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("page", site: "main", parent: home));
+        var text = new string('x', 100_000);
+        foreach (var step in new JsonObject[]
+        {
+            new() { ["move"] = page, ["site"] = text },
+            Page("made", site: text),
+            new() { ["move"] = page, ["parent"] = new JsonObject { ["path"] = "/" + text } },
+            new() { ["move"] = page, ["parent"] = new JsonObject { ["path"] = "/", ["locale"] = text } },
+            new() { ["move"] = page, ["parent"] = new JsonObject { ["id"] = text } },
+            new() { ["move"] = page, ["parent"] = new JsonObject { [text] = "x" } },
+            new() { ["delete"] = text },
+            new() { ["set"] = page, ["fields"] = new JsonObject { ["$" + text] = "x" } },
+        })
+        {
+            foreach (var path in new[] { "plans/apply?dryRun=true", "plans/apply", "plans/check" })
+            {
+                var reply = await host.Authoring.PostJson(path, Plan([step.DeepClone()]));
+                Assert.True((int)reply.Status < 500, path);
+                Assert.InRange(reply.Json.ToJsonString().Length, 1, 8_000);
+            }
+        }
+    }
+
+    [Theory]
     [InlineData("5")]
     [InlineData("true")]
     [InlineData("[]")]
