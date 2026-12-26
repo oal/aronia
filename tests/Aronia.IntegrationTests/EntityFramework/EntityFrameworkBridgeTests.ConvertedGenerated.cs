@@ -490,10 +490,11 @@ public sealed partial class EntityFrameworkBridgeTests
                 outcome = works ? "REFUSED" : "refused";
                 detail = thrown.Message;
             }
-            // EF Core's own refusal to translate is loud too.
+            // EF Core's own refusal to translate is loud too. It never translates a union of a field and a constant.
             catch (InvalidOperationException thrown)
             {
-                outcome = works ? "THREW" : "refused by EF Core";
+                outcome = works && !thrown.Message.StartsWith("Unable to translate set operations", StringComparison.Ordinal)
+                    ? "THREW" : "refused by EF Core";
                 detail = thrown.Message;
             }
             catch (Exception thrown)
@@ -504,8 +505,8 @@ public sealed partial class EntityFrameworkBridgeTests
             if (outcome is "WRONG" or "THREW" or "REFUSED")
             {
                 // Its syntax error for a list of nulls (NULL IN ()) is loud, and its own too.
-                // Wrong before the bridge guarded converters too: EF Core's mapping for variables alone isn't seen.
-                if (outcome == "WRONG" && type == typeof(decimal) && (Loose(a.Body) || Loose(b.Body)))
+                // On Postgres EF Core's mapping for variables alone isn't seen, on main neither; SQLite refuses it.
+                if (postgres && outcome == "WRONG" && type == typeof(decimal) && (Loose(a.Body) || Loose(b.Body)))
                 {
                     outcome = "variables alone";
                 }

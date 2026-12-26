@@ -394,6 +394,13 @@ internal static class ContentTextGuard
             // The app's references too: a Guid of the app's beside one, or set on one, is other text.
             anchor ??= a.Kind == Kind.Id && b.Kind == Kind.Id ? a.IsReference ? a : b.IsReference ? b : null : null;
             anchor ??= OwnForms(a, b) ? a : null;
+            // In a list with content the variable looked for takes content's form, but the app's own columns, what is computed
+            // and a choice of variables there keep EF Core's.
+            if (anchor is null && a.Kind == b.Kind && (a.Origin == Origin.Variable || b.Origin == Origin.Variable)
+                && a.Text is { } one && b.Text is { } two && one != two)
+            {
+                throw Mismatch(left, right);
+            }
             if (anchor is null)
             {
                 return;
@@ -463,6 +470,12 @@ internal static class ContentTextGuard
             if (a.Mapping is null || b.Mapping is null)
             {
                 return false;
+            }
+            // Converters that only set a DateTime's kind, or differ in taking null, write the same: only forms that show
+            // a difference are told apart.
+            if (a.Kind is Kind.Instant or Kind.Time or Kind.Id && a.Text is { } form && form == b.Text)
+            {
+                return true;
             }
             var (x, y) = (a.Mapping.Converter, b.Mapping.Converter);
             if (x is null || y is null)
@@ -600,6 +613,11 @@ internal static class ContentTextGuard
                     if (target == Kind.Decimal && operand.Kind is null && IsDouble(unary.TypeMapping))
                     {
                         return new(target, Origin.App, unary, unary.TypeMapping, Converted: true);
+                    }
+                    // And cast to another type of number, such a decimal is a plain number.
+                    if (target is null && operand.Kind == Kind.Decimal && IsDouble(operand.Mapping))
+                    {
+                        return new(null, operand.Origin, unary);
                     }
                     // An id's text is the same however it is read, and a conversion to the type it has changes nothing.
                     // A fixed list of ids cast to text is computed text, not the list's own form.

@@ -47,6 +47,9 @@ public sealed class ConvRow
     public decimal Exp { get; set; } = 0.0000001m;
     public DateTimeOffset AtTicks { get; set; }
     public DateTimeOffset AtTicks2 { get; set; }
+    public DateTime Created { get; set; } = new(2027, 3, 1, 8, 0, 0, DateTimeKind.Utc);
+    public DateTime? Updated { get; set; } = new DateTime(2027, 3, 2, 8, 0, 0, DateTimeKind.Utc);
+    public DateTime Due { get; set; } = new(2027, 3, 3, 8, 0, 0, DateTimeKind.Utc);
     public TimeOnly Time { get; set; } = new(5, 6, 7);
     public TimeOnly TimeTicks { get; set; } = new(5, 6, 7);
     public Guid Uid { get; set; } = new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
@@ -120,6 +123,10 @@ public sealed class ConvDb(DbContextOptions<ConvDb> options) : DbContext(options
             var ticks = new ValueConverter<DateTimeOffset, long>(v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero));
             e.Property(x => x.AtTicks).HasConversion(ticks);
             e.Property(x => x.AtTicks2).HasConversion(ticks);
+            // The usual pair that gives a read DateTime its kind, one for each type; Due has neither.
+            e.Property(x => x.Created).HasConversion(v => v.ToUniversalTime(), v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+            e.Property(x => x.Updated).HasConversion(v => v.HasValue ? v.Value.ToUniversalTime() : v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
             e.Property(x => x.TimeTicks).HasConversion(v => v.Ticks, v => new TimeOnly(v));
             e.Property(x => x.UidText).HasConversion(v => v.ToString("N"), v => Guid.Parse(v));
         });
@@ -373,6 +380,53 @@ public sealed partial class EntityFrameworkBridgeTests
         await using var _ = db;
 
         Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.Exp == x.D.Field(p => p.Price)).ToQueryString());
+    }
+
+    [Fact]
+    public async Task Converters_that_write_an_instant_the_same_way_compare_beside_content()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (db, q, _, _) = await ConvSetupAsync(host, generated: false);
+        await using var _ = db;
+        var rows = db.Set<ConvRow>();
+        var at = new DateTime(2027, 3, 2, 8, 0, 0, DateTimeKind.Utc);
+
+        Assert.Equal(2, await q.CountAsync(x => x.R.Updated > x.R.Created, Ct));
+        Assert.Equal(0, await q.CountAsync(x => x.R.Created >= x.R.Due, Ct));
+        Assert.Equal(2, await q.CountAsync(x => (x.R.Updated ?? x.R.Created) == at, Ct));
+        Assert.Equal(2, await q.CountAsync(x => rows.Max(r => r.Updated) < x.R.Due, Ct));
+        await rows.Where(r => q.Any(x => x.R.Id == r.Id)).ExecuteUpdateAsync(s => s.SetProperty(r => r.Updated, r => r.Created), Ct);
+        Assert.Equal(2, await q.CountAsync(x => x.R.Updated == x.R.Created, Ct));
+    }
+
+    [Fact]
+    public async Task A_decimal_converted_to_double_is_a_number_when_it_is_cast()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (db, q, _, _) = await ConvSetupAsync(host, generated: false);
+        await using var _ = db;
+        var half = 19.5;
+
+        Assert.Equal(2, await q.CountAsync(x => (double)x.R.Dbl > half, Ct));
+        Assert.Equal(2, await q.CountAsync(x => (int)x.R.Dbl == 20, Ct));
+    }
+
+    [Fact]
+    public async Task A_choice_of_variables_in_a_list_with_content_is_refused_when_it_is_written_otherwise()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite holds decimals as text; Postgres compares them as numbers.");
+        await using var host = await Hosts.StartAsync();
+        var (db, q, _, _) = await ConvSetupAsync(host, generated: false);
+        await using var _ = db;
+        var (number, other) = (5m, 5m);
+
+        Assert.Throws<NotSupportedException>(() => q.Where(x =>
+            new[] { (x.R.Id == 1 ? number : (decimal?)null) ?? other, x.D.Field(p => p.Price) }.Contains(number)).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => q.Where(x =>
+            new[] { (x.R.Id == 1 ? number : other) * 1m, x.D.Field(p => p.Price) }.Contains(number)).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => q.Where(x => new[] { x.D.Field(p => p.Price), x.R.Price }.Contains(number)).ToQueryString());
+        // One that EF Core writes in content's form works.
+        Assert.Equal(2, await q.CountAsync(x => new[] { x.R.Id == 1 ? number : other, x.D.Field(p => p.Price) }.Contains(number), Ct));
     }
 
     [Fact]

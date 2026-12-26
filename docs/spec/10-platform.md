@@ -1208,7 +1208,10 @@ connections as `aronia`, **read-only**, so one statement joins the two.
     are, converters included. Two of them compare when the same converter, or none, writes both (a column with a parameter
     or constant that took its mapping, or with another column whose converter is the same code), also as `ExecuteUpdate`'s
     setters. What a converter does to a few values proves nothing about the rest, so two that differ are refused even if
-    they would write the same; a `bool` has only two values, so there the written values decide. A converter that takes
+    they would write the same; a `bool` has only two values, so there the written values decide. Instants, times and ids go by what is
+    written for sample values too, so the usual converters that only set a `DateTime`'s kind compare with each other and with a plain column.
+    A list of content beside the app's own values (`new[] { r.At, d.PublishedAt }.Contains(v)`) is refused where the two are written
+    differently: `v` takes one form only. Compare `v` with each side. A converter that takes
     arguments and is made twice counts as two, even with equal arguments: make it once and share the instance. A `??` or `?:` has a form
     only when every result is written the same way, and keeps it. A `bool` that a converter writes as other than `1` or `0`
     can't be negated, or be the condition as a `??` or `?:`, since SQLite would read its text as false: compare it with
@@ -1221,6 +1224,7 @@ connections as `aronia`, **read-only**, so one statement joins the two.
     Compare the column itself, run that part as a query of its own that reads no content and pass the result in, or read
     the values and compute in memory. The exception is a `decimal` with `HasConversion<double>()` on a `REAL` column:
     `+`, `-`, `*`, `/`, `Sum` and `Average` over such columns, and whole numbers cast to them, work, computed as doubles.
+    Such a decimal cast to another type of number is a plain number.
     `%`, rounding functions and converters to `float`, `int` or `long` don't.
   - The check is on the type mappings in every statement of the translated SQL, a split query's collections included. Raw
     SQL isn't checked, nor is what you save with `SaveChanges` (it writes the value you read in your column's own form).
