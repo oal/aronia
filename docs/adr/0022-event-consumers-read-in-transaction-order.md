@@ -248,8 +248,9 @@ A wait for one of these locks ends. Left alone, Npgsql's command timeout (30 sec
 - **Postgres.** The statement that takes an advisory lock sets `lock_timeout` and puts it back, so it costs no round trip and never
   bounds a row lock or a schema change that waits on purpose (the schema lock, the sort keys' and the migrator's). The time is
   `Aronia:Storage:EntriesWait`, held under nine tenths of the command timeout: 27 seconds by default. A shorter `lock_timeout` of the
-  database or its role stands. The bound is on each lock, so a statement that waits for two holders one after the other can take longer
-  than that.
+  database or its role stands. The bound is on each lock. A statement that waits for several holders one after the other can outlast
+  the command timeout itself: if the server then answers Npgsql's cancel, the wait is busy too, and a connection it doesn't answer on
+  is the database not answering.
 - **The answer** is `unavailable`/`changesetBusy` for a changeset's lock (and an agent's changeset's), and
   `unavailable`/`writeBusy` for every other, its detail naming what was held, both with `Retry-After`. The operation is not run
   again, which would only wait again. A `lock_timeout` of the database or its role that ends a row lock's wait is `writeBusy` too (it
@@ -257,8 +258,9 @@ A wait for one of these locks ends. Left alone, Npgsql's command timeout (30 sec
 - **SQLite** has one right to write and can't say what its holder is doing, so an operation that waits longer than
   `Aronia:Storage:EntriesWait` for it answers `writeBusy`. A background loop's session waits as long as it takes, as before.
 - **Loops** try again: a due changeset stays scheduled, a plan's run waits, the authorization server answers
-  `temporarily_unavailable` and the other loops take their next tick. A job or event handler that meets it fails as for any other
-  `unavailable` and is retried by its own rules.
+  `temporarily_unavailable` and the other loops take their next tick. A job's operation is tried again until the job's timeout, and
+  an event handler that meets it keeps its event with no attempt counted, so someone else's long write never fails a run or parks
+  an event. A handler's own timeout still counts, as it did.
 - **Idempotency keys** have no lock of their own. A second call with the same key waits for the first where it writes (an entry's
   or a changeset's lock), and then replays it.
 

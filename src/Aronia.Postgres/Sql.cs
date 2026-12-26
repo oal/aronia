@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Npgsql;
@@ -385,14 +386,30 @@ internal abstract class PostgresStoreBase(NpgsqlConnection connection, NpgsqlTra
     /// <summary>A statement that takes advisory locks, each waited for no longer than the transaction's bound.</summary>
     protected string Bounded(string locks) => AdvisoryLocks.Bounded(writes.LockWaitMs, locks);
 
+    /// <summary>
+    /// Whether a statement that only takes locks gave up on what another transaction holds: its <c>lock_timeout</c> ran out, or,
+    /// waiting on one holder after another, the command's own did. The second counts only where the server answered the cancel,
+    /// which leaves the connection open: one that stopped answering breaks it, and is the database not answering.
+    /// </summary>
+    protected bool GaveUpWaiting(NpgsqlException exception) =>
+        exception is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable }
+        || (exception.InnerException is TimeoutException && connection.FullState.HasFlag(ConnectionState.Open) && !connection.FullState.HasFlag(ConnectionState.Broken));
+
+    /// <summary>
+    /// Sends the held-back writes. Before a statement <see cref="GaveUpWaiting"/> is asked about: a timeout of theirs says nothing
+    /// about locks.
+    /// </summary>
+    protected ValueTask FlushAsync(CancellationToken ct) => writes.FlushAsync(ct);
+
     /// <summary>Takes advisory locks within the bound; <paramref name="busy"/> says what was held when it runs out.</summary>
     protected async ValueTask LockAsync(string locks, Func<ProblemException> busy, CancellationToken ct, params NpgsqlParameter[] parameters)
     {
+        await FlushAsync(ct).ConfigureAwait(false);
         try
         {
             await ExecuteAsync(Bounded(locks), ct, parameters).ConfigureAwait(false);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        catch (NpgsqlException ex) when (GaveUpWaiting(ex))
         {
             throw busy();
         }

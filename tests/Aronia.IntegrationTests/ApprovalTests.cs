@@ -2,6 +2,10 @@ using System.Net;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Client;
 using Aronia.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations.Changesets;
+using Aronia.Storage;
+using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
 
@@ -104,6 +108,49 @@ public sealed partial class RemoteMcpTests
         var approvedEvent = (await EventsAsync(setup, "changeset.approved")).Last();
         Assert.Equal("ola@example.com", (string?)approvedEvent["actor"]!["id"]);
         Assert.Equal("passkey", (string?)approvedEvent["payload"]!["method"]);
+    }
+
+    /// <summary>The publish gate takes the approver's access lock: held, it is a wait, never an approver who can't approve any more (issue 730).</summary>
+    [Fact]
+    public async Task A_publish_and_a_due_changeset_wait_for_the_approvers_busy_access_lock_and_keep_the_approval()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Approvals:Required"] = "true", ["Aronia:Storage:EntriesWait"] = "00:00:01" });
+        var host = setup.Host;
+        using var browser = await ReviewerAsync(setup);
+        using var ola = await SessionClientAsync(setup, browser);
+        var (now, nowHash) = await DraftChangesetAsync(host.Authoring, "Now");
+        var (later, laterHash) = await DraftChangesetAsync(host.Authoring, "Later");
+        foreach (var changeset in new[] { now, later })
+        {
+            (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK);
+        }
+        (await ola.PostJson($"changesets/{now}/approve", new JsonObject { ["contentHash"] = nowHash })).Expect(HttpStatusCode.OK);
+        (await ola.PostJson($"changesets/{later}/approve", new JsonObject { ["contentHash"] = laterHash })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{later}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))
+            .Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        var publisher = host.Services.GetRequiredService<ScheduledPublisher>();
+
+        await using (await HoldAccessAsync(host, "ola@example.com"))
+        {
+            (await host.Authoring.PostJson($"changesets/{now}/publish")).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "writeBusy");
+            // SQLite's loop waits for the one writer as long as it takes.
+            if (!SqliteTestStorage.Selected)
+            {
+                Assert.Equal(0, await publisher.RunDueAsync(Ct));
+            }
+        }
+        Assert.Equal("scheduled", (string?)(await host.Authoring.GetJson($"changesets/{later}")).Expect(HttpStatusCode.OK).Json["state"]);
+        (await host.Authoring.PostJson($"changesets/{now}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await publisher.RunDueAsync(Ct));
+        Assert.Equal("published", (string?)(await host.Authoring.GetJson($"changesets/{later}")).Expect(HttpStatusCode.OK).Json["state"]);
+    }
+
+    private static async Task<IStorageSession> HoldAccessAsync(AroniaTestHost host, string user)
+    {
+        var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct);
+        await session.Identity.LockUserAccessAsync(user, exclusive: true, Ct);
+        return session;
     }
 
     [Fact]

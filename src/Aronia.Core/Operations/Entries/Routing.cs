@@ -114,7 +114,7 @@ internal static class Routing
         {
             await CheckMovesAsync(ctx, state, outcomes, followed, ct).ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (problems is not null)
+        catch (ProblemException ex) when (problems is not null && !Fail.IsBusy(ex))
         {
             problems.Add(new ChangesetProblem(ex.Entry, ex.Problem));
             return;
@@ -227,7 +227,7 @@ internal static class Routing
         {
             return (await Named(outcome, planning()).ConfigureAwait(false), false);
         }
-        catch (ProblemException ex) when (problems is not null)
+        catch (ProblemException ex) when (problems is not null && !Fail.IsBusy(ex))
         {
             problems.Add(Collected(outcome, ex));
             return (default!, true);
@@ -242,7 +242,7 @@ internal static class Routing
             await Named(outcome, planning()).ConfigureAwait(false);
             return false;
         }
-        catch (ProblemException ex) when (problems is not null)
+        catch (ProblemException ex) when (problems is not null && !Fail.IsBusy(ex))
         {
             problems.Add(Collected(outcome, ex));
             return true;
@@ -262,7 +262,7 @@ internal static class Routing
         {
             return await planning.ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (ex.Entry is null || ex.RoutesOf is null)
+        catch (ProblemException ex) when (!Fail.IsBusy(ex) && (ex.Entry is null || ex.RoutesOf is null))
         {
             throw Name(outcome, ex);
         }
@@ -277,7 +277,7 @@ internal static class Routing
         {
             await planning.ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (ex.Entry is null || ex.RoutesOf is null)
+        catch (ProblemException ex) when (!Fail.IsBusy(ex) && (ex.Entry is null || ex.RoutesOf is null))
         {
             throw Name(outcome, ex);
         }

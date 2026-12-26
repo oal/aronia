@@ -451,7 +451,7 @@ internal sealed class ValidateChangesetHandler : IOperationHandler<ValidateChang
         {
             await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct, problems: collected).ConfigureAwait(false);
         }
-        catch (ProblemException ex)
+        catch (ProblemException ex) when (!Fail.IsBusy(ex))
         {
             collected.Add(new ChangesetProblem(ex.Entry, ex.Problem));
         }

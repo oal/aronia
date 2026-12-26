@@ -87,7 +87,7 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
     /// a retry of the run must not repeat it.
     /// </summary>
     public Task<TResult> ExecuteAsync<TResult>(Operations.IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
-        CodeActors.ExecuteAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor));
+        CodeActors.WaitingOutBusyAsync(() => CodeActors.ExecuteAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor)), cancellationToken);
 
     /// <summary>
     /// Like <see cref="ExecuteAsync{TResult}"/>, for an operation that needs confirming: it runs the operation's dry
@@ -96,7 +96,7 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
     /// change between the dry run and the call fails as a conflict and changes nothing.
     /// </summary>
     public Task<TResult> ExecuteConfirmedAsync<TResult>(Operations.IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
-        CodeActors.ExecuteConfirmedAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor));
+        CodeActors.WaitingOutBusyAsync(() => CodeActors.ExecuteConfirmedAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor)), cancellationToken);
 
     private sealed class EmptyServices : IServiceProvider
     {
@@ -109,6 +109,25 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
 /// <summary>Runs operations as the site's own code (<see cref="Operations.Actor.ForCode"/>): event handlers and jobs.</summary>
 internal static class CodeActors
 {
+    /// <summary>
+    /// A job's operation that waited for another one for as long as a write waits is tried again, until the job's timeout cancels it:
+    /// failing the run would spend one of its few attempts on what someone else holds (#730).
+    /// </summary>
+    public static async Task<TResult> WaitingOutBusyAsync<TResult>(Func<Task<TResult>> call, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            try
+            {
+                return await call().ConfigureAwait(false);
+            }
+            catch (Problems.ProblemException ex) when (Problems.Fail.IsBusy(ex))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
     public static async Task<TResult> ExecuteAsync<TResult>(IServiceProvider services, string name, Operations.IOperation<TResult> operation, string? idempotencyKey,
         CancellationToken cancellationToken, string? origin = null)
     {

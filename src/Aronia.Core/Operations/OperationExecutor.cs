@@ -403,7 +403,7 @@ public sealed partial class OperationExecutor(
         {
             throw;
         }
-        catch (ProblemException)
+        catch (ProblemException ex) when (!Fail.IsBusy(ex))
         {
             // The call may not be made as things are now, or a claimed key has no result yet.
             return null;

@@ -1786,6 +1786,7 @@ internal sealed partial class PostgresContentStore
             FROM decision d, locked_global g
             """;
         bool covers;
+        await FlushAsync(ct).ConfigureAwait(false);
         try
         {
             await using var command = await CommandAsync(ct, sql,
@@ -1798,7 +1799,7 @@ internal sealed partial class PostgresContentStore
             await reader.ReadAsync(ct).ConfigureAwait(false);
             covers = reader.GetBoolean(0);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        catch (NpgsqlException ex) when (GaveUpWaiting(ex))
         {
             throw DraftRoutesBusy();
         }

@@ -46,6 +46,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     /// </summary>
     private async ValueTask AdvisoryLockAsync(string name, bool exclusive, bool beforeWrites, Func<ProblemException> busy, CancellationToken ct)
     {
+        await FlushAsync(ct).ConfigureAwait(false);
         try
         {
             await using var command = await CommandAsync(ct,
@@ -59,7 +60,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
                     $"The lock on {name} was taken after the transaction's first write. Every entry lock must be taken before anything is written (ADR 0022).");
             }
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        catch (NpgsqlException ex) when (GaveUpWaiting(ex))
         {
             throw busy();
         }
@@ -301,6 +302,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
                 """,
         };
         bool locked, shared;
+        await FlushAsync(ct).ConfigureAwait(false);
         try
         {
             await using var command = await CommandAsync(ct, sql,
@@ -317,7 +319,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             locked = !queued || reader.IsDBNull(3) || reader.GetBoolean(3);
             shared = _coversEntries || reader.GetBoolean(4);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        catch (NpgsqlException ex) when (GaveUpWaiting(ex))
         {
             throw Fail.WriteBusy("an entry this write changes");
         }

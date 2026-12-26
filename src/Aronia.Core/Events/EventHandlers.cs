@@ -488,6 +488,13 @@ public sealed partial class EventHandlers(
             // attempt counted.
             return Step.Stop;
         }
+        if (storage.IsBusy(failed!))
+        {
+            // Another operation holds what the handler's needs: the next run tries again, with no attempt counted, so a long
+            // writer never parks an event.
+            LogBusy(logger, failed!, handler.Definition.Name, target.Event.Type, target.Event.Id);
+            return Step.Stop;
+        }
         // Recorded after the attempt's session is gone: its claim (and anything a stuck statement held) is released.
         return await FailAsync(handler, from, before, target, failure, failed!, cancellationToken).ConfigureAwait(false);
     }
@@ -599,8 +606,9 @@ public sealed partial class EventHandlers(
                     await EndFailedAsync(session).ConfigureAwait(false);
                 }
             }
-            if (!AcceptsWork)
+            if (!AcceptsWork || storage.IsBusy(failed!))
             {
+                // The row stays a replay, for a later run.
                 break;
             }
             // A replay that fails is parked again, with the new error; replaying it is a person's call again. Recorded as
@@ -725,6 +733,9 @@ public sealed partial class EventHandlers(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Event handler {Handler} failed on {Type} event {Event} (attempt {Attempt}); it retries at {Next}")]
     private static partial void LogFailed(ILogger logger, Exception exception, string handler, string type, Guid @event, int attempt, DateTimeOffset next);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Event handler {Handler} waited too long for another operation on {Type} event {Event}; it tries again with no attempt counted")]
+    private static partial void LogBusy(ILogger logger, Exception exception, string handler, string type, Guid @event);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Event handler {Handler} parked {Type} event {Event} after {Attempts} attempt(s) and moved on; replay it with aronia handlers replay")]
     private static partial void LogParked(ILogger logger, Exception exception, string handler, string type, Guid @event, int attempts);
