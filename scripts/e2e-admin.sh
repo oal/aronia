@@ -173,6 +173,11 @@
 #      (Escape restores the hint, typing saves and hides it, clearing restores it), a rich-text hint focuses its field;
 #      Norwegian and dark, phone; comparison frames and static pictures hide the hints they carry and published pages
 #      carry none. Screenshots in artifacts/admin-shots/hints/. E2E_ONLY=hints.
+#  28. Issue #741 (scripts/admin-shots.mjs firstClickFlow): one real mouse click at the centre and near the bottom edge
+#      of a control in a field shared by all languages, on a Norwegian entry, opens it: nothing moves on focus, and the
+#      short hint in the field's head stays on one line over nothing. The canvas form (Choose… and the Tags Add… below
+#      it) and write mode with and without a lead image (the shared hero place, a chip's Choose… and Done), each on a
+#      desktop and a phone. Screenshots in artifacts/admin-shots/first-click/. E2E_ONLY=first-click.
 #
 # ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
 # `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.

@@ -131,6 +131,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const heldId = held.length > 0 ? `${id}-refused` : null;
   const required = field.required && !readOnly;
   const shared = isTop && ctx.localized && !field.localized;
+  const sharedHint = shared && ctx.sharedHint && !readOnly;
   // The asterisk and the globe are hidden from screen readers; these say the same in the field's description.
   const reqId = required ? `${id}-required` : null;
   const sharedId = shared ? `${id}-shared` : null;
@@ -204,8 +205,15 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
           </span>
         ) : null}
         {shared ? (
-          <span className="field-shared" title={t("form.shared")} data-testid="field-shared">
+          // The short words show where the head has room for them on its one line (styles.css); the full sentence is
+          // the globe's title and the field's description.
+          <span className="field-shared" title={ctx.sharedHint ? t("form.sharedChange") : t("form.shared")} data-testid="field-shared">
             <Icon name="globe" />
+            {sharedHint ? (
+              <span className="field-shared-text" aria-hidden="true">
+                {t("form.shared")}
+              </span>
+            ) : null}
             <span className="visually-hidden" id={sharedId ?? undefined}>
               {ctx.sharedHint ? t("form.sharedChange") : t("form.shared")}
             </span>
@@ -225,12 +233,6 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
           </span>
         ) : null}
       </div>
-      {shared && ctx.sharedHint && !readOnly ? (
-        <p className="field-shared-hint" aria-hidden="true">
-          <Icon name="globe" />
-          {t("form.sharedChange")}
-        </p>
-      ) : null}
       {description ? (
         <p className={`field-description${unlabelled ? " visually-hidden" : ""}`} id={descId ?? undefined}>
           {description}

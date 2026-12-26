@@ -78,21 +78,16 @@ public sealed class WebhookFieldRuleTests
         return (string)(await client.PostJson("webhooks", body)).Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
     }
 
-    /// <summary>The documents of a webhook's deliveries as <paramref name="client"/> is shown them, oldest first, once there are <paramref name="count"/>.</summary>
+    /// <summary>The documents of a webhook's deliveries as <paramref name="client"/> is shown them, oldest first, of which there are at least <paramref name="count"/>.</summary>
     private static async Task<List<JsonObject>> BodiesAsync(AroniaTestHost host, HttpClient client, string webhook, int count)
     {
-        for (var i = 0; ; i++)
-        {
-            var bodies = (await client.GetJson($"webhooks/{webhook}/deliveries?payloads=true&limit=200")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
-                .Select(d => d!["payload"]!["data"]!["document"]?["body"]).OfType<JsonObject>().Reverse().ToList();
-            if (bodies.Count >= count)
-            {
-                return bodies;
-            }
-            Assert.True(i < 300, $"{count} deliveries are dispatched");
-            await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
-            await Task.Delay(25, Ct);
-        }
+        // The dispatcher reads only below the oldest transaction open on the server, which other tests share.
+        await host.WaitForEventsAsync(Ct);
+        await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
+        var bodies = (await client.GetJson($"webhooks/{webhook}/deliveries?payloads=true&limit=200")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
+            .Select(d => d!["payload"]!["data"]!["document"]?["body"]).OfType<JsonObject>().Reverse().ToList();
+        Assert.True(bodies.Count >= count, $"{count} deliveries are dispatched, found {bodies.Count}");
+        return bodies;
     }
 
     /// <summary>Runs the sender until a request has reached each of <paramref name="paths"/>: an attempt that fails under load waits for its

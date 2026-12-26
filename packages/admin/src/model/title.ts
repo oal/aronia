@@ -11,21 +11,21 @@ export interface TitleType {
   titleField: string | null;
   /** An asset type's kind: an asset without a title goes by its file's name, never by another field. */
   assetKind: string | null;
-  fields: readonly { key: string; kind: string; retired: boolean; requiresPermission: string | null; visibility?: readonly string[] | null }[];
+  fields: readonly { key: string; kind: string; retired: boolean; requiresPermission: string | null; visibility?: readonly string[] | null; computed?: boolean }[];
 }
 
 /** Blank as the core trims it: nothing but spaces, tabs and line breaks. */
 const isBlank = (text: string) => text.replace(/[ \t\n\r]/g, "").length === 0;
 
 /**
- * The fields a type's title is read from, in order: the `[Title]` field alone, else every text field that isn't retired
- * and that every reader gets (no visibility, no required permission), in the type's order; none for an asset type.
+ * The fields a type's title is read from, in order: the `[Title]` field alone, else every text field that isn't retired,
+ * isn't a computed value and that every reader gets (no visibility, no required permission), in the type's order; none for an asset type.
  */
 export function titleFields(type: TitleType): string[] {
   if (type.titleField !== null) return [type.titleField];
   if (type.assetKind !== null) return [];
   return type.fields
-    .filter((f) => f.kind === "text" && !f.retired && f.requiresPermission === null && (f.visibility === undefined || f.visibility === null || f.visibility.length === 0))
+    .filter((f) => f.kind === "text" && !f.retired && f.computed !== true && f.requiresPermission === null && (f.visibility === undefined || f.visibility === null || f.visibility.length === 0))
     .map((f) => f.key);
 }
 

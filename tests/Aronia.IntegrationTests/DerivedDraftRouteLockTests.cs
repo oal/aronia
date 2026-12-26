@@ -60,7 +60,12 @@ public sealed class DerivedDraftRouteLockTests
 
     private static void Key(HttpRequestMessage request) => request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
 
-    private static async Task<long> AtOnceAsync(AroniaTestHost host, Guid layer, Func<Task<Reply>> one, Func<Task<Reply>> other)
+    /// <summary>
+    /// Runs <paramref name="one"/> until it waits for a lock, then <paramref name="other"/> until both do, and returns the
+    /// mode each writer that waits for the layer's lock asked for. The order matters: Postgres queues a shared request
+    /// behind an exclusive one that already waits, so which writers show up there depends on who asked first.
+    /// </summary>
+    private static async Task<List<string>> AtOnceAsync(AroniaTestHost host, Guid layer, Func<Task<Reply>> one, Func<Task<Reply>> other)
     {
         var layerKey = Migrator.LockKey($"aronia:aronia:draftRoutes:{layer}");
         const string Here = "FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
@@ -79,17 +84,23 @@ public sealed class DerivedDraftRouteLockTests
         {
             await command.ExecuteNonQueryAsync(Ct);
         }
-        var first = one();
-        var second = other();
-        var deadline = DateTime.UtcNow.AddSeconds(20);
-        while (!(first.IsCompleted && second.IsCompleted) && await Database.ScalarAsync(host,
-                   "SELECT count(DISTINCT pid) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") < 2)
+        async Task WaitingAsync(Task writer, int writers)
         {
-            Assert.True(DateTime.UtcNow < deadline, "both writers wait for a lock");
-            await Task.Delay(20, Ct);
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            while (!writer.IsCompleted && await Database.ScalarAsync(host,
+                       "SELECT count(DISTINCT pid) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") < writers)
+            {
+                Assert.True(DateTime.UtcNow < deadline, $"{writers} writers wait for a lock");
+                await Task.Delay(20, Ct);
+            }
         }
+        var first = one();
+        await WaitingAsync(first, 1);
+        var second = other();
+        await WaitingAsync(second, 2);
         var blockerPid = await PidAsync(host, blocker);
-        var waitingOnLayer = await Database.ScalarAsync(host, "SELECT count(DISTINCT pid) " + Here + $" AND NOT granted AND {keyed} AND pid <> {blockerPid}");
+        var waitingOnLayer = (await Database.ScalarTextAsync(host,
+            "SELECT string_agg(mode, ' ' ORDER BY mode) " + Here + $" AND NOT granted AND {keyed} AND pid <> {blockerPid}"))?.Split(' ').ToList() ?? [];
         await transaction.CommitAsync(Ct);
         ExpectSuccess([await first, await second]);
         return waitingOnLayer;
@@ -257,9 +268,13 @@ public sealed class DerivedDraftRouteLockTests
         var waitingOnLayer = await AtOnceAsync(host, subjectLayer, one, two);
         // A writer that changes what the layer's draft routes derive from takes its exclusive lock before the first write; one
         // that takes the shared side and waits to upgrade deadlocks with another holding it. In moveshared-story only the move
-        // changes the path; the story's heading write takes the shared side and waits for the move's exclusive lock.
+        // changes the path: the story's heading write takes the shared side, which it gets at once when it asks first and
+        // otherwise waits for, queued behind the move.
         await AssertProjectionFreshAsync(host);
-        Assert.Equal(name == "moveshared-story" ? 1 : 2, waitingOnLayer);
+        string[] expected = name != "moveshared-story" ? ["ExclusiveLock", "ExclusiveLock"]
+            : swap ? ["ExclusiveLock"]
+            : ["ExclusiveLock", "ShareLock"];
+        Assert.Equal(expected, waitingOnLayer);
     }
 
     [Fact]

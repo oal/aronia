@@ -46,6 +46,27 @@ describe("the form model", () => {
     expect(enumLabel(nb, "ArticleKind", "story")).toBe("Story");
   });
 
+  it("gives a type languages when any of its fields is localized, whatever the type's own flag says, as the core does", () => {
+    const model = readForm(
+      {
+        types: [
+          // The type's flag is only the default for its fields.
+          { key: "author", kind: "entry", localized: false, fields: [{ key: "name", kind: "text" }, { key: "bio", kind: "text", localized: true }] },
+          { key: "retired", kind: "entry", fields: [{ key: "old", kind: "text", localized: true, retired: true }] },
+          { key: "off", kind: "entry", localized: true, fields: [{ key: "code", kind: "text", localized: false }] },
+          { key: "computed", kind: "entry", fields: [{ key: "name", kind: "text" }], computed: [{ key: "greeting", kind: "text", localized: true }] },
+        ],
+      },
+      "en",
+    );
+    expect([...model.types.values()].map((t) => [t.key, t.localized])).toEqual([
+      ["author", true],
+      ["retired", true],
+      ["off", false],
+      ["computed", false],
+    ]);
+  });
+
   it("orders by Order then declaration, groups by where each group's first field is, and leaves hidden fields out", () => {
     const article = readForm(manifest, "en").types.get("article")!;
     const list = sections(article.fields);

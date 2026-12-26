@@ -356,7 +356,8 @@ public sealed class CliCommandTests
         (await person.RunAsync("set", author, "name=Shared")).Ok();
 
         Task<CliRun> UpdateAsync(JsonNode revision) => agent.RunAsync("op", "entries.update", $"entry={author}", """set={"name":"Proposed"}""", $"baseRevision={revision}");
-        var problem = (await UpdateAsync((await agent.RunAsync("get", author)).Ok().Data!["sys"]!["revision"]!)).Problem;
+        // The shared draft's revision, though the write goes to the agent's changeset.
+        var problem = (await UpdateAsync((await agent.RunAsync("get", author, "--shared")).Ok().Data!["sys"]!["revision"]!)).Problem;
         Assert.Equal("revisionMismatch", (string?)problem["reason"]);
         // The fix as aronia op runs it.
         var fix = problem["fix"]!;
@@ -561,6 +562,105 @@ public sealed class CliCommandTests
         Assert.Equal("Agent edited", (string?)agentSet.Data!["entry"]!["fields"]!["heading"]);
         var agentNamed = await agent.RunAsync("set", agentId, "heading=Agent named", "-c", ownChangeset);
         Assert.Equal("Agent named", (string?)agentNamed.Ok().Data!["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task Get_and_history_follow_the_current_target_and_an_agents_own_changeset()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+
+        // A person without a target reads the shared draft, as before.
+        var existing = (string)(await cli.RunAsync("create", "author", "name=Kari", "--shared")).Ok().Data!["entry"]!["id"]!;
+        var plain = (await cli.RunAsync("get", existing)).Ok();
+        Assert.Equal("Kari", (string?)plain.Data!["fields"]!["name"]);
+        Assert.Null(plain.Envelope["meta"]!["changeset"]);
+        Assert.Null((await cli.RunAsync("history", existing)).Ok().Envelope["meta"]!["changeset"]);
+
+        // A published entry with a shared draft, its checkpoint, and a never-published shared draft entry.
+        (await cli.RunAsync("publish", existing, "--confirm", await ConfirmTokenAsync(cli, "publish", existing))).Ok();
+        // The invariant part's version, which holds the name: the test's clock stands still, so another part's version would
+        // read it as of the same instant as a later publish.
+        var published = (string)(await cli.RunAsync("history", existing)).Ok().Data!["items"]!.AsArray()
+            .First(v => (string?)v!["kind"] == "published" && v["locale"] is null)!["id"]!;
+        (await cli.RunAsync("set", existing, "name=Shared draft", "--shared")).Ok();
+        (await cli.RunAsync("checkpoint", existing, "--note", "Shared checkpoint", "--shared")).Ok();
+        var sharedOnly = (string)(await cli.RunAsync("create", "author", "name=Shared only", "--shared")).Ok().Data!["entry"]!["id"]!;
+
+        var cs = (string)(await cli.RunAsync("cs", "new", "Launch", "--use")).Ok().Data!["id"]!;
+        (await cli.RunAsync("set", existing, "name=In Launch")).Ok();
+        (await cli.RunAsync("checkpoint", existing, "--note", "Launch checkpoint")).Ok();
+        var created = (string)(await cli.RunAsync("create", "author", "name=Created in Launch")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("checkpoint", created, "--note", "Created checkpoint")).Ok();
+
+        // The current target: an entry created there, one edited there, and one it doesn't touch as the shared draft.
+        var targetCreated = (await cli.RunAsync("get", created)).Ok();
+        Assert.Equal("Created in Launch", (string?)targetCreated.Data!["fields"]!["name"]);
+        Assert.Equal(cs, (string?)targetCreated.Envelope["meta"]!["changeset"]);
+        var targetEdited = (await cli.RunAsync("get", existing)).Ok();
+        Assert.Equal("In Launch", (string?)targetEdited.Data!["fields"]!["name"]);
+        Assert.Equal(cs, (string?)targetEdited.Envelope["meta"]!["changeset"]);
+        var sharedView = (await cli.RunAsync("get", sharedOnly, "--shared")).Ok();
+        var targetUntouched = (await cli.RunAsync("get", sharedOnly)).Ok();
+        Assert.Equal("Shared only", (string?)targetUntouched.Data!["fields"]!["name"]);
+        Assert.Equal(sharedView.Data!.ToJsonString(), targetUntouched.Data!.ToJsonString());
+        Assert.Null(targetUntouched.Envelope["meta"]!["changeset"]);
+        Assert.Equal("Shared draft", (string?)(await cli.RunAsync("get", existing, "--shared")).Ok().Data!["fields"]!["name"]);
+        Assert.Equal("In Launch", (string?)(await cli.RunAsync("get", existing, "--changeset", cs)).Ok().Data!["fields"]!["name"]);
+
+        // --path, --select and --version keep working in the target.
+        Assert.Equal("In Launch", (string?)(await cli.RunAsync("get", existing, "--path", "name")).Ok().Data);
+        Assert.Equal("In Launch", (string?)(await cli.RunAsync("get", existing, "--select", "name")).Ok().Data!["fields"]!["name"]);
+        var version = (await cli.RunAsync("get", existing, "--version", published)).Ok();
+        Assert.Equal("Kari", (string?)version.Data!["fields"]!["name"]);
+        Assert.Null(version.Envelope["meta"]!["changeset"]);
+        Assert.Equal("Kari", (string?)(await cli.RunAsync("get", $"{existing}@{published}")).Ok().Data!["fields"]!["name"]);
+
+        // History keeps published and shared versions, and the changeset's checkpoints, while a changeset is the target.
+        var history = (await cli.RunAsync("history", existing)).Ok();
+        var versions = history.Data!["items"]!.AsArray();
+        Assert.Contains(versions, v => (string?)v!["note"] == "Shared checkpoint");
+        Assert.Contains(versions, v => (string?)v!["note"] == "Launch checkpoint");
+        Assert.Contains(versions, v => (string?)v!["kind"] == "published");
+        var createdHistory = (await cli.RunAsync("history", created)).Ok();
+        Assert.Contains(createdHistory.Data!["items"]!.AsArray(), v => (string?)v!["note"] == "Created checkpoint");
+        Assert.Equal(cs, (string?)createdHistory.Envelope["meta"]!["changeset"]);
+
+        // A published changeset stays the target, and its view would hide what the shared draft has had since.
+        (await cli.RunAsync("cs", "publish", cs, "--confirm", await ConfirmTokenAsync(cli, "cs", "publish", cs))).Ok();
+        (await cli.RunAsync("set", existing, "name=After the publish", "--shared")).Ok();
+        var afterPublish = (await cli.RunAsync("get", existing)).Ok();
+        Assert.Equal("After the publish", (string?)afterPublish.Data!["fields"]!["name"]);
+        Assert.Null(afterPublish.Envelope["meta"]!["changeset"]);
+        (await cli.RunAsync("set", existing, "name=Shared draft", "--shared")).Ok();
+        (await cli.RunAsync("set", created, "name=Edited after the publish", "--shared")).Ok();
+        var createdAfter = (await cli.RunAsync("get", created)).Ok();
+        Assert.Equal("Edited after the publish", (string?)createdAfter.Data!["fields"]!["name"]);
+        Assert.Null(createdAfter.Envelope["meta"]!["changeset"]);
+
+        // An agent reads its own changeset by default, and the shared draft for entries it doesn't touch.
+        using var agent = new CliSession(host, agent: true);
+        await agent.LoginAsync(agent: true);
+        var agentCreated = (await agent.RunAsync("create", "author", "name=Agent created")).Ok();
+        var agentId = (string)agentCreated.Data!["entry"]!["id"]!;
+        var own = (string)agentCreated.Envelope["meta"]!["changeset"]!;
+        var agentGet = (await agent.RunAsync("get", agentId)).Ok();
+        Assert.Equal("Agent created", (string?)agentGet.Data!["fields"]!["name"]);
+        Assert.Equal(own, (string?)agentGet.Envelope["meta"]!["changeset"]);
+        var agentHistory = (await agent.RunAsync("history", agentId)).Ok();
+        Assert.Equal(own, (string?)agentHistory.Envelope["meta"]!["changeset"]);
+        var agentUntouched = (await agent.RunAsync("get", sharedOnly)).Ok();
+        Assert.Equal("Shared only", (string?)agentUntouched.Data!["fields"]!["name"]);
+        Assert.Equal(sharedView.Data!.ToJsonString(), agentUntouched.Data!.ToJsonString());
+        var agentExisting = (await agent.RunAsync("get", existing)).Ok();
+        Assert.Equal("Shared draft", (string?)agentExisting.Data!["fields"]!["name"]);
+        Assert.Equal((await agent.RunAsync("get", existing, "--shared")).Ok().Data!.ToJsonString(), agentExisting.Data!.ToJsonString());
+        Assert.Contains((await agent.RunAsync("history", existing)).Ok().Data!["items"]!.AsArray(), v => (string?)v!["note"] == "Launch checkpoint");
+        var named = (await agent.RunAsync("get", existing, "--changeset", cs)).Ok();
+        Assert.Equal("In Launch", (string?)named.Data!["fields"]!["name"]);
+        Assert.Equal(cs, (string?)named.Envelope["meta"]!["changeset"]);
+        Assert.Equal("Kari", (string?)(await agent.RunAsync("get", existing, "--version", published)).Ok().Data!["fields"]!["name"]);
     }
 
     [Fact]

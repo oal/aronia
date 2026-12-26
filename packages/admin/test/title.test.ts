@@ -13,6 +13,7 @@ interface FixtureField {
   retired?: boolean;
   requiresPermission?: string;
   visibility?: string[];
+  computed?: boolean;
 }
 
 interface Case {
@@ -30,7 +31,7 @@ describe("titles from fields, as the core makes them", () => {
     const type: TitleType = {
       titleField: c.type.titleField,
       assetKind: c.type.assetKind ?? null,
-      fields: c.type.fields.map((f) => ({ key: f.key, kind: f.kind, retired: f.retired === true, requiresPermission: f.requiresPermission ?? null, visibility: f.visibility ?? null })),
+      fields: c.type.fields.map((f) => ({ key: f.key, kind: f.kind, retired: f.retired === true, requiresPermission: f.requiresPermission ?? null, visibility: f.visibility ?? null, computed: f.computed === true })),
     };
     expect(titleOf(type, c.fields)).toBe(c.title);
   });

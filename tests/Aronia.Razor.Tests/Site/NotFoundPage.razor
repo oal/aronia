@@ -2,3 +2,13 @@
 <PageTitle>Nothing here</PageTitle>
 @(Request.HttpContext.Request.Query.ContainsKey("broken") ? throw new InvalidOperationException("The 404 page failed.") : "")
 <h1>@(Gone ? "This page is gone" : "No such page")</h1>
+
+@code {
+    protected override void OnInitialized()
+    {
+        if (int.TryParse(Request.HttpContext.Request.Query["missing-limit"], out var limit))
+        {
+            CacheAtMost(TimeSpan.FromSeconds(limit));
+        }
+    }
+}
