@@ -375,10 +375,11 @@ public sealed partial class OperationExecutor(
     }
 
     /// <summary>
-    /// Looks an idempotency key up again for a call that failed: another call with it may have committed since this one
-    /// looked, and this one then failed on what that did (a changeset already abandoned, say). That call stored its result in
-    /// the transaction that made the change, so a new read sees both or neither. Returns the stored result, with a replay's
-    /// checks, and throws where the key was used for a different request. Otherwise null: the call's own failure stands.
+    /// Looks an idempotency key and a confirm token up again for a call that failed: another call with either may have
+    /// committed since this one looked, and this one then failed on what that did (a changeset already abandoned, say). That
+    /// call stored its result in the transaction that made the change, so a new read sees both or neither. Returns the stored
+    /// result, with the checks a retry makes, and throws where the key was used for a different request. Otherwise null: the
+    /// call's own failure stands.
     /// </summary>
     private async Task<OperationOutcome?> ReplayAfterFailureAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller,
         Exception failure, CancellationToken cancellationToken)
@@ -389,7 +390,7 @@ public sealed partial class OperationExecutor(
         }
         try
         {
-            // Null for a dry run, a read and a call without a key.
+            // Null for a dry run, a read and a call without a key or token.
             return await LookupReplayAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (ex.Problem.Reason == ReasonRef.From(ConflictReason.IdempotencyKeyReused).Reason)
@@ -413,7 +414,7 @@ public sealed partial class OperationExecutor(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation} failed, and looking its idempotency key up again failed too")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation} failed, and looking for an earlier call's result failed too")]
     private static partial void LogReplayLookupFailed(ILogger logger, Exception exception, string operation);
 
     private static Activity? StartActivity(OperationDescriptor operation, ExecutionOptions options)
@@ -486,19 +487,32 @@ public sealed partial class OperationExecutor(
     }
 
     /// <summary>
-    /// The stored result of an earlier call with this idempotency key, or null. The same checks a call makes come first,
-    /// so a caller who may no longer run the operation is refused rather than given the stored answer.
+    /// The stored result of an earlier call with this idempotency key or confirm token, or null. The same checks a call makes
+    /// come first, so a caller who may no longer run the operation is refused rather than given the stored answer.
     /// </summary>
     private async Task<OperationOutcome?> LookupReplayAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller,
         CancellationToken cancellationToken)
     {
-        if (options.DryRun || operation.Metadata.Effect == Effect.Read || options.IdempotencyKey is not { } key)
+        var (key, token) = (options.IdempotencyKey, options.ConfirmToken);
+        if (options.DryRun || operation.Metadata.Effect == Effect.Read || (key is null && token is null))
         {
             return null;
         }
         var call = await PrepareCallAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
-        ValidateKey(key);
-        return await ReplayAsync(call, key, cancellationToken).ConfigureAwait(false);
+        if (key is not null)
+        {
+            ValidateKey(key);
+            if (await ReplayAsync(call, key, cancellationToken).ConfigureAwait(false) is { } replay)
+            {
+                return replay;
+            }
+        }
+        if (token is null)
+        {
+            return null;
+        }
+        var row = await CheckConfirmTokenAsync(call, token, cancellationToken).ConfigureAwait(false);
+        return row.UsedAt is null ? null : Repeated(operation, row);
     }
 
     /// <summary>Who runs an operation, with the rights read last: what everything about the call goes by.</summary>

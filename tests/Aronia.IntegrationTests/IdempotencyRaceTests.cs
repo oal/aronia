@@ -39,7 +39,7 @@ internal sealed class RacePolicy(RaceControl control) : IOperationPolicy
 
     public ValueTask<Problem?> AuthorizeAsync(Actor actor, OperationDescriptor operation, object input, CancellationToken cancellationToken)
     {
-        if (input is RaceOperation && control.Refused)
+        if (input is RaceOperation or AbandonChangeset && control.Refused)
         {
             control.OnSecondLook?.Invoke();
             cancellationToken.ThrowIfCancellationRequested();
@@ -97,8 +97,8 @@ internal sealed class HeldCall(string operation) : IOperationPreparer
 }
 
 /// <summary>
-/// Two calls with one idempotency key, where the second looked the key up before the first committed and then fails on what
-/// the first did (docs/spec/06-api.md#concurrency-and-idempotency).
+/// Two calls with one idempotency key or one confirm token, where the second looked it up before the first committed and then
+/// fails on what the first did (docs/spec/06-api.md#concurrency-and-idempotency).
 /// </summary>
 public sealed class IdempotencyRaceTests
 {
@@ -387,5 +387,92 @@ public sealed class IdempotencyRaceTests
 
         Assert.Contains("kari@example.com", JsonSerializer.Serialize(first.Entry.Fields), StringComparison.Ordinal);
         Assert.DoesNotContain("kari@example.com", JsonSerializer.Serialize((await second).Entry.Fields), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_one_confirm_token_and_no_key_the_call_that_lost_returns_the_first_result()
+    {
+        var (host, held, _) = await StartAsync();
+        await using var disposing = host;
+        var abandon = new AbandonChangeset { Changeset = await ChangesetAsync(host) };
+        var token = await ConfirmTokenAsync(host, abandon);
+
+        var arrived = held.HoldNext();
+        var second = RunAsync(host, abandon, key: null, token);
+        await arrived;
+        var first = await RunAsync(host, abandon, key: null, token);
+        held.Release();
+        var repeat = await second;
+
+        Assert.False(first.Repeated);
+        Assert.True(repeat.Repeated);
+        Assert.Equal(((ChangesetView)first.Result!).Id, ((ChangesetView)repeat.Result!).Id);
+        Assert.Equal(1, await Database.CountEventsAsync(host, "changeset.abandoned"));
+    }
+
+    [Fact]
+    public async Task Over_http_the_call_that_lost_with_one_confirm_token_is_answered_as_a_repeat()
+    {
+        var (host, held, _) = await StartAsync();
+        await using var disposing = host;
+        var url = $"changesets/{await ChangesetAsync(host)}/abandon";
+        var dry = (await host.Authoring.PostJson(url + "?dryRun=true", null)).Expect(HttpStatusCode.OK);
+        var token = dry.Header("Aronia-Confirm-Token")!;
+        void Confirmed(HttpRequestMessage request) => request.Headers.Add("Aronia-Confirm-Token", token);
+
+        var arrived = held.HoldNext();
+        var second = host.Authoring.PostJson(url, null, Confirmed);
+        await arrived;
+        var first = (await host.Authoring.PostJson(url, null, Confirmed)).Expect(HttpStatusCode.OK);
+        held.Release();
+        var repeat = (await second).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("true", repeat.Header("Aronia-Repeated"));
+        Assert.Equal(first.Json["id"]!.ToString(), repeat.Json["id"]!.ToString());
+    }
+
+    [Fact]
+    public async Task A_failure_stands_when_the_confirm_token_was_not_used()
+    {
+        var (host, held, _) = await StartAsync();
+        await using var disposing = host;
+        var abandon = new AbandonChangeset { Changeset = await ChangesetAsync(host) };
+        var firstToken = await ConfirmTokenAsync(host, abandon);
+        var secondToken = await ConfirmTokenAsync(host, abandon);
+
+        var arrived = held.HoldNext();
+        var second = RunAsync(host, abandon, key: null, secondToken);
+        await arrived;
+        await RunAsync(host, abandon, key: null, firstToken);
+        held.Release();
+
+        Assert.Equal("changesetNotOpen", (await Assert.ThrowsAsync<ProblemException>(() => second)).Problem.Reason);
+    }
+
+    [Fact]
+    public async Task A_cancel_during_the_second_look_at_a_confirm_token_leaves_the_calls_own_failure()
+    {
+        var (host, held, _) = await StartAsync();
+        await using var disposing = host;
+        var control = host.Services.GetRequiredService<RaceControl>();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var abandon = new AbandonChangeset { Changeset = await ChangesetAsync(host) };
+        var token = await ConfirmTokenAsync(host, abandon);
+        var looked = false;
+
+        var arrived = held.HoldNext();
+        var second = RunAsync(host, abandon, key: null, token, cancel.Token);
+        await arrived;
+        await RunAsync(host, abandon, key: null, token);
+        control.Refused = true;
+        control.OnSecondLook = () =>
+        {
+            looked = true;
+            cancel.Cancel();
+        };
+        held.Release();
+
+        Assert.Equal("changesetNotOpen", (await Assert.ThrowsAsync<ProblemException>(() => second)).Problem.Reason);
+        Assert.True(looked);
     }
 }

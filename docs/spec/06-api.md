@@ -605,6 +605,9 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   already have acted outside Aronia; check there (for a webhook, at its receiver) before confirming again with a new dry
   run. A call whose own failure came after it may have sent says the message was sent or may have been in its answer.
   Once the first stored its result, a repeat answers it with `repeated: true`.
+  A second call with the token can check it before the first commits and then fail on what the first did, so a real call
+  with a token that fails looks the token up once more, and answers as a repeat where another call has stored its result.
+  The checks are a repeat's, and nothing is recorded for the failure then.
 - As built (M3): the dry run returns the token in the `Aronia-Confirm-Token` header (with
   `Aronia-Confirm-Token-Expires`), and the real call sends it back in the same header (or `?confirmToken=`). The
   state the token binds to is what the operation observed while it ran: each entry's lifecycle, parts and drafts as
