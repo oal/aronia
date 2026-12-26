@@ -412,7 +412,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         };
 
     public async ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
-        CancellationToken ct)
+        CancellationToken ct, ChangesetAudience? audience = null)
     {
         // The list carries no data: '{}' in its place keeps the row shape.
         var columns = VersionColumns.Replace("data", "'{}'", StringComparison.Ordinal);
@@ -426,12 +426,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         if (kind is not null)
         {
             parameters.Add(Sql.Text(kind));
-            sql.Append($" AND kind = ${parameters.Count}");
+            sql.Append($" AND versions.kind = ${parameters.Count}");
         }
         if (layer is { } l)
         {
             parameters.Add(Sql.Uuid(l == Guid.Empty ? null : l));
-            sql.Append($" AND kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM ${parameters.Count}");
+            sql.Append($" AND versions.kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM ${parameters.Count}");
         }
         if (after is { } position)
         {
@@ -439,6 +439,14 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             parameters.Add(Sql.Int(position.Number));
             parameters.Add(Sql.Uuid(position.Id));
             sql.Append($" AND (created_at, number, id) < (${parameters.Count - 2}, ${parameters.Count - 1}, ${parameters.Count})");
+        }
+        if (audience is not null)
+        {
+            parameters.Add(Sql.TextArray(audience.Sites));
+            parameters.Add(Sql.Text(audience.Kind.ToString().ToLowerInvariant()));
+            parameters.Add(Sql.Text(audience.Id));
+            var p = parameters.Count;
+            sql.Append($" AND (versions.kind = 'published' OR changeset_id IS NULL OR EXISTS (SELECT 1 FROM changesets c WHERE c.id = versions.changeset_id AND {SeenBy($"${p - 2}", $"${p - 1}", $"${p}")}))");
         }
         sql.Append(" ORDER BY created_at DESC, number DESC, id DESC LIMIT $2");
         return await ListAsync(sql.ToString(), MapVersion, ct, [.. parameters]).ConfigureAwait(false);
@@ -678,7 +686,8 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             // Touches the site: a draft, a recorded change or a published version (what a published changeset leaves; checkpoints don't count) of one of its entries.
             "AND ($11 IS NULL OR EXISTS (SELECT 1 FROM drafts d JOIN entries e ON e.id = d.entry_id WHERE d.changeset_id = c.id AND e.site_id = $11) " +
             "OR EXISTS (SELECT 1 FROM changes x JOIN entries e ON e.id = x.entry_id WHERE x.changeset_id = c.id AND e.site_id = $11) " +
-            "OR EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE v.changeset_id = c.id AND v.kind = 'published' AND e.site_id = $11)) " +
+            "OR EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE v.changeset_id = c.id AND v.kind = 'published' AND e.site_id = $11) " +
+            "OR (c.closed_sites IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(c.closed_sites) cs WHERE cs.value = $11))) " +
             (filter?.Audience is null ? "" : $"AND {SeenBy("$12", "$13", "$14")} ") +
             (byPublishAt ? "ORDER BY publish_at, id LIMIT $3" : "ORDER BY updated_at DESC, id DESC LIMIT $3");
 

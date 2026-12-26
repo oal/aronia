@@ -443,7 +443,7 @@ public interface IContentStore
     /// row of the previous page. The rows carry no <see cref="VersionRow.Data"/> (an empty object): read one version for it.
     /// </summary>
     ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken, ChangesetAudience? audience = null);
 
     /// <summary>
     /// A draft layer's newest checkpoint of a part (the shared draft's when <paramref name="changesetId"/> is null), if any,
@@ -549,7 +549,8 @@ public interface IContentStore
     /// <paramref name="limit"/>: with <paramref name="all"/> every one, else entry and changeset events and the
     /// <paramref name="actorId"/>'s own.
     /// </summary>
-    ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken cancellationToken,
+        ChangesetAudience? audience = null);
 
     /// <summary>Whether a path in a site and locale is a canonical route, published or drafted in the shared drafts or the layer.</summary>
     ValueTask<bool> IsRouteTakenAsync(string siteId, string locale, string path, Guid? layer, CancellationToken cancellationToken);

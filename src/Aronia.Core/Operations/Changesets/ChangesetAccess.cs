@@ -36,6 +36,16 @@ internal static class ChangesetAccess
         return true;
     }
 
+    /// <summary><see cref="SeesAsync(OperationContext, Guid, CancellationToken)"/> before the operation's transaction is open.</summary>
+    public static async ValueTask<bool> SeesAsync(IContentStore content, Actor actor, Guid id, CancellationToken ct)
+    {
+        if (AudienceOf(actor) is not { } audience)
+        {
+            return true;
+        }
+        return (await content.GetSeenChangesetsAsync([id], audience, ct).ConfigureAwait(false)).Contains(id);
+    }
+
     /// <summary>Refuses an existing changeset the actor doesn't see, as one that doesn't exist.</summary>
     public static async ValueTask RequireSeenAsync(OperationContext ctx, Guid id, CancellationToken ct)
     {
@@ -81,6 +91,24 @@ internal static class ChangesetAccess
         }
         var (_, entries) = await ctx.Content.ListChangesetEntriesAsync(changeset.Id, null, 1, ct).ConfigureAwait(false);
         return entries == 0 || grants.Any(g => g.Limits.Site is null && g.Allows(Permissions.ContentWrite));
+    }
+
+    /// <summary>
+    /// Whether the reader reads every site these entries' changesets touch (shared entries need no site). The same rule decides
+    /// whether an approval counts and whether <c>changesets.approve</c> is refused before the approval is recorded.
+    /// </summary>
+    public static bool ReadsAllSites(Actor reader, IEnumerable<string> sites) =>
+        reader.ReadableSites is null || sites.All(reader.ReadsSite);
+
+    /// <summary><see cref="ReadsAllSites"/> from the sites of a changeset's entries; no read for an actor without limited grants.</summary>
+    public static async ValueTask<bool> ReadsAllSitesAsync(OperationContext ctx, Guid changesetId, Actor reader, CancellationToken ct)
+    {
+        if (reader.ReadableSites is null)
+        {
+            return true;
+        }
+        var sites = await ctx.Content.GetChangesetSitesAsync([changesetId], ct).ConfigureAwait(false);
+        return ReadsAllSites(reader, sites.Select(s => s.Site));
     }
 
     /// <summary>Refuses a rename <see cref="MayRenameAsync"/> doesn't allow.</summary>

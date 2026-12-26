@@ -10,14 +10,28 @@ using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
+using Aronia.Operations.Runs;
 using Aronia.Operations.Tokens;
 using Aronia.Plans;
 using Aronia.Problems;
 using Aronia.Storage;
+using Aronia.Sync;
 using Aronia.TestStorage;
 using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
+
+/// <summary>A migration over landing pages, used to test a migration changeset that a limited actor doesn't see.</summary>
+public sealed class DocsLandingMigration() : ContentMigration<TestModel.LandingPage>("2027-06-docs-heading")
+{
+    public override void Migrate(TestModel.LandingPage current, EntryPlan<TestModel.LandingPage> plan)
+    {
+        if (current.Heading != "Migrated")
+        {
+            plan.Set(p => p.Heading, "Migrated");
+        }
+    }
+}
 
 /// <summary>
 /// Who sees a changeset and who may rename it (docs/spec/09-security.md#changesets-and-sites): for an actor who reads only
@@ -33,27 +47,38 @@ public sealed class ChangesetSiteTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static async Task<AroniaTestHost> StartAsync()
+    private static async Task<AroniaTestHost> StartAsync(Dictionary<string, string?>? extra = null)
     {
-        var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddIdentity(),
-            configuration: new Dictionary<string, string?>
+        var configuration = new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:authors:0"] = "content.write",
+            ["Aronia:Access:Roles:authors:1"] = "content.publish",
+            ["Aronia:Access:Roles:approver:0"] = "content.read",
+            ["Aronia:Access:Roles:approver:1"] = "content.publish",
+            ["Aronia:Access:Roles:approver:2"] = "changesets.approve",
+            ["Aronia:Access:Roles:reviewer:0"] = "content.read",
+            ["Aronia:Access:Roles:reviewer:1"] = "content.publish",
+            ["Aronia:Access:Roles:reviewer:2"] = "changesets.approve",
+            ["Aronia:Access:Roles:approverWriter:0"] = "content.write",
+            ["Aronia:Access:Roles:approverWriter:1"] = "content.publish",
+            ["Aronia:Access:Roles:approverWriter:2"] = "changesets.approve",
+            [$"Aronia:Access:Grants:{Approver}:Roles:0"] = "approver",
+            [$"Aronia:Access:Grants:{Approver}:Site"] = "main",
+            [$"Aronia:Access:Grants:{Lead}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Main}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Main}:Site"] = "main",
+            [$"Aronia:Access:Grants:{Docs}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Docs}:Site"] = "docs",
+        };
+        if (extra is not null)
+        {
+            foreach (var (key, value) in extra)
             {
-                ["Aronia:Access:Roles:authors:0"] = "content.write",
-                ["Aronia:Access:Roles:authors:1"] = "content.publish",
-                ["Aronia:Access:Roles:approver:0"] = "content.read",
-                ["Aronia:Access:Roles:approver:1"] = "content.publish",
-                ["Aronia:Access:Roles:approver:2"] = "changesets.approve",
-                ["Aronia:Access:Roles:reviewer:0"] = "content.read",
-                ["Aronia:Access:Roles:reviewer:1"] = "content.publish",
-                ["Aronia:Access:Roles:reviewer:2"] = "changesets.approve",
-                [$"Aronia:Access:Grants:{Approver}:Roles:0"] = "approver",
-                [$"Aronia:Access:Grants:{Approver}:Site"] = "main",
-                [$"Aronia:Access:Grants:{Lead}:Roles:0"] = "editor",
-                [$"Aronia:Access:Grants:{Main}:Roles:0"] = "editor",
-                [$"Aronia:Access:Grants:{Main}:Site"] = "main",
-                [$"Aronia:Access:Grants:{Docs}:Roles:0"] = "editor",
-                [$"Aronia:Access:Grants:{Docs}:Site"] = "docs",
-            });
+                configuration[key] = value;
+            }
+        }
+        var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddIdentity()
+            .AddContentMigration<DocsLandingMigration>(), configuration: configuration);
         // Reads both sites, changes content in main alone.
         (await host.Authoring.PostJson("users", new JsonObject
         {
@@ -317,6 +342,11 @@ public sealed class ChangesetSiteTests
         }
         // Main alone changes no shared entry, and so renames no changeset of shared entries only.
         Assert.False((await AsAsync(host, main, new GetChangeset { Changeset = sets.OfShared })).MayRename);
+        // Any limited grant gets the answer: a types limit with an unlimited read grant isn't site-limited, and gets true or false.
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        var byType = Actor.ForUser("type-reader@example.com", access, ["*"]).WithGrants(
+            [new GrantedRole("viewer", new GrantLimits()), new GrantedRole("editor", new GrantLimits { Types = ["landingPage"] })], access);
+        Assert.True((await AsAsync(host, byType, new GetChangeset { Changeset = sets.InDocs })).MayRename);
         foreach (var id in new[] { sets.InMain, sets.InBoth, sets.Empty })
         {
             Assert.True((await AsAsync(host, split, new GetChangeset { Changeset = id })).MayRename);
@@ -484,5 +514,203 @@ public sealed class ChangesetSiteTests
         var plan = string.Join("\n", lines);
         Assert.Contains("Index Scan using changesets_listing on changesets c", plan, StringComparison.Ordinal);
         Assert.DoesNotContain("Seq Scan on changesets", plan, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_entrys_history_leaves_out_checkpoints_and_events_of_an_unseen_changeset()
+    {
+        await using var host = await StartAsync();
+        var lead = await ActorAsync(host, Lead);
+        var main = await ActorAsync(host, Main);
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("history", "History", site: "main"));
+        var docsPage = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("history-docs", "History docs", site: "docs"));
+        var pageId = Guid.Parse(page);
+
+        // A visible shared checkpoint first, so the hidden one is newer in both time and number.
+        await AsAsync(host, lead, new UpdateEntry { Entry = new EntryRef(pageId), Set = new JsonObject { ["summary"] = "Shared draft" }, Target = "shared" });
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        var visibleCheckpoint = (await AsAsync(host, lead, new CheckpointDraft { Entry = new EntryRef(pageId), Target = "shared", Note = "Visible note" })).Versions.Single().Id;
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        var changeset = (await AsAsync(host, lead, new CreateChangeset { Title = "Mixed history" })).Id;
+        await EditAsync(host, changeset, pageId, "Hidden heading");
+        await EditAsync(host, changeset, Guid.Parse(docsPage), "Docs heading");
+        var hiddenCheckpoint = (await AsAsync(host, lead, new CheckpointDraft { Entry = new EntryRef(pageId), Changeset = changeset, Note = "Hidden note" })).Versions.Single().Id;
+        Assert.Contains(hiddenCheckpoint, (await AsAsync(host, lead, new ListVersions { Entry = new EntryRef(pageId), Limit = 100 })).Items.Select(v => v.Id));
+
+        // The changeset loses its main entry: what is left is docs, so it isn't there for the main reader.
+        await AsAsync(host, lead, new RemoveChangesetEntry { Changeset = changeset, Entry = new EntryRef(pageId) });
+        await Assert.ThrowsAsync<ProblemException>(() => AsAsync(host, main, new GetChangeset { Changeset = changeset }));
+
+        // SQL filters before the page limit: the latest visible version is returned, not the newer hidden checkpoint.
+        var pageOne = await AsAsync(host, main, new ListVersions { Entry = new EntryRef(pageId), Limit = 1 });
+        Assert.Equal(visibleCheckpoint, Assert.Single(pageOne.Items).Id);
+        var allVersions = await AsAsync(host, main, new ListVersions { Entry = new EntryRef(pageId), Limit = 100 });
+        Assert.Contains(allVersions.Items, v => v.Id == visibleCheckpoint);
+        Assert.DoesNotContain(allVersions.Items, v => v.Id == hiddenCheckpoint || v.Changeset == changeset);
+        var eventsOne = await AsAsync(host, main, new ListEntryEvents { Entry = new EntryRef(pageId), Limit = 1 });
+        Assert.Null(Assert.Single(eventsOne.Items).Changeset);
+        var allEvents = await AsAsync(host, main, new ListEntryEvents { Entry = new EntryRef(pageId), Limit = 100 });
+        Assert.All(allEvents.Items, e => Assert.NotEqual(changeset, e.Changeset));
+        Assert.All(allEvents.Items, e => Assert.DoesNotContain("Hidden note", e.Payload.ToJsonString(), StringComparison.Ordinal));
+
+        // A checkpoint named directly answers as an unknown version does, wherever a version is taken.
+        var unknown = Guid.CreateVersion7();
+        async Task<string> HiddenAsync(Func<Task> call) => await AnswerAsync(call, hiddenCheckpoint);
+        async Task<string> UnknownAsync(Func<Task> call) => await AnswerAsync(call, unknown);
+        Assert.Equal(await UnknownAsync(() => AsAsync(host, main, new GetVersion { Entry = new EntryRef(pageId), Version = unknown })),
+            await HiddenAsync(() => AsAsync(host, main, new GetVersion { Entry = new EntryRef(pageId), Version = hiddenCheckpoint })));
+        Assert.Equal(await UnknownAsync(() => AsAsync(host, main, new GetEntry { Entry = new EntryRef(pageId) with { Version = unknown } })),
+            await HiddenAsync(() => AsAsync(host, main, new GetEntry { Entry = new EntryRef(pageId) with { Version = hiddenCheckpoint } })));
+        Assert.Equal(await UnknownAsync(() => AsAsync(host, main, new RestoreVersion { Entry = new EntryRef(pageId), Version = unknown, Target = "shared" })),
+            await HiddenAsync(() => AsAsync(host, main, new RestoreVersion { Entry = new EntryRef(pageId), Version = hiddenCheckpoint, Target = "shared" })));
+        Assert.Equal(await UnknownAsync(() => AsAsync(host, main, new DiffEntry { Entry = new EntryRef(pageId), From = unknown.ToString(), To = "published" })),
+            await HiddenAsync(() => AsAsync(host, main, new DiffEntry { Entry = new EntryRef(pageId), From = hiddenCheckpoint.ToString(), To = "published" })));
+
+        // A published version is never left out, even when its changeset is one the reader doesn't see.
+        var publishedVersion = (await AsAsync(host, lead, new ListVersions { Entry = new EntryRef(pageId), Kind = VersionRow.Published })).Items.Single().Id;
+        var mainOnly = (await AsAsync(host, lead, new CreateChangeset { Title = "Main only" })).Id;
+        await EditAsync(host, mainOnly, pageId, "Only main");
+        await Database.ExecuteAsync(host, "UPDATE aronia.versions SET changeset_id = $1 WHERE id = $2", mainOnly, publishedVersion);
+        await using var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
+        var docsOnly = new ChangesetAudience(["docs", ChangesetAudience.Shared], ActorKind.User, Main);
+        var raw = await read.Content.ListVersionsAsync(pageId, null, null, null, null, 100, Ct, docsOnly);
+        Assert.Contains(raw, v => v.Id == publishedVersion && v.Kind == VersionRow.Published);
+    }
+
+    [Fact]
+    public async Task Sync_leaves_out_a_pending_changeset_it_does_not_see()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sync:PushFrom:0"] = "development",
+            ["Aronia:Sync:Sources:prod:Url"] = "http://127.0.0.1:1",
+            ["Aronia:Sync:Sources:prod:Token"] = "test",
+        });
+        var lead = await ActorAsync(host, Lead);
+        var main = await ActorAsync(host, Main);
+        var docsPage = Guid.Parse(await Entries.CreateAndPublishAsync(host, Entries.LandingPage("sync-docs", "Sync docs", site: "docs")));
+        var hidden = (await AsAsync(host, lead, new CreateChangeset { Title = "Sync pending" })).Id;
+        await EditAsync(host, hidden, docsPage, "Synced");
+        var environment = Guid.CreateVersion7();
+        await Database.ExecuteAsync(host, """
+            INSERT INTO aronia.sync_sources (name, direction, source_id, source_name, source_kind, cursor, pending_changeset, caught_up, last_synced_at, last_published_at, updated_at)
+            VALUES ('prod', 'pull', NULL, 'prod', 'production', '812.1', $1, false, NULL, NULL, $2)
+            """, hidden, host.Clock.GetUtcNow());
+        await Database.ExecuteAsync(host, """
+            INSERT INTO aronia.sync_sources (name, direction, source_id, source_name, source_kind, cursor, pending_changeset, caught_up, last_synced_at, last_published_at, updated_at)
+            VALUES ($3, 'push', $4, 'development', 'development', NULL, $1, false, NULL, NULL, $2)
+            """, hidden, host.Clock.GetUtcNow(), "push:" + environment, environment);
+
+        Assert.Null(Assert.Single((await AsAsync(host, main, new ListSyncSources())).Items, i => i.Name == "prod").PendingChangeset);
+        Assert.Equal(hidden, Assert.Single((await AsAsync(host, lead, new ListSyncSources())).Items, i => i.Name == "prod").PendingChangeset);
+
+        var page = new SyncChanges(new SyncEnvironment(environment, "development", "development"), "sha256:x", null, [], "812.2", false);
+        var pushed = await AsAsync(host, main, new SyncPush { Changes = page });
+        Assert.Equal("upToDate", pushed.Step);
+        Assert.Null(pushed.Changeset);
+        var pulled = await AsAsync(host, main, new SyncPull { Source = "prod" });
+        Assert.Equal("upToDate", pulled.Step);
+        Assert.Null(pulled.Changeset);
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.sync_sources WHERE pending_changeset = $1", hidden));
+    }
+
+    [Fact]
+    public async Task An_applied_migration_in_an_unseen_changeset_is_still_reported_as_applied_without_its_changeset()
+    {
+        await using var host = await StartAsync();
+        var lead = await ActorAsync(host, Lead);
+        var main = await ActorAsync(host, Main);
+        var docs = await ActorAsync(host, Docs);
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("migrate", "Before", site: "docs"));
+        var applied = await AsAsync(host, lead, new RunContentMigration { Migration = "2027-06-docs-heading", Publish = true });
+        Assert.False(applied.AlreadyApplied);
+        Assert.NotNull(applied.Changeset);
+
+        var byMain = await AsAsync(host, main, new RunContentMigration { Migration = "2027-06-docs-heading", Publish = true });
+        Assert.True(byMain.AlreadyApplied);
+        Assert.Null(byMain.Changeset);
+        var byDocs = await AsAsync(host, docs, new RunContentMigration { Migration = "2027-06-docs-heading", Publish = true });
+        Assert.True(byDocs.AlreadyApplied);
+        Assert.Equal(applied.Changeset, byDocs.Changeset);
+    }
+
+    [Fact]
+    public async Task Approving_needs_reading_every_site_the_changeset_touches()
+    {
+        await using var host = await StartAsync();
+        var (content, sets) = await SeedAsync(host);
+        const string Partial = "partial-approver@example.com";
+        (await host.Authoring.PostJson("users", new JsonObject
+        {
+            ["email"] = Partial,
+            ["grants"] = new JsonArray(new JsonObject { ["role"] = "viewer", ["site"] = "main" }, new JsonObject { ["role"] = "approverWriter" }),
+        })).Expect(HttpStatusCode.Created);
+        var partialApprover = await ReviewerActorAsync(host, Partial);
+        await AsAsync(host, await ActorAsync(host, Lead), new RequestChangesetReview { Changeset = sets.InBoth });
+        var view = await AsAsync(host, partialApprover, new GetChangeset { Changeset = sets.InBoth });
+        var refused = await Assert.ThrowsAsync<ProblemException>(() =>
+            AsAsync(host, partialApprover, new ApproveChangeset { Changeset = sets.InBoth, ContentHash = view.ContentHash }));
+        Assert.Equal("missingPermission", refused.Problem.Reason);
+        var text = $"{refused.Problem.Detail} {refused.Problem.Hint} {string.Join(';', refused.Problem.Errors.Select(e => e.Pointer + e.Message))} {refused.Problem.Extensions?.ToJsonString()}";
+        Assert.DoesNotContain("docs", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(content.DocsPage.ToString(), text, StringComparison.Ordinal);
+        var after = await AsAsync(host, await ActorAsync(host, Lead), new GetChangeset { Changeset = sets.InBoth });
+        Assert.Equal(ChangesetStates.InReview, after.State);
+        Assert.Empty(after.Review.Approvals);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changeset_reviews WHERE changeset_id = $1 AND kind = 'approved'", sets.InBoth));
+    }
+
+    [Fact]
+    public async Task An_ended_changeset_keeps_the_sites_it_had_in_its_answer_and_the_site_filter()
+    {
+        await using var host = await StartAsync();
+        var (_, sets) = await SeedAsync(host);
+        var lead = await ActorAsync(host, Lead);
+        Assert.Equal(["docs"], (await AsAsync(host, lead, new GetChangeset { Changeset = sets.AbandonedDocs })).Sites);
+        Assert.Equal(["main"], (await AsAsync(host, lead, new GetChangeset { Changeset = sets.AbandonedMain })).Sites);
+        Assert.Contains(sets.AbandonedDocs, await ListAsync(host, lead, site: "docs"));
+        Assert.DoesNotContain(sets.AbandonedDocs, await ListAsync(host, lead, site: "main"));
+        Assert.Contains(sets.AbandonedMain, await ListAsync(host, lead, site: "main"));
+        Assert.DoesNotContain(sets.AbandonedMain, await ListAsync(host, lead, site: "docs"));
+
+        // A row without recorded sites stays as it was: nothing to name, and no site filter match.
+        await Database.ExecuteAsync(host, "UPDATE aronia.changesets SET closed_sites = NULL WHERE id = $1", sets.AbandonedDocs);
+        Assert.Empty((await AsAsync(host, lead, new GetChangeset { Changeset = sets.AbandonedDocs })).Sites);
+        Assert.DoesNotContain(sets.AbandonedDocs, await ListAsync(host, lead, site: "docs"));
+    }
+
+    [Fact]
+    public async Task Resuming_a_plan_run_asks_for_its_changeset_to_be_seen()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Plans:DryRunStepLimit"] = "1",
+            ["Aronia:Plans:ChunkSize"] = "1",
+        });
+        var lead = await ActorAsync(host, Lead);
+        var main = await ActorAsync(host, Main);
+        var page = Guid.Parse(await Entries.CreateAndPublishAsync(host, Entries.LandingPage("plan-main", "Plan main", site: "main")));
+        var docsPage = Guid.Parse(await Entries.CreateAndPublishAsync(host, Entries.LandingPage("plan-docs", "Plan docs", site: "docs")));
+        var changeset = (await AsAsync(host, lead, new CreateChangeset { Title = "Run target" })).Id;
+        await EditAsync(host, changeset, page, "Main draft");
+        await EditAsync(host, changeset, docsPage, "Docs draft");
+        PlanDocument Plan() => new()
+        {
+            Changeset = new PlanChangeset { Id = changeset, Title = "Run plan" },
+            Steps =
+            [
+                new PlanStep { Set = page.ToString(), Fields = new JsonObject { ["heading"] = "Planned 1" } },
+                new PlanStep { Set = page.ToString(), Fields = new JsonObject { ["summary"] = "Planned 2" } },
+            ],
+        };
+        var started = await AsAsync(host, main, new ApplyPlan { Plan = Plan() });
+        Assert.NotNull(started.Run);
+        Assert.Equal("cancelled", (await AsAsync(host, main, new CancelRun { Run = started.Run!.Id })).State);
+        // Taking the main entry out leaves docs: the run's changeset is no longer one the main reader sees.
+        await AsAsync(host, lead, new RemoveChangesetEntry { Changeset = changeset, Entry = new EntryRef(page) });
+        var refused = await Assert.ThrowsAsync<ProblemException>(() => AsAsync(host, main, new ApplyPlan { Plan = Plan() }));
+        Assert.Equal("not_found", refused.Problem.Code.WireName());
+        Assert.Equal("changeset", refused.Problem.Reason);
     }
 }

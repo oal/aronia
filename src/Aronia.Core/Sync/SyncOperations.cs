@@ -301,7 +301,7 @@ internal sealed class GetSyncChangesHandler(SyncOptions options, Hosting.Environ
 internal sealed record SyncPullRequest(string? Since, int Limit, bool Scrub, IReadOnlyList<Guid>? Conflicts)
 {
     /// <summary>The request the state here calls for, or null when the step publishes or waits instead of reading the feed.</summary>
-    public static async ValueTask<SyncPullRequest?> ForAsync(SyncPull op, SyncOptions options, SyncSourceRow? row, IStorageSession session, CancellationToken ct)
+    public static async ValueTask<SyncPullRequest?> ForAsync(SyncPull op, SyncOptions options, Actor actor, SyncSourceRow? row, IStorageSession session, CancellationToken ct)
     {
         var size = Math.Clamp(options.PageSize, 1, 500);
         if (op.Reset == true)
@@ -309,7 +309,8 @@ internal sealed record SyncPullRequest(string? Since, int Limit, bool Scrub, IRe
             return new SyncPullRequest(null, size, op.Scrub == true, null);
         }
         if (row?.PendingChangeset is { } pending
-            && (row.CaughtUp || await session.Content.GetChangesetAsync(pending, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open }))
+            && (row.CaughtUp || !await ChangesetAccess.SeesAsync(session.Content, actor, pending, ct).ConfigureAwait(false)
+                || await session.Content.GetChangesetAsync(pending, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open }))
         {
             return null;
         }
@@ -351,7 +352,7 @@ internal sealed class SyncPullPreparer(ISyncSourceClient client, SyncOptions opt
         await using (var read = await context.Storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var row = await read.Platform.GetSyncSourceAsync(op.Source, cancellationToken).ConfigureAwait(false);
-            request = await SyncPullRequest.ForAsync(op, options, row, read, cancellationToken).ConfigureAwait(false);
+            request = await SyncPullRequest.ForAsync(op, options, context.Actor, row, read, cancellationToken).ConfigureAwait(false);
         }
         return request is null ? null
             : new PulledPage(request, await client.GetChangesAsync(op.Source, request.Since, request.Limit, request.Scrub, cancellationToken, request.Conflicts).ConfigureAwait(false));
@@ -366,7 +367,7 @@ internal sealed class SyncPullHandler(SyncOptions options) : IOperationHandler<S
         ctx.LeasesExempt = true;
         await ctx.Platform.LockSyncSourceAsync(op.Source, ct).ConfigureAwait(false);
         var row = await ctx.Platform.GetSyncSourceAsync(op.Source, ct).ConfigureAwait(false);
-        if (await SyncPullRequest.ForAsync(op, options, row, ctx.Session, ct).ConfigureAwait(false) is not { } request)
+        if (await SyncPullRequest.ForAsync(op, options, ctx.Actor, row, ctx.Session, ct).ConfigureAwait(false) is not { } request)
         {
             // The feed was read to its end into the changeset (or it left the open state): this step publishes or waits.
             return await SyncApplier.FinishAsync(ctx, row!, publish: true, ct).ConfigureAwait(false);
@@ -421,6 +422,11 @@ internal sealed class SyncPushHandler(SyncOptions options, Operations.HostInfo? 
         var key = SyncDirections.PushKey(op.Changes.Environment);
         await ctx.Platform.LockSyncSourceAsync(key, ct).ConfigureAwait(false);
         var row = await ctx.Platform.GetSyncSourceAsync(key, ct).ConfigureAwait(false);
+        // A pending changeset the actor doesn't see is not one it can finish, continue, or name in its result.
+        if (row?.PendingChangeset is { } unseenPending && !await ChangesetAccess.SeesAsync(ctx, unseenPending, ct).ConfigureAwait(false))
+        {
+            return new SyncResult(key, "upToDate", null, [], [], false) { Cursor = row.Cursor, DryRun = ctx.DryRun };
+        }
         if (op.Finish == true)
         {
             // 09's policy table: a push applies directly in development, and waits for a person's approval everywhere else.
@@ -432,7 +438,8 @@ internal sealed class SyncPushHandler(SyncOptions options, Operations.HostInfo? 
         // page compares with what that push left.
         var settled = await SyncApplier.SettleAsync(ctx, row, ct).ConfigureAwait(false);
         row = settled.Row;
-        if (row?.PendingChangeset is { } pending && await ctx.Content.GetChangesetAsync(pending, ct).ConfigureAwait(false) is { State: not ChangesetStates.Open })
+        if (row?.PendingChangeset is { } pending && await ChangesetAccess.SeesAsync(ctx, pending, ct).ConfigureAwait(false)
+            && await ctx.Content.GetChangesetAsync(pending, ct).ConfigureAwait(false) is { State: not ChangesetStates.Open })
         {
             // It still waits for a person.
             return await SyncApplier.FinishAsync(ctx, row, publish: false, ct).ConfigureAwait(false);
@@ -447,8 +454,10 @@ internal sealed class ListSyncSourcesHandler(SyncOptions options) : IOperationHa
     public async ValueTask<SyncSourceList> Handle(ListSyncSources op, OperationContext ctx, CancellationToken ct)
     {
         var rows = await ctx.Platform.ListSyncSourcesAsync(ct).ConfigureAwait(false);
+        var unseen = await ChangesetAccess.UnseenAsync(ctx, [.. rows.Select(r => r.PendingChangeset).OfType<Guid>().Distinct()], ct).ConfigureAwait(false);
         return new SyncSourceList([.. rows.Select(r => new SyncSourceView(r.Name, r.Direction,
-            r.SourceName is null ? null : new SyncEnvironment(r.SourceId, r.SourceName, r.SourceKind ?? ""), r.Cursor, r.PendingChangeset, r.CaughtUp, r.LastSyncedAt, r.LastPublishedAt))],
+            r.SourceName is null ? null : new SyncEnvironment(r.SourceId, r.SourceName, r.SourceKind ?? ""), r.Cursor,
+            r.PendingChangeset is { } pending && !unseen.Contains(pending) ? pending : null, r.CaughtUp, r.LastSyncedAt, r.LastPublishedAt))],
             [.. options.Sources.Keys.Order(StringComparer.Ordinal)]);
     }
 }
@@ -807,6 +816,7 @@ internal static class SyncApplier
         }
         CheckBlobs(page, sourceLabel, direction);
         var pending = row?.PendingChangeset is { } p && options.Reset is false
+            && await ChangesetAccess.SeesAsync(ctx, p, ct).ConfigureAwait(false)
             && await ctx.Content.GetChangesetAsync(p, ct).ConfigureAwait(false) is { State: ChangesetStates.Open } ? p : (Guid?)null;
         var items = options.Scrub
             ? [.. page.Items.Select(i => ctx.Schema.FindType(i.Type) is { } t ? SyncItems.Scrub(t, i) : i)]
@@ -1121,6 +1131,7 @@ internal static class SyncApplier
     public static async ValueTask<SyncSettlement> SettleAsync(OperationContext ctx, SyncSourceRow? row, CancellationToken ct)
     {
         if (row?.PendingChangeset is not { } id
+            || !await ChangesetAccess.SeesAsync(ctx, id, ct).ConfigureAwait(false)
             || await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { State: ChangesetStates.Published or ChangesetStates.Abandoned or ChangesetStates.Failed } changeset)
         {
             return new SyncSettlement(row, []);
@@ -1204,7 +1215,8 @@ internal static class SyncApplier
     /// </summary>
     private static async ValueTask RecordPendingBasesAsync(OperationContext ctx, SyncSourceRow row, Guid id, CancellationToken ct)
     {
-        if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { State: not (ChangesetStates.Published or ChangesetStates.Abandoned or ChangesetStates.Failed) } changeset)
+        if (!await ChangesetAccess.SeesAsync(ctx, id, ct).ConfigureAwait(false)
+            || await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { State: not (ChangesetStates.Published or ChangesetStates.Abandoned or ChangesetStates.Failed) } changeset)
         {
             return;
         }
@@ -1221,7 +1233,9 @@ internal static class SyncApplier
     /// </summary>
     public static async ValueTask<SyncResult> FinishAsync(OperationContext ctx, SyncSourceRow row, bool publish, CancellationToken ct)
     {
-        if (row.PendingChangeset is not { } id || await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { } changeset)
+        if (row.PendingChangeset is not { } id
+            || !await ChangesetAccess.SeesAsync(ctx, id, ct).ConfigureAwait(false)
+            || await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { } changeset)
         {
             return new SyncResult(row.Name, "upToDate", null, [], [], false) { Cursor = row.Cursor, DryRun = ctx.DryRun };
         }

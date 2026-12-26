@@ -746,15 +746,17 @@ comes due.
   - **Reading:** `entries.versions` (`GET /entries/{id}/versions?locale=&kind=&changeset=&limit=&cursor=`) lists an
     entry's versions newest first (by time, then number), each with its part (`locale`, null for the invariant part;
     `locale=invariant` filters to it), kind, reason, note, layer, actor, time, parents and whether it is what the part
-    publishes now. With `changeset`, `entries.versions` reads the entry in that changeset's layer, so an entry created
+    publishes now. Checkpoints of a changeset the actor doesn't see are left out before paging, and a published version is
+    never left out ([09](09-security.md#changesets-and-sites)). With `changeset`, `entries.versions` reads the entry in that changeset's layer, so an entry created
     there is found. `entries.getVersion` (`GET /entries/{id}/versions/{version}`) returns one with the part's fields
     read through the key history into the current shape, references expanded to stubs as `entries.get`'s fields are
     (a conflict marker's base side reads this way), and reads the entry in the layer of the version. Both check the
     entry first: an entry the actor may not read, or one created in a changeset the read doesn't reach
     (`entries.versions` without that changeset, or `entries.getVersion` without a version of it in that changeset), is
     `not_found`/`entry` whatever version is asked for. `entries.versions` with an unknown changeset is
-    `not_found`/`changeset`. `entries.get` with `id@version` still reads published versions only, as the whole entry at
-    the time.
+    `not_found`/`changeset`. A checkpoint of a changeset the actor doesn't see answers as an unknown version does in
+    `entries.getVersion`, `entries.get` with `id@version`, `entries.restoreVersion` and `entries.diff`.
+    `entries.get` with `id@version` still reads published versions only, as the whole entry at the time.
   - **Restore:** `entries.restoreVersion` (`POST /entries/{id}/versions/{version}/restore`, optional `fields`,
     `baseRevision`, `changeset`/`target`) writes the version's values for its part as one patch through
     `entries.update`'s path, so forking, field permissions, validation, conflict checks and the undo call are the

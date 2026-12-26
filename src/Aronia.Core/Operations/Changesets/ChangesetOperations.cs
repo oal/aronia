@@ -386,8 +386,8 @@ public sealed record ChangesetView : IVersionedResult, ICreatedResult, Entries.I
     public required string? Description { get; init; }
 
     /// <summary>
-    /// Whether the actor may change the title and description (<c>changesets.update</c>): set for an actor with a limited
-    /// grant while the changeset can still be changed, null otherwise.
+    /// Whether the actor may change the title and description (<c>changesets.update</c>): set for an actor with any
+    /// limited grant, not only a site limit, while the changeset can still be changed, null otherwise.
     /// </summary>
     public bool? MayRename { get; init; }
 

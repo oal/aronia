@@ -112,9 +112,13 @@ internal static class PlanRuns
         // The same plan applied again after its run failed or was cancelled resumes that run from its checkpoint.
         foreach (var earlier in await ctx.Session.Operations.FindRunsOfPlanAsync(ctx.Actor.Id, planHash, ct).ConfigureAwait(false))
         {
+            // A run's actor doesn't always see its changeset: a plan can apply into a changeset someone else owns, and its
+            // entries can change site by site since. A run or its result is handed over only when the actor sees it.
+            var earlierId = Guid.Parse((string)earlier.Input["changeset"]!);
+            await ChangesetAccess.RequireSeenAsync(ctx, earlierId, ct).ConfigureAwait(false);
             if (earlier.State is RunStates.Failed or RunStates.Cancelled)
             {
-                if (await ctx.Content.GetChangesetAsync(Guid.Parse((string)earlier.Input["changeset"]!), ct).ConfigureAwait(false) is not { State: ChangesetStates.Open })
+                if (await ctx.Content.GetChangesetAsync(earlierId, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open })
                 {
                     // Its changeset was published or abandoned since: there is nothing to resume into, so the plan starts afresh.
                     break;
@@ -183,15 +187,22 @@ internal static class PlanRuns
                 return null;
             }
             var id = Guid.Parse((string)earlier.Input["changeset"]!);
+            await ChangesetAccess.RequireSeenAsync(ctx, id, ct).ConfigureAwait(false);
             if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is { State: ChangesetStates.Open })
             {
                 return id;
             }
             break;
         }
-        return plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { State: ChangesetStates.Open } open
-            ? open.Id
-            : null;
+        if (plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { } existing)
+        {
+            await ChangesetAccess.RequireSeenAsync(ctx, named, ct).ConfigureAwait(false);
+            if (existing.State == ChangesetStates.Open)
+            {
+                return existing.Id;
+            }
+        }
+        return null;
     }
 
     /// <summary>

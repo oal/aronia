@@ -42,7 +42,7 @@ public sealed record RequestChangesetReview : IOperation<ChangesetView>, IValida
 [HttpEndpoint("POST", "changesets/{changeset}/approve")]
 [OperationExample("Approve what you reviewed", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "contentHash": "sha256:0f1e2d", "comment": "Looks good" }""")]
 [OperationReasons(NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, ConflictReason.ContentChanged, RefusedReason.PersonRequired, RefusedReason.StepUpRequired,
-    RefusedReason.AuthorCannotApprove, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.BreaksScheduled)]
+    RefusedReason.AuthorCannotApprove, RefusedReason.MissingPermission, ValidationReason.RequiredMissing, ValidationReason.FieldInvalid, ValidationReason.BreaksScheduled)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApproveChangeset : IOperation<ChangesetView>, IValidatableOperation
 {
@@ -696,7 +696,7 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow change
             _sites = [.. (await ctx.Content.GetChangesetSitesAsync([changeset.Id], ct).ConfigureAwait(false)).Select(s => s.Site).Distinct(StringComparer.Ordinal)];
             _sitesRead = true;
         }
-        return _sites!.All(approver.ReadsSite);
+        return ChangesetAccess.ReadsAllSites(approver, _sites!);
     }
 }
 
@@ -806,6 +806,16 @@ internal sealed class ApproveChangesetHandler : IOperationHandler<ApproveChanges
             throw Fail.Refused(RefusedReason.AuthorCannotApprove,
                 $"Four-eyes is on: you wrote to the changeset {ChangesetLabels.Of(changeset)} (yourself or through an agent), so someone else approves it.",
                 "Ask a colleague who didn't write to it to approve.");
+        }
+        // An approval counts only while its approver reads every site the changeset's entries are in (ApprovalCoverage), so
+        // approving is refused before anything is recorded, with no site or entry named.
+        if (!await ChangesetAccess.ReadsAllSitesAsync(ctx, changeset.Id, ctx.Actor, ct).ConfigureAwait(false))
+        {
+            var who = ctx.Actor.Name ?? ctx.Actor.Id;
+            throw Fail.Refused(RefusedReason.MissingPermission,
+                $"Approving this changeset needs reading every site its entries are in; {who} doesn't read them all.",
+                "Ask someone who reads every site the changeset touches to approve it.",
+                [new ProblemError("/changeset", "missingPermission", "needs reading every site the changeset's entries are in")]);
         }
         // What is approved must be publishable as it stands (validation runs before approval), and the approver must be able
         // to change every entry where the publish leaves it: four-eyes never means "approved the part I could see" (ADR 0033).

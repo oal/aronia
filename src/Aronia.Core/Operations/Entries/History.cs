@@ -140,7 +140,8 @@ internal static class Checkpoints
     public static async ValueTask<VersionRow> GetAsync(OperationContext ctx, Guid entryId, Guid versionId, CancellationToken ct)
     {
         var version = (await ctx.Content.GetVersionsAsync([versionId], ct).ConfigureAwait(false)).FirstOrDefault();
-        if (version is null || version.EntryId != entryId)
+        if (version is null || version.EntryId != entryId
+            || (version.Kind != VersionRow.Published && version.ChangesetId is { } changeset && !await ChangesetAccess.SeesAsync(ctx, changeset, ct).ConfigureAwait(false)))
         {
             throw Fail.NotFound(NotFoundReason.Version, $"The entry '{entryId}' has no version '{versionId}'.",
                 "List its versions (entries.versions); checkpoints are removed after the retention period.");
@@ -320,7 +321,8 @@ internal sealed class ListVersionsHandler : IOperationHandler<ListVersions, Vers
             part = locale == "invariant" ? PartRow.Invariant : EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, locale) ?? PartRow.Invariant;
         }
         var limit = op.Limit ?? 20;
-        var rows = await ctx.Content.ListVersionsAsync(loaded.Entry.Id, part, op.Kind, op.Changeset, DecodeCursor(op.Cursor), limit + 1, ct).ConfigureAwait(false);
+        var rows = await ctx.Content.ListVersionsAsync(loaded.Entry.Id, part, op.Kind, op.Changeset, DecodeCursor(op.Cursor), limit + 1, ct,
+            ChangesetAccess.AudienceOf(ctx.Actor)).ConfigureAwait(false);
         var current = loaded.AllParts.Select(p => p.Part.PublishedVersionId).OfType<Guid>().ToHashSet();
         var page = rows.Take(limit).ToList();
         var names = await ActorNames.LoadAsync(ctx, page.Select(v => v.Actor.Id), ct).ConfigureAwait(false);
