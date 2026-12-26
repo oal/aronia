@@ -1,9 +1,12 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
 using Aronia.Operations.Tokens;
 using Aronia.Problems;
 using Aronia.Testing;
@@ -22,14 +25,38 @@ public sealed class RaceControl
 {
     /// <summary>The handler refuses from now on.</summary>
     public bool Refuse { get; set; }
+
+    /// <summary>Runs when the policy is asked about the probe after its handler has refused: in the second look at the key.</summary>
+    public Action? OnSecondLook { get; set; }
+
+    public bool Refused { get; set; }
+}
+
+/// <summary>The default policy, which tells <see cref="RaceControl"/> when the executor looks a refused call's key up again.</summary>
+internal sealed class RacePolicy(RaceControl control) : IOperationPolicy
+{
+    private readonly DefaultOperationPolicy _default = new();
+
+    public ValueTask<Problem?> AuthorizeAsync(Actor actor, OperationDescriptor operation, object input, CancellationToken cancellationToken)
+    {
+        if (input is RaceOperation && control.Refused)
+        {
+            control.OnSecondLook?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        return _default.AuthorizeAsync(actor, operation, input, cancellationToken);
+    }
 }
 
 internal sealed class RaceOperationHandler(RaceControl control) : IOperationHandler<RaceOperation, RaceResult>
 {
-    public ValueTask<RaceResult> Handle(RaceOperation op, OperationContext ctx, CancellationToken ct) =>
-        control.Refuse
+    public ValueTask<RaceResult> Handle(RaceOperation op, OperationContext ctx, CancellationToken ct)
+    {
+        control.Refused = control.Refuse;
+        return control.Refuse
             ? throw Fail.Refused(RefusedReason.MissingPermission, "The probe refuses.", "Ask someone who may.")
             : new(new RaceResult(op.Value ?? "probe"));
+    }
 }
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
@@ -80,8 +107,9 @@ public sealed class IdempotencyRaceTests
     private static readonly OperationDescriptor ProbeDescriptor = OperationDescriptor.Create<RaceOperation, RaceResult, RaceOperationHandler>(
         new OperationMetadata("raceProbe.run", Effect.Write, Scopes.ContentWrite, "A probe for idempotency tests.", false), null);
 
-    private static async Task<(AroniaTestHost Host, HeldCall Abandon, HeldCall Probe)> StartAsync()
+    private static async Task<(AroniaTestHost Host, HeldCall Abandon, HeldCall Probe)> StartAsync(HeldCall? replacePart = null)
     {
+        var replace = replacePart ?? new HeldCall("entries.replacePart");
         var abandon = new HeldCall("changesets.abandon");
         var probe = new HeldCall("raceProbe.run");
         var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
@@ -89,6 +117,8 @@ public sealed class IdempotencyRaceTests
             cms.AddSite<MainSite>().AddSite<DocsSite>().AddJob<NotifyJob, NotifyInput>();
             cms.Services.AddSingleton<HandlerProbe>();
             cms.Services.AddSingleton<RaceControl>();
+            cms.Services.AddSingleton<IOperationPolicy, RacePolicy>();
+            cms.Services.AddSingleton<IOperationPreparer>(replace);
             cms.Services.AddSingleton<IOperationPreparer>(abandon);
             cms.Services.AddSingleton<IOperationPreparer>(probe);
             cms.AddOperations([ProbeDescriptor], services => services.AddTransient<RaceOperationHandler>(), RaceJson.Default);
@@ -306,5 +336,56 @@ public sealed class IdempotencyRaceTests
             Assert.Equal(ProblemCode.Refused, (await Assert.ThrowsAsync<ProblemException>(() => second)).Problem.Code);
         }
         Assert.Equal(refusals, await Database.CountEventsAsync(host, "operation.refused"));
+    }
+
+    [Fact]
+    public async Task A_refusal_is_recorded_when_the_caller_goes_away_during_the_second_look()
+    {
+        var (host, _, _) = await StartAsync();
+        await using var disposing = host;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var control = host.Services.GetRequiredService<RaceControl>();
+        var looked = false;
+        control.Refuse = true;
+        control.OnSecondLook = () =>
+        {
+            looked = true;
+            cancel.Cancel();
+        };
+
+        var problem = (await Assert.ThrowsAsync<ProblemException>(() =>
+            host.Executor.ExecuteAsync(new RaceOperation { Value = "same" }, new ExecutionOptions(host.Actor) { IdempotencyKey = "one-key" }, cancel.Token))).Problem;
+
+        Assert.True(looked);
+        Assert.Equal(ProblemCode.Refused, problem.Code);
+        Assert.Equal(1, await Database.CountEventsAsync(host, "operation.refused"));
+    }
+
+    [Fact]
+    public async Task The_first_result_is_given_without_personal_data_to_an_actor_it_is_withheld_from()
+    {
+        var held = new HeldCall("entries.replacePart");
+        var (host, _, _) = await StartAsync(held);
+        await using var disposing = host;
+        var author = await Entries.CreateAsync(host, Entries.Author("Kari"));
+        var entry = new EntryRef(Guid.Parse(author));
+        var read = await host.ExecuteAsync(new GetEntry { Entry = entry });
+        var replace = new ReplacePart
+        {
+            Entry = entry,
+            Locale = "invariant",
+            Fields = new JsonObject { ["name"] = "Kari", ["email"] = "kari@example.com" },
+            BaseRevision = read.Sys.Revision,
+        };
+        var withheld = host.Actor with { WithholdsPersonalData = true };
+
+        var arrived = held.HoldNext();
+        var second = host.Executor.ExecuteAsync(replace, new ExecutionOptions(withheld) { IdempotencyKey = "one-key" }, Ct);
+        await arrived;
+        var first = await host.Executor.ExecuteAsync(replace, new ExecutionOptions(host.Actor) { IdempotencyKey = "one-key" }, Ct);
+        held.Release();
+
+        Assert.Contains("kari@example.com", JsonSerializer.Serialize(first.Entry.Fields), StringComparison.Ordinal);
+        Assert.DoesNotContain("kari@example.com", JsonSerializer.Serialize((await second).Entry.Fields), StringComparison.Ordinal);
     }
 }

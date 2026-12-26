@@ -401,7 +401,12 @@ public sealed partial class OperationExecutor(
             // The call may not be made as things are now, or a claimed key has no result yet.
             return null;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException)
+        {
+            // Whoever called went away: how the call itself ended still stands, and is recorded.
+            return null;
+        }
+        catch (Exception ex)
         {
             LogReplayLookupFailed(logger, ex, operation.Name);
             return null;
