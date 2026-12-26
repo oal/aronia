@@ -278,7 +278,7 @@ public sealed class PlanRunEmptyChangesetTests
         {
             await connection.OpenAsync(Ct);
             await using var transaction = await connection.BeginTransactionAsync(Ct);
-            await using (var hold = new NpgsqlCommand("SELECT 1 FROM runs WHERE id = $1 FOR UPDATE", connection, transaction) { Parameters = { new() { Value = secondId } } })
+            await using (var hold = new NpgsqlCommand("SELECT 1 FROM aronia.runs WHERE id = $1 FOR UPDATE", connection, transaction) { Parameters = { new() { Value = secondId } } })
             {
                 await hold.ExecuteNonQueryAsync(Ct);
             }
