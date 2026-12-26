@@ -1,6 +1,4 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using Aronia.Json;
 using Aronia.Operations.Access;
 using Aronia.Operations.Entries;
 using Aronia.Problems;
@@ -84,6 +82,32 @@ internal static class ChangesetAccess
         return ids;
     }
 
+    /// <summary>The changeset a run works in: the one its input names, else the one its result names (a plan that made it).</summary>
+    public static Guid? RunChangeset(RunRow row)
+    {
+        if (row.Input["changeset"] is JsonValue input && input.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id))
+        {
+            return id;
+        }
+        return ResultChangeset(row.Result);
+    }
+
+    private static Guid? ResultChangeset(JsonNode? result) =>
+        result is JsonObject stored && stored["changeset"] is JsonValue value && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id)
+            ? id
+            : null;
+
+    /// <summary>The changesets a stored run can name: its own changeset and what its stored result and problem name.</summary>
+    public static IReadOnlyCollection<Guid> StoredChangesets(RunRow row)
+    {
+        var ids = new HashSet<Guid>(StoredChangesets(row.Result, row.Problem));
+        if (RunChangeset(row) is { } own)
+        {
+            ids.Add(own);
+        }
+        return ids;
+    }
+
     private static void CollectResult(JsonNode? result, HashSet<Guid> ids)
     {
         if (result is not JsonObject stored)
@@ -146,10 +170,23 @@ internal static class ChangesetAccess
         }
     }
 
-    /// <summary>A stored result as the actor gets it: its <c>changeset</c> is null when it names one they don't see.</summary>
-    public static JsonNode? ShownResult(Actor actor, JsonNode? stored, IReadOnlySet<Guid> unseen)
+    private const string HiddenRunText = "Withheld: it may name entries or a changeset of sites you don't read.";
+
+    /// <summary>
+    /// A stored result as the actor gets it: its <c>changeset</c> is null when it names one they don't see; and when the run's
+    /// own changeset is one they don't see, it keeps its counts and drops the changeset and its entries' ids and keys.
+    /// </summary>
+    public static JsonNode? ShownResult(Actor actor, JsonNode? stored, IReadOnlySet<Guid> unseen, bool ownUnseen = false)
     {
-        if (stored is not JsonObject result || unseen.Count == 0 || !NamesUnseen(result, null, unseen))
+        if (stored is not JsonObject result)
+        {
+            return stored;
+        }
+        if (ownUnseen)
+        {
+            return RedactOwnRunResult(actor, result, unseen);
+        }
+        if (unseen.Count == 0 || !NamesUnseen(result, null, unseen))
         {
             return stored;
         }
@@ -172,40 +209,185 @@ internal static class ChangesetAccess
         return shown;
     }
 
+    /// <summary>
+    /// A stored result of a run whose own changeset the actor doesn't see: booleans, counts, codes and outcomes stay; the
+    /// changeset, warnings' messages and entry ids, skipped reasons, asset identifiers and a nested run's result and problem
+    /// leave out anything that names entries or the changeset.
+    /// </summary>
+    private static JsonObject RedactOwnRunResult(Actor actor, JsonObject stored, IReadOnlySet<Guid> unseen)
+    {
+        var result = (JsonObject)stored.DeepClone();
+        if (result.ContainsKey("changeset"))
+        {
+            result["changeset"] = null;
+        }
+        HideEntryId(result);
+        if (result["steps"] is JsonArray steps)
+        {
+            foreach (var step in steps.OfType<JsonObject>())
+            {
+                HideEntryId(step);
+                HideIdAndSlug(step);
+                if (step["assets"] is JsonArray stepAssets)
+                {
+                    RedactAssets(stepAssets);
+                }
+            }
+        }
+        if (result["warnings"] is JsonArray warnings)
+        {
+            foreach (var warning in warnings.OfType<JsonObject>())
+            {
+                if (warning.ContainsKey("message"))
+                {
+                    warning["message"] = HiddenRunText;
+                }
+                if (warning.ContainsKey("entries"))
+                {
+                    warning["entries"] = null;
+                }
+                HideEntryId(warning);
+            }
+        }
+        if (result["skipped"] is JsonArray skipped)
+        {
+            foreach (var item in skipped.OfType<JsonObject>())
+            {
+                HideEntryId(item);
+                if (item.ContainsKey("reason"))
+                {
+                    item["reason"] = HiddenRunText;
+                }
+            }
+        }
+        if (result["assets"] is JsonArray assets)
+        {
+            RedactAssets(assets);
+        }
+        else if (result["assets"] is JsonObject asset)
+        {
+            HideAssetIds(asset);
+        }
+        if (result["entries"] is JsonArray entries)
+        {
+            for (var i = 0; i < entries.Count; i++)
+            {
+                if (entries[i] is JsonObject entry)
+                {
+                    HideEntryId(entry);
+                    HideIdAndSlug(entry);
+                }
+                else if (entries[i] is JsonValue value && value.TryGetValue<string>(out _))
+                {
+                    entries[i] = null;
+                }
+            }
+        }
+        if (result["run"] is JsonObject run)
+        {
+            if (run["result"] is not null)
+            {
+                run["result"] = ShownResult(actor, run["result"], unseen, ownUnseen: true);
+            }
+            if (run["problem"] is JsonObject problem)
+            {
+                run["problem"] = ShownProblem(actor, problem, unseen, ownUnseen: true);
+            }
+        }
+        return result;
+    }
+
+    private static void RedactAssets(JsonArray assets)
+    {
+        for (var i = 0; i < assets.Count; i++)
+        {
+            if (assets[i] is JsonObject asset)
+            {
+                HideAssetIds(asset);
+            }
+            else if (assets[i] is JsonValue value && value.TryGetValue<string>(out _))
+            {
+                assets[i] = null;
+            }
+        }
+    }
+
+    private static void HideAssetIds(JsonObject asset)
+    {
+        HideEntryId(asset);
+        HideIdAndSlug(asset);
+        foreach (var key in new[] { "name", "sha256", "sha", "checksum", "asset" })
+        {
+            if (asset.ContainsKey(key))
+            {
+                asset[key] = null;
+            }
+        }
+    }
+
+    private static void HideEntryId(JsonObject item)
+    {
+        if (item.ContainsKey("entry"))
+        {
+            item["entry"] = null;
+        }
+        if (item.ContainsKey("key"))
+        {
+            item["key"] = null;
+        }
+    }
+
+    private static void HideIdAndSlug(JsonObject item)
+    {
+        foreach (var key in new[] { "id", "slug" })
+        {
+            if (item.ContainsKey(key))
+            {
+                item[key] = null;
+            }
+        }
+    }
+
     private static bool NamesUnseen(JsonObject result, JsonObject? problem, IReadOnlySet<Guid> unseen) =>
         StoredChangesets(result, problem).Any(unseen.Contains);
 
     /// <summary>
     /// A stored problem as the actor gets it (docs/spec/09-security.md#changesets-and-sites): an entry-site problem loses
-    /// what it says of the entry, and a problem that concerns a changeset the actor doesn't see keeps only its code, reason,
-    /// title and cause, without that changeset's id, title, owner, time, site or entry.
+    /// what it says of the entry, a problem about a changeset the actor doesn't see keeps only its code, reason, title and
+    /// cause, without that changeset's id, title, owner, time, site or entry; and when the run's own changeset is unseen,
+    /// its problem is reduced that way whatever it names.
     /// </summary>
-    public static JsonObject? ShownProblem(Actor actor, JsonObject? stored, IReadOnlySet<Guid> unseen)
+    public static JsonObject? ShownProblem(Actor actor, JsonObject? stored, IReadOnlySet<Guid> unseen, bool ownUnseen = false)
     {
         var shown = TreeCycles.Shown(actor, stored);
-        if (shown is null || unseen.Count == 0 || !StoredChangesets(null, shown).Any(unseen.Contains))
+        if (shown is null || (!ownUnseen && (unseen.Count == 0 || !StoredChangesets(null, shown).Any(unseen.Contains))))
         {
             return shown;
         }
-        var problem = shown.Deserialize(AroniaJson.Context.Problem)!;
-        var cause = problem.Extensions?["cause"] is JsonObject storedCause
+        var cause = shown["extensions"]?["cause"] is JsonObject storedCause
             ? new JsonObject { ["code"] = storedCause["code"]?.DeepClone(), ["reason"] = storedCause["reason"]?.DeepClone() }
             : null;
-        var redacted = problem with
+        var reason = shown["reason"] is JsonValue reasonValue && reasonValue.TryGetValue<string>(out var reasonText) ? reasonText : null;
+        var redacted = new JsonObject
         {
-            Detail = problem.Reason switch
+            ["code"] = shown["code"]?.DeepClone(),
+            ["reason"] = shown["reason"]?.DeepClone(),
+            ["title"] = shown["title"]?.DeepClone(),
+            ["detail"] = reason switch
             {
                 "breaksScheduled" => "A changeset of sites you don't read would fail.",
                 "entryInAnotherChangeset" => "The entry exists only in another changeset of sites you don't read.",
                 _ => "It is about a changeset of sites you don't read.",
             },
-            Hint = "Ask someone who reads those sites to publish, abandon or change it.",
-            Fix = null,
-            Errors = [],
-            Extensions = cause is null ? null : new JsonObject { ["cause"] = cause },
-            EntrySite = null,
+            ["hint"] = "Ask someone who reads those sites to publish, abandon or change it.",
+            ["fix"] = null,
+            ["errors"] = new JsonArray(),
         };
-        return (JsonObject)JsonSerializer.SerializeToNode(redacted, AroniaJson.Context.Problem)!;
+        if (cause is not null)
+        {
+            redacted["extensions"] = new JsonObject { ["cause"] = cause };
+        }
+        return redacted;
     }
 
     /// <summary><see cref="ShownProblem"/>, asking once which changesets in it the actor doesn't see; no read for an actor who reads every site.</summary>

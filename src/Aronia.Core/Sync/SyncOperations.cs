@@ -798,7 +798,7 @@ internal static class SyncItems
 internal sealed record SyncApplyOptions(bool Theirs, bool Scrub, bool Reset);
 
 /// <summary>A source's row once a changeset that left the open state outside sync is settled, and the bases that recorded.</summary>
-internal sealed record SyncSettlement(SyncSourceRow? Row, IReadOnlyList<(Guid Entry, string Hash)> Bases);
+internal sealed record SyncSettlement(SyncSourceRow? Row, IReadOnlyList<(Guid Entry, string Hash)> Bases, ChangesetRow? Ended = null, int? Written = null);
 
 /// <summary>
 /// Applies another environment's changes here (docs/spec/11-dx-testing.md#environment-sync), the same way for a pull and a
@@ -1182,11 +1182,11 @@ internal static class SyncApplier
         }
         if (changeset is not { State: ChangesetStates.Published } published)
         {
-            return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false }, []);
+            return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false }, [], changeset);
         }
         using var everySite = ctx.ReadEverySite();
-        var bases = await PublishedBasesAsync(ctx, row.Name, published, ct).ConfigureAwait(false);
-        return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = published.PublishedAt ?? ctx.Now }, bases);
+        var (bases, entries) = await PublishedBasesAsync(ctx, row.Name, published, ct).ConfigureAwait(false);
+        return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = published.PublishedAt ?? ctx.Now }, bases, published, entries);
     }
 
     /// <summary>
@@ -1207,8 +1207,8 @@ internal static class SyncApplier
         {
             return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false }, []);
         }
-        var bases = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
-        return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = changeset.PublishedAt ?? ctx.Now }, bases);
+        var (bases, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
+        return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = changeset.PublishedAt ?? ctx.Now }, bases, changeset);
     }
 
     /// <summary>
@@ -1219,7 +1219,8 @@ internal static class SyncApplier
     /// never mistaken for the base: the next sync's three-way check reports it. An entry the changeset only took down (no
     /// version of it) gets no new base.
     /// </summary>
-    private static async ValueTask<IReadOnlyList<(Guid Entry, string Hash)>> PublishedBasesAsync(OperationContext ctx, string source, ChangesetRow changeset, CancellationToken ct)
+    private static async ValueTask<(IReadOnlyList<(Guid Entry, string Hash)> Bases, int Entries)> PublishedBasesAsync(OperationContext ctx, string source, ChangesetRow changeset,
+        CancellationToken ct)
     {
         var pending = await ctx.Platform.GetSyncPendingBasesAsync(source, changeset.Id, ct).ConfigureAwait(false);
         var versions = (await ctx.Content.GetChangesetPublishedVersionsAsync(changeset.Id, ct).ConfigureAwait(false)).ToLookup(v => v.EntryId);
@@ -1240,7 +1241,7 @@ internal static class SyncApplier
                 bases.Add((entry, computed));
             }
         }
-        return bases;
+        return (bases, entries.Count());
     }
 
     /// <summary>
@@ -1308,10 +1309,17 @@ internal static class SyncApplier
         {
             // An ended changeset is settled as bookkeeping with no changeset in the answer; a waiting one is refused.
             var unseen = await SettleUnseenAsync(ctx, row, ct).ConfigureAwait(false);
-            var settledRow = unseen.Row!;
+            var settledRow = unseen.Row! with { UpdatedAt = ctx.Now };
             await ctx.Platform.UpsertSyncEntriesAsync(row.Name, unseen.Bases, ctx.Now, ct).ConfigureAwait(false);
             await ctx.Platform.UpsertSyncSourceAsync(settledRow, ct).ConfigureAwait(false);
             await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
+            if (unseen.Ended is { State: ChangesetStates.Published })
+            {
+                // The settled changeset stays out of the event: a reader who doesn't see it gets no id, only that the sync published.
+                ctx.Emit(EventTypes.SyncApplied, null, null,
+                    new SyncAppliedPayload(settledRow.Name, settledRow.Direction, "published", settledRow.SourceId, null, unseen.Written ?? 0, 0, settledRow.Cursor),
+                    AroniaJson.Context.SyncAppliedPayload);
+            }
             return new SyncResult(row.Name, "upToDate", null, [], [], false) { Cursor = settledRow.Cursor, DryRun = ctx.DryRun };
         }
         if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { } changeset)
@@ -1361,7 +1369,7 @@ internal static class SyncApplier
                 return await WaitingAsync(ctx, row, id, ct).ConfigureAwait(false);
             case ChangesetStates.Published:
                 // A person published it: the bases are the states it published, not the entries' state now.
-                var bases = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
+                var (bases, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
                 await ctx.Platform.UpsertSyncEntriesAsync(row.Name, bases, ctx.Now, ct).ConfigureAwait(false);
                 await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = changeset.PublishedAt ?? ctx.Now, UpdatedAt = ctx.Now }, ct)
                     .ConfigureAwait(false);

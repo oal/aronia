@@ -28,10 +28,11 @@ public sealed record RunView(
     internal static RunView From(Actor actor, RunRow r, IReadOnlySet<Guid>? unseen = null)
     {
         var hidden = unseen ?? None;
+        var ownUnseen = ChangesetAccess.RunChangeset(r) is { } own && hidden.Contains(own);
         return new(r.Id, r.Operation, r.State,
             new RunProgress((int?)r.Progress["done"] ?? 0, (int?)r.Progress["total"] ?? 0),
-            ChangesetAccess.ShownResult(actor, r.Result, hidden),
-            ChangesetAccess.ShownProblem(actor, r.Problem, hidden),
+            ChangesetAccess.ShownResult(actor, r.Result, hidden, ownUnseen),
+            ChangesetAccess.ShownProblem(actor, r.Problem, hidden, ownUnseen),
             r.CancelRequested, r.CreatedAt, r.UpdatedAt, r.FinishedAt);
     }
 }
@@ -91,7 +92,7 @@ internal static class Runs
         {
             return RunView.From(ctx.Actor, row, NoUnseen);
         }
-        var unseen = await ChangesetAccess.UnseenAsync(ctx, ChangesetAccess.StoredChangesets(row.Result, row.Problem), ct).ConfigureAwait(false);
+        var unseen = await ChangesetAccess.UnseenAsync(ctx, ChangesetAccess.StoredChangesets(row), ct).ConfigureAwait(false);
         return RunView.From(ctx.Actor, row, unseen);
     }
 
@@ -102,7 +103,7 @@ internal static class Runs
         {
             return [.. rows.Select(row => RunView.From(ctx.Actor, row, NoUnseen))];
         }
-        var ids = rows.SelectMany(row => ChangesetAccess.StoredChangesets(row.Result, row.Problem)).ToHashSet();
+        var ids = rows.SelectMany(ChangesetAccess.StoredChangesets).ToHashSet();
         var unseen = await ChangesetAccess.UnseenAsync(ctx, ids, ct).ConfigureAwait(false);
         return [.. rows.Select(row => RunView.From(ctx.Actor, row, unseen))];
     }

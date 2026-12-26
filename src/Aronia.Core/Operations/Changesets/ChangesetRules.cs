@@ -148,7 +148,8 @@ internal static class ChangesetRules
     }
 
     public static ProblemException NotOpen(ChangesetRow changeset, string hint) =>
-        Fail.Conflict(ConflictReason.ChangesetNotOpen, $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}) is {changeset.State.Replace('_', ' ')}.", hint);
+        Fail.Conflict(ConflictReason.ChangesetNotOpen, $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}) is {changeset.State.Replace('_', ' ')}.", hint,
+            extensions: new JsonObject { ["changeset"] = changeset.Id.ToString() });
 
     /// <summary>Refuses a stale row version (optimistic concurrency on the changeset row).</summary>
     public static void CheckVersion(ChangesetRow changeset, long? expected)

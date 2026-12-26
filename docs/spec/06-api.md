@@ -192,9 +192,9 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
 | `preview.createToken` | Write | `POST /preview-tokens` (201): the token, its `secret`, and `url`, the site's preview template (`sites.list`'s `preview`, the default locale's with a host per locale) with the token in it, left out when the site has no preview; `published` since M24-A1, `versions` since M24-B1 ([below](#comparing-a-changeset-m24)); optional `language` selects the language of the preview's field hints (one of the host's languages, else `usage`/`badInput`; default the creator's stored `users.language`, else the model's own) |
-| `runs.get` | Read | `GET /runs/{run}` (a stored result leaves out a changeset the actor doesn't see, and a stored problem about one keeps its code, reason, title and cause without its id, title, owner or time) |
-| `runs.list` | Read | `GET /runs` (the same for each run, with one read of the changesets for the whole list and none for an actor who reads every site) |
-| `runs.cancel` | Write | `POST /runs/{run}/cancel` (your own) |
+| `runs.get` | Read | `GET /runs/{run}` (a stored result leaves out a changeset the actor doesn't see; when the run's own changeset is unseen, its problem keeps only code, reason, title and cause whatever it names, and its result keeps counts, booleans, codes and step outcomes with no changeset or entries; otherwise a stored problem about another unseen changeset keeps only code, reason, title and cause without its id, title, owner or time) |
+| `runs.list` | Read | `GET /runs` (the same for each run, with one read of the changesets for the whole list, each run's own included, and none for an actor who reads every site) |
+| `runs.cancel` | Write | `POST /runs/{run}/cancel` (your own; its answer has the same stored result and problem limits) |
 | `system.status` | Read | `GET /status` (environment, roles, scheduler, schema, each event consumer's lag; `restored`: `no`, `restored`, `restoredOutboundOn` or `notChecked`, and `identity`, the database's environment identity beside the host's, M10-B; `addresses`, M19-C: `shared`, the sites that share a host name with the CMS, and `reserved`, up to 50 pages published at an address that is the CMS's there, only for sites the actor may read; `redirects`: up to 50 published manual redirects of sites the actor may read whose `from` has a query or fragment, each an `entry`, `site` and `from`, and `redirectsTruncated`: true when there are more) |
 | `environment.adopt` | Write | `POST /environment/adopt` (M10-B, `settings.manage`, admin scope, idempotent): makes a restored database this environment's, [11](11-dx-testing.md#environment-sync); M10-B2: outside production it needs the confirm token from a dry run showing what it quiets (`quieted`), on a production host it only stamps the database again; before v1, outside production it revokes the copy's credentials but the caller's own (`quieted.tokens`, `connections`, `sessions`, `clientSecrets`, `keptToken`) and expires unused invitation and recovery links (`quieted.links`) unless `keepCredentials` is true |
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
@@ -558,7 +558,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 
 Problem-specific values go in extension members at the top level. A `fieldConflict` carries
 `fields: [{ field, current, yours }]` and the current `revision` (for a publish blocked by conflict markers, each
-item also names its `entry` and `locale`). A `breaksScheduled` carries `changeset: { id, title, kind, owner, publishAt }` (an agent's changeset has an empty title: its owner, `{ kind, id, client }`, names it) and the
+item also names its `entry` and `locale`). A `changesetNotOpen` carries `changeset` (its id). A `breaksScheduled` carries `changeset: { id, title, kind, owner, publishAt }` (an agent's changeset has an empty title: its owner, `{ kind, id, client }`, names it) and the
 `cause` (`code`, `reason`) the scheduled changeset would fail with; its `fix` unschedules it.
 
 Routing's own answers under either API are problems too: a path neither API has is `not_found`/`endpoint`, and a path
@@ -763,7 +763,9 @@ As built (M3): `plans.apply` and `migrations.run` with more steps than `Aronia:P
 create the changeset and a run, and return `202 Accepted` with `Location: …/runs/{id}` and the result's `run`
 (`id`, `operation`, `state`: queued, running, succeeded, failed or cancelled, `progress`: `{ done, total }`,
 `result` or `problem`; a stored result leaves out a changeset the actor doesn't see, and a stored problem about one
-keeps its code, reason, title and cause without its id, title, owner or time). The worker role applies runs (`Aronia:Worker:RunInterval`); each chunk of
+keeps its code, reason, title and cause without its id, title, owner or time; a run whose own changeset the actor
+doesn't see keeps only counts, booleans, codes and step outcomes in its result and reduces its problem whatever it
+names, [09](09-security.md#changesets-and-sites)). The worker role applies runs (`Aronia:Worker:RunInterval`); each chunk of
 `Aronia:Plans:ChunkSize` steps (default 100) is a transaction that also writes the run's checkpoint, and runs are
 claimed with a lease (`FOR UPDATE SKIP LOCKED`), so a crashed worker's run continues from its last chunk. The lease
 lasts 30 s from the claim, each checkpoint and each heartbeat, which the worker sends a third of the way through it

@@ -289,10 +289,23 @@ public sealed class ChangesetSyncTests
             await target.ExecuteConfirmedAsync(new AbandonChangeset { Changeset = pending });
         }
         var actor = MainActor(target);
+        var key = SyncDirections.PushKey(new SyncEnvironment(await SourceEnvironmentAsync(source), "prod", "production"));
+        DateTimeOffset beforeUpdated;
+        await using (var read = await target.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct))
+        {
+            beforeUpdated = (await read.Platform.GetSyncSourceAsync(key, Ct))!.UpdatedAt;
+        }
+        var unnamedBefore = await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.events WHERE type = 'sync.applied' AND changeset_id IS NULL");
+        target.Clock.Advance(TimeSpan.FromMinutes(1));
         var finished = await AsAsync(target, actor, new SyncPush { Changes = firstPage with { Items = [], Since = firstPage.Next }, Finish = true });
         Assert.Equal("upToDate", finished.Step);
         Assert.Null(finished.Changeset);
-        var key = SyncDirections.PushKey(new SyncEnvironment(await SourceEnvironmentAsync(source), "prod", "production"));
+        await using (var read = await target.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct))
+        {
+            Assert.True((await read.Platform.GetSyncSourceAsync(key, Ct))!.UpdatedAt > beforeUpdated);
+        }
+        Assert.Equal(ending == "published" ? unnamedBefore + 1 : unnamedBefore,
+            await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.events WHERE type = 'sync.applied' AND changeset_id IS NULL"));
         Assert.Equal(0, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_sources WHERE name = $1 AND pending_changeset IS NOT NULL", key));
         Assert.Equal(ending == "published" ? 1 : 0,
             await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_entries WHERE source = $1 AND entry_id = $2", key, content.DocsRoot));

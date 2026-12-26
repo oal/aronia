@@ -903,17 +903,27 @@ entry, so losing a site's reading stops the approval counting.
 Someone whose grant reaches a site with one of its entries sees it and may review and approve it; four-eyes stays as
 it is (an author can't approve).
 
-A stored problem that concerns a changeset the actor doesn't see keeps its code, reason, title and cause, without
-that changeset's id, title, owner, time, site or entry; a stored result leaves a changeset it names out when the
-actor doesn't see it. `runs.get` and `runs.list` apply this to a run's stored result and problem (one read of the
-changesets for a whole list, none for an actor who reads every site), and a failed changeset's `failure` applies it
-when it is about another changeset too. Scheduled publishes, runs and webhooks act as before. A scheduled publish and
-a run use the stored actor's rights and work in their changeset even when its entries have changed since; a run's own
-reads and writes keep that changeset seen while it works. Webhooks deliver what they did before, and a preview token
-already made keeps reading its stack as before. Who manages webhooks or event handlers for the whole installation
-reads what a webhook was sent (`webhooks.deliveries`) and what an event handler failed on (`handlers.failures`), and
-both show events of every site; no limited grant gives either permission. The CLI's saved write target and the MCP
-tools and the assistant call these operations, so they inherit these answers.
+A stored problem that concerns a changeset the actor doesn't see keeps its code, reason, title and the cause's code
+and reason, with no changeset id, title, owner, time, site or entry, generic detail and hint, no fix and no errors. A
+problem about a changeset carries its id in the `changeset` extension (or its fix input or scheduled error pointer), so a
+stored problem about another changeset is found too. A stored result leaves a changeset it names out when the actor
+doesn't see it. A run is decided first by its own changeset (`changeset` in its input, or else the one its result
+names): when the actor doesn't see it, any stored problem of the run is reduced whatever it names, and its stored result
+keeps what counts things (booleans, counts, codes and step outcomes) and says nothing about the changeset: its
+`changeset` is null, warnings keep no message or entry ids, steps keep no entry ids or keys, skipped entries keep no id
+or reason, asset identifiers are left out, and an embedded run's result and problem are treated the same way. When the
+run's changeset is seen or there is none, a stored problem about another changeset the actor doesn't see is reduced by
+what the problem names. `runs.get`, `runs.list` and `runs.cancel` apply this (one read of the changesets for a whole
+list, each run's own changeset and those its result and problem name included; none for an actor who reads every site),
+and a failed changeset's `failure` applies it when it is about another changeset too. A pending sync changeset that
+has ended and is settled as the system's own bookkeeping records the source row's update time, and a published one
+emits `sync.applied` without its changeset id. A scheduled publish and a run use the stored actor's rights and work in
+their changeset even when its entries have changed since; a run's own reads and writes keep that changeset seen while
+it works. Webhooks deliver with the stored actor's rights and field rules; a preview token already made keeps reading
+its stack. Who manages webhooks or event handlers for the whole
+installation reads what a webhook was sent (`webhooks.deliveries`) and what an event handler failed on
+(`handlers.failures`), and both show events of every site; no limited grant gives either permission. The CLI's saved
+write target and the MCP tools and the assistant call these operations, so they inherit these answers.
 
 ## Environments and policies
 
