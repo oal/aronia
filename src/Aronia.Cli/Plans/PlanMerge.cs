@@ -375,27 +375,38 @@ internal static class PlanMerge
             }
         }
         sequence.AddRange(export.Order.Where(placed.Add));
-        // Which of those assets a step of the plan makes, or names as it names any other entry.
+        // Which of those assets a step of the plan makes, or names as it names any other entry. A step about one counts for what
+        // its fields hold once something makes the asset it is about.
         bool About(JsonObject step) => step["set"] is not null && Target(step["set"]) is { } target && assets.ContainsKey(target);
         var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var step in sequence.SelectMany(item => item is string id ? units[id] : [(JsonObject)item]).Where(s => !About(s)))
+        void Count(JsonObject step)
         {
             if (step["create"] is not null && EntryOf(step) is { } entry)
             {
                 made.Add(entry);
             }
-            foreach (var value in Walk(step))
+            // A step that takes an entry away names it, but not for a use of it.
+            foreach (var value in step.Where(p => p.Key is not ("set" or "delete" or "unpublish")).SelectMany(p => Walk(p.Value)))
             {
                 if (value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String)
                 {
                     made.Add(IdText(scalar.GetValue<string>()));
                 }
-                else if (value is JsonObject o && o["$asset"] is { } file)
+                else if (value is JsonObject o && (o["$asset"] is JsonObject blob ? blob["sha256"] : o["$asset"]) is JsonValue file && file.GetValueKind() == JsonValueKind.String)
                 {
-                    made.UnionWith(file is JsonValue && file.GetValueKind() == JsonValueKind.String ? madeBy.GetValueOrDefault(file.GetValue<string>()) ?? []
-                        : file is JsonObject blob && blob["sha256"] is JsonValue sha ? [DeterministicIds.Create(ns, "asset:" + sha).ToString()] : []);
+                    // A file of the plan's, or the hash of one the host has, in either case.
+                    var from = file.GetValue<string>();
+                    made.UnionWith(madeBy.TryGetValue(from, out var ids) ? ids : [DeterministicIds.Create(ns, "asset:" + from.ToLowerInvariant()).ToString()]);
                 }
             }
+        }
+        var merging = sequence.SelectMany(item => item is string id ? units[id] : [(JsonObject)item]).ToList();
+        merging.Where(s => !About(s)).ToList().ForEach(Count);
+        var waiting = merging.Where(About).ToList();
+        while (waiting.Where(s => made.Contains(Target(s["set"])!)).ToList() is { Count: > 0 } ready)
+        {
+            ready.ForEach(Count);
+            waiting = [.. waiting.Except(ready)];
         }
         // A step about such an asset goes when nothing makes it, and one that only says its visibility comes after every step that does.
         foreach (var step in sequence.OfType<JsonObject>().Where(About).ToList())

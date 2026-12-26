@@ -681,7 +681,8 @@ publish: true
   `visibility` (`[public]` where the plan gave one and the entry has none). An asset the plan makes with `$asset` has no
   create step, so its visibility goes on a `set` step of its own (when an exported entry refers to the asset, or the
   selection names or finds it; one the host can't read keeps what the plan says, with a warning). A `set` step
-  about such an asset goes, with a warning, when no step makes or names it any more. References to the
+  about such an asset goes, with a warning, when no step makes or
+  uses it any more. What the plan says in such an asset's other fields (its `alt`, say) stays as written. References to the
   plan's entries are `{ $key }`, an asset the
   plan names with `$asset` keeps that value (matched by the file's hash), and rich text is Markdown when it reads back
   as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the

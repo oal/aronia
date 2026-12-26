@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Testing;
+using Example.Model;
 
 namespace Aronia.Cli.IntegrationTests;
 
@@ -353,6 +354,88 @@ public sealed class PlanExportFidelityTests
         // An article that isn't exported names it by its id: the step stays.
         await File.WriteAllTextAsync(plan, About($", hero: {asset}"), Ct);
         (await cli.RunAsync("export", Id("art"), "--into", plan)).Ok();
+        Assert.Contains("visibility: [members]", await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+    }
+
+    /// <summary>The sample model whose image type refers to another image: its poster.</summary>
+    private sealed class PosterModel : IContentModel
+    {
+        private const string Hash = "sha256:imagewithaposter000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(ExampleModel.ManifestJson)!.AsObject();
+            var fields = manifest["types"]!.AsArray().Single(t => (string)t!["key"]! == "image")!["fields"]!.AsArray();
+            fields.Add(new JsonObject
+            {
+                ["key"] = "poster", ["kind"] = "asset", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["targets"] = new JsonArray("image"),
+            });
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, ExampleModel.Model.Types, ExampleModel.Model.Sites);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_asset_a_step_about_another_asset_makes_keeps_its_visibility(bool said)
+    {
+        await using var host = await SampleHost.StartAsync<PosterModel>();
+        await using var target = await SampleHost.StartAsync<PosterModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        byte[] two = [.. Convert.FromBase64String(Png), 0];
+        await File.WriteAllBytesAsync(Path.Combine(folder, "files", "two.png"), two, Ct);
+        var (first, second) = (AssetId(Convert.FromBase64String(Png)), AssetId(two));
+        var steps = Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, hero: { $asset: \"@files/dot.png\", alt: A dot } }\n"
+            + $"  - set: {first}\n    fields: {{ poster: {{ $asset: \"@files/two.png\", alt: Two }} }}\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(steps));
+        await ApplyAndPublishAsync(cli, plan);
+        await PostAsync(host, $"entries/{second}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") });
+        await File.WriteAllTextAsync(plan, Plan(steps + (said ? $"  - set: {second}\n    visibility: [members]\n" : "")), Ct);
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.DoesNotContain("any more", export.Out, StringComparison.Ordinal);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        await File.WriteAllBytesAsync(Path.Combine(toFolder, "files", "two.png"), two, Ct);
+        File.Copy(plan, Path.Combine(toFolder, "plan.yaml"));
+        await ApplyAndPublishAsync(to, Path.Combine(toFolder, "plan.yaml"));
+        Assert.Equal("[\"members\"]", Visibility(await GetAsync(to, second)));
+    }
+
+    private static string Sha(byte[] file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(file));
+
+    private static string AssetId(byte[] file) => Id("asset:" + Sha(file));
+
+    [Theory]
+    [InlineData("\"{0}\"", false)]
+    [InlineData("{{ sha256: \"{0}\" }}", false)]
+    [InlineData("\"{0}\"", true)]
+    [InlineData("{{ sha256: \"{0}\" }}", true)]
+    public async Task An_asset_a_step_makes_by_its_files_hash_keeps_its_visibility(string value, bool upper)
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var file = Convert.FromBase64String(Png);
+        var (sha, asset) = (upper ? Sha(file).ToUpperInvariant() : Sha(file), AssetId(file));
+        string Article(string key, string of) =>
+            $"  - create: article\n    key: {key}\n    site: main\n    fields: {{ slug: {key}, heading: Art, publishedOn: 2026-01-02, hero: {{ $asset: {of}, alt: A dot }} }}\n";
+        var before = Plan(Page("front") + Journal + Article("art", "\"@files/dot.png\"") + Article("two", string.Format(System.Globalization.CultureInfo.InvariantCulture, value, sha)));
+        var plan = await WriteAsync(folder, "plan.yaml", before);
+        (await cli.RunAsync("apply", plan)).Ok();
+        await PostAsync(host, $"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") });
+        (await cli.RunAsync("op", "entries.update", "--input", $"{{\"entry\":\"{Id("art")}\",\"unset\":[\"hero\"]}}")).Ok();
+
+        var export = (await cli.RunAsync("export", Id("art"), asset, "--into", plan)).Ok();
+
+        Assert.DoesNotContain("any more", export.Out, StringComparison.Ordinal);
         Assert.Contains("visibility: [members]", await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
     }
 
