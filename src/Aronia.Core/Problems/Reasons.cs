@@ -118,6 +118,9 @@ public enum RefusedReason
     /// <summary>Approving needs a person in a first-party session: a token with API scopes alone can't approve (and an agent can't set its person's preferences).</summary>
     PersonRequired,
 
+    /// <summary>Only people and the site's own code may run the operation: an agent token or the admin assistant is refused.</summary>
+    AgentNotAllowed,
+
     /// <summary>Approving needs a recent step-up in the session (a passkey with user verification, or the provider's multi-factor sign-in).</summary>
     StepUpRequired,
 

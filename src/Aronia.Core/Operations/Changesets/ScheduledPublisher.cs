@@ -100,7 +100,7 @@ public sealed partial class ScheduledPublisher(
                 // and their rights read again; one who can't act any more fails the changeset, keeping its drafts.
                 var actor = await Access.StoredActors.RecheckAsync(session, access, changeset.ScheduledBy ?? Actor.System, clock.GetUtcNow(), ct).ConfigureAwait(false);
                 acting = actor;
-                failure = await policy.AuthorizeAsync(actor, descriptor, input, ct).ConfigureAwait(false);
+                failure = OperationExecutor.AgentRefusal(actor, descriptor) ?? await policy.AuthorizeAsync(actor, descriptor, input, ct).ConfigureAwait(false);
                 if (failure is null)
                 {
                     var context = new OperationContext(descriptor, actor, dryRun: false, clock, session, registry, changesetPolicy, services, confirmed: false, view)

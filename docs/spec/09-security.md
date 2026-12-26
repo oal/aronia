@@ -502,6 +502,7 @@ below). The principles below hold in both.
 | `assistant.use` | *M22:* talking to the admin assistant ([08](08-agents.md#the-admin-assistant-m22)), which spends the host's model budget; the built-in `editor`, `author` and `admin` roles have it, the local developer holds it. Not a platform permission: a limited grant gives it, and what the assistant then does is judged by the person's grants and their limits, as for any agent. *As built (M22-B):* `Permissions.AssistantUse`, covered by the `content:write` scope (as `content.visibility` is); `*` stands for it. It gives no rights of its own (`Permissions.NoRights`), so granting a role and acting on another user's access (which need every permission the role or the user has) leave it out: a configured role that gives others `author` or `editor` without `assistant.use` keeps working |
 | `graphql.register` | Registering trusted GraphQL documents (M9-B2): what a front end's deploy pipeline needs, under the `admin` scope; no built-in role but `admin` has it |
 | `sync.readPersonalData` | Reading `[PersonalData]` values unscrubbed from a sync source's change feed where `Aronia:Sync:RequireScrub` is off (M10-B2); covered by the `content:read` scope. An explicit permission: `*` doesn't stand for it and no built-in role has it (name it in a role); the local developer, an identity of development only, holds it |
+| `forms.readSubmissions` | *Issue 833:* reading a form's submissions and recipients, covered by the `forms:read` scope. An explicit permission: `*` doesn't stand for it and no built-in role has it (name it in a role; the local developer holds it); it isn't in `Permissions.Platform`, so a grant's limits narrow it, and it isn't in `Permissions.NoRights` |
 
 - **Roles** bundle permissions. A user can have several.
 - **Grants** give a user (or an OIDC group) a role, optionally limited to:
@@ -559,7 +560,7 @@ nothing. `TokenAuthenticator` reads a user's grants with their token and caches 
 changing a user's roles or state drops that cache at once on the replica that changed it, and another replica's reads go by the
 old ones for those 10 seconds at most (a write reads them again; the rate limits look a token up first, which never lengthens what was read of its user). The scope-to-permission mapping is `content:read` → `content.read`, `statistics.read`,
 `content:write` → `content.write`, `assets.upload`, `content.visibility`, `content.backdate`, `assistant.use` and field permissions, `content:publish` → `content.publish`,
-`content:delete` → `content.delete`, `schema:apply` → `schema.apply`, `admin` → everything. Every operation needs its
+`content:delete` → `content.delete`, `schema:apply` → `schema.apply`, `forms:read` → `forms.readSubmissions`, `admin` → everything. Every operation needs its
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a
 refusal is recorded as `operation.refused`. A field with `[RequiresPermission<T>]` changes only for an actor with that
 permission, at any depth (inside a plain object, a list of them or a component), checked in the domain core on every
@@ -585,7 +586,11 @@ by asking this same policy (without an input) for each operation, per site and t
 fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every call is still checked.
 
 - **Scopes** (OAuth) are coarse: `content:read`, `content:write`, `content:publish`, `content:delete`,
-  `schema:apply`, `admin`. The user picks them on the consent page.
+  `schema:apply`, `admin`. The user picks them on the consent page. *Issue 833:* `statistics:collect`, `forms:submit` and
+  `forms:read` join them, named only on service (or personal) tokens and left out of `Scopes.Default`; a token with only
+  send-only scopes (`statistics:collect`, `forms:submit` or both) is refused every operation, so a site's server can use
+  one token for counts and form submissions. `forms:read` covers `forms.readSubmissions`; `forms:submit` covers no
+  permission.
 - **Client kinds** are `first-party`, `cli`, `mcp`, `service` and `script`. MCP hosts are always agent clients. The
   CLI reports itself as `cli` and can add `agent: true` when it detects an agent's environment. That flag is
   self-reported, so it drives labels and confirmations, never boundaries. As built (M5-B), the CLI takes it from
@@ -704,7 +709,7 @@ As built (M21-A):
   doesn't take (`limits`, `own`) or an empty `site` is refused the same way. The CLI's `users set-roles`
   and `users invite` take `--grant role,site=main,subtree=<id>,types=a|b,locales=en|nb,own`.
 - **A limited grant gives content permissions only**: `content.*`, `changesets.approve`, `assets.upload`,
-  `assistant.use` (M22-B) and field permissions (`*` stands for those). Platform permissions (`schema.apply`, `users.manage`, `roles.manage`,
+  `assistant.use` (M22-B), `forms.readSubmissions` (issue 833) and field permissions (`*` stands for those). Platform permissions (`schema.apply`, `users.manage`, `roles.manage`,
   `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage`, `audit.read`,
   `graphql.register`, `sync.readPersonalData`) aren't about an entry, so a grant with limits never gives them, and a
   limited grant never counts as a role manager (`lastRoleManager`).

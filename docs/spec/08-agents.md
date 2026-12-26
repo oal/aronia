@@ -1079,8 +1079,14 @@ metadata.
 | Write (drafts) | `create_entry`, `update_entry` (set, unset, component ops, Markdown for rich text), `add_locale`, `move_entry`, `delete_entry`, `upload_asset` (from a URL, or an upload URL for large files) |
 | Changesets | `list_changesets`, `get_changeset` (with diff, a page of entries at a time: `diffCursor`), `create_changeset`, `validate_changeset`, `request_review`, `publish_changeset`, `preview_link` |
 
+**What agents can't run (issue 833).** An operation marked `NoAgents` (`[Operation(NoAgents = true)]`, shown as
+`noAgents` in `GET /operations`) is for people and the site's own code only. The executor refuses an actor with
+`Actor.Agent` or `Actor.IsAssistant` with `refused`/`agentNotAllowed`, before the policy (so a site's policy can't relax
+it), and for dry runs and stored results alike. Neither MCP server nor the admin assistant offers such an operation as a
+tool. A module marks its forms operations this way; an operation agents may run stays unmarked.
+
 - **As built (M7):** `/mcp` (Streamable HTTP, `ModelContextProtocol.AspNetCore`, stateful sessions bound to the
-  user and client that started them) lists every operation the catalog marks with `[McpTool]` (the curated tools
+  user and client that started them) lists every operation the catalog marks with `[McpTool]` and no `NoAgents` (the curated tools
   `find_entries`, `get_entry` (`full`, `select`), `where_used`, `list_redirects`, `check_address`, `create_entry`, `update_entry`, `add_locale`,
   `move_entry`, `delete_entry`, `list_changesets`, `get_changeset` (`diff`, `diffCursor`), `create_changeset`, `validate_changeset`,
   `publish_changeset`, since the v0 gap phase `get_history`, `get_version` and `restore_version`, and modules' own) with the name, title, description and annotations the catalog declares, plus
@@ -1451,7 +1457,8 @@ aren't needed: the schema is in the system text and the person in the turn's con
 
 *As built (M22-B, the core):* `McpToolAttribute.Assistant` is carried in the catalog (`McpToolMetadata.Assistant`) and in
 `GET /operations`' `mcpTool.assistant`, so a protocol-only client can read the set; it is set on exactly the 19 tools above.
-`list_tree` ("List the page tree") is `sites.tree`'s tool in both MCP servers.
+`list_tree` ("List the page tree") is `sites.tree`'s tool in both MCP servers. Since issue 833 an operation marked
+`NoAgents` is offered by neither MCP server nor the assistant, whichever of these flags it carries.
 
 Not in the first cut: visibility (`entries.setVisibility`), images (`view_media` and uploads, which need operations of
 their own and image input), and creating or choosing changesets (the loop does that). Never offered: publishing,

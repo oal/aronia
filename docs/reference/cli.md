@@ -835,7 +835,7 @@ Create a personal access token (tokens.create). The secret is shown once.
 
 | Option | Description |
 |---|---|
-| `--scope` `<scope>` | A scope (repeat it): content:read, content:write, content:publish, content:delete, schema:apply, admin. Default: your token's. |
+| `--scope` `<scope>` | A scope (repeat it): content:read, content:write, content:publish, content:delete, schema:apply, admin, statistics:collect, forms:submit, forms:read. Default: your token's. |
 | `--agent` | An agent's token: its untargeted writes go to its per-client changeset. |
 | `--client` `<name>` | The client name the token signs in as. |
 | `--expires` `<time>` | When it expires (ISO 8601; default 90 days). |

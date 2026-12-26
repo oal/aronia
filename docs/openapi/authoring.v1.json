@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:ecfce484822b3763ef2bca244ff3234b9e4695c033c1e0951f3ef0f84653c1dc"
+    "x-aronia-catalog-hash": "sha256:ad8548e64178d54478f4a0996ecd5f7a30f2ab4ced7de0e5dc695b795a3a67a4"
   },
   "servers": [
     {
@@ -56,6 +56,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -151,6 +152,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/badInput",
           "conflict/entryExists"
@@ -329,6 +331,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/badInput"
         ],
@@ -442,6 +445,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset"
         ],
@@ -557,6 +561,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/revisionMismatch",
@@ -666,6 +671,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": true,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/revisionMismatch",
@@ -771,6 +777,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/changesetNotOpen",
@@ -860,6 +867,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/changesetNotOpen",
@@ -958,6 +966,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "usage/badCursor"
@@ -1082,6 +1091,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "not_found/entry",
@@ -1199,6 +1209,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "not_found/entry",
@@ -1313,6 +1324,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/revisionMismatch",
@@ -1433,6 +1445,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/changesetNotOpen"
@@ -1542,6 +1555,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/changesetNotOpen",
@@ -1658,6 +1672,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/revisionMismatch",
@@ -1771,6 +1786,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/revisionMismatch",
@@ -1843,6 +1859,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset"
         ]
@@ -1941,6 +1958,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission",
           "refused/missingScope",
@@ -2025,6 +2043,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -2131,6 +2150,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/client",
           "refused/missingPermission",
@@ -2229,6 +2249,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/client",
           "refused/missingPermission",
@@ -2322,6 +2343,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission"
         ],
@@ -2433,6 +2455,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/connection",
           "refused/missingPermission"
@@ -2570,6 +2593,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "usage/unknownType",
@@ -2775,6 +2799,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/unknownType",
           "not_found/site",
@@ -2958,6 +2983,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "not_found/site",
@@ -3067,6 +3093,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/version",
@@ -3227,6 +3254,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "usage/unknownField",
@@ -3354,6 +3382,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/draft",
@@ -3472,6 +3501,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/component",
@@ -3591,6 +3621,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/component",
@@ -3720,6 +3751,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "not_found/entry",
@@ -3829,6 +3861,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": true,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "validation/referenced",
           "validation/liveChildren",
@@ -3945,6 +3978,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/version",
@@ -4042,6 +4076,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry"
         ],
@@ -4163,6 +4198,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": true,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/draft",
@@ -4278,6 +4314,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/changeset",
@@ -4371,6 +4408,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "usage/badInput",
@@ -4496,6 +4534,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/changeset",
@@ -4606,6 +4645,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/changeset",
@@ -4719,6 +4759,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "conflict/variantExists",
@@ -4837,6 +4878,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "validation/notAllowedChild",
           "validation/treeCycle",
@@ -4976,6 +5018,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "usage/unknownField",
@@ -5095,6 +5138,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "validation/requiredMissing",
           "validation/invariantNotPublished",
@@ -5245,6 +5289,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/changeset",
@@ -5370,6 +5415,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "conflict/routeTaken",
@@ -5488,6 +5534,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "validation/referenced",
           "validation/liveChildren",
@@ -5617,6 +5664,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/changeset",
@@ -5712,6 +5760,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/version"
@@ -5856,6 +5905,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/entry",
           "not_found/version",
@@ -5984,6 +6034,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/badInput",
           "validation/referenceRestricted",
@@ -6084,6 +6135,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission",
           "usage/notSupported",
@@ -6130,6 +6182,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission"
         ],
@@ -6219,6 +6272,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -6320,6 +6374,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-max-input-bytes": 16777216,
         "x-aronia-reasons": [
           "usage/badDocument",
@@ -6366,6 +6421,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission"
         ],
@@ -6460,6 +6516,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission"
         ],
@@ -6570,6 +6627,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/handler",
           "conflict/handlerDeclared"
@@ -6673,6 +6731,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/handler",
           "not_found/handlerFailure"
@@ -6770,6 +6829,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/handler",
           "conflict/handlerNotBlocked",
@@ -6816,6 +6876,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission"
         ],
@@ -6876,6 +6937,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/jobRun"
         ],
@@ -6951,6 +7013,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/job"
         ],
@@ -7055,6 +7118,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/job",
           "refused/destructiveNotAllowed",
@@ -7164,6 +7228,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": true,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/migration",
           "conflict/tooManyRuns",
@@ -7212,6 +7277,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingScope"
         ],
@@ -7307,6 +7373,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/personRequired",
           "refused/stepUpRequired",
@@ -7398,6 +7465,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/personRequired",
           "refused/stepUpRequired",
@@ -7496,6 +7564,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/passkey",
           "refused/personRequired",
@@ -7615,6 +7684,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": true,
+        "x-aronia-no-agents": false,
         "x-aronia-max-input-bytes": 30000000,
         "x-aronia-reasons": [
           "usage/badInput",
@@ -7707,6 +7777,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-max-input-bytes": 30000000,
         "x-aronia-reasons": [
           "usage/tooComplex"
@@ -7819,6 +7890,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "not_found/site",
@@ -7981,6 +8053,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/site",
           "not_found/changeset",
@@ -8106,6 +8179,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/site",
           "not_found/host",
@@ -8177,6 +8251,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -8249,6 +8324,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission"
         ],
@@ -8309,6 +8385,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/run"
         ],
@@ -8414,6 +8491,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/run",
           "conflict/runFinished"
@@ -8459,6 +8537,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -8566,6 +8645,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": true,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "needs_confirmation/destructiveSteps",
           "conflict/revisionMismatch",
@@ -8616,6 +8696,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -8710,6 +8791,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "conflict/contentChanged",
           "refused/personRequired",
@@ -8814,6 +8896,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/singleton",
           "not_found/site",
@@ -8870,6 +8953,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -9003,6 +9087,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/site",
           "not_found/entry",
@@ -9110,6 +9195,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-module": "statistics",
         "x-aronia-reasons": [
           "not_found/site",
@@ -9226,6 +9312,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-module": "statistics",
         "x-aronia-reasons": [
           "not_found/entry",
@@ -9318,6 +9405,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-module": "statistics",
         "x-aronia-reasons": [
           "not_found/site",
@@ -9436,6 +9524,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-module": "statistics",
         "x-aronia-reasons": [
           "not_found/site",
@@ -9582,6 +9671,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-module": "statistics",
         "x-aronia-reasons": [
           "not_found/site",
@@ -9754,6 +9844,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-module": "statistics",
         "x-aronia-reasons": [
           "not_found/site",
@@ -9850,6 +9941,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-module": "statistics",
         "x-aronia-reasons": [
           "not_found/site",
@@ -9992,6 +10084,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-module": "statistics",
         "x-aronia-reasons": [
           "not_found/site",
@@ -10089,6 +10182,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-module": "statistics",
         "x-aronia-reasons": [
           "not_found/site",
@@ -10151,6 +10245,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -10250,6 +10345,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/badInput",
           "usage/badCursor",
@@ -10363,6 +10459,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/notSupported",
           "not_found/syncSource",
@@ -10465,6 +10562,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/syncSource",
           "conflict/schemaMismatch",
@@ -10576,6 +10674,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-max-input-bytes": 30000000,
         "x-aronia-reasons": [
           "usage/badInput",
@@ -10629,6 +10728,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -10722,6 +10822,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": true,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/environmentPolicy",
           "needs_confirmation/confirmTokenRequired"
@@ -10826,6 +10927,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission",
           "refused/missingScope",
@@ -10895,6 +10997,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission"
         ],
@@ -10998,6 +11101,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/token",
           "refused/missingPermission"
@@ -11097,6 +11201,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/badUpload",
           "usage/uploadTooLarge",
@@ -11154,6 +11259,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/blob"
         ],
@@ -11264,6 +11370,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/blob",
           "usage/badTransform",
@@ -11388,6 +11495,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "conflict/userExists",
           "conflict/concurrentChange",
@@ -11494,6 +11602,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/badInput"
         ],
@@ -11610,6 +11719,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/badInput",
           "refused/userRequired",
@@ -11665,6 +11775,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/user"
         ],
@@ -11769,6 +11880,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": true,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/user",
           "refused/ownUser",
@@ -11870,6 +11982,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/user",
           "refused/ownUser",
@@ -11970,6 +12083,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/user",
           "refused/missingPermission",
@@ -12068,6 +12182,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/user",
           "conflict/userExists",
@@ -12172,6 +12287,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/user",
           "conflict/userExists",
@@ -12300,6 +12416,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/user",
           "refused/missingPermission",
@@ -12445,6 +12562,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "usage/unsafeUrl",
           "usage/badInput",
@@ -12495,6 +12613,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [],
         "x-aronia-examples": [
           {
@@ -12596,6 +12715,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/delivery"
         ]
@@ -12650,6 +12770,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/webhook"
         ],
@@ -12768,6 +12889,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/webhook",
           "refused/configuredInCode",
@@ -12874,6 +12996,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/webhook",
           "refused/configuredInCode"
@@ -12952,6 +13075,7 @@
         "x-aronia-dry-run": false,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/webhook"
         ],
@@ -13057,6 +13181,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/webhook"
         ]
@@ -50392,6 +50517,7 @@
             "enum": [
               "adHocDocumentsOff",
               "addressReserved",
+              "agentNotAllowed",
               "approvalRequired",
               "approvalStale",
               "asset",
@@ -50855,6 +50981,12 @@
             "reason": "personRequired",
             "description": "Only the person can do this: approving (and changing passkeys) needs a first-party session on the host's pages, which a token with API scopes alone (personal, OAuth, service or agent) isn't; an agent can't change its person's preferences.",
             "hint": "Open the approval page in a browser (aronia cs approve opens it) and approve there; set preferences yourself."
+          },
+          {
+            "code": "refused",
+            "reason": "agentNotAllowed",
+            "description": "Only people and the site's own code can run this operation; an agent token or the admin assistant can't.",
+            "hint": "Do it yourself in the admin, or don't try to reach the same result through another operation."
           },
           {
             "code": "refused",

@@ -37,12 +37,14 @@ The metadata is machine-readable:
 - the required scope;
 - `Idempotent`;
 - whether it can be dry-run (every write can);
+- whether agents may run it (`NoAgents`, for operations only people and the site's own code may run; [08](08-agents.md#tools));
 - examples;
 - the error reasons it can return.
 
 The **operation executor** runs every operation the same way:
 
-1. Authenticate the actor and check its scope and permissions through the policy.
+1. Authenticate the actor, refuse an agent or the admin assistant for an operation marked `NoAgents` (before the policy, so a
+   site's policy can't relax it, for dry runs and stored results too), and check its scope and permissions through the policy.
 2. Validate the input against its JSON Schema.
 3. Open a transaction. Run the handler. Write events.
 4. Commit, or roll back for a dry run. Store the response under the idempotency key (an operation with effect `External`
@@ -86,7 +88,7 @@ OpenAPI document and the MCP tools' annotations (M5-B and M7):
 
 ```csharp
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, Summary = "…",
-    Permissions = [/* beyond the scope's */], Destructive = false, LongRunning = false, MaxInputBytes = InputSizes.Content)]
+    Permissions = [/* beyond the scope's */], Destructive = false, LongRunning = false, NoAgents = false, MaxInputBytes = InputSizes.Content)]
 [HttpEndpoint("PATCH", "entries/{entry}")]
 [OperationExample("Set a field", """{ "entry": "0195…", "set": { "heading": "Hello" } }""")]
 [OperationReasons(ConflictReason.FieldConflict, UsageReason.BadPath /* the typed reasons it can return */)]
@@ -95,7 +97,9 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult> { /* … */ }
 
 `Effect` and `Scope` are always named (`ARN0105`): what is asked of a caller follows from them. An operation that needs no
 scope says so with `Scopes.None`. The build warns (`ARN0106`) of one that does more than read and asks for no permission
-([10](10-platform.md#modules)).
+([10](10-platform.md#modules)). An operation marked `NoAgents = true` is for people and the site's own code only: an
+`Actor.Agent` or the admin assistant is refused with `refused`/`agentNotAllowed`, and neither MCP server nor the
+assistant offers it as a tool ([08](08-agents.md#tools)).
 
 Docs tests require a summary, at least one example (valid against the input schema) and documented reasons for every
 operation; every member of the reason enums has a description and a hint (`ReasonCatalog`), and the reasons every
@@ -200,9 +204,10 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
 
 Outside the catalog: `GET /meta`, `GET /operations`, `GET /operations/{name}`, `GET /openapi.json`, and
-`POST /auth/local` (the local developer identity, below). `GET /operations` describes an operation's MCP tool
-(`mcpTool: { name, title, description, annotations }`, from `[McpTool]`; the annotations are `McpToolRules`'s, the same
-both MCP servers use): the core's curated tools and modules' own (M7). With `AddIdentity()`/`AddMcp()` the host also
+`POST /auth/local` (the local developer identity, below). `GET /operations` shows each operation's `noAgents` flag and
+describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from `[McpTool]`; the annotations
+are `McpToolRules`'s, the same both MCP servers use): the core's curated tools and modules' own (M7); an operation with
+`noAgents: true` is not offered as a tool by either MCP server or the assistant. With `AddIdentity()`/`AddMcp()` the host also
 serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, the sign-in and consent pages, and
 the CLI's client metadata document `/oauth/clients/aronia-cli`; since M8-B1 also `POST /oauth/register` for dynamic
 client registration, `POST /oauth/device_authorization` and the device page `/oauth/device` for the device flow, and
@@ -547,7 +552,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 |---|---|---|---|
 | `usage` | 400 | 1 | `badInput`, `unknownField`, `unknownType`, `notFilterable`, `notSortable`, `badRef`, `badPath`, `badSelect`, `badCursor`, `notSupported`, `readOnlyField`, `badConfirmToken`, `methodNotAllowed` (HTTP 405, with `Allow`) |
 | `unauthenticated` | 401 | 8 | `missingToken`, `invalidToken`, `tokenExpired`, `tokenRevoked` |
-| `refused` | 403 | 3 | `missingPermission`, `providerSignInRequired` (a role from an identity provider that stopped counting, [09](09-security.md#mapped-roles-and-connections)), `syncPushNotAccepted`, `missingScope`, `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking), `outsideChangeset` (M22-B: the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
+| `refused` | 403 | 3 | `missingPermission`, `providerSignInRequired` (a role from an identity provider that stopped counting, [09](09-security.md#mapped-roles-and-connections)), `syncPushNotAccepted`, `missingScope`, `agentNotAllowed` (issue 833: an agent or the admin assistant on an operation marked `NoAgents`), `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking), `outsideChangeset` (M22-B: the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user` (M8-A), `endpoint` (content the actor can't read is also `not_found`) |
 | `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween`, `turnRunning` (M22-B: the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)), `tooManyRuns` ([runs](#long-running-operations)), `syncChangesetWaiting` (a sync source's pending changeset in sites the actor doesn't read is still waiting, [09](09-security.md#changesets-and-sites)) |
 | `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `treeCycle` (a move under the page itself or one of its descendants, as the target layer has the tree, [03](03-content-model.md#entries)), `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages created under it, [03](03-content-model.md#as-built-m2-b)), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)), `pathTooLong` and `treeTooDeep` ([03](03-content-model.md#routes)) |
@@ -815,14 +820,15 @@ are idempotent per batch, so moving them into runs needs no change to them.
 
 ### Rate limits
 
-Limits apply per actor and per client, with IETF `RateLimit` and `RateLimit-Policy` headers. Auth endpoints and the
-CIMD fetches have their own limits. Limiter keys are bounded, because unbounded limiter keys are a memory-exhaustion risk.
+Limits apply per actor and per client, and per network (and, for form submissions, per visitor), with IETF `RateLimit`
+and `RateLimit-Policy` headers. Auth endpoints and the CIMD fetches have their own limits. Limiter keys are bounded,
+because unbounded limiter keys are a memory-exhaustion risk.
 
 As built (M10-A): the limiter is the core's `RateLimiter` (`Aronia.RateLimits`), and each HTTP surface names its
 policy on its endpoints (`RequireRateLimit`), so a request is counted before the endpoint runs (before it is
 authenticated, for MCP too):
 
-- **Policies** (`Aronia:RateLimits:{Query|GraphQL|Authoring|Identity|Mcp|Cimd}`, requests per window; 0 is none):
+- **Policies** (`Aronia:RateLimits:{Query|GraphQL|Authoring|Identity|Mcp|Cimd|Assistant|Statistics|Forms}`, requests per window; 0 is none):
   `query` (the Query API's REST endpoints, assets and transforms): 6 000 per actor, 3 000 per network;
   `graphql`: 3 000 per actor, 1 200 per network; `authoring`: 1 200 per actor, 12 000 per client, 300 per network;
   `identity` (every `/oauth/*` and `/auth/*` endpoint, the sign-in, consent, device and account pages, the metadata
@@ -830,20 +836,28 @@ authenticated, for MCP too):
   Metadata Document): 30 per host fetched from. *M22:* `assistant` (`Aronia:RateLimits:Assistant`, the admin
   assistant's turns, [08](08-agents.md#the-admin-assistant-m22)): 20 per actor. *As built (M22-B):* and 20 per network
   for requests without a token it accepts (so made-up tokens can't make the host read storage without limit); it accepts
-  what `authoring` accepts; the package's endpoint names it with `RequireRateLimit("assistant")`. The window is `Aronia:RateLimits:Window`
-  (a minute; fixed windows).
+  what `authoring` accepts; the package's endpoint names it with `RequireRateLimit("assistant")`. *Issue 833:* `forms`
+  (`Aronia:RateLimits:Forms`, form submissions, [09](09-security.md#permissions)): 600 per service token and 10 per visitor's
+  network (both configurable), counted as below. The window is `Aronia:RateLimits:Window` (a minute; fixed windows).
 - **Keys.** A request with a valid Aronia token **that the policy's API accepts** counts against its **actor** (the
   user; a token without a user is its own actor) and its **client** (the client the token names: an OAuth client, the
   CLI, a personal token's `client`); one without such a token counts against its **network**: an IPv4 address, or an
   IPv6 address's /64 (an IPv4-mapped address is its IPv4 address), and the network's **prefix** (an IPv4 /24, an IPv6
   /48). Accepted means: on `authoring`, a personal, service or OAuth token issued for the Authoring API; on `mcp`, an
-  OAuth token issued for MCP; on `query` and `graphql`, a read or preview token. A token sent where it doesn't work (a
+  OAuth token issued for MCP; on `forms`, a service token with `forms:submit`; on `query` and `graphql`, a read or preview
+  token. A token sent where it doesn't work (a
   shared preview token on the Authoring API, a personal token on the Query API) counts against the network, never its
   user (M10-B). Read and preview tokens are shared by design (a front end's servers, a preview link), so each counts as
   itself, never as the user who made it. A token is looked up (and then cached with authentication's cache) only while
   its network has requests left, so made-up tokens can't make the host read storage without limit. Kestrel on a Unix
   socket or a named pipe has no client address: every request there counts as one network (`local-socket`) unless a known proxy
   (`Aronia:ForwardedHeaders`) names the client.
+- **Visitor addresses** (issue 833). On `forms`, a service token with `forms:submit` is shared by all of a site's visitors,
+  so its requests also count against the visitor address the site sends in the header `Aronia-Visitor-Address`: its
+  network and prefix key, made with `ClientNetwork.Of` and `ClientNetwork.PrefixOf` as for any other network. A header
+  that is missing or isn't an address counts against one shared key for that token. Only that token and policy read the
+  header; on any other token or policy it does nothing. The address is never logged, stored, put in a metric or put in a
+  problem.
 - **Prefixes** (M10-B). A prefix's limit is `PerPrefix`, else `Aronia:RateLimits:PrefixFactor` (16) times the
   per-network one, for all its networks together. A prefix that used its share is refused before its networks are
   counted, so they get no keys of their own: one party's many addresses (a /48 holds 65 536 /64s) can't fill the exact

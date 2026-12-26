@@ -501,6 +501,7 @@ internal static partial class AuthoringEndpoints
             Permissions = m.RequiredPermissions,
             Destructive = m.Destructive,
             LongRunning = m.LongRunning,
+            NoAgents = m.NoAgents,
             MaxInputBytes = limits.MaxInputBytes(operation),
             Examples = [.. m.Examples.Select(e => new OperationExampleView(e.Summary, JsonNode.Parse(e.Input)!.AsObject()))],
             Reasons = [.. m.Reasons.Concat(ReasonCatalog.Common).Distinct().Select(Reason)],

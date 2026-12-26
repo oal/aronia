@@ -157,6 +157,43 @@ internal sealed class AnnounceHandler : IOperationHandler<Announce, RememberResu
     }
 }
 
+/// <summary>An operation only people and the site's own code may run (docs/spec/08-agents.md, issue 833): agents, the assistant and both MCP servers are refused.</summary>
+[Operation("testModule.onlyPeople", Effect = Effect.Destructive, Scope = Scopes.ContentWrite, NoAgents = true,
+    Summary = "An operation only people and the site's own code may run (a module operation for the tests).")]
+[HttpEndpoint("POST", "test-module/only-people")]
+[McpTool("only_people", Assistant = true, Description = "An operation only people may run (a module tool, for tests).")]
+[OperationExample("Run it", """{ "word": "hello" }""")]
+[OperationReasons(RefusedReason.AgentNotAllowed, RefusedReason.MissingPermission)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OnlyPeople : IOperation<RememberResult>
+{
+    public string? Word { get; init; }
+}
+
+internal sealed class OnlyPeopleHandler : IOperationHandler<OnlyPeople, RememberResult>
+{
+    public ValueTask<RememberResult> Handle(OnlyPeople op, OperationContext ctx, CancellationToken ct) =>
+        ValueTask.FromResult(new RememberResult(op.Word ?? ctx.Actor.Id));
+}
+
+/// <summary>An operation that needs the explicit form-submissions permission and its scope (issue 833).</summary>
+[Operation("testModule.readSubmissions", Effect = Effect.Read, Scope = Scopes.FormsRead, NoAgents = true,
+    Summary = "An operation that needs forms.readSubmissions (a module operation for the tests).")]
+[HttpEndpoint("GET", "test-module/read-submissions")]
+[OperationExample("Read submissions", """{ "word": "hello" }""")]
+[OperationReasons(RefusedReason.AgentNotAllowed, RefusedReason.MissingPermission)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ReadSubmissions : IOperation<RememberResult>
+{
+    public string? Word { get; init; }
+}
+
+internal sealed class ReadSubmissionsHandler : IOperationHandler<ReadSubmissions, RememberResult>
+{
+    public ValueTask<RememberResult> Handle(ReadSubmissions op, OperationContext ctx, CancellationToken ct) =>
+        ValueTask.FromResult(new RememberResult(op.Word ?? ctx.Actor.Id));
+}
+
 /// <summary>The test module's catalog: the generator fills in Descriptors and AddHandlers.</summary>
 [OperationCatalog]
 public static partial class TestModuleOperations;
@@ -167,4 +204,6 @@ public static partial class TestModuleOperations;
 [JsonSerializable(typeof(Remember))]
 [JsonSerializable(typeof(RememberResult))]
 [JsonSerializable(typeof(Announce))]
+[JsonSerializable(typeof(OnlyPeople))]
+[JsonSerializable(typeof(ReadSubmissions))]
 public sealed partial class TestModuleJsonContext : JsonSerializerContext;

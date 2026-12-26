@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -179,7 +181,7 @@ public static class RateLimiting
         var tokens = context.RequestServices.GetRequiredService<TokenAuthenticator>();
         if (token is not null && tokens.Cached(token) is { } cached)
         {
-            var known = Keys(policy, cached) ?? Networks(context);
+            var known = Keys(policy, cached, context) ?? Networks(context);
             return (limiter.TryAcquire(policy, known), known);
         }
         // Not known to be valid: while the network has requests left, the token is looked up (a valid one counts against its
@@ -188,7 +190,7 @@ public static class RateLimiting
         var network = Networks(context);
         if (token is not null && limiter.Check(policy, network) is { Allowed: true }
             && await tokens.IdentifyAsync(token, context.RequestAborted).ConfigureAwait(false) is { } row
-            && Keys(policy, row) is { } keys)
+            && Keys(policy, row, context) is { } keys)
         {
             return (limiter.TryAcquire(policy, keys), keys);
         }
@@ -211,11 +213,16 @@ public static class RateLimiting
     /// <summary>
     /// What a valid token counts against on <paramref name="policy"/>: its actor and client only when the policy's API
     /// accepts it (an authoring token issued for the Authoring API, an OAuth token issued for MCP, a read or preview token
-    /// on the Query API and GraphQL); a token the API refuses counts against the network, as no token does, so a token
-    /// sent where it doesn't work never spends its user's quota. Read and preview tokens are shared by design (a front
-    /// end's servers, a preview link), so each counts as itself, never as the user who made it.
+    /// on the Query API and GraphQL, a service token with <c>forms:submit</c> on the forms policy); a token the API
+    /// refuses counts against the network, as no token does, so a token sent where it doesn't work never spends its user's
+    /// quota. Read and preview tokens are shared by design (a front end's servers, a preview link), so each counts as
+    /// itself, never as the user who made it. On the forms policy, a service token with <c>forms:submit</c> also counts
+    /// against the visitor address in <c>Aronia-Visitor-Address</c> (its network and prefix), or against one shared key
+    /// for that token when the header is missing or isn't an address; only that token and that policy read the header.
     /// </summary>
-    internal static RateLimitKey[]? Keys(string policy, Storage.TokenRow row)
+    internal static RateLimitKey[]? Keys(string policy, Storage.TokenRow row) => Keys(policy, row, context: null);
+
+    internal static RateLimitKey[]? Keys(string policy, Storage.TokenRow row, HttpContext? context)
     {
         var audience = (string?)row.Details["audience"];
         var accepted = policy switch
@@ -225,6 +232,8 @@ public static class RateLimiting
             RateLimitPolicies.Mcp => row.Kind == TokenKinds.OAuth && audience == TokenAudiences.Mcp,
             // Counts come with a service token that may send them (the endpoint refuses any other); browsers send none.
             RateLimitPolicies.Statistics => row.Kind == TokenKinds.Service && row.Scopes.Contains(Aronia.Operations.Scopes.StatisticsCollect),
+            // Submissions come with a service token that may send them; all of a site's visitors share it.
+            RateLimitPolicies.Forms => row.Kind == TokenKinds.Service && row.Scopes.Contains(Aronia.Operations.Scopes.FormsSubmit),
             RateLimitPolicies.Query or RateLimitPolicies.GraphQL => row.Kind is TokenKinds.Read or TokenKinds.Preview,
             _ => false,
         };
@@ -236,9 +245,46 @@ public static class RateLimiting
         {
             return [RateLimitKey.Actor("token:" + row.Id)];
         }
-        return row.Client is { Length: > 0 } client
-            ? [RateLimitKey.Actor(row.UserId ?? "token:" + row.Id), RateLimitKey.Client(client)]
-            : [RateLimitKey.Actor(row.UserId ?? "token:" + row.Id)];
+        var keys = new List<RateLimitKey> { RateLimitKey.Actor(row.UserId ?? "token:" + row.Id) };
+        if (row.Client is { Length: > 0 } client)
+        {
+            keys.Add(RateLimitKey.Client(client));
+        }
+        if (policy == RateLimitPolicies.Forms)
+        {
+            var header = context is not null && context.Request.Headers["Aronia-Visitor-Address"] is { Count: 1 } visit ? visit[0] : null;
+            if (VisitorAddress(header) is { } address)
+            {
+                keys.Add(RateLimitKey.Network(ClientNetwork.Of(address)));
+                keys.Add(RateLimitKey.Prefix(ClientNetwork.PrefixOf(address)));
+            }
+            else
+            {
+                keys.Add(RateLimitKey.Network("shared:" + row.Id));
+            }
+        }
+        return [.. keys];
+    }
+
+    /// <summary>The visitor address from <c>Aronia-Visitor-Address</c>, or null when the header is missing or isn't an address.</summary>
+    private static IPAddress? VisitorAddress(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        text = text.Trim();
+        if (!IPAddress.TryParse(text, out var address))
+        {
+            return null;
+        }
+        // IPAddress.TryParse accepts shorthand such as "1" for 0.0.0.1: an address has all four IPv4 groups or a colon.
+        if ((address.AddressFamily == AddressFamily.InterNetwork && text.Split('.').Length != 4) ||
+            (address.AddressFamily == AddressFamily.InterNetworkV6 && !text.Contains(':', StringComparison.Ordinal)))
+        {
+            return null;
+        }
+        return address;
     }
 
     private static string? BearerToken(HttpContext context)
