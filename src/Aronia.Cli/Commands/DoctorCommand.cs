@@ -312,7 +312,7 @@ internal static class DoctorCommand
                     if ((int?)handler["parked"] is > 0 and var parked)
                     {
                         problems++;
-                        add("handlers", "warning", $"The event handler '{handlerName}' parked {parked} event(s) it failed on.",
+                        add("handlers", "warning", $"The event handler '{handlerName}' has {parked} parked event(s).",
                             Invocation.Command($"handlers failures {handlerName}") + $"  # then {Invocation.Prefix} handlers replay {handlerName}", name);
                     }
                     if (handler["waitingOn"] is JsonObject waiting)
