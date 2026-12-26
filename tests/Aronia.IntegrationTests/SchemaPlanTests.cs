@@ -530,6 +530,25 @@ public sealed class SchemaPlanTests
     }
 
     [Fact]
+    public async Task Changing_only_a_computed_values_display_metadata_projects_no_documents_again()
+    {
+        await using var host = await StartAsync();
+        await PretendAppliedAsync(host, m =>
+        {
+            var words = (JsonObject)Type(m, "landingPage")["computed"]!.AsArray().Single(c => (string?)c!["key"] == "words")!;
+            words["label"] = "Words";
+            words["description"] = "Counted when the entry is published.";
+            words["group"] = "Details";
+            words["order"] = 3;
+            words["hidden"] = true;
+        });
+
+        var plan = await PlanAsync(host);
+        Assert.Empty(plan["steps"]!.AsArray());
+        Assert.True((bool)plan["canApply"]!);
+    }
+
+    [Fact]
     public async Task An_older_replica_runs_beside_a_field_rename_reading_the_new_key_and_refusing_to_write_it()
     {
         await using var host = await StartAsync();

@@ -30,6 +30,11 @@ const manifest: JsonValue = {
         { key: "cta", kind: "component", components: ["button"], label: "Button" },
         { key: "author", kind: "ref", label: "Author" },
         { key: "authors", kind: "refs", label: "Authors" },
+        { key: "internal", kind: "text", label: "Internal note", hidden: true },
+      ],
+      computed: [
+        { key: "readingTime", kind: "number", label: "Reading time" },
+        { key: "secretScore", kind: "number", label: "Secret score", hidden: true },
       ],
     },
     { key: "button", kind: "component", label: "Button", titleField: "label", fields: [{ key: "label", kind: "text", label: "Label" }, { key: "to", kind: "link", label: "Goes to" }] },
@@ -56,6 +61,7 @@ const manifest: JsonValue = {
       landing: "Landingsside",
       "landing.seo": "Søkemotorer",
       "landing.sections": "Seksjoner",
+      "landing.readingTime": "Lesetid",
       hero: "Toppbanner",
       "hero.headline": "Overskrift",
       faq: "Spørsmål og svar",
@@ -97,6 +103,20 @@ function expectNoKeys(text: string) {
 }
 
 describe("the diff's labels", () => {
+  it("labels a computed value from its display name and translation, and shows a hidden one as a hidden field", () => {
+    const translated = show("nb", [{ path: "readingTime", before: 2, after: 3 }]);
+    expect(within(translated.container).getByRole("heading", { level: 4 }).textContent?.trim()).toBe("Lesetid");
+    translated.unmount();
+
+    // A hidden ordinary field and a hidden computed value both stay in the diff: [Hidden] is about the form.
+    const hidden = show("en", [
+      { path: "internal", before: "old", after: "new" },
+      { path: "secretScore", before: 1, after: 2 },
+    ]);
+    expect(within(hidden.container).getByRole("heading", { level: 4, name: "Internal note" })).toBeTruthy();
+    expect(within(hidden.container).getByRole("heading", { level: 4, name: "Secret score" })).toBeTruthy();
+  });
+
   it("shows an object's fields, components and places by their labels, never by keys", () => {
     const { container } = show("en");
     const seo = container.querySelector('[data-field="seo"]') as HTMLElement;

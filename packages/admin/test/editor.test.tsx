@@ -200,6 +200,47 @@ describe("the entry editor's form", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("shows a computed value's display name, translation, description, group and order, and hides a [Hidden] one", async () => {
+    const model = JSON.parse(JSON.stringify(manifest)) as {
+      types: { key: string; computed?: { [key: string]: Json }[] }[];
+      labels: { nb: { [key: string]: Json } };
+    };
+    const article = model.types.find((t) => t.key === "article")!;
+    article.computed = [
+      { key: "plainCount", kind: "number", label: "Plain count" },
+      { key: "readingTime", kind: "number", label: "Reading time", description: "Counted from the text.", group: "Details", order: 1 },
+      { key: "secretScore", kind: "number", label: "Secret score", hidden: true },
+    ];
+    model.labels.nb["article.readingTime"] = "Lesetid";
+    model.labels.nb["article.readingTime:description"] = "Telles ut fra teksten.";
+    model.labels.nb["article.secretScore"] = "Hemmelig poeng";
+    const withModel = (call: Call): Answer | undefined =>
+      pathOf(call) === `${BASE}/schema` ? { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: model as unknown as Json } } : undefined;
+
+    // English: the label, description and group are the model's; Order = 1 puts it first in its group, and the group first.
+    const english = host({ more: withModel });
+    await open(english);
+    const readingTime = screen.getByLabelText("Reading time");
+    expect(readingTime).toHaveProperty("readOnly", true);
+    expect(readingTime.closest("[data-path]")!.getAttribute("data-path")).toBe("readingTime");
+    expect(screen.getByText("Counted from the text.")).toBeTruthy();
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(titles.slice(0, 3)).toEqual(["Details", "Content", "SEO"]);
+    expect(screen.queryByText("Secret score")).toBeNull();
+    expect(screen.queryByText("Secret score".toLowerCase())).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+
+    // Norwegian: the labels file's translation replaces the model's default, for the label and the description.
+    cleanup();
+    const norwegian = host({ more: withModel });
+    await open(norwegian, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
+    expect(screen.getByLabelText("Lesetid")).toHaveProperty("readOnly", true);
+    expect(screen.getByText("Telles ut fra teksten.")).toBeTruthy();
+    expect(screen.queryByText("Hemmelig poeng")).toBeNull();
+    expect(screen.queryByText("Secret score")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("says on a shared field that a change reaches every language when editing a language other than the site's first", async () => {
     const fake = host({ read: () => ({ ...(entryBody(startFields(), 3) as { [key: string]: Json }), locale: "nb" }) });
     await open(fake, `/admin/entries/${ID}?locale=nb`);

@@ -435,7 +435,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         return node;
     }
 
-    /// <summary>A computed field: its key, value shape and rules (it has no default, constraints or localization).</summary>
+    /// <summary>A computed field: its key, value shape, rules and editor metadata (it has no default, constraints or localization).</summary>
     private static JNode BuildComputed(FieldModel field, IReadOnlyDictionary<string, EnumModel> enums)
     {
         var node = new JObject()
@@ -456,7 +456,49 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             node.Add("visibility", new JArray(field.Visibility.Select(v => (JNode)new JString(v))));
         }
+        AddEditor(node, field.Editor);
         return node;
+    }
+
+    /// <summary>The editor attributes' members, each only when declared, so a model without them keeps its manifest.</summary>
+    private static void AddEditor(JObject node, EditorModel? editor)
+    {
+        if (editor is null)
+        {
+            return;
+        }
+        if (editor.Label is not null)
+        {
+            node.Add("label", editor.Label);
+        }
+        if (editor.Description is not null)
+        {
+            node.Add("description", editor.Description);
+        }
+        if (editor.Placeholder is not null)
+        {
+            node.Add("placeholder", editor.Placeholder);
+        }
+        if (editor.Group is not null)
+        {
+            node.Add("group", editor.Group);
+        }
+        if (editor.Order is { } order)
+        {
+            node.Add("order", JNumber.From(order));
+        }
+        if (editor.Hidden)
+        {
+            node.Add("hidden", true);
+        }
+        if (editor.ReadOnly)
+        {
+            node.Add("readOnly", true);
+        }
+        if (editor.MultiLine)
+        {
+            node.Add("multiLine", true);
+        }
     }
 
     /// <summary>The members that describe an enum's or a list's values.</summary>
@@ -585,41 +627,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             node.Add("visibility", new JArray(field.Visibility.Select(v => (JNode)new JString(v))));
         }
-        if (field.Editor is { } editor)
-        {
-            if (editor.Label is not null)
-            {
-                node.Add("label", editor.Label);
-            }
-            if (editor.Description is not null)
-            {
-                node.Add("description", editor.Description);
-            }
-            if (editor.Placeholder is not null)
-            {
-                node.Add("placeholder", editor.Placeholder);
-            }
-            if (editor.Group is not null)
-            {
-                node.Add("group", editor.Group);
-            }
-            if (editor.Order is { } order)
-            {
-                node.Add("order", JNumber.From(order));
-            }
-            if (editor.Hidden)
-            {
-                node.Add("hidden", true);
-            }
-            if (editor.ReadOnly)
-            {
-                node.Add("readOnly", true);
-            }
-            if (editor.MultiLine)
-            {
-                node.Add("multiLine", true);
-            }
-        }
+        AddEditor(node, field.Editor);
         return node;
     }
 
