@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Aronia.Cli.Host;
@@ -231,8 +232,9 @@ public sealed class HardeningTests : IDisposable
     public async Task Aronia_dev_with_a_missing_container_cli_is_a_typed_usage_problem()
     {
         Directory.CreateDirectory(Path.Combine(_dir, "Example.Cms"));
+        var port = FreePort();
         File.WriteAllText(Path.Combine(_dir, "aronia.json"),
-            """{ "environments": { "local": { "url": "http://localhost:5999" } }, "dev": { "host": "Example.Cms" } }""");
+            $$"""{ "environments": { "local": { "url": "http://localhost:{{port}}" } }, "dev": { "host": "Example.Cms" } }""");
         _env["ARONIA_CONTAINER_CLI"] = Path.Combine(_dir, "no-such-podman");
         var (exit, output) = await RunAsync("dev", "--no-web", "--no-seed");
         Assert.Equal(1, exit);
@@ -657,6 +659,28 @@ public sealed class HardeningTests : IDisposable
         var server = new McpServer(connection, new StringReader(input), TextWriter.Synchronized(output), context, () => new System.CommandLine.RootCommand());
         var exit = await server.RunAsync(ct).WaitAsync(TimeSpan.FromSeconds(20), ct);
         return (exit, [.. output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => JsonNode.Parse(l)!.AsObject())]);
+    }
+
+    /// <summary>
+    /// A port below the ephemeral range other tests' outgoing sockets draw from, so something else doesn't take it before
+    /// <c>aronia dev</c> checks it.
+    /// </summary>
+    private static int FreePort()
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var port = Random.Shared.Next(20_000, 30_000);
+            try
+            {
+                using var listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+                return ((IPEndPoint)listener.LocalEndpoint).Port;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+            }
+        }
+        throw new InvalidOperationException("No free port between 20000 and 29999 for a dev host.");
     }
 
     /// <summary>Standard input fed line by line; completing the channel closes it.</summary>
