@@ -549,8 +549,19 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     {
         // The list carries no data: '{}' in its place keeps the row shape.
         var columns = VersionColumns.Replace("data", "'{}'::jsonb", StringComparison.Ordinal);
-        var sql = new System.Text.StringBuilder($"SELECT {columns} FROM versions WHERE entry_id = $1");
         var parameters = new List<NpgsqlParameter> { Sql.Uuid(entryId), Sql.Int(limit) };
+        var prefix = "";
+        if (audience is not null)
+        {
+            parameters.Add(Sql.TextArray(audience.Sites));
+            parameters.Add(Sql.Text(audience.Kind.ToString().ToLowerInvariant()));
+            parameters.Add(Sql.Text(audience.Id));
+            var p = parameters.Count;
+            // Each distinct changeset of the entry's history is decided once, in a materialized CTE, before the outer filter.
+            prefix = $"WITH candidate_changesets(id) AS MATERIALIZED (SELECT DISTINCT changeset_id FROM versions WHERE entry_id = $1 AND changeset_id IS NOT NULL AND kind <> 'published'), " +
+                $"seen(id) AS MATERIALIZED (SELECT c.id FROM changesets c WHERE c.id IN (SELECT id FROM candidate_changesets) AND {SeenBy($"${p - 2}", $"${p - 1}", $"${p}")}) ";
+        }
+        var sql = new System.Text.StringBuilder(prefix + $"SELECT {columns} FROM versions WHERE entry_id = $1");
         if (locale is not null)
         {
             parameters.Add(Sql.Text(locale));
@@ -575,11 +586,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         }
         if (audience is not null)
         {
-            parameters.Add(Sql.TextArray(audience.Sites));
-            parameters.Add(Sql.Text(audience.Kind.ToString().ToLowerInvariant()));
-            parameters.Add(Sql.Text(audience.Id));
-            var p = parameters.Count;
-            sql.Append($" AND (versions.kind = 'published' OR changeset_id IS NULL OR EXISTS (SELECT 1 FROM changesets c WHERE c.id = versions.changeset_id AND {SeenBy($"${p - 2}", $"${p - 1}", $"${p}")}))");
+            sql.Append(" AND (versions.kind = 'published' OR changeset_id IS NULL OR changeset_id IN (SELECT id FROM seen))");
         }
         sql.Append(" ORDER BY created_at DESC, number DESC, id DESC LIMIT $2");
         return await ListAsync(sql.ToString(), MapVersion, ct, [.. parameters]).ConfigureAwait(false);

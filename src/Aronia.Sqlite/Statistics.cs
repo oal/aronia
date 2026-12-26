@@ -102,6 +102,7 @@ internal static class Statistics
         ["versions_entry_history"] = ("versions", "200000 10 1 1 1"),
         ["versions_files"] = ("versions", "5000 5"),
         ["versions_layer_checkpoints"] = ("versions", "50000 5 3 2 1"),
+        ["versions_published_changeset"] = ("versions", "5000 5"),
         ["sqlite_autoindex_webhook_deliveries_1"] = ("webhook_deliveries", "20000 1"),
         ["webhook_deliveries_created"] = ("webhook_deliveries", "20000 2"),
         ["webhook_deliveries_due"] = ("webhook_deliveries", "50 2"),

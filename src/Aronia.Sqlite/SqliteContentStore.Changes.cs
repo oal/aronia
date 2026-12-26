@@ -569,6 +569,7 @@ internal sealed partial class SqliteContentStore
         {
             Sql.Uuid(entryId), Sql.Long(before ?? long.MaxValue), Sql.Int(limit), Sql.Bool(all), Sql.Text(actorId),
         };
+        var prefix = "";
         var seen = "";
         if (audience is not null)
         {
@@ -576,11 +577,13 @@ internal sealed partial class SqliteContentStore
             parameters.Add(Sql.Text(audience.Kind.ToString().ToLowerInvariant()));
             parameters.Add(Sql.Text(audience.Id));
             var p = parameters.Count;
-            seen = $" AND (ev.changeset_id IS NULL OR EXISTS (SELECT 1 FROM changesets c WHERE c.id = ev.changeset_id AND {SeenBy($"${p - 2}", $"${p - 1}", $"${p}")}))";
+            prefix = $"WITH candidate_changesets(id) AS MATERIALIZED (SELECT DISTINCT changeset_id FROM events WHERE entry_id = $1 AND changeset_id IS NOT NULL), " +
+                $"seen(id) AS MATERIALIZED (SELECT c.id FROM changesets c WHERE c.id IN (SELECT id FROM candidate_changesets) AND {SeenBy($"${p - 2}", $"${p - 1}", $"${p}")}) ";
+            seen = " AND (ev.changeset_id IS NULL OR ev.changeset_id IN (SELECT id FROM seen))";
         }
         return await ListAsync(
             $"""
-            SELECT ev.position, ev.id, ev.type, ev.changeset_id, ev.actor, ev.payload, ev.at FROM events ev
+            {prefix}SELECT ev.position, ev.id, ev.type, ev.changeset_id, ev.actor, ev.payload, ev.at FROM events ev
             WHERE ev.entry_id = $1 AND ev.position < $2
               AND ($4 OR ev.type GLOB 'entry.*' OR ev.type GLOB 'changeset.*' OR ev.type GLOB 'draft.*' OR ev.actor ->> 'id' = $5){seen}
             ORDER BY ev.position DESC LIMIT $3
