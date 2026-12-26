@@ -242,6 +242,17 @@ internal static partial class EntryLoader
 
     private static string ForeignText(Actor actor) => actor.ReadsContent ? WithheldText : "Withheld: the text may name an entry's values, and reading them needs 'content.read'.";
 
+    private static string ForeignText(Actor actor, Problem problem) => actor.ReadsContent && QuotesSitesNotRead(actor, problem)
+        ? "Withheld: the text may name values of entries in sites you don't have access to."
+        : ForeignText(actor);
+
+    /// <summary>
+    /// Whether a problem quotes what a computed field's code threw for entries of any site (a schema plan's refusal, the only usage
+    /// problem that does), to an actor that reads some sites only. A problem about one entry has its site (<see cref="WithholdSite"/>).
+    /// </summary>
+    private static bool QuotesSitesNotRead(Actor actor, Problem problem) =>
+        actor.ReadableSites is not null && problem.Code == ProblemCode.Usage && problem.Errors.Any(e => e.Message == ComputedValues.NotComputed);
+
     /// <summary>
     /// A problem about an entry in a site the actor doesn't read (<see cref="Problem.EntrySite"/>): its code and reason, the
     /// scheduled changeset it names and a tree loop's pages by id and type, without what else it says of the entry. Any other problem as it is.
@@ -282,7 +293,7 @@ internal static partial class EntryLoader
     internal static Problem Withhold(Actor actor, ContentSchema schema, Problem problem)
     {
         problem = WithholdSite(actor, problem);
-        if (actor.ReadsContent && !actor.WithholdsPersonalData)
+        if (actor.ReadsContent && !actor.WithholdsPersonalData && !QuotesSitesNotRead(actor, problem))
         {
             return problem;
         }
@@ -337,11 +348,11 @@ internal static partial class EntryLoader
         if (foreign)
         {
             // A scheduled changeset's problem is repeated whole in the first error of the one that tells of it.
-            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = ForeignText(actor) } : e)];
+            errors = [.. errors.Select(e => e.Pointer.StartsWith("/scheduled/", StringComparison.Ordinal) ? e with { Message = ForeignText(actor, problem) } : e)];
         }
         if (replaced.Count == 0)
         {
-            return problem with { Extensions = extensions, Errors = foreign ? errors : problem.Errors, Detail = foreign ? ForeignText(actor) : problem.Detail };
+            return problem with { Extensions = extensions, Errors = foreign ? errors : problem.Errors, Detail = foreign ? ForeignText(actor, problem) : problem.Detail };
         }
         // Longest first: one message may begin as another does.
         replaced.Sort((a, b) => b.From.Length.CompareTo(a.From.Length));
@@ -351,7 +362,7 @@ internal static partial class EntryLoader
             Extensions = extensions,
             Errors = [.. errors.Select(e => e with { Message = Replace(e.Message) })],
             // A detail that puts it in other words than its errors do is written from them.
-            Detail = foreign ? ForeignText(actor) : said ? Replace(problem.Detail!) : string.Join(" ", errors.Select(e => e.Message + ".").Distinct()),
+            Detail = foreign ? ForeignText(actor, problem) : said ? Replace(problem.Detail!) : string.Join(" ", errors.Select(e => e.Message + ".").Distinct()),
             Fix = problem.Fix is { } fix && targets.Any(t => fix.Input.ToJsonString().Contains(t, StringComparison.Ordinal)) ? null : problem.Fix,
         };
 
@@ -369,7 +380,7 @@ internal static partial class EntryLoader
     /// </summary>
     private static bool HoldsForeignText(Actor actor, ContentSchema schema, ContentTypeSchema? type, Problem problem) =>
         (problem.Reason == "syncSourceUnavailable" && actor.WithholdsPersonalData)
-        || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed) && (!actor.ReadsContent || (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData)));
+        || problem.Errors.Any(e => e.Message == ComputedValues.NotComputed) && (!actor.ReadsContent || QuotesSitesNotRead(actor, problem) || (type?.HoldsPersonalData ?? schema.Types.Any(t => t.HoldsPersonalData)));
 
     private static IReadOnlyList<FieldChange> WithholdChanges(Func<string, bool> hidden, IReadOnlyList<FieldChange> changes) =>
         [.. changes.Select(c => hidden(EntryWrites.ChangedField(c.Path)) ? c with { Before = null, After = null, Withheld = true } : c)];

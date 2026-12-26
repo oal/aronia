@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Json;
 using Aronia.Operations;
+using Aronia.Operations.Access;
 using Aronia.Operations.Schema;
 using Aronia.Problems;
 using Aronia.Schema;
@@ -156,6 +157,7 @@ public sealed class UncomputedPlanTests
         Assert.DoesNotContain("initials", description, StringComparison.Ordinal);
         Assert.DoesNotContain(Mark, plan.ToJsonString(), StringComparison.Ordinal);
 
+        var access = new AccessOptions { Roles = { ["deployer"] = [Permissions.SchemaApply] } };
         foreach (var dryRun in new[] { true, false })
         {
             var problem = await RefusedAsync(host, Actor.LocalDeveloper("test"), dryRun);
@@ -167,7 +169,10 @@ public sealed class UncomputedPlanTests
             foreach (var actor in new[]
             {
                 Actor.LocalDeveloper("test") with { WithholdsPersonalData = true },
-                Actor.LocalDeveloper("test") with { Permissions = [Aronia.Operations.Access.Permissions.SchemaApply] },
+                Actor.LocalDeveloper("test") with { Permissions = [Permissions.SchemaApply] },
+                // Applies everywhere and reads the content of one site only.
+                Actor.ForUser("nils@example.com", access, ["*"]).WithGrants(
+                    [new GrantedRole("deployer", GrantLimits.None), new GrantedRole("viewer", new GrantLimits { Site = "main" })], access),
             })
             {
                 var withheld = await RefusedAsync(host, actor, dryRun);

@@ -832,11 +832,11 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
   analysis computes every published entry's values first, as applying the plan would read them. A getter that throws on
   values the model takes refuses the step (`notSupported`): its description names the fields whose getters threw, how
   many entries fail, the first five of them and the exception's type, so `schema.plan`, a dry run and a host that
-  doesn't start all say it in one go. Every failing type is in that one refusal, those a step shares too:
+  doesn't start all say it in one go. Every type the analysis finds is in that one refusal, those a step shares too:
   each with its fields and count, and the first five types with ids and what their getter threw, cut at 200 characters.
   The exception's message is in the refusal of `schema.apply` alone, never in the plan, and it is withheld from an actor
-  that doesn't get personal data or doesn't read content. Pages that the plan only routes again are computed as they are written: an apply or its dry run refuses with the
-  same text, `schema.plan` doesn't list them. Entries whose values the model refuses or can't read don't count
+  that doesn't get personal data or doesn't read the content of every site. Pages that the plan only routes again are computed as they are written: an apply or its dry run refuses with the
+  same text, `schema.plan` doesn't list them, and where the analysis refuses the plan already they are first named on the next attempt. Entries whose values the model refuses or can't read don't count
   ([03](03-content-model.md#computed-values)). Correct and publish the entries on a host with the model that is applied
   now, or make the getter handle the value. Changing only a getter's body changes no manifest and builds nothing again,
   so a getter that starts to throw is found by the next plan that builds the type's documents, or by the next publish.

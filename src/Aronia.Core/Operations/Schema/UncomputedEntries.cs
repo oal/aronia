@@ -79,7 +79,9 @@ internal sealed class UncomputedEntries
             Thrown = thrown,
         };
 
-        static string Cut(string message) => (message.Length > Said ? message[..Said] + "…" : message).TrimEnd('.');
+        // Never between the halves of a surrogate pair.
+        static string Cut(string message) =>
+            (message.Length > Said ? message[..(char.IsHighSurrogate(message[Said - 1]) ? Said - 1 : Said)] + "…" : message).TrimEnd('.');
     }
 
     /// <summary>Whether a step is why a type's published documents are built again, or its pages routed again.</summary>
