@@ -514,7 +514,7 @@ public sealed record ExecutionOptions(Actor Actor, bool DryRun = false)
     /// For a call that names entries by path: its input as it was sent (<see cref="OperationExecutor.BindAndRunAsync"/>),
     /// which the idempotency key is compared by instead of the input the paths resolved to.
     /// </summary>
-    internal object? AsSent { get; init; }
+    internal string? SentHash { get; init; }
 }
 
 /// <summary>What running an operation gave: the result, and how it came about.</summary>

@@ -201,15 +201,17 @@ public sealed partial class OperationExecutor(
     /// </summary>
     public async Task<OperationOutcome> BindAndRunAsync(OperationDescriptor operation, JsonObject input, ExecutionOptions options, CancellationToken cancellationToken = default)
     {
-        if (AsSent(operation, input, options) is { } sent)
+        var sent = AsSent(operation, input, options);
+        // What the two lookups here ask with: the key alone, and no confirm token.
+        var byKey = options with { ConfirmToken = null, SentHash = sent?.Hash };
+        if (sent is not null)
         {
-            options = options with { AsSent = sent };
-            // A call without a confirm token: the key answers, or says it is another request's.
-            var byKey = options with { ConfirmToken = null };
+            options = options with { SentHash = sent.Hash };
+            var started = Stopwatch.GetTimestamp();
             if (await IsStoredAsync(options, cancellationToken).ConfigureAwait(false) &&
-                await RunAsync(operation, sent, byKey, lookupOnly: true, cancellationToken).ConfigureAwait(false) is { } replay)
+                await ProbeAsync(operation, sent, byKey, cancellationToken).ConfigureAwait(false) is { } replay)
             {
-                return replay;
+                return Answered(operation, options, replay, started);
             }
         }
         object bound;
@@ -217,52 +219,84 @@ public sealed partial class OperationExecutor(
         {
             bound = await BindInputAsync(operation, input, options.Actor, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (options.AsSent is not null)
+        catch (Exception ex) when (sent is not null)
         {
             // Another call with the key may have committed since the lookup, and taken the path away.
             var caller = new Caller(options.Actor);
             var started = Stopwatch.GetTimestamp();
-            if (await ReplayAfterFailureAsync(operation, options.AsSent, options with { ConfirmToken = null }, caller, ex, cancellationToken).ConfigureAwait(false) is not { } first)
+            if (await ReplayAfterFailureAsync(operation, sent.StandIn, byKey, caller, ex, cancellationToken).ConfigureAwait(false) is not { } first)
             {
                 throw;
             }
-            using var activity = StartActivity(operation, options);
-            activity?.SetTag("aronia.outcome", "ok");
-            RecordExecution(operation, options, "ok", started);
-            return Withhold(caller, first);
+            return Answered(operation, options, Withhold(caller, first), started);
         }
         return await RunAsync(operation, bound, options, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// The input of a real write with an idempotency key that names entries by path, bound as it was sent: each path as an id
-    /// made from its text, so that the same text gives the same input and another path, or the entry's id, another. Null for
-    /// every other call, and for input that doesn't bind (which fails as it would without this).
+    /// A write's input as it was sent, for one that names entries by path: <paramref name="Hash"/> is what its idempotency key
+    /// is bound to. <paramref name="StandIn"/> has an id made from each path's text where the path was, so it names no entry
+    /// there is: it is only for the checks of a replay lookup, and never goes to anything that runs, records, logs or answers.
     /// </summary>
-    private object? AsSent(OperationDescriptor operation, JsonObject input, ExecutionOptions options)
+    private sealed record SentInput(object StandIn, string Hash);
+
+    /// <summary>
+    /// The input as sent, of a real write with an idempotency key that names entries by path: the same text gives the same
+    /// hash, and another path, or the entry's id, another. Null for every other call, and for input that doesn't bind (which
+    /// fails as it would without this).
+    /// </summary>
+    private SentInput? AsSent(OperationDescriptor operation, JsonObject input, ExecutionOptions options)
     {
         if (options.DryRun || options.IdempotencyKey is null || operation.Metadata.Effect == Effect.Read)
         {
             return null;
         }
-        var copy = (JsonObject)input.DeepClone();
-        var paths = InputBinding.EntryRefs(catalog.InputSchema(operation), copy).Where(r => Content.EntryAliases.IsAlias(r.Text)).ToList();
-        if (paths.Count == 0)
+        var schema = catalog.InputSchema(operation);
+        // Looked for before the copy: most writes name no path, and an input can be large.
+        if (!InputBinding.EntryRefs(schema, input).Any(r => Content.EntryAliases.IsAlias(r.Text)))
         {
             return null;
         }
-        foreach (var (text, replace) in paths)
+        var copy = (JsonObject)input.DeepClone();
+        foreach (var (text, replace) in InputBinding.EntryRefs(schema, copy).Where(r => Content.EntryAliases.IsAlias(r.Text)))
         {
             replace(new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(text)).AsSpan(0, 16)).ToString());
         }
         try
         {
-            return BindInput(operation, copy);
+            var standIn = BindInput(operation, copy);
+            return new SentInput(standIn, InputHash(operation, standIn));
         }
         catch (ProblemException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// The stored result that answers a call before its paths are looked up, or null. Records nothing and refuses nothing: a
+    /// call that isn't answered here goes on as written, and says what is wrong with it about what the caller named.
+    /// </summary>
+    private async Task<OperationOutcome?> ProbeAsync(OperationDescriptor operation, SentInput sent, ExecutionOptions options, CancellationToken cancellationToken)
+    {
+        var caller = new Caller(options.Actor);
+        try
+        {
+            return await LookupReplayAsync(operation, sent.StandIn, options, caller, cancellationToken).ConfigureAwait(false) is { } found ? Withhold(caller, found) : null;
+        }
+        catch (ProblemException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Counts and traces a call that a stored result answered.</summary>
+    private static OperationOutcome Answered(OperationDescriptor operation, ExecutionOptions options, OperationOutcome replay, long started)
+    {
+        using var activity = StartActivity(operation, options);
+        activity?.SetTag("aronia.outcome", "ok");
+        RecordExecution(operation, options, "ok", started);
+        return replay;
     }
 
     /// <summary>Whether anything is under the call's idempotency key.</summary>
@@ -563,7 +597,7 @@ public sealed partial class OperationExecutor(
 
         EnsureSchema(operation, registry.View);
         var inputHash = operation.Metadata.Effect == Effect.Read ? null : InputHash(operation, input);
-        var keyHash = inputHash is not null && options.AsSent is { } sent ? InputHash(operation, sent) : inputHash;
+        var keyHash = options.SentHash ?? inputHash;
         return new Call(operation, input, options, caller, inputHash, keyHash);
     }
 
@@ -818,7 +852,7 @@ public sealed partial class OperationExecutor(
         /// <summary>What a confirm token is bound to: the input as it runs.</summary>
         public string? InputHash { get; } = inputHash;
 
-        /// <summary>What an idempotency key is bound to: the input as it was sent (<see cref="ExecutionOptions.AsSent"/>).</summary>
+        /// <summary>What an idempotency key is bound to: the input as it was sent (<see cref="ExecutionOptions.SentHash"/>).</summary>
         public string? KeyHash { get; } = keyHash;
 
         public ConfirmTokenRow? Confirm { get; set; }
