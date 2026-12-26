@@ -70,8 +70,19 @@ public sealed partial class ScheduledPublisher(
         await using (var session = await storage.BeginAsync(ct).ConfigureAwait(false))
         {
             // The publish lock first (ADR 0019), then the claim, so the lock order matches every other publish.
-            await session.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
-            var changeset = await session.Content.ClaimDueChangesetAsync(clock.GetUtcNow(), ct).ConfigureAwait(false);
+            ChangesetRow? changeset;
+            try
+            {
+                await session.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+                changeset = await session.Content.ClaimDueChangesetAsync(clock.GetUtcNow(), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (storage.IsBusy(ex))
+            {
+                // Something else holds the publish lock or the changeset due first: it stays scheduled for the next tick.
+                LogBusy(logger, ex.Message);
+                await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                return false;
+            }
             var view = registry.View;
             if (changeset is null || !view.AcceptsWork)
             {
@@ -105,7 +116,7 @@ public sealed partial class ScheduledPublisher(
                     return true;
                 }
             }
-            catch (ProblemException ex)
+            catch (ProblemException ex) when (!storage.IsBusy(ex))
             {
                 failure = acting?.Explain(ex.Problem) ?? ex.Problem;
             }
@@ -114,9 +125,9 @@ public sealed partial class ScheduledPublisher(
                 // A failure validation couldn't foresee, such as a database constraint: the changeset fails, keeping its drafts.
                 failure = new Problem { Code = ProblemCode.Internal, Title = "The changeset couldn't be published", Detail = ex.Message };
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsTransient(ex) || storage.IsUnavailable(ex) || storage.IsEntriesBusy(ex)))
+            catch (Exception ex) when (ex is not OperationCanceledException && (storage.IsTransient(ex) || storage.IsUnavailable(ex) || storage.IsEntriesBusy(ex) || storage.IsBusy(ex)))
             {
-                // A deadlock, a serialization failure or the database going away says nothing about the changeset: it stays
+                // A deadlock, a serialization failure, a wait that ran out or the database going away says nothing about the changeset: it stays
                 // scheduled for the next tick, without counting an attempt.
                 LogRetrying(logger, ex, changeset.Id, name);
                 await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
@@ -198,6 +209,9 @@ public sealed partial class ScheduledPublisher(
         await session.CommitAsync(ct).ConfigureAwait(false);
         LogFailed(logger, changeset.Id, ChangesetNames.English(changeset), problem.Reason ?? problem.Code.WireName());
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "A due changeset waits for the next tick: {Error}")]
+    private static partial void LogBusy(ILogger logger, string error);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Published scheduled changeset {Changeset} ({Name})")]
     private static partial void LogPublished(ILogger logger, Guid changeset, string name);

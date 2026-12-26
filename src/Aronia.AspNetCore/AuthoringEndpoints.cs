@@ -549,6 +549,11 @@ internal static partial class AuthoringEndpoints
                 "Retry in a moment: the host reconnects by itself. Send writes with an Idempotency-Key, so a retry can't apply one twice if the connection dropped as it committed.").Problem).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !context.Response.HasStarted
+                                   && context.RequestServices.GetRequiredService<Aronia.Storage.IStorage>().IsLockTimeout(ex))
+        {
+            await ProblemWriter.WriteAsync(context, Fail.WriteBusy("something this request needs").Problem).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !context.Response.HasStarted
                                    && context.RequestServices.GetRequiredService<Aronia.Storage.IStorage>().IsOutOfLocks(ex))
         {
             var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Aronia.AspNetCore");

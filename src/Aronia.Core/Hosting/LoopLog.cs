@@ -34,6 +34,11 @@ public sealed partial class LoopLog(string loop, ILogger logger, IStorage storag
             }
             return;
         }
+        if (storage.IsBusy(exception))
+        {
+            LogBusy(logger, loop, exception.Message);
+            return;
+        }
         LogFailed(logger, exception, loop);
     }
 
@@ -56,6 +61,9 @@ public sealed partial class LoopLog(string loop, ILogger logger, IStorage storag
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Loop} reached the database again after {Failures} failed passes over {Duration}")]
     private static partial void LogRecovered(ILogger logger, string loop, int failures, TimeSpan duration);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Loop} waited too long for another operation ({Error}); it retries on its next tick")]
+    private static partial void LogBusy(ILogger logger, string loop, string error);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Loop} failed; it retries on its next tick")]
     private static partial void LogFailed(ILogger logger, Exception exception, string loop);

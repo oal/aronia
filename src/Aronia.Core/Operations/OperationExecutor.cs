@@ -149,6 +149,13 @@ public sealed partial class OperationExecutor(
                 LogRetrying(logger, operation.Name, attempt);
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
             }
+            catch (Exception ex) when (storage.IsBusy(ex))
+            {
+                // As with every entry's lock below: a run's chunk waits as long as it takes. Not a deadlock, so not an attempt.
+                LogWaitingAgain(logger, operation.Name);
+                attempt--;
+                await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
+            }
             catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.Refused)
             {
                 await RecordRefusalAsync(operation, actor, ex.Problem, ex.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
@@ -612,7 +619,7 @@ public sealed partial class OperationExecutor(
         {
             try
             {
-                return await RunOnceAsync(call, cancellationToken).ConfigureAwait(false);
+                return await BusyAsProblemAsync(operation.Name, () => RunOnceAsync(call, cancellationToken)).ConfigureAwait(false);
             }
             catch (Exception ex) when (attempt < MaxAttempts && RunsAgain(ex))
             {
@@ -700,6 +707,27 @@ public sealed partial class OperationExecutor(
         }
     }
 
+    /// <summary>
+    /// A wait for what another transaction holds that ran out (<see cref="IStorage.IsBusy"/>) is the call's answer, never a
+    /// reason to run it again: that would only wait again.
+    /// </summary>
+    private async Task<T> BusyAsProblemAsync<T>(string operation, Func<Task<T>> run)
+    {
+        try
+        {
+            return await run().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (storage.IsBusy(ex))
+        {
+            LogBusy(logger, operation, ex.Message);
+            if (ex is ProblemException)
+            {
+                throw;
+            }
+            throw Fail.WriteBusy("something this write needs");
+        }
+    }
+
     /// <summary>Attempts per operation when the database reports a deadlock or a serialization failure, or what the operation decided by changed (<see cref="ProblemException.RunAgain"/>).</summary>
     public const int MaxAttempts = 4;
 
@@ -761,6 +789,7 @@ public sealed partial class OperationExecutor(
         await using var session = isRead
             ? await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false)
             : await storage.BeginAsync(turn, cancellationToken).ConfigureAwait(false);
+        session.LimitLockWaits();
         // Checked on the view the operation then goes by: another may have come since the call began (a lock it waited for, a retry).
         var view = registry.View;
         EnsureSchema(operation, view);
@@ -1003,6 +1032,7 @@ public sealed partial class OperationExecutor(
         bool tokenClaimed = false;
         await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
         {
+            session.LimitLockWaits();
             if (key is not null)
             {
                 var row = new IdempotencyRow(call.Options.Actor.Id, key, call.Operation.Name, call.InputHash!, null, now, now + IdempotencyLifetime);
@@ -1085,7 +1115,7 @@ public sealed partial class OperationExecutor(
             {
                 using var given = turn;
                 turn = null;
-                return await ObserveExternalOnceAsync(call, given, cancellationToken).ConfigureAwait(false);
+                return await BusyAsProblemAsync(call.Operation.Name, () => ObserveExternalOnceAsync(call, given, cancellationToken)).ConfigureAwait(false);
             }
             catch (Exception ex) when (attempt < MaxAttempts && RunsAgain(ex))
             {
@@ -1109,6 +1139,7 @@ public sealed partial class OperationExecutor(
     {
         var operation = call.Operation;
         await using var session = await storage.BeginAsync(turn, cancellationToken).ConfigureAwait(false);
+        session.LimitLockWaits();
         var view = registry.View;
         EnsureSchema(operation, view);
         try
@@ -1181,6 +1212,7 @@ public sealed partial class OperationExecutor(
         var now = clock.GetUtcNow();
         var expires = now + ConfirmTokenLifetime;
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        session.LimitLockWaits();
         await session.Operations.InsertConfirmTokenAsync(
             new ConfirmTokenRow(HashToken(token), call.Options.Actor.Id, call.Operation.Name, call.InputHash!, stateHash, now, expires, null, null), cancellationToken).ConfigureAwait(false);
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -1237,7 +1269,13 @@ public sealed partial class OperationExecutor(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Retrying {Operation} after a deadlock, serialization failure or lock timeout (attempt {Attempt})")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation} gave up waiting for another operation: {Error}")]
+    private static partial void LogBusy(ILogger logger, string operation, string error);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Operation} in a run waits again for another operation")]
+    private static partial void LogWaitingAgain(ILogger logger, string operation);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Retrying {Operation} after a deadlock or serialization failure (attempt {Attempt})")]
     private static partial void LogRetrying(ILogger logger, string operation, int attempt);
 
     /// <summary>

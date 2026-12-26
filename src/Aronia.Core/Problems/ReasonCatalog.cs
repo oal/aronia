@@ -62,6 +62,8 @@ public static class ReasonCatalog
         ReasonRef.From(UnavailableReason.DatabaseUnavailable),
         ReasonRef.From(UnavailableReason.LockTableFull),
         ReasonRef.From(UnavailableReason.EntriesBusy),
+        ReasonRef.From(UnavailableReason.ChangesetBusy),
+        ReasonRef.From(UnavailableReason.WriteBusy),
     ];
 
     public static IReadOnlyList<ReasonInfo> All { get; } =
@@ -226,6 +228,8 @@ public static class ReasonCatalog
             "Retry in a moment (Retry-After); the host reconnects by itself."),
         Info(UnavailableReason.LockTableFull, "The database had no room for another lock, so the operation was rolled back.", "Try again when less is running; if it happens again, raise max_locks_per_transaction on the Postgres server and restart it."),
         Info(UnavailableReason.EntriesBusy, "Another operation was writing very many entries at once and held every entry's lock for longer than a write waits. Nothing was changed.", "Try again when it is done (Retry-After); raising max_locks_per_transaction on the Postgres server lets larger operations run beside other writes."),
+        Info(UnavailableReason.ChangesetBusy, "Another operation held the changeset (a schema plan, a large publish or a plan into it) for longer than a write waits. Nothing was changed.", "Try again when it is done (Retry-After)."),
+        Info(UnavailableReason.WriteBusy, "Another operation held something the write needs (the publish lock, an entry, a place in the tree, the draft routes, a user's access) for longer than it waits; on SQLite, the database's one right to write. Nothing was changed.", "Try again when it is done (Retry-After); the detail says what was held."),
         Info(UnavailableReason.AssistantOff, "The admin assistant is off on this host: no model is configured (Aronia:Assistant:Models), the database was restored from another environment, or this is a site-only host.", "Configure a model, or adopt the database (aronia env adopt); aronia doctor says why it is off."),
         Info(UnavailableReason.RunInterrupted, "A run was taken up several times and never finished its next steps: its worker stopped, or lost the database, each time. What it finished before is kept in its changeset, unpublished.",
             "See the host's log for why it stopped, then apply the plan again, which resumes the run."),

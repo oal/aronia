@@ -617,9 +617,10 @@ public sealed partial class AuthorizationServer(
             {
                 return await work().ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OAuthException and not OAuthClientException && storage.IsTransient(ex))
+            catch (Exception ex) when (ex is not OAuthException and not OAuthClientException && (storage.IsTransient(ex) || storage.IsBusy(ex)))
             {
-                if (attempt >= 2)
+                // A wait that ran out isn't waited for again.
+                if (attempt >= 2 || storage.IsBusy(ex))
                 {
                     throw busy();
                 }

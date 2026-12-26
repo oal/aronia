@@ -152,13 +152,15 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     private readonly EntryQueue _entryQueue;
     private readonly int _readConnections;
     private readonly Migrator _migrator;
+    private readonly int _lockWaitMs;
 
     /// <summary>
     /// Opens the data sources: one for operations, and one for Query API reads whose sessions carry the Query API's
     /// <c>statement_timeout</c> (<see cref="Aronia.Query.QueryOptions.StatementTimeout"/>), so one slow read can't hold a
     /// pooled connection for long.
     /// </summary>
-    public PostgresStorage(PostgresStorageOptions options, Aronia.Query.QueryOptions? query = null, NewerDatabase? newer = null, ILogger<PostgresStorage>? logger = null)
+    public PostgresStorage(PostgresStorageOptions options, Aronia.Query.QueryOptions? query = null, NewerDatabase? newer = null, ILogger<PostgresStorage>? logger = null,
+        StorageOptions? storage = null)
     {
         options.Validate();
         Options = options;
@@ -172,6 +174,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
         builder.ConnectionStringBuilder.MaxPoolSize = _operationConnections;
         options.CloseIdleConnections(builder.ConnectionStringBuilder);
         builder.ConnectionStringBuilder.MinPoolSize = Math.Min(builder.ConnectionStringBuilder.MinPoolSize, _operationConnections);
+        _lockWaitMs = AdvisoryLocks.WaitMs((storage ?? new StorageOptions()).EntriesWait, builder.ConnectionStringBuilder.CommandTimeout);
         _dataSource = builder.Build();
         _migrator = new Migrator(_dataSource, options.Schema, newer ?? new NewerDatabase(), logger ?? NullLogger<PostgresStorage>.Instance);
         var reads = new NpgsqlDataSourceBuilder(options.ConnectionString);
@@ -244,8 +247,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
                 // Its 55P03 is the queue's own two seconds: IsEntriesBusy.
                 return false;
             }
-            // 55P03: a lock_timeout the database or its role sets ran out.
-            if (ex is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.LockNotAvailable })
+            if (ex is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure })
             {
                 return true;
             }
@@ -270,6 +272,23 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
                 // Npgsql's own failures to connect, read or write (a socket refused or closed, a timeout opening a connection).
                 case NpgsqlException { IsTransient: true }:
                     return true;
+            }
+        }
+        return false;
+    }
+
+    public bool IsLockTimeout(Exception exception)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is EntriesBusyException)
+            {
+                return false;
+            }
+            // A lock_timeout ran out where nothing names what was held: a row lock's under the database's or role's own.
+            if (ex is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable })
+            {
+                return true;
             }
         }
         return false;
@@ -356,7 +375,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
             return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource, turn,
-                source == _queryDataSource ? ((PostgresQueryStore)Query).On(connection) : null);
+                source == _queryDataSource ? ((PostgresQueryStore)Query).On(connection) : null, _lockWaitMs);
         }
         catch
         {
@@ -374,7 +393,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
 }
 
 internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null, EntriesTurn? turn = null,
-    IStackReads? stackReads = null) : IStorageSession
+    IStackReads? stackReads = null, int lockWaitMs = 27_000) : IStorageSession
 {
     private bool _completed;
 
@@ -418,7 +437,7 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
         }
     }
 
-    private readonly PendingWrites _writes = new(connection, transaction);
+    private readonly PendingWrites _writes = new(connection, transaction) { LockWaitMs = lockWaitMs };
 
     public IStackReads StackReads => stackReads ?? throw new NotSupportedException("Only a session of BeginQueryReadAsync reads preview stacks.");
 

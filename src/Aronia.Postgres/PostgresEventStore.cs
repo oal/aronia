@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Npgsql;
+using Aronia.Problems;
 using Aronia.Events;
 using Aronia.Json;
 using Aronia.Storage;
@@ -90,7 +91,7 @@ internal sealed class PostgresEventStore(NpgsqlConnection connection, NpgsqlTran
     }
 
     public async ValueTask ClaimConsumerAsync(string consumer, CancellationToken ct) =>
-        await ExecuteAsync($"SELECT pg_advisory_xact_lock({ClaimKey})", ct, Sql.Text(consumer)).ConfigureAwait(false);
+        await LockAsync($"pg_advisory_xact_lock({ClaimKey})", () => Fail.WriteBusy("the event consumer (it is handling an event)"), ct, Sql.Text(consumer)).ConfigureAwait(false);
 
     private sealed record CursorRow(EventCursor Cursor);
 

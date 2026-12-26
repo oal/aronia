@@ -1732,7 +1732,7 @@ internal sealed partial class PostgresContentStore
             return;
         }
         _holdsDraftRoutesShared = true;
-        await AdvisoryLockAsync("draftRoutes", exclusive: false, beforeWrites: false, ct).ConfigureAwait(false);
+        await AdvisoryLockAsync("draftRoutes", exclusive: false, beforeWrites: false, DraftRoutesBusy, ct).ConfigureAwait(false);
     }
 
     public async ValueTask<bool> LockDraftRoutesLayersAsync(IReadOnlyCollection<Guid> exclusiveLayers, IReadOnlyCollection<Guid> sharedLayers, CancellationToken ct)
@@ -1766,7 +1766,8 @@ internal sealed partial class PostgresContentStore
         // One round trip: decide whether the layer locks would take more than a quarter of the server's lock table, take
         // the global lock exclusively instead if so (before any layer lock), and take the wanted locks in layer id order.
         var sql = $"""
-            WITH decision AS MATERIALIZED (SELECT (NOT ($5::boolean) AND $4::bigint > ({EntriesOneByOne})) AS covers),
+            WITH bounded AS MATERIALIZED (SELECT p.v, {AdvisoryLocks.Set(Writes.LockWaitMs)} AS set FROM {AdvisoryLocks.Previous}),
+                 decision AS MATERIALIZED (SELECT (NOT ($5::boolean) AND $4::bigint > ({EntriesOneByOne})) AS covers, b.v FROM bounded b),
                  locked_global AS MATERIALIZED (
                      SELECT CASE
                          WHEN $5::boolean THEN 1::bigint
@@ -1780,20 +1781,26 @@ internal sealed partial class PostgresContentStore
                      (SELECT coalesce(sum(CASE WHEN e THEN (SELECT count(*) FROM (SELECT pg_advisory_xact_lock(k)) x)
                                                ELSE (SELECT count(*) FROM (SELECT pg_advisory_xact_lock_shared(k)) x) END), 0)
                       FROM (SELECT k, e FROM unnest($2::bigint[], $3::boolean[]) WITH ORDINALITY AS t(k, e, n) ORDER BY n) a)
-                   ELSE 0 END
+                   ELSE 0 END,
+                   set_config('lock_timeout', d.v, true)
             FROM decision d, locked_global g
             """;
         bool covers;
-        await using (var command = await CommandAsync(ct, sql,
-            Sql.Long(DraftRoutesLockKey(_lockPrefix)),
-            new NpgsqlParameter { Value = keys, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint },
-            new NpgsqlParameter { Value = exclusive, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Boolean },
-            Sql.Long(total),
-            new NpgsqlParameter { Value = globalHeld, NpgsqlDbType = NpgsqlDbType.Boolean }))
+        try
         {
+            await using var command = await CommandAsync(ct, sql,
+                Sql.Long(DraftRoutesLockKey(_lockPrefix)),
+                new NpgsqlParameter { Value = keys, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint },
+                new NpgsqlParameter { Value = exclusive, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Boolean },
+                Sql.Long(total),
+                new NpgsqlParameter { Value = globalHeld, NpgsqlDbType = NpgsqlDbType.Boolean });
             await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await reader.ReadAsync(ct).ConfigureAwait(false);
             covers = reader.GetBoolean(0);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            throw DraftRoutesBusy();
         }
         if (covers)
         {
@@ -1819,6 +1826,8 @@ internal sealed partial class PostgresContentStore
         return true;
     }
 
+    private static Problems.ProblemException DraftRoutesBusy() => Problems.Fail.WriteBusy("the draft routes (a publish, a discard or a move)");
+
     public async ValueTask<bool> LockDraftRoutesAsync(Guid? layerId, CancellationToken ct)
     {
         if (_heldAllDraftRoutes || (layerId is { } held && _heldDraftRoutes.Contains(held)))
@@ -1828,7 +1837,7 @@ internal sealed partial class PostgresContentStore
         if (layerId is not { } layer)
         {
             _heldAllDraftRoutes = true;
-            await AdvisoryLockAsync("draftRoutes", exclusive: true, beforeWrites: false, ct).ConfigureAwait(false);
+            await AdvisoryLockAsync("draftRoutes", exclusive: true, beforeWrites: false, DraftRoutesBusy, ct).ConfigureAwait(false);
             return true;
         }
         return await LockDraftRoutesLayersAsync([layer], [], ct).ConfigureAwait(false);

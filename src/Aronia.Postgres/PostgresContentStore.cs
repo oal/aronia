@@ -1,5 +1,6 @@
 using Npgsql;
 using NpgsqlTypes;
+using Aronia.Problems;
 using Aronia.Storage;
 
 namespace Aronia.Postgres;
@@ -25,7 +26,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             throw new InvalidOperationException("The publish lock was asked for after entry locks; take it before them (ADR 0022).");
         }
         _holdsPublish = true;
-        await ExecuteAsync($"SELECT pg_advisory_xact_lock({_publishLockKey})", ct).ConfigureAwait(false);
+        await LockAsync($"pg_advisory_xact_lock({_publishLockKey})", () => Fail.WriteBusy("the publish lock (another publish or schema plan)"), ct).ConfigureAwait(false);
     }
 
     public void DeferWrites(bool defer = true) => Writes.Deferring = defer;
@@ -43,17 +44,24 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     /// would be older than that of a writer it waited for, and consumers would read their events out of order
     /// (ADR 0022).
     /// </summary>
-    private async ValueTask AdvisoryLockAsync(string name, bool exclusive, bool beforeWrites, CancellationToken ct)
+    private async ValueTask AdvisoryLockAsync(string name, bool exclusive, bool beforeWrites, Func<ProblemException> busy, CancellationToken ct)
     {
-        await using var command = await CommandAsync(ct, 
-            $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}($1)",
-            Sql.Long(Migrator.LockKey(_lockPrefix + name)));
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        await reader.ReadAsync(ct).ConfigureAwait(false);
-        if (beforeWrites && reader.GetBoolean(0))
+        try
         {
-            throw new InvalidOperationException(
-                $"The lock on {name} was taken after the transaction's first write. Every entry lock must be taken before anything is written (ADR 0022).");
+            await using var command = await CommandAsync(ct,
+                Bounded($"pg_current_xact_id_if_assigned() IS NOT NULL, {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}($1)"),
+                Sql.Long(Migrator.LockKey(_lockPrefix + name)));
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            if (beforeWrites && reader.GetBoolean(1))
+            {
+                throw new InvalidOperationException(
+                    $"The lock on {name} was taken after the transaction's first write. Every entry lock must be taken before anything is written (ADR 0022).");
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            throw busy();
         }
     }
 
@@ -198,7 +206,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         // lock on. Taken at commit, after every entry, changeset and row lock, so its holder never waits for another lock
         // (it can't close a cycle): an exclusive refresh waits for writers' refreshes to commit, and makes later ones
         // wait for its commit, so each reads what the other committed (finding 9 of M11-B, 05-storage.md).
-        await WriteAsync($"SELECT {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}({FindKeysLockKey(_lockPrefix)})", ct).ConfigureAwait(false);
+        await WriteAsync(Bounded($"{(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}({FindKeysLockKey(_lockPrefix)})"), ct).ConfigureAwait(false);
         if (sites.Length > 0)
         {
             await WriteAsync("SELECT refresh_entry_find_keys(ARRAY(SELECT id FROM entries WHERE site_id = ANY ($1) OR site_id IS NULL), '{}')",
@@ -283,29 +291,35 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         var sql = (held + wanted.Count, wanted.Count) switch
         {
             // Most writes: the plain call, which Postgres plans in a third of the time.
-            ( <= AlwaysOneByOne, 1) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, {one}, {share}",
-            ( <= AlwaysOneByOne, _) => $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, false, {each}, {share}",
+            ( <= AlwaysOneByOne, 1) => Bounded($"pg_current_xact_id_if_assigned() IS NOT NULL, false, {one}, {share}"),
+            ( <= AlwaysOneByOne, _) => Bounded($"pg_current_xact_id_if_assigned() IS NOT NULL, false, {each}, {share}"),
             _ => $"""
-                SELECT pg_current_xact_id_if_assigned() IS NOT NULL, c.covers, CASE WHEN NOT c.covers THEN {each} END,
-                       CASE WHEN c.covers THEN (SELECT true FROM (SELECT pg_advisory_xact_lock($2)) x) ELSE {share} END
-                FROM (SELECT {held + wanted.Count} > {EntriesOneByOne} AS covers) c
+                SELECT {AdvisoryLocks.Set(Writes.LockWaitMs)}, pg_current_xact_id_if_assigned() IS NOT NULL, c.covers, CASE WHEN NOT c.covers THEN {each} END,
+                       CASE WHEN c.covers THEN (SELECT true FROM (SELECT pg_advisory_xact_lock($2)) x) ELSE {share} END,
+                       {AdvisoryLocks.Restore}
+                FROM (SELECT {held + wanted.Count} > {EntriesOneByOne} AS covers) c, {AdvisoryLocks.Previous}
                 """,
         };
-        await using var command = await CommandAsync(ct, sql,
-            new NpgsqlParameter { Value = wanted.Select(EntryLockKey).ToArray(), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint },
-            Sql.Long(EntriesLockKey(_lockPrefix)));
         bool locked, shared;
-        await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        try
         {
+            await using var command = await CommandAsync(ct, sql,
+                new NpgsqlParameter { Value = wanted.Select(EntryLockKey).ToArray(), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint },
+                Sql.Long(EntriesLockKey(_lockPrefix)));
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await reader.ReadAsync(ct).ConfigureAwait(false);
-            if (reader.GetBoolean(0))
+            if (reader.GetBoolean(1))
             {
                 throw new InvalidOperationException("Entry locks were taken after the transaction's first write; take them before any write (ADR 0022).");
             }
-            _coversEntries = reader.GetBoolean(1);
+            _coversEntries = reader.GetBoolean(2);
             // Only tried for when queued; otherwise taken, or covered.
-            locked = !queued || reader.IsDBNull(2) || reader.GetBoolean(2);
-            shared = _coversEntries || reader.GetBoolean(3);
+            locked = !queued || reader.IsDBNull(3) || reader.GetBoolean(3);
+            shared = _coversEntries || reader.GetBoolean(4);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.LockNotAvailable)
+        {
+            throw Fail.WriteBusy("an entry this write changes");
         }
         if (!shared)
         {
@@ -394,6 +408,8 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         }
     }
 
+    private static ProblemException PlacesBusy() => Fail.WriteBusy("the places under a page in the tree");
+
     private readonly HashSet<string> _heldPlacements = new(StringComparer.Ordinal);
 
     public async ValueTask LockPlacementAsync(string siteId, Guid? layer, Guid? parentId, bool beforeWrites, CancellationToken ct)
@@ -401,7 +417,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         var name = $"place:{siteId}:{layer?.ToString() ?? "shared"}:{parentId?.ToString() ?? "root"}";
         if (_heldPlacements.Add(name))
         {
-            await AdvisoryLockAsync(name, exclusive: true, beforeWrites, ct).ConfigureAwait(false);
+            await AdvisoryLockAsync(name, exclusive: true, beforeWrites, PlacesBusy, ct).ConfigureAwait(false);
         }
     }
 
@@ -1003,7 +1019,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
 
     public async ValueTask<ChangesetRow?> LockChangesetAsync(Guid id, bool exclusive, CancellationToken ct)
     {
-        await AdvisoryLockAsync("changeset:" + id.ToString(), exclusive, beforeWrites: false, ct).ConfigureAwait(false);
+        await AdvisoryLockAsync("changeset:" + id.ToString(), exclusive, beforeWrites: false, Fail.ChangesetBusy, ct).ConfigureAwait(false);
         return await GetChangesetAsync(id, ct).ConfigureAwait(false);
     }
 
@@ -1034,7 +1050,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id), Sql.Text(filter?.AuthorClient), Sql.Text(filter?.Site)).ConfigureAwait(false);
 
     public async ValueTask LockAgentKeyAsync(string ownerKey, CancellationToken ct) =>
-        await AdvisoryLockAsync("agent:" + ownerKey, exclusive: true, beforeWrites: true, ct).ConfigureAwait(false);
+        await AdvisoryLockAsync("agent:" + ownerKey, exclusive: true, beforeWrites: true, Fail.ChangesetBusy, ct).ConfigureAwait(false);
 
     public ValueTask<ChangesetRow?> GetAgentChangesetAsync(string ownerKey, CancellationToken ct) =>
         SingleAsync(

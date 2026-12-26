@@ -3019,6 +3019,7 @@
               "breaksScheduled",
               "budgetSpent",
               "changeset",
+              "changesetBusy",
               "changesetNotOpen",
               "changesetNotPublished",
               "client",
@@ -3148,6 +3149,7 @@
               "variantExists",
               "version",
               "webhook",
+              "writeBusy",
               null
             ]
           },
@@ -4065,6 +4067,18 @@
             "reason": "entriesBusy",
             "description": "Another operation was writing very many entries at once and held every entry's lock for longer than a write waits. Nothing was changed.",
             "hint": "Try again when it is done (Retry-After); raising max_locks_per_transaction on the Postgres server lets larger operations run beside other writes."
+          },
+          {
+            "code": "unavailable",
+            "reason": "changesetBusy",
+            "description": "Another operation held the changeset (a schema plan, a large publish or a plan into it) for longer than a write waits. Nothing was changed.",
+            "hint": "Try again when it is done (Retry-After)."
+          },
+          {
+            "code": "unavailable",
+            "reason": "writeBusy",
+            "description": "Another operation held something the write needs (the publish lock, an entry, a place in the tree, the draft routes, a user's access) for longer than it waits; on SQLite, the database's one right to write. Nothing was changed.",
+            "hint": "Try again when it is done (Retry-After); the detail says what was held."
           },
           {
             "code": "unavailable",
