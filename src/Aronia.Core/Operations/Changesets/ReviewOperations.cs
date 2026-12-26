@@ -238,10 +238,14 @@ public static class ChangesetReviews
         var changesets = rows.ToDictionary(r => r.Id);
         var places = new ApprovalPlaces(ctx, [.. candidates.Select(id => changesets[id])],
             id => [.. drafts[id].Select(d => d.EntryId).Concat(changes[id].Select(c => c.EntryId)).Distinct().Order()], inputs);
+        var sites = candidates.ToDictionary(id => id,
+            id => drafts[id].Select(d => d.EntryId).Concat(changes[id].Select(c => c.EntryId)).Distinct()
+                .Select(entry => inputs.GetValueOrDefault(entry)?.Entry.SiteId).OfType<string>().Distinct(StringComparer.Ordinal).ToList());
         foreach (var id in candidates)
         {
             var hash = ChangesetRules.ContentHash(drafts[id], changes[id], states[id]);
-            var counting = await CountingAsync(ctx, Approvals([.. reviews[id]], hash).Valid, [.. authors[id]], new ApprovalCoverage(ctx, changesets[id], [.. changes[id]], places),
+            var counting = await CountingAsync(ctx, Approvals([.. reviews[id]], hash).Valid, [.. authors[id]],
+                new ApprovalCoverage(ctx, changesets[id], [.. changes[id]], places, sites[id]),
                 lockAccess: false, ct, firstOnly: true, approvers).ConfigureAwait(false);
             shown[id] = counting.Count > 0 ? ChangesetStates.Approved : ChangesetStates.InReview;
         }
@@ -640,15 +644,20 @@ public static class ChangesetReviews
 /// <summary>
 /// Whether an approver may still approve all of a changeset (docs/spec/09-security.md#approvals): what
 /// <c>changesets.approve</c> asks, at every entry where the publish leaves it, and <c>content.delete</c> where it deletes
-/// (ADR 0033). An approver who holds all of it without limits is answered without placing the entries, which are read once
-/// for any other (with <paramref name="places"/>, together with those of the other changesets of a list).
+/// (ADR 0033); and that they read every site it touches, since a changeset of sites they don't read is not there for
+/// them (docs/spec/09-security.md#changesets-and-sites). An approver who holds all of it without limits and reads every
+/// site is answered without placing the entries, which are read once for any other (with <paramref name="places"/>,
+/// together with those of the other changesets of a list; <paramref name="sites"/> when the reads already hold them).
 /// </summary>
-internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow changeset, IReadOnlyList<ChangeRow>? changes = null, ApprovalPlaces? places = null)
+internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow changeset, IReadOnlyList<ChangeRow>? changes = null, ApprovalPlaces? places = null,
+    IReadOnlyList<string>? sites = null)
 {
     private static readonly IReadOnlyList<string> Permissions = OperationContext.LimitPermissionsOf(typeof(ApproveChangeset));
 
     private IReadOnlyList<ChangeRow>? _changes = changes;
     private PublishPlaces? _places;
+    private IReadOnlyList<string>? _sites = sites;
+    private bool _sitesRead = sites is not null;
 
     /// <summary>Whether the changeset is published or abandoned: there is nothing left to cover.</summary>
     public bool Settled => ChangesetStates.Finished.Contains(changeset.State);
@@ -656,6 +665,10 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow change
     public async ValueTask<bool> CoversAsync(Actor approver, CancellationToken ct)
     {
         if (!Permissions.All(approver.HasPermission))
+        {
+            return false;
+        }
+        if (!await ReadsAllAsync(approver, ct).ConfigureAwait(false))
         {
             return false;
         }
@@ -669,6 +682,21 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow change
         }
         _places ??= await (places ?? new ApprovalPlaces(ctx, [changeset])).OfAsync(changeset.Id, ct).ConfigureAwait(false);
         return EntryLimits.DecidePublish(ctx, approver, Permissions, _places) is null;
+    }
+
+    /// <summary>Whether the approver reads every site the changeset's entries belong to; shared entries need no site.</summary>
+    private async ValueTask<bool> ReadsAllAsync(Actor approver, CancellationToken ct)
+    {
+        if (approver.ReadableSites is null)
+        {
+            return true;
+        }
+        if (!_sitesRead)
+        {
+            _sites = [.. (await ctx.Content.GetChangesetSitesAsync([changeset.Id], ct).ConfigureAwait(false)).Select(s => s.Site).Distinct(StringComparer.Ordinal)];
+            _sitesRead = true;
+        }
+        return _sites!.All(approver.ReadsSite);
     }
 }
 

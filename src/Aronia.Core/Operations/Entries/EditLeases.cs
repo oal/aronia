@@ -237,6 +237,12 @@ internal static class EditLeases
     public static async ValueTask<ILookup<Guid, EntryLease>> LoadAsync(OperationContext ctx, IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
     {
         var rows = await ctx.Content.GetLeasesAsync(entryIds, ctx.Now, ct).ConfigureAwait(false);
+        // A lease in a changeset the reader doesn't see is left out with the changeset.
+        var unseen = await ChangesetAccess.UnseenAsync(ctx, [.. rows.Select(r => r.ChangesetId).OfType<Guid>().Distinct()], ct).ConfigureAwait(false);
+        if (unseen.Count > 0)
+        {
+            rows = [.. rows.Where(r => r.ChangesetId is not { } id || !unseen.Contains(id))];
+        }
         if (rows.Count == 0)
         {
             return Array.Empty<EntryLease>().ToLookup(_ => Guid.Empty);

@@ -82,8 +82,10 @@ internal static class ChangesetRules
             // Whoever locks it exclusively changes its row: later writes read it again.
             ctx.WritableChangesets.Remove(id);
         }
-        return Observed(ctx, await ctx.Content.LockChangesetAsync(id, exclusive, ct).ConfigureAwait(false)
-            ?? throw Fail.NotFound(NotFoundReason.Changeset, $"There is no changeset '{id}'.", "List changesets with changesets.list."));
+        var row = await ctx.Content.LockChangesetAsync(id, exclusive, ct).ConfigureAwait(false) ?? throw ChangesetAccess.Unknown(id);
+        // Asked under the lock: which entries it has, and so who sees it, is what is true now.
+        await ChangesetAccess.RequireSeenAsync(ctx, id, ct).ConfigureAwait(false);
+        return Observed(ctx, row);
     }
 
     /// <summary>
@@ -100,9 +102,12 @@ internal static class ChangesetRules
         }
     }
 
-    public static async ValueTask<ChangesetRow> GetAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
-        Observed(ctx, await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false)
-            ?? throw Fail.NotFound(NotFoundReason.Changeset, $"There is no changeset '{id}'.", "List changesets with changesets.list."));
+    public static async ValueTask<ChangesetRow> GetAsync(OperationContext ctx, Guid id, CancellationToken ct)
+    {
+        var row = await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) ?? throw ChangesetAccess.Unknown(id);
+        await ChangesetAccess.RequireSeenAsync(ctx, id, ct).ConfigureAwait(false);
+        return Observed(ctx, row);
+    }
 
     /// <summary>A confirm token binds to the changeset's state and row version as the operation read them.</summary>
     private static ChangesetRow Observed(OperationContext ctx, ChangesetRow changeset)

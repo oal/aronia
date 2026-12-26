@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import type { PreviewChecker, PreviewResolver, Uploader } from "./api.js";
 import type { AssistantClient } from "./assistant/wire.js";
@@ -352,7 +353,10 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
       }
       setUnchecked(null);
     } else if (check.isError) {
-      // Unreadable (gone, or not this person's to read): the tab stays, and the switch and the writes say what they find.
+      // A changeset that isn't there for the person isn't worked in: the tab goes back to the shared draft.
+      if (isAroniaError(check.error, "not_found") && check.error.reason === "changeset") {
+        apply(null);
+      }
       setUnchecked(null);
     }
   }, [checking, check.isFetching, check.data, check.isError, apply]);

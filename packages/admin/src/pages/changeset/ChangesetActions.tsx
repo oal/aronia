@@ -35,7 +35,7 @@ export function ChangesetManage({ view }: { view: View }) {
   const [problem, setProblem] = useState<unknown>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const offers = changesetOffers(view.state, (op) => mayRun(access.data, op));
+  const offers = changesetOffers(view.state, (op) => mayRun(access.data, op), view.mayRename);
   const working = workingIn === view.id;
   const zone = browserZone();
   const blocked = usePublishBlocked(view, offers.publish);

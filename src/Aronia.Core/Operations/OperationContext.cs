@@ -153,6 +153,9 @@ public sealed class OperationContext
     /// <summary>The permissions grant limits narrow for one of Aronia's operations, by its input type, without an input.</summary>
     internal static IReadOnlyList<string> LimitPermissionsOf(Type input) => LimitPermissionsOf(CoreByInput.Value[input], null);
 
+    /// <summary>The descriptor of one of Aronia's operations, by its input type.</summary>
+    internal static OperationDescriptor DescriptorOf(Type input) => CoreByInput.Value[input];
+
     /// <summary>The permissions grant limits narrow for an operation and its input (<see cref="LimitPermissions"/>).</summary>
     public static IReadOnlyList<string> LimitPermissionsOf(OperationDescriptor operation, object? input)
     {
@@ -314,6 +317,12 @@ public sealed class OperationContext
     /// which comes before any change to the row, drops it.
     /// </summary>
     internal Dictionary<Guid, Storage.ChangesetRow> WritableChangesets { get; } = [];
+
+    /// <summary>
+    /// Changesets <see cref="Changesets.ChangesetAccess"/> found the actor sees, so a later write of the operation asks no
+    /// more. A run's chunk puts its own here: it was allowed into it when the run started.
+    /// </summary>
+    internal HashSet<Guid> SeenChangesets { get; } = [];
 
     private readonly HashSet<Guid> _changedChangesets = [];
 

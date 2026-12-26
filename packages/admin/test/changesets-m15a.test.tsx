@@ -137,6 +137,10 @@ describe("dates and times in a named time zone", () => {
     expect(changesetOffers("scheduled", all)).toMatchObject({ unschedule: true, publish: false, schedule: false, edit: false, abandon: false });
     expect(changesetOffers("published", all)).toMatchObject({ unschedule: false, publish: false, workIn: false });
     expect(changesetOffers("open", (op) => op !== "changesets.publish").publish).toBe(false);
+    // A limited grant's answer for changesets.update comes from the core (mayRename); without it access.mine decides.
+    expect(changesetOffers("open", all, false).edit).toBe(false);
+    expect(changesetOffers("open", () => false, true).edit).toBe(true);
+    expect(changesetOffers("open", all, null).edit).toBe(true);
     expect(sourcesFor("unpublished")).toEqual(["shared", "move"]);
     expect(sourcesFor("changed")).toEqual(["shared", "move", "published"]);
     expect(sourcesFor("published")).toEqual(["published"]);

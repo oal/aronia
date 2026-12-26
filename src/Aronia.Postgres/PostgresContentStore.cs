@@ -1035,8 +1035,19 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             ct, ChangesetParameters(changeset)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ChangesetRow>> ListChangesetsAsync(IReadOnlyCollection<string>? states, string? kind, int limit, CancellationToken ct,
-        (DateTimeOffset UpdatedAt, Guid Id)? after = null, ChangesetListFilter? filter = null) =>
-        await ListAsync(
+        (DateTimeOffset UpdatedAt, Guid Id)? after = null, ChangesetListFilter? filter = null)
+    {
+        NpgsqlParameter[] parameters =
+        [
+            states is null ? Sql.NullTextArray() : Sql.TextArray(states), Sql.Text(kind), Sql.Int(limit),
+            Sql.Time(after?.UpdatedAt), Sql.Uuid(after?.Id), Sql.Text(filter?.OwnerId), Sql.Text(filter?.AuthorId),
+            Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id), Sql.Text(filter?.AuthorClient), Sql.Text(filter?.Site),
+        ];
+        if (filter?.Audience is { } audience)
+        {
+            parameters = [.. parameters, .. AudienceParameters(audience)];
+        }
+        return await ListAsync(
             $"SELECT {ChangesetColumns} FROM changesets c WHERE ($1::text[] IS NULL OR state = ANY($1)) AND ($2::text IS NULL OR kind = $2) " +
             (filter?.ByPublishAt == true
                 ? "AND publish_at IS NOT NULL AND ($4::timestamptz IS NULL OR (publish_at, id) > ($4, $5)) "
@@ -1049,10 +1060,42 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             "AND ($11::text IS NULL OR EXISTS (SELECT 1 FROM drafts d JOIN entries e ON e.id = d.entry_id WHERE d.changeset_id = c.id AND e.site_id = $11) " +
             "OR EXISTS (SELECT 1 FROM changes x JOIN entries e ON e.id = x.entry_id WHERE x.changeset_id = c.id AND e.site_id = $11) " +
             "OR EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE v.changeset_id = c.id AND v.kind = 'published' AND e.site_id = $11)) " +
+            (filter?.Audience is null ? "" : $"AND {SeenBy("$12", "$13", "$14")} ") +
             (filter?.ByPublishAt == true ? "ORDER BY publish_at, id LIMIT $3" : "ORDER BY updated_at DESC, id DESC LIMIT $3"),
-            MapChangeset, ct, states is null ? Sql.NullTextArray() : Sql.TextArray(states), Sql.Text(kind), Sql.Int(limit),
-            Sql.Time(after?.UpdatedAt), Sql.Uuid(after?.Id), Sql.Text(filter?.OwnerId), Sql.Text(filter?.AuthorId),
-            Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id), Sql.Text(filter?.AuthorClient), Sql.Text(filter?.Site)).ConfigureAwait(false);
+            MapChangeset, ct, parameters).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlySet<Guid>> GetSeenChangesetsAsync(IReadOnlyCollection<Guid> changesetIds, ChangesetAudience audience, CancellationToken ct) =>
+        changesetIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await ListAsync($"SELECT c.id FROM changesets c WHERE c.id = ANY($1) AND {SeenBy("$2", "$3", "$4")}", r => r.GetGuid(0), ct,
+                [Sql.UuidArray(changesetIds), .. AudienceParameters(audience)]).ConfigureAwait(false)).ToHashSet();
+
+    public async ValueTask RecordClosedSitesAsync(Guid changesetId, CancellationToken ct) =>
+        await WriteAsync(
+            "UPDATE changesets SET closed_sites = ARRAY(SELECT DISTINCT coalesce(e.site_id, '') FROM entries e WHERE e.id IN " +
+            "(SELECT entry_id FROM drafts WHERE changeset_id = $1 UNION SELECT entry_id FROM changes WHERE changeset_id = $1)) WHERE id = $1",
+            ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    private static NpgsqlParameter[] AudienceParameters(ChangesetAudience audience) =>
+        [Sql.TextArray(audience.Sites), Sql.Text(audience.Kind.ToString().ToLowerInvariant()), Sql.Text(audience.Id)];
+
+    /// <summary>
+    /// Whether the changeset <c>c</c> is one the audience sees (<see cref="ChangesetAudience"/>; SQLite's store has the same):
+    /// theirs, without entries, or with an entry of a site they read. One that has ended goes by the sites it had then.
+    /// </summary>
+    private static string SeenBy(string sites, string kind, string id)
+    {
+        string Of(string table, string extra) =>
+            $"EXISTS (SELECT 1 FROM {table} x JOIN entries e ON e.id = x.entry_id WHERE x.changeset_id = c.id{extra} AND coalesce(e.site_id, '') = ANY({sites}))";
+        const string Published = " AND x.kind = 'published'";
+        return $"((c.owner ->> 'kind' = {kind} AND c.owner ->> 'id' = {id}) " +
+            $"OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_kind = {kind} AND a.actor_id = {id}) " +
+            $"OR CASE WHEN c.closed_sites IS NOT NULL THEN cardinality(c.closed_sites) = 0 OR c.closed_sites && {sites} " +
+            $"ELSE {Of("drafts", "")} OR {Of("changes", "")} OR {Of("versions", Published)} " +
+            "OR NOT (EXISTS (SELECT 1 FROM drafts x WHERE x.changeset_id = c.id) OR EXISTS (SELECT 1 FROM changes x WHERE x.changeset_id = c.id) " +
+            $"OR EXISTS (SELECT 1 FROM versions x WHERE x.changeset_id = c.id{Published})) END)";
+    }
 
     public async ValueTask LockAgentKeyAsync(string ownerKey, CancellationToken ct) =>
         await AdvisoryLockAsync("agent:" + ownerKey, exclusive: true, beforeWrites: true, Fail.ChangesetBusy, ct).ConfigureAwait(false);

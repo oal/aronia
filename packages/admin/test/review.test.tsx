@@ -33,14 +33,15 @@ function review(state: string, hash: string, approved = false, extra: { [key: st
   };
 }
 
-function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json }; validate?: Json; author?: (call: Call) => { status: number; body: Json } | undefined } = {}, signedIn: SignedIn = {}) {
+function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json }; validate?: Json; author?: (call: Call) => { status: number; body: Json } | undefined; missing?: boolean; mayRename?: boolean | null } = {}, signedIn: SignedIn = {}) {
   let state = options.state ?? "in_review";
   let hash = options.hash ?? "sha256:one";
   const fake = fakeHost((call) => {
     const path = call.path.split("?")[0];
     if (path === "/api/authoring/v1/access" && options.access) return { status: 200, body: accessOf(options.access) };
     if (path === `/api/authoring/v1/changesets/${ID}`) {
-      return { status: 200, body: { id: ID, title: "Spring campaign", description: null, kind: "agent", state, contentHash: hash, version: 3, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "kari@example.com", client: null, name: null }, entries: [], review: review(state, hash, state === "approved") } };
+      if (options.missing) return problem(404, "not_found", "changeset", "There is no changeset.", "");
+      return { status: 200, body: { id: ID, title: "Spring campaign", description: null, kind: "agent", state, contentHash: hash, version: 3, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "kari@example.com", client: null, name: null }, entries: [], review: review(state, hash, state === "approved"), ...(options.mayRename === undefined ? {} : { mayRename: options.mayRename }) } };
     }
     if (path === `/api/authoring/v1/changesets/${ID}/diff`) {
       return {
@@ -114,6 +115,17 @@ describe("the changeset review page", () => {
     expect(screen.getByText(/Written by kari@example.com \(through an agent\)/)).toBeTruthy();
     // Every call carried the session-bound token.
     expect(fake.calls.filter((c) => c.path.startsWith("/api/")).every((c) => c.authorization === "Bearer aro_1")).toBe(true);
+  });
+
+  it("shows the normal not-found page for a changeset that isn't there for the person", async () => {
+    renderAt(`/admin/changesets/${ID}`, host({ missing: true }));
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
+  });
+
+  it("hides Edit when the core says the limited grant may not rename it, whatever access.mine says", async () => {
+    renderAt(`/admin/changesets/${ID}`, host({ state: "open", mayRename: false }));
+    expect(await screen.findByRole("heading", { name: "Spring campaign" })).toBeTruthy();
+    expect(screen.queryByTestId("manage-edit")).toBeNull();
   });
 
   it("names an entry only the changeset has", async () => {

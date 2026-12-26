@@ -169,12 +169,13 @@ export interface ChangesetOffers {
 
 /**
  * The page's actions for a state: hints from access.mine and the lifecycle (docs/spec/03-content-model.md#changeset-lifecycle),
- * never rules; the core answers every call, and a refusal shows as it comes.
+ * never rules; the core answers every call, and a refusal shows as it comes. `mayRename` is the core's answer for
+ * changesets.update to a limited grant, when the changeset gives one (null or absent: access.mine decides).
  */
-export function changesetOffers(state: string | null | undefined, may: (operation: string) => boolean): ChangesetOffers {
+export function changesetOffers(state: string | null | undefined, may: (operation: string) => boolean, mayRename?: boolean | null): ChangesetOffers {
   const writable = state !== null && state !== undefined && WRITABLE_STATES.includes(state);
   return {
-    edit: writable && may("changesets.update"),
+    edit: writable && (mayRename ?? may("changesets.update")),
     workIn: writable && may("entries.update"),
     addEntry: writable && may("changesets.addEntry"),
     removeEntry: writable && may("changesets.removeEntry"),

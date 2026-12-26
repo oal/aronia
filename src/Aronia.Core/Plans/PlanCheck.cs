@@ -206,6 +206,12 @@ internal sealed class PlanChecker
     private async ValueTask<PlanCheckResult> RunAsync(CancellationToken ct)
     {
         _layer = _plan.Changeset?.Id;
+        // A named changeset the actor doesn't see is refused here as plans.apply refuses it.
+        if (_layer is { } named && ChangesetAccess.AudienceOf(_ctx.Actor) is not null &&
+            await _ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is not null && !await ChangesetAccess.SeesAsync(_ctx, named, ct).ConfigureAwait(false))
+        {
+            AddProblem(null, "/changeset/id", ChangesetAccess.Unknown(named));
+        }
         if (_plan.Version != 1)
         {
             Add(null, "/version", "usage", "badInput", $"The plan has version {_plan.Version}; this version of Aronia applies version 1.");

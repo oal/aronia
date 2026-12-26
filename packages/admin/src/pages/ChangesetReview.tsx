@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { Link } from "@tanstack/react-router";
 import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSessionInfo, useSite } from "../app.js";
@@ -12,6 +13,7 @@ import { Icon } from "../components/icons.js";
 import { useBreadcrumbs } from "../components/frame.js";
 import { CyclePages } from "../components/CyclePages.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
+import { NotFound } from "../components/Shell.js";
 import { Badge, Button, CheckboxField, HashDetails, Notice, StateBadge, TextAreaField, useKindLabel } from "../components/ui.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { readForm, typeLabel, type FormModel } from "../model/form.js";
@@ -122,7 +124,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
 
 
   if (changeset.isPending || (pages.isPending && !pages.isError)) return <Loading label={t("review.loading")} />;
-  if (changeset.isError) return <ProblemNotice error={changeset.error} />;
+  if (changeset.isError) return isAroniaError(changeset.error, "not_found") ? <NotFound /> : <ProblemNotice error={changeset.error} />;
   if (pages.isError) return <ProblemNotice error={pages.error} />;
   if (!loaded) return <Loading label={t("review.loading")} />;
 
@@ -136,7 +138,7 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
   const mayApprove = access.data === undefined || (access.data.approve && mayRun(access.data, "changesets.approve"));
   const canApprove = actions.canApprove && mayApprove;
   const canReject = actions.canReject && mayRun(access.data, "changesets.reject");
-  const offers = changesetOffers(changeset.data.state, (op) => mayRun(access.data, op));
+  const offers = changesetOffers(changeset.data.state, (op) => mayRun(access.data, op), changeset.data.mayRename);
   const changedSince = decision.changedSince;
   const busy = approve.isPending || reject.isPending || diff.isFetching || !view.complete;
   const publishedEntries = comparison.data?.entries ?? [];

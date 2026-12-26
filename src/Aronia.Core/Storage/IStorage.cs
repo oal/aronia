@@ -943,6 +943,15 @@ public interface IContentStore
     ValueTask<IReadOnlyList<ChangesetRow>> ListChangesetsAsync(IReadOnlyCollection<string>? states, string? kind, int limit, CancellationToken cancellationToken,
         (DateTimeOffset UpdatedAt, Guid Id)? after = null, ChangesetListFilter? filter = null);
 
+    /// <summary>Which of these changesets the audience sees (<see cref="ChangesetAudience"/>), in one query.</summary>
+    ValueTask<IReadOnlySet<Guid>> GetSeenChangesetsAsync(IReadOnlyCollection<Guid> changesetIds, ChangesetAudience audience, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records the sites of the entries the changeset drafts or changes as it ends (published or abandoned), before its
+    /// drafts go: who sees it afterwards goes by these.
+    /// </summary>
+    ValueTask RecordClosedSitesAsync(Guid changesetId, CancellationToken cancellationToken);
+
     /// <summary>
     /// The sites the entries of each changeset belong to (those of its drafts, recorded changes and versions), in site
     /// order per changeset; shared entries belong to none.

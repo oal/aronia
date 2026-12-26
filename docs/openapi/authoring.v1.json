@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:ba98b7e2e413aa59ca84aedfcd95e57369a155b8cdc51e5116f621fe8e573459"
+    "x-aronia-catalog-hash": "sha256:f20f98ce2ac419f4e74e64b22907088047d570e7c21bdf361966c899df1e8274"
   },
   "servers": [
     {
@@ -560,7 +560,8 @@
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/revisionMismatch",
-          "conflict/changesetNotOpen"
+          "conflict/changesetNotOpen",
+          "refused/missingPermission"
         ]
       }
     },
@@ -13368,6 +13369,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -13964,6 +13971,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -14570,6 +14583,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -15461,6 +15480,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -16540,6 +16565,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -17333,6 +17364,12 @@
                   "null"
                 ]
               },
+              "mayRename": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "kind": {
                 "type": "string"
               },
@@ -18001,6 +18038,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -18583,6 +18626,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -19156,6 +19205,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -19743,6 +19798,12 @@
               "description": {
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "mayRename": {
+                "type": [
+                  "boolean",
                   "null"
                 ]
               },
@@ -20337,6 +20398,12 @@
               "null"
             ]
           },
+          "mayRename": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "kind": {
             "type": "string"
           },
@@ -20914,6 +20981,12 @@
           "description": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "mayRename": {
+            "type": [
+              "boolean",
               "null"
             ]
           },

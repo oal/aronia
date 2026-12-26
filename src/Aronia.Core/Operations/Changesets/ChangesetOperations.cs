@@ -190,7 +190,7 @@ internal static class ListPosition
     Summary = "Change a changeset's title or description. With version, refused when the changeset changed since.")]
 [HttpEndpoint("PATCH", "changesets/{changeset}")]
 [OperationExample("Rename a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "title": "Spring campaign (final)", "version": 3 }""")]
-[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen)]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record UpdateChangeset : IOperation<ChangesetView>, IValidatableOperation
 {
@@ -384,6 +384,12 @@ public sealed record ChangesetView : IVersionedResult, ICreatedResult, Entries.I
     public required string Title { get; init; }
 
     public required string? Description { get; init; }
+
+    /// <summary>
+    /// Whether the actor may change the title and description (<c>changesets.update</c>): given only to an actor with a
+    /// limited grant, for a changeset that can still be changed.
+    /// </summary>
+    public bool? MayRename { get; init; }
 
     /// <summary><c>named</c>, <c>agent</c> or <c>migration</c>.</summary>
     public required string Kind { get; init; }

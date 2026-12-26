@@ -1394,6 +1394,16 @@ describe("working in a changeset", () => {
     expect(await screen.findByRole("textbox", { name: /^Heading/ })).toHaveProperty("value", "Hello");
   });
 
+  it("leaves a restored changeset it can't read for the shared draft, without a notice naming it", async () => {
+    sessionStorage.setItem("aronia:working-in", CS);
+    const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 404, body: { type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "changeset", detail: "There is no changeset.", hint: null, fix: null, errors: [] } } : undefined));
+    await open(h);
+    await waitFor(() => expect(sessionStorage.getItem("aronia:working-in")).toBeNull());
+    expect(inChangeset()).toBe(false);
+    expect(screen.queryByTestId("working-left")).toBeNull();
+    expect(screen.queryByTestId("working-closed")).toBeNull();
+  });
+
   it("keeps a restored changeset that is in review or scheduled: the frame says it takes no edits, nothing switches", async () => {
     sessionStorage.setItem("aronia:working-in", CS);
     const h = host(((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: finished("scheduled") } : undefined)));

@@ -142,6 +142,7 @@ internal static class PlanRuns
         Guid changesetId;
         if (plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { } open)
         {
+            await ChangesetAccess.RequireSeenAsync(ctx, named, ct).ConfigureAwait(false);
             if (open.State != ChangesetStates.Open)
             {
                 throw ChangesetRules.NotOpen(open, "Apply the plan into a new changeset (leave out changeset.id).");
@@ -286,6 +287,8 @@ internal static class PlanRuns
                         return;
                     }
                     var next = (int)row.Checkpoint["next"]!;
+                    // The run writes its changeset whatever has happened to the changeset's entries since it started.
+                    ctx.SeenChangesets.Add(changesetId);
                     (var results, var warned) = await PlanExecutor.ApplyStepsAsync(ctx, plan, names, changesetId, next, chunk, token).ConfigureAwait(false);
                     chunkWarnings = [.. warned];   // set, not added: the transaction can start over
                     var progress = (JsonObject)row.Progress.DeepClone();
@@ -331,6 +334,7 @@ internal static class PlanRuns
                     await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
                     return;
                 }
+                ctx.SeenChangesets.Add(changesetId);
                 var changes = await ctx.Content.GetChangesAsync(changesetId, token).ConfigureAwait(false);
                 var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, token).ConfigureAwait(false)).Count > 0 || changes.Count > 0;
                 var resultWarnings = new List<Content.WriteWarning>(warnings);
