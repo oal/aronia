@@ -14,11 +14,12 @@ namespace Aronia.Cli.IntegrationTests;
 /// null and empty fields, lists of random size, keys and types, shared components with and without keys, null lists
 /// beside changed items, <c>$html</c>, links in Markdown, nested Markdown text files and random locale steps; applies it,
 /// exports it, edits one to three things through the API (changing, removing, adding, reordering and duplicating items,
-/// filling left-out fields and emptying them, clearing the only use of an image the plan makes with <c>$asset</c> and
-/// editing that image), exports it, checks the form inside the fields touched and untouched nodes, applies it to a
-/// target host and the same one, compares content (the <c>$asset</c>-made images included), and exports it once more.
-/// Its <c>set</c> steps stand away from their <c>create</c> steps. It leaves out moved, new and deleted entries,
-/// hand-written YAML and comments. <c>ARONIA_PROPERTY_ITERATIONS</c> sets the number of rounds (default 14) and
+/// filling left-out fields and emptying them, clearing the only use of an image the plan makes with <c>$asset</c>,
+/// editing that image's fields and blob and adding a shared component to rich text), exports it, checks the form inside
+/// the fields touched and untouched nodes, applies it to a target host and the same one, compares content (the
+/// <c>$asset</c>-made images included), and exports it once more. Its <c>set</c> steps stand away from their
+/// <c>create</c> steps, sometimes two for one locale. It leaves out moved, new and deleted entries, hand-written YAML
+/// and comments. <c>ARONIA_PROPERTY_ITERATIONS</c> sets the number of rounds (default 14) and
 /// <c>ARONIA_PROPERTY_SEED</c> the seed (default 806).
 /// </summary>
 public sealed class PlanExportRandomTests
@@ -587,6 +588,22 @@ public sealed class PlanExportRandomTests
         {
             AddArticle(key);
         }
+        // Sometimes two set steps for one entry and locale, so their values together and their places are kept.
+        if (localeSteps.Count > 0 && Chance(0.5))
+        {
+            var first = localeSteps[random.Next(localeSteps.Count)];
+            var secondFields = new JsonObject { ["heading"] = "Senere " + random.Next(0, 100) };
+            if (Chance(0.3))
+            {
+                secondFields["summary"] = "Senere sammendrag " + random.Next(0, 100);
+            }
+            localeSteps.Add(new JsonObject
+            {
+                ["set"] = first["set"]?.DeepClone(),
+                ["locale"] = "nb",
+                ["fields"] = secondFields,
+            });
+        }
         foreach (var setStep in localeSteps.OrderBy(_ => random.Next()))
         {
             steps.Add(setStep);
@@ -667,7 +684,7 @@ public sealed class PlanExportRandomTests
         }
     }
 
-    private const int ActionCount = 16;
+    private const int ActionCount = 20;
 
     /// <summary>
     /// Edits one to three things at random through the API: the top-level fields it touched, the item keys the edits wrote
@@ -691,6 +708,19 @@ public sealed class PlanExportRandomTests
 
         JsonObject? CreateFields(string key) => planBefore["steps"]!.AsArray().OfType<JsonObject>()
             .FirstOrDefault(s => s["create"] is not null && s["key"] is JsonValue k && k.TryGetValue<string>(out var name) && name == key)?["fields"] as JsonObject;
+        JsonNode? PlanField(string entryId, string field)
+        {
+            foreach (var step in planBefore["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["create"] is not null))
+            {
+                var id = step["key"] is JsonValue key && key.TryGetValue<string>(out var named) ? Id(ns, named) : (string?)step["id"];
+                if (string.Equals(id, entryId, StringComparison.OrdinalIgnoreCase) && step["fields"] is JsonObject fields
+                    && fields.TryGetPropertyValue(field, out var value))
+                {
+                    return value;
+                }
+            }
+            return null;
+        }
         string? NullWordsKey()
         {
             if (CreateFields("art-json")?["sections"] is not JsonArray sections)
@@ -1080,6 +1110,57 @@ public sealed class PlanExportRandomTests
                 // The plan's $asset value in the article that names this image carries the edit.
                 touchedFields.Add((artJson, "en", "hero"));
                 await Update(only, edit);
+                return only;
+            },
+            async () =>
+            {
+                var id = Pick(articles);
+                var fields = await ReadFields(id);
+                var body = fields["body"] is JsonObject existing ? (JsonObject)existing.DeepClone() : Doc(Paragraph("Body"));
+                if (body["content"] is not JsonArray content)
+                {
+                    content = new JsonArray();
+                    body["content"] = content;
+                }
+                content.Add(new JsonObject
+                {
+                    ["type"] = "component",
+                    ["attrs"] = new JsonObject { ["key"] = NewListKey(), ["componentType"] = "hero", ["ref"] = shared },
+                });
+                if (PlanField(id, "body") is JsonObject directive && directive.Count == 1 && directive["$markdown"] is not null)
+                {
+                    replacedMarkdown.Add(directive.ToJsonString());
+                }
+                await Update(id, new JsonObject { ["body"] = body });
+                return id;
+            },
+            async () =>
+            {
+                var only = Id(ns, "asset:" + uploadedSha);
+                touchedFields.Add((artJson, "en", "hero"));
+                await Update(only, new JsonObject { ["blob"] = new JsonObject { ["sha256"] = dotSha, ["name"] = "dot.png" } });
+                return only;
+            },
+            async () =>
+            {
+                var only = Id(ns, "asset:" + uploadedSha);
+                touchedFields.Add((artJson, "en", "hero"));
+                await Update(only, new JsonObject { ["blob"] = new JsonObject { ["sha256"] = uploadedSha, ["name"] = "renamed-" + random.Next(1000, 9999) + ".png" } });
+                return only;
+            },
+            async () =>
+            {
+                var only = Id(ns, "asset:" + uploadedSha);
+                touchedFields.Add((artJson, "en", "hero"));
+                await Update(only, new JsonObject
+                {
+                    ["blob"] = new JsonObject
+                    {
+                        ["sha256"] = uploadedSha,
+                        ["name"] = "two.png",
+                        ["focalPoint"] = new JsonObject { ["x"] = 0.25 + random.Next(0, 3) * 0.25, ["y"] = 0.25 + random.Next(0, 3) * 0.25 },
+                    },
+                });
                 return only;
             },
         };
@@ -1539,7 +1620,9 @@ public sealed class PlanExportRandomTests
         var refs = planObject["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["create"] is not null)
             .Select(s => s["id"] is JsonValue explicitId && explicitId.TryGetValue<string>(out var given)
                 ? given
-                : s["key"] is JsonValue key && key.TryGetValue<string>(out var createKey) ? Id(ns, createKey) : (string)s["id"]!).ToArray();
+                : s["key"] is JsonValue key && key.TryGetValue<string>(out var createKey) ? Id(ns, createKey) : (string)s["id"]!)
+            .Append(Id(ns, "asset:" + twoSha))
+            .ToArray();
         string[] Export() => ["export", .. refs, "--into", plan];
 
         (await from.RunAsync("apply", plan)).Ok();
@@ -1556,12 +1639,14 @@ public sealed class PlanExportRandomTests
 
         var beforeSteps = beforePlan["steps"]!.AsArray().OfType<JsonObject>().ToList();
         var afterSteps = planJson["steps"]!.AsArray().OfType<JsonObject>().ToList();
-        Assert.True(beforeSteps.Count == afterSteps.Count, $"round {seed}: step count changed {beforeSteps.Count} -> {afterSteps.Count}");
-        var afterByKey = afterSteps.ToDictionary(s => StepKey(s, ns), s => s);
+        Assert.True(afterSteps.Count >= beforeSteps.Count && afterSteps.Count <= beforeSteps.Count + 1,
+            $"round {seed}: step count changed {beforeSteps.Count} -> {afterSteps.Count}");
+        var afterByKey = afterSteps.GroupBy(s => StepKey(s, ns)).ToDictionary(g => g.Key, g => new Queue<JsonObject>(g));
         foreach (var beforeStep in beforeSteps)
         {
             var stepKey = StepKey(beforeStep, ns);
-            Assert.True(afterByKey.TryGetValue(stepKey, out var afterStep), $"round {seed}: step {stepKey} is missing");
+            Assert.True(afterByKey.TryGetValue(stepKey, out var sameKey) && sameKey.Count > 0, $"round {seed}: step {stepKey} is missing");
+            var afterStep = sameKey.Dequeue();
             var entryId = EntryIdOf(beforeStep, ns);
             var locale = StepLocale(beforeStep);
             if (!touched.Any(t => t.Entry == entryId))
@@ -1613,8 +1698,10 @@ public sealed class PlanExportRandomTests
             {
                 if (!beforeFields.ContainsKey(rich) && afterFields.TryGetPropertyValue(rich, out var added))
                 {
-                    Assert.True(added is JsonObject addedObj && addedObj["$markdown"] is JsonValue markdown
-                        && markdown.TryGetValue<string>(out _), $"round {seed}: new rich text {rich} on {entryId} became {added?.ToJsonString()}");
+                    var markdown = added is JsonObject m && m["$markdown"] is JsonValue value && value.TryGetValue<string>(out _);
+                    var component = added is JsonObject doc && (string?)doc["type"] == "doc"
+                        && (doc["content"] as JsonArray)?.OfType<JsonObject>().Any(n => (string?)n["type"] == "component") == true;
+                    Assert.True(markdown || component, $"round {seed}: new rich text {rich} on {entryId} became {added?.ToJsonString()}");
                 }
             }
             foreach (var (entry, locale, field) in touched)
@@ -1686,9 +1773,26 @@ public sealed class PlanExportRandomTests
         }
         Assert.Equal(expected.Keys.Order(StringComparer.Ordinal), actual.Keys.Order(StringComparer.Ordinal));
 
+        // Two set steps for one locale and field write the same value twice, so applying them again reports them updated
+        // even though what the entry holds is unchanged; the content is the check then.
+        var duplicateSets = afterSteps.Where(s => s["set"] is not null)
+            .GroupBy(s => (EntryIdOf(s, ns), StepLocale(s))).Any(g => g.Count() > 1);
         var again = (await from.RunAsync("apply", plan)).Ok();
-        Assert.All(again.Data!["steps"]!.AsArray(), step => Assert.True((string?)step!["outcome"] == "unchanged", $"round {seed}: {step.ToJsonString()}"));
-        Assert.Null((string?)again.Data["changeset"]);
+        if (!duplicateSets)
+        {
+            Assert.All(again.Data!["steps"]!.AsArray(), step => Assert.True((string?)step!["outcome"] == "unchanged", $"round {seed}: {step.ToJsonString()}"));
+            Assert.Null((string?)again.Data["changeset"]);
+        }
+        else
+        {
+            var after = await ContentsAsync(source, planJson, ns, planKeys, assetIds, ct);
+            Assert.Equal(expected.Keys.Order(StringComparer.Ordinal), after.Keys.Order(StringComparer.Ordinal));
+            foreach (var (id, locales) in expected)
+            {
+                Assert.True(locales.Select(e => e.Fields).SequenceEqual(after[id].Select(a => a.Fields)),
+                    $"round {seed}: re-applying changed {id}");
+            }
+        }
         (await from.RunAsync(Export())).Ok();
         await AssertSameAsync("after the edit", edited, folder, plan, ct);
     }

@@ -128,30 +128,9 @@ internal static class PlanExport
                 create["publishedAt"] = null;
             }
             create["fields"] = Fields(first["fields"] as JsonObject, schema, type, computed, null, references, referenceNodes);
-            if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 } sha)
+            if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 })
             {
-                // The file goes beside the plan (when the asset is published, so the Query API serves it).
-                var name = (string?)blob["name"] ?? "file";
-                var file = $"files/{sha[..8]}-{LocalName(name)}";
-                var download = await DownloadFileAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: IsRestricted(first)).ConfigureAwait(false);
-                if (download.Saved)
-                {
-                    create["fields"]!["blob"] = new JsonObject { ["$blob"] = "@" + file, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
-                }
-                else
-                {
-                    create["fields"]!["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
-                    var status = (string?)first["sys"]?["status"];
-                    var problem = download.Problem;
-                    var why = status == "unpublished"
-                        ? $"The asset {first["id"]} isn't published, so its file wasn't exported"
-                        : problem is { Code: "refused" or "unauthenticated" }
-                            ? $"The file of the asset {first["id"]} wasn't exported: the token here can't read it ({problem.Message})"
-                            : problem?.Message is { Length: > 0 } message
-                                ? $"The file of the asset {first["id"]} wasn't exported: {message}"
-                                : $"The file of the asset {first["id"]} wasn't exported: the host didn't serve it";
-                    connection.Output.Warnings.Add($"{why}; the plan names its blob ({sha[..12]}…), which the target must have.");
-                }
+                create["fields"]!["blob"] = await ExportBlobAsync(connection, first.AsObject(), folder, ct).ConfigureAwait(false);
             }
             var steps = new List<JsonObject> { create };
             foreach (var other in first["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null && l != (string?)first["locale"]) ?? [])
@@ -296,6 +275,34 @@ internal static class PlanExport
     /// <summary>A file's name as one part of a path here: the host's name for it, without what would lead to another folder or that a plan's file reference refuses.</summary>
     internal static string LocalName(string name) =>
         string.Concat(name.Select(c => c is '/' or '\\' or ':' || char.IsControl(c) ? '-' : c)) is { Length: > 0 } safe ? safe : "file";
+
+    /// <summary>
+    /// The exported blob value of an asset's entry: the file beside the plan when the host serves it, else the blob's
+    /// sha256 and a warning saying why the file wasn't exported.
+    /// </summary>
+    internal static async Task<JsonObject> ExportBlobAsync(Connection connection, JsonObject first, string folder, CancellationToken ct)
+    {
+        var blob = (JsonObject)first["fields"]!["blob"]!;
+        var sha = (string)blob["sha256"]!;
+        var name = (string?)blob["name"] ?? "file";
+        var file = $"files/{sha[..8]}-{LocalName(name)}";
+        var download = await DownloadFileAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: IsRestricted(first)).ConfigureAwait(false);
+        if (download.Saved)
+        {
+            return new JsonObject { ["$blob"] = "@" + file, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
+        }
+        var status = (string?)first["sys"]?["status"];
+        var problem = download.Problem;
+        var why = status == "unpublished"
+            ? $"The asset {first["id"]} isn't published, so its file wasn't exported"
+            : problem is { Code: "refused" or "unauthenticated" }
+                ? $"The file of the asset {first["id"]} wasn't exported: the token here can't read it ({problem.Message})"
+                : problem?.Message is { Length: > 0 } message
+                    ? $"The file of the asset {first["id"]} wasn't exported: {message}"
+                    : $"The file of the asset {first["id"]} wasn't exported: the host didn't serve it";
+        connection.Output.Warnings.Add($"{why}; the plan names its blob ({sha[..12]}…), which the target must have.");
+        return new JsonObject { ["sha256"] = sha, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
+    }
 
     /// <summary>
     /// Whether what an entry publishes is restricted, so the Query API doesn't give its file to anyone. Its effective visibility is a list of

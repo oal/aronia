@@ -63,6 +63,9 @@ internal sealed class PlanValueMapper
         _values = new PlanValues(schema);
     }
 
+    /// <summary>Whether the plan has a key for <paramref name="id"/>.</summary>
+    public bool HasKey(string id) => _keyOf.ContainsKey(id);
+
     /// <summary>The text files written by this run, relative to the plan folder.</summary>
     public List<string> Texts => _texts;
 

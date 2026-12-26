@@ -91,7 +91,7 @@ internal static class PlanMerge
         var idOf = new Dictionary<string, string>(StringComparer.Ordinal);
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var originals = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
-        var originalSets = new Dictionary<(string, string), JsonObject>();
+        var originalSetsByEntry = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
         foreach (var step in steps)
         {
             var entry = EntryOf(step);
@@ -105,46 +105,20 @@ internal static class PlanMerge
                     idOf.TryAdd(key, entry);
                 }
             }
-            else if (step["set"] is not null && entry is not null && (string?)step["locale"] is { } locale)
+            else if (step["set"] is not null && entry is not null)
             {
-                originalSets.TryAdd((entry, locale), step);
+                if (!originalSetsByEntry.TryGetValue(entry, out var originalWriteSteps))
+                {
+                    originalSetsByEntry[entry] = originalWriteSteps = [];
+                }
+                originalWriteSteps.Add(step);
             }
         }
 
         // The entries the plan's steps give a visibility: they are given one, public included.
         var planned = steps.Where(s => s["visibility"] is not null).Select(EntryOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // The asset entries the plan's $asset values make (UUIDv5(namespace, "asset:<sha256>")): each value as its step and
-        // field wrote it, in plan order, and the first for a new reference to the asset. Each value's ids keep the
-        // reference's own order (local hash first, the host's stored hash after it, when they differ).
-        var assetValues = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
-        var assetIdsByNode = new Dictionary<JsonObject, List<string>>(ReferenceEqualityComparer.Instance);
-        var madeBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        var fileShas = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        async Task<List<string>> ReferenceShasAsync(string reference, CancellationToken ct)
-        {
-            if (!fileShas.TryGetValue(reference, out var shas))
-            {
-                fileShas[reference] = shas = await ShasAsync(connection, PlanFile.ResolveReference(reference, folder, display), ct).ConfigureAwait(false);
-            }
-            return shas;
-        }
-        void AddUse(string asset, JsonObject value)
-        {
-            if (!assetIdsByNode.TryGetValue(value, out var ids))
-            {
-                assetIdsByNode[value] = ids = [];
-            }
-            if (!ids.Contains(asset, StringComparer.OrdinalIgnoreCase))
-            {
-                ids.Add(asset);
-                if (!assetValues.TryGetValue(asset, out var values))
-                {
-                    assetValues[asset] = values = [];
-                }
-                values.Add(value);
-            }
-        }
+        var images = new PlanImages(connection, folder, display, ns, originals, ct);
         // Every text file a step's fields name with $markdown: whether it is a mapped whole field value, and the entry it
         // belongs to. A file named by a nested value, or by a step this export doesn't map, is never written.
         var textReferences = new List<(string? Entry, bool Mapped, string Reference)>();
@@ -183,48 +157,10 @@ internal static class PlanMerge
             {
                 FindTextReferences(fieldValue, mappedStep, stepEntry);
             }
-            foreach (var value in AssetNodesInOrder(fields))
-            {
-                switch (value["$asset"])
-                {
-                    case JsonValue scalar when scalar.GetValueKind() == JsonValueKind.String && scalar.GetValue<string>() is { } assetText:
-                        if (assetText.Length > 1 && assetText[0] == '@')
-                        {
-                            if (!madeBy.TryGetValue(assetText, out var ids))
-                            {
-                                ids = madeBy[assetText] = [];
-                                foreach (var sha in await ReferenceShasAsync(assetText, ct).ConfigureAwait(false))
-                                {
-                                    ids.Add(DeterministicIds.Create(ns, "asset:" + sha).ToString());
-                                }
-                            }
-                            foreach (var asset in ids)
-                            {
-                                AddUse(asset, value);
-                            }
-                        }
-                        else if (assetText.Length == 64 && assetText.All(char.IsAsciiHexDigit))
-                        {
-                            AddUse(DeterministicIds.Create(ns, "asset:" + assetText.ToLowerInvariant()).ToString(), value);
-                        }
-                        break;
-                    case JsonObject blob when (string?)blob["sha256"] is { Length: 64 } hash && hash.All(char.IsAsciiHexDigit):
-                        AddUse(DeterministicIds.Create(ns, "asset:" + hash.ToLowerInvariant()).ToString(), value);
-                        break;
-                }
-            }
-            // $blob values name files too, hashed once for Same and for matching a keyless item's blob field.
-            foreach (var value in Walk(fields).OfType<JsonObject>())
-            {
-                if (value["$blob"] is JsonValue blobValue && blobValue.GetValueKind() == JsonValueKind.String
-                    && blobValue.GetValue<string>() is { Length: > 1 } reference && reference[0] == '@')
-                {
-                    _ = await ReferenceShasAsync(reference, ct).ConfigureAwait(false);
-                }
-            }
         }
+        await images.ScanAsync(steps).ConfigureAwait(false);
 
-        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, assetValues.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct)
+        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, images.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct)
             .ConfigureAwait(false);
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -247,26 +183,8 @@ internal static class PlanMerge
 
         // What the plan's own assets ($asset) have as their visibility and fields now: those an exported entry refers to and
         // those the selection names or finds. Read before any text file is written.
-        var assetVisibility = new Dictionary<string, JsonArray>(StringComparer.OrdinalIgnoreCase);
-        var assetReads = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
-        var held = export.Order.SelectMany(id => export.Entries[id].References).Where(assetValues.ContainsKey).Concat(export.Skipped).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var asset in held.Order(StringComparer.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var read = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = asset }, new ExecOptions(), ct).ConfigureAwait(false)).Data!.AsObject();
-                assetReads[asset] = read;
-                if (PlanExport.OwnVisibility(connection, read) is { } own)
-                {
-                    assetVisibility[asset] = own;
-                }
-            }
-            catch (CliProblemException e) when (e.Problem.Code == "not_found")
-            {
-                // An entry can refer to an asset that was deleted. What the plan says about it stays: a file there makes it.
-                connection.Output.Warnings.Add($"The host has no asset {asset} to read (it may be deleted), so what the plan says of its visibility stays as it was.");
-            }
-        }
+        var held = export.Order.SelectMany(id => export.Entries[id].References).Where(images.Values.ContainsKey).Concat(export.Skipped).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        await images.LoadReadsAsync(held).ConfigureAwait(false);
 
         // New entries get a key from their slug or title.
         var added = new List<string>();
@@ -285,32 +203,6 @@ internal static class PlanMerge
         var links = new PlanLinks(
             key => Guid.Parse(idOf.TryGetValue(key, out var id) ? id : IdOfKey(key)),
             id => keyOf.TryGetValue(id, out var key) ? key : null);
-
-        // The fields each step of an entry and locale wrote, in plan order: the last writer of a field is what the plan
-        // says before this export. A create step and a later set step on the same locale both count.
-        var lastFields = new Dictionary<(string Entry, string Locale), Dictionary<string, JsonNode?>>();
-        string? CreateLocaleOf(string id) =>
-            export.Entries.TryGetValue(id, out var exported0) ? (string?)exported0.Steps[0]["locale"] : (string?)originals.GetValueOrDefault(id)?["locale"];
-        foreach (var step in steps)
-        {
-            if (EntryOf(step) is not { } entryId || (step["create"] is null && step["set"] is null) || step["fields"] is not JsonObject stepFields)
-            {
-                continue;
-            }
-            var localeName = (string?)step["locale"] ?? CreateLocaleOf(entryId) ?? "";
-            var key = (entryId.ToLowerInvariant(), localeName.ToLowerInvariant());
-            if (!lastFields.TryGetValue(key, out var writtenFields))
-            {
-                lastFields[key] = writtenFields = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
-            }
-            foreach (var (name, fieldValue) in stepFields)
-            {
-                writtenFields[name] = fieldValue;
-            }
-        }
-        var noFields = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
-        Dictionary<string, JsonNode?> BeforeFields(string id, string? locale) =>
-            lastFields.TryGetValue(((id ?? "").ToLowerInvariant(), (locale ?? "").ToLowerInvariant()), out var found) ? found : noFields;
 
         // Each exported entry's steps, written again.
         var siblings = new Dictionary<(string?, string?), List<string>>();
@@ -365,32 +257,65 @@ internal static class PlanMerge
         }
         var creates = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
         var setsById = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
-        var setsByLocale = new Dictionary<(string Entry, string Locale), JsonObject>();
+        var syntheticSetsById = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
+        var setForOriginal = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         var setOwners = new Dictionary<JsonObject, string>(ReferenceEqualityComparer.Instance);
         var originalOf = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         var mapper = new PlanValueMapper(
-            export.Schema, folder, display, links, assetValues, assetIdsByNode, export.ReferenceNodes, fileShas, IdOfKey, keyOf, connection, sharedTextFiles);
-        JsonObject FieldsOf(string id, PlanExport.Exported entry, JsonObject fields, JsonObject? stepBefore, string name, string locale)
+            export.Schema, folder, display, links, images.Values, images.IdsByNode, export.ReferenceNodes, images.FileShas, IdOfKey, keyOf, connection, sharedTextFiles);
+        images.Attach(export, mapper);
+
+        void FillFields(string id, PlanExport.Exported entry, string locale, JsonObject hostFields, List<FieldWriter> writers, FieldWriter fallback)
         {
-            var beforeFields = BeforeFields(id, locale);
-            var result = new JsonObject();
-            var order = (stepBefore ?? []).Select(p => p.Key).Where(fields.ContainsKey)
-                .Concat(fields.Select(p => p.Key).Where(k => stepBefore?.ContainsKey(k) != true)).ToList();
-            foreach (var key in order)
+            var lastSetter = new Dictionary<string, FieldWriter>(StringComparer.Ordinal);
+            foreach (var writer in writers.Where(w => w.Before is not null))
+                foreach (var key in writer.Before!.Select(p => p.Key))
+                    lastSetter[key] = writer;
+            var assigned = new Dictionary<FieldWriter, Dictionary<string, JsonNode?>>(ReferenceEqualityComparer.Instance);
+            void Assign(FieldWriter writer, string key, JsonNode? value)
             {
-                var value = fields[key];
-                var field = entry.Type.Fields.FirstOrDefault(f => f.Key == key);
-                var beforeHas = beforeFields.TryGetValue(key, out var beforeValue);
-                // A default is left out unless that locale's own steps set the field. A set step's fields are its locale's
-                // localized fields only (PlanExport), so no non-localized field from the create step needs comparing.
-                if (!beforeHas && IsDefault(field, value))
-                {
-                    continue;
-                }
-                result[key] = mapper.MapField(value, beforeHas ? beforeValue : null, beforeHas, field, $"{id}.{name}.{key}");
+                if (!assigned.TryGetValue(writer, out var fields)) assigned[writer] = fields = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+                fields[key] = value;
             }
-            return result;
+            var hostKeys = hostFields.Select(p => p.Key).ToList();
+            foreach (var (key, hostValue) in hostFields)
+            {
+                var field = entry.Type.Fields.FirstOrDefault(f => f.Key == key);
+                if (lastSetter.TryGetValue(key, out var setter))
+                {
+                    var beforeValue = setter.Before![key];
+                    if (mapper.Same(hostValue, beforeValue, true, field))
+                    {
+                        continue;
+                    }
+                    Assign(setter, key, mapper.MapField(hostValue, beforeValue, true, field, $"{id}.{setter.Name}.{key}"));
+                }
+                else if (!IsDefault(field, hostValue))
+                {
+                    Assign(fallback, key, mapper.MapField(hostValue, null, false, field, $"{id}.{fallback.Name}.{key}"));
+                }
+            }
+            foreach (var writer in writers)
+            {
+                var output = new JsonObject();
+                var used = new HashSet<string>(StringComparer.Ordinal);
+                if (writer.Before is not null)
+                {
+                    foreach (var (key, value) in writer.Before)
+                    {
+                        JsonNode? now = null;
+                        var changed = assigned.TryGetValue(writer, out var values) && values.TryGetValue(key, out now);
+                        output[key] = changed ? now?.DeepClone() : value?.DeepClone();
+                        used.Add(key);
+                    }
+                }
+                if (assigned.TryGetValue(writer, out var extra))
+                    foreach (var key in hostKeys)
+                        if (!used.Contains(key) && extra.TryGetValue(key, out var value)) output[key] = value?.DeepClone();
+                writer.Step["fields"] = output;
+            }
         }
+
         async Task<(JsonObject Create, List<JsonObject> Sets)> BuildUnitAsync(string id, PlanExport.Exported entry)
         {
             var create = entry.Steps[0];
@@ -464,31 +389,84 @@ internal static class PlanMerge
             {
                 step["publishedAt"] = firstPublished.DeepClone();
             }
-            var createFields = (JsonObject)create["fields"]!;
+            step["fields"] = new JsonObject();
             var createLocale = (string?)before?["locale"] ?? (string?)create["locale"] ?? "";
-            step["fields"] = FieldsOf(id, entry, createFields, before?["fields"] as JsonObject, "create", createLocale);
-            var createStep = KeepUnknown(step, before);
+            var originalWrites = originals.ContainsKey(id) && originalSetsByEntry.TryGetValue(id, out var originalForEntry) ? originalForEntry : [];
             var sets = new List<JsonObject>();
+            var synthetic = new List<JsonObject>();
+            void RegisterSet(JsonObject finalSet, JsonObject? original, string setLocale)
+            {
+                setOwners[finalSet] = id;
+                if (original is not null)
+                {
+                    originalOf[finalSet] = original;
+                    setForOriginal[original] = finalSet;
+                }
+                sets.Add(finalSet);
+            }
+            JsonObject NewSet(JsonObject? original, string setLocale)
+            {
+                var setStep = new JsonObject
+                {
+                    ["set"] = original?["set"]?.DeepClone() ?? (key is null ? JsonValue.Create(id) : new JsonObject { ["$key"] = key }),
+                };
+                if (original is null || original.ContainsKey("locale"))
+                {
+                    setStep["locale"] = setLocale;
+                }
+                setStep["fields"] = new JsonObject();
+                return setStep;
+            }
+            string LocaleOf(JsonObject originalSet) => (string?)originalSet["locale"] ?? createLocale;
+
+            var createWriter = new FieldWriter(step, originals.ContainsKey(id) ? before?["fields"] as JsonObject ?? new JsonObject() : null, "create");
+            var createWriters = new List<FieldWriter> { createWriter };
+            var createSetWriters = new List<(JsonObject Original, JsonObject Step, FieldWriter Writer)>();
+            foreach (var originalSet in originalWrites.Where(s => string.Equals(LocaleOf(s), createLocale, StringComparison.OrdinalIgnoreCase)))
+            {
+                var setStep = NewSet(originalSet, createLocale);
+                var writer = new FieldWriter(setStep, originalSet["fields"] as JsonObject ?? new JsonObject(), "set:" + createLocale);
+                createSetWriters.Add((originalSet, setStep, writer));
+                createWriters.Add(writer);
+            }
+            FillFields(id, entry, createLocale, (JsonObject)create["fields"]!, createWriters, createWriter);
+            var createStep = KeepUnknown(step, before);
+            creates[id] = createStep;
+            foreach (var (originalSet, setStep, _) in createSetWriters)
+            {
+                RegisterSet(KeepUnknown(setStep, originalSet), originalSet, createLocale);
+            }
             foreach (var set in entry.Steps.Skip(1))
             {
                 var setLocale = (string)set["locale"]!;
-                var beforeSet = originalSets.GetValueOrDefault((id, setLocale));
-                var setStep = KeepUnknown(new JsonObject
+                var hostFields = (JsonObject)set["fields"]!;
+                var localeOriginals = originalWrites.Where(s => string.Equals(LocaleOf(s), setLocale, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (localeOriginals.Count > 0)
                 {
-                    // The plan's own way of naming the entry, when it had a set step for this locale.
-                    ["set"] = beforeSet?["set"]?.DeepClone() ?? (key is null ? JsonValue.Create(id) : new JsonObject { ["$key"] = key }),
-                    ["locale"] = setLocale,
-                    ["fields"] = FieldsOf(id, entry, (JsonObject)set["fields"]!, beforeSet?["fields"] as JsonObject, "set:" + setLocale, setLocale),
-                }, beforeSet);
-                sets.Add(setStep);
-                setsByLocale[(id, setLocale)] = setStep;
-                setOwners[setStep] = id;
-                if (beforeSet is not null)
+                    var writers = new List<(JsonObject Original, JsonObject Step, FieldWriter Writer)>();
+                    foreach (var originalSet in localeOriginals)
+                    {
+                        var setStep = NewSet(originalSet, setLocale);
+                        writers.Add((originalSet, setStep, new FieldWriter(setStep, originalSet["fields"] as JsonObject ?? new JsonObject(), "set:" + setLocale)));
+                    }
+                    FillFields(id, entry, setLocale, hostFields, [.. writers.Select(w => w.Writer)], writers[^1].Writer);
+                    foreach (var (originalSet, setStep, _) in writers)
+                    {
+                        RegisterSet(KeepUnknown(setStep, originalSet), originalSet, setLocale);
+                    }
+                }
+                else
                 {
-                    originalOf[setStep] = beforeSet;
+                    var setStep = NewSet(null, setLocale);
+                    var writer = new FieldWriter(setStep, null, "set:" + setLocale);
+                    FillFields(id, entry, setLocale, hostFields, [writer], writer);
+                    var finalSet = KeepUnknown(setStep, null);
+                    setOwners[finalSet] = id;
+                    synthetic.Add(finalSet);
+                    sets.Add(finalSet);
                 }
             }
-            creates[id] = createStep;
+            syntheticSetsById[id] = synthetic;
             setsById[id] = sets;
             return (createStep, sets);
         }
@@ -571,7 +549,7 @@ internal static class PlanMerge
         // step the plan has for one too. Where none does, a set step of its own says it.
         var replaced = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         var assetSteps = new List<JsonObject>();
-        foreach (var (asset, own) in assetVisibility)
+        foreach (var (asset, own) in images.Visibility)
         {
             var said = steps.Where(s => s["visibility"] is not null && string.Equals(EntryOf(s), asset, StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (var step in said)
@@ -706,13 +684,13 @@ internal static class PlanMerge
         }
         var sequence = new List<object>();
         var placed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var emittedSets = new HashSet<(string Entry, string Locale)>();
+        var emitted = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
         var heldSets = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
-        void EmitSet(JsonObject setStep)
+        void Emit(JsonObject step)
         {
-            if (emittedSets.Add((setOwners[setStep], (string)setStep["locale"]!)))
+            if (emitted.Add(step))
             {
-                sequence.Add(setStep);
+                sequence.Add(step);
             }
         }
         foreach (var step in steps)
@@ -727,25 +705,27 @@ internal static class PlanMerge
                 if (placed.Add(entry))
                 {
                     sequence.Add(entry);
-                    var heldForCreate = heldSets.GetValueOrDefault(entry);
-                    foreach (var setStep in setsById[entry])
+                    if (heldSets.TryGetValue(entry, out var heldForCreate))
                     {
-                        var setLocale = (string)setStep["locale"]!;
-                        if (!originalSets.ContainsKey((entry, setLocale)) || heldForCreate?.Contains(setStep) == true)
+                        foreach (var heldSet in heldForCreate)
                         {
-                            EmitSet(setStep);
+                            Emit(heldSet);
                         }
+                    }
+                    foreach (var synthetic in syntheticSetsById.GetValueOrDefault(entry) ?? [])
+                    {
+                        Emit(synthetic);
                     }
                 }
                 continue;
             }
             if (step["set"] is not null && entry is not null && exported.Contains(entry) && originals.ContainsKey(entry))
             {
-                if ((string?)step["locale"] is { } setLocale && setsByLocale.TryGetValue((entry, setLocale), out var setStep))
+                if (setForOriginal.TryGetValue(step, out var built))
                 {
                     if (placed.Contains(entry))
                     {
-                        EmitSet(setStep);
+                        Emit(built);
                     }
                     else
                     {
@@ -753,14 +733,12 @@ internal static class PlanMerge
                         {
                             heldSets[entry] = heldForEntry = [];
                         }
-                        if (!heldForEntry.Contains(setStep))
+                        if (!heldForEntry.Contains(built))
                         {
-                            heldForEntry.Add(setStep);
+                            heldForEntry.Add(built);
                         }
                     }
                 }
-                // A second set step of the same entry and locale, or one whose locale the entry no longer has, is written
-                // with the entry or left out.
                 continue;
             }
             if (entry is not null && (step["create"] is not null || step["set"] is not null) && (exported.Contains(entry) || gone.Contains(entry)))
@@ -775,7 +753,7 @@ internal static class PlanMerge
             sequence.Add(id);
             foreach (var setStep in setsById[id])
             {
-                EmitSet(setStep);
+                Emit(setStep);
             }
         }
 
@@ -798,20 +776,18 @@ internal static class PlanMerge
         // A set step never comes before its entry's create step.
         void NormalizeSets()
         {
-            foreach (var setStep in sequence.OfType<JsonObject>().ToList())
+            foreach (var owner in sequence.OfType<JsonObject>().Where(setOwners.ContainsKey).Select(s => setOwners[s]).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
             {
-                if (!setOwners.TryGetValue(setStep, out var owner) || setStep is null)
-                {
-                    continue;
-                }
                 var createAt = sequence.FindIndex(item => item is string id && string.Equals(id, owner, StringComparison.OrdinalIgnoreCase));
-                var setAt = sequence.IndexOf(setStep);
-                if (createAt >= 0 && setAt >= 0 && setAt < createAt)
-                {
-                    sequence.RemoveAt(setAt);
-                    createAt = sequence.FindIndex(item => item is string id && string.Equals(id, owner, StringComparison.OrdinalIgnoreCase));
-                    sequence.Insert(createAt + 1, setStep);
-                }
+                if (createAt < 0) continue;
+                var moved = new List<(int At, JsonObject Step)>();
+                for (var i = 0; i < createAt; i++)
+                    if (sequence[i] is JsonObject step && setOwners.TryGetValue(step, out var stepOwner) && string.Equals(stepOwner, owner, StringComparison.OrdinalIgnoreCase))
+                        moved.Add((i, step));
+                if (moved.Count == 0) continue;
+                foreach (var (at, _) in moved.OrderByDescending(m => m.At)) sequence.RemoveAt(at);
+                createAt = sequence.FindIndex(item => item is string id && string.Equals(id, owner, StringComparison.OrdinalIgnoreCase));
+                sequence.InsertRange(createAt + 1, moved.Select(m => (object)m.Step));
             }
         }
 
@@ -833,332 +809,17 @@ internal static class PlanMerge
         }
         NormalizeSets();
 
-        // The assets the plan makes with $asset: an edit to one goes into the last $asset value that sets its field (in its
-        // locale, after renamed keys), or the image gets a step of its own when an $asset value cannot say the change.
+        // The images the plan makes with $asset: an edit to one is written into its values, or it gets a step of its own.
         var converted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        async Task<List<string>> AssetIdsOfNodeAsync(JsonObject node)
-        {
-            switch (node["$asset"])
-            {
-                case JsonValue scalar when scalar.GetValueKind() == JsonValueKind.String && scalar.GetValue<string>() is { } assetText:
-                    if (assetText.Length > 1 && assetText[0] == '@')
-                    {
-                        if (!madeBy.TryGetValue(assetText, out var ids))
-                        {
-                            ids = madeBy[assetText] = [.. (await ReferenceShasAsync(assetText, ct).ConfigureAwait(false)).Select(sha => DeterministicIds.Create(ns, "asset:" + sha).ToString())];
-                        }
-                        return ids;
-                    }
-                    if (assetText.Length == 64 && assetText.All(char.IsAsciiHexDigit))
-                    {
-                        return [DeterministicIds.Create(ns, "asset:" + assetText.ToLowerInvariant()).ToString()];
-                    }
-                    break;
-                case JsonObject blob when (string?)blob["sha256"] is { Length: 64 } hash && hash.All(char.IsAsciiHexDigit):
-                    return [DeterministicIds.Create(ns, "asset:" + hash.ToLowerInvariant()).ToString()];
-            }
-            return [];
-        }
-        async Task<string?> ShaOfNodeAsync(JsonObject node, string asset)
-        {
-            switch (node["$asset"])
-            {
-                case JsonValue scalar when scalar.GetValueKind() == JsonValueKind.String && scalar.GetValue<string>() is { } assetText:
-                    if (assetText.Length > 1 && assetText[0] == '@')
-                    {
-                        var shas = await ReferenceShasAsync(assetText, ct).ConfigureAwait(false);
-                        return shas.FirstOrDefault(sha => string.Equals(DeterministicIds.Create(ns, "asset:" + sha).ToString(), asset, StringComparison.OrdinalIgnoreCase));
-                    }
-                    if (assetText.Length == 64 && assetText.All(char.IsAsciiHexDigit))
-                    {
-                        return assetText.ToLowerInvariant();
-                    }
-                    break;
-                case JsonObject blob when (string?)blob["sha256"] is { Length: 64 } hash && hash.All(char.IsAsciiHexDigit):
-                    return hash.ToLowerInvariant();
-            }
-            return null;
-        }
-        static string CanonicalAssetField(Manifest.ManifestType type, string key)
-        {
-            var end = key.IndexOfAny(['.', '[']);
-            var head = end < 0 ? key : key[..end];
-            if (type.Fields.Any(f => f.Key == head))
-            {
-                return key;
-            }
-            var renamed = type.Fields.FirstOrDefault(f => f.RenamedFrom?.Contains(head) == true);
-            return renamed is null ? key : renamed.Key + key[head.Length..];
-        }
-
-        async Task<int> SyncAssetFieldsAsync(string asset, JsonObject read)
-        {
-            if (originals.ContainsKey(asset) || converted.Contains(asset))
-            {
-                return 0;
-            }
-            var type = export.Schema.Types.FirstOrDefault(t => t.Key == (string?)read["type"]);
-            if (type is null)
-            {
-                return 0;
-            }
-            var expandDefault = export.Schema.Sites.FirstOrDefault()?.DefaultLocale ?? "en";
-            var readLocale = Text(read["locale"]) ?? expandDefault;
-            var computedFields = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-            var fieldsAt = new Dictionary<string, JsonObject?>(StringComparer.Ordinal);
-            async Task<JsonObject?> FieldsAtAsync(string locale)
-            {
-                if (fieldsAt.TryGetValue(locale, out var known))
-                {
-                    return known;
-                }
-                JsonObject? fields;
-                if (locale == readLocale)
-                {
-                    fields = PlanExport.Fields(read["fields"] as JsonObject, export.Schema, type, computedFields, null, [], export.ReferenceNodes);
-                }
-                else if (read["sys"]?["locales"] is JsonArray locales && locales.Any(l => (string?)l == locale))
-                {
-                    try
-                    {
-                        var localeRead = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = asset, ["locale"] = locale }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
-                        fields = PlanExport.Fields(localeRead["fields"] as JsonObject, export.Schema, type, computedFields, null, [], export.ReferenceNodes);
-                    }
-                    catch (CliProblemException e) when (e.Problem.Code == "not_found")
-                    {
-                        fields = null;
-                    }
-                }
-                else
-                {
-                    fields = null;
-                }
-                fieldsAt[locale] = fields;
-                return fields;
-            }
-            var occurrences = new List<AssetOccurrence>();
-            foreach (var step in Projected())
-            {
-                if (step["fields"] is not JsonObject fieldsNode)
-                {
-                    continue;
-                }
-                var stepLocale = Text(step["locale"]) ?? expandDefault;
-                foreach (var node in AssetNodesInOrder(fieldsNode))
-                {
-                    var ids = await AssetIdsOfNodeAsync(node).ConfigureAwait(false);
-                    if (!ids.Contains(asset, StringComparer.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-                    var map = new Dictionary<string, (string RawKey, JsonNode? Value)>(StringComparer.Ordinal);
-                    foreach (var (rawKey, value) in node)
-                    {
-                        if (rawKey is "$asset" or "type")
-                        {
-                            continue;
-                        }
-                        var canonical = CanonicalAssetField(type, rawKey);
-                        if (!map.ContainsKey(canonical))
-                        {
-                            map[canonical] = (rawKey, value);
-                        }
-                    }
-                    occurrences.Add(new AssetOccurrence(step, node, stepLocale, map));
-                }
-            }
-            if (occurrences.Count == 0)
-            {
-                return 0;
-            }
-
-            var defaultFields = await FieldsAtAsync(readLocale).ConfigureAwait(false);
-            var last = occurrences[^1];
-            var blob = defaultFields?["blob"] as JsonObject;
-            var expectedSha = await ShaOfNodeAsync(last.Node, asset).ConfigureAwait(false);
-            var blobSame = blob is not null
-                && string.Equals((string?)blob["sha256"], expectedSha, StringComparison.OrdinalIgnoreCase)
-                && blob["focalPoint"] is null;
-            if (!blobSame)
-            {
-                return 2;
-            }
-
-            var hasVariants = type.Fields.Any(f => f.Localized);
-            var localesToCheck = new HashSet<string>(StringComparer.Ordinal) { readLocale };
-            if (hasVariants)
-            {
-                foreach (var locale in read["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null) ?? [])
-                {
-                    localesToCheck.Add(locale!);
-                }
-                foreach (var occurrence in occurrences)
-                {
-                    localesToCheck.Add(occurrence.Locale);
-                }
-            }
-            var storedFields = new Dictionary<string, JsonObject?>(StringComparer.Ordinal);
-            foreach (var locale in localesToCheck)
-            {
-                storedFields[locale] = await FieldsAtAsync(locale).ConfigureAwait(false);
-            }
-            var changes = new List<(Manifest.ManifestField Field, JsonNode? Stored, JsonObject Target, string RawKey, JsonNode? Before, bool HasBefore)>();
-            var unsayable = false;
-            foreach (var field in type.Fields)
-            {
-                if (computedFields.Contains(field.Key) || field.Key == "blob")
-                {
-                    continue;
-                }
-                var localized = hasVariants && field.Localized;
-                IEnumerable<string?> fieldLocales = localized ? [.. localesToCheck] : [null];
-                foreach (var fieldLocale in fieldLocales)
-                {
-                    AssetOccurrence? setter = null;
-                    foreach (var occurrence in occurrences)
-                    {
-                        if (!occurrence.Fields.ContainsKey(field.Key) || (localized && !string.Equals(occurrence.Locale, fieldLocale, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            continue;
-                        }
-                        setter = occurrence;
-                    }
-                    var storedHere = fieldLocale is null ? defaultFields : storedFields.GetValueOrDefault(fieldLocale);
-                    JsonNode? storedValue = storedHere?.TryGetPropertyValue(field.Key, out var storedNode) == true ? storedNode : null;
-                    var planValue = setter is not null ? setter.Fields[field.Key].Value : PlanValues.Fill(field);
-                    if (mapper.Same(storedValue, planValue, true, field))
-                    {
-                        continue;
-                    }
-                    if (field.Key == "type" || field.Key.StartsWith('$') || Walk(storedValue).OfType<JsonValue>().Any(value =>
-                        value.GetValueKind() == JsonValueKind.String
-                        && value.GetValue<string>() is { } reference && !string.Equals(reference, asset, StringComparison.OrdinalIgnoreCase)
-                        && assetValues.ContainsKey(reference) && !keyOf.ContainsKey(reference)))
-                    {
-                        unsayable = true;
-                        break;
-                    }
-                    AssetOccurrence? target;
-                    string rawKey;
-                    if (setter is not null)
-                    {
-                        target = setter;
-                        rawKey = setter.Fields[field.Key].RawKey;
-                    }
-                    else if (localized)
-                    {
-                        target = occurrences.LastOrDefault(o => string.Equals(o.Locale, fieldLocale, StringComparison.OrdinalIgnoreCase));
-                        rawKey = field.Key;
-                    }
-                    else
-                    {
-                        target = occurrences[^1];
-                        rawKey = field.Key;
-                    }
-                    if (target is null)
-                    {
-                        unsayable = true;
-                        break;
-                    }
-                    var hasBefore = target.Node.TryGetPropertyValue(rawKey, out var beforeNode);
-                    changes.Add((field, storedValue, target.Node, rawKey, beforeNode, hasBefore));
-                }
-                if (unsayable)
-                {
-                    break;
-                }
-            }
-            if (unsayable)
-            {
-                return 2;
-            }
-            foreach (var change in changes)
-            {
-                change.Target[change.RawKey] = mapper.MapField(change.Stored, change.Before, change.HasBefore, change.Field, $"{asset}.{change.Field.Key}");
-            }
-            return changes.Count == 0 ? 0 : 1;
-        }
-
-        async Task RewriteReferencesAsync(JsonObject fields, string asset, string key)
-        {
-            var stack = new Stack<(JsonNode? Node, Action<JsonNode?> Set)>();
-            foreach (var (name, value) in fields.ToList())
-            {
-                var property = name;
-                stack.Push((value, node => fields[property] = node));
-            }
-            while (stack.TryPop(out var current))
-            {
-                if (current.Node is JsonObject assetNode && assetNode.ContainsKey("$asset"))
-                {
-                    var ids = await AssetIdsOfNodeAsync(assetNode).ConfigureAwait(false);
-                    if (ids.Contains(asset, StringComparer.OrdinalIgnoreCase))
-                    {
-                        current.Set(new JsonObject { ["$key"] = key });
-                    }
-                    continue;
-                }
-                if (current.Node is JsonObject obj)
-                {
-                    foreach (var (name, child) in obj.ToList())
-                    {
-                        var property = name;
-                        stack.Push((child, node => obj[property] = node));
-                    }
-                }
-                else if (current.Node is JsonArray array)
-                {
-                    for (var i = 0; i < array.Count; i++)
-                    {
-                        var index = i;
-                        stack.Push((array[index], node => array[index] = node));
-                    }
-                }
-            }
-        }
-
         async Task ConvertAssetAsync(string asset, bool rewriteReferences)
         {
             if (!converted.Add(asset))
             {
                 return;
             }
-            // An $asset value named a file in the plan folder: the image's own step keeps that reference instead of
-            // downloading a copy of the same blob under another name.
-            string? planFile = null;
-            if (assetValues.TryGetValue(asset, out var originalValues))
-            {
-                foreach (var value in originalValues)
-                {
-                    if (Text(value["$asset"]) is { Length: > 1 } text && text[0] == '@'
-                        && (await ReferenceShasAsync(text, ct).ConfigureAwait(false)).Any(sha => string.Equals(DeterministicIds.Create(ns, "asset:" + sha).ToString(), asset, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        planFile = text;
-                        break;
-                    }
-                }
-            }
-            assetValues.Remove(asset);
-            assetVisibility.Remove(asset);
-            var storedBlob = ((assetReads.GetValueOrDefault(asset)?["fields"] as JsonObject)?["blob"] as JsonObject);
-            var downloaded = Text(storedBlob?["sha256"]) is { Length: >= 8 } storedSha
-                ? $"files/{storedSha[..8]}-{PlanExport.LocalName(Text(storedBlob?["name"]) ?? "file")}"
-                : null;
-            var downloadedExisted = downloaded is not null && File.Exists(Path.Combine(folder, downloaded));
-            var sub = await PlanExport.CollectAsync(connection, [asset], [], null, false, folder, null, publishedAt, ct).ConfigureAwait(false);
-            if (!sub.Entries.TryGetValue(asset, out var entry))
-            {
-                return;
-            }
-            if (planFile is not null && entry.Steps[0]["fields"] is JsonObject createdFields && createdFields["blob"] is JsonObject createdBlob && createdBlob["$blob"] is not null)
-            {
-                createdBlob["$blob"] = planFile;
-                if (downloaded is not null && !downloadedExisted)
-                {
-                    File.Delete(Path.Combine(folder, downloaded));
-                }
-            }
-            export.ReferenceNodes.UnionWith(sub.ReferenceNodes);
+            var own = await images.OwnEntryAsync(asset, Projected(), publishedAt).ConfigureAwait(false);
+            images.Forget(asset);
+            var entry = own.Entry;
             export.Entries[asset] = entry;
             var key = keyOf.GetValueOrDefault(asset);
             if (key is null)
@@ -1177,27 +838,21 @@ internal static class PlanMerge
                 }
             }
             var unit = await BuildUnitAsync(asset, entry).ConfigureAwait(false);
+            images.KeepUnreadFields(own, unit.Create, unit.Sets, (string?)entry.Steps[0]["locale"] ?? "");
             placed.Add(asset);
             sequence.Add(asset);
             foreach (var setStep in unit.Sets)
             {
-                EmitSet(setStep);
+                Emit(setStep);
             }
             if (rewriteReferences)
             {
-                foreach (var step in Projected())
-                {
-                    if (step["fields"] is JsonObject fieldsNode)
-                    {
-                        await RewriteReferencesAsync(fieldsNode, asset, key).ConfigureAwait(false);
-                    }
-                }
+                await images.RewriteAssetUsesAsync(Projected(), asset, key).ConfigureAwait(false);
             }
         }
-
-        foreach (var asset in assetValues.Keys.ToList())
+        foreach (var asset in images.Values.Keys.ToList())
         {
-            if (assetReads.TryGetValue(asset, out var read) && await SyncAssetFieldsAsync(asset, read).ConfigureAwait(false) == 2)
+            if (images.Reads.ContainsKey(asset) && await images.SyncFieldsAsync(asset, Projected()).ConfigureAwait(false))
             {
                 await ConvertAssetAsync(asset, rewriteReferences: true).ConfigureAwait(false);
             }
@@ -1205,7 +860,7 @@ internal static class PlanMerge
 
         // Which of those assets a step of the plan makes, or names as it names any other entry. A step about one counts for what
         // its fields hold once something makes the asset it is about.
-        bool About(JsonObject step) => step["set"] is not null && Target(step["set"]) is { } target && assetValues.ContainsKey(target);
+        bool About(JsonObject step) => step["set"] is not null && Target(step["set"]) is { } target && images.Values.ContainsKey(target);
         var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Count(JsonObject step)
         {
@@ -1224,7 +879,7 @@ internal static class PlanMerge
                 {
                     // A file of the plan's, or the hash of one the host has, in either case.
                     var from = file.GetValue<string>();
-                    made.UnionWith(madeBy.TryGetValue(from, out var ids) ? ids : [DeterministicIds.Create(ns, "asset:" + from.ToLowerInvariant()).ToString()]);
+                    made.UnionWith(images.MadeBy.TryGetValue(from, out var ids) ? ids : [DeterministicIds.Create(ns, "asset:" + from.ToLowerInvariant()).ToString()]);
                 }
             }
         }
@@ -1241,8 +896,8 @@ internal static class PlanMerge
             }
             // An image the plan makes only with $asset that nothing uses or names any more is exported as its own entry, so
             // the first export adds its step.
-            var freed = assetValues.Keys.Where(asset => !converted.Contains(asset) && !made.Contains(asset) && !originals.ContainsKey(asset)
-                && export.Skipped.Contains(asset) && assetReads.ContainsKey(asset)).ToList();
+            var freed = images.Values.Keys.Where(asset => !converted.Contains(asset) && !made.Contains(asset) && !originals.ContainsKey(asset)
+                && export.Skipped.Contains(asset) && images.Reads.ContainsKey(asset)).ToList();
             if (freed.Count == 0)
             {
                 break;
@@ -1440,42 +1095,6 @@ internal static class PlanMerge
         return (header.ToString(), lines.Skip(i).Any(l => l.TrimStart().StartsWith('#')));
     }
 
-    /// <summary>The <c>$asset</c> values in a value, in document order, each as its own value (an asset's other fields aren't looked into).</summary>
-    private static IEnumerable<JsonObject> AssetNodesInOrder(JsonNode? node)
-    {
-        var pending = new Stack<JsonNode?>([node]);
-        while (pending.TryPop(out var current))
-        {
-            switch (current)
-            {
-                case JsonObject o when o.ContainsKey("$asset"):
-                    yield return o;
-                    break;
-                case JsonObject o:
-                {
-                    var children = o.Select(p => p.Value).ToList();
-                    for (var i = children.Count - 1; i >= 0; i--)
-                    {
-                        if (children[i] is not null)
-                        {
-                            pending.Push(children[i]);
-                        }
-                    }
-                    break;
-                }
-                case JsonArray a:
-                    for (var i = a.Count - 1; i >= 0; i--)
-                    {
-                        if (a[i] is not null)
-                        {
-                            pending.Push(a[i]);
-                        }
-                    }
-                    break;
-            }
-        }
-    }
-
     /// <summary>A route path as the domain core normalises it: a leading slash, no trailing slash except the root, no query or fragment, no empty, dot or dotdot segment.</summary>
     private static string? NormalizePath(string path)
     {
@@ -1528,7 +1147,7 @@ internal static class PlanMerge
     }
 
     /// <summary>A local file's SHA-256, and the one the host stored it as when it changed the bytes (a location stripped).</summary>
-    private static async Task<List<string>> ShasAsync(Connection connection, string path, CancellationToken ct)
+    internal static async Task<List<string>> ShasAsync(Connection connection, string path, CancellationToken ct)
     {
         string sha;
         await using (var file = File.OpenRead(path))
@@ -1591,9 +1210,15 @@ internal static class PlanMerge
 
     private static string? Text(JsonNode? node) => node is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
 
-    /// <summary>One <c>$asset</c> value for an asset in the plan, with the step and locale it stands in and the fields it sets by canonical key.</summary>
-    private sealed record AssetOccurrence(JsonObject Step, JsonObject Node, string Locale, Dictionary<string, (string RawKey, JsonNode? Value)> Fields);
+    /// <summary>One step's fields being written again, against the fields it wrote before.</summary>
+    private sealed class FieldWriter(JsonObject step, JsonObject? before, string name)
+    {
+        public JsonObject Step { get; } = step;
 
+        public JsonObject? Before { get; } = before;
+
+        public string Name { get; } = name;
+    }
 }
 
 /// <summary>

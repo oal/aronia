@@ -705,14 +705,18 @@ publish: true
   selection names or finds it; one the host can't read keeps what the plan says, with a warning). An edit to such an
   image's fields goes into the last `$asset` value that sets that field in its locale, after renamed keys, as applying
   counts the values; when no value sets the field, into the last `$asset` value of the file (in that locale for a
-  localized field). A change an `$asset` value can't say (the blob file or its focal point changed, a field named `type`
-  or starting with `$`, a localized value in a locale no `$asset` value of the file stands in, or a reference to an asset
-  the plan makes only with `$asset`) gives the image a `create` step of its own, with its locale `set` steps and the
-  plan's own `$blob` file where one names the same bytes; its uses become `$key` references and its visibility goes on
-  its create step. An image whose fields agree with its `$asset` values leaves every `$asset` value as it was written.
-  An asset the plan makes with `$asset` that no step makes or uses any more goes, with a warning, on its `set` step;
-  when the image still exists on the host and the selection covers it, the same export adds its create step instead, so
-  the plan says what the site has. Each `$asset` value stays as its own step and field wrote it, with its reference form
+  localized field). A renamed blob goes into the last value's `name` where its form is `{ sha256, name }` (compared with
+  the name applying the value gives: the form's name or the uploaded blob's); a form without a name gives the image a
+  step of its own. A field the host leaves out of its answer is left as the plan wrote it, and goes into that step with
+  a warning naming the field when one is made. A change an `$asset` value can't say (the blob's file, focal point or name
+  changed where the value has no name, a field named `type` or starting with `$`, a localized value in a locale no
+  `$asset` value of the file stands in, or a reference to an asset the plan makes only with `$asset`) gives the image a
+  `create` step of its own, with its locale `set` steps; its `$blob` file is reused only when its SHA is the stored
+  blob's, decided before any download, published or unpublished alike. Its uses become `$key` references and its
+  visibility goes on its create step. An image whose fields agree with its `$asset` values leaves every `$asset` value
+  as it was written. An asset the plan makes with `$asset` that no step makes or uses any more goes, with a warning, on
+  its `set` step; when the image still exists on the host and the selection covers it, the same export adds its create
+  step instead, so the plan says what the site has. Each `$asset` value stays as its own step and field wrote it, with its reference form
   (`@files/…`, a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A value that moved to another field, or a new
   reference to the asset in an exported entry, gets the first `$asset` value the plan wrote for that asset, in step
   order. References to the plan's entries are `{ $key }`, and an asset the
@@ -769,13 +773,16 @@ publish: true
   grant, one that exists only in an open changeset `entries.find` doesn't show, and one whose deletion left no trace.
   Export also reads `access.mine` to give the reason. Steps keep their place, `set` steps included; a new `set` step of
   an entry that has steps in the plan goes right after its `create` step, and a `set` step never stands before its
-  entry's `create` step (one the plan put there moves after it). New entries go at the end, and siblings' create steps
+  entry's `create` step (one the plan put there moves after it). Several `set` steps for one entry and locale whose
+  values together (later wins, field by field) are what the site has each stay as written, comments included; when a
+  field changed, the last step that sets it gets the change and the others stay as they are. A `set` step in the create
+  step's own locale follows the same rule. New entries go at the end, and siblings' create steps
   swap places so a fresh database gets the tree's order. A YAML plan's unchanged steps are written back as they were (comments,
   flow style, quoting), and a changed step is written again under the comments before it (comments inside it are
   dropped, and a warning says so); a plan whose steps' text can't be split item by item is written whole, keeping only
   its leading comments. A step written again keeps the properties the CLI doesn't know (a newer host's), in `parent` and
-  beside a reference's `$key` too. Where the step or the value that had one isn't written again (a `set` step folded into
-  the create step, say), a warning names its place as a JSON Pointer into the plan as it was. A plan left
+  beside a reference's `$key` too. Where the step or the value that had one isn't written again (a removed step, say), a
+  warning names its place as a JSON Pointer into the plan as it was. A plan left
   with no steps gets `steps: []`. A target's id is read as a GUID however it is written. Export reads the file itself, so
   it first checks the values it reads: `namespace`, `steps` (a list; a bare `steps:` is refused), each step, its `create`,
   `key`, `id`, `locale`, targets and `fields`, and the `$asset`, `$markdown` and `$html` values in the fields. A wrong

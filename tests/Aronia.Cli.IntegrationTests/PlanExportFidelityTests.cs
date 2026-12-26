@@ -555,15 +555,11 @@ public sealed class PlanExportFidelityTests
             + "  - set: { $key: aaa }\n    locale: nb\n    fields: { heading: A }\n    second: 4\n"));
         var exported = (await cli.RunAsync("export", "--into", file)).Ok();
         var yaml = await File.ReadAllTextAsync(file, Ct);
-        foreach (var kept in new[] { "colour: red", "near: x", "deep: 2", "stays: 3", "extra: 5" })
+        foreach (var kept in new[] { "colour: red", "near: x", "folded: 1", "deep: 2", "stays: 3", "second: 4", "extra: 5" })
         {
             Assert.Contains(kept, yaml, StringComparison.Ordinal);
         }
-        var warning = Assert.Single(exported.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!), w => w.Contains("this CLI doesn't know", StringComparison.Ordinal));
-        Assert.Contains("/steps/5/folded", warning, StringComparison.Ordinal);
-        Assert.Contains("/steps/8/second", warning, StringComparison.Ordinal);
-        Assert.DoesNotContain("colour", warning, StringComparison.Ordinal);
-        Assert.DoesNotContain("near", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(exported.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains("this CLI doesn't know", StringComparison.Ordinal));
     }
 
     private static string Article(string key, string hero) =>
@@ -2077,12 +2073,19 @@ public sealed class PlanExportFidelityTests
         var assetId = (string)(await GetAsync(cli, Id("art")))["fields"]!["hero"]!["id"]!;
         Assert.Equal("Second", (string?)(await GetAsync(cli, assetId))["fields"]!["alt"]);
 
+        var before = await File.ReadAllTextAsync(plan, Ct);
         (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
         var exported = await ReadPlanAsync(plan);
-        var step = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art");
-        Assert.Equal("Second", (string?)step["fields"]!["hero"]!["alt"]);
+        var steps = exported["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var step = steps.Single(s => (string?)s["key"] == "art");
+        var setStep = steps.Single(s => s["set"] is JsonObject set && (string?)set["$key"] == "art");
+        Assert.Equal("First", (string?)step["fields"]!["hero"]!["alt"]);
         Assert.Equal("@files/dot.png", (string?)step["fields"]!["hero"]!["$asset"]);
-        await NothingChangesAsync(cli, plan);
+        Assert.Equal("Second", (string?)setStep["fields"]!["hero"]!["alt"]);
+        var fields = (await GetAsync(cli, assetId))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(fields, (await GetAsync(cli, assetId))["fields"]!.ToJsonString());
     }
 
     private static string FidelityPlan(string model)
@@ -3263,6 +3266,574 @@ public sealed class PlanExportFidelityTests
         Assert.Equal("shared-hero", (string?)component["attrs"]!["sys"]!["ref"]!["$key"]);
         Assert.DoesNotContain(Id("shared-hero"), fields["body"]!.ToJsonString(), StringComparison.Ordinal);
         await NothingChangesAsync(cli, plan);
+    }
+
+    private sealed class HidingFields(HttpMessageHandler inner, string asset, params string[] fields) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            if (request.Method == HttpMethod.Get && request.RequestUri?.AbsolutePath.EndsWith($"/entries/{asset}", StringComparison.OrdinalIgnoreCase) == true
+                && response.IsSuccessStatusCode && response.Content.Headers.ContentType?.MediaType == "application/json")
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                if (JsonNode.Parse(body) is JsonObject json && json["fields"] is JsonObject jsonFields)
+                {
+                    foreach (var field in fields)
+                    {
+                        jsonFields.Remove(field);
+                    }
+                    response.Content = new StringContent(json.ToJsonString(), Encoding.UTF8, "application/json");
+                }
+            }
+            return response;
+        }
+    }
+
+    [Fact]
+    public async Task A_withheld_image_field_leaves_the_plan_value_alone()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var before = await File.ReadAllTextAsync(plan, Ct);
+        cli.WrapHandler = inner => new HidingFields(inner, asset, "alt");
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.True(before == await File.ReadAllTextAsync(plan, Ct), export.Out);
+        Assert.DoesNotContain(export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains("alt", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_withheld_image_field_goes_into_the_step_of_its_own_with_a_warning()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var sha = Sha(Convert.FromBase64String(Png));
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = "dot.png", ["focalPoint"] = new JsonObject { ["x"] = 0.5, ["y"] = 0.5 } } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+        cli.WrapHandler = inner => new HidingFields(inner, asset, "alt");
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var image = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        Assert.Equal("Dot", (string?)image["fields"]!["alt"]);
+        Assert.Contains(export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!), w => w.Contains("alt", StringComparison.Ordinal) && w.Contains(asset, StringComparison.Ordinal));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_renamed_blob_goes_into_an_asset_value_whose_form_has_a_name()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var sha = Sha(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: image\n    key: maker\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Maker }\n"
+            + Article("art", $$"""{ $asset: { sha256: "{{sha}}", name: "dot.png" }, alt: Dot }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = "renamed.png" } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.Equal(sha, (string?)fields["hero"]!["$asset"]!["sha256"]);
+        Assert.Equal("renamed.png", (string?)fields["hero"]!["$asset"]!["name"]);
+        Assert.Equal("Dot", (string?)fields["hero"]!["alt"]);
+        await NothingChangesAsync(cli, plan);
+        var first = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(first, await File.ReadAllTextAsync(plan, Ct));
+
+        var (to, _) = await SessionAsync(target);
+        using var toSession = to;
+        (await to.RunAsync("apply", plan)).Ok();
+        Assert.Equal("renamed.png", (string?)(await GetAsync(to, asset))["fields"]!["blob"]!["name"]);
+    }
+
+    [Fact]
+    public async Task A_renamed_blob_gives_an_asset_value_without_a_name_a_step_of_its_own()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var sha = Sha(Convert.FromBase64String(Png));
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = "renamed.png" } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var image = steps.Single(s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        Assert.Equal("renamed.png", (string?)image["fields"]!["blob"]!["name"]);
+        Assert.DoesNotContain(steps.SelectMany(s => WalkTest(s["fields"])), n => n is JsonObject o && o.ContainsKey("$asset"));
+        await NothingChangesAsync(cli, plan);
+        var first = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(first, await File.ReadAllTextAsync(plan, Ct));
+
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        File.Copy(plan, Path.Combine(toFolder, "plan.yaml"));
+        (await to.RunAsync("apply", Path.Combine(toFolder, "plan.yaml"))).Ok();
+        Assert.Equal("renamed.png", (string?)(await GetAsync(to, asset))["fields"]!["blob"]!["name"]);
+    }
+
+    [Fact]
+    public async Task A_replaced_image_does_not_reuse_the_plans_old_file()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var two = Convert.FromBase64String(Png2);
+        var twoPath = Path.Combine(folder, "files", "two.png");
+        await File.WriteAllBytesAsync(twoPath, two, Ct);
+        (await cli.RunAsync("upload", twoPath)).Ok();
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = Sha(two), ["name"] = "two.png" } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var image = steps.Single(s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        var reference = (string)image["fields"]!["blob"]!["$blob"]!;
+        Assert.True(reference.StartsWith("@files/", StringComparison.Ordinal), reference);
+        Assert.Equal(Sha(two), Sha(await File.ReadAllBytesAsync(Path.Combine(folder, reference[1..]), Ct)));
+        await NothingChangesAsync(cli, plan);
+        var first = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(first, await File.ReadAllTextAsync(plan, Ct));
+
+        var (to, _) = await SessionAsync(target);
+        using var toSession = to;
+        (await to.RunAsync("apply", plan)).Ok();
+        Assert.Equal(Sha(two), (string?)(await GetAsync(to, asset))["fields"]!["blob"]!["sha256"]);
+    }
+
+    [Fact]
+    public async Task An_unpublished_image_reuses_the_plans_file_without_downloading_it()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var sha = Sha(Convert.FromBase64String(Png));
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = "dot.png", ["focalPoint"] = new JsonObject { ["x"] = 0.5, ["y"] = 0.5 } } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+        await ConfirmedAsync(cli, "unpublish", asset);
+        cli.Requests.Clear();
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var image = steps.Single(s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        Assert.Equal("@files/dot.png", (string?)image["fields"]!["blob"]!["$blob"]);
+        Assert.DoesNotContain(cli.Requests, r => r.Contains($"/api/query/v1/assets/{asset}/", StringComparison.Ordinal));
+        Assert.DoesNotContain(export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains("isn't published", StringComparison.Ordinal));
+        await NothingChangesAsync(cli, plan);
+
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        File.Copy(plan, Path.Combine(toFolder, "plan.yaml"));
+        (await to.RunAsync("apply", Path.Combine(toFolder, "plan.yaml"))).Ok();
+        var copied = (await GetAsync(to, asset))["fields"]!["blob"]!;
+        Assert.Equal(sha, (string?)copied["sha256"]);
+        Assert.Equal(0.5, (double?)copied["focalPoint"]!["x"]);
+    }
+
+    [Fact]
+    public async Task Two_set_steps_for_one_locale_unchanged_stay_as_written()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: landingPage\n    key: art\n    site: main\n    parent: { $key: front }\n    locale: en\n    fields: { slug: art, heading: Art, summary: First }\n"
+            + "  - set: { $key: front }\n    locale: nb\n    fields: { slug: front-nb, heading: Forside }\n"
+            + "  # The Norwegian fields, first set.\n"
+            + "  - set: { $key: art }\n    locale: nb\n    fields: { slug: art-nb, heading: One }\n"
+            + "  # Then a second step for the same locale.\n"
+            + "  - set: { $key: art }\n    locale: nb\n    fields: { heading: Two }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        var fields = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(fields, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_set_step_in_the_create_steps_locale_unchanged_stays_as_written()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: landingPage\n    key: art\n    site: main\n    parent: { $key: front }\n    locale: en\n    fields: { slug: art, heading: Art, summary: First }\n"
+            + "  # The same locale, later.\n"
+            + "  - set: { $key: art }\n    locale: en\n    fields: { summary: Second }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        var fields = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(fields, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("nb")]
+    [InlineData("en")]
+    public async Task A_change_to_a_field_two_set_steps_set_goes_into_the_last_one(string locale)
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: landingPage\n    key: art\n    site: main\n    parent: { $key: front }\n    locale: en\n    fields: { slug: art, heading: Art, summary: First }\n"
+            + "  - set: { $key: front }\n    locale: nb\n    fields: { slug: front-nb, heading: Forside }\n"
+            + $"  - set: {{ $key: art }}\n    locale: {locale}\n    fields: {{ slug: art-nb, heading: One }}\n"
+            + $"  - set: {{ $key: art }}\n    locale: {locale}\n    fields: {{ heading: Two }}\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var first = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = Id("art"), ["locale"] = locale, ["set"] = new JsonObject { ["heading"] = "Edited" } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var sets = steps.Where(s => s["set"] is JsonObject set && (string?)set["$key"] == "art" && (string?)s["locale"] == locale).ToList();
+        Assert.Equal(2, sets.Count);
+        Assert.Equal("One", (string?)sets[0]["fields"]!["heading"]);
+        Assert.Equal("art-nb", (string?)sets[0]["fields"]!["slug"]);
+        Assert.Equal("Edited", (string?)sets[1]["fields"]!["heading"]);
+        Assert.False(sets[1]["fields"]!.AsObject().ContainsKey("slug"));
+        Assert.NotEqual(first, await File.ReadAllTextAsync(plan, Ct));
+        var fields = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(fields, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+    }
+
+    private sealed class DefaultImageModel : IContentModel
+    {
+        private const string Hash = "sha256:defaultimage00000000000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(ExampleModel.ManifestJson)!.AsObject();
+            manifest["types"]!.AsArray().Single(t => (string)t!["key"]! == "image")!["fields"]!.AsArray().Add(new JsonObject
+            {
+                ["key"] = "credit", ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+                ["default"] = "Photo", ["constraints"] = new JsonObject(), ["builtIn"] = false,
+            });
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, ExampleModel.Model.Types, ExampleModel.Model.Sites);
+        }
+    }
+
+    private sealed class RenamedImageModel : IContentModel
+    {
+        private const string Hash = "sha256:renamedimage00000000000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(ExampleModel.ManifestJson)!.AsObject();
+            var caption = manifest["types"]!.AsArray().Single(t => (string)t!["key"]! == "image")!["fields"]!.AsArray()
+                .OfType<JsonObject>().Single(f => (string?)f["key"] == "caption");
+            caption["renamedFrom"] = new JsonArray("oldCaption");
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, ExampleModel.Model.Types, ExampleModel.Model.Sites);
+        }
+    }
+
+    [Fact]
+    public async Task A_deleted_image_gets_no_step_of_its_own()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var text = Plan(Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }"""));
+        await File.WriteAllTextAsync(plan, text.Replace("publish: true", "  - set: " + asset + "\n    visibility: [members]\npublish: true", StringComparison.Ordinal), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+        await PostAsync(host, $"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") });
+        (await cli.RunAsync("op", "entries.update", "--input", $"{{\"entry\":\"{Id("art")}\",\"unset\":[\"hero\"]}}")).Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+        await ConfirmedAsync(cli, "delete", asset);
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var exported = await ReadPlanAsync(plan);
+        Assert.DoesNotContain(exported["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["create"] == "image");
+        Assert.DoesNotContain(exported["steps"]!.AsArray().OfType<JsonObject>(), s => (string?)s["set"] == asset);
+        Assert.Contains(export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!), w => w.Contains(asset, StringComparison.Ordinal) && w.Contains("No step of the plan", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_image_outside_the_selection_is_left_alone()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Dot }""")
+            + "  - create: article\n    key: two\n    site: main\n    fields: { slug: two, heading: two, publishedOn: 2026-01-02 }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        var sha = Sha(Convert.FromBase64String(Png));
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = "dot.png", ["focalPoint"] = new JsonObject { ["x"] = 0.5, ["y"] = 0.5 } } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+
+        (await cli.RunAsync("export", Id("two"), "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+    }
+
+    [Fact]
+    public async Task A_renamed_field_in_asset_values_is_written_under_its_plan_key()
+    {
+        await using var source = await SampleHost.StartAsync<RenamedImageModel>();
+        await using var target = await SampleHost.StartAsync<RenamedImageModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot, oldCaption: Old }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        Assert.Equal("Old", (string?)(await GetAsync(cli, asset))["fields"]!["caption"]);
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["caption"] = "New" } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.Equal("New", (string?)fields["hero"]!["oldCaption"]);
+        Assert.False(fields["hero"]!.AsObject().ContainsKey("caption"));
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        File.Copy(plan, Path.Combine(toFolder, "plan.yaml"));
+        (await to.RunAsync("apply", Path.Combine(toFolder, "plan.yaml"))).Ok();
+        Assert.Equal("New", (string?)(await GetAsync(to, asset))["fields"]!["caption"]);
+    }
+
+    [Fact]
+    public async Task An_asset_value_nested_in_a_component_rich_text_and_a_list_follows_the_image_edit()
+    {
+        await using var source = await SampleHost.StartAsync<GalleryModel>();
+        await using var target = await SampleHost.StartAsync<GalleryModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1, ["namespace"] = Namespace, ["changeset"] = new JsonObject { ["title"] = "Nested" }, ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "landingPage", ["key"] = "front", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" } },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "art", ["site"] = "main",
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = "art", ["heading"] = "Art", ["publishedOn"] = "2026-01-02",
+                        ["sections"] = new JsonArray(new JsonObject
+                        {
+                            ["type"] = "hero", ["key"] = "h1",
+                            ["fields"] = new JsonObject { ["headline"] = "H1", ["art"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "InComponent" } },
+                        }),
+                        ["body"] = new JsonObject
+                        {
+                            ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+                            ["content"] = new JsonArray(new JsonObject
+                            {
+                                ["type"] = "component",
+                                ["attrs"] = new JsonObject
+                                {
+                                    ["key"] = "q1", ["componentType"] = "quote",
+                                    ["fields"] = new JsonObject
+                                    {
+                                        ["text"] = "Q1", ["attribution"] = "By",
+                                        ["art"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "InText" },
+                                        ["extraList"] = new JsonArray(),
+                                    },
+                                },
+                            }),
+                        },
+                        ["gallery"] = new JsonArray(new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "InList" }),
+                    },
+                }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        await EditAsync(cli, asset, "alt=Edited");
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var exported = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!.AsObject();
+        var fields = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.Equal("InComponent", (string?)fields["sections"]![0]!["fields"]!["art"]!["alt"]);
+        Assert.Equal("InText", (string?)fields["body"]!["content"]![0]!["attrs"]!["fields"]!["art"]!["alt"]);
+        Assert.Equal("Edited", (string?)fields["gallery"]![0]!["alt"]);
+        Assert.All(new[] { fields["sections"]![0]!["fields"]!["art"]!, fields["body"]!["content"]![0]!["attrs"]!["fields"]!["art"]!, fields["gallery"]![0]! }, a => Assert.NotNull(a["$asset"]));
+        await NothingChangesAsync(cli, plan);
+        var before = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        File.Copy(plan, Path.Combine(toFolder, "plan.json"));
+        (await to.RunAsync("apply", Path.Combine(toFolder, "plan.json"))).Ok();
+        Assert.Equal(before, (await GetAsync(to, Id("art")))["fields"]!.ToJsonString());
+        Assert.Equal("Edited", (string?)(await GetAsync(to, asset))["fields"]!["alt"]);
+    }
+
+    [Fact]
+    public async Task A_field_cleared_on_the_site_is_written_null_in_the_asset_value()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot, caption: Note }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["alt"] = null, ["caption"] = null } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.True(fields["hero"]!.AsObject().ContainsKey("alt"));
+        Assert.Null(fields["hero"]!["alt"]);
+        Assert.True(fields["hero"]!.AsObject().ContainsKey("caption"));
+        Assert.Null(fields["hero"]!["caption"]);
+        await NothingChangesAsync(cli, plan);
+        var first = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(first, await File.ReadAllTextAsync(plan, Ct));
+    }
+
+    [Fact]
+    public async Task A_field_with_a_default_is_left_out_and_kept_on_an_own_step()
+    {
+        await using var source = await SampleHost.StartAsync<DefaultImageModel>();
+        await using var target = await SampleHost.StartAsync<DefaultImageModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        Assert.Equal("Photo", (string?)(await GetAsync(cli, asset))["fields"]!["credit"]);
+        var before = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+
+        var sha = Sha(Convert.FromBase64String(Png));
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = "dot.png", ["focalPoint"] = new JsonObject { ["x"] = 0.5, ["y"] = 0.5 } } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var image = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["create"] == "image");
+        Assert.False(image["fields"]!.AsObject().ContainsKey("credit"));
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        File.Copy(plan, Path.Combine(toFolder, "plan.yaml"));
+        (await to.RunAsync("apply", Path.Combine(toFolder, "plan.yaml"))).Ok();
+        Assert.Equal("Photo", (string?)(await GetAsync(to, asset))["fields"]!["credit"]);
+    }
+
+    [Fact]
+    public async Task The_visibility_of_an_image_that_gets_its_own_step_goes_on_its_create_step()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal + Article("art", """{ $asset: "@files/dot.png", alt: Dot }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var asset = AssetId(Convert.FromBase64String(Png));
+        await PostAsync(source, $"entries/{asset}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") });
+        var sha = Sha(Convert.FromBase64String(Png));
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = asset, ["set"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = "dot.png", ["focalPoint"] = new JsonObject { ["x"] = 0.5, ["y"] = 0.5 } } } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", asset);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var image = steps.Single(s => (string?)s["create"] == "image" && (string?)s["id"] == asset);
+        Assert.Equal("[\"members\"]", image["visibility"]!.ToJsonString());
+        Assert.DoesNotContain(steps, s => s["set"] is JsonValue value && value.TryGetValue<string>(out var targetId) && targetId == asset);
+        await NothingChangesAsync(cli, plan);
+        var (to, _) = await SessionAsync(target);
+        using var toSession = to;
+        (await to.RunAsync("apply", plan)).Ok();
+        Assert.Equal("[\"members\"]", (await GetAsync(to, asset))["sys"]!["visibility"]!.ToJsonString());
     }
 
     [Fact]
