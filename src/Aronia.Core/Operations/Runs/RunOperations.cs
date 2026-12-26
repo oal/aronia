@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Aronia.Operations.Access;
+using Aronia.Operations.Changesets;
 using Aronia.Problems;
 using Aronia.Storage;
 
@@ -22,8 +23,17 @@ public sealed record RunView(
     DateTimeOffset UpdatedAt,
     DateTimeOffset? FinishedAt)
 {
-    internal static RunView From(Actor actor, RunRow r) => new(r.Id, r.Operation, r.State,
-        new RunProgress((int?)r.Progress["done"] ?? 0, (int?)r.Progress["total"] ?? 0), r.Result, Entries.TreeCycles.Shown(actor, r.Problem), r.CancelRequested, r.CreatedAt, r.UpdatedAt, r.FinishedAt);
+    private static readonly HashSet<Guid> None = [];
+
+    internal static RunView From(Actor actor, RunRow r, IReadOnlySet<Guid>? unseen = null)
+    {
+        var hidden = unseen ?? None;
+        return new(r.Id, r.Operation, r.State,
+            new RunProgress((int?)r.Progress["done"] ?? 0, (int?)r.Progress["total"] ?? 0),
+            ChangesetAccess.ShownResult(actor, r.Result, hidden),
+            ChangesetAccess.ShownProblem(actor, r.Problem, hidden),
+            r.CancelRequested, r.CreatedAt, r.UpdatedAt, r.FinishedAt);
+    }
 }
 
 public sealed record RunList(IReadOnlyList<RunView> Items, string? Next);
@@ -72,6 +82,31 @@ public sealed record CancelRun : IOperation<RunView>
 
 internal static class Runs
 {
+    private static readonly HashSet<Guid> NoUnseen = [];
+
+    /// <summary>The view of a stored run for this actor, reading no changesets beyond the ones it names.</summary>
+    public static async ValueTask<RunView> ViewAsync(OperationContext ctx, RunRow row, CancellationToken ct)
+    {
+        if (ctx.Actor.ReadableSites is null)
+        {
+            return RunView.From(ctx.Actor, row, NoUnseen);
+        }
+        var unseen = await ChangesetAccess.UnseenAsync(ctx, ChangesetAccess.StoredChangesets(row.Result, row.Problem), ct).ConfigureAwait(false);
+        return RunView.From(ctx.Actor, row, unseen);
+    }
+
+    /// <summary>The views of stored runs for this actor: one read for all rows of a list, none for an actor who reads every site.</summary>
+    public static async ValueTask<IReadOnlyList<RunView>> ViewsAsync(OperationContext ctx, IReadOnlyList<RunRow> rows, CancellationToken ct)
+    {
+        if (ctx.Actor.ReadableSites is null)
+        {
+            return [.. rows.Select(row => RunView.From(ctx.Actor, row, NoUnseen))];
+        }
+        var ids = rows.SelectMany(row => ChangesetAccess.StoredChangesets(row.Result, row.Problem)).ToHashSet();
+        var unseen = await ChangesetAccess.UnseenAsync(ctx, ids, ct).ConfigureAwait(false);
+        return [.. rows.Select(row => RunView.From(ctx.Actor, row, unseen))];
+    }
+
     /// <summary>A run to read: the actor's own, or anyone's with <c>audit.read</c>.</summary>
     public static async ValueTask<RunRow> ReadAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
         await ctx.Session.Operations.GetRunAsync(id, ct).ConfigureAwait(false) is { } row && (IsOwn(ctx, row) || ctx.Actor.HasPermission(Permissions.AuditRead))
@@ -90,7 +125,7 @@ internal static class Runs
 internal sealed class GetRunHandler : IOperationHandler<GetRun, RunView>
 {
     public async ValueTask<RunView> Handle(GetRun op, OperationContext ctx, CancellationToken ct) =>
-        RunView.From(ctx.Actor, await Runs.ReadAsync(ctx, op.Run, ct).ConfigureAwait(false));
+        await Runs.ViewAsync(ctx, await Runs.ReadAsync(ctx, op.Run, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
 }
 
 internal sealed class ListRunsHandler : IOperationHandler<ListRuns, RunList>
@@ -102,7 +137,7 @@ internal sealed class ListRunsHandler : IOperationHandler<ListRuns, RunList>
             throw Fail.Refused(RefusedReason.MissingPermission, "Listing everyone's runs needs the permission 'audit.read'.", "List your own (leave out all).");
         }
         var rows = await ctx.Session.Operations.ListRunsAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), ct).ConfigureAwait(false);
-        return new RunList([.. rows.Select(r => RunView.From(ctx.Actor, r))], null);
+        return new RunList(await Runs.ViewsAsync(ctx, rows, ct).ConfigureAwait(false), null);
     }
 }
 
@@ -115,7 +150,7 @@ internal sealed class CancelRunHandler : IOperationHandler<CancelRun, RunView>
         {
             if (row.State == RunStates.Cancelled)
             {
-                return RunView.From(ctx.Actor, row);
+                return await Runs.ViewAsync(ctx, row, ct).ConfigureAwait(false);
             }
             throw Fail.Conflict(ConflictReason.RunFinished, $"The run has {row.State}, so it can't be cancelled.", "Read its result with runs.get.");
         }
@@ -123,6 +158,6 @@ internal sealed class CancelRunHandler : IOperationHandler<CancelRun, RunView>
             ? row with { State = RunStates.Cancelled, CancelRequested = true, UpdatedAt = ctx.Now, FinishedAt = ctx.Now }
             : row with { CancelRequested = true, UpdatedAt = ctx.Now };
         await ctx.Session.Operations.UpdateRunAsync(row, ct).ConfigureAwait(false);
-        return RunView.From(ctx.Actor, row);
+        return await Runs.ViewAsync(ctx, row, ct).ConfigureAwait(false);
     }
 }

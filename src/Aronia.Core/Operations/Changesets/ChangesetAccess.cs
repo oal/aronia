@@ -1,4 +1,8 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Json;
 using Aronia.Operations.Access;
+using Aronia.Operations.Entries;
 using Aronia.Problems;
 using Aronia.Storage;
 
@@ -58,12 +62,161 @@ internal static class ChangesetAccess
     /// <summary>Those of these changesets the actor doesn't see, in one read.</summary>
     public static async ValueTask<IReadOnlySet<Guid>> UnseenAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
-        if (ids.Count == 0 || AudienceOf(ctx.Actor) is not { } audience)
+        var asked = ids.Where(id => !ctx.SeenChangesets.Contains(id)).Distinct().ToList();
+        if (asked.Count == 0 || AudienceOf(ctx.Actor) is not { } audience)
         {
             return new HashSet<Guid>();
         }
-        var seen = await ctx.Content.GetSeenChangesetsAsync(ids, audience, ct).ConfigureAwait(false);
-        return ids.Where(id => !seen.Contains(id)).ToHashSet();
+        var seen = await ctx.Content.GetSeenChangesetsAsync(asked, audience, ct).ConfigureAwait(false);
+        return asked.Where(id => !seen.Contains(id)).ToHashSet();
+    }
+
+    /// <summary>
+    /// The changesets a stored result or problem can name: a result's <c>changeset</c> (and a run it embeds), and a
+    /// problem's changeset extension, fix input or scheduled error pointer. A stored problem may be about another changeset
+    /// than the row it is kept on.
+    /// </summary>
+    public static IReadOnlyCollection<Guid> StoredChangesets(JsonNode? result, JsonObject? problem)
+    {
+        var ids = new HashSet<Guid>();
+        CollectResult(result, ids);
+        CollectProblem(problem, ids);
+        return ids;
+    }
+
+    private static void CollectResult(JsonNode? result, HashSet<Guid> ids)
+    {
+        if (result is not JsonObject stored)
+        {
+            return;
+        }
+        if (stored["changeset"] is JsonValue value && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id))
+        {
+            ids.Add(id);
+        }
+        if (stored["run"] is JsonObject run)
+        {
+            CollectResult(run["result"], ids);
+            CollectProblem(run["problem"] as JsonObject, ids);
+        }
+    }
+
+    private static void CollectProblem(JsonObject? problem, HashSet<Guid> ids)
+    {
+        if (problem is null)
+        {
+            return;
+        }
+        if (problem["extensions"] is JsonObject extensions)
+        {
+            if (extensions["changeset"] is JsonValue value && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id))
+            {
+                ids.Add(id);
+            }
+            else if (extensions["changeset"] is JsonObject stub && stub["id"] is JsonValue stubValue && stubValue.TryGetValue<string>(out var stubText)
+                && Guid.TryParse(stubText, out var stubId))
+            {
+                ids.Add(stubId);
+            }
+            if (extensions["approvalPath"] is JsonValue pathValue && pathValue.TryGetValue<string>(out var path)
+                && path.Split('/').LastOrDefault() is { } last && Guid.TryParse(last, out var pathId))
+            {
+                ids.Add(pathId);
+            }
+        }
+        if (problem["fix"] is JsonObject fix && fix["input"] is JsonObject input && input["changeset"] is JsonValue fixValue
+            && fixValue.TryGetValue<string>(out var fixText) && Guid.TryParse(fixText, out var fixId))
+        {
+            ids.Add(fixId);
+        }
+        foreach (var error in (problem["errors"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (error["pointer"] is not JsonValue pointerValue || !pointerValue.TryGetValue<string>(out var pointer))
+            {
+                continue;
+            }
+            var segments = pointer.Split('/');
+            for (var i = 0; i < segments.Length - 1; i++)
+            {
+                if (segments[i] is "scheduled" or "changeset" && Guid.TryParse(segments[i + 1], out var named))
+                {
+                    ids.Add(named);
+                }
+            }
+        }
+    }
+
+    /// <summary>A stored result as the actor gets it: its <c>changeset</c> is null when it names one they don't see.</summary>
+    public static JsonNode? ShownResult(Actor actor, JsonNode? stored, IReadOnlySet<Guid> unseen)
+    {
+        if (stored is not JsonObject result || unseen.Count == 0 || !NamesUnseen(result, null, unseen))
+        {
+            return stored;
+        }
+        var shown = (JsonObject)result.DeepClone();
+        if (shown["changeset"] is JsonValue value && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) && unseen.Contains(id))
+        {
+            shown["changeset"] = null;
+        }
+        if (shown["run"] is JsonObject run)
+        {
+            if (run["result"] is not null)
+            {
+                run["result"] = ShownResult(actor, run["result"], unseen);
+            }
+            if (run["problem"] is JsonObject problem)
+            {
+                run["problem"] = ShownProblem(actor, problem, unseen);
+            }
+        }
+        return shown;
+    }
+
+    private static bool NamesUnseen(JsonObject result, JsonObject? problem, IReadOnlySet<Guid> unseen) =>
+        StoredChangesets(result, problem).Any(unseen.Contains);
+
+    /// <summary>
+    /// A stored problem as the actor gets it (docs/spec/09-security.md#changesets-and-sites): an entry-site problem loses
+    /// what it says of the entry, and a problem that concerns a changeset the actor doesn't see keeps only its code, reason,
+    /// title and cause, without that changeset's id, title, owner, time, site or entry.
+    /// </summary>
+    public static JsonObject? ShownProblem(Actor actor, JsonObject? stored, IReadOnlySet<Guid> unseen)
+    {
+        var shown = TreeCycles.Shown(actor, stored);
+        if (shown is null || unseen.Count == 0 || !StoredChangesets(null, shown).Any(unseen.Contains))
+        {
+            return shown;
+        }
+        var problem = shown.Deserialize(AroniaJson.Context.Problem)!;
+        var cause = problem.Extensions?["cause"] is JsonObject storedCause
+            ? new JsonObject { ["code"] = storedCause["code"]?.DeepClone(), ["reason"] = storedCause["reason"]?.DeepClone() }
+            : null;
+        var redacted = problem with
+        {
+            Detail = problem.Reason switch
+            {
+                "breaksScheduled" => "A changeset of sites you don't read would fail.",
+                "entryInAnotherChangeset" => "The entry exists only in another changeset of sites you don't read.",
+                _ => "It is about a changeset of sites you don't read.",
+            },
+            Hint = "Ask someone who reads those sites to publish, abandon or change it.",
+            Fix = null,
+            Errors = [],
+            Extensions = cause is null ? null : new JsonObject { ["cause"] = cause },
+            EntrySite = null,
+        };
+        return (JsonObject)JsonSerializer.SerializeToNode(redacted, AroniaJson.Context.Problem)!;
+    }
+
+    /// <summary><see cref="ShownProblem"/>, asking once which changesets in it the actor doesn't see; no read for an actor who reads every site.</summary>
+    public static async ValueTask<JsonObject?> ShownProblemAsync(OperationContext ctx, JsonObject? stored, CancellationToken ct)
+    {
+        if (stored is null || AudienceOf(ctx.Actor) is null)
+        {
+            return TreeCycles.Shown(ctx.Actor, stored);
+        }
+        var unseen = await UnseenAsync(ctx, StoredChangesets(null, stored), ct).ConfigureAwait(false);
+        return ShownProblem(ctx.Actor, stored, unseen);
     }
 
     /// <summary>

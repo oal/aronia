@@ -66,7 +66,7 @@ internal static class ChangesetViews
             CreatedAt = row.CreatedAt,
             UpdatedAt = row.UpdatedAt,
             PublishedAt = row.PublishedAt,
-            Failure = TreeCycles.Shown(ctx.Actor, row.Failure),
+            Failure = await ChangesetAccess.ShownProblemAsync(ctx, row.Failure, ct).ConfigureAwait(false),
             Entries = entries,
             Conflicts = entries.Sum(e => e.Parts.Sum(p => p.Conflicts.Count)),
             Review = review,
