@@ -106,6 +106,7 @@ internal sealed class PlanChecker
     private readonly PlanNames _names;
     private readonly HashSet<string> _definedKeys = new(StringComparer.Ordinal);
     private readonly PlanReport _report;
+    private readonly HashSet<string> _refusedTargets = new(StringComparer.Ordinal);
     private readonly CancellationToken _ct;
     private readonly List<(int Step, PlanPath Path, string Key)> _undefined = [];
     private readonly List<(int Step, PlanPath Path, JsonNode Value)> _written = [];
@@ -214,6 +215,8 @@ internal sealed class PlanChecker
         {
             var pointer = error.Pointer.StartsWith("/plan/", StringComparison.Ordinal) ? error.Pointer["/plan".Length..] : error.Pointer;
             Add(StepOf(pointer), pointer, "usage", "badInput", error.Message);
+            // "/steps/3/parent", of a problem at it or inside it.
+            _refusedTargets.Add(string.Join('/', pointer.Split('/').Take(4)));
         }
         if (_names.Problem is { } duplicate)
         {
@@ -988,7 +991,7 @@ internal sealed class PlanChecker
         }
         catch (ProblemException ex)
         {
-            AddProblem(index, "/set", ex);
+            AddTargetProblem(index, "/set", ex);
         }
         if (step.Fields is not { Count: > 0 })
         {
@@ -1089,7 +1092,7 @@ internal sealed class PlanChecker
         }
         if (targetError is not null)
         {
-            AddProblem(index, "/move", targetError);
+            AddTargetProblem(index, "/move", targetError);
         }
         var info = id is { } knownId ? KnownEntry(knownId) : null;
         if (info is null && id is { } missingMove && !_heads.ContainsKey(missingMove))
@@ -1130,7 +1133,7 @@ internal sealed class PlanChecker
         }
         catch (ProblemException ex)
         {
-            AddProblem(index, path, ex);
+            AddTargetProblem(index, path, ex);
         }
         if (id is not { } targetId)
         {
@@ -1245,8 +1248,17 @@ internal sealed class PlanChecker
         }
         catch (ProblemException ex)
         {
-            AddProblem(index, path, ex);
+            AddTargetProblem(index, path, ex);
             return null;
+        }
+    }
+
+    /// <summary>A target that isn't one, unless a value in it was already refused for its type.</summary>
+    private void AddTargetProblem(int index, string path, ProblemException ex)
+    {
+        if (!_refusedTargets.Contains($"/steps/{index}{path}"))
+        {
+            AddProblem(index, path, ex);
         }
     }
 

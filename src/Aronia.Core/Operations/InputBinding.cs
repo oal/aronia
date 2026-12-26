@@ -410,7 +410,7 @@ public static class InputBinding
         };
     }
 
-    private static string KindOf(JsonNode? value) => value switch
+    internal static string KindOf(JsonNode? value) => value switch
     {
         null => "null",
         JsonObject => "object",

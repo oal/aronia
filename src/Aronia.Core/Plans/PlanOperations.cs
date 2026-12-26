@@ -57,7 +57,30 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
                         $"'{unknown}' isn't a property of step {index}'s {name} (properties: {string.Join(", ", keys)})" +
                         (unknown == "locale" ? $"; locale goes beside {name}, in the step" : ""));
                 }
+                foreach (var error in WrongTypes(target, keys, $"/plan/steps/{index}/{name}", $"Step {index}'s {name}"))
+                {
+                    yield return error;
+                }
             }
+        }
+    }
+
+    /// <summary>A target is an id or an object, and what it names its entry by is a text. A <c>null</c> locale is one left out.</summary>
+    private static IEnumerable<ProblemError> WrongTypes(JsonNode? target, string[] keys, string pointer, string named)
+    {
+        if (target is JsonObject o)
+        {
+            foreach (var key in keys)
+            {
+                if (o.TryGetPropertyValue(key, out var value) && !PlanExecutor.TryString(value, out _) && (value is not null || key != "locale"))
+                {
+                    yield return new ProblemError($"{pointer}/{key}", "badInput", $"{named} {key} must be string, not {InputBinding.KindOf(value)}");
+                }
+            }
+        }
+        else if (target is not null && !PlanExecutor.TryString(target, out _))
+        {
+            yield return new ProblemError(pointer, "badInput", $"{named} must be string or object, not {InputBinding.KindOf(target)}");
         }
     }
 }
@@ -979,8 +1002,8 @@ internal static class PlanExecutor
         if (ctx.Schema.FindType(step.Create!)?.Route?.Reference?.Field is { } anchorField && step.Fields?[anchorField] is { } anchorValue)
         {
             var anchor = ResolveKeys(anchorValue.DeepClone(), IdOf, names, null);
-            if ((anchor is JsonObject reference ? (string?)reference["id"] : anchor is JsonValue text ? (string?)text : null) is { } value
-                && Guid.TryParse(value, out var anchorId) && creates.TryGetValue(anchorId, out var anchorStep))
+            // A value of another type is no dependency: the create refuses it with the field's own problem.
+            if (TryId(anchor is JsonObject reference ? reference["id"] : anchor, out var anchorId) && creates.TryGetValue(anchorId, out var anchorStep))
             {
                 yield return anchorStep;
             }
