@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:47a6c6f5f606785077ba40dab8210297
+aronia-skill-hash: sha256:947ff2dd445517d4fc51d5d8293aa7e1
 ---
 # Aronia
 
@@ -118,7 +118,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia cs schedule`: Schedule a changeset to publish at a time (changesets.schedule).
 - `aronia cs show`: Show a changeset (changesets.get): its state, entries and structural changes.
 - `aronia cs unschedule`: Take a scheduled changeset off the schedule (changesets.unschedule).
-- `aronia cs use`: Set this project's write target in the environment: a changeset, or shared.
+- `aronia cs use`: Set this project's write target in the environment: a changeset, shared, or none.
 - `aronia cs validate`: Validate a changeset as publishing it would (changesets.validate), without publishing: lists every problem publishing would raise.
 - `aronia delete`: Delete an entry (entries.delete): it leaves the site and can be restored.
 - `aronia dev`: Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server.

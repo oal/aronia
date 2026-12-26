@@ -76,15 +76,25 @@ internal static class ChangesetCommands
         cs.Subcommands.Add(Simple(context, output, "show", "Show a changeset (changesets.get): its state, entries and structural changes.", "changesets.get"));
         cs.Subcommands.Add(Diff(context, output));
         cs.Subcommands.Add(Validate(context, output));
-        cs.Subcommands.Add(Simple(context, output, "publish", "Publish a changeset (changesets.publish): every change in one transaction. Confirmed first.", "changesets.publish", write: true));
-        cs.Subcommands.Add(Simple(context, output, "abandon", "Abandon a changeset (changesets.abandon): its drafts are discarded and the entries created in it removed, for good. Confirmed first.", "changesets.abandon", write: true));
+        cs.Subcommands.Add(Simple(context, output, "publish", "Publish a changeset (changesets.publish): every change in one transaction. Confirmed first; clears the write target when it was this changeset.", "changesets.publish", write: true));
+        cs.Subcommands.Add(Simple(context, output, "abandon", "Abandon a changeset (changesets.abandon): its drafts are discarded and the entries created in it removed, for good. Confirmed first; clears the write target when it was this changeset.", "changesets.abandon", write: true));
         cs.Subcommands.Add(Simple(context, output, "unschedule", "Take a scheduled changeset off the schedule (changesets.unschedule).", "changesets.unschedule", write: true));
 
-        var target = new Argument<string>("changeset") { Description = "A changeset id, or shared for the shared draft." };
-        var useCommand = new Command("use", "Set this project's write target in the environment: a changeset, or shared. Remembered per project and environment, outside the repository.") { target };
+        var target = new Argument<string>("changeset") { Description = "A changeset id, shared for the shared draft, or none for no target (a person's writes then go to the shared draft, an agent's to its own changeset)." };
+        var useCommand = new Command("use", "Set this project's write target in the environment: a changeset, shared, or none. Remembered per project and environment, outside the repository.") { target };
         Verb.Connected(useCommand, context, output, async (parse, connection, ct) =>
         {
             var value = parse.GetValue(target)!;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw new CliProblemException(new CliProblem("usage", "noChangeset", "Name the changeset, shared or none.", Hint: $"List them with {Invocation.Prefix} cs ls.", Fix: Invocation.Fix("cs ls")));
+            }
+            if (value == "none")
+            {
+                var none = await DefaultTargetAsync(connection, ct).ConfigureAwait(false);
+                SetTarget(connection, null);
+                return Exec.Print(output(), new JsonObject { ["target"] = null }, text: $"No write target: writes go to {none}.");
+            }
             if (value != "shared")
             {
                 var result = await Exec.RunAsync(connection, "changesets.get", new JsonObject { ["changeset"] = value }, new ExecOptions(), ct).ConfigureAwait(false);
@@ -385,14 +395,28 @@ internal static class ChangesetCommands
         {
             var result = await Exec.RunAsync(connection, operation, new JsonObject { ["changeset"] = await ChangesetAsync(connection, parse.GetValue(changeset), ct).ConfigureAwait(false) },
                 options?.From(parse) ?? new ExecOptions(), ct).ConfigureAwait(false);
-            if (name == "abandon" && !result.DryRun && connection.Target == (string?)result.Data?["id"])
+            // Publishing answers with the changeset in `changeset`, abandoning with the changeset itself. Showing a finished
+            // target changes nothing: the next write is still refused, instead of going to the shared draft.
+            var finished = name switch { "publish" => result.Data?["changeset"], "abandon" => result.Data, _ => null };
+            string? cleared = null;
+            if (!result.DryRun && (string?)finished?["state"] is "published" or "abandoned" && connection.Target is { } current && current == (string?)finished?["id"])
             {
+                var then = await DefaultTargetAsync(connection, ct).ConfigureAwait(false);
                 SetTarget(connection, null);
+                cleared = $"{current} was the write target, so it is cleared: writes go to {then}.";
+                if (output().IsJson)
+                {
+                    output().Warnings.Add(cleared);
+                }
             }
-            return Exec.Print(output(), result.Data);
+            return Exec.Print(output(), result.Data, text: cleared is null || output().IsJson ? null : $"{Render.Text(result.Data)}\n{cleared}");
         });
         return command;
     }
+
+    /// <summary>Where writes go with no write target: the shared draft, or, for an agent (by the host's actor), its own changeset.</summary>
+    internal static async Task<string> DefaultTargetAsync(Connection connection, CancellationToken ct) =>
+        (await connection.MetaAsync(ct).ConfigureAwait(false)).Actor.Agent ? "your own changeset" : "the shared draft";
 
     /// <summary>The changeset named, else the write target, else (for an agent) its own agent changeset, where its writes go.</summary>
     private static async Task<string> ChangesetAsync(Connection connection, string? given, CancellationToken ct)
