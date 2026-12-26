@@ -1,7 +1,10 @@
+using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -13,6 +16,8 @@ using Aronia.Storage;
 using Aronia.TestModel;
 using Aronia.TestStorage;
 using Aronia.Testing;
+
+#pragma warning disable CA1416 // The tests that ask for a Unix file mode are skipped on Windows.
 
 namespace Aronia.IntegrationTests;
 
@@ -27,12 +32,16 @@ public sealed class SchemaCheckTests
     private static string FileOf(string connectionString) => new SqliteConnectionStringBuilder(connectionString).DataSource;
 
     /// <summary>A new build beside <paramref name="host"/>'s database that has started nothing, as the program that checks is.</summary>
-    private static async Task<(DeployCheckReport Report, int Exit, string Text, JsonObject Json)> CheckAsync(AroniaTestHost host, bool development = true,
-        string? connectionString = null, bool? people = null)
+    private static async Task<WebApplication> BuildAppAsync(AroniaTestHost host, bool development = true, string? connectionString = null, bool? people = null,
+        IReadOnlyDictionary<string, string?>? configuration = null, Action<IServiceCollection>? more = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = development ? "Development" : "Production" });
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<ISchemaPolicy>(new SchemaPolicy(people is true ? false : development));
+        if (configuration is not null)
+        {
+            builder.Configuration.AddInMemoryCollection(configuration);
+        }
         // Everything the check reads on Postgres goes through a user that may only read.
         var target = connectionString ?? (SqliteTestStorage.Selected ? host.ConnectionString : await ReadOnlyUserAsync(host));
         builder.AddAronia(cms =>
@@ -40,7 +49,14 @@ public sealed class SchemaCheckTests
             (target.StartsWith("Data Source=", StringComparison.Ordinal) ? cms.UseSqlite(FileOf(target)) : cms.UsePostgres(target))
                 .AddContentModel<EditedModel>().AddSite<MainSite>().AddSite<DocsSite>();
         });
-        await using var app = builder.Build();
+        more?.Invoke(builder.Services);
+        return builder.Build();
+    }
+
+    private static async Task<(DeployCheckReport Report, int Exit, string Text, JsonObject Json)> CheckAsync(AroniaTestHost host, bool development = true,
+        string? connectionString = null, bool? people = null, IReadOnlyDictionary<string, string?>? configuration = null)
+    {
+        await using var app = await BuildAppAsync(host, development, connectionString, people, configuration);
         using var output = new StringWriter();
         var command = SchemaCheckCommand.Parse(["schema", "check", "--json"])!;
         var exit = await command.RunAsync(app.Services, output, TextWriter.Null, Ct);
@@ -210,12 +226,16 @@ public sealed class SchemaCheckTests
             EditedModel.Field(m, "author", "name")["kind"] = "slug";
         });
         getter.Throws = true;
+        var plan = (await host.Authoring.GetJson("schema/plan")).Expect(System.Net.HttpStatusCode.OK).Json;
 
         var check = await CheckAsync(host, people: true);
 
         Assert.Equal(3, check.Exit);
         Assert.Equal(DeployCheckOutcome.Refused, check.Report.Outcome);
-        Assert.Contains(check.Report.Plan!.Steps, s => !s.Supported);
+        Assert.Equal((string?)plan["planHash"], check.Report.PlanHash);
+        Assert.Equal((string?)plan["approvalPath"], check.Report.ApprovalPath);
+        Assert.True(JsonNode.DeepEquals(plan["plan"], check.Json["data"]!["plan"]), check.Text);
+        Assert.Contains(check.Report.Plan!.Steps, s => !s.Supported && s.Type == "author" && s.Field == "name");
         Assert.NotEmpty(check.Report.Refusals);
         Assert.True(check.Report.ApprovalNeeded);
         Assert.Single(check.Report.Findings);
@@ -240,6 +260,46 @@ public sealed class SchemaCheckTests
         var newer = await CheckAsync(host);
         Assert.Equal(3, newer.Exit);
         Assert.Contains(newer.Report.Refusals, r => r.Contains("upgraded by a newer version", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_newer_system_schema_allowed_by_setting_is_a_warning()
+    {
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        await ExecuteAsync(host, "INSERT INTO aronia.system_migrations (version, name) VALUES (9999, '9999_later')", "PRAGMA user_version = 9999");
+        var before = await SnapshotAsync(host);
+
+        var check = await CheckAsync(host, configuration: new Dictionary<string, string?> { ["Aronia:Storage:AllowNewerDatabase"] = "true" });
+
+        Assert.Equal(0, check.Exit);
+        Assert.True(check.Report.Outcome == DeployCheckOutcome.Ok, check.Text);
+        Assert.Equal(SystemSchemaState.Newer, check.Report.Database);
+        Assert.Contains(check.Report.Warnings, w => w.Contains("newer than this build's", StringComparison.Ordinal) && w.Contains("AllowNewerDatabase", StringComparison.Ordinal));
+        Assert.Equal(before, await SnapshotAsync(host));
+    }
+
+    /// <summary>The report is the host's plan, with the same steps and hash, when a getter refuses a projected type.</summary>
+    [Fact]
+    public async Task A_plan_refused_by_a_throwing_getter_is_the_hosts_plan_and_exits_five()
+    {
+        var getter = new UncomputedPlanTests.Getter { Throws = false };
+        UncomputedPlanTests.UseCard(getter, initials: true);
+        await using var host = await EditedModel.StartAsync();
+        await UncomputedPlanTests.PublishAsync(host, "Unlucky Kari", "Ola");
+        getter.Throws = true;
+        await SchemaPlanTests.PretendAppliedAsync(host, m => SchemaPlanTests.Type(m, "author")["computed"] = new JsonArray());
+        var plan = (await host.Authoring.GetJson("schema/plan")).Expect(System.Net.HttpStatusCode.OK).Json;
+
+        var check = await CheckAsync(host);
+
+        Assert.Equal(5, check.Exit);
+        Assert.Equal(DeployCheckOutcome.GetterThrew, check.Report.Outcome);
+        Assert.Equal((string?)plan["planHash"], check.Report.PlanHash);
+        Assert.Equal((string?)plan["approvalPath"], check.Report.ApprovalPath);
+        Assert.True(JsonNode.DeepEquals(plan["plan"], check.Json["data"]!["plan"]), check.Text);
+        Assert.Contains(check.Report.Plan!.Steps, s => !s.Supported);
+        Assert.Empty(check.Report.Refusals);
     }
 
     [Fact]
@@ -275,10 +335,259 @@ public sealed class SchemaCheckTests
         Assert.Equal(before, await SnapshotAsync(host));
     }
 
+    /// <summary>A check beside a host that publishes and applies a plan: the host isn't blocked, and nothing half-applied is a refusal.</summary>
+    [Fact]
+    public async Task A_check_overlapping_a_publishing_host_and_a_plan_apply_does_not_block_it_or_refuse_it()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Postgres; SQLite has one process at a time.");
+        var getter = new UncomputedPlanTests.Getter { Throws = false };
+        UncomputedPlanTests.UseCard(getter);
+        await using var host = await EditedModel.StartAsync();
+        await UncomputedPlanTests.PublishAsync(host, [.. Enumerable.Range(1, 30).Select(i => $"Author {i}")]);
+        var tag = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "News" } });
+        await LegacyValueAsync(host, tag);
+        await SchemaPlanTests.PretendAppliedAsync(host, m =>
+        {
+            LegacyOn(m, "tag");
+            SchemaPlanTests.Type(m, "author")["computed"] = new JsonArray(new JsonObject { ["key"] = "card", ["kind"] = "text", ["format"] = null, ["nullable"] = false });
+        });
+        getter.Delay = TimeSpan.FromMilliseconds(100);
+        using var entered = new ManualResetEventSlim();
+        getter.Computing = () => entered.Set();
+
+        await using var app = await BuildAppAsync(host);
+        var check = new DeployCheck(app.Services).RunAsync(null, Ct);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5), Ct), "the check never reached the computed values");
+
+        // The host publishes an entry and applies the destructive prune while the check is still computing entries.
+        var hostWork = Task.WhenAll(
+            Entries.CreateAndPublishAsync(host, Entries.Author("New Author")),
+            host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true }));
+        await hostWork.WaitAsync(TimeSpan.FromSeconds(4), Ct);
+        Assert.False(check.IsCompleted);
+        var report = await check;
+
+        Assert.True(report.Outcome == DeployCheckOutcome.Ok, string.Join("; ", report.Refusals.Concat(report.Unchecked)));
+        Assert.Empty(report.Refusals);
+        Assert.Equal("ok", JsonNamingPolicy.CamelCase.ConvertName(report.Outcome.ToString()));
+    }
+
+    private static void LegacyOn(JsonObject manifest, string type) => SchemaPlanTests.Type(manifest, type)["fields"]!.AsArray().Add(JsonNode.Parse(
+        """{ "key": "legacy", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "retired": true }"""));
+
     private static async Task ExecuteAsync(AroniaTestHost host, string postgres, string sqlite)
     {
         await using var database = await TestDb.OpenAsync(host);
         await database.ExecuteAsync(database.Of(postgres, sqlite));
+    }
+
+    private static Dictionary<string, string> FolderFiles(string folder) =>
+        Directory.EnumerateFiles(folder).ToDictionary(f => Path.GetFileName(f)!, f => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f))), StringComparer.Ordinal);
+
+    private static void SetReadOnly(string folder)
+    {
+        foreach (var file in Directory.EnumerateFiles(folder))
+        {
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        }
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+    }
+
+    private static void SetWritable(string folder)
+    {
+        if (!Directory.Exists(folder))
+        {
+            return;
+        }
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        foreach (var file in Directory.EnumerateFiles(folder))
+        {
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_stopped_host_folder_and_a_read_only_copy_stay_as_they_were()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes.");
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        var folder = Directory.CreateTempSubdirectory("aronia-check-stopped-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "site.db");
+            using (var storage = new SqliteStorage(new SqliteStorageOptions { Path = file }))
+            {
+                await storage.MigrateAsync(Ct);
+            }
+            var before = FolderFiles(folder);
+            Assert.Contains("site.db-lock", before.Keys);
+            var check = await CheckAsync(host, connectionString: "Data Source=" + file);
+            Assert.True(check.Report.Outcome == DeployCheckOutcome.Ok, check.Text);
+            Assert.Equal(before, FolderFiles(folder));
+
+            var copy = Directory.CreateTempSubdirectory("aronia-check-readonly-").FullName;
+            try
+            {
+                SetWritable(copy);
+                foreach (var each in Directory.EnumerateFiles(folder))
+                {
+                    File.Copy(each, Path.Combine(copy, Path.GetFileName(each)));
+                }
+                var readOnlyBefore = FolderFiles(copy);
+                SetReadOnly(copy);
+                var readOnly = await CheckAsync(host, connectionString: "Data Source=" + Path.Combine(copy, "site.db"));
+                Assert.True(readOnly.Report.Outcome == DeployCheckOutcome.Ok, readOnly.Text);
+                Assert.Equal(readOnlyBefore, FolderFiles(copy));
+            }
+            finally
+            {
+                SetWritable(copy);
+                Directory.Delete(copy, recursive: true);
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_killed_hosts_log_is_read_and_the_database_and_log_do_not_change()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        UncomputedPlanTests.UseCard(new UncomputedPlanTests.Getter { Throws = false });
+        await using var host = await EditedModel.StartAsync();
+        await UncomputedPlanTests.PublishAsync(host, "Kari", "Ola");
+        var source = FileOf(host.ConnectionString);
+        var wal = source + "-wal";
+        Assert.True(new FileInfo(wal).Length > 0, "the host's writes should be in its log");
+        var folder = Directory.CreateTempSubdirectory("aronia-check-killed-").FullName;
+        try
+        {
+            var copy = Path.Combine(folder, "site.db");
+            File.Copy(source, copy);
+            File.Copy(wal, copy + "-wal");
+            if (File.Exists(source + "-lock"))
+            {
+                File.Copy(source + "-lock", copy + "-lock");
+            }
+            var before = FolderFiles(folder);
+            var check = await CheckAsync(host, connectionString: "Data Source=" + copy);
+            Assert.True(check.Report.Outcome == DeployCheckOutcome.Ok, check.Text);
+            Assert.Equal(2, check.Report.Computed);
+            var after = FolderFiles(folder);
+            foreach (var (name, hash) in before)
+            {
+                Assert.Equal(hash, after[name]);
+            }
+            Assert.Equal(before.Count, after.Keys.Count(n => n != "site.db-shm"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_read_only_folder_with_a_killed_hosts_log_says_to_copy_it()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes.");
+        UncomputedPlanTests.UseCard(new UncomputedPlanTests.Getter { Throws = false });
+        await using var host = await EditedModel.StartAsync();
+        await UncomputedPlanTests.PublishAsync(host, "Kari");
+        var source = FileOf(host.ConnectionString);
+        var wal = source + "-wal";
+        Assert.True(new FileInfo(wal).Length > 0, "the host's writes should be in its log");
+        var folder = Directory.CreateTempSubdirectory("aronia-check-readonly-wal-").FullName;
+        try
+        {
+            var copy = Path.Combine(folder, "site.db");
+            File.Copy(source, copy);
+            File.Copy(wal, copy + "-wal");
+            var before = FolderFiles(folder);
+            SetReadOnly(folder);
+            var check = await CheckAsync(host, connectionString: "Data Source=" + copy);
+            Assert.Equal(4, check.Exit);
+            Assert.Equal(DeployCheckOutcome.Unchecked, check.Report.Outcome);
+            Assert.Contains(check.Report.Unchecked, line => line.Contains("site.db-wal", StringComparison.Ordinal) && line.Contains("can be written", StringComparison.Ordinal));
+            Assert.Equal(before, FolderFiles(folder));
+        }
+        finally
+        {
+            SetWritable(folder);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_file_changed_during_an_immutable_read_is_unchecked()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        var getter = new UncomputedPlanTests.Getter { Throws = false };
+        UncomputedPlanTests.UseCard(getter);
+        await using var host = await EditedModel.StartAsync();
+        await UncomputedPlanTests.PublishAsync(host, [.. Enumerable.Range(1, 10).Select(i => $"Author {i}")]);
+        var folder = Directory.CreateTempSubdirectory("aronia-check-changed-").FullName;
+        try
+        {
+            await using (var source = await TestDb.OpenAsync(host))
+            {
+                await source.ExecuteAsync("PRAGMA wal_checkpoint(TRUNCATE)");
+            }
+            var file = Path.Combine(folder, "site.db");
+            File.Copy(FileOf(host.ConnectionString), file);
+            getter.Delay = TimeSpan.FromMilliseconds(1);
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            getter.Computing = () =>
+            {
+                entered.Set();
+                release.Wait(Ct);
+            };
+
+            await using var app = await BuildAppAsync(host, connectionString: "Data Source=" + file);
+            var check = Task.Run(() => new DeployCheck(app.Services).RunAsync(null, Ct), Ct);
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5), Ct), "the check never reached the computed values");
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(5));
+            release.Set();
+            var report = await check;
+
+            Assert.True(report.Outcome == DeployCheckOutcome.Unchecked, SchemaCheckCommand.Text(report));
+            Assert.Contains(report.Unchecked, line => line.Contains("changed while the check was reading", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_missing_file_or_folder_is_not_made()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        var folder = Directory.CreateTempSubdirectory("aronia-check-missing-").FullName;
+        try
+        {
+            var missingFile = await CheckAsync(host, connectionString: "Data Source=" + Path.Combine(folder, "site.db"));
+            Assert.Equal(0, missingFile.Exit);
+            Assert.True(missingFile.Report.Outcome == DeployCheckOutcome.Ok, missingFile.Text);
+            Assert.Empty(Directory.EnumerateFiles(folder));
+
+            var nowhere = Path.Combine(folder, "nowhere");
+            var missingFolder = await CheckAsync(host, connectionString: "Data Source=" + Path.Combine(nowhere, "site.db"));
+            Assert.Equal(0, missingFolder.Exit);
+            Assert.True(missingFolder.Report.Outcome == DeployCheckOutcome.Ok, missingFolder.Text);
+            Assert.False(Directory.Exists(nowhere));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]
@@ -320,13 +629,63 @@ public sealed class SchemaCheckTests
         Assert.Equal("databaseUnreachable", (string?)check.Json["error"]!["reason"]);
     }
 
+    /// <summary>Postgres' 28P01 is the sign-in being refused, not the user lacking SELECT: the test server accepts any password.</summary>
+    [Fact]
+    public async Task A_wrong_password_says_the_database_refused_the_sign_in()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "SQLite has no sign-in.");
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        await using var app = await BuildAppAsync(host, more: services => services.AddSingleton<IStorage>(sp =>
+        {
+            var proxy = DispatchProxy.Create<IStorage, SignInRefusedStorage>();
+            ((SignInRefusedStorage)(object)proxy).Inner = sp.GetRequiredService<PostgresStorage>();
+            return proxy;
+        }));
+        using var output = new StringWriter();
+        var command = SchemaCheckCommand.Parse(["schema", "check", "--json"])!;
+        var exit = await command.RunAsync(app.Services, output, TextWriter.Null, Ct);
+        var report = await new DeployCheck(app.Services).RunAsync(null, Ct);
+        var text = SchemaCheckCommand.Text(report);
+
+        Assert.Equal(4, exit);
+        Assert.Equal(DeployCheckOutcome.Unchecked, report.Outcome);
+        Assert.Equal("databaseUnreachable", report.UncheckedReason);
+        Assert.Contains("refused the sign-in", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SELECT", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("password authentication failed", output.ToString() + text, StringComparison.Ordinal);
+    }
+
+    private class SignInRefusedStorage : DispatchProxy
+    {
+        public IStorage Inner { get; set; } = null!;
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name == nameof(IStorage.InspectAsync))
+            {
+                return ValueTask.FromException<SystemSchemaState?>(new PostgresException("password authentication failed for user \"postgres\"", "FATAL", "FATAL", "28P01"));
+            }
+            if (targetMethod.Name == nameof(IStorage.IsSignInRefused))
+            {
+                return Inner.IsSignInRefused((Exception)args![0]!);
+            }
+            var returnType = targetMethod.ReturnType;
+            if (returnType == typeof(ValueTask)) return default(ValueTask);
+            if (returnType == typeof(Task)) return Task.CompletedTask;
+            return returnType.IsValueType ? Activator.CreateInstance(returnType) : null;
+        }
+    }
+
     [Theory]
     [InlineData("schema check", true, false, null)]
     [InlineData("schema check --json", true, true, null)]
     [InlineData("schema check --Aronia:Environment=production --environment Staging --json", true, true, null)]
     [InlineData("schema check --jsno", true, false, "Unknown option '--jsno'.")]
     [InlineData("schema check --json --Aronia:Environment=production", true, true, "--json takes no value and goes last.")]
-    [InlineData("schema check --json=true", true, false, "--json takes no value and goes last.")]
+    [InlineData("schema check --json=true", true, false, "--json takes no value; write --json alone.")]
+    [InlineData("schema check --JSON", true, false, "Unknown option '--JSON'.")]
+    [InlineData("schema check --JSON=true", true, false, "Unknown option '--JSON=true'.")]
     [InlineData("schema check --environment", true, false, "Option '--environment' needs a value.")]
     [InlineData("schema check now", false, false, null)]
     [InlineData("schema", false, false, null)]

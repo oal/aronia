@@ -1,0 +1,43 @@
+{
+  "formatVersion": 1,
+  "hash": "sha256:38a600a628cdce78d7a47163cbcb83ef484a0cc3e1f48a96a63c35fcc553d20d",
+  "sites": [
+    {
+      "id": "main",
+      "locales": ["en"],
+      "defaultLocale": "en",
+      "urlStrategy": "singleLocale"
+    }
+  ],
+  "types": [
+    {
+      "key": "item",
+      "name": "Item",
+      "kind": "entry",
+      "localized": false,
+      "titleField": "name",
+      "route": null,
+      "fields": [
+        {
+          "key": "name",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ],
+      "computed": [
+        {
+          "key": "slow",
+          "kind": "number",
+          "format": "int32",
+          "nullable": false
+        }
+      ]
+    }
+  ]
+}

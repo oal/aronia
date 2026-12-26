@@ -235,6 +235,7 @@ internal static class SchemaAnalysis
                     var ids = await ctx.Content.GetEntryIdsAsync(stored, EntryScope.Active, after, Page, ct).ConfigureAwait(false);
                     foreach (var (entry, fields) in await ProjectedFieldsAsync(ctx, plan, code, type, ids, ct).ConfigureAwait(false))
                     {
+                        ct.ThrowIfCancellationRequested();
                         uncomputed.Project(ctx, type, fields, entry);
                     }
                     if (ids.Count < Page)
@@ -265,6 +266,7 @@ internal static class SchemaAnalysis
         // In id order, as the ids are, so that "the first that threw" is the same entry each time.
         foreach (var id in ids)
         {
+            ct.ThrowIfCancellationRequested();
             if (!inputs.TryGetValue(id, out var input) || input.Entry.CreatedIn is not null)
             {
                 continue;

@@ -210,8 +210,18 @@ internal static class DatabaseFile
         }
     }
 
-    public static string ConnectionString(string path, bool readOnly = false) => new SqliteConnectionStringBuilder
+    public static string ConnectionString(string path, bool readOnly = false, bool immutable = false)
     {
-        DataSource = path, Pooling = false, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite, DefaultTimeout = SqliteDb.BusySeconds,
-    }.ConnectionString;
+        var source = path;
+        if (immutable)
+        {
+            // SQLite's immutable URI reads without locks, -shm or -wal (which would miss what a log holds, so only without one).
+            var uri = new Uri(Path.GetFullPath(path)).AbsoluteUri;
+            source = (uri.Contains('?', StringComparison.Ordinal) ? uri + "&" : uri + "?") + "immutable=1";
+        }
+        return new SqliteConnectionStringBuilder
+        {
+            DataSource = source, Pooling = false, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite, DefaultTimeout = SqliteDb.BusySeconds,
+        }.ConnectionString;
+    }
 }

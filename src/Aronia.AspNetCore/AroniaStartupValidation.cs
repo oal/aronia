@@ -35,10 +35,13 @@ internal static class AroniaStartupValidation
     }
 
     /// <summary>Validates the host's configuration, or throws one exception that lists every configuration failure.</summary>
-    public static void Validate(IServiceProvider services)
+    /// <param name="log">Whether a configuration failure is also logged critically, as startup does. A caller that reports it itself passes false.</param>
+    public static void Validate(IServiceProvider services, bool log = true)
     {
-        ArgumentNullException.ThrowIfNull(services);
-        InstallUnhandledHandler();
+        if (log)
+        {
+            InstallUnhandledHandler();
+        }
         var state = States.GetValue(services, static _ => new ValidationState());
         lock (state)
         {
@@ -52,7 +55,7 @@ internal static class AroniaStartupValidation
                 }
                 return;
             }
-            var validator = services.GetService<IStartupValidator>();
+            IStartupValidator? validator = services.GetService<SchemaCheckStartupValidation>()?.Validator ?? services.GetService<IStartupValidator>();
             if (validator is null)
             {
                 state.Complete = true;
@@ -69,7 +72,7 @@ internal static class AroniaStartupValidation
                 var message = "Aronia can't start: fix these configuration settings:\n" + string.Join("\n", lines.Select(line => "  - " + line));
                 state.Failure = message;
                 state.Complete = true;
-                throw CreateError(services, message, log: true);
+                throw CreateError(services, message, log);
             }
         }
     }
@@ -130,6 +133,15 @@ internal static class AroniaStartupValidation
             }
         };
     }
+}
+
+/// <summary>
+/// Keeps the options startup validator for <c>schema check</c> after removing its <see cref="IStartupValidator"/> registration, so the host's
+/// own start does not validate and abort before the check reports it itself.
+/// </summary>
+internal sealed class SchemaCheckStartupValidation(IStartupValidator? validator)
+{
+    public IStartupValidator? Validator { get; } = validator;
 }
 
 /// <summary>Checks <c>Aronia:RateLimits</c> at startup (docs/spec/02-architecture.md, 06's rate limits).</summary>

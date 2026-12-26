@@ -143,15 +143,26 @@ public sealed class DeployCheck(IServiceProvider services)
         try
         {
             await CheckAsync(found, progress, cancellationToken).ConfigureAwait(false);
+            await _storage.ConfirmInspectionAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (StorageHeldException ex)
         {
             found.Unchecked.Add(ex.Message);
             found.UncheckedReason = "databaseLocked";
         }
+        catch (StorageUncheckedException ex)
+        {
+            found.Unchecked.Add(ex.Message);
+            found.UncheckedReason = ex.Reason;
+        }
         catch (AroniaStartupException ex)
         {
             found.Refusals.Add(ex.Message);
+        }
+        catch (Exception ex) when (_storage.IsSignInRefused(ex))
+        {
+            found.Unchecked.Add("The database refused the sign-in. Check its user and password in the connection string.");
+            found.UncheckedReason = "databaseUnreachable";
         }
         catch (Exception ex) when (_storage.IsUnavailable(ex))
         {
@@ -162,7 +173,7 @@ public sealed class DeployCheck(IServiceProvider services)
         {
             found.Unchecked.Add(found.Database == SystemSchemaState.Older
                 ? $"The database's system schema is older than this build's and couldn't be read: {ex.Message.TrimEnd('.')}. Starting this build upgrades it."
-                : $"The database couldn't be read: {ex.Message.TrimEnd('.')}. Its user needs SELECT on every table of Aronia's schema.");
+                : $"The database couldn't be read: {ex.Message.TrimEnd('.')}. Check the connection and the database's name, and that its user has SELECT on every table of Aronia's schema.");
             found.UncheckedReason = "checkIncomplete";
         }
         return found.Report(_registry.Schema.Hash);
@@ -189,6 +200,10 @@ public sealed class DeployCheck(IServiceProvider services)
         if (inspection == SystemSchemaState.Older)
         {
             found.Warnings.Add("The database's system schema is older than this build's, and startup upgrades it first: the check read it as it is.");
+        }
+        if (inspection == SystemSchemaState.Newer)
+        {
+            found.Warnings.Add("The database's system schema is newer than this build's, and Aronia:Storage:AllowNewerDatabase lets the host start on it: the check read it as it is.");
         }
 
         ContentSchema code;
@@ -227,13 +242,23 @@ public sealed class DeployCheck(IServiceProvider services)
             }
             else
             {
-                var (result, applied, planned) = await PlanSchemaHandler.ReadAsync(context, computed: false, ct).ConfigureAwait(false);
+                var (result, applied, planned) = await PlanSchemaHandler.ReadAsync(context, computed: true, ct).ConfigureAwait(false);
                 (plan, code) = (result.Plan, planned);
                 found.Plan = plan;
                 found.PlanHash = result.PlanHash;
+                found.ApprovalPath = result.ApprovalPath;
                 foreach (var step in plan.Steps.Where(s => !s.Supported))
                 {
-                    found.Refusals.Add(step.Description);
+                    // A getter that threw refuses its step in the host's plan too; that is reported as a finding, and exits 5 unless another
+                    // step or check refuses the plan (exit 3).
+                    if (step.Thrown is not null)
+                    {
+                        found.GetterRefused = true;
+                    }
+                    else
+                    {
+                        found.Refusals.Add(step.Description);
+                    }
                 }
                 if (plan.Steps.Any(s => s.Actions.Any(a => a.Kind is SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite)))
                 {
@@ -304,34 +329,37 @@ public sealed class DeployCheck(IServiceProvider services)
                 for (Guid? after = null; ;)
                 {
                     IReadOnlyList<Guid> ids;
+                    IReadOnlyList<(Guid Entry, JsonObject Fields)> projected;
                     await using (var read = await _storage.BeginReadAsync(ct).ConfigureAwait(false))
                     {
                         var context = Context(read, code);
                         ids = await context.Content.GetEntryIdsAsync(stored, scope, after, Page, ct).ConfigureAwait(false);
-                        var projected = await SchemaAnalysis.ProjectedFieldsAsync(context, plan, code, type, ids, ct).ConfigureAwait(false);
-                        foreach (var entry in projected.GroupBy(p => p.Entry))
+                        projected = await SchemaAnalysis.ProjectedFieldsAsync(context, plan, code, type, ids, ct).ConfigureAwait(false);
+                    }
+                    // Getters run outside the read transaction, so a slow one holds no lock, and between entries a stop is noticed.
+                    foreach (var entry in projected.GroupBy(p => p.Entry))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        // An entry counts once, however many of its locales a getter throws for.
+                        var thrown = new Dictionary<string, Exception>(StringComparer.Ordinal);
+                        foreach (var (_, fields) in entry)
                         {
-                            // An entry counts once, however many of its locales a getter throws for.
-                            var thrown = new Dictionary<string, Exception>(StringComparer.Ordinal);
-                            foreach (var (_, fields) in entry)
+                            ComputedValues.TryProject(_registry, type, fields, out var failure);
+                            foreach (var field in failure?.Fields ?? [])
                             {
-                                ComputedValues.TryProject(_registry, type, fields, out var failure);
-                                foreach (var field in failure?.Fields ?? [])
-                                {
-                                    thrown.TryAdd(field, failure!.Exception);
-                                }
+                                thrown.TryAdd(field, failure!.Exception);
                             }
-                            foreach (var (field, exception) in thrown)
-                            {
-                                var known = failures.TryGetValue(field, out var f) ? f : (0, new List<Guid>(), exception);
-                                if (known.Ids.Count < Named)
-                                {
-                                    known.Ids.Add(entry.Key);
-                                }
-                                failures[field] = (known.Entries + 1, known.Ids, known.First);
-                            }
-                            seen++;
                         }
+                        foreach (var (field, exception) in thrown)
+                        {
+                            var known = failures.TryGetValue(field, out var f) ? f : (0, new List<Guid>(), exception);
+                            if (known.Ids.Count < Named)
+                            {
+                                known.Ids.Add(entry.Key);
+                            }
+                            failures[field] = (known.Entries + 1, known.Ids, known.First);
+                        }
+                        seen++;
                     }
                     if (Stopwatch.GetElapsedTime(said) >= TimeSpan.FromSeconds(5))
                     {
@@ -362,7 +390,7 @@ public sealed class DeployCheck(IServiceProvider services)
         public SystemSchemaState? Database;
         public string? AppliedHash, PlanHash, ApprovalPath, UncheckedReason;
         public SchemaPlan? Plan;
-        public bool ApprovalNeeded;
+        public bool ApprovalNeeded, GetterRefused;
         public long Computed;
         public List<DeployCheckFinding> Findings { get; } = [];
         public List<string> Refusals { get; } = [];
@@ -372,7 +400,7 @@ public sealed class DeployCheck(IServiceProvider services)
         public DeployCheckReport Report(string codeHash) => new()
         {
             Outcome = Refusals.Count > 0 ? DeployCheckOutcome.Refused
-                : Findings.Count > 0 ? DeployCheckOutcome.GetterThrew
+                : Findings.Count > 0 || GetterRefused ? DeployCheckOutcome.GetterThrew
                 : Unchecked.Count > 0 ? DeployCheckOutcome.Unchecked
                 : ApprovalNeeded ? DeployCheckOutcome.NeedsApproval
                 : DeployCheckOutcome.Ok,

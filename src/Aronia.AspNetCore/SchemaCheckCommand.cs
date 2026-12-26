@@ -3,8 +3,11 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Aronia.Hosting;
 using Aronia.Operations;
 using Aronia.Operations.Schema;
 using Aronia.Schema;
@@ -35,6 +38,11 @@ internal sealed class SchemaCheckCommand
 
     /// <summary>The command this process was started with, or null.</summary>
     public static SchemaCheckCommand? Requested => FromProcess.Value;
+
+    /// <summary>A site's own configuration code threw while adding Aronia, before a host could be built.</summary>
+    public Exception? ConfigurationFailure { get; private set; }
+
+    public void RecordConfigurationFailure(Exception failure) => ConfigurationFailure = failure;
 
     /// <summary>
     /// The command in a program's arguments: <c>schema check</c> first, then its option <c>--json</c> and configuration as
@@ -67,11 +75,11 @@ internal sealed class SchemaCheckCommand
             }
             var equals = arg.IndexOf('=', StringComparison.Ordinal);
             var key = arg.StartsWith("--", StringComparison.Ordinal) ? arg[2..(equals < 0 ? arg.Length : equals)] : "";
-            if (key.Equals("json", StringComparison.OrdinalIgnoreCase))
+            if (key.Equals("json", StringComparison.Ordinal) && equals >= 0)
             {
-                usage ??= "--json takes no value and goes last.";
+                usage ??= "--json takes no value; write --json alone.";
             }
-            else if (key.Length == 0 || !(equals >= 0 || key.Contains(':', StringComparison.Ordinal) || HostKeys.Contains(key, StringComparer.OrdinalIgnoreCase)))
+            else if (key.Length == 0 || !(key.Contains(':', StringComparison.Ordinal) || HostKeys.Contains(key, StringComparer.OrdinalIgnoreCase)))
             {
                 usage ??= $"Unknown option '{arg}'.";
             }
@@ -102,9 +110,33 @@ internal sealed class SchemaCheckCommand
         return command;
     }
 
-    public void Register(IServiceCollection services) =>
-        // First, so that no hosted service of the app's own starts before it.
-        services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(sp => new Service(this, sp)));
+    public void Register(IServiceCollection services)
+    {
+        // Keep the options startup validator for the check (which reports its failure in the envelope or on stderr) and take its
+        // registration out so Host.StartAsync does not validate and abort before the check reports it itself.
+        var startup = services.LastOrDefault(d => d.ServiceType == typeof(IStartupValidator));
+        services.RemoveAll<IStartupValidator>();
+        if (startup?.ImplementationType is { } type)
+        {
+            services.AddSingleton(sp => new SchemaCheckStartupValidation((IStartupValidator)ActivatorUtilities.CreateInstance(sp, type)));
+        }
+        // Run in the host lifetime's first step, before Host.StartAsync resolves any hosted service (the app's, a module's or a worker
+        // loop's): resolving one can construct it, open a folder or touch the database before the check has even started.
+        var lifetime = services.LastOrDefault(d => d.ServiceType == typeof(IHostLifetime));
+        services.RemoveAll<IHostLifetime>();
+        if (lifetime is not null)
+        {
+            services.AddSingleton<IHostLifetime>(sp => new SchemaCheckLifetime(this, sp, ResolveLifetime(lifetime, sp)));
+        }
+
+        static IHostLifetime ResolveLifetime(ServiceDescriptor descriptor, IServiceProvider services) => descriptor switch
+        {
+            { ImplementationInstance: IHostLifetime instance } => instance,
+            { ImplementationFactory: { } factory } => (IHostLifetime)factory(services),
+            { ImplementationType: { } type } => (IHostLifetime)ActivatorUtilities.CreateInstance(services, type),
+            _ => throw new InvalidOperationException("The host has no IHostLifetime Aronia can hold the check in."),
+        };
+    }
 
     /// <summary>Runs the check, writes the report and returns the process's exit code.</summary>
     public async Task<int> RunAsync(IServiceProvider services, TextWriter report, TextWriter error, CancellationToken cancellationToken)
@@ -115,6 +147,22 @@ internal sealed class SchemaCheckCommand
         }
         try
         {
+            if (ConfigurationFailure is { } failed)
+            {
+                return Fail(services, report, error, "usage", "invalidConfiguration", ConfigurationMessage(failed),
+                    "Fix the host's configuration, then run the check again.", 1);
+            }
+            try
+            {
+                // As startup validates its options and storage before serving; MapAronia maps nothing during a check.
+                AroniaStartupValidation.Validate(services, log: false);
+                services.GetRequiredService<IStorage>();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return Fail(services, report, error, "usage", "invalidConfiguration", ConfigurationMessage(ex),
+                    "Fix the host's configuration, then run the check again.", 1);
+            }
             var found = await new DeployCheck(services).RunAsync(error.WriteLine, cancellationToken).ConfigureAwait(false);
             Write(services, found, report);
             return ExitCode(found.Outcome);
@@ -131,6 +179,74 @@ internal sealed class SchemaCheckCommand
         }
     }
 
+    /// <summary>A configuration failure as startup would report it, without a stack trace or a password from a connection string.</summary>
+    private static string ConfigurationMessage(Exception ex) => ex switch
+    {
+        AroniaStartupException startup => Redact(startup.Message),
+        OptionsValidationException options => "Aronia can't start: fix these configuration settings:\n" +
+            string.Join("\n", options.Failures.Distinct(StringComparer.Ordinal).Select(line => "  - " + Redact(line))),
+        ArgumentException or FormatException => "Aronia can't start: the database connection string is invalid.",
+        _ => "Aronia can't start: " + Redact(ex.Message.Trim()),
+    };
+
+    /// <summary>Removes password values from text that may quote a connection string.</summary>
+    private static string Redact(string text)
+    {
+        var result = text;
+        foreach (var key in new[] { "password", "pwd" })
+        {
+            for (var at = 0; (at = result.IndexOf(key, at, StringComparison.OrdinalIgnoreCase)) >= 0;)
+            {
+                var equals = at + key.Length;
+                while (equals < result.Length && result[equals] is ' ' or '\t')
+                {
+                    equals++;
+                }
+                if (equals >= result.Length || result[equals] != '=')
+                {
+                    at += key.Length;
+                    continue;
+                }
+                var start = equals + 1;
+                while (start < result.Length && result[start] is ' ' or '\t')
+                {
+                    start++;
+                }
+                int end;
+                if (start < result.Length && result[start] is '"' or '\'')
+                {
+                    var quote = result[start];
+                    end = start + 1;
+                    while (end < result.Length)
+                    {
+                        if (result[end] == quote)
+                        {
+                            if (end + 1 < result.Length && result[end + 1] == quote)
+                            {
+                                end += 2;
+                                continue;
+                            }
+                            end++;
+                            break;
+                        }
+                        end++;
+                    }
+                }
+                else
+                {
+                    end = start;
+                    while (end < result.Length && result[end] is not (';' or ' ' or '\t' or '"' or '\'' or '\n' or '\r'))
+                    {
+                        end++;
+                    }
+                }
+                result = result[..start] + "***" + result[end..];
+                at = start + 3;
+            }
+        }
+        return result;
+    }
+
     /// <summary>The CLI's exit codes (docs/spec/08-agents.md#output-contract).</summary>
     public static int ExitCode(DeployCheckOutcome outcome) => outcome switch
     {
@@ -144,6 +260,7 @@ internal sealed class SchemaCheckCommand
 
     private int Fail(IServiceProvider services, TextWriter report, TextWriter error, string code, string? reason, string message, string? hint, int exit)
     {
+        message = Redact(message);
         if (Json)
         {
             report.WriteLine(Envelope(services, null, Error(code, reason, message, hint), []).ToJsonString(Aronia.Json.AroniaJson.Options));
@@ -164,7 +281,15 @@ internal sealed class SchemaCheckCommand
 
     private static JsonObject Envelope(IServiceProvider services, JsonObject? data, JsonObject? error, IReadOnlyList<string> warnings)
     {
-        var host = services.GetService<HostInfo>();
+        HostInfo? host = null;
+        try
+        {
+            host = services.GetService<HostInfo>();
+        }
+        catch (Exception ex) when (ex is OptionsValidationException or InvalidOperationException)
+        {
+            // Invalid configuration may keep HostInfo from being made; the envelope still goes out without it.
+        }
         var said = new JsonArray();
         foreach (var warning in warnings)
         {
@@ -302,28 +427,24 @@ internal sealed class SchemaCheckCommand
     }
 
     /// <summary>
-    /// Runs the check as the host starts, before any <c>StartAsync</c>, the server's included, and then ends the process: the
-    /// program's <c>app.Run()</c> doesn't return.
+    /// Runs the check as the host starts, before <see cref="IHostedService"/>s are resolved or started, the server's included, and
+    /// then ends the process: the program's <c>app.Run()</c> doesn't return.
     /// </summary>
-    private sealed class Service(SchemaCheckCommand command, IServiceProvider services) : IHostedLifecycleService
+    private sealed class SchemaCheckLifetime(SchemaCheckCommand command, IServiceProvider services, IHostLifetime inner) : IHostLifetime
     {
-        public async Task StartingAsync(CancellationToken cancellationToken)
+        public async Task WaitForStartAsync(CancellationToken cancellationToken)
         {
-            var code = await command.RunAsync(services, command.Report, Console.Error, cancellationToken).ConfigureAwait(false);
+            await inner.WaitForStartAsync(cancellationToken).ConfigureAwait(false);
+            // The host's start token, and the stopping token that Ctrl+C and SIGTERM cancel.
+            var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stopping);
+            var code = await command.RunAsync(services, command.Report, Console.Error, linked.Token).ConfigureAwait(false);
             await command.Report.FlushAsync(CancellationToken.None).ConfigureAwait(false);
             // Writes out what the loggers still hold.
             services.GetService<ILoggerFactory>()?.Dispose();
             Environment.Exit(code);
         }
 
-        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => inner.StopAsync(cancellationToken);
     }
 }

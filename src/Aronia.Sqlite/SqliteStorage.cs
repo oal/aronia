@@ -68,6 +68,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
     private readonly Backups _backups;
     private readonly TimeSpan? _readLimit;
     private readonly AsyncLocal<SqliteSession?> _ambient = new();
+    private (long Length, DateTime LastWriteTimeUtc)? _immutableStart;
 
     public SqliteStorage(SqliteStorageOptions options, QueryOptions? query = null, HostInfo? host = null, TimeProvider? clock = null, ILogger<SqliteStorage>? logger = null,
         NewerDatabase? newer = null, StorageOptions? storage = null)
@@ -164,8 +165,9 @@ public sealed class SqliteStorage : IStorage, IDisposable
     }
 
     /// <summary>
-    /// Refuses a database that a running host has, as a host would, and opens it read-only otherwise. The database and its log stay as they were;
-    /// SQLite may leave the empty files it keeps beside a database it reads.
+    /// Refuses a database that a running host has, as a host would, and opens it read-only otherwise. Without a write-ahead log
+    /// holding anything it reads the file as immutable, writing nothing beside it; with one it reads it as SQLite needs, which may
+    /// write the shared-memory file SQLite rebuilds. <see cref="ConfirmInspectionAsync"/> verifies an immutable read afterwards.
     /// </summary>
     public async ValueTask<SystemSchemaState?> InspectAsync(CancellationToken cancellationToken)
     {
@@ -179,17 +181,64 @@ public sealed class SqliteStorage : IStorage, IDisposable
                 $"Another process has the database '{_path}' open: {holder}. SQLite storage is for one process at a time: run the check on a copy of the " +
                 "database (the storage.backup job's copy, or the file copied while the host is stopped), or stop the host first.");
         }
-        _connections.OpenToRead();
-        var db = await _connections.RentAsync(cancellationToken).ConfigureAwait(false);
+        var wal = _path + "-wal";
+        var hasWal = File.Exists(wal) && new FileInfo(wal).Length > 0;
+        if (hasWal)
+        {
+            _immutableStart = null;
+            _connections.OpenToRead(immutable: false);
+        }
+        else
+        {
+            var before = new FileInfo(_path);
+            _immutableStart = (before.Length, before.LastWriteTimeUtc);
+            _connections.OpenToRead(immutable: true);
+        }
         try
         {
-            _migrator.Check(db);
-            return Migrator.IsEmpty(db) ? SystemSchemaState.Empty : _migrator.Pending(db).Count == 0 ? SystemSchemaState.Current : SystemSchemaState.Older;
+            var db = await _connections.RentAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _migrator.Check(db);
+                return Migrator.IsEmpty(db) ? SystemSchemaState.Empty
+                    : _migrator.FindNewer(db) is not null ? SystemSchemaState.Newer
+                    : _migrator.Pending(db).Count == 0 ? SystemSchemaState.Current
+                    : SystemSchemaState.Older;
+            }
+            finally
+            {
+                _connections.Return(db);
+            }
         }
-        finally
+        catch (SqliteException ex) when (hasWal && ex.SqliteErrorCode is 8 or 14)
         {
-            _connections.Return(db);
+            throw new StorageUncheckedException(
+                $"SQLite has a write-ahead log with content beside '{_path}', and its folder can't be written for the shared-memory file " +
+                $"SQLite needs to read it. Copy '{_path}' and '{wal}' to a folder that can be written, then run the check on the copy.");
         }
+    }
+
+    /// <summary>The database file and its lock stay as they were while an immutable read ran; otherwise the database changed under it.</summary>
+    public ValueTask ConfirmInspectionAsync(CancellationToken cancellationToken)
+    {
+        if (_immutableStart is not { } before)
+        {
+            return default;
+        }
+        if (ProcessLock.HeldByAnother(_path) is { } holder)
+        {
+            throw new StorageUncheckedException(
+                $"Another process took the database '{_path}' while the check was reading it: {holder}. Run the check on a copy made while the host " +
+                "is stopped, or stop the host first.");
+        }
+        var after = new FileInfo(_path);
+        if (!after.Exists || after.Length != before.Length || after.LastWriteTimeUtc != before.LastWriteTimeUtc)
+        {
+            throw new StorageUncheckedException(
+                $"The database file '{_path}' changed while the check was reading it, so what it read may not be one state. Stop the host, or copy " +
+                "the database while it is stopped, and run the check again.");
+        }
+        return default;
     }
 
     public async ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken)

@@ -41,6 +41,8 @@
     <Project Path="tests/Aronia.Razor.Tests/Aronia.Razor.Tests.csproj" />
     <Project Path="tests/Aronia.Sqlite.Tests/Aronia.Sqlite.Tests.csproj" />
     <Project Path="tests/Aronia.TestStorage/Aronia.TestStorage.csproj" />
+    <Project Path="tests/Aronia.SchemaCheck.Model/Aronia.SchemaCheck.Model.csproj" />
+    <Project Path="tests/Aronia.SchemaCheck.Host/Aronia.SchemaCheck.Host.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Example.Model/Example.Model.csproj" />

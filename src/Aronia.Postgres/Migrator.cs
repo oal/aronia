@@ -85,6 +85,7 @@ internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schem
         var applied = await AppliedAsync(connection, cancellationToken).ConfigureAwait(false);
         Check(connection, applied);
         return applied.Count == 0 ? SystemSchemaState.Empty
+            : Unknown(applied).Count > 0 ? SystemSchemaState.Newer
             : Migrations.All(m => applied.ContainsKey(m.Version)) ? SystemSchemaState.Current : SystemSchemaState.Older;
     }
 

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A small content model for SchemaCheckProgramTests' slow-getter process and MapAronia check. -->
+  <PropertyGroup>
+    <AroniaModelProject>true</AroniaModelProject>
+  </PropertyGroup>
+</Project>

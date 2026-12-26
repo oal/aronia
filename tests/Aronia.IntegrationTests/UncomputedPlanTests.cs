@@ -28,8 +28,19 @@ public sealed class UncomputedPlanTests
     {
         public bool Throws { get; set; } = true;
 
+        /// <summary>How long each computation takes, to overlap a check with a host's work.</summary>
+        public TimeSpan Delay { get; set; }
+
+        /// <summary>Told as a slow computation starts.</summary>
+        public Action? Computing { get; set; }
+
         public JsonObject Compute(Author author, bool initials)
         {
+            if (Delay > TimeSpan.Zero)
+            {
+                Computing?.Invoke();
+                Thread.Sleep(Delay);
+            }
             var values = new JsonObject();
             Exception? failure = null;
             try

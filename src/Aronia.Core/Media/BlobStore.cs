@@ -71,8 +71,8 @@ public static class BlobKeys
 }
 
 /// <summary>
-/// The built-in blob store: files under a root folder (<c>UseFileSystemBlobs("./data/blobs")</c>). A missing root is made so
-/// that only the user the host runs as may enter it, which keeps everything below it private; one that is there keeps its access.
+/// The built-in blob store: files under a root folder (<c>UseFileSystemBlobs("./data/blobs")</c>). A missing root is made at the
+/// first write, so only the user the host runs as may enter it, which keeps everything below it private; one that is there keeps its access.
 /// </summary>
 public sealed class FileSystemBlobStore : IBlobStore, ILocalBlobStore
 {
@@ -82,7 +82,6 @@ public sealed class FileSystemBlobStore : IBlobStore, ILocalBlobStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         _root = Path.GetFullPath(root);
-        PrivateFiles.CreateFolder(_root);
     }
 
     public string Root => _root;
@@ -106,6 +105,7 @@ public sealed class FileSystemBlobStore : IBlobStore, ILocalBlobStore
         {
             return;
         }
+        PrivateFiles.CreateFolder(_root);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

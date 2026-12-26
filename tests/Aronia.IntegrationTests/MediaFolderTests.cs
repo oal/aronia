@@ -21,7 +21,13 @@ public sealed class MediaFolderTests : IDisposable
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Files take their folder's rights there.");
         var root = Path.Combine(_folder, "data", "blobs");
-        _ = new FileSystemBlobStore(root);
+        var store = new FileSystemBlobStore(root);
+        var key = BlobKeys.NewBlob(new string('a', 64));
+        Assert.Null(await store.OpenReadAsync(key, Ct));
+        Assert.False(await store.ExistsAsync(key, Ct));
+        await store.DeleteAsync(key, Ct);
+        Assert.False(Directory.Exists(root));
+        await store.PutAsync(key, new MemoryStream("notes"u8.ToArray()), Ct);
         Assert.Equal(Folder, File.GetUnixFileMode(root));
 
         var shared = Path.Combine(_folder, "shared");
@@ -31,7 +37,7 @@ public sealed class MediaFolderTests : IDisposable
         Assert.Equal(access, new MediaOptions { StagingDirectory = shared } is var options && options.ReadyStaging() == shared ? File.GetUnixFileMode(shared) : default);
 
         // Whatever the folder allows, a staged file is private.
-        using var upload = await new BlobUploads(options, new FileSystemBlobStore(root)).StageAsync(new MemoryStream("notes"u8.ToArray()), "notes.txt", Ct);
+        using var upload = await new BlobUploads(options, store).StageAsync(new MemoryStream("notes"u8.ToArray()), "notes.txt", Ct);
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(upload.Path));
     }
 

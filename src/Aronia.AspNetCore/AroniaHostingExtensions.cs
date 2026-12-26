@@ -48,6 +48,7 @@ public static class AroniaHostingExtensions
     {
         var services = builder.Services;
         var environment = builder.Environment;
+        var added = services.Count;
         services.AddOptions<AroniaHostOptions>()
             .BindResumable(AroniaHostOptions.Section, static (configuration, options) => configuration.Bind(options))
             .PostConfigure(options => options.EnvironmentKind = ResolveKind(options.Environment, environment))
@@ -163,7 +164,25 @@ public static class AroniaHostingExtensions
             builder.Configuration.GetSection("Aronia:Webhooks").Bind(webhooks);
             return webhooks;
         });
-        services.AddAroniaCore(configure);
+        try
+        {
+            services.AddAroniaCore(configure);
+        }
+        catch (Exception ex) when (SchemaCheckCommand.Requested is not null && ex is not OperationCanceledException)
+        {
+            // The site's own configuration code failed before the host was built: leave Aronia's services out (their dependencies
+            // aren't there) and run the check alone, which reports it as a configuration failure.
+            while (services.Count > added)
+            {
+                services.RemoveAt(services.Count - 1);
+            }
+            services.AddOptions();
+            var requested = SchemaCheckCommand.Requested;
+            requested.RecordConfigurationFailure(ex);
+            RemoveHostedServices(services);
+            requested.Register(services);
+            return builder;
+        }
         services.TryAddSingleton<IAuthoringAuthenticator, DevelopmentTokenAuthenticator>();
         services.TryAddSingleton<IQueryAccess, TokenQueryAccess>();
         services.TryAddSingleton(sp =>
@@ -225,7 +244,9 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton<PreviewStreamLimits>();
         if (SchemaCheckCommand.Requested is { } check)
         {
-            // In place of the host's startup and its loops: it ends the process before the server listens.
+            // In place of the host's startup and its loops, and those a module added: starting the host resolves every hosted
+            // service before it starts any, so none of them (and nothing they resolve) may be there for a check to report.
+            RemoveHostedServices(services);
             check.Register(services);
         }
         else
@@ -244,6 +265,14 @@ public static class AroniaHostingExtensions
     }
 
 
+    private static void RemoveHostedServices(IServiceCollection services)
+    {
+        foreach (var hosted in services.Where(d => d.ServiceType == typeof(IHostedService)).ToList())
+        {
+            services.Remove(hosted);
+        }
+    }
+
     /// <summary>
     /// Maps every Aronia surface: the Authoring API (<c>/api/authoring/v1</c>), the Query API (<c>/api/query/v1</c>), the health
     /// checks, what the host added (the admin, sign-in, MCP), and the site it renders with the Query API and health checks under
@@ -252,6 +281,11 @@ public static class AroniaHostingExtensions
     public static IEndpointRouteBuilder MapAronia(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        if (SchemaCheckCommand.Requested is not null)
+        {
+            // The check validates the configuration itself and serves nothing: map nothing and resolve nothing, so chained calls still get this.
+            return endpoints;
+        }
         AroniaStartupValidation.Validate(endpoints);
         var services = endpoints.ServiceProvider;
         services.GetRequiredService<StartupReadWarmup>().Enable();

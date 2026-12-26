@@ -369,16 +369,17 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
 
     /// <summary>
     /// Opens the database to read it only, without taking the file for this process or preparing it: for a check run beside no host
-    /// (<see cref="SqliteStorage.InspectAsync"/>). Nothing opened before.
+    /// (<see cref="SqliteStorage.InspectAsync"/>). Nothing opened before. <paramref name="immutable"/> reads an unchanged file without
+    /// SQLite writing a shared-memory or log file beside it, so the caller must verify afterwards that no host took the file meanwhile.
     /// </summary>
-    public void OpenToRead()
+    public void OpenToRead(bool immutable)
     {
         if (_open)
         {
             // A host of this process has the database already (tests).
             return;
         }
-        _connectionString = DatabaseFile.ConnectionString(path, readOnly: true);
+        _connectionString = DatabaseFile.ConnectionString(path, readOnly: true, immutable: immutable);
         _open = true;
     }
 
