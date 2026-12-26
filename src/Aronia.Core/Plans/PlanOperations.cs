@@ -666,13 +666,18 @@ internal static class PlanExecutor
 
     /// <summary>
     /// The entry a create step (or a <c>$asset</c> value) upserts by id, as the plan's changeset sees it: null when there is
-    /// none, so the step creates it. An entry that exists only in another changeset is either left over from one that was
+    /// none, so the step creates it. One in a site the actor doesn't read counts as none, as in <c>plans.check</c>; the create
+    /// then refuses the taken id as <c>entries.create</c> does. An entry that exists only in another changeset is either left over from one that was
     /// abandoned or published without taking it along (nothing can reach it any more, so it is removed and the step creates
     /// the entry afresh), or still in a changeset that isn't finished, which the step refuses, naming that changeset.
     /// </summary>
     private static async ValueTask<EntryRow?> ExistingAsync(OperationContext ctx, Guid id, Guid changeset, CancellationToken ct)
     {
         var row = ctx.PlanEntries?.TryGetRow(id, out var known) == true ? known : await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+        if (row is not null && !ctx.Actor.ReadsSite(row.SiteId))
+        {
+            return null;
+        }
         if (row?.CreatedIn is not { } createdIn || createdIn == changeset)
         {
             return row;
@@ -1386,17 +1391,22 @@ internal static class PlanExecutor
 
     /// <summary>
     /// A step's parent: a target, or <c>{ "path": "/en/news" }</c> (a page published at that path in the step's site; with
-    /// a host per locale, in <c>"locale"</c> beside the path, else in the locale that has a page there).
+    /// a host per locale, in <c>"locale"</c> beside the path, else in the locale that has a page there). Without a <c>site</c>,
+    /// the first served site the actor reads. A site it doesn't read has no pages, as for paths in other operations' input.
     /// </summary>
     private static async ValueTask<Guid> ParentAsync(OperationContext ctx, PlanStep step, Func<string, Guid> idOf, CancellationToken ct)
     {
         if (step.Parent is JsonObject o && (string?)o["path"] is { } path)
         {
-            var site = (step.Site is not null ? ctx.Schema.FindSite(step.Site) : null) ?? ctx.Registry.ServedSites.FirstOrDefault() ?? ctx.Schema.Sites[0];
+            var site = (step.Site is not null ? ctx.Schema.FindSite(step.Site) : null)
+                ?? ctx.Registry.ServedSites.FirstOrDefault(s => ctx.Actor.ReadsSite(s.Id))
+                ?? ctx.Registry.ServedSites.FirstOrDefault() ?? ctx.Schema.Sites[0];
             var normalized = RoutePaths.Normalize(path) ?? path;
             var named = (string?)o["locale"];
             var holders = new List<Guid>();
-            foreach (var locale in named is not null && !site.PathsNameLocale ? [named] : site.LocalesOfPath(normalized))
+            IEnumerable<string> locales = !ctx.Actor.ReadsSite(site.Id) ? []
+                : named is not null && !site.PathsNameLocale ? [named] : site.LocalesOfPath(normalized);
+            foreach (var locale in locales)
             {
                 if ((await ctx.Content.FindRouteHoldersAsync(site.Id, locale, normalized, ct).ConfigureAwait(false)).FirstOrDefault() is { } holder && !holders.Contains(holder.EntryId))
                 {
