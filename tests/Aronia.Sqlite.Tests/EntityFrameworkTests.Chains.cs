@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -14,7 +15,7 @@ namespace Aronia.Sqlite.Tests;
 /// <summary><c>Published&lt;T&gt;</c> through a fallback chain: the same rows for any chain, and plans that seek each entry.</summary>
 public sealed partial class EntityFrameworkTests
 {
-    /// <summary>The test model with a third locale in the docs site and chains of two and three in different orders.</summary>
+    /// <summary>The test model with five locales in the docs site and chains of two to five in different orders.</summary>
     private sealed class ChainModel : IContentModel
     {
         private static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> Fallbacks = new Dictionary<string, IReadOnlyList<string>>
@@ -22,7 +23,11 @@ public sealed partial class EntityFrameworkTests
             ["en"] = ["nn", "nb"],
             ["nb"] = ["en"],
             ["nn"] = ["nb", "en"],
+            ["sv"] = ["nn", "nb", "en"],
+            ["da"] = ["sv", "nn", "nb", "en"],
         };
+
+        public static readonly string[] Locales = ["en", "nb", "nn", "sv", "da"];
 
         public static ContentModel Model { get; } = Build();
 
@@ -30,12 +35,12 @@ public sealed partial class EntityFrameworkTests
         {
             var manifest = JsonNode.Parse(Aronia.TestModel.TestModel.Model.ManifestJson)!.AsObject();
             var docs = manifest["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!;
-            docs["locales"] = new JsonArray("en", "nb", "nn");
+            docs["locales"] = new JsonArray([.. Locales.Select(l => (JsonNode)l)]);
             docs["fallbacks"] = new JsonObject(Fallbacks.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)new JsonArray([.. f.Value.Select(l => (JsonNode)l)]))));
             var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
             manifest["hash"] = hash;
             var sites = Aronia.TestModel.TestModel.Model.Sites
-                .Select(s => s.Id == "docs" ? new SiteDefinition(s.Id, ["en", "nb", "nn"], s.UrlStrategy, Fallbacks) { FallbackRouting = s.FallbackRouting } : s).ToList();
+                .Select(s => s.Id == "docs" ? new SiteDefinition(s.Id, Locales, s.UrlStrategy, Fallbacks) { FallbackRouting = s.FallbackRouting } : s).ToList();
             return new ContentModel(manifest.ToJsonString(), hash, Aronia.TestModel.TestModel.Model.Types, sites);
         }
     }
@@ -83,7 +88,7 @@ public sealed partial class EntityFrameworkTests
             var type = random.Next(2) == 0 ? "tag" : "landingPage";
             // A page is a site's; a tag may be shared.
             var site = random.Next(type == "tag" ? 3 : 2) switch { 0 => "docs", 1 => "main", _ => null };
-            var locales = new[] { "en", "nb", "nn" }.Where(_ => random.Next(2) == 0).DefaultIfEmpty("en");
+            var locales = ChainModel.Locales.Where(_ => random.Next(2) == 0).DefaultIfEmpty("en");
             var visibility = locales.ToDictionary(l => l, _ => random.Next(6) switch { 0 => "members", 1 => "signedIn", _ => "public" });
             return new Seeded(Guid.CreateVersion7(), site, type, visibility);
         })];
@@ -128,6 +133,8 @@ public sealed partial class EntityFrameworkTests
     [Theory]
     [InlineData("nb")] // A chain of two.
     [InlineData("nn")] // Of three.
+    [InlineData("sv")] // Of four.
+    [InlineData("da")] // Of five.
     public async Task Joins_through_a_fallback_chain_seek_each_entry(string locale)
     {
         await using var host = await StartChainedAsync();
@@ -161,31 +168,49 @@ public sealed partial class EntityFrameworkTests
         }
     }
 
-    [Fact]
-    public async Task A_listing_through_a_fallback_chain_reads_no_other_sites_documents()
+    [Theory]
+    [InlineData("nb", 2)]
+    [InlineData("nn", 3)]
+    [InlineData("sv", 4)]
+    [InlineData("da", 5)]
+    public async Task A_listing_through_a_fallback_chain_seeks_each_locale_and_reads_nothing_else(string locale, int chain)
     {
         await using var host = await StartChainedAsync();
         var commands = new Recording();
         await using var db = new TagDb(Options<TagDb>(host.Services,
             o => o.UseSqlite($"Data Source={AppPath(host, "tags.db")}", x => x.UseAronia(host.Services)).AddInterceptors(commands)));
         await db.Database.EnsureCreatedAsync(Ct);
-        var tags = db.Published<Model.Tag>(ChainedDocsSite.Definition, "nn");
+        await using var shop = new ShopDb(Options<ShopDb>(host.Services,
+            o => o.UseSqlite($"Data Source={AppPath(host, "shop.db")}", x => x.UseAronia(host.Services)).AddInterceptors(commands)));
+        await shop.Database.EnsureCreatedAsync(Ct);
+        // A branch for each locale of the chain: of the site's and of the shared for a tag, of the site's for a page.
+        await ListAsync(db, db.Published<Model.Tag>(ChainedDocsSite.Definition, locale), 2 * chain, "(site_id=? AND type=? AND locale=?)",
+            t => t.Field(x => x.Label) == "Ridge");
+        await ListAsync(shop, shop.Published<Model.LandingPage>(ChainedDocsSite.Definition, locale), chain, "locale=?",
+            p => p.Field(x => x.Heading) == "Ridge");
 
-        foreach (var run in new Func<Task>[]
+        async Task ListAsync<T>(DbContext context, IQueryable<PublishedDocument<T>> documents, int branches, string seek,
+            Expression<Func<PublishedDocument<T>, bool>> filter) where T : class, IEntry
         {
-            () => tags.Select(d => d.Id).Take(20).ToListAsync(Ct),
-            () => tags.OrderByDescending(d => d.PublishedAt).Select(d => d.Id).Take(20).ToListAsync(Ct),
-            () => tags.CountAsync(Ct),
-            () => tags.Where(d => d.Field(t => t.Label) == "Ridge").Select(d => d.Id).ToListAsync(Ct),
-        })
-        {
-            await run();
-            var plan = await ExplainAsync(db, commands.Last);
-            // A branch for each of the three locales, of the site's and of the shared.
-            var searches = plan.Split('\n').Where(line => line.StartsWith("SEARCH pd ", StringComparison.Ordinal)).ToList();
-            Assert.Equal(6, searches.Count);
-            Assert.All(searches, search => Assert.Contains("(site_id=? AND type=? AND locale=?)", search, StringComparison.Ordinal));
-            Assert.DoesNotContain("ANY(site_id)", plan, StringComparison.Ordinal);
+            foreach (var run in new Func<Task>[]
+            {
+                () => documents.Select(d => d.Id).Take(20).ToListAsync(Ct),
+                () => documents.OrderBy(d => d.Id).Select(d => d.Id).Take(20).ToListAsync(Ct),
+                () => documents.OrderByDescending(d => d.Id).Select(d => d.Id).Skip(20).Take(20).ToListAsync(Ct),
+                () => documents.OrderByDescending(d => d.PublishedAt).Select(d => d.Id).Take(20).ToListAsync(Ct),
+                () => documents.CountAsync(Ct),
+                () => documents.AnyAsync(Ct),
+                () => documents.Where(filter).Select(d => d.Id).ToListAsync(Ct),
+            })
+            {
+                await run();
+                var plan = await ExplainAsync(context, commands.Last);
+                Assert.DoesNotContain("SCAN pd", plan, StringComparison.Ordinal);
+                Assert.DoesNotContain("ANY(site_id)", plan, StringComparison.Ordinal);
+                var searches = plan.Split('\n').Where(line => line.StartsWith("SEARCH pd ", StringComparison.Ordinal)).ToList();
+                Assert.Equal(branches, searches.Count);
+                Assert.All(searches, search => Assert.Contains(seek, search, StringComparison.Ordinal));
+            }
         }
     }
 }

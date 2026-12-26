@@ -1203,8 +1203,10 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   only, and reads both halves in full in the others.
 - **A fallback chain** reads, for each locale, the documents whose entry has none in an earlier locale, asked per
   document (`NOT EXISTS`), for any type. A join from the app's rows seeks each entry by id, however many times it joins
-  the type, and a filter on an indexed field uses the index. A listing reads only the site's and the shared documents of
-  the type. A join from very many rows to a type with few entries costs a seek for each row.
+  the type, and a filter on an indexed field uses the index. A listing seeks the type's documents in each locale of the
+  chain, the site's and the shared ones, and reads no other type's or site's. Without `OrderBy`, the order of its rows
+  isn't defined; ordering by id sorts them. A join from very many rows of the app's costs a seek for each row, whether
+  it filters on a content field or not. That is slower than reading a small type once.
 - **The same as on Postgres:** references, `Published<T>`, the fallback chain, the reader's visibility, `Field`, sorting
   a `[Sortable]` text field by its language key, key history and the refusals. Ids, dates and instants are compared as
   text, so the bridge writes parameters and constants as Aronia stores them. Empty values that come from content (a field,

@@ -56,9 +56,12 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
 
         // As QuerySql.From: the first locale of the chain that has a document, per entry (an entry is the site's or shared,
         // never both). A locale's documents are those no earlier locale of the chain has one for, asked per document, so
-        // nothing is ranked over the type before a join. Each locale and site is a branch of the OR with all three
-        // equalities, so SQLite seeks them in the listing indexes and reads no other site's documents. Its condition is
-        // repeated in each on purpose: what all branches share, SQLite factors out, and then skips through the site.
+        // nothing is ranked over the type before a join. Each locale of the site's and of the shared is a branch of an OR
+        // with all three equalities, so a listing seeks each in an index and reads no other type's or site's documents.
+        // unlikely() is what keeps it so: it changes no row, and tells SQLite that a branch matches few. Without it, SQLite
+        // estimates eight branches, or a sort by id, to cost more than reading the whole table, and two branches of a type
+        // that can't be shared to cost more than walking the site. A condition in front of the OR would do it too, but
+        // then SQLite skips through every site's documents of the type instead.
         string Chain()
         {
             var branches = new List<string>();
@@ -69,7 +72,7 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
                     $" AND earlier.entry_id = pd.entry_id AND earlier.locale IN ({string.Join(", ", Enumerable.Range(0, i).Select(j => $"{{{j}}}"))}))";
                 foreach (var owner in type.SiteScoped ? [$"= {siteParameter}"] : new[] { $"= {siteParameter}", "IS NULL" })
                 {
-                    branches.Add($"(pd.site_id {owner} AND {typed} AND pd.locale = {{{i}}}{first})");
+                    branches.Add($"(pd.site_id {owner} AND {typed} AND unlikely(pd.locale = {{{i}}}){first})");
                 }
             }
             var anyOf = $"({string.Join(" OR ", branches)})";
