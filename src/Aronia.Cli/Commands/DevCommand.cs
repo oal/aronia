@@ -571,16 +571,21 @@ internal static class DevCommand
                     Hint: $"Stop it with {Path.GetFileName(runtime)} stop {name}. The data stays in the volume {name}-pgdata.");
                 log.Note($"{stillRunning.Message} {stillRunning.Hint}");
             }
-            else
+            else if (runtime is null || ownsContainer)
             {
                 log.Note(runtime is null ? "Stopped (the data stays in the host's SQLite file)." : $"Stopped (the data stays in the volume {name}-pgdata).");
+            }
+            else if (cancellationToken.IsCancellationRequested)
+            {
+                log.Note($"Ended before Postgres was started or taken over: the container {name} is as it was.");
             }
         }
         if (stillRunning is not null)
         {
             throw new CliProblemException(stillRunning);
         }
-        output.Result(runtime is null ? new JsonObject { ["stopped"] = true } : new JsonObject { ["stopped"] = true, ["container"] = name, ["volume"] = $"{name}-pgdata" }, "stopped");
+        var stopped = runtime is null || ownsContainer;
+        output.Result(runtime is null ? new JsonObject { ["stopped"] = true } : new JsonObject { ["stopped"] = stopped, ["container"] = name, ["volume"] = $"{name}-pgdata" }, stopped ? "stopped" : "ended");
         return 0;
     }
 
@@ -600,10 +605,11 @@ internal static class DevCommand
             {
                 return null;
             }
-            var (inspected, running) = await RunToEndAsync(runtime, ["container", "inspect", "-f", "{{.State.Running}}", name], CancellationToken.None, ownGroup: true)
+            var (inspected, status) = await RunToEndAsync(runtime, ["container", "inspect", "-f", "{{.State.Status}}", name], CancellationToken.None, ownGroup: true)
                 .ConfigureAwait(false);
-            // A cancelled start may have made no container, and one that isn't running needs no stop.
-            if (inspected == 0 ? running.StartsWith("false", StringComparison.Ordinal) : SaysNoSuchContainer(running))
+            // A cancelled start may have made no container, and one that has ended or never ran needs no stop. The status, not
+            // State.Running: Podman says false there while the container is still stopping.
+            if (inspected == 0 ? status.Trim() is "exited" or "stopped" or "created" or "configured" or "initialized" or "dead" : SaysNoSuchContainer(status))
             {
                 return null;
             }

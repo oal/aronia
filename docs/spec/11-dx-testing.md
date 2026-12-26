@@ -327,7 +327,8 @@ As built (M6-B):
   not a failed start. Only a dev that passed the
   project lock (and, on Postgres, the container's lock) manages the project's Postgres container; a refused dev
   starts, changes and stops nothing. It takes ownership of the container just before it starts or takes over it, so
-  Ctrl+C or a timeout while Postgres starts still stops it, and an already running container with no other dev using
+  Ctrl+C or a timeout while Postgres starts still stops it (before that, dev leaves the container as it is and says so, with
+  `stopped: false`), and an already running container with no other dev using
   it is taken over and stopped at the end. `Host: ready` is printed only when `/health/ready` answers and the answer
   is from the host this run started: its `Aronia-Dev-Run` header has this run's `ARONIA_DEV_RUN` value, or (for an
   older host package) `GET /api/authoring/v1/meta` accepts the development token made for this run. A server that

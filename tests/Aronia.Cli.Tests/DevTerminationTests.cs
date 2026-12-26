@@ -165,11 +165,15 @@ public sealed class DevTerminationTests
         }
     }
 
-    [Fact]
-    public async Task A_stop_a_signal_ended_as_it_started_is_run_again()
+    /// <summary>Podman says <c>stopping</c> after a stop that ended halfway, with the container's process still there.</summary>
+    [Theory]
+    [InlineData("running")]
+    [InlineData("stopping")]
+    public async Task A_stop_a_signal_ended_is_run_again(string status)
     {
         using var fake = TerminalFake(out var setsid);
         File.WriteAllText(fake.StopFails, "once");
+        File.WriteAllText(fake.Status, status);
         File.WriteAllText(fake.Gate, "go");
         using var dev = fake.Start(setsid);
         var ct = TestContext.Current.CancellationToken;
@@ -180,6 +184,30 @@ public sealed class DevTerminationTests
             await dev.Process.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
             Assert.Equal(0, dev.Process.ExitCode);
             Assert.True(File.Exists(fake.StopFinished), $"The container stop did not finish:\n{dev.Log}");
+        }
+        finally
+        {
+            await fake.CloseAsync(dev);
+        }
+    }
+
+    [Fact]
+    public async Task Ctrl_c_before_the_container_is_taken_over_leaves_it_and_claims_nothing()
+    {
+        using var fake = TerminalFake(out var setsid);
+        File.WriteAllText(fake.SetupHangs, "");
+        using var dev = fake.Start(setsid);
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await dev.WaitForAsync("Postgres: container", ct);
+            SendSignalToGroup(dev.Process.Id, 2);
+            await dev.Process.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
+            Assert.Equal(0, dev.Process.ExitCode);
+            Assert.Contains("the container aronia-dev-project is as it was", dev.Log, StringComparison.Ordinal);
+            Assert.DoesNotContain("Stopped (", dev.Log, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"stopped\":true", dev.Log.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
+            Assert.False(File.Exists(fake.StopStarted), $"The container was stopped:\n{dev.Log}");
         }
         finally
         {
@@ -370,6 +398,8 @@ public sealed class DevTerminationTests
             StopFinished = Path.Combine(_root, "stop-finished");
             StopFails = Path.Combine(_root, "stop-fails");
             StartFails = Path.Combine(_root, "start-fails");
+            SetupHangs = Path.Combine(_root, "setup-hangs");
+            Status = Path.Combine(_root, "status");
             StartRan = Path.Combine(_root, "start-ran");
             _hostPid = Path.Combine(_root, "host.pid");
             _stopPid = Path.Combine(_root, "stop.pid");
@@ -428,8 +458,10 @@ public sealed class DevTerminationTests
                 esac
                 case " $* " in
                   *" container inspect "*)
+                    if [ -f {{Quote(SetupHangs)}} ]; then exec sleep 20; fi
                     case "$*" in
                       *"State.Running"*) echo true; exit 0;;
+                      *"State.Status"*) if [ -f {{Quote(Status)}} ]; then cat {{Quote(Status)}}; else echo running; fi; exit 0;;
                       *) echo 'host null ["-c","port={{PgPort.ToString(CultureInfo.InvariantCulture)}}","-c","listen_addresses=127.0.0.1"]'; exit 0;;
                     esac
                     ;;
@@ -460,6 +492,8 @@ public sealed class DevTerminationTests
         public string StopFinished { get; }
         public string StopFails { get; }
         public string StartFails { get; }
+        public string SetupHangs { get; }
+        public string Status { get; }
         public string StartRan { get; }
 
         public int StopProcessId => int.Parse(File.ReadAllText(_stopPid).Trim(), CultureInfo.InvariantCulture);
