@@ -161,6 +161,7 @@ public sealed class PlanIntoShapeTests
     [InlineData("plan.yaml", "version: 1\nnamespace: 0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d\nchangeset: { title: \"\\U99999999\" }\nsteps: []\n", "code point")]
     [InlineData("plan.json", """{ "version": 1, "namespace": "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d", "namespace": "x", "steps": [] }""", "twice")]
     [InlineData("plan.json", """{ "version": 1, "namespace": "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d", "steps": [ { "create": "\ud800" } ] }""", "surrogate")]
+    [InlineData("plan.json", """{ "version": 1, "namespace": "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d", "steps": [ { "create": "author", "fields": { "portrait": { "$localFile": "/etc/hostname" } } } ] }""", "$localFile")]
     [InlineData("plan.json", """{ "version": 1, "namespace": "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d", "steps": [ { "create": "author", "fields": { "portrait": { "$asset": "@a\u0000b" } } } ] }""", "NUL")]
     public async Task A_malformed_plan_is_left_as_it_was(string name, string plan, string named)
     {
@@ -273,6 +274,15 @@ public sealed class PlanIntoShapeTests
         await using var host = await SampleHost.StartAsync();
         using var cli = new CliSession(host);
         await cli.LoginAsync();
+        var gone = Aronia.Plans.DeterministicId.Create(Guid.Parse(Namespace), "gone").ToString();
+        var seed = Path.Combine(cli.Home, "seed.yaml");
+        await File.WriteAllTextAsync(seed, $"version: 1\nnamespace: {Namespace}\npublish: true\nsteps:\n  - create: author\n    key: gone\n    fields: {{ name: Gone }}\n", TestContext.Current.CancellationToken);
+        (await cli.RunAsync("apply", seed)).Ok();
+        var delete = await cli.RunAsync("delete", gone);
+        if (delete.Exit != 0)
+        {
+            (await cli.RunAsync("delete", gone, "--confirm", (string)delete.Problem["details"]!["confirmToken"]!)).Ok();
+        }
         var file = Path.Combine(cli.Home, "plan.yaml");
         await File.WriteAllTextAsync(file, $"version: 1\nnamespace: {Namespace}\n" + steps, TestContext.Current.CancellationToken);
 

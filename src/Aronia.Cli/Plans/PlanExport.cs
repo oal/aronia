@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Aronia.Cli.Commands;
 using Aronia.Cli.Host;
+using Aronia.Cli.Manifest;
 
 namespace Aronia.Cli.Plans;
 
@@ -39,12 +40,27 @@ internal static class PlanExport
         IReadOnlySet<string>? skip, bool publishedAt, CancellationToken ct)
     {
         var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
-        var queue = new Queue<string>(refs);
+        var queue = new Queue<string>();
+        var queued = new HashSet<string>(StringComparer.Ordinal);
+        void Enqueue(string value)
+        {
+            if (queued.Add(value))
+            {
+                queue.Enqueue(value);
+            }
+        }
         if (refs.Count == 0)
         {
             foreach (var id in await FindAsync(connection, types, site, ct).ConfigureAwait(false))
             {
-                queue.Enqueue(id);
+                Enqueue(id);
+            }
+        }
+        else
+        {
+            foreach (var reference in refs)
+            {
+                Enqueue(reference);
             }
         }
         var exported = new Dictionary<string, Exported>(StringComparer.OrdinalIgnoreCase);
@@ -53,7 +69,16 @@ internal static class PlanExport
         var order = new List<string>();
         while (queue.Count > 0)
         {
-            var id = queue.Dequeue();
+            var asked = queue.Dequeue();
+            // A skipped asset made by the plan is named by its id from entries.find, and needn't be read.
+            if (skip?.Contains(asked) == true)
+            {
+                skipped.Add(asked);
+                continue;
+            }
+            var first = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = asked }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+            // A path or URL resolves to the page's id: the same page named twice, or as several, comes out once.
+            var id = (string)first["id"]!;
             if (exported.ContainsKey(id))
             {
                 continue;
@@ -63,7 +88,6 @@ internal static class PlanExport
                 skipped.Add(id);
                 continue;
             }
-            var first = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
             var type = FieldValues.Type(schema, (string)first["type"]!);
             var computed = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
             var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -103,20 +127,30 @@ internal static class PlanExport
                 FirstPublished(first);
                 create["publishedAt"] = null;
             }
-            create["fields"] = Fields(first["fields"] as JsonObject, computed, null, references, referenceNodes);
+            create["fields"] = Fields(first["fields"] as JsonObject, schema, type, computed, null, references, referenceNodes);
             if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 } sha)
             {
                 // The file goes beside the plan (when the asset is published, so the Query API serves it).
                 var name = (string?)blob["name"] ?? "file";
                 var file = $"files/{sha[..8]}-{LocalName(name)}";
-                if (await DownloadAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: IsRestricted(first)).ConfigureAwait(false))
+                var download = await DownloadFileAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: IsRestricted(first)).ConfigureAwait(false);
+                if (download.Saved)
                 {
                     create["fields"]!["blob"] = new JsonObject { ["$blob"] = "@" + file, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
                 }
                 else
                 {
                     create["fields"]!["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
-                    connection.Output.Warnings.Add($"The asset {first["id"]} isn't published, so its file wasn't exported; the plan names its blob ({sha[..12]}…), which the target must have.");
+                    var status = (string?)first["sys"]?["status"];
+                    var problem = download.Problem;
+                    var why = status == "unpublished"
+                        ? $"The asset {first["id"]} isn't published, so its file wasn't exported"
+                        : problem is { Code: "refused" or "unauthenticated" }
+                            ? $"The file of the asset {first["id"]} wasn't exported: the token here can't read it ({problem.Message})"
+                            : problem?.Message is { Length: > 0 } message
+                                ? $"The file of the asset {first["id"]} wasn't exported: {message}"
+                                : $"The file of the asset {first["id"]} wasn't exported: the host didn't serve it";
+                    connection.Output.Warnings.Add($"{why}; the plan names its blob ({sha[..12]}…), which the target must have.");
                 }
             }
             var steps = new List<JsonObject> { create };
@@ -128,7 +162,7 @@ internal static class PlanExport
                     FirstPublished(read);
                 }
                 var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-                steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = Fields(read["fields"] as JsonObject, computed, localized, references, referenceNodes) });
+                steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = Fields(read["fields"] as JsonObject, schema, type, computed, localized, references, referenceNodes) });
             }
             if (publishedAt && firstPublished.Count > 0)
             {
@@ -144,7 +178,7 @@ internal static class PlanExport
             {
                 foreach (var reference in parentId is null ? references : references.Append(parentId))
                 {
-                    queue.Enqueue(reference);
+                    Enqueue(reference);
                 }
             }
         }
@@ -270,23 +304,39 @@ internal static class PlanExport
     private static bool IsRestricted(JsonNode read) =>
         (string?)read["sys"]?["status"] != "unpublished" && read["sys"]?["effectiveVisibility"] is JsonArray { Count: > 0 };
 
+    /// <summary>A file download's outcome: saved, or why the host didn't give it (its status and problem).</summary>
+    internal sealed record FileDownload(bool Saved, int Status, CliProblem? Problem);
+
     /// <summary>
     /// Saves a published asset's file from the Query API (no token needed), or, with <paramref name="signedIn"/>, the uploaded
-    /// file from the Authoring API (<c>uploads.file</c>), which a restricted asset needs; false when it isn't served. A file that stops coming
-    /// (nothing for <see cref="CliContext.DownloadIdleTimeout"/>, or a connection that ends) is a problem, and leaves what was at
-    /// <paramref name="path"/> as it was: the file gets its name once it is whole.
+    /// file from the Authoring API (<c>uploads.file</c>), which a restricted or unpublished asset needs; false when it isn't served.
+    /// A file that stops coming (nothing for <see cref="CliContext.DownloadIdleTimeout"/>, or a connection that ends) is a
+    /// problem, and leaves what was at <paramref name="path"/> as it was: the file gets its name once it is whole.
     /// </summary>
-    internal static async Task<bool> DownloadAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct, bool signedIn = false)
+    internal static async Task<bool> DownloadAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct, bool signedIn = false) =>
+        (await DownloadFileAsync(connection, asset, name, sha, path, ct, signedIn).ConfigureAwait(false)).Saved;
+
+    /// <summary>As <see cref="DownloadAsync"/>, saying why a file wasn't served.</summary>
+    internal static async Task<FileDownload> DownloadFileAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct, bool signedIn = false)
     {
+        Uri? url = null;
         try
         {
-            using var http = new HttpClient(connection.Context.CreateHttpHandler(), disposeHandler: true) { BaseAddress = connection.BaseUrl, Timeout = TimeSpan.FromMinutes(5) };
+            if (signedIn && connection.Client.Token is null)
+            {
+                await connection.SignInAsync(ct).ConfigureAwait(false);
+            }
+            using var http = signedIn ? null : new HttpClient(connection.Context.CreateHttpHandler(), disposeHandler: true) { BaseAddress = connection.BaseUrl, Timeout = TimeSpan.FromMinutes(5) };
             using var response = signedIn
                 ? await connection.Client.OpenFileAsync($"api/authoring/v1/uploads/{sha}/file", ct).ConfigureAwait(false)
-                : await http.GetAsync(new Uri($"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}?v={sha[..12]}", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                : await http!.GetAsync(new Uri($"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}?v={sha[..12]}", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            url = signedIn
+                ? new Uri(connection.BaseUrl, $"api/authoring/v1/uploads/{sha}/file")
+                : new Uri(connection.BaseUrl, $"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}?v={sha[..12]}");
             if (!response.IsSuccessStatusCode)
             {
-                return false;
+                var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                return new FileDownload(false, (int)response.StatusCode, HostClient.FromServerProblem((int)response.StatusCode, body, HttpMethod.Get, url));
             }
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var partial = $"{path}.{Guid.NewGuid():N}.part";
@@ -302,11 +352,13 @@ internal static class PlanExport
             {
                 File.Delete(partial);
             }
-            return true;
+            return new FileDownload(true, (int)response.StatusCode, null);
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException e)
         {
-            return false;
+            return new FileDownload(false, 0, new CliProblem("unavailable", "unreachable",
+                $"Can't read the file of the asset {asset} ({sha[..12]}…) from {connection.BaseUrl.GetLeftPart(UriPartial.Authority)}: {e.Message}.",
+                Hint: "Check that the host is running and that the environment's URL in aronia.json points at it."));
         }
     }
 
@@ -358,8 +410,8 @@ internal static class PlanExport
         return ids;
     }
 
-    /// <summary>Field values as a write takes them: reference stubs as ids (collected, and their nodes kept), computed fields left out, only <paramref name="only"/> when given.</summary>
-    private static JsonObject Fields(JsonObject? fields, HashSet<string> computed, HashSet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
+    /// <summary>Field values as a write takes them: reference stubs as ids (collected, and their nodes kept), computed fields left out, only <paramref name="only"/> when given. A JSON field is copied as it is.</summary>
+    private static JsonObject Fields(JsonObject? fields, SchemaManifest schema, ManifestType type, HashSet<string> computed, HashSet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
     {
         var result = new JsonObject();
         foreach (var (key, value) in fields ?? [])
@@ -368,7 +420,8 @@ internal static class PlanExport
             {
                 continue;
             }
-            result[key] = Ids(value, references, nodes);
+            var field = type.Fields.FirstOrDefault(f => f.Key == key);
+            result[key] = Ids(value, references, nodes, schema, field);
         }
         return result;
     }
@@ -381,8 +434,16 @@ internal static class PlanExport
         _ => false,
     };
 
-    private static JsonNode? Ids(JsonNode? node, HashSet<string> references, HashSet<JsonNode> nodes)
+    private static JsonNode? Ids(JsonNode? node, HashSet<string> references, HashSet<JsonNode> nodes, SchemaManifest schema, ManifestField? field)
     {
+        if (field?.Kind == "json")
+        {
+            return node?.DeepClone();
+        }
+        if (field?.Kind == "list" && field.Item?.Kind == "json" && node is JsonArray jsonItems)
+        {
+            return new JsonArray([.. jsonItems.Select(i => i?.DeepClone())]);
+        }
         switch (node)
         {
             case JsonObject stub when stub["id"] is JsonValue id && id.TryGetValue<string>(out var text) && Guid.TryParse(text, out _)
@@ -395,7 +456,7 @@ internal static class PlanExport
                 // A link as a write takes it: the url (and its locale) the host computes left out, and an internal link's empty
                 // anchor and query.
                 return new JsonObject(link.Where(p => p.Key is not ("url" or "locale") && !(p.Key is "anchor" or "query" && p.Value is null))
-                    .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes))));
+                    .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, schema, null))));
             case JsonObject obj:
                 if (obj["sys"] is JsonObject sys && sys.All(p => p.Key is "ref" or "locale") && sys["ref"] is JsonValue shared && shared.TryGetValue<string>(out var sharedId))
                 {
@@ -405,13 +466,44 @@ internal static class PlanExport
                     var sharedRef = JsonValue.Create(sharedId);
                     nodes.Add(sharedRef);
                     return new JsonObject(obj.Where(p => p.Key != "fields")
-                        .Select(p => KeyValuePair.Create(p.Key, p.Key == "sys" ? new JsonObject { ["ref"] = sharedRef } : Ids(p.Value, references, nodes))));
+                        .Select(p => KeyValuePair.Create(p.Key, p.Key == "sys" ? new JsonObject { ["ref"] = sharedRef } : Ids(p.Value, references, nodes, schema, null))));
                 }
-                return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes))));
+                if (field?.Kind == "object" && ObjectFields(schema, field.Object) is { } objectFields)
+                {
+                    return IdsFields(obj, objectFields, references, nodes, schema);
+                }
+                if (field?.Kind is "component" or "components" or "objects" && obj["fields"] is JsonObject componentFields)
+                {
+                    var componentFieldsDefs = field.Kind == "objects" ? ObjectFields(schema, field.Object) : TypeFields(schema, Text(obj["type"]));
+                    return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key,
+                        p.Key == "fields" && componentFieldsDefs is not null
+                            ? IdsFields(componentFields, componentFieldsDefs, references, nodes, schema)
+                            : Ids(p.Value, references, nodes, schema, null))));
+                }
+                if (obj["componentType"] is JsonValue componentTypeValue && componentTypeValue.TryGetValue<string>(out var richComponent)
+                    && obj["fields"] is JsonObject richFields)
+                {
+                    return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key,
+                        p.Key == "fields" ? IdsFields(richFields, TypeFields(schema, richComponent), references, nodes, schema) : Ids(p.Value, references, nodes, schema, null))));
+                }
+                return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, schema, null))));
+            case JsonArray array when field?.Kind is "components" or "objects":
+                return new JsonArray([.. array.Select(i => i is JsonObject ? Ids(i, references, nodes, schema, field) : Ids(i, references, nodes, schema, null))]);
             case JsonArray array:
-                return new JsonArray([.. array.Select(i => Ids(i, references, nodes))]);
+                return new JsonArray([.. array.Select(i => Ids(i, references, nodes, schema, null))]);
             default:
                 return node?.DeepClone();
         }
     }
+
+    private static JsonObject IdsFields(JsonObject fields, List<ManifestField>? definitions, HashSet<string> references, HashSet<JsonNode> nodes, SchemaManifest schema) =>
+        new(fields.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes, schema, definitions?.FirstOrDefault(f => f.Key == p.Key)))));
+
+    private static string? Text(JsonNode? node) => node is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String ? value.GetValue<string>() : null;
+
+    private static List<ManifestField>? TypeFields(SchemaManifest schema, string? key) =>
+        key is null ? null : schema.Types.FirstOrDefault(t => t.Key == key)?.Fields;
+
+    private static List<ManifestField>? ObjectFields(SchemaManifest schema, string? name) =>
+        name is null ? null : schema.Objects?.FirstOrDefault(o => o.Name == name)?.Fields;
 }

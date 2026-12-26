@@ -60,6 +60,9 @@ internal sealed record ManifestEnum
     public string Name { get; init; } = "";
 
     public List<string> Values { get; init; } = [];
+
+    /// <summary>Each current value and the earlier member names that name it.</summary>
+    public Dictionary<string, List<string>>? RenamedFrom { get; init; }
 }
 
 /// <summary>A list field's items.</summary>

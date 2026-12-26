@@ -109,6 +109,10 @@ internal static class PlanShape
                     }
                     break;
                 case JsonObject o:
+                    if (o.ContainsKey(PlanAssets.ReservedKey))
+                    {
+                        throw Refuse(at, $"uses '{PlanAssets.ReservedKey}', which isn't a plan key.");
+                    }
                     if (o.TryGetPropertyValue("$asset", out var asset))
                     {
                         Require(asset is JsonObject || Text(asset) is not null, at + "/$asset", "a file (\"@files/hero.jpg\") or an uploaded blob", asset);
