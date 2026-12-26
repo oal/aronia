@@ -204,7 +204,7 @@ public sealed record ManifestType
     public IReadOnlyList<ManifestComputed>? Computed { get; init; }
 }
 
-/// <summary>A computed value: its key, shape and rules.</summary>
+/// <summary>A computed value: its key, shape, rules and what the admin shows of it.</summary>
 public sealed record ManifestComputed
 {
     public required string Key { get; init; }
@@ -222,6 +222,21 @@ public sealed record ManifestComputed
 
     /// <summary>Who reads the value on the Query API (<c>[Visibility]</c>), as a field's (<see cref="ManifestField.Visibility"/>). Absent for every reader.</summary>
     public IReadOnlyList<string>? Visibility { get; init; }
+
+    /// <summary>The value's default label (<c>[Display(Name)]</c>), when declared; translations are in the manifest's labels.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>The value's help text (<c>[Display(Description)]</c>), when declared; translations are in the manifest's labels.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>The admin's form group (<c>[Display(Group)]</c>), when declared.</summary>
+    public string? Group { get; init; }
+
+    /// <summary>The form's order within its type and group (<c>[Display(Order)]</c>), when declared.</summary>
+    public int? Order { get; init; }
+
+    /// <summary>The admin doesn't show the value (<c>[Hidden]</c>); every API still returns it.</summary>
+    public bool Hidden { get; init; }
 }
 
 /// <summary>The items of a <c>list</c> field.</summary>

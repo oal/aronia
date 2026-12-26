@@ -23,13 +23,10 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
         {
             throw Fail.Usage(UsageReason.BadRef, "A version can only be read.", "Write to the entry's plain id.");
         }
-        // The type never changes, so it can be read before the write takes its locks.
-        var head = await ctx.Content.GetEntryAsync(op.Entry.Id, ct).ConfigureAwait(false);
-        var type = head is null ? null : ctx.Schema.FindType(head.Type);
-        if (head is null || type is null)
-        {
-            throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{op.Entry.Id}'.");
-        }
+        // The entry is checked in the write target's layer before the part or its field names are looked at.
+        var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
+        var type = loaded.Type;
         var invariant = op.Locale == "invariant";
         if (!invariant && !type.HasVariants)
         {

@@ -183,7 +183,10 @@ public sealed class EditorMetadataTests
     [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [Format("email")] public bool Flag { get; init; } }""")]
     [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [Format("phone")] public string? Phone { get; init; } }""")]
     [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [MultiLine] public IReadOnlyList<string> Lines { get; init; } = []; }""")]
-    [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [Display("Count")] [Computed] public int Count => 1; }""")]
+    [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [Display(Placeholder = "Type here")] [Computed] public int Count => 1; }""")]
+    [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [ReadOnly] [Computed] public int Count => 1; }""")]
+    [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [MultiLine] [Computed] public int Count => 1; }""")]
+    [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [Format("email")] [Computed] public int Count => 1; }""")]
     [InlineData("""[Entry("e"), Display("E", Group = "Main")] public sealed partial record E : IEntry;""")]
     [InlineData("""[Entry("e")] public sealed partial record E : IEntry { [Display(Name = "")] public string? Title { get; init; } }""")]
     [InlineData("""public enum K { [Display("A", Description = "The first")] A, B } [Entry("e")] public sealed partial record E : IEntry { public K K { get; init; } }""")]
@@ -197,6 +200,78 @@ public sealed class EditorMetadataTests
     {
         var run = Run(declaration);
         Assert.Contains(run.GeneratorDiagnostics, d => d.Id == "ARN0030" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void A_computed_value_takes_display_and_hidden_and_its_label_translations()
+    {
+        const string declaration = """
+            [Entry("article")]
+            public sealed partial record Article : IEntry
+            {
+                [Title] public required string Heading { get; init; }
+                [Computed, Display("Words", Description = "Counted on publish.", Group = "Details", Order = 2)]
+                public int Words => Heading.Length;
+                [Computed, Hidden] public int HiddenCount => Heading.Length;
+                [Computed] public int Plain => Heading.Length;
+            }
+            """;
+        const string labels = """
+            <root>
+              <data name="article.words" xml:space="preserve"><value>Ord</value></data>
+              <data name="article.words:description" xml:space="preserve"><value>Telles ved publisering.</value></data>
+              <data name="group:Details" xml:space="preserve"><value>Detaljer</value></data>
+            </root>
+            """;
+        var run = Run(declaration, ("/model/Labels.nb.resx", labels));
+        Assert.Empty(run.GeneratorDiagnostics);
+        var manifest = run.Source("aronia.schema.g.cs");
+        var start = manifest.IndexOf("\"computed\": [", StringComparison.Ordinal);
+        var computed = manifest[start..manifest.IndexOf("]\n    }", start, StringComparison.Ordinal)];
+        Assert.Contains("\"key\": \"words\"", computed, StringComparison.Ordinal);
+        Assert.Contains("\"label\": \"Words\"", computed, StringComparison.Ordinal);
+        Assert.Contains("\"description\": \"Counted on publish.\"", computed, StringComparison.Ordinal);
+        Assert.Contains("\"group\": \"Details\"", computed, StringComparison.Ordinal);
+        Assert.Contains("\"order\": 2", computed, StringComparison.Ordinal);
+        Assert.Contains("\"key\": \"hiddenCount\"", computed, StringComparison.Ordinal);
+        Assert.Contains("\"hidden\": true", computed, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"placeholder\"", computed, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"readOnly\"", computed, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"multiLine\"", computed, StringComparison.Ordinal);
+        Assert.Contains("\"article.words\": \"Ord\"", manifest, StringComparison.Ordinal);
+        Assert.Contains("\"article.words:description\": \"Telles ved publisering.\"", manifest, StringComparison.Ordinal);
+        // A computed value without a display name or description has neither.
+        var plainStart = computed.IndexOf("\"key\": \"plain\"", StringComparison.Ordinal);
+        var plain = computed[plainStart..];
+        Assert.DoesNotContain("\"label\"", plain, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"description\"", plain, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"hidden\"", plain, StringComparison.Ordinal);
+
+        // A language that lacks a computed value's default text is warned about, as for a field.
+        var missing = Run(declaration, ("/model/Labels.nb.resx", "<root/>"));
+        var warning = Assert.Single(missing.GeneratorDiagnostics);
+        Assert.Equal("ARN0032", warning.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
+        Assert.Contains("article.words", warning.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""[Display(Placeholder = "Type here")] [Computed] public int Count => 1;""")]
+    [InlineData("""[ReadOnly] [Computed] public int Count => 1;""")]
+    [InlineData("""[MultiLine] [Computed] public int Count => 1;""")]
+    [InlineData("""[Format("email")] [Computed] public int Count => 1;""")]
+    public void A_refused_editor_attribute_on_a_computed_value_says_it_is_shown_calculated_and_never_typed(string member)
+    {
+        var run = Run($$"""
+            [Entry("e")] public sealed partial record E : IEntry
+            {
+                [Title] public required string Title { get; init; }
+                {{member}}
+            }
+            """);
+        var error = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal("ARN0030", error.Id);
+        Assert.Contains("shown in the form, calculated and never typed", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -400,7 +400,8 @@ already in its places, read from the entry like any other value; the admin holds
   component is a block, or a line that adds one; an asset is the picture, or a line that adds one; any other kind is the
   field's own editor with its label. Places after the first long one (rich text or a component list) carry a quiet label.
 - **Every field with a `Group` is a chip** under the title and subtitle, by group in group order (Details, then SEO, …),
-  with the slug, computed and retired fields that belong to no group before them. A chip shows the label and a short value
+  with the slug, computed and retired fields that belong to no group before them. A computed field's `[Display]` group and
+  order place its chip too, its label is translated like a field's, and a `[Hidden]` one is left out. A chip shows the label and a short value
   ("Add Author" while empty, marked when the field has a problem) and opens the field's own editor in a popover over the
   document; Escape, Done or a click outside closes it.
 - **Enter** in the title or subtitle goes to the next place; **ArrowUp** at the start of a place goes back to the one before.
@@ -441,6 +442,8 @@ Each field shows its label and description from the manifest, falling back to th
 `[Display(Group)]` into sections, ordered by where each group's first field is. `[Hidden]` fields aren't shown; `[ReadOnly]`,
 `[Computed]` and `[Retired]` fields are shown read-only, and so are fields whose `requiresPermission` the actor lacks, each with
 everything inside it; nothing that is read-only is marked as required.
+A computed value is an ordinary row here with its own `[Display]` label, description, group and order, its
+`{type}.{computed}` translation, and `[Hidden]` leaves it out as for a field; every API still returns its value.
 Required fields and constraints are marked from the manifest; they are hints, and the core decides.
 
 Invariant fields carry a mark saying they are shared by every locale (the globe above), and editing one in any locale's
@@ -2357,13 +2360,13 @@ the editor names Publish… right for them, and Content under All sites lists th
 
 ### The model's labels
 
-- `[Display(Name, Description, Group, Order, Placeholder)]` on types, fields and enum members gives the default labels
+- `[Display(Name, Description, Group, Order, Placeholder)]` on types, fields, computed values and enum members gives the default labels
   (English by convention; a model written for one language may use it), and a field's `Placeholder` the hint shown while
-  it is empty (*write mode*; `fields[].placeholder` in the manifest, beside `types[].writeMode` for `[WriteMode]`). A
+  it is empty (*write mode*; `fields[].placeholder` in the manifest, beside `types[].writeMode` for `[WriteMode]`); a computed value takes no `Placeholder`. A
   group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]` and
-  `[Format]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)).
+  `[Format]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)): `[Hidden]` and `[Display]` apply to a computed value too, while `[ReadOnly]`, `[MultiLine]`, `[Format]` and `Placeholder` are `ARN0030` on one.
 - **Translations** are `.resx` files in the model project, one per language (`Labels.nb.resx`), keyed
-  `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field,
+  `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field (a computed value's `{type}.{computed}` and `{type}.{computed}:description` use the same keys),
   `{object}.{field}` (and `:description`, `:placeholder`) for a plain object's field wherever the object is used, and
   `{type}.{field}.{field}` for one use of it (looked up first), `group:{name}` for a group (once per model, since
   groups such as "SEO" repeat across types), and `{enum}.{member}` for an enum member. Descriptions and groups are
@@ -2700,7 +2703,7 @@ model attribute, built in M11.
 
 | What | Purpose |
 |---|---|
-| `[Display]` (types, fields, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping and hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
+| `[Display]` (types, fields, computed values, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping and hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
 | `sites.list`, `sites.tree` | The sites, and a site's tree in a layer, drafts included |
 | `redirects.list`, `redirects.check` | A site's redirects, and where an address leads ([06](06-api.md#redirects)) |
 | `entries.search` | Full-text search over drafts and published content in a layer, filtered by what the actor can read |

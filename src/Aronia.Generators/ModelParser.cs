@@ -1062,10 +1062,16 @@ internal static class ModelParser
         var fieldDisplay = ReadDisplay(property, property.Name, diagnostics);
         if (context.Computed)
         {
-            if (fieldDisplay is not null || EditorHints(property).Any())
+            // [Display] (without Placeholder) and [Hidden] are what the admin shows of a computed value; the rest are for typing.
+            if (fieldDisplay?.Placeholder is not null)
             {
-                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, fieldDisplay is not null ? "Display" : EditorHints(property).First(), property.Name,
-                    "a computed value isn't a field of the form (it is computed when the entry is published)"));
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "Display", property.Name,
+                    "a computed value is shown in the form, calculated and never typed; it takes no Placeholder"));
+            }
+            if (EditorHints(property).FirstOrDefault(h => h != "Hidden") is { } hint)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, hint, property.Name,
+                    "a computed value is shown in the form, calculated and never typed (it is computed when the entry is published)"));
             }
             if (HasAttribute(property, "Aronia.StegaAttribute"))
             {
@@ -1107,6 +1113,8 @@ internal static class ModelParser
                         $"[{AttributeName(attributeClass!)}] doesn't apply to a computed value: it is never rich text or a component field; put the rule on the fields it is computed from"));
                 }
             }
+            var computedEditor = new EditorModel(fieldDisplay?.Name, fieldDisplay?.Description, fieldDisplay?.Group, fieldDisplay?.Order,
+                HasAttribute(property, "Aronia.HiddenAttribute"), ReadOnly: false, MultiLine: false);
             return new FieldModel(
                 CamelCase(property.Name), property.Name, kind, format, accessor, Required: false, Nullable: clrNullable, ClrNullable: clrNullable,
                 kind == "list" ? FieldDefault.EmptyList : FieldDefault.None, null, null, null, null, BuiltIn: false,
@@ -1114,6 +1122,7 @@ internal static class ModelParser
                 Location: LocationInfo.From(location),
                 Permission: PermissionOf(property),
                 PersonalData: personal is not null,
+                Editor: computedEditor.IsEmpty ? null : computedEditor,
                 Visibility: computedVisibility.ToEquatableArray());
         }
         var isList = kind is "refs" or "components" or "list";

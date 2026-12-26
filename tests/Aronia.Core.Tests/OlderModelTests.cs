@@ -317,6 +317,14 @@ public sealed class OlderModelTests
         Assert.Contains(SchemaPlanner.Plan(Computing("sha256:older", was), Computing("sha256:newer", now, "boolean")).Steps, s => s.Actions.Any(a => a.Kind != SchemaActionKind.PurgeType));
     }
 
+    [Fact]
+    public void A_computed_values_display_metadata_plans_no_step()
+    {
+        var older = Computing("sha256:older", "");
+        var newer = Computing("sha256:newer", "\"label\": \"Line\", \"description\": \"A line.\", \"group\": \"Details\", \"order\": 2, \"hidden\": true");
+        Assert.Empty(SchemaPlanner.Plan(older, newer).Steps);
+    }
+
     [Theory]
     [InlineData("", "a-{hash}", "a-{hash}")]
     [InlineData("b-{hash}", "", "b-{hash}")]

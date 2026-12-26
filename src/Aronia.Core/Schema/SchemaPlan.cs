@@ -1683,9 +1683,13 @@ public static class SchemaPlanner
         old.Manifest.RequiresPermission == field.Manifest.RequiresPermission ? null
         : field.Manifest.RequiresPermission is { } permission ? $"require the permission {permission}" : "require no permission";
 
-    /// <summary>A type's computed values without their rules: what its documents hold.</summary>
+    /// <summary>A type's computed values without their rules or editor metadata: what its documents hold.</summary>
     private static List<ManifestComputed> ShapesOf(ContentTypeSchema type) =>
-        [.. (type.Manifest.Computed ?? []).Select(c => c with { RequiresPermission = null, PersonalData = false, Visibility = null })];
+        [.. (type.Manifest.Computed ?? []).Select(c => c with
+        {
+            RequiresPermission = null, PersonalData = false, Visibility = null,
+            Label = null, Description = null, Group = null, Order = null, Hidden = false,
+        })];
 
     private static string Change(string path, List<string> changes, bool check) =>
         $"Change '{path}': {string.Join(", ", changes)}" + (check ? " (published values that break the new rules stay until they are published again)" : "");
