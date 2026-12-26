@@ -866,10 +866,15 @@ events of a changeset the actor doesn't see, in SQL before the limit and cursor,
 and an event's changeset id and payload stay with it. A checkpoint named directly in `entries.getVersion`,
 `entries.get` with `id@version`, `entries.restoreVersion` or `entries.diff` answers as an unknown version does; a
 published version is never left out. `sync.sources` leaves out `pendingChangeset` for a changeset the actor doesn't
-see, and `sync.pull` and `sync.push` neither finish, resume, settle nor write into one: they answer `upToDate` with no
-changeset. `migrations.run` still answers `alreadyApplied` after its changeset ended, with no `changeset` when the
-actor doesn't see it. A site removal's `schema.plan` lists only the scheduled changesets the actor sees, counts the
-unseen ones in its refusal without naming them, and leaves unseen changesets out of `removal.changesets`.
+see. A sync source's pending changeset that the actor doesn't see and is still waiting is refused by `sync.pull` (with
+`reset` too), `sync.push` and finishing with `conflict`/`syncChangesetWaiting`, before the source is asked and without
+writing anything: another sync changeset, with entries in sites they don't read, is waiting, and someone who reads
+those sites must publish or abandon it, or sync. A pending changeset that has already been published, abandoned or
+failed is settled as the system's own bookkeeping (its bases recorded for a published one, without naming it in the
+answer), and the sync goes on. `migrations.run` still answers `alreadyApplied` after its changeset ended, with no
+`changeset` when the actor doesn't see it. A site removal's `schema.plan` lists only the scheduled changesets the
+actor sees, counts the unseen ones in its refusal without naming them, and leaves unseen changesets out of
+`removal.changesets`.
 `plans.check` still reports an unseen changeset id: applying a plan with an unused `changeset.id` creates the changeset
 under that id, so a taken id has to answer otherwise, and `plans.check` says what `plans.apply` would.
 `changesets.create` with an id that is taken answers as for any taken id (`conflict`/`concurrentChange`). Resuming a
@@ -898,11 +903,17 @@ entry, so losing a site's reading stops the approval counting.
 Someone whose grant reaches a site with one of its entries sees it and may review and approve it; four-eyes stays as
 it is (an author can't approve).
 
-Scheduled publishes, runs and webhooks act as before. A scheduled publish and a run use the stored actor's rights and
-work in their changeset even when its entries have changed since; a run's own reads and writes keep that changeset
-seen while it works. Webhooks deliver what they did before, and a preview token already made keeps reading its stack
-as before. The CLI's saved write target and the MCP tools and the assistant call these operations, so they inherit
-these answers.
+A stored problem that concerns a changeset the actor doesn't see keeps its code, reason, title and cause, without
+that changeset's id, title, owner, time, site or entry; a stored result leaves a changeset it names out when the
+actor doesn't see it. `runs.get` and `runs.list` apply this to a run's stored result and problem (one read of the
+changesets for a whole list, none for an actor who reads every site), and a failed changeset's `failure` applies it
+when it is about another changeset too. Scheduled publishes, runs and webhooks act as before. A scheduled publish and
+a run use the stored actor's rights and work in their changeset even when its entries have changed since; a run's own
+reads and writes keep that changeset seen while it works. Webhooks deliver what they did before, and a preview token
+already made keeps reading its stack as before. Who manages webhooks or event handlers for the whole installation
+reads what a webhook was sent (`webhooks.deliveries`) and what an event handler failed on (`handlers.failures`), and
+both show events of every site; no limited grant gives either permission. The CLI's saved write target and the MCP
+tools and the assistant call these operations, so they inherit these answers.
 
 ## Environments and policies
 
