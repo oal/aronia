@@ -925,17 +925,21 @@ public sealed class SyncTests : IDisposable
             ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake" },
         });
         await WaitForFeedAsync(source, items => Shows(items, asset));
-        var flaky = new FlakySource { FileDelay = TimeSpan.FromSeconds(3) };
-        await using var target = await TargetAsync(source, new Dictionary<string, string?> { ["Aronia:Sync:Timeout"] = "00:00:01" }, flaky);
-        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
         var url = new Uri($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}", UriKind.Relative);
 
-        // Slower than the timeout: not found (and logged), not a server error; nothing is kept.
-        Assert.Equal(HttpStatusCode.NotFound, (await target.Query.GetAsync(url, Ct)).StatusCode);
-        Assert.False(File.Exists(Path.Combine(_targetBlobs, (await Database.ScalarTextAsync(target, "SELECT storage_key FROM aronia.blobs WHERE sha256 = $1", sha))!)));
+        // A source that never answers hits the timeout: not found (and logged), not a server error; nothing is kept.
+        var never = new FlakySource { FileDelay = Timeout.InfiniteTimeSpan };
+        await using (var timingOut = await TargetAsync(source, new Dictionary<string, string?> { ["Aronia:Sync:Timeout"] = "00:00:01" }, never))
+        {
+            Assert.Equal("published", (string?)(await PullAsync(timingOut))[^1]["step"]);
+            Assert.Equal(HttpStatusCode.NotFound, (await timingOut.Query.GetAsync(url, Ct)).StatusCode);
+            Assert.False(File.Exists(Path.Combine(_targetBlobs, (await Database.ScalarTextAsync(timingOut, "SELECT storage_key FROM aronia.blobs WHERE sha256 = $1", sha))!)));
+        }
 
-        // Within it: five requests at once share one fetch.
-        flaky.FileDelay = TimeSpan.FromMilliseconds(300);
+        // Within a timeout that only stops a hang: five requests at once share one fetch.
+        var flaky = new FlakySource { FileDelay = TimeSpan.FromMilliseconds(300) };
+        await using var target = await TargetAsync(source, new Dictionary<string, string?> { ["Aronia:Sync:Timeout"] = "00:00:30" }, flaky);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
         var before = flaky.FilesOpened;
         var replies = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => target.Query.GetAsync(url, Ct)));
         Assert.All(replies, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
