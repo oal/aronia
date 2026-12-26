@@ -7720,6 +7720,56 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
     await b.context.close();
   }
   ok(`write mode is axe and CSP clean in English and Norwegian, light and dark, desktop and phone; ${written.length} screenshots in ${out}`);
+  // 9. Issue #763: a lead image with long names. In write mode's place its details go under the picture, and neither
+  // there, in the form nor on the asset's own page does the page get wider than a phone.
+  const longName = `IMG_20261226_snow_on_the_ridge_above_the_reading_room_final_for_print.png`;
+  const longAlt = `Snøen_ligger_på_fjellryggen_over_lesesalen_i_romjulen`;
+  const blob = await upload(host, dev, longName, orchard(960, 540, 1));
+  const image = (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name: longName }, alt: longAlt } })).entry.id;
+  const pictured = (
+    await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: `long-names-${randomUUID().slice(0, 8)}`, heading: "Long names", publishedOn: "2026-12-26", body: md("One picture."), hero: image } })
+  ).entry.id;
+  const inside = (page, label) =>
+    page.locator('[data-path="hero"] .asset-editor, [data-testid="blob-editor"]').first().evaluate((el) => {
+      const right = el.getBoundingClientRect().right;
+      return [...el.querySelectorAll("*")]
+        .filter((n) => !n.closest(".visually-hidden") && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().right > right + 1)
+        .map((n) => `${n.tagName.toLowerCase()}.${n.classList[0] ?? ""}`)
+        .slice(0, 5);
+    }).then((wider) => wider.length > 0 && fail(`${label}: ${wider.join(", ")} goes outside the asset editor`));
+  for (const [width, lang] of [[320, "en"], [390, "en"], [640, "en"], [320, "nb"], [390, "nb"], [640, "nb"]]) {
+    const b = await open({ lang, viewport: { width, height: 800 } });
+    const label = `write mode's lead image at ${width} px (${lang})`;
+    await b.page.goto(`${host}/admin/entries/${pictured}?locale=en`);
+    await b.page.getByTestId("write-document").waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the article didn't open in write mode`));
+    const picture = b.page.locator('[data-path="hero"] .asset-chosen .thumb img');
+    await picture.waitFor({ timeout: 15_000 });
+    await b.page.locator('[data-path="hero"] .ref-title', { hasText: longAlt.slice(0, 20) }).waitFor({ timeout: 10_000 });
+    await picture.scrollIntoViewIfNeeded();
+    await shoot(b.page, `lead-image-${width}-${lang}`);
+    await noSidewaysScroll(b.page, label);
+    await inside(b.page, label);
+    const [thumb, meta] = [await b.page.locator('[data-path="hero"] .thumb').boundingBox(), await b.page.locator('[data-path="hero"] .asset-meta').boundingBox()];
+    if (meta.y < thumb.y + thumb.height - 1) fail(`${label}: the picture's details aren't under it (${JSON.stringify({ thumb, meta })})`);
+    await check(b.page, b.errors, label);
+    // The same field in the form beside the preview, and the asset's own page.
+    await b.page.goto(`${host}/admin/entries/${image}?locale=en`);
+    await b.page.getByTestId("blob-editor").locator(".blob-facts, [data-testid=blob-facts]").first().waitFor({ timeout: 15_000 });
+    await noSidewaysScroll(b.page, `the image's own page at ${width} px (${lang})`);
+    await inside(b.page, `the image's own page at ${width} px (${lang})`);
+    await b.page.evaluate(async () => {
+      const res = await fetch("/auth/session/token", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" } });
+      const { user } = await res.json();
+      localStorage.setItem(`aronia:arrangement:${user.id}:article`, "canvas");
+    });
+    await b.page.goto(`${host}/admin/entries/${pictured}?locale=en`);
+    await b.page.locator('[data-path="hero"] .asset-chosen').waitFor({ timeout: 15_000 });
+    await noSidewaysScroll(b.page, `the lead image in the form at ${width} px (${lang})`);
+    await inside(b.page, `the lead image in the form at ${width} px (${lang})`);
+    await b.context.close();
+  }
+  ok("a lead image with long names fits at 320, 390 and 640 px in English and Norwegian, its details under it in write mode");
+
   return written;
 }
 

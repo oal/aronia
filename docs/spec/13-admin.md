@@ -398,7 +398,8 @@ already in its places, read from the entry like any other value; the admin holds
 - **Every field without a `Group` is a place in the flow**, in the form's order (`[Display(Order)]`, then declaration
   order; hidden fields left out). The first place, when it is a text field, is the **title** (large); a text field
   right after it is the **subtitle** (lede style). Rich text is written in place; a list of components is built in place as blocks; a single
-  component is a block, or a line that adds one; an asset is the picture or a line that adds one; any other kind is the
+  component is a block, or a line that adds one; an asset is the picture (its name and facts under it, so a narrow
+  window holds both), or a line that adds one; any other kind is the
   field's own editor with its label. Places after the first long one (rich text or a component list) carry a quiet label.
 - **Every field with a `Group` is a chip** under the title and subtitle, by group in group order (Details, then SEO, …),
   with the slug, computed and retired fields that belong to no group before them. A computed field's `[Display]` group and

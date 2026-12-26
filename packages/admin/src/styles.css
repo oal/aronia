@@ -5594,6 +5594,14 @@ a.editor-layer:hover {
   color: var(--text-2);
   font-weight: var(--weight-medium);
 }
+/* The picture is wide here, so its name and facts go under it: beside it they would be outside a narrow page. */
+.asset-editor-place .asset-chosen {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.asset-editor-place .asset-meta {
+  max-width: 100%;
+}
 .asset-editor-place .thumb {
   width: min(100%, 360px);
   height: auto;

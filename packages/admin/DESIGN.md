@@ -510,7 +510,7 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
 - **Places** after the first long one carry a quiet label (`--text-sm`, `--text-2`). Rich text sits on the page, its
   toolbar without a box, at full contrast (never dimmed: its labels would fail AA). A component list's items are blocks with their type in `--accent`, and the
   list ends in a line with a dashed underline (**Add to {label}**). An empty picture is a dashed `--radius-lg` box on
-  `--surface-2` saying what it is.
+  `--surface-2` saying what it is. A chosen one has its name and facts under it, never beside it.
 - **Back to where you were**: a pill in `--text` on `--surface` at the document's foot, sticky, with **Esc** as a `kbd`,
   only while there is somewhere to go back to.
 - **The `/` and `@` menus** (`.slash-menu`, every layout): one listbox at the caret, `min(340px, 100vw - 16px)` wide and
