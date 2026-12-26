@@ -485,8 +485,9 @@ public sealed partial class EntityFrameworkBridgeTests
             ("distinct negated", async (d, _) => L(await d.Distinct().Where(y => !(y.V ?? false)).Select(y => y.Id).ToListAsync(Ct))),
             ("group key", async (d, _) => L(await d.GroupBy(y => y.V).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(Ct))),
             ("union", async (d, e) => L(await d.Union(e).Where(y => y.V == y.W).Select(y => y.Id).ToListAsync(Ct))),
-            ("join key app", async (d, _) => L(await (from y in d join r in db.Rows on new { y.Id, V = y.S } equals new { r.Id, V = r.G } select y.Id).ToListAsync(Ct))),
-            ("join key derived", async (d, e) => L(await (from y in d join z in e on new { y.Id, V = y.S } equals new { z.Id, V = z.S } select y.Id).ToListAsync(Ct))),
+            ("join key app", async (d, _) => L(await (from y in d.Distinct() join r in db.Rows on new { y.Id, V = y.S } equals new { r.Id, V = r.G } select y.Id).ToListAsync(Ct))),
+            ("join key derived value", async (d, _) => L(await (from y in d.Distinct() join r in db.Rows on new { y.Id, V = y.V ?? false } equals new { r.Id, V = r.G } select y.Id).ToListAsync(Ct))),
+            ("join key derived", async (d, e) => L(await (from y in d.Distinct() join z in e.Distinct() on new { y.Id, V = y.S } equals new { z.Id, V = z.S } select y.Id).ToListAsync(Ct))),
             ("correlated take", async (d, _) => L(await (from y in d where db.Rows.Where(r => r.Id == y.Id && r.C != y.V).OrderBy(r => r.Id).Take(1).Any() select y.Id).ToListAsync(Ct))),
             ("inline computed constant", async (d, _) => L(await d.Where(y => new[] { y.V ?? false, true }.Count(v => v) == 2).Select(y => y.Id).ToListAsync(Ct))),
             ("inline computed constant equal", async (d, _) => L(await d.Where(y => new[] { y.V ?? false, true }.Count(v => v == true) == 2).Select(y => y.Id).ToListAsync(Ct))),
@@ -499,13 +500,13 @@ public sealed partial class EntityFrameworkBridgeTests
         // SQLite has no APPLY, which a correlated Take(1) in FROM needs.
         if (!SqliteTestStorage.Selected)
         {
-            shapes.Add(("lateral take", async (d, _) => L(await (from y in d from r in db.Rows.Where(r => r.Id == y.Id && r.C != y.V).OrderBy(r => r.Id).Take(1) select y.Id).ToListAsync(Ct))));
-            shapes.Add(("lateral take value", async (d, _) => L(await (from y in d from r in db.Rows.Where(r => r.Id == y.Id).OrderBy(r => r.Id).Select(r => new { r.Id, Same = y.V == r.C }).Take(1) select new { r.Id, r.Same }).ToListAsync(Ct))));
+            shapes.Add(("lateral take", async (d, _) => L(await (from y in d.Distinct() from r in db.Rows.Where(r => r.Id == y.Id && r.C != y.V).OrderBy(r => r.Id).Take(1) select y.Id).ToListAsync(Ct))));
+            shapes.Add(("lateral take value", async (d, _) => L(await (from y in d.Distinct() from r in db.Rows.Where(r => r.Id == y.Id).OrderBy(r => r.Id).Select(r => new { r.Id, Same = y.V == r.C }).Take(1) select new { r.Id, r.Same }).ToListAsync(Ct))));
         }
         var names = shapes.Select(s => s.Name).ToList();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var failures = new List<string>();
-        int tested = 0, wrong = 0, thrown = 0, refused = 0;
+        int tested = 0, wrong = 0, thrown = 0, refused = 0, unsupported = 0;
         for (var seed = BooleanSeed; tested < iterations; seed++)
         {
             var random = new Random(seed);
@@ -541,11 +542,22 @@ public sealed partial class EntityFrameworkBridgeTests
             }
             catch (Exception ex)
             {
+                // EF Core can't run some of these over ordinary columns either: only those are not counted against the bridge.
+                var message = ex.Message.Split('\n')[0];
+                try
+                {
+                    await shape.Run(query.Select(twinProj), query.Select(twinSecond));
+                }
+                catch (Exception twinError) when (twinError.Message.Split('\n')[0] == message)
+                {
+                    unsupported++;
+                    continue;
+                }
                 thrown++;
-                failures.Add($"{text}: threw {ex.GetType().Name} {ex.Message.Split('\n')[0]}");
+                failures.Add($"{text}: threw {ex.GetType().Name} {message}");
             }
         }
-        var report = $"generated derived-table boolean predicates: {tested} tested, {wrong} wrong, {thrown} thrown, {refused} refused";
+        var report = $"generated derived-table boolean predicates: {tested} tested, {wrong} wrong, {thrown} thrown, {refused} refused, {unsupported} that EF Core fails on ordinary columns too";
         TestContext.Current.TestOutputHelper?.WriteLine(report);
         TestContext.Current.SendDiagnosticMessage(report);
         Assert.True(failures.Count == 0, report + "\n" + string.Join("\n", failures.Take(20)));
@@ -579,6 +591,16 @@ public sealed partial class EntityFrameworkBridgeTests
             await query.CountAsync(x => new[] { x.D.Field(a => a.MemberPick), x.R.C }.Count(v => v == true) == 2, Ct));
         Assert.Equal(rows.Count(r => r.A == true || r.C == true),
             await query.CountAsync(x => new[] { x.D.Field(a => a.MemberPick), x.R.C }.Contains(true), Ct));
+    }
+
+    [Fact]
+    public async Task A_stored_boolean_cast_through_object_filters_on_both_storages()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (db, query, rows) = await BooleanSetupAsync(host);
+        await using var _ = db;
+        Assert.Equal(rows.Count(r => r.B == true), await query.CountAsync(x => (bool)(object)x.L.Field(a => a.Featured), Ct));
+        Assert.Equal(rows.Count(r => r.B == false), await query.CountAsync(x => !(bool)(object)x.L.Field(a => a.Featured), Ct));
     }
 
     [Fact]

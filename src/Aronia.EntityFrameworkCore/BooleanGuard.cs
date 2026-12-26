@@ -183,7 +183,8 @@ internal static class BooleanGuard
         private SqlExpression VisitBoolean(SqlExpression expression)
         {
             var visited = (SqlExpression)Visit(expression);
-            return IsContentBooleanExpression(visited) ? ToBoolean(visited) : visited;
+            // SQLite's stored booleans are its booleans already; a cast around one (through object, say) reaches here.
+            return !storedBooleansAreNative && IsContentBooleanExpression(visited) ? ToBoolean(visited) : visited;
         }
 
         /// <summary>
