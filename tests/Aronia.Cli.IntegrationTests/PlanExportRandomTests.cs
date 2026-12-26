@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Media.NetVips;
 using Aronia.Testing;
@@ -13,12 +14,12 @@ namespace Aronia.Cli.IntegrationTests;
 /// directives, defaulted and missing values, nested nulls, keyless components and a JSON field, applies it, exports it,
 /// edits one to three things through the API, exports it, applies it to an empty host and its own host, compares every
 /// entry's content in each locale, and exports it once more. <c>ARONIA_PROPERTY_ITERATIONS</c> sets the number of rounds
-/// (default 2) and <c>ARONIA_PROPERTY_SEED</c> the seed (default 806).
+/// (default 10) and <c>ARONIA_PROPERTY_SEED</c> the seed (default 806).
 /// </summary>
 public sealed class PlanExportRandomTests
 {
     private const string Namespace = "3c9e1d4a-7f2b-4a80-9c53-6e1b2d4f8a70";
-    private const string TagTwoId = "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90";
+    private const string RootId = "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90";
     private const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     private const string Png2 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 
@@ -40,13 +41,13 @@ public sealed class PlanExportRandomTests
         return folder;
     }
 
-    private static string Id(string key) => Aronia.Plans.DeterministicId.Create(Guid.Parse(Namespace), key).ToString();
+    private static string Id(string ns, string key) => Aronia.Plans.DeterministicId.Create(Guid.Parse(ns), key).ToString();
 
     private static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     private static int Seed => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"), out var seed) ? seed : 806;
 
-    private static int Iterations => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var count) ? Math.Max(1, count) : 2;
+    private static int Iterations => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var count) ? Math.Max(1, count) : 10;
 
     private static Task<AroniaTestHost> StartHostAsync() =>
         AroniaTestHost.StartAsync<RandomExportModel>(cms => cms.AddSite<DocsSite>().UseFileSystemBlobs(Blobs).UseNetVips());
@@ -135,7 +136,7 @@ public sealed class PlanExportRandomTests
     }
 
     /// <summary>A seeded plan with every field kind, all value forms and the shapes that compare nulls, defaults and JSON.</summary>
-    private static JsonObject Plan(Random random)
+    private static JsonObject Plan(Random random, string ns, string tag)
     {
         var dot = random.Next(0, 4);
         var imageBlob = new JsonObject { ["$blob"] = "@files/dot.png" };
@@ -157,9 +158,9 @@ public sealed class PlanExportRandomTests
             image["fields"]!["caption"] = random.Next(0, 2) == 0 ? null : "A caption";
         }
 
-        var author = new JsonObject { ["create"] = "author", ["key"] = "kari", ["fields"] = new JsonObject { ["name"] = "Kari" } };
-        var tagOne = new JsonObject { ["create"] = "tag", ["key"] = "tag-a", ["fields"] = new JsonObject { ["label"] = "Tag A" } };
-        var tagTwo = new JsonObject { ["create"] = "tag", ["id"] = TagTwoId, ["fields"] = new JsonObject { ["label"] = "Tag Two" } };
+        var author = new JsonObject { ["create"] = "author", ["key"] = "kari", ["fields"] = new JsonObject { ["name"] = "Kari " + tag } };
+        var tagOne = new JsonObject { ["create"] = "tag", ["key"] = "tag-a", ["fields"] = new JsonObject { ["label"] = "Tag A " + tag } };
+        var tagTwo = new JsonObject { ["create"] = "tag", ["id"] = Id(ns, "tag-two"), ["fields"] = new JsonObject { ["label"] = "Tag Two " + tag } };
 
         var sections = new JsonArray(
             Component("hero", "h1", new JsonObject
@@ -281,7 +282,7 @@ public sealed class PlanExportRandomTests
 
         var artJsonFields = new JsonObject
         {
-            ["slug"] = "art-json",
+            ["slug"] = "art-json-" + tag,
             ["heading"] = "Json " + random.Next(0, 100),
             ["publishedOn"] = "2026-01-02",
             ["author"] = new JsonObject { ["$key"] = "kari" },
@@ -316,16 +317,16 @@ public sealed class PlanExportRandomTests
         }
         var artMdFields = new JsonObject
         {
-            ["slug"] = "art-md",
+            ["slug"] = "art-md-" + tag,
             ["heading"] = "Markdown " + random.Next(0, 100),
             ["publishedOn"] = "2026-01-03",
-            ["author"] = new JsonObject { ["id"] = Id("kari") },
+            ["author"] = new JsonObject { ["id"] = Id(ns, "kari") },
             ["tags"] = new JsonArray(
                 new JsonObject { ["$key"] = "tag-a" },
-                new JsonObject { ["id"] = TagTwoId }),
+                new JsonObject { ["id"] = Id(ns, "tag-two") }),
             ["body"] = new JsonObject { ["$markdown"] = "Hello _markdown_ " + random.Next(0, 100) + ".\n\n:::hero{headline=\"In markdown\"}\n:::\n" },
             ["sections"] = null,
-            ["hero"] = Id("pic"),
+            ["hero"] = Id(ns, "pic"),
             ["callToAction"] = Link(true),
             ["extra"] = random.Next(0, 2) == 0 ? null : extraJson.DeepClone(),
             ["summary"] = random.Next(0, 2) == 0 ? null : "Summary " + random.Next(0, 5),
@@ -336,18 +337,18 @@ public sealed class PlanExportRandomTests
         }
         var artFileFields = new JsonObject
         {
-            ["slug"] = "art-file",
+            ["slug"] = "art-file-" + tag,
             ["heading"] = "File " + random.Next(0, 100),
             ["publishedOn"] = "2026-01-04",
             ["author"] = new JsonObject { ["$key"] = "kari" },
             ["body"] = new JsonObject { ["$markdown"] = "@texts/body.md" },
             ["sections"] = random.Next(0, 2) == 0 ? null : new JsonArray(),
-            ["hero"] = new JsonObject { ["id"] = Id("pic") },
+            ["hero"] = new JsonObject { ["id"] = Id(ns, "pic") },
             ["callToAction"] = Link(false),
         };
         var artObjFields = new JsonObject
         {
-            ["slug"] = "art-obj",
+            ["slug"] = "art-obj-" + tag,
             ["heading"] = "Object " + random.Next(0, 100),
             ["publishedOn"] = "2026-01-05",
             ["author"] = new JsonObject { ["$key"] = "kari" },
@@ -375,8 +376,9 @@ public sealed class PlanExportRandomTests
             {
                 ["create"] = "landingPage",
                 ["key"] = "front",
+                ["id"] = RootId,
                 ["site"] = "docs",
-                ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "Front", ["publishedOn"] = "2026-01-01" },
+                ["fields"] = new JsonObject { ["slug"] = "front-" + tag, ["heading"] = "Front " + tag, ["publishedOn"] = "2026-01-01" },
             },
             Article("art-json", artJsonFields),
             new JsonObject
@@ -385,7 +387,7 @@ public sealed class PlanExportRandomTests
                 ["locale"] = "nb",
                 ["fields"] = new JsonObject
                 {
-                    ["slug"] = "art-json-nb",
+                    ["slug"] = "art-json-nb-" + tag,
                     ["heading"] = "Json på norsk " + random.Next(0, 100),
                     ["summary"] = random.Next(0, 2) == 0 ? null : "Sammendrag",
                     ["body"] = random.Next(0, 2) == 0
@@ -402,44 +404,51 @@ public sealed class PlanExportRandomTests
         return new JsonObject
         {
             ["version"] = 1,
-            ["namespace"] = Namespace,
+            ["namespace"] = ns,
             ["changeset"] = new JsonObject { ["title"] = "Random export " + random.Next(0, 10000) },
             ["publish"] = true,
             ["steps"] = steps,
         };
     }
 
-    private static async Task ConfirmedAsync(CliSession cli, params string[] args)
-    {
-        var first = await cli.RunAsync(args);
-        if (first.Exit != 0)
-        {
-            (await cli.RunAsync([.. args, "--confirm", (string)first.Problem["details"]!["confirmToken"]!])).Ok();
-        }
-    }
+    private static StringContent Json(JsonNode body) => new(body.ToJsonString(), Encoding.UTF8, "application/json");
 
-    private static async Task UpdateAsync(CliSession cli, string entry, JsonObject set, string? locale = null)
+    private static async Task UpdateAsync(AroniaTestHost host, string entry, JsonObject set, string? locale, CancellationToken ct)
     {
-        var input = new JsonObject { ["entry"] = entry, ["set"] = set };
+        var input = new JsonObject { ["target"] = "shared", ["set"] = set };
         if (locale is not null)
         {
             input["locale"] = locale;
         }
-        (await cli.RunAsync("op", "entries.update", "--input", input.ToJsonString())).Ok();
+        using var response = await host.Authoring.PatchAsync($"entries/{Uri.EscapeDataString(entry)}", Json(input), ct);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
     }
 
-    private static async Task PublishAsync(CliSession cli, params string[] entries)
+    private static async Task PublishAsync(AroniaTestHost host, string[] entries, CancellationToken ct)
     {
         foreach (var entry in entries.Distinct(StringComparer.Ordinal))
         {
-            await ConfirmedAsync(cli, "publish", entry);
+            var path = $"entries/{Uri.EscapeDataString(entry)}/publish";
+            using var first = await host.Authoring.PostAsync(path, Json(new JsonObject()), ct);
+            if (first.IsSuccessStatusCode)
+            {
+                continue;
+            }
+            if (!first.Headers.TryGetValues("Aronia-Confirm-Token", out var tokens))
+            {
+                Assert.Fail(await first.Content.ReadAsStringAsync(ct));
+            }
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = Json(new JsonObject()) };
+            request.Headers.Add("Aronia-Confirm-Token", tokens.First());
+            using var response = await host.Authoring.SendAsync(request, ct);
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
         }
     }
 
-    private static async Task<JsonObject> GetAsync(CliSession cli, string id, string? locale = null)
+    private static async Task<JsonObject> GetAsync(AroniaTestHost host, string id, string? locale, CancellationToken ct)
     {
-        var args = locale is null ? new[] { "get", id, "--full" } : new[] { "get", id, "--locale", locale, "--full" };
-        return (await cli.RunAsync(args)).Ok().Data!.AsObject();
+        var path = $"entries/{Uri.EscapeDataString(id)}" + (locale is null ? "" : $"?locale={Uri.EscapeDataString(locale)}");
+        return JsonNode.Parse(await host.Authoring.GetStringAsync(path, ct))!.AsObject();
     }
 
     private static async Task<Dictionary<string, byte[]>> SnapshotAsync(string folder, string plan)
@@ -469,19 +478,21 @@ public sealed class PlanExportRandomTests
     }
 
     /// <summary>Edits one to three things at random through the API and returns the entries it touched.</summary>
-    private static async Task<List<string>> EditAsync(CliSession cli, Random random, string uploadedSha, string dotSha)
+    private static async Task<List<string>> EditAsync(AroniaTestHost host, Random random, string ns, string uploadedSha, string dotSha, CancellationToken ct)
     {
-        var artJson = Id("art-json");
-        var artMd = Id("art-md");
-        var artFile = Id("art-file");
-        var artObj = Id("art-obj");
-        var image = Id("pic");
+        var artJson = Id(ns, "art-json");
+        var artMd = Id(ns, "art-md");
+        var artFile = Id(ns, "art-file");
+        var artObj = Id(ns, "art-obj");
+        var image = Id(ns, "pic");
+        Task Update(string entry, JsonObject set, string? locale = null) => UpdateAsync(host, entry, set, locale, ct);
+        Task Publish(string[] entries) => PublishAsync(host, entries, ct);
 
         var actions = new List<Func<Task<string>>>
         {
             async () =>
             {
-                await UpdateAsync(cli, image, new JsonObject
+                await Update(image, new JsonObject
                 {
                     ["blob"] = new JsonObject { ["sha256"] = uploadedSha, ["name"] = "two.png", ["focalPoint"] = new JsonObject { ["x"] = 0.4, ["y"] = 0.6 } },
                 });
@@ -489,7 +500,7 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, image, new JsonObject
+                await Update(image, new JsonObject
                 {
                     ["blob"] = new JsonObject { ["sha256"] = dotSha, ["name"] = "dot.png", ["focalPoint"] = new JsonObject { ["x"] = random.Next(1, 4) * 0.2, ["y"] = random.Next(1, 4) * 0.2 } },
                 });
@@ -497,7 +508,7 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, artJson, new JsonObject
+                await Update(artJson, new JsonObject
                 {
                     ["sections[k:h1].note"] = Doc(Paragraph("Nested note " + random.Next(0, 100))),
                 });
@@ -505,7 +516,7 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, artJson, new JsonObject
+                await Update(artJson, new JsonObject
                 {
                     ["extra"] = new JsonObject
                     {
@@ -519,12 +530,12 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, artJson, new JsonObject { ["extra"] = new JsonObject { ["a"] = 1 } }, "nb");
+                await Update(artJson, new JsonObject { ["extra"] = new JsonObject { ["a"] = 1 } }, "nb");
                 return artJson;
             },
             async () =>
             {
-                await UpdateAsync(cli, artJson, new JsonObject
+                await Update(artJson, new JsonObject
                 {
                     ["sections[k:h1].raw"] = new JsonObject
                     {
@@ -534,13 +545,14 @@ public sealed class PlanExportRandomTests
                         ["list"] = new JsonArray(1, null),
                     },
                     ["sections[k:h1].headline"] = "Nested note " + random.Next(0, 100),
+                    ["sections[k:h1].note"] = Doc(Paragraph("Nested again " + random.Next(0, 100))),
                     ["sections[k:h1].attribution"] = random.Next(0, 2) == 0 ? null : "By " + random.Next(0, 50),
                 });
                 return artJson;
             },
             async () =>
             {
-                await UpdateAsync(cli, artJson, new JsonObject
+                await Update(artJson, new JsonObject
                 {
                     ["seo.title"] = random.Next(0, 3) == 0 ? null : "Title " + random.Next(0, 50),
                 });
@@ -548,17 +560,17 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, artJson, new JsonObject
+                await Update(artJson, new JsonObject
                 {
                     ["callToAction"] = random.Next(0, 2) == 0
                         ? new JsonObject { ["kind"] = "external", ["href"] = "https://example.net/" + random.Next(0, 9) }
-                        : new JsonObject { ["kind"] = "internal", ["ref"] = Id("art-md"), ["anchor"] = "team", ["query"] = "tab=3" },
+                        : new JsonObject { ["kind"] = "internal", ["ref"] = Id(ns, "art-md"), ["anchor"] = "team", ["query"] = "tab=3" },
                 });
                 return artJson;
             },
             async () =>
             {
-                await UpdateAsync(cli, artJson, new JsonObject
+                await Update(artJson, new JsonObject
                 {
                     ["readingMinutes"] = random.Next(0, 600),
                     ["views"] = random.Next(0, 10000),
@@ -578,20 +590,20 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, artJson, new JsonObject
+                await Update(artJson, new JsonObject
                 {
                     ["tags"] = random.Next(0, 2) == 0
-                        ? new JsonArray(Id("tag-a"))
-                        : new JsonArray(TagTwoId, Id("tag-a")),
-                    ["author"] = random.Next(0, 2) == 0 ? Id("kari") : new JsonObject { ["id"] = Id("kari") },
+                        ? new JsonArray(Id(ns, "tag-a"))
+                        : new JsonArray(Id(ns, "tag-two"), Id(ns, "tag-a")),
+                    ["author"] = random.Next(0, 2) == 0 ? Id(ns, "kari") : new JsonObject { ["id"] = Id(ns, "kari") },
                 });
                 return artJson;
             },
             async () =>
             {
                 // The asset the plan makes with $asset (two.png): a reference to it from another field keeps that value.
-                var made = Aronia.Plans.DeterministicId.Create(Guid.Parse(Namespace), "asset:" + uploadedSha).ToString();
-                await UpdateAsync(cli, artMd, new JsonObject
+                var made = Id(ns, "asset:" + uploadedSha);
+                await Update(artMd, new JsonObject
                 {
                     ["hero"] = random.Next(0, 2) == 0 ? made : new JsonObject { ["id"] = made },
                 });
@@ -599,7 +611,7 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, artMd, new JsonObject
+                await Update(artMd, new JsonObject
                 {
                     ["body"] = new JsonObject { ["$markdown"] = "Edited _markdown_ " + random.Next(0, 100) + ".\n\n:::hero{headline=\"Edited\"}\n:::\n" },
                     ["summary"] = random.Next(0, 2) == 0 ? null : "Edited summary",
@@ -608,7 +620,7 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, artFile, new JsonObject
+                await Update(artFile, new JsonObject
                 {
                     ["body"] = new JsonObject { ["$markdown"] = "Text file edited " + random.Next(0, 100) + ".\n" },
                 });
@@ -616,7 +628,7 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, artObj, new JsonObject
+                await Update(artObj, new JsonObject
                 {
                     ["body"] = new JsonObject { ["$markdown"] = ":::hero{headline=\"Edited object file\"}\n:::\n" },
                 });
@@ -624,10 +636,15 @@ public sealed class PlanExportRandomTests
             },
             async () =>
             {
-                await UpdateAsync(cli, artJson, new JsonObject
+                await Update(artJson, new JsonObject
                 {
                     ["sections"] = new JsonArray(
-                        Component("hero", "h1", new JsonObject { ["headline"] = "Updated", ["attribution"] = null }),
+                        Component("hero", "h1", new JsonObject
+                        {
+                            ["headline"] = "Updated",
+                            ["attribution"] = null,
+                            ["note"] = Doc(Paragraph("Updated note.")),
+                        }),
                         Component("hero", null, new JsonObject { ["headline"] = "New keyless", ["attribution"] = null }),
                         Component("faq", null, new JsonObject
                         {
@@ -656,7 +673,7 @@ public sealed class PlanExportRandomTests
         {
             touched.Add(await actions[index]());
         }
-        await PublishAsync(cli, [.. touched]);
+        await Publish([.. touched]);
         return touched;
     }
 
@@ -727,20 +744,20 @@ public sealed class PlanExportRandomTests
         }
     }
 
-    private static async Task<Dictionary<string, List<(string Locale, string Fields)>>> ContentsAsync(CliSession cli, JsonNode plan, HashSet<string> planKeys)
+    private static async Task<Dictionary<string, List<(string Locale, string Fields)>>> ContentsAsync(AroniaTestHost host, JsonNode plan, string ns, HashSet<string> planKeys, CancellationToken ct)
     {
         var contents = new Dictionary<string, List<(string, string)>>(StringComparer.OrdinalIgnoreCase);
         foreach (var step in plan["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["create"] is not null))
         {
-            var id = step["key"] is JsonValue key && key.TryGetValue<string>(out var createKey)
-                ? Id(createKey)
-                : (string)step["id"]!;
-            var full = await GetAsync(cli, id);
+            var id = step["id"] is JsonValue explicitId && explicitId.TryGetValue<string>(out var given)
+                ? given
+                : step["key"] is JsonValue key && key.TryGetValue<string>(out var createKey) ? Id(ns, createKey) : (string)step["id"]!;
+            var full = await GetAsync(host, id, null, ct);
             var locales = full["sys"]?["locales"]?.AsArray().Select(l => (string)l!).Where(l => l is not null).ToList() ?? [];
             var entries = new List<(string, string)>();
             foreach (var locale in locales.DefaultIfEmpty((string?)full["locale"] ?? "en"))
             {
-                var read = await GetAsync(cli, id, locale);
+                var read = await GetAsync(host, id, locale, ct);
                 entries.Add((locale, WithoutHostKeys(read["fields"], planKeys)!.ToJsonString()));
             }
             contents[id] = entries;
@@ -751,6 +768,12 @@ public sealed class PlanExportRandomTests
     [Fact]
     public async Task Random_plans_export_to_the_same_content_on_an_empty_host_and_where_they_came_from()
     {
+        await using var source = await StartHostAsync();
+        await using var target = await StartHostAsync();
+        using var from = new CliSession(source);
+        using var to = new CliSession(target);
+        await from.LoginAsync();
+        await to.LoginAsync();
         var seed = Seed;
         var count = Iterations;
         for (var round = 0; round < count; round++)
@@ -758,7 +781,7 @@ public sealed class PlanExportRandomTests
             var roundSeed = unchecked(seed + round);
             try
             {
-                await RoundAsync(roundSeed);
+                await RoundAsync(roundSeed, source, target, from, to);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
@@ -768,7 +791,7 @@ public sealed class PlanExportRandomTests
         }
     }
 
-    private static async Task RoundAsync(int seed)
+    private static async Task RoundAsync(int seed, AroniaTestHost source, AroniaTestHost target, CliSession from, CliSession to)
     {
         var random = new Random(seed);
         var ct = TestContext.Current.CancellationToken;
@@ -776,10 +799,10 @@ public sealed class PlanExportRandomTests
         var two = Convert.FromBase64String(Png2);
         var dotSha = Sha(dot);
         var twoSha = Sha(two);
-        await using var source = await StartHostAsync();
-        using var from = new CliSession(source);
-        await from.LoginAsync();
-        var folder = Directory.CreateDirectory(Path.Combine(from.Home, "plan")).FullName;
+        var ns = Aronia.Plans.DeterministicId.Create(Guid.Parse(Namespace), "round:" + seed.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToString();
+        var tag = "r" + string.Concat(unchecked((uint)seed).ToString("x8", System.Globalization.CultureInfo.InvariantCulture)
+            .Select(c => (char)('a' + Convert.ToInt32(c.ToString(), 16))));
+        var folder = Directory.CreateDirectory(Path.Combine(from.Home, "rounds", seed.ToString(System.Globalization.CultureInfo.InvariantCulture))).FullName;
         Directory.CreateDirectory(Path.Combine(folder, "files"));
         Directory.CreateDirectory(Path.Combine(folder, "texts"));
         await File.WriteAllBytesAsync(Path.Combine(folder, "files", "dot.png"), dot, ct);
@@ -787,45 +810,46 @@ public sealed class PlanExportRandomTests
         await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), "Text file body _text_.\n", ct);
         await File.WriteAllTextAsync(Path.Combine(folder, "texts", "object.md"), ":::hero{headline=\"Object file\"}\n:::\n", ct);
         var plan = Path.Combine(folder, "plan.yaml");
-        await File.WriteAllTextAsync(plan, Aronia.Cli.Plans.YamlWriter.Write(Plan(random)), ct);
+        var planObject = Plan(random, ns, tag);
+        await File.WriteAllTextAsync(plan, Aronia.Cli.Plans.YamlWriter.Write(planObject), ct);
+        var refs = planObject["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["create"] is not null)
+            .Select(s => s["id"] is JsonValue explicitId && explicitId.TryGetValue<string>(out var given)
+                ? given
+                : s["key"] is JsonValue key && key.TryGetValue<string>(out var createKey) ? Id(ns, createKey) : (string)s["id"]!).ToArray();
+        string[] Export() => ["export", .. refs, "--into", plan];
 
         (await from.RunAsync("apply", plan)).Ok();
         var initial = await SnapshotAsync(folder, plan);
-        (await from.RunAsync("export", "--into", plan)).Ok();
+        (await from.RunAsync(Export())).Ok();
         await AssertSameAsync("unchanged", initial, folder, plan, ct);
 
         (await from.RunAsync("upload", Path.Combine(folder, "files", "two.png"))).Ok();
-        await EditAsync(from, random, twoSha, dotSha);
-        (await from.RunAsync("export", "--into", plan)).Ok();
+        await EditAsync(source, random, ns, twoSha, dotSha, ct);
+        (await from.RunAsync(Export())).Ok();
         var edited = await SnapshotAsync(folder, plan);
         var planJson = Aronia.Cli.Plans.Yaml.Parse(await File.ReadAllTextAsync(plan, ct), plan)!.AsObject();
         var planKeys = PlanKeys(planJson);
-        var expected = await ContentsAsync(from, planJson, planKeys);
+        var expected = await ContentsAsync(source, planJson, ns, planKeys, ct);
 
-        await using (var target = await StartHostAsync())
+        (await to.RunAsync("apply", plan)).Ok();
+        var actual = await ContentsAsync(target, planJson, ns, planKeys, ct);
+        foreach (var (id, locales) in expected)
         {
-            using var to = new CliSession(target);
-            await to.LoginAsync();
-            (await to.RunAsync("apply", plan)).Ok();
-            var actual = await ContentsAsync(to, planJson, planKeys);
-            foreach (var (id, locales) in expected)
+            Assert.True(actual.TryGetValue(id, out var got), $"round {seed}: target is missing {id}");
+            Assert.True(locales.Count == got!.Count && locales.Select(e => e.Locale).SequenceEqual(got.Select(g => g.Locale)),
+                $"round {seed}: {id} locales differ: {string.Join(',', locales.Select(l => l.Locale))} vs {string.Join(',', got.Select(g => g.Locale))}");
+            for (var i = 0; i < locales.Count; i++)
             {
-                Assert.True(actual.TryGetValue(id, out var got), $"round {seed}: target is missing {id}");
-                Assert.True(locales.Count == got!.Count && locales.Select(e => e.Locale).SequenceEqual(got.Select(g => g.Locale)),
-                    $"round {seed}: {id} locales differ: {string.Join(',', locales.Select(l => l.Locale))} vs {string.Join(',', got.Select(g => g.Locale))}");
-                for (var i = 0; i < locales.Count; i++)
-                {
-                    Assert.True(locales[i].Fields == got[i].Fields,
-                        $"round {seed}: {id} ({locales[i].Locale}) differs\nsource: {locales[i].Fields}\ntarget: {got[i].Fields}");
-                }
+                Assert.True(locales[i].Fields == got[i].Fields,
+                    $"round {seed}: {id} ({locales[i].Locale}) differs\nsource: {locales[i].Fields}\ntarget: {got[i].Fields}");
             }
-            Assert.Equal(expected.Keys.Order(StringComparer.Ordinal), actual.Keys.Order(StringComparer.Ordinal));
         }
+        Assert.Equal(expected.Keys.Order(StringComparer.Ordinal), actual.Keys.Order(StringComparer.Ordinal));
 
         var again = (await from.RunAsync("apply", plan)).Ok();
         Assert.All(again.Data!["steps"]!.AsArray(), step => Assert.True((string?)step!["outcome"] == "unchanged", $"round {seed}: {step.ToJsonString()}"));
         Assert.Null((string?)again.Data["changeset"]);
-        (await from.RunAsync("export", "--into", plan)).Ok();
+        (await from.RunAsync(Export())).Ok();
         await AssertSameAsync("after the edit", edited, folder, plan, ct);
     }
 }
