@@ -264,6 +264,8 @@ public sealed class M18AFixTests
         await using var holder = SqliteTestStorage.Selected ? (IAsyncDisposable)await ClaimedSessionAsync(host) : await AdvisoryLockAsync(host);
 
         await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        // Waiting for the event is no part of the attempt the clock bounds.
+        await host.WaitForEventsAsync(Ct);
         var started = System.Diagnostics.Stopwatch.StartNew();
         // The lock is still held: the attempt times out, its session is ended, and the failure is recorded under the claim.
         Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));

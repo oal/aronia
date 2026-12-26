@@ -234,6 +234,7 @@ public sealed class FieldVisibilityTests
     private static async Task<List<JsonObject>> DeliveriesAsync(AroniaTestHost host, string webhook, Func<List<JsonObject>, bool> done)
     {
         var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true)
         {
@@ -330,6 +331,7 @@ public sealed class FieldVisibilityTests
         await SchemaPlanTests.ApplyAsync(host);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE tsv::text LIKE '%zebramember%'"));
         // The indexer builds them again, without it (it reads schema.applied from the event log, which may trail a moment).
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while ((await host.Query.GetJson("search?site=docs&q=open+summary")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Count == 0)
         {

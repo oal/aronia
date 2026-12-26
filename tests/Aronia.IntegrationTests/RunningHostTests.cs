@@ -185,6 +185,7 @@ public sealed class RunningHostTests
 
         // It hasn't looked yet: the event that says a plan was applied is what tells it.
         Assert.False(host.Services.GetRequiredService<SchemaRegistry>().IsOlder);
+        await host.WaitForEventsAsync(Ct);
         var found = new JsonArray();
         for (var i = 0; i < 200 && found.Count == 0; i++)
         {

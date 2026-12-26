@@ -672,6 +672,10 @@ limits narrow the role it gives:
 - **Moves are checked at both ends.** `entries.move`, a create's parent, and a change to a reference that anchors a
   route (an article's category) need the right at the entry's place and at the new one. Descendants come along
   unchecked; they are inside the source already.
+- **A create asks about its site first.** Before `entries.create`, or a plan's create step, looks up anything in the
+  site, one of the actor's grants must give the permission
+  somewhere in that site. Otherwise it is `refused`/`missingPermission` with `/site`, the same for every such create.
+  Limits narrower than a site are judged at the new entry's place, as below. A shared entry has no site.
 - **Changesets.** Each write into a changeset is checked per entry (others may hold entries in it the writer can't
   change). Publishing a changeset needs the right for every entry at its place after the publish
   (`refused`/`missingPermission` naming the entries), and, for an entry it deletes, `content.delete` there too (what
@@ -704,6 +708,8 @@ As built (M21-A):
   `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage`, `audit.read`,
   `graphql.register`, `sync.readPersonalData`) aren't about an entry, so a grant with limits never gives them, and a
   limited grant never counts as a role manager (`lastRoleManager`).
+  A platform permission isn't narrowed by another grant's limits either: `schema.apply` writes the entries of every
+  site a plan touches, one the actor's `viewer` grant leaves out too, and shows the actor none of their values.
 - **One decision.** `IOperationPolicy.AuthorizeEntries` (default: `GrantLimitRules.Decide`) takes the actor, the
   operation, the permissions it narrows and the places of the entries it changes, and refuses with
   `refused`/`missingPermission`, naming up to 20 entries in `errors` (`/entries/{id}`). The executor checks first that
@@ -737,7 +743,7 @@ As built (M21-A):
   page already is, and a publish with nothing to publish, change nothing: the first answers `unchanged` before any
   check; the second is still checked.
 - **Reading.** A site limit narrows reading: an entry of another site is `not_found` (`entries.get`, `entries.find`,
-  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A write
+  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. `entries.singleton` gives one answer for a site the actor doesn't read: the site has no such singleton. A write
   that names an entry of a site the actor doesn't read (a reference, a new page's parent) and is refused for what it is (its type, its
   site, deleted) is refused as for one that doesn't exist, in the same words. `sync.changes` is every
   site's content, and a target would take what it leaves out for deleted, so an actor with a site limit on `content.read` is refused it

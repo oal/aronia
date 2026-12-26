@@ -149,9 +149,15 @@ public sealed partial class OperationExecutor(
                 LogRetrying(logger, operation.Name, attempt);
                 await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
             }
+            catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
+            {
+                // Not a deadlock, so not an attempt.
+                attempt--;
+                turn = await busy.WaitAsync(ex, operation.Name, cancellationToken).ConfigureAwait(false);
+            }
             catch (Exception ex) when (storage.IsBusy(ex))
             {
-                // As with every entry's lock below: a run's chunk waits as long as it takes. Not a deadlock, so not an attempt.
+                // As with every entry's lock above: a run's chunk waits as long as it takes. Not a deadlock, so not an attempt.
                 LogWaitingAgain(logger, operation.Name);
                 attempt--;
                 await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
@@ -160,12 +166,6 @@ public sealed partial class OperationExecutor(
             {
                 await RecordRefusalAsync(operation, actor, ex.Problem, ex.Entry, () => InputJson(operation, input)).ConfigureAwait(false);
                 throw;
-            }
-            catch (Exception ex) when (ex is not ProblemException && storage.IsEntriesBusy(ex))
-            {
-                // Not a deadlock, so not an attempt.
-                attempt--;
-                turn = await busy.WaitAsync(ex, operation.Name, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not ProblemException && storage.IsOutOfLocks(ex))
             {
@@ -744,7 +744,8 @@ public sealed partial class OperationExecutor(
 
         // Deadlocks and serialization failures roll the transaction back; the operation runs again from the start,
         // with a short randomised backoff (docs/spec/05-storage.md#transactions-and-concurrency).
-        var busy = new EntriesBusy(logger, storage, (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
+        var busy = new EntriesBusy(logger, storage,
+            call.Options.LockWait ?? (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -854,7 +855,8 @@ public sealed partial class OperationExecutor(
         {
             return await run().ConfigureAwait(false);
         }
-        catch (Exception ex) when (storage.IsBusy(ex))
+        // Every entry's lock is waited for again by the caller, which queues for it.
+        catch (Exception ex) when (storage.IsBusy(ex) && (ex is ProblemException || !storage.IsEntriesBusy(ex)))
         {
             LogBusy(logger, operation, ex.Message);
             if (ex is ProblemException)
@@ -930,7 +932,7 @@ public sealed partial class OperationExecutor(
         await using var session = isRead
             ? await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false)
             : await storage.BeginAsync(turn, cancellationToken).ConfigureAwait(false);
-        session.LimitLockWaits();
+        session.LimitLockWaits(call.Options.LockWait);
         // Checked on the view the operation then goes by: another may have come since the call began (a lock it waited for, a retry).
         var view = registry.View;
         EnsureSchema(operation, view);
@@ -1132,7 +1134,7 @@ public sealed partial class OperationExecutor(
     {
         // A wait that ran out says to try again and that nothing was changed, which would send a second time: what may have acted
         // answers as any other failure after acting does.
-        if (ex is ProblemException problem && !IsWait(problem))
+        if (ex is ProblemException problem && !Fail.IsBusy(problem))
         {
             return new ProblemException(WithExternalWarning(problem.Problem, call)) { Entry = problem.Entry };
         }
@@ -1148,9 +1150,6 @@ public sealed partial class OperationExecutor(
         return Fail.Conflict(ConflictReason.ConcurrentChange,
             $"The external operation '{call.Operation.Name}' failed before it finished, and it may already have acted outside Aronia (for a webhook, its message was sent or may have been).", hint);
     }
-
-    /// <summary>A typed answer that says to wait and run the operation again.</summary>
-    private static bool IsWait(ProblemException problem) => Fail.IsBusy(problem) || problem.Problem.Reason == ReasonRef.From(UnavailableReason.EntriesBusy).Reason;
 
     private OperationOutcome Repeated(OperationDescriptor operation, ConfirmTokenRow row)
     {

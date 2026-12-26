@@ -174,6 +174,7 @@ public sealed class NestedInputTests
     {
         await using var source = await Hosts.StartAsync();
         var kari = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        await source.WaitForEventsAsync(TestContext.Current.CancellationToken);
         var changes = await source.ExecuteAsync(new GetSyncChanges());
         while (!changes.Items.Any(i => i.Entry == Guid.Parse(kari) && i.Live))
         {

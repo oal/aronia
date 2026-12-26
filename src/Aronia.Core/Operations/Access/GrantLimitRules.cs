@@ -12,6 +12,27 @@ public static class GrantLimitRules
     /// <summary>The most entries a refusal names (it says how many there are).</summary>
     public const int MaxNamed = 20;
 
+    /// <summary>
+    /// The same decision for a site before anything of it is read: every permission asked must be given by a grant that reaches
+    /// the site. Its refusal names the site and no entry.
+    /// </summary>
+    public static Problem? DecideSite(Actor actor, OperationDescriptor operation, IReadOnlyList<string> permissions, string site)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(permissions);
+        ArgumentNullException.ThrowIfNull(site);
+        if (permissions.FirstOrDefault(p => !actor.MayIn(p, site)) is not { } denied)
+        {
+            return null;
+        }
+        var who = actor.Name ?? actor.Id;
+        return Fail.Refused(RefusedReason.MissingPermission,
+            $"'{operation.Name}' needs the permission '{denied}' in the site '{site}', and none of {who}'s grants gives it there.",
+            "Create only in sites your grants cover, or ask for a grant that covers this one. Don't try to reach the same result through another operation.",
+            [new ProblemError("/site", "missingPermission", $"needs '{denied}' in '{site}'")]).Problem;
+    }
+
     public static Problem? Decide(Actor actor, OperationDescriptor operation, IReadOnlyList<string> permissions, IReadOnlyList<EntryPlace> places)
     {
         ArgumentNullException.ThrowIfNull(actor);

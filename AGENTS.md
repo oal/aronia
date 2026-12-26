@@ -208,7 +208,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   does ([ADR 0022](docs/adr/0022-event-consumers-read-in-transaction-order.md), step 1).
 - Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
   any grant gives somewhere; where each entry is decides the rest, through `EntryLimits` (core) asking the policy's
-  `AuthorizeEntries` (`GrantLimitRules.Decide`) with the entry's `EntryPlace` in the layer written. The checks sit at
+  `AuthorizeEntries` (`GrantLimitRules.Decide`) with the entry's `EntryPlace` in the layer written. A create first asks
+  about its site alone (`EntryLimits.RequireSite`, the policy's `AuthorizeSite`), before anything of the site is looked up
+  (`CreateEntryHandler`, a plan's `RequireStepSiteAsync`). The checks sit at
   the shared choke points (`EntryWrites.SaveDraftAsync`, creates, `entries.move`, `Publisher`, `ChangesetPublishing`,
   approvals, recorded deletes and restores, discards, forks, removing and abandoning); a new way to write, move, publish
   or decide on entries goes through one of them or calls `EntryLimits` itself, and does nothing for actors without a

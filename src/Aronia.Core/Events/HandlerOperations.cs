@@ -111,7 +111,7 @@ public sealed record HandlerView(
 
 /// <summary>
 /// An event a handler failed on: the event, its state, the attempts, the last error and when it is tried again. When the last
-/// attempt only waited for another operation, <see cref="Reason"/> says so (<c>changesetBusy</c>, <c>writeBusy</c>); such a
+/// attempt only waited for another operation, <see cref="Reason"/> says so (<c>changesetBusy</c>, <c>entriesBusy</c>, <c>writeBusy</c>); such a
 /// wait isn't counted in <see cref="Attempts"/>.
 /// </summary>
 public sealed record HandlerFailureView(
@@ -261,6 +261,8 @@ internal sealed class SkipHandlerEventHandler(EventHandlers handlers) : IOperati
         var parked = waiting with { State = HandlerFailureStates.Parked, NextAttemptAt = null };
         await ctx.Session.Events.SaveHandlerFailureAsync(parked, ct).ConfigureAwait(false);
         await ctx.Session.Events.MoveConsumerAsync(consumer, waiting.Cursor, ctx.Now, ct).ConfigureAwait(false);
+        // As every move does (EventHandlers.PassAsync): nothing retries a row behind the cursor.
+        await ctx.Session.Events.DeleteRetryingHandlerFailuresAsync(op.Handler, waiting.Cursor, ct).ConfigureAwait(false);
         return new HandlerSkipResult(op.Handler, HandlerFailureView.From(parked), HandlerViews.Format(waiting.Cursor));
     }
 }

@@ -38,6 +38,7 @@ public sealed class WebhookDocumentTests
     private static async Task<List<JsonObject>> DeliveriesAsync(AroniaTestHost host, string webhook, Func<List<JsonObject>, bool> done)
     {
         var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true)
         {
@@ -362,22 +363,8 @@ public sealed class WebhookDocumentTests
         }
 
         // Every event in one run: other tests' transactions can hold the last ones back for a moment.
+        await host.WaitForEventsAsync(Ct);
         var storage = host.Services.GetRequiredService<IStorage>();
-        for (var deadline = DateTime.UtcNow.AddSeconds(30); ; await Task.Delay(50, Ct))
-        {
-            var cursor = EventCursor.Start;
-            var last = Guid.Empty;
-            while (await storage.EventLog.ReadAsync(cursor, 1000, Ct) is { Count: > 0 } more)
-            {
-                cursor = more[^1].Cursor;
-                last = more.LastOrDefault(e => e.Event.Type == "entry.published")?.Event.EntryId ?? last;
-            }
-            if (last == Guid.Parse(pages[^1]))
-            {
-                break;
-            }
-            Assert.True(DateTime.UtcNow < deadline, "the events can be read");
-        }
         var claims = new List<int>();
         await new WebhookDispatcher(ClaimRecorder.Over(storage, claims), host.Services.GetRequiredService<WebhookOptions>(), host.Clock, engine: host.Services.GetRequiredService<QueryEngine>(),
             access: host.Services.GetRequiredService<AccessOptions>()).RunAsync(Ct);

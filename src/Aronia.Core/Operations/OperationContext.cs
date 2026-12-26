@@ -521,6 +521,12 @@ public sealed record ExecutionOptions(Actor Actor, bool DryRun = false)
     /// which the idempotency key is compared by instead of the input the paths resolved to.
     /// </summary>
     internal string? SentHash { get; init; }
+
+    /// <summary>
+    /// How long this call waits for another operation before it answers busy, instead of <see cref="Storage.StorageOptions.EntriesWait"/>:
+    /// for a caller that runs it again, as startup does the schema apply.
+    /// </summary>
+    internal TimeSpan? LockWait { get; init; }
 }
 
 /// <summary>What running an operation gave: the result, and how it came about.</summary>

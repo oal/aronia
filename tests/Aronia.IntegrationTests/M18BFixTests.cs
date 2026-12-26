@@ -48,6 +48,7 @@ public sealed class M18BFixTests
     private static async Task<List<JsonObject>> DispatchAsync(AroniaTestHost host, string webhook, Func<List<JsonObject>, bool> done)
     {
         var dispatcher = host.Services.GetRequiredService<WebhookDispatcher>();
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true)
         {

@@ -105,6 +105,31 @@ public sealed class FailingHandler(HandlerProbe probe) : IEventHandler
     }
 }
 
+/// <summary>Fails on what the probe says, under one name, for any publish: what <see cref="NarrowedHandler"/> was before a deploy.</summary>
+public sealed class WideHandler(HandlerProbe probe) : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.narrowed", ["entry.published"]);
+
+    public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken) =>
+        probe.FailOn.ContainsKey(e.Event.EntryId ?? Guid.Empty) ? throw new InvalidOperationException("Not this one.") : Task.CompletedTask;
+}
+
+/// <summary>The same handler after a deploy that narrowed its filter to articles.</summary>
+public sealed class NarrowedHandler : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.narrowed", ["entry.published"]) { Types = ["article"] };
+
+    public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>Takes every event, so its cursor never moves past one it doesn't want.</summary>
+public sealed class EveryEventHandler : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.every", ["*"]);
+
+    public Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
 /// <summary>Blocks on what it fails on, in strict order.</summary>
 public sealed class BlockingHandler(HandlerProbe probe) : IEventHandler
 {
@@ -256,6 +281,59 @@ public sealed class EventHandlerTests
     }
 
     [Fact]
+    public async Task A_retrying_event_the_handler_no_longer_matches_goes_when_it_is_passed()
+    {
+        var narrowed = false;
+        var probe = new HandlerProbe();
+        var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>();
+            cms.Services.AddSingleton(probe);
+            _ = narrowed ? cms.AddEventHandler<NarrowedHandler>() : cms.AddEventHandler<WideHandler>();
+        });
+        var author = await Entries.CreateAsync(host, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Writer" } });
+        probe.FailOn[Guid.Parse(author)] = true;
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures WHERE state = 'retrying'"));
+
+        // The deploy, then an event the handler does match behind the one it doesn't any more.
+        narrowed = true;
+        host = await host.RestartAsync();
+        await using var disposing = host;
+        await Entries.DocsRootAsync(host);
+        Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
+
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures"));
+    }
+
+    [Fact]
+    public async Task Retrying_rows_left_behind_the_cursor_go_with_the_next_event_and_parked_and_replayed_ones_stay()
+    {
+        await using var host = await StartAsync(cms => cms.AddEventHandler<EveryEventHandler>());
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
+        var now = host.Clock.GetUtcNow();
+        var storage = host.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            foreach (var (state, position) in new[] { (HandlerFailureStates.Retrying, 1L), (HandlerFailureStates.Parked, 2L), (HandlerFailureStates.Replay, 3L) })
+            {
+                await session.Events.SaveHandlerFailureAsync(new HandlerFailureRow("test.every", Guid.CreateVersion7(), new EventCursor(0, position),
+                    "entry.published", state, 1, "Earlier.", now, now, null, null), Ct);
+            }
+            await session.CommitAsync(Ct);
+        }
+
+        await Entries.DocsRootAsync(host);
+        Assert.NotEqual(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
+
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures WHERE state = 'retrying'"));
+        // Both others stay: the replay's event isn't in the log, so it is parked too.
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures WHERE state = 'parked'"));
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures"));
+    }
+
+    [Fact]
     public async Task A_throwing_handler_retries_then_parks_its_event_and_moves_on_while_the_others_keep_going_and_a_replay_handles_it()
     {
         await using var host = await StartAsync(cms => cms.AddEventHandler<QueueOnPublish>().AddEventHandler<FailingHandler>());
@@ -324,9 +402,18 @@ public sealed class EventHandlerTests
         Assert.Equal("retrying", (string?)failure["state"]);
         Assert.Equal(5, (int)failure["attempts"]!);
 
+        // A row left behind the cursor before a move removed them goes with the skip too.
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            var now = host.Clock.GetUtcNow();
+            await session.Events.SaveHandlerFailureAsync(new HandlerFailureRow("test.blocking", Guid.CreateVersion7(), new EventCursor(0, 1),
+                "entry.published", HandlerFailureStates.Retrying, 1, "Earlier.", now, now, null, null), Ct);
+            await session.CommitAsync(Ct);
+        }
         (await host.Authoring.PostJson("handlers/test.blocking/skip")).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
         var skipped = (await host.Authoring.PostConfirmed("handlers/test.blocking/skip")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("parked", (string?)skipped["skipped"]!["state"]);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures WHERE state = 'retrying'"));
         Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
         Assert.Equal(2, probe.CallsOf("test.blocking"));
         (await host.Authoring.PostConfirmed("handlers/test.blocking/skip")).Problem(HttpStatusCode.Conflict, "conflict", "handlerNotBlocked");

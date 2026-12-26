@@ -260,7 +260,12 @@ A wait for one of these locks ends. Left alone, Npgsql's command timeout (30 sec
 - **Loops** try again: a due changeset stays scheduled, a plan's run waits, the authorization server answers
   `temporarily_unavailable` and the other loops take their next tick. A job's operation is tried again until the job's timeout, and
   an event handler that meets it keeps its event with no attempt counted
-  ([10](../spec/10-platform.md#event-handlers)).
+  ([10](../spec/10-platform.md#event-handlers)). `entriesBusy` ([below](#many-entries-179)) is a wait like these two for all of
+  them.
+- **Startup** runs the schema apply again for as long as another operation holds what it needs
+  ([02](../spec/02-architecture.md#waiting-at-startup)): each attempt is an operation that rolled back whole, so it waits under the
+  command timeout as any write does, and a database that doesn't answer still stops the host. Between two attempts it gives up its
+  place in the lock's queue.
 - **What has acted outside Aronia** never answers as a wait, `entriesBusy` included: it is `conflict`/`concurrentChange`, with no
   `Retry-After`, as for any other failure after acting.
 - **Idempotency keys** have no lock of their own. A second call with the same key waits for the first where it writes (an entry's

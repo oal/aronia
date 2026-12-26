@@ -177,6 +177,10 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     public bool MayAt(string permission, Access.EntryPlace place) =>
         Grants is null ? HasPermission(permission) : Grants.Any(g => g.Allows(permission) && g.Limits.Covers(place, Id));
 
+    /// <summary>Whether one of the actor's grants gives the permission somewhere in a site (its other limits aside).</summary>
+    public bool MayIn(string permission, string site) =>
+        Grants is null ? HasPermission(permission) : Grants.Any(g => g.Allows(permission) && (g.Limits.Site is null || g.Limits.Site == site));
+
     /// <summary>Whether the actor may read entries of a site at all: a site limit narrows reading too.</summary>
     public bool ReadsSite(string? site) =>
         Grants is null || site is null || Grants.Any(g => g.Allows(Access.Permissions.ContentRead) && (g.Limits.Site is null || g.Limits.Site == site));

@@ -284,7 +284,7 @@ internal sealed class PendingWrites(NpgsqlConnection connection, NpgsqlTransacti
     private readonly List<NpgsqlBatchCommand> _commands = [];
 
     /// <summary>How long each of the transaction's advisory locks is waited for, in milliseconds (<see cref="AdvisoryLocks"/>).</summary>
-    public int LockWaitMs { get; init; }
+    public int LockWaitMs { get; set; }
 
     public bool Deferring { get; set; }
 

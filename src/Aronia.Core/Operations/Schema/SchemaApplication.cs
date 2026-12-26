@@ -1031,6 +1031,9 @@ internal static class SchemaApplication
         {
             return tags;
         }
+        // Applying a plan is a platform permission, so it writes entries of every site, whichever of them the actor reads. Its result names
+        // none of their values, and what refuses it about one says nothing of it to such an actor (Problem.EntrySite).
+        using var everySite = ctx.ReadEverySite();
         if (await LockAsync(ctx, actions, ct).ConfigureAwait(false) is { } locks)
         {
             ctx.EntriesLocked = true;
