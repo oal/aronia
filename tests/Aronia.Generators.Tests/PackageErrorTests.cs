@@ -45,7 +45,8 @@ public sealed class PackageErrorTests
             using Aronia;
             using Dropped.Package;
             namespace Sample.Model;
-            [ContentModel(Include = typeof(DroppedThing), typeof(DroppedOther))]
+            [ContentModel(Include = typeof(DroppedThing))]
+            [ContentModel(Include = typeof(DroppedOther))]
             public sealed partial class PackageModel : IContentModel;
             [Site("main", "en")] public sealed partial class MainSite : ISite;
             """);

@@ -259,8 +259,7 @@ public sealed class PackageContentTests
         public sealed record FormEntry : IEntry
         {
             [Title] public required string Name { get; init; }
-            [Computed, Visibility(Visibility.SignedIn)] public partial int? Count { get; }
-            private int? ComputeCount() => 1;
+            [Computed, Visibility("signedIn")] public int? Count => 1;
         }
         """, "computed value with a visibility")]
     [InlineData("""

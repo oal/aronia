@@ -46,7 +46,8 @@ public sealed class PackageIncrementalTests
             [new ModelGenerator().AsSourceGenerator()],
             parseOptions: parse,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
-        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out _, out _);
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         return new Tracked(driver, compilation, driver.GetRunResult());
     }
 
@@ -55,7 +56,8 @@ public sealed class PackageIncrementalTests
         var parse = new CSharpParseOptions(LanguageVersion.Preview);
         var oldTree = previous.Compilation.SyntaxTrees.Single();
         var compilation = previous.Compilation.ReplaceSyntaxTree(oldTree, CSharpSyntaxTree.ParseText(source, parse, path: oldTree.FilePath));
-        var driver = previous.Driver.RunGeneratorsAndUpdateCompilation(compilation, out _, out _);
+        var driver = previous.Driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         return new Tracked(driver, compilation, driver.GetRunResult());
     }
 

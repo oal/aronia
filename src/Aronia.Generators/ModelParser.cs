@@ -705,47 +705,48 @@ internal static class ModelParser
     public static IEnumerable<Diagnostic> CheckVisibility(IEnumerable<TypeModel> types, GroupsModel groups)
     {
         var declared = new HashSet<string>(groups.Groups.Select(g => g.Name), StringComparer.Ordinal) { "signedIn" };
-        Diagnostic Make(TypeModel type, LocationInfo? location, string message)
+        Diagnostic Make(TypeModel type, string owner, LocationInfo? location, string message)
         {
-            var diagnostic = Diagnostic.Create(Diagnostics.InvalidVisibility, location?.ToLocation(), type.Name, message);
+            var diagnostic = Diagnostic.Create(Diagnostics.InvalidVisibility, location?.ToLocation(), owner, message);
             if (type.PackageAssembly is null)
             {
                 return diagnostic;
             }
+            var original = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
             return Diagnostic.Create(Diagnostics.ContentPackageError, location?.ToLocation(), type.Name, type.PackageAssembly,
-                $"{message} ({Diagnostics.InvalidVisibility.Id})");
+                $"{original} ({Diagnostics.InvalidVisibility.Id})");
         }
         foreach (var type in types)
         {
             foreach (var name in type.Visibility.Where(n => !declared.Contains(n)))
             {
-                yield return Make(type, type.Location,
+                yield return Make(type, type.Name, type.Location,
                     $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
             }
             foreach (var field in type.Fields.Concat(type.Computed).Where(f => f.Visibility.Count > 0))
             {
                 if (type.Kind == "component")
                 {
-                    yield return Make(type, field.Location,
+                    yield return Make(type, field.PropertyName, field.Location,
                         "[Visibility] goes on an entry type's own fields, not on a component's (it is read with the entry that holds it)");
                     continue;
                 }
                 if (field.Key == type.TitleField)
                 {
-                    yield return Make(type, field.Location,
+                    yield return Make(type, field.PropertyName, field.Location,
                         "the title can't have a visibility (every listing, reference and tree reads it)");
                     continue;
                 }
                 if (type.RouteTokens.Any(t => t == field.Key || t == "field:" + field.Key || t.StartsWith("field:" + field.Key + ":", StringComparison.Ordinal)
                     || t.StartsWith("ref:" + field.Key + ":", StringComparison.Ordinal)))
                 {
-                    yield return Make(type, field.Location,
+                    yield return Make(type, field.PropertyName, field.Location,
                         "a field the route pattern uses can't have a visibility (the page's URL shows it)");
                     continue;
                 }
                 foreach (var name in field.Visibility.Where(n => n != "nobody" && !declared.Contains(n)))
                 {
-                    yield return Make(type, field.Location,
+                    yield return Make(type, field.PropertyName, field.Location,
                         $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
                 }
             }
@@ -1439,6 +1440,12 @@ internal static class ModelParser
                     var owner = context.DeclaringTypeName is { } declaringEnum ? $"{declaringEnum}.{property.Name}" : property.Name;
                     ReportPackage(diagnostics, location, owner, enumPackage,
                         "the enum has no member with value 0 and the field has no [Default]: make it required or nullable, or mark it [Default(…)]");
+                }
+                else if (context.Package is { } missingDefaultPackage)
+                {
+                    var owner = context.DeclaringTypeName is { } declaringMissing ? $"{declaringMissing}.{property.Name}" : property.Name;
+                    ReportPackage(diagnostics, location, owner, missingDefaultPackage,
+                        "its default is missing: a new C# instance has no value the site can record here; add an initializer, or make it nullable or required");
                 }
                 else
                 {
@@ -2363,6 +2370,11 @@ internal static class ModelParser
 
         if (initializer is null)
         {
+            if (field.Kind is "list" or "refs" or "components" or "objects")
+            {
+                Fail("a list field needs an initializer: a new C# instance has null, while the site records [] (initialize it to [])");
+                return;
+            }
             if (field.ClrNullable || field.Required)
             {
                 return;

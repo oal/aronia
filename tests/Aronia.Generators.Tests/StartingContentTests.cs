@@ -397,9 +397,9 @@ public sealed class StartingContentTests
     [Fact]
     public void Leaves_wrong_types_and_unknown_fields_to_the_C_sharp_compiler()
     {
-        var unknown = GeneratorHarness.RunGenerator(new ModelGenerator(), Model("""StartingContent.For<Article>().Set(a => a.Nope, "x")"""));
+        var unknown = GeneratorHarness.RunGeneratorAllowingCompileErrors(new ModelGenerator(), Model("""StartingContent.For<Article>().Set(a => a.Nope, "x")"""));
         Assert.Contains(unknown.CompileErrors, d => d.Id == "CS1061");
-        var wrongType = GeneratorHarness.RunGenerator(new ModelGenerator(), Model("""StartingContent.For<Article>().Set(a => a.Count, "x")"""));
+        var wrongType = GeneratorHarness.RunGeneratorAllowingCompileErrors(new ModelGenerator(), Model("""StartingContent.For<Article>().Set(a => a.Count, "x")"""));
         Assert.NotEmpty(wrongType.CompileErrors);
         // A component list takes component values directly (the implicit conversion), or wrapped in Component<T>.
         var typed = Run("""

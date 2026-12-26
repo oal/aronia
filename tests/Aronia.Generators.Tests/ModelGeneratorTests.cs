@@ -516,7 +516,7 @@ public sealed class ModelGeneratorTests
             public sealed partial class SampleModel : IContentModel;
             {{declaration}}
             """;
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), source);
+        var run = GeneratorHarness.RunGeneratorAllowingCompileErrors(new ModelGenerator(), source);
         Assert.Contains(run.GeneratorDiagnostics, d => d.Id == id);
     }
 
@@ -751,7 +751,7 @@ public sealed class CompleteModelGeneratorTests
         [Site("docs", "en", "nb")] public sealed partial class DocsSite : ISite;
         """;
 
-    private static GeneratorHarness.Run Run(string declarations) => GeneratorHarness.RunGenerator(new ModelGenerator(), Header + "\n" + declarations);
+    private static GeneratorHarness.Run Run(string declarations) => GeneratorHarness.RunGeneratorAllowingCompileErrors(new ModelGenerator(), Header + "\n" + declarations);
 
     [Theory]
     // ARN0001: lists hold primitives, never null items.

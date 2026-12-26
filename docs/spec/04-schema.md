@@ -245,7 +245,7 @@ ones the model declares. When the query engine reads an entry, they carry what i
 - **As JSON** (`JsonSerializer.Serialize` of an instance) a reference has its id, title and URL and never its `Entry`, and rich
   text is its document. `EntryRead<T>.Document` is the whole entry as the Query API returns it.
 
-#### Content types from packages
+### Content types from packages
 
 A NuGet package can bring entry types and component types to a site's model ([ADR 0042](../adr/0042-packages-bring-types-to-the-sites-one-model.md)). The
 package marks its assembly with its prefix, and the site names the package in its model:
@@ -268,8 +268,9 @@ public sealed partial class SiteModel : IContentModel;
   it. A non-canonical default is written as an attribute instead, for example `[Default(true)]`, and the initializer
   must agree with it; a field with `[Default]` and no initializer must still agree with what a new C# instance has.
   A field whose enum has no member of value 0 must be required, nullable or marked `[Default]`. Whatever the package's
-  build accepts, the value the site records is the value a new C# instance has. A list takes its items as several
-  values or an array. The generator reads `[Default]` for a site's own types too.
+  build accepts, the value the site records is the value a new C# instance has. A list starts with an initializer
+  (`= []`, or the value `[Default]` names) because a new C# instance has `null` until it is initialized; a list takes
+  its items as several values or an array. The generator reads `[Default]` for a site's own types too.
 - **The site's side.** `[ContentModel(Include = typeof(T))]` on the class that implements `IContentModel` names any
   public type of the package's assembly; a site with several packages repeats the attribute. The generator reads the
   named assemblies' content types, and the plain object types and enums they use, from metadata together with the
@@ -279,11 +280,11 @@ public sealed partial class SiteModel : IContentModel;
 - **One model.** Package types go through the same path as types the site declares, into one manifest alongside the
   site's own. Schema plans, GraphQL, typed reads and the generated TypeScript treat them as any other type. Updating a
   package can change the model, which is an ordinary schema plan: what removes stored content is refused until it is
-  allowed. At first packages declare entry and component types, no page types, and no visibility groups; a site chooses
-  which of its sites allow a package's type and which component types the field leaves out, and it can't change a
-  package's type.
+  allowed. At first packages declare entry and component types, no page types, and no visibility groups, and a site
+  can't change a package's type. Choosing which of its sites allow a package's type and which component types a
+  field leaves out isn't built yet.
 
-## Built-in content types
+### Built-in content types
 
 Common editorial structures are ordinary entry types that ship with Aronia, not separate subsystems with their own
 tables. Dedicated taxonomy and navigation tables would be a second model to maintain; Aronia has none.
@@ -1111,7 +1112,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0041` | A `[Computed]` property reads a field of its own type with `[Visibility]` or `[PersonalData]`, for more than whether it has a value, and doesn't have that attribute itself (a warning; [Computed values' rules](#computed-values-rules)) |
 | `ARN0042` | *Starting content*: the static `StartingContent` member isn't a property of type `StartingContent<T>` of the declaring type, or its chain uses something other than `.Set(field, value)` and `.Markdown(field, markdown)`, or `For<…>()` names another type; the selector isn't a member directly on the lambda's parameter; a collection has a spread element; a value doesn't convert implicitly to the field's own type; an expression isn't a constant (a method call, `DateTime.Now`, a variable); it is a reference, a `[Unique]` field, a page's `slug`, a singleton's `Key`, text over `MaxLength`/under `MinLength`, a number outside `[Range]`, an integer outside its range (int, or ±2^53 for long), a value of the wrong kind, too many items, a char, a component the field doesn't allow, Markdown over 200 000 characters, a computed or `[Retired]` field, a field the type doesn't have or is set twice, or more than 16 nesting levels; or it is on a component type that isn't standalone or on a plain object. Build time (the host's own compiled model is also checked once at startup, never a stored or applied manifest, [03](03-content-model.md#starting-content)) |
 | `ARN0043` | `[ContentModel(Include = typeof(…))]` names no public type, its assembly has no `[assembly: ContentPackage]` attribute, or that package declares an invalid prefix |
-| `ARN0044` | *Content packages*: a package's type, property, setter or constructor isn't public; a package type is a page, declares starting content, or has a computed value with a `[Visibility]`; its key doesn't start with the package's prefix; its initializer isn't empty, zero, `false` or the enum member whose value is 0, doesn't match `[Default]`, or is a non-null initializer on a nullable field; or an error in a package's type when the site reads it from metadata, named with the type and assembly |
+| `ARN0044` | *Content packages*: a package's type, property, setter or constructor isn't public; a package type is a page, declares starting content, or has a computed value with a `[Visibility]`; its key doesn't start with the package's prefix; it has no default where the site records one, its initializer isn't empty, zero, `false` or the enum member whose value is 0, doesn't match `[Default]`, or is a non-null initializer on a nullable field; a list has no initializer or one that isn't empty where the site records `[]`; or an error in a package's type when the site reads it from metadata, named with the type and assembly |
 | `ARN0045` | `[Default]` doesn't fit the field: a value of the wrong kind, a required or nullable field with a default, or a list of plain objects |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
