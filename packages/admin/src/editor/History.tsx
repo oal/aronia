@@ -5,9 +5,9 @@
 // reads the draft again, so nothing typed meanwhile is written over unseen.
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
-import type { JsonValue } from "@aronia-cms/client";
+import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, throughAgent, useAccess, useAdminClient, useApp } from "../app.js";
 import { FieldChanges, fieldNameOf } from "../components/FieldDiff.js";
@@ -139,9 +139,31 @@ function HistoryBody({
   const { api } = useApp();
   const access = useAccess();
   const adminClient = useAdminClient();
+  // An entry created in the changeset exists only in its layer, so entries.versions asked by id answers not_found.
+  // Only then is it asked again with the form's changeset, which also filters the list to that changeset's
+  // checkpoints; an entry that exists outside the changeset (including one created in a now published changeset) is
+  // answered by the first call. Both questions run in one query, so no error shows in between, and later pages stay in
+  // the layer that answered the first page.
+  const layer = useRef<{ key: string; changeset: string | null } | null>(null);
+  const layerKey = `${target.entry}|${target.changeset ?? ""}|${session.sys.revision}`;
+  const readVersions = (changeset: string | null, cursor: string | null) =>
+    api.call("entries.versions", { entry: target.entry, limit: 20, ...(changeset ? { changeset } : {}), ...(cursor ? { cursor } : {}) });
   const versions = useInfiniteQuery({
-    queryKey: ["history", target.entry, "versions", session.sys.revision],
-    queryFn: ({ pageParam }) => api.call("entries.versions", { entry: target.entry, limit: 20, ...(pageParam ? { cursor: pageParam } : {}) }),
+    queryKey: ["history", target.entry, "versions", target.changeset, session.sys.revision],
+    queryFn: async ({ pageParam }) => {
+      const answered = layer.current?.key === layerKey ? layer.current.changeset : undefined;
+      if (answered !== undefined) return readVersions(answered, pageParam);
+      try {
+        const page = await readVersions(null, pageParam);
+        layer.current = { key: layerKey, changeset: null };
+        return page;
+      } catch (error) {
+        if (target.changeset === null || !isAroniaError(error, "not_found")) throw error;
+        const page = await readVersions(target.changeset, pageParam);
+        layer.current = { key: layerKey, changeset: target.changeset };
+        return page;
+      }
+    },
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next ?? null,
   });

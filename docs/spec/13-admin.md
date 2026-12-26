@@ -791,6 +791,13 @@ dry run's confirm token to an `onConfirmToken` callback (`@aronia-cms/client/aut
 Restore and resolving a marker go through `EditorSession.serverWrite`: what was typed is written first, no batch goes
 out while the operation runs (with `baseRevision`, the revision the form saw), and then the draft is read again with
 anything typed meanwhile rebased on it, as on any newer state (the property test's `own` command writes this way).
+*Since #737*: the Versions tab asks `entries.versions` by the entry id alone. Only when that answers `not_found` does
+it ask again with the form's target changeset, inside the same query, so no error shows in between; the layer that
+answered the first page serves the following pages. An entry that exists outside the changeset, including one created
+in a changeset that has since been published, is answered by the first call, so the changeset's checkpoint filter
+never hides its shared versions. `entries.diff` and `entries.restoreVersion` already take the target changeset;
+`entries.events` and `entries.getVersion` find an entry created in a changeset on their own.
+
 **Conflict markers** are read with the entry (`entries.get` gives `sys.conflicts` since M12-B) and after every write;
 each shows on its top-level field with the value before both changes (`entries.getVersion` of the marker's base),
 the published value and this draft's, and **Keep this draft's** / **Take the published** (`drafts.resolveConflicts`);
