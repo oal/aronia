@@ -751,6 +751,18 @@ the first one's id and number at the top for single-part entries, the locales th
   that changeset that no step of the plan names or touches, with `count` and the first 10 ids in `entries`, on the dry
   run and the real call alike and once at the end of a run ([08](08-agents.md#plans)); the message names each entry by
   its type and id only.
+- *As built (issue 808)*: `plans.apply` and `plans.check` warn `assetValueConflict` once for each file whose `$asset`
+  values set a field (the same field after renamed keys, and for a localized field only in the same locale with the
+  default filled in; compared after `$key` is resolved) and a later value overrides it with a different value, naming
+  the fields and the paths of the overridden value and the last one that sets that field and saying that the last one
+  counts; a field one value leaves out is no conflict, and the `blob` field and file names never warn. The type is the
+  asset entry's own when it exists in the plan's changeset or published (renamed type keys resolved), else the first
+  value's named type, else the uploaded blob's kind; a file whose type can't be known gives no warning. When an
+  `$asset` value updates an asset entry that already exists, it uses the entry's own type, leaves out each field a later
+  `$asset` value of the plan for the same file sets too, and uses the last value's file name, so applying the plan again
+  leaves no draft or changeset for it; a value that creates the entry writes all its own fields. A wrong value a later
+  value overrides is no longer refused once the asset entry exists; `plans.check` still reports it. `plans.check`, a
+  dry run and a real apply, whole or in chunks, give each warning once ([08](08-agents.md#plans)).
 
 ### Long-running operations
 

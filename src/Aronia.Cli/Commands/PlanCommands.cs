@@ -168,7 +168,10 @@ internal static class PlanCommands
         var warningCount = (int?)data?["warningCount"] ?? 0;
         if (warningCount > 0)
         {
-            text.Append($"\n{warningCount} publishing {(warningCount == 1 ? "warning" : "warnings")} (applying accepts the plan; publishing refuses it):");
+            var onlyPublishing = warnings.Count > 0 && warnings.All(w => (bool?)w?["publishOnly"] == true);
+            text.Append(onlyPublishing
+                ? $"\n{warningCount} publishing {(warningCount == 1 ? "warning" : "warnings")} (applying accepts the plan; publishing refuses it):"
+                : $"\n{warningCount} {(warningCount == 1 ? "warning" : "warnings")}:");
             foreach (var warning in warnings)
             {
                 if (warning is not JsonObject w)
@@ -178,7 +181,8 @@ internal static class PlanCommands
                 var step = (int?)w["step"];
                 var path = (string?)w["path"] ?? "";
                 var message = (string?)w["message"] ?? "";
-                text.Append($"\n  {(step is { } s ? $"step {s}" : "plan")} {path}: {message}");
+                var stage = !onlyPublishing && (bool?)w["publishOnly"] == true ? " (refused when publishing)" : "";
+                text.Append($"\n  {(step is { } s ? $"step {s}" : "plan")} {path}: {message}{stage}");
             }
             if (warningCount > warnings.Count)
             {

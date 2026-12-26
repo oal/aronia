@@ -92,10 +92,12 @@ internal static class PlanRuns
                 $"Run '{ctx.Operation.Name}' with dryRun=true (it starts nothing and returns a confirm token), then repeat the call with Aronia-Confirm-Token. Or apply it with publish: false and publish the changeset.");
             if (ctx.DryRun)
             {
+                var dryAssets = PlanExecutor.AssetIndex.Build(plan);
+                var dryTypes = await PlanExecutor.ResolveAssetTypesAsync(ctx, names, dryAssets, plan.Changeset?.Id, ct).ConfigureAwait(false);
                 return new PlanApplyResult(null, [], false, true)
                 {
                     Migration = migration,
-                    Warnings = [NotDryRun(plan.Steps.Count, options.DryRunStepLimit, migration)],
+                    Warnings = PlanExecutor.CapWarnings([NotDryRun(plan.Steps.Count, options.DryRunStepLimit, migration), .. PlanExecutor.AssetConflictWarnings(dryAssets, dryTypes, names, ctx.Schema)]),
                 };
             }
         }
@@ -264,8 +266,9 @@ internal static class PlanRuns
     public static async Task ContinueAsync(OperationExecutor executor, RunRow run, PlanOptions options, TimeProvider clock, CancellationToken ct)
     {
         var plan = await PlanOfAsync(executor, run, ct).ConfigureAwait(false);
-        // What is worked out from the whole plan (its ids by key, its create steps) is worked out once, not for every chunk.
+        // What is worked out from the whole plan (its ids by key, its create steps, its repeated $asset values) is worked out once, not for every chunk.
         var names = new PlanNames(plan);
+        var assets = PlanExecutor.AssetIndex.Build(plan);
         var changesetId = Guid.Parse((string)run.Input["changeset"]!);
         var migration = (string?)run.Input["migration"];
         var operation = executor.Catalog.Find(ApplyOperation)!;
@@ -300,7 +303,7 @@ internal static class PlanRuns
                     var next = (int)row.Checkpoint["next"]!;
                     // The run writes its changeset whatever has happened to the changeset's entries since it started.
                     ctx.SeenChangesets.Add(changesetId);
-                    (var results, var warned) = await PlanExecutor.ApplyStepsAsync(ctx, plan, names, changesetId, next, chunk, token).ConfigureAwait(false);
+                    (var results, var warned) = await PlanExecutor.ApplyStepsAsync(ctx, plan, names, assets, changesetId, next, chunk, token).ConfigureAwait(false);
                     chunkWarnings = [.. warned];   // set, not added: the transaction can start over
                     var progress = (JsonObject)row.Progress.DeepClone();
                     progress["done"] = next + results.Count;
@@ -364,6 +367,8 @@ internal static class PlanRuns
                 {
                     await ctx.Session.Schema.RecordContentMigrationAsync(migration, changesetId, ctx.Now, ctx.Actor.ToRef(), token).ConfigureAwait(false);
                 }
+                var assetTypes = await PlanExecutor.ResolveAssetTypesAsync(ctx, names, assets, changesetId, token).ConfigureAwait(false);
+                resultWarnings.AddRange(PlanExecutor.AssetConflictWarnings(assets, assetTypes, names, ctx.Schema));
                 var result = new PlanApplyResult(hasContent ? changesetId : null, [], published, false)
                 {
                     Migration = migration,
