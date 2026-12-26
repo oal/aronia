@@ -35,29 +35,26 @@ internal sealed class SqliteBridge(string file) : BridgeProvider
             parameters.Add(new JsonArray([.. visible.Select(v => (JsonNode)v)]).ToJsonString());
         }
         var table = Schema + ".published_documents";
-        // The documents of one site, or of the shared entries. The type key is a manifest identifier and inlined, so the
-        // planner matches the fields' partial indexes. The site is named twice: published_documents_key is on
-        // coalesce(site_id, ''), which a join from the app's rows seeks by, and the field indexes on site_id itself.
-        string Documents(string sites)
-        {
-            var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND {sites}";
-            // As QuerySql.From: the first locale of the chain that has a document, per entry. An entry is the site's or
-            // shared, never both, so the chain can be followed on each side.
-            var from = chain.Count == 1
-                ? $"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}"
-                : $$"""
-                    SELECT {{columns}} FROM (
-                        SELECT pd.*, row_number() OVER (PARTITION BY pd.entry_id ORDER BY chain.key) AS chain_rank
-                        FROM {{table}} pd JOIN json_each({0}) chain ON chain.value = pd.locale
-                        WHERE {{where}}
-                    ) pd WHERE pd.chain_rank = 1
-                    """;
-            // Visibility after the fallback chain, with the read model's own rule.
-            return visible is null ? from : $"{from} AND visibility_admits(pd.visibility, {seen})";
-        }
-        var own = Documents("pd.site_id = {1} AND coalesce(pd.site_id, '') = {1}");
-        // A type whose entries may be shared has both, each read from an index: an OR of the two reads the whole table.
-        var sql = type.SiteScoped ? own : $"{own}\nUNION ALL\n{Documents("pd.site_id IS NULL AND coalesce(pd.site_id, '') = ''")}";
+        // The site's documents, and the shared entries' where the type may have them. The type key is a manifest identifier and
+        // inlined, so the planner matches the fields' partial indexes. published_documents_key is on coalesce(site_id, ''),
+        // which a join from the app's rows seeks by; the field indexes are on site_id itself, so a type that can't be shared
+        // names the site twice. For both sets it is one condition on one SELECT: SQLite pushes a join into a UNION ALL in
+        // some statements only, and reads both halves in full in the others.
+        var sites = type.SiteScoped ? "pd.site_id = {1} AND coalesce(pd.site_id, '') = {1}" : "coalesce(pd.site_id, '') IN ({1}, '')";
+        var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND {sites}";
+        // As QuerySql.From: the first locale of the chain that has a document, per entry (an entry is the site's or shared,
+        // never both).
+        var from = chain.Count == 1
+            ? $"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}"
+            : $$"""
+                SELECT {{columns}} FROM (
+                    SELECT pd.*, row_number() OVER (PARTITION BY pd.entry_id ORDER BY chain.key) AS chain_rank
+                    FROM {{table}} pd JOIN json_each({0}) chain ON chain.value = pd.locale
+                    WHERE {{where}}
+                ) pd WHERE pd.chain_rank = 1
+                """;
+        // Visibility after the fallback chain, with the read model's own rule.
+        var sql = visible is null ? from : $"{from} AND visibility_admits(pd.visibility, {seen})";
         return (sql, [.. parameters]);
     }
 

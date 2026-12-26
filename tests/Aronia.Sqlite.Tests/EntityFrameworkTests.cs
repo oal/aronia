@@ -319,29 +319,81 @@ public sealed partial class EntityFrameworkTests
     [Theory]
     [InlineData("en")]
     [InlineData("nb")] // A fallback chain of two.
-    public async Task A_type_that_may_be_shared_reads_the_sites_and_the_shared_documents_from_their_indexes(string locale)
+    public async Task A_join_by_id_of_a_type_that_may_be_shared_seeks_the_documents_key(string locale)
     {
         await using var host = await StartAsync();
-        await using var db = new TagDb(Options<TagDb>(host.Services, o => o.UseSqlite($"Data Source={AppPath(host, "tags.db")}", x => x.UseAronia(host.Services))));
+        var commands = new Recording();
+        await using var db = new TagDb(Options<TagDb>(host.Services,
+            o => o.UseSqlite($"Data Source={AppPath(host, "tags.db")}", x => x.UseAronia(host.Services)).AddInterceptors(commands)));
         await db.Database.EnsureCreatedAsync(Ct);
         var tags = db.Published<Model.Tag>(Model.DocsSite.Definition, locale);
+        var joined = db.Marks.Join(tags, m => m.Tag, d => d.Id, (m, d) => new { m.Id, m.Rank, d.Locale });
 
-        foreach (var query in new[]
+        foreach (var run in new Func<Task>[]
         {
-            tags.Select(d => d.Id),
-            tags.OrderByDescending(d => d.PublishedAt).Select(d => d.Id).Take(20),
-            tags.OrderBy(d => d.Field(t => t.Label)).Select(d => d.Id).Take(20),
-            tags.Where(d => d.Field(t => t.Label) == "Ridge").Select(d => d.Id),
-            db.Marks.Join(tags, m => m.Tag, d => d.Id, (m, d) => d.Id),
+            () => joined.ToListAsync(Ct),
+            () => db.Marks.LeftJoin(tags, m => m.Tag, d => d.Id, (m, d) => new { m.Id, d!.Locale }).ToListAsync(Ct),
+            () => joined.GroupBy(j => j.Rank).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(Ct),
+            () => joined.CountAsync(Ct),
+            () => joined.Select(j => j.Locale).Distinct().ToListAsync(Ct),
+            () => joined.OrderBy(j => j.Rank).Select(j => j.Id).Take(10).ToListAsync(Ct),
         })
         {
-            var plan = await PlanAsync(db, query);
-            Assert.Contains("UNION ALL", plan, StringComparison.Ordinal);
-            // Each side searches the table by the site's part of an index. (A chain's subquery is also called pd, so a scan of
-            // it is not a scan of the table, which would name an index or be the only mention of pd.)
+            await run();
+            var plan = await ExplainAsync(db, commands.Last!);
+            var searches = plan.Split('\n').Where(line => line.StartsWith("SEARCH pd USING", StringComparison.Ordinal)
+                && line.Contains("INDEX published_documents_", StringComparison.Ordinal)).ToList();
+            // The documents are read once, through the key that starts with the site.
+            Assert.Contains("INDEX published_documents_key (<expr>=?", Assert.Single(searches), StringComparison.Ordinal);
             Assert.DoesNotContain("SCAN pd USING", plan, StringComparison.Ordinal);
-            Assert.Equal(2, plan.Split('\n').Count(line => line.StartsWith("SEARCH pd USING INDEX published_documents_", StringComparison.Ordinal)
-                || line.StartsWith("SEARCH pd USING COVERING INDEX published_documents_", StringComparison.Ordinal)));
+            if (locale == "en")
+            {
+                // Each of the app's rows seeks its entry, and nothing is read ahead into a temporary table or index.
+                Assert.Contains("entry_id=? AND locale=?", searches[0], StringComparison.Ordinal);
+                Assert.DoesNotContain("MATERIALIZE", plan, StringComparison.Ordinal);
+                Assert.DoesNotContain("AUTOMATIC", plan, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>The last query the context ran, to ask for its plan: a count has no queryable to take it from.</summary>
+    private sealed class Recording : DbCommandInterceptor
+    {
+        public (string Text, (string Name, object? Value)[] Parameters)? Last { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Last = (command.CommandText, [.. command.Parameters.Cast<DbParameter>().Select(p => (p.ParameterName, p.Value))]);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private static async Task<string> ExplainAsync(DbContext db, (string Text, (string Name, object? Value)[] Parameters)? recorded)
+    {
+        await db.Database.OpenConnectionAsync(Ct);
+        try
+        {
+            await using var command = db.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "EXPLAIN QUERY PLAN " + recorded!.Value.Text;
+            foreach (var (name, value) in recorded.Value.Parameters)
+            {
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = name;
+                parameter.Value = value;
+                command.Parameters.Add(parameter);
+            }
+            var lines = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            while (await reader.ReadAsync(Ct))
+            {
+                lines.Add(reader.GetString(3));
+            }
+            return string.Join("\n", lines);
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
         }
     }
 
@@ -349,6 +401,7 @@ public sealed partial class EntityFrameworkTests
     {
         public int Id { get; set; }
         public Ref<Model.Tag> Tag { get; set; } = null!;
+        public int Rank { get; set; }
     }
 
     public sealed class TagDb(DbContextOptions<TagDb> options) : DbContext(options)

@@ -127,6 +127,7 @@ public sealed class Mark
 {
     public int Id { get; set; }
     public Ref<Model.Tag> Tag { get; set; } = null!;
+    public int Rank { get; set; }
 }
 
 public sealed class TagDb(DbContextOptions<TagDb> options) : DbContext(options)
