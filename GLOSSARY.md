@@ -150,7 +150,8 @@ The time at which something published is taken down by itself. It is kept with w
 _Avoid_: Expiry date, end date, unpublish schedule
 
 **Matched list**:
-A localized component list whose items are kept the same in every language an entry has, while each language has its own texts.
+A localized component list whose items are kept the same in every language an entry has, while each language has its own texts. A change of its items in one language is
+**carried** to the others.
 _Avoid_: Shared list, synced list
 
 ## Changes
@@ -571,6 +572,10 @@ _Avoid_: Form field (a field is a value on a content type), question, control, e
 What one visitor sent with one form, kept for a limited time. It isn't an entry: it has no drafts, versions or
 published state.
 _Avoid_: Response, record, entry (for what a visitor sent)
+
+**Form recipient**:
+Someone who gets a form's submissions by email. It is kept beside the submissions and isn't part of the form's content.
+_Avoid_: Subscriber, form owner
 
 **Answer**:
 The value a submission holds for one form input.

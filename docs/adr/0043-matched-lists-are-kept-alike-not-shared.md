@@ -17,4 +17,7 @@ language's variant, and the core carries a change of its items to the drafts of 
 
 - Languages are still published one at a time, so what is live can differ until each has been translated and published.
 - One write can change the drafts of several languages, and needs the right to change them all. Someone limited to one language edits texts only.
+- Removing an item removes other languages' texts in it, also ones being edited. Those languages get a checkpoint first, so nothing is lost for good.
+- A changeset brings the entry's other published languages in with it. Since it publishes everything in it, one that isn't translated stops it until it is translated or taken
+  out. Leaving it out without asking would publish something other than what was approved.
 - Nothing changes in how content is stored. Turning it on for a list whose languages already differ needs them brought together first.

@@ -16,4 +16,6 @@ limited time. Submissions are a buffer: they are read, passed on and deleted, an
 - Correcting a label is a publish, with an approval where the site asks for one.
 - A submission is deleted after a fixed time whether or not it was delivered or handled, so a broken integration can lose submissions. The admin shows failed
   deliveries. The alternative keeps personal data for as long as something is broken.
+- Who a form's submissions are emailed to isn't content either. It decides who sees what visitors sent, so it is kept beside the submissions and takes the same permission
+  to change. It has no draft, approval or sync, and is set in each environment.
 - Answers never go in the event log, environment sync or an agent's results. Reading them takes a permission that `*` doesn't stand for.

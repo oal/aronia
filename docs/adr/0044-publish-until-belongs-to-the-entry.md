@@ -13,4 +13,6 @@ time stays that way. **Publish until is instead kept with what is published.** I
 
 - Aronia itself takes the entry down, not the person who set the time.
 - It is future published state: validating a publish or a scheduled changeset has to count with it, as it does with scheduled changesets.
+- A time that something live would stop is refused when it is set, not at night when nobody sees it. A page with pages below it is not taken down with them.
+- The time is part of what is published, so environment sync carries it.
 - There are two ways to an unpublish at a time. The one in a changeset is for a planned change of several entries.

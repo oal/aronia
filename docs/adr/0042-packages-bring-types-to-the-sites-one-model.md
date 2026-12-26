@@ -18,5 +18,6 @@ schema plans, GraphQL and the generated TypeScript types treat a package's type 
   say the same with an attribute, and the package's own build refuses the rest. The first cut has no page types.
 - A site chooses which of its sites allow a package's type and which component types to leave out. It can't change a package's type. It replaces a component type
   with one of its own.
-- A package declares a prefix that its type keys start with, since keys are stored with content and a site can't rename them.
+- A package declares a prefix that its type keys start with, since keys are stored with content and a site can't rename them. The declaration is also what marks the
+  assembly as a package of content types.
 - Updating a package can change the model, which is an ordinary schema plan: what removes stored content is refused until it is allowed.
