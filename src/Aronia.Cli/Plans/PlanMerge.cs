@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Commands;
 using Aronia.Cli.Content;
 using Aronia.Cli.Host;
 using Aronia.Cli.Manifest;
@@ -12,7 +13,7 @@ namespace Aronia.Cli.Plans;
 /// <c>aronia export --into plan.yaml</c> (docs/spec/08-agents.md#plans): the environment's entries written back into a
 /// plan written with keys (a seed), so edits made elsewhere (the CLI, MCP, the admin) flow back into it. Each exported
 /// entry's steps are written again from what it is now, in the plan's style: its create step keeps the plan's key,
-/// references to the plan's entries are <c>{ $key }</c>, an asset the plan names with <c>$asset</c> keeps that value, and
+/// references to the plan's entries are <c>{ $key }</c>, its visibility is what the entry has now, <c>after</c> and <c>before</c> stay while true, an asset the plan names with <c>$asset</c> keeps that value, and
 /// rich text is Markdown when it reads back as the same document (into the plan's own text file where the step named
 /// one, inline otherwise; JSON when Markdown can't say it). Fields at their default are left out unless the plan set
 /// them. A new entry gets a key from its slug or title (and its id, which isn't the key's); a plan entry the
@@ -23,6 +24,10 @@ namespace Aronia.Cli.Plans;
 /// </summary>
 internal static class PlanMerge
 {
+    private static readonly HashSet<string> TargetNames = new(StringComparer.Ordinal) { "$key", "id", "path", "locale" };
+
+    private static readonly string[] Targets = ["set", "move", "delete", "unpublish", "parent", "after", "before"];
+
     private static readonly HashSet<string> StepProperties = new(StringComparer.Ordinal)
     {
         "create", "set", "move", "delete", "unpublish", "key", "id", "site", "locale", "mode", "parent", "after", "before", "fields",
@@ -30,11 +35,12 @@ internal static class PlanMerge
     };
 
     /// <summary>
-    /// The merged plan, the keys it added and removed, the text files it wrote, and whether comments inside it were
-    /// dropped; <see cref="Text"/> is the YAML plan's new text when its steps' text could be kept (else null: write the
+    /// The merged plan, the keys it added and removed, the text files it wrote, where the names it doesn't know and couldn't
+    /// keep were, and whether comments inside it were dropped; <see cref="Text"/> is the YAML plan's new text when its steps' text could be kept (else null: write the
     /// header and the plan).
     /// </summary>
-    internal sealed record Result(JsonObject Plan, string Header, List<string> Added, List<string> Removed, List<string> Texts, bool DroppedComments, string? Text);
+    internal sealed record Result(JsonObject Plan, string Header, List<string> Added, List<string> Removed, List<string> Texts, bool DroppedComments, string? Text,
+        List<string> Lost);
 
     public static async Task<Result> MergeAsync(Connection connection, CliContext context, string planPath, IReadOnlyList<string> refs, IReadOnlyList<string> types,
         string? site, bool withRefs, bool publishedAt, CancellationToken ct)
@@ -92,15 +98,26 @@ internal static class PlanMerge
             }
         }
 
+        // The entries the plan's steps give a visibility: they are given one, public included.
+        var planned = steps.Where(s => s["visibility"] is not null).Select(EntryOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         // The asset entries the plan's $asset values make (UUIDv5(namespace, "asset:<sha256>")): kept as written.
         var assets = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+        var madeBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var value in Walk(original["steps"]).OfType<JsonObject>())
         {
             if (value["$asset"] is JsonValue file && file.GetValueKind() == JsonValueKind.String && file.GetValue<string>() is { Length: > 1 } reference && reference[0] == '@')
             {
+                if (madeBy.ContainsKey(reference))
+                {
+                    continue;
+                }
+                var ids = madeBy[reference] = [];
                 foreach (var sha in await ShasAsync(connection, PlanFile.ResolveReference(reference, folder, display), ct).ConfigureAwait(false))
                 {
-                    assets.TryAdd(DeterministicIds.Create(ns, "asset:" + sha).ToString(), value);
+                    var asset = DeterministicIds.Create(ns, "asset:" + sha).ToString();
+                    ids.Add(asset);
+                    assets.TryAdd(asset, value);
                 }
             }
         }
@@ -129,6 +146,27 @@ internal static class PlanMerge
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        // What the plan's own assets ($asset) have as their visibility now: those an exported entry refers to and those the
+        // selection names or finds. Read before any text file is written.
+        var assetVisibility = new Dictionary<string, JsonArray>(StringComparer.OrdinalIgnoreCase);
+        var held = export.Order.SelectMany(id => export.Entries[id].References).Where(assets.ContainsKey).Concat(export.Skipped).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var asset in held.Order(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var read = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = asset }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+                if (PlanExport.OwnVisibility(connection, read) is { } own)
+                {
+                    assetVisibility[asset] = own;
+                }
+            }
+            catch (CliProblemException e) when (e.Problem.Code == "not_found")
+            {
+                // An entry can refer to an asset that was deleted. What the plan says about it stays: a file there makes it.
+                connection.Output.Warnings.Add($"The host has no asset {asset} to read (it may be deleted), so what the plan says of its visibility stays as it was.");
+            }
+        }
+
         // New entries get a key from their slug or title.
         var added = new List<string>();
         // An entry the plan creates by id without a key stays so.
@@ -148,6 +186,10 @@ internal static class PlanMerge
             id => keyOf.TryGetValue(id, out var key) ? key : null);
 
         // Each exported entry's steps, written again.
+        var values = new PlanValues(export.Schema);
+        var siblings = new Dictionary<(string?, string?), List<string>>();
+        async Task<List<string>> SiblingsAsync(string? parent, string? entrySite) =>
+            siblings.TryGetValue((parent, entrySite), out var known) ? known : siblings[(parent, entrySite)] = await PlanExport.SiblingsAsync(connection, parent, entrySite, ct).ConfigureAwait(false);
         var written = new List<string>();
         var units = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
         JsonNode? Map(JsonNode? node) => node switch
@@ -189,7 +231,7 @@ internal static class PlanMerge
                     }
                     continue;
                 }
-                result[key] = Shape(Map(value), before?[key]);
+                result[key] = values.Shape(Map(value), before?[key], field);
             }
             return result;
         }
@@ -214,7 +256,36 @@ internal static class PlanMerge
             }
             if ((string?)create["parent"] is { } parent)
             {
-                step["parent"] = keyOf.TryGetValue(parent, out var parentKey) ? new JsonObject { ["$key"] = parentKey } : before?["parent"]?.DeepClone() ?? parent;
+                // The plan's own way of naming the parent stays while it names the same page (a path is taken to).
+                var named = before?["parent"];
+                var same = named is not null && (Target(named) is not { } target || string.Equals(target, parent, StringComparison.OrdinalIgnoreCase));
+                if (keyOf.TryGetValue(parent, out var parentKey))
+                {
+                    var reference = new JsonObject { ["$key"] = parentKey };
+                    foreach (var (name, value) in same && named is JsonObject o ? o.Where(p => !TargetNames.Contains(p.Key)) : [])
+                    {
+                        reference[name] = value?.DeepClone();
+                    }
+                    step["parent"] = reference;
+                }
+                else
+                {
+                    step["parent"] = same ? named!.DeepClone() : parent;
+                }
+            }
+            // The plan's after and before stay where the tree still has the page there; else the order of the steps says it.
+            foreach (var name in new[] { "after", "before" })
+            {
+                if (entry.Tree && before?[name] is { } neighbour && Target(neighbour) is { } other)
+                {
+                    var order = await SiblingsAsync((string?)create["parent"], entry.Site).ConfigureAwait(false);
+                    var at = order.FindIndex(s => string.Equals(s, id, StringComparison.OrdinalIgnoreCase));
+                    var next = name == "after" ? at - 1 : at + 1;
+                    if (at >= 0 && next >= 0 && next < order.Count && string.Equals(order[next], other, StringComparison.OrdinalIgnoreCase))
+                    {
+                        step[name] = neighbour.DeepClone();
+                    }
+                }
             }
             if (create["locale"] is { } locale && (before is null || before.ContainsKey("locale")))
             {
@@ -223,6 +294,10 @@ internal static class PlanMerge
             if (before?["mode"] is { } mode)
             {
                 step["mode"] = mode.DeepClone();
+            }
+            if (Visibility(create["visibility"], entry.KnowsVisibility, before, planned.Contains(id)) is { } visibility)
+            {
+                step["visibility"] = visibility;
             }
             // The time it was first published: as exported (--published-at), else as the plan gave it.
             if ((create["publishedAt"] ?? before?["publishedAt"]) is { } firstPublished)
@@ -247,13 +322,32 @@ internal static class PlanMerge
             units[id] = [KeepUnknown(step, before), .. unit.Skip(1).Select(s => KeepUnknown(s, originalSets.GetValueOrDefault((id, (string)s["locale"]!))))];
         }
 
+        // The assets the plan makes from its files ($asset): the steps that say their visibility say what it is now, a create
+        // step the plan has for one too. Where none does, a set step of its own says it.
+        var replaced = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
+        var assetSteps = new List<JsonObject>();
+        foreach (var (asset, own) in assetVisibility)
+        {
+            var said = steps.Where(s => s["visibility"] is not null && string.Equals(EntryOf(s), asset, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var step in said)
+            {
+                var copy = (JsonObject)step.DeepClone();
+                copy["visibility"] = Visibility(PlanExport.IsPublic(own) ? null : own, true, step, planned: true);
+                replaced[step] = copy;
+            }
+            if (said.Count == 0 && !PlanExport.IsPublic(own))
+            {
+                assetSteps.Add(new JsonObject { ["set"] = asset, ["visibility"] = own.DeepClone() });
+            }
+        }
+
         // The steps: each in its place, an exported entry's create step standing for its new steps and its old set steps
         // gone, a plan entry the environment no longer has removed (when everything is exported), new entries at the end.
         var removed = new List<string>();
         var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (everything)
         {
-            foreach (var (id, step) in originals.Where(o => !exported.Contains(o.Key)))
+            foreach (var (id, step) in originals.Where(o => !exported.Contains(o.Key) && !held.Contains(o.Key)))
             {
                 gone.Add(id);
                 removed.Add((string?)step["key"] ?? id);
@@ -281,6 +375,55 @@ internal static class PlanMerge
             }
         }
         sequence.AddRange(export.Order.Where(placed.Add));
+        // Which of those assets a step of the plan makes, or names as it names any other entry. A step about one counts for what
+        // its fields hold once something makes the asset it is about.
+        bool About(JsonObject step) => step["set"] is not null && Target(step["set"]) is { } target && assets.ContainsKey(target);
+        var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Count(JsonObject step)
+        {
+            if (step["create"] is not null && EntryOf(step) is { } entry)
+            {
+                made.Add(entry);
+            }
+            // A step that takes an entry away names it, but not for a use of it.
+            foreach (var value in step.Where(p => p.Key is not ("set" or "delete" or "unpublish")).SelectMany(p => Walk(p.Value)))
+            {
+                if (value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String)
+                {
+                    made.Add(IdText(scalar.GetValue<string>()));
+                }
+                else if (value is JsonObject o && (o["$asset"] is JsonObject blob ? blob["sha256"] : o["$asset"]) is JsonValue file && file.GetValueKind() == JsonValueKind.String)
+                {
+                    // A file of the plan's, or the hash of one the host has, in either case.
+                    var from = file.GetValue<string>();
+                    made.UnionWith(madeBy.TryGetValue(from, out var ids) ? ids : [DeterministicIds.Create(ns, "asset:" + from.ToLowerInvariant()).ToString()]);
+                }
+            }
+        }
+        var merging = sequence.SelectMany(item => item is string id ? units[id] : [(JsonObject)item]).ToList();
+        merging.Where(s => !About(s)).ToList().ForEach(Count);
+        var waiting = merging.Where(About).ToList();
+        while (waiting.Where(s => made.Contains(Target(s["set"])!)).ToList() is { Count: > 0 } ready)
+        {
+            ready.ForEach(Count);
+            waiting = [.. waiting.Except(ready)];
+        }
+        // A step about such an asset goes when nothing makes it, and one that only says its visibility comes after every step that does.
+        foreach (var step in sequence.OfType<JsonObject>().Where(About).ToList())
+        {
+            var asset = Target(step["set"])!;
+            if (!made.Contains(asset))
+            {
+                sequence.Remove(step);
+                connection.Output.Warnings.Add($"No step of the plan makes or names the asset {asset} any more, so its set step is gone.");
+            }
+            else if (step.All(p => p.Key is "set" or "visibility"))
+            {
+                sequence.Remove(step);
+                sequence.Add(step);
+            }
+        }
+        sequence.AddRange(assetSteps.Where(s => made.Contains((string)s["set"]!)));
 
         // Siblings in the tree's order: their create steps swap places (a plan places the pages it creates in step order).
         foreach (var group in export.Order.Where(id => export.Entries[id].Tree).GroupBy(id => export.Entries[id].Parent ?? "root:" + export.Entries[id].Site, StringComparer.OrdinalIgnoreCase))
@@ -308,12 +451,22 @@ internal static class PlanMerge
         int? IndexOf(JsonObject? step) => step is not null && index.TryGetValue(step, out var i) ? i : null;
         // A step that says what the plan's step said (the read shape's nulls, defaults and empty sys aside, inline Markdown
         // that reads as the document) is the plan's step.
-        (JsonObject, int?) Settle(JsonObject step, int? original) =>
-            original is { } m && Equivalent(step, steps[m], export.Schema, folder, display, links) ? (steps[m], m) : (step, original);
+        (JsonObject, int?) Settle(JsonObject step, int? original, string id) =>
+            original is { } m && Equivalent(step, Completed(steps[m], step, export.Entries[id]), export.Schema, folder, display, links) ? (steps[m], m) : (step, original);
+        JsonObject Completed(JsonObject planStep, JsonObject written, PlanExport.Exported entry)
+        {
+            if (planStep["fields"] is not JsonObject mine || written["fields"] is not JsonObject theirs)
+            {
+                return planStep;
+            }
+            var copy = (JsonObject)planStep.DeepClone();
+            copy["fields"] = values.Completed(mine, theirs, entry.Type.Fields, written.ContainsKey("create") ? null : (JsonObject)entry.Steps[0]["fields"]!);
+            return copy;
+        }
         var final = sequence.SelectMany(item => item is string id
             ? units[id].Select(s => Settle(s, s.ContainsKey("create") ? IndexOf(originals.GetValueOrDefault(id))
-                : IndexOf(originalSets.GetValueOrDefault((id, (string)s["locale"]!)))))
-            : [((JsonObject)item, IndexOf((JsonObject)item))]).ToList();
+                : IndexOf(originalSets.GetValueOrDefault((id, (string)s["locale"]!))), id))
+            : [(replaced.GetValueOrDefault((JsonObject)item) ?? (JsonObject)item, IndexOf((JsonObject)item))]).ToList();
 
         var plan = new JsonObject();
         foreach (var (key, value) in original)
@@ -328,7 +481,91 @@ internal static class PlanMerge
         {
             merged = planText.Write(final, out dropped);
         }
-        return new Result(plan, header, added, removed, written, dropped, merged);
+        var lost = Lost(steps, final.Select(s => s.Item1), EntryOf);
+        return new Result(plan, header, added, removed, written, dropped, merged, lost);
+    }
+
+    /// <summary>
+    /// The visibility a step written again gives: what the entry has now (<paramref name="own"/>; null when public), in the
+    /// plan's own words where they say the same; <c>[public]</c> where the plan gave one and the entry has none; else none.
+    /// </summary>
+    private static JsonNode? Visibility(JsonNode? own, bool known, JsonObject? before, bool planned)
+    {
+        var said = before?["visibility"];
+        if (!known)
+        {
+            return said?.DeepClone();
+        }
+        var now = own as JsonArray ?? (planned ? new JsonArray("public") : null);
+        return now is null ? null : said is JsonArray plan && Names(plan).SetEquals(Names(now)) ? plan.DeepClone() : now.DeepClone();
+
+        static HashSet<string> Names(JsonArray list) => list.Select(n => n?.ToString() ?? "").ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Where the plan had names this CLI doesn't know (a newer host's) that the steps written again no longer have, as JSON
+    /// Pointers into the plan as it was: a step's own, those beside a target's and a reference's <c>$key</c>.
+    /// </summary>
+    private static List<string> Lost(List<JsonObject> before, IEnumerable<JsonObject> after, Func<JsonObject, string?> entryOf)
+    {
+        static IEnumerable<(string Name, string At)> Unknown(JsonObject step)
+        {
+            foreach (var (name, value) in step)
+            {
+                if (!StepProperties.Contains(name))
+                {
+                    yield return ($"{name}={value?.ToJsonString()}", $"/{InPointer(name)}");
+                }
+                else if (Targets.Contains(name) && value is JsonObject target)
+                {
+                    foreach (var (extra, held) in target.Where(p => !TargetNames.Contains(p.Key)))
+                    {
+                        yield return ($"{name}/{extra}={held?.ToJsonString()}", $"/{name}/{InPointer(extra)}");
+                    }
+                }
+            }
+            var pending = new Stack<(JsonNode? Node, string At)>([(step["fields"], "/fields")]);
+            while (pending.TryPop(out var current))
+            {
+                if (current.Node is JsonArray list)
+                {
+                    for (var i = list.Count - 1; i >= 0; i--)
+                    {
+                        pending.Push((list[i], $"{current.At}/{i}"));
+                    }
+                }
+                else if (current.Node is JsonObject obj)
+                {
+                    foreach (var (name, value) in obj)
+                    {
+                        if (obj.ContainsKey("$key") && name != "$key")
+                        {
+                            yield return ($"{obj["$key"]}/{name}={value?.ToJsonString()}", $"{current.At}/{InPointer(name)}");
+                        }
+                        pending.Push((value, $"{current.At}/{InPointer(name)}"));
+                    }
+                }
+            }
+        }
+        static string InPointer(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+        var kept = after.SelectMany(s => Unknown(s).Select(u => (entryOf(s), u.Name))).GroupBy(k => k).ToDictionary(g => g.Key, g => g.Count());
+        var lost = new List<string>();
+        for (var i = 0; i < before.Count; i++)
+        {
+            foreach (var (name, at) in Unknown(before[i]))
+            {
+                var key = (entryOf(before[i]), name);
+                if (kept.GetValueOrDefault(key) > 0)
+                {
+                    kept[key]--;
+                }
+                else
+                {
+                    lost.Add($"/steps/{i}{at}");
+                }
+            }
+        }
+        return lost;
     }
 
     /// <summary>An id as the export writes one: a plan may give a target's without hyphens or in braces.</summary>
@@ -393,6 +630,9 @@ internal static class PlanMerge
                     {
                         pending.Push(child);
                     }
+                    break;
+                case JsonValue v:
+                    yield return v;
                     break;
             }
         }
@@ -487,7 +727,7 @@ internal static class PlanMerge
     /// </summary>
     internal static bool Equivalent(JsonNode? written, JsonNode? plan, SchemaManifest schema, string folder, string display, PlanLinks? links = null)
     {
-        if (IsEmpty(written) && IsEmpty(plan))
+        if (PlanValues.IsEmpty(written) && PlanValues.IsEmpty(plan))
         {
             return true;
         }
@@ -518,56 +758,6 @@ internal static class PlanMerge
                 return JsonNode.DeepEquals(written, plan);
         }
     }
-
-    /// <summary>
-    /// A value written again in the plan's shape: an object's keys in the plan's order (a component's <c>type</c> and
-    /// <c>key</c> first when the plan has none), the empty ones (null, false, "", <c>[]</c>, <c>{}</c>, a component's
-    /// <c>sys: { ref: null }</c>) left out unless the plan wrote them, list items matched by key, else by position.
-    /// </summary>
-    private static JsonNode? Shape(JsonNode? node, JsonNode? before)
-    {
-        switch (node)
-        {
-            case JsonObject obj:
-            {
-                var plan = before as JsonObject;
-                var order = (plan ?? []).Select(p => p.Key).Where(obj.ContainsKey)
-                    .Concat(new[] { "type", "key" }.Where(k => plan is null && obj.ContainsKey(k)))
-                    .Concat(obj.Select(p => p.Key)).Distinct(StringComparer.Ordinal);
-                var result = new JsonObject();
-                foreach (var key in order.ToList())
-                {
-                    if (plan?.ContainsKey(key) != true && IsEmpty(obj[key]))
-                    {
-                        continue;
-                    }
-                    result[key] = Shape(obj[key], plan?[key]);
-                }
-                return result;
-            }
-            case JsonArray array:
-            {
-                var plan = before as JsonArray ?? [];
-                return new JsonArray([.. array.Select((item, i) =>
-                {
-                    var match = item is JsonObject itemObject && Text(itemObject["key"]) is { } key ? plan.FirstOrDefault(p => p is JsonObject o && Text(o["key"]) == key)
-                        : i < plan.Count ? plan[i] : null;
-                    return Shape(item, match);
-                })]);
-            }
-            default:
-                return node?.DeepClone();
-        }
-    }
-
-    private static bool IsEmpty(JsonNode? node) => node switch
-    {
-        null => true,
-        JsonValue v => v.GetValueKind() is JsonValueKind.False or JsonValueKind.Null || (v.GetValueKind() == JsonValueKind.String && v.GetValue<string>().Length == 0),
-        JsonArray a => a.Count == 0,
-        JsonObject o => o.All(p => IsEmpty(p.Value)),
-        _ => false,
-    };
 
     /// <summary>Whether Markdown reads back as the document (nothing it can't express, the same nodes).</summary>
     internal static bool ReadsAs(string markdown, JsonObject doc, SchemaManifest schema, PlanLinks? links = null)

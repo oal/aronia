@@ -6,10 +6,10 @@ namespace Aronia.Cli.Plans;
 
 /// <summary>
 /// <c>aronia export</c>: entries as a plan (docs/spec/08-agents.md#plans) built from <c>entries.find</c> and
-/// <c>entries.get</c>: a <c>create</c> step per entry by id (its default locale's fields), a <c>set</c> step per other
+/// <c>entries.get</c>: a <c>create</c> step per entry by id (its own visibility, and its default locale's fields), a <c>set</c> step per other
 /// locale (its localized fields), references as ids. Other entries come first, referenced ones before the entries that
 /// refer to them where the references allow it; then the tree pages, parents before children and siblings in the
-/// tree's order, which is the order a plan places the pages it creates in. A reference to an entry a later step creates
+/// tree's order (published or not), which is the order a plan places the pages it creates in. A reference to an entry a later step creates
 /// is fine: a plan creates its entries before its first step. A published asset's file is saved beside the plan
 /// (<c>files/</c>) and named with <c>{ "$blob": "@files/…" }</c>.
 /// </summary>
@@ -48,13 +48,19 @@ internal static class PlanExport
             }
         }
         var exported = new Dictionary<string, Exported>(StringComparer.OrdinalIgnoreCase);
+        var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var referenceNodes = new HashSet<JsonNode>(ReferenceEqualityComparer.Instance);
         var order = new List<string>();
         while (queue.Count > 0)
         {
             var id = queue.Dequeue();
-            if (exported.ContainsKey(id) || skip?.Contains(id) == true)
+            if (exported.ContainsKey(id))
             {
+                continue;
+            }
+            if (skip?.Contains(id) == true)
+            {
+                skipped.Add(id);
                 continue;
             }
             var first = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
@@ -75,6 +81,12 @@ internal static class PlanExport
             if ((string?)first["locale"] is { } locale)
             {
                 create["locale"] = locale;
+            }
+            // Its own visibility (not what it inherits), as the shared draft has it: a create step takes it.
+            var visibility = OwnVisibility(connection, first);
+            if (visibility is { } own && !IsPublic(own))
+            {
+                create["visibility"] = own.DeepClone();
             }
             // When the entry first published: the earliest of its locales' (each variant's own first publish; the entry's first
             // publish published one of them), filled in below once every locale is read.
@@ -97,7 +109,7 @@ internal static class PlanExport
                 // The file goes beside the plan (when the asset is published, so the Query API serves it).
                 var name = (string?)blob["name"] ?? "file";
                 var file = $"files/{sha[..8]}-{LocalName(name)}";
-                if (await DownloadAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct).ConfigureAwait(false))
+                if (await DownloadAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: IsRestricted(first)).ConfigureAwait(false))
                 {
                     create["fields"]!["blob"] = new JsonObject { ["$blob"] = "@" + file, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
                 }
@@ -126,7 +138,7 @@ internal static class PlanExport
             {
                 create.Remove("publishedAt");
             }
-            exported[id] = new Exported(steps, references, parentId, (string?)first["sys"]?["site"], type.IsTreePage, type);
+            exported[id] = new Exported(steps, references, parentId, (string?)first["sys"]?["site"], type.IsTreePage, type, visibility is not null);
             order.Add(id);
             if (withRefs)
             {
@@ -181,72 +193,97 @@ internal static class PlanExport
                 places.Push(child);
             }
         }
-        return new Export(sorted, exported, referenceNodes, schema);
+        return new Export(sorted, exported, skipped, referenceNodes, schema);
+    }
+
+    /// <summary>The entry's own visibility as <c>entries.get</c> gives it (<c>sys.visibility</c>), or null, with a warning, when it gives none.</summary>
+    internal static JsonArray? OwnVisibility(Connection connection, JsonNode read)
+    {
+        if (read["sys"]?["visibility"] is JsonArray names)
+        {
+            return names;
+        }
+        connection.Output.Warnings.Add($"The host didn't say the visibility of {read["id"]}, so the plan doesn't either.");
+        return null;
+    }
+
+    internal static bool IsPublic(JsonArray visibility) => visibility is [JsonValue only] && (string?)only == "public";
+
+    /// <summary>Siblings in the tree's order (<see cref="SiblingsAsync"/>), those the tree doesn't list after them in the order given.</summary>
+    internal static async Task<List<string>> TreeOrderAsync(Connection connection, string? parent, string? site, List<string> siblings, CancellationToken ct)
+    {
+        var rank = (await SiblingsAsync(connection, parent, site, ct).ConfigureAwait(false)).Select((id, i) => (id, i))
+            .ToDictionary(p => p.id, p => p.i, StringComparer.OrdinalIgnoreCase);
+        return [.. siblings.Select((id, i) => (id, i)).OrderBy(p => rank.TryGetValue(p.id, out var r) ? r : int.MaxValue).ThenBy(p => p.i).Select(p => p.id)];
     }
 
     /// <summary>
-    /// Siblings in the tree's order: the published ones as the Query API's tree has them (in the site's default locale),
-    /// then the others in the order given.
+    /// The pages under a parent (or the site's top-level pages) in the order the shared tree has them, published or not
+    /// (<c>sites.tree</c>); none when the host has no such tree.
     /// </summary>
-    internal static async Task<List<string>> TreeOrderAsync(Connection connection, string? parent, string? site, List<string> siblings, CancellationToken ct)
+    internal static async Task<List<string>> SiblingsAsync(Connection connection, string? parent, string? site, CancellationToken ct)
     {
+        var siblings = new List<string>();
         if (site is null)
         {
             return siblings;
         }
+        var depth = parent is null ? 0 : 1;
         try
         {
-            using var http = new HttpClient(connection.Context.CreateHttpHandler(), disposeHandler: true) { BaseAddress = connection.BaseUrl, Timeout = TimeSpan.FromSeconds(30) };
-            // The tree's walk, page by page: the site's root page alone (depth 0), or the parent and its children in order.
-            var query = (parent is null ? "depth=0" : $"root={Uri.EscapeDataString(parent)}&depth=1") + "&limit=500&select=sys";
-            var nodes = new List<JsonNode?>();
-            for (string? cursor = null; ;)
+            string? cursor = null;
+            do
             {
-                var url = $"api/query/v1/sites/{Uri.EscapeDataString(site)}/tree?{query}{(cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor))}";
-                using var response = await http.GetAsync(new Uri(url, UriKind.Relative), ct).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    return siblings;
-                }
-                var page = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-                nodes.AddRange(page?["items"]?.AsArray() ?? []);
+                var input = new JsonObject { ["site"] = site, ["depth"] = depth, ["limit"] = 200 };
+                ContentCommands.Put(input, "root", parent);
+                ContentCommands.Put(input, "cursor", cursor);
+                var page = (await Exec.RunAsync(connection, "sites.tree", input, new ExecOptions(), ct).ConfigureAwait(false)).Data;
+                siblings.AddRange(page?["items"]?.AsArray().Where(i => (int?)i?["depth"] == depth).Select(i => (string)i!["id"]!) ?? []);
                 cursor = (string?)page?["next"];
-                if (cursor is null)
-                {
-                    break;
-                }
             }
-            var rank = nodes.Select((n, i) => ((string?)n?["id"] ?? "", i)).Where(p => p.Item1.Length > 0)
-                .GroupBy(p => p.Item1, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().i, StringComparer.OrdinalIgnoreCase);
-            return [.. siblings.Select((id, i) => (id, i)).OrderBy(p => rank.TryGetValue(p.id, out var r) ? r : int.MaxValue).ThenBy(p => p.i).Select(p => p.id)];
+            while (cursor is not null);
         }
-        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+        catch (CliProblemException e) when (e.Problem.Code == "not_found")
         {
-            return siblings;
+            siblings.Clear();
         }
+        return siblings;
     }
 
-    /// <summary>An exported entry: its steps, the entries it refers to, its parent and site, whether it is a tree page, and its type.</summary>
-    internal sealed record Exported(List<JsonObject> Steps, HashSet<string> References, string? Parent, string? Site, bool Tree, Manifest.ManifestType Type);
+    /// <summary>
+    /// An exported entry: its steps, the entries it refers to, its parent and site, whether it is a tree page, its type, and
+    /// whether the host said its visibility.
+    /// </summary>
+    internal sealed record Exported(List<JsonObject> Steps, HashSet<string> References, string? Parent, string? Site, bool Tree, Manifest.ManifestType Type, bool KnowsVisibility);
 
-    /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, the reference nodes in their values, and the schema.</summary>
-    internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
+    /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, those the selection found but left out (<c>skip</c>), the reference nodes in their values, and the schema.</summary>
+    internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<string> Skipped, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
 
     /// <summary>A file's name as one part of a path here: the host's name for it, without what would lead to another folder or that a plan's file reference refuses.</summary>
     internal static string LocalName(string name) =>
         string.Concat(name.Select(c => c is '/' or '\\' or ':' || char.IsControl(c) ? '-' : c)) is { Length: > 0 } safe ? safe : "file";
 
     /// <summary>
-    /// Saves a published asset's file from the Query API (no token needed); false when it isn't served. A file that stops coming
+    /// Whether what an entry publishes is restricted, so the Query API doesn't give its file to anyone. Its effective visibility is a list of
+    /// requirements, empty when it is public.
+    /// </summary>
+    private static bool IsRestricted(JsonNode read) =>
+        (string?)read["sys"]?["status"] != "unpublished" && read["sys"]?["effectiveVisibility"] is JsonArray { Count: > 0 };
+
+    /// <summary>
+    /// Saves a published asset's file from the Query API (no token needed), or, with <paramref name="signedIn"/>, the uploaded
+    /// file from the Authoring API (<c>uploads.file</c>), which a restricted asset needs; false when it isn't served. A file that stops coming
     /// (nothing for <see cref="CliContext.DownloadIdleTimeout"/>, or a connection that ends) is a problem, and leaves what was at
     /// <paramref name="path"/> as it was: the file gets its name once it is whole.
     /// </summary>
-    internal static async Task<bool> DownloadAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct)
+    internal static async Task<bool> DownloadAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct, bool signedIn = false)
     {
         try
         {
             using var http = new HttpClient(connection.Context.CreateHttpHandler(), disposeHandler: true) { BaseAddress = connection.BaseUrl, Timeout = TimeSpan.FromMinutes(5) };
-            using var response = await http.GetAsync(new Uri($"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}?v={sha[..12]}", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            using var response = signedIn
+                ? await connection.Client.OpenFileAsync($"api/authoring/v1/uploads/{sha}/file", ct).ConfigureAwait(false)
+                : await http.GetAsync(new Uri($"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}?v={sha[..12]}", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return false;

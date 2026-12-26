@@ -130,6 +130,25 @@ internal sealed class HostClient : IDisposable
     }
 
     /// <summary>
+    /// A file from a path under the host, sent with the token: the response with its headers read and its body not, for the
+    /// caller to stream and dispose.
+    /// </summary>
+    public async Task<HttpResponseMessage> OpenFileAsync(string path, CancellationToken cancellationToken)
+    {
+        var url = new Uri(BaseUrl, path.TrimStart('/'));
+        if (!CatalogPaths.IsOnHost(BaseUrl, url))
+        {
+            throw new CliProblemException(new CliProblem("internal", "unsafeCatalogPath", $"Refused to send a request to {url.GetLeftPart(UriPartial.Path)}: it isn't on {BaseUrl.GetLeftPart(UriPartial.Path)}."));
+        }
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (Token is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        }
+        return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// A file streamed as multipart/form-data (one part named <c>file</c>), never read into memory whole: the upload
     /// endpoint (<c>uploads.create</c>) takes it this way.
     /// </summary>

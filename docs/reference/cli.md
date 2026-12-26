@@ -360,7 +360,7 @@ The database's environment identity beside the host's, and whether it runs in re
 
 ## `aronia export [ref…]`
 
-Export entries as a plan folder (plan.yaml, and published assets' files in files/): steps that create each entry by id with its fields per locale, ready for aronia apply in any environment. With --into, write them into an existing plan instead.
+Export entries as a plan folder (plan.yaml, and published assets' files in files/): steps that create each entry by id with its visibility and its fields per locale, ready for aronia apply in any environment (a plan with a visibility needs the permission content.visibility there). With --into, write them into an existing plan instead.
 
 | Option | Description |
 |---|---|
