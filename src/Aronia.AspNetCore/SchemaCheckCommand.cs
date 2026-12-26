@@ -439,7 +439,8 @@ internal sealed class SchemaCheckCommand
         }
         if (found.ApprovalNeeded)
         {
-            text.AppendLine("Approval: outside development destructive steps need a person's approval of this plan. Have them approve it on a running host");
+            text.AppendLine("Approval: outside development destructive steps need a person's approval of this plan. Start a host with this build:");
+            text.AppendLine("  it waits with the plan pending, reads work and writes are refused until the plan is applied. Have them approve it there");
             text.AppendLine(CultureInfo.InvariantCulture, $"  ({found.ApprovalPath}), then apply it with aronia schema apply --allow-destructive --plan {found.PlanHash}.");
         }
         Section("Not checked", found.Unchecked);

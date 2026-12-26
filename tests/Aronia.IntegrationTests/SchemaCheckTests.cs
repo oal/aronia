@@ -266,6 +266,7 @@ public sealed class SchemaCheckTests
         Assert.Contains("refused", check.Text, StringComparison.Ordinal);
         Assert.Contains("author.card", check.Text, StringComparison.Ordinal);
         Assert.Contains("Approval:", check.Text, StringComparison.Ordinal);
+        Assert.Contains("Start a host with this build", check.Text, StringComparison.Ordinal);
     }
 
     [Fact]

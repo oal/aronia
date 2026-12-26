@@ -100,7 +100,7 @@ public sealed class FileSystemBlobStore : IBlobStore, ILocalBlobStore
 
     /// <summary>What a check warns when the folder isn't there and this user couldn't make it; null when it is there or could be made.</summary>
     internal string? MissingFolderProblem => !_createdFolder && !Directory.Exists(_root) && !PrivateFiles.CouldCreateFolder(_root)
-        ? $"The blob folder '{_root}' doesn't exist and can't be made here, so uploads would fail: create it and make it writable for this user, or configure another blob store."
+        ? $"The blob folder '{_root}' doesn't exist and can't be made here, so a host run by this user wouldn't start: create it and make it writable for this user, or configure another blob store."
         : null;
 
     public string LocalPath(string key) => PathOf(key);

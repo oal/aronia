@@ -173,7 +173,7 @@ public sealed class DeployCheck(IServiceProvider services)
         {
             found.Unchecked.Add(found.Database == SystemSchemaState.Older
                 ? $"The database's system schema is older than this build's and couldn't be read: {ex.Message.TrimEnd('.')}. Starting this build upgrades it."
-                : $"The database couldn't be read: {ex.Message.TrimEnd('.')}. Check the connection and the database's name, and that its user has SELECT on every table of Aronia's schema.");
+                : $"The database couldn't be read: {ex.Message.TrimEnd('.')}. Check the connection and the database's name, and on Postgres that its user has SELECT on every table of Aronia's schema.");
             found.UncheckedReason = "checkIncomplete";
         }
         return found.Report(_registry.Schema.Hash);
