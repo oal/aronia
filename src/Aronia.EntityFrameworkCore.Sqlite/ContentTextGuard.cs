@@ -116,7 +116,8 @@ internal static class ContentTextGuard
     private static readonly DateTimeOffset[] Instants =
         [new(2027, 3, 4, 5, 6, 7, TimeSpan.Zero), new(new DateTime(2027, 3, 4, 5, 6, 7, 500, DateTimeKind.Utc))];
 
-    private static readonly decimal[] Decimals = [20.0m, 19.900m];
+    // The tiny and the largest show a converter with a second notation for some values (exponents).
+    private static readonly decimal[] Decimals = [20.0m, 19.900m, -0.0000001m, decimal.MaxValue];
     private static readonly TimeOnly[] Times = [new(5, 6, 7), new(5, 6, 7, 500)];
     private static readonly bool[] Bools = [true, false];
     private static readonly DateOnly[] Dates = [new(2027, 3, 4), new(2027, 12, 31)];
@@ -362,13 +363,9 @@ internal static class ContentTextGuard
             var values = expressions.Select(Of).ToList();
             for (var i = 0; i < values.Count; i++)
             {
-                if (values[i].Kind is null || !values[i].Constrained)
+                for (var j = 0; values[i].Kind is not null && j < expressions.Count; j++)
                 {
-                    continue;
-                }
-                for (var j = 0; j < expressions.Count; j++)
-                {
-                    if (i != j && values[j].Kind is not null)
+                    if (i != j && values[j].Kind is not null && (values[i].Constrained || OwnForms(values[i], values[j])))
                     {
                         Meet(expressions[i], expressions[j]);
                     }
@@ -396,6 +393,7 @@ internal static class ContentTextGuard
                 : null;
             // The app's references too: a Guid of the app's beside one, or set on one, is other text.
             anchor ??= a.Kind == Kind.Id && b.Kind == Kind.Id ? a.IsReference ? a : b.IsReference ? b : null : null;
+            anchor ??= OwnForms(a, b) ? a : null;
             if (anchor is null)
             {
                 return;
@@ -430,6 +428,14 @@ internal static class ContentTextGuard
             }
             throw Mismatch(left, right);
         }
+
+        /// <summary>
+        /// Two instants, times or ids of the app's own that a converter writes, one way or the other. What is computed from
+        /// one isn't counted: only the two meeting as they are.
+        /// </summary>
+        private static bool OwnForms(Value a, Value b) => a.Kind == b.Kind && a.Kind is Kind.Instant or Kind.Time or Kind.Id
+            && !a.IsReference && !b.IsReference && a.Mapping is not null && b.Mapping is not null
+            && (a.Mapping.Converter is not null || b.Mapping.Converter is not null);
 
         /// <summary>
         /// Whether the same converter, or none, writes both of two values of the app's own. A converter is the same when it
@@ -590,6 +596,11 @@ internal static class ContentTextGuard
                 case SqlUnaryExpression unary:
                     var operand = Of(unary.Operand, depth);
                     var target = KindOf(unary.Type);
+                    // A number cast to a decimal that EF Core keeps as a number is that number.
+                    if (target == Kind.Decimal && operand.Kind is null && IsDouble(unary.TypeMapping))
+                    {
+                        return new(target, Origin.App, unary, unary.TypeMapping, Converted: true);
+                    }
                     // An id's text is the same however it is read, and a conversion to the type it has changes nothing.
                     // A fixed list of ids cast to text is computed text, not the list's own form.
                     if ((operand.Kind == Kind.Id && !operand.Fixed)
@@ -617,9 +628,30 @@ internal static class ContentTextGuard
                         var converted = operandValues.Any(v => v.Kind == computedKind && v.Converted);
                         return new(computedKind, origin, expression, converted ? null : Ordinary(computedKind), Converted: converted);
                     }
+                    // SQL adds, multiplies and sums doubles as doubles, and the result reads through the same converter.
+                    if (computedKind == Kind.Decimal && IsArithmetic(expression) && IsDouble(expression.TypeMapping)
+                        && operandValues.All(v => v.Kind is null || IsDouble(v.Mapping)))
+                    {
+                        return new(computedKind, Origin.App, expression, expression.TypeMapping, Converted: true);
+                    }
                     return new(computedKind, origin, expression, Converted: operandValues.Any(v => v.Converted));
             }
         }
+
+        /// <summary>
+        /// A decimal that EF Core's own cast keeps as a double in a REAL column (<c>HasConversion&lt;double&gt;()</c>).
+        /// Whole numbers and <c>float</c> round otherwise than the values read back.
+        /// </summary>
+        private static bool IsDouble(RelationalTypeMapping? mapping) => mapping?.Converter is { } converter
+            && converter.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(CastingConverter<,>)
+            && (Nullable.GetUnderlyingType(converter.ProviderClrType) ?? converter.ProviderClrType) == typeof(double)
+            && mapping.StoreType.Equals("REAL", StringComparison.OrdinalIgnoreCase);
+
+        // Not %, which SQLite computes on whole numbers.
+        private static bool IsArithmetic(SqlExpression expression) => expression
+            is SqlBinaryExpression { OperatorType: ExpressionType.Add or ExpressionType.Subtract or ExpressionType.Multiply or ExpressionType.Divide }
+            || expression is SqlFunctionExpression { Name: var name }
+                && (name.Equals("SUM", StringComparison.OrdinalIgnoreCase) || name.Equals("AVG", StringComparison.OrdinalIgnoreCase));
 
         private Value Condition(SqlExpression whole, SqlExpression[] operands, int depth) =>
             new(Kind.Bool, operands.Max(o => Of(o, depth).Origin), whole, _boolMapping);

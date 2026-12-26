@@ -40,6 +40,17 @@ public sealed class ConvRow
     public decimal? Np { get; set; }
     public decimal Cents { get; set; } = 20m;
     public decimal Cents2 { get; set; } = 20m;
+    public decimal Dbl { get; set; } = 20m;
+    public decimal Dbl2 { get; set; } = 5m;
+    public decimal? DblN { get; set; }
+    public decimal Whole { get; set; } = 20m;
+    public decimal Exp { get; set; } = 0.0000001m;
+    public DateTimeOffset AtTicks { get; set; }
+    public DateTimeOffset AtTicks2 { get; set; }
+    public TimeOnly Time { get; set; } = new(5, 6, 7);
+    public TimeOnly TimeTicks { get; set; } = new(5, 6, 7);
+    public Guid Uid { get; set; } = new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
+    public Guid UidText { get; set; } = new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
 }
 
 /// <summary>A content row's values, as the in-memory reference has them.</summary>
@@ -100,6 +111,17 @@ public sealed class ConvDb(DbContextOptions<ConvDb> options) : DbContext(options
             e.Property(x => x.OnInt2).HasConversion(days);
             e.Property(x => x.Cents).HasConversion(cents);
             e.Property(x => x.Cents2).HasConversion(cents);
+            e.Property(x => x.Dbl).HasConversion<double>();
+            e.Property(x => x.Dbl2).HasConversion<double>();
+            e.Property(x => x.DblN).HasConversion<double?>();
+            e.Property(x => x.Whole).HasConversion<long>();
+            e.Property(x => x.Exp).HasConversion(v => v.ToString("G29", CultureInfo.InvariantCulture),
+                v => decimal.Parse(v, NumberStyles.Float, CultureInfo.InvariantCulture));
+            var ticks = new ValueConverter<DateTimeOffset, long>(v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero));
+            e.Property(x => x.AtTicks).HasConversion(ticks);
+            e.Property(x => x.AtTicks2).HasConversion(ticks);
+            e.Property(x => x.TimeTicks).HasConversion(v => v.Ticks, v => new TimeOnly(v));
+            e.Property(x => x.UidText).HasConversion(v => v.ToString("N"), v => Guid.Parse(v));
         });
     }
 }
@@ -111,6 +133,7 @@ public sealed partial class EntityFrameworkBridgeTests
     private static readonly string[] ConvStrings = ["aqb", "azb", "ajb", "akb", "a-b"];
     private static readonly DateOnly[] ConvDates = [new(2027, 3, 1), new(2027, 3, 2), new(2027, 3, 3)];
     private static readonly decimal[] ConvDecimals = [20m, 19.9m, 5m];
+    private static readonly decimal[] ConvDoubles = [20m, 19.5m, 5m];
 
     private static async Task<ConvSetup> ConvSetupAsync(AroniaTestHost host, bool generated)
     {
@@ -165,6 +188,8 @@ public sealed partial class EntityFrameworkBridgeTests
                     Qz = Text(), Jk = Text(), Same = Text(), Flag = Bit(), YN = Bit(), YN2 = Bit(), One = Bit(), Inv = Bit(),
                     On = ConvDates[random.Next(3)], OnInt = ConvDates[random.Next(3)], OnInt2 = ConvDates[random.Next(3)],
                     Price = ConvDecimals[random.Next(3)], Cents = ConvDecimals[random.Next(3)], Cents2 = ConvDecimals[random.Next(3)],
+                    // Exact in binary, so that a double computes what C# does.
+                    Dbl = ConvDoubles[random.Next(3)], Dbl2 = ConvDoubles[random.Next(3)],
                 });
             }
         }
@@ -270,5 +295,105 @@ public sealed partial class EntityFrameworkBridgeTests
         // Each side on its own is compared in its own form.
         Assert.Equal(2, await q.CountAsync(x => codes.Any(v => v == x.R.Norm), Ct));
         Assert.Equal(2, await q.CountAsync(x => ats.Any(v => v == (x.R.AtN ?? x.R.At)), Ct));
+    }
+
+    [Fact]
+    public async Task Arithmetic_over_a_decimal_converted_to_double_works_beside_content()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (db, q, _, _) = await ConvSetupAsync(host, generated: false);
+        await using var _ = db;
+        var rows = db.Set<ConvRow>();
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
+        await rows.Where(r => r.Id == 2).ExecuteUpdateAsync(s => s.SetProperty(r => r.Dbl, 60m).SetProperty(r => r.DblN, (decimal?)2m), Ct);
+        var hundred = 100m;
+        Task<List<int>> IdsAsync(IQueryable<ConvX> query) => query.Select(x => x.R.Id).OrderBy(id => id).ToListAsync(Ct);
+
+        Assert.Equal([2], await IdsAsync(q.Where(x => x.R.Dbl * x.R.Id > 100m)));
+        Assert.Equal([2], await IdsAsync(q.Where(x => x.R.Dbl * x.R.Id > hundred)));
+        Assert.Equal([2], await IdsAsync(q.Where(x => x.R.Dbl - (x.R.DblN ?? 0m) > 30m)));
+        Assert.Equal([2], await IdsAsync(q.Where(x => (x.R.Dbl + x.R.Dbl2) / 2m > 30m)));
+        Assert.Equal([2], await IdsAsync(q.Where(x => x.R.Dbl > rows.Average(r => r.Dbl))));
+        Assert.Equal([20m, 30m], (await q.Select(x => x.R.DblN > 0 ? x.R.Dbl * 0.5m : x.R.Dbl).ToListAsync(Ct)).Order());
+        Assert.Equal([80m], await q.GroupBy(x => x.D.Id).Select(g => g.Sum(x => x.R.Dbl)).ToListAsync(Ct));
+        Assert.Equal([1], await q.GroupBy(x => x.D.Id).Where(g => g.Sum(x => x.R.Dbl) > 50m).Select(g => 1).ToListAsync(Ct));
+        Assert.Equal([1], await pages.Where(d => rows.Where(r => r.Id == 2).Sum(r => r.Dbl) > 50m).Select(d => 1).ToListAsync(Ct));
+
+        var some = rows.Where(r => q.Any(x => x.R.Id == r.Id));
+        await using (var transaction = await db.Database.BeginTransactionAsync(Ct))
+        {
+            await some.ExecuteUpdateAsync(s => s.SetProperty(r => r.Dbl, r => r.Dbl * 1.5m), Ct);
+            Assert.Equal([30m, 90m], await rows.OrderBy(r => r.Id).Select(r => r.Dbl).ToListAsync(Ct));
+            await transaction.RollbackAsync(Ct);
+        }
+        Assert.Equal(1, await DeletedAsync(db, some.Where(r => r.Dbl * r.Id < 100m)));
+
+        if (SqliteTestStorage.Selected)
+        {
+            // Another notation, whole numbers and another converter still give other results.
+            Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.Dbl * 2m == x.D.Field(p => p.Price)).ToQueryString());
+            Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.Dbl + x.R.Dbl2 == x.R.Price).ToQueryString());
+            Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.Cents + x.R.Cents2 > 30m).ToQueryString());
+            Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.Whole / 3m > 6m).ToQueryString());
+            Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.Dbl % 7m > 5m).ToQueryString());
+        }
+    }
+
+    [Fact]
+    public async Task A_converted_bool_is_set_from_a_subquery_without_a_stored_boolean()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (db, q, _, _) = await ConvSetupAsync(host, generated: false);
+        await using var _ = db;
+        var rows = db.Set<ConvRow>();
+        var some = rows.Where(r => q.Any(x => x.R.Id == r.Id));
+
+        await some.ExecuteUpdateAsync(s => s.SetProperty(r => r.YN, r => rows.Where(z => z.Id == 1).Select(z => z.YN2).First()), Ct);
+        Assert.Equal([true, true], await rows.Select(r => r.YN).ToListAsync(Ct));
+        // Content in the subquery's filter, none in its value.
+        await some.ExecuteUpdateAsync(s => s.SetProperty(r => r.YN,
+            r => q.Where(x => x.R.Id == 2 && x.D.Field(p => p.Featured)).Select(x => x.R.YN2).First()), Ct);
+        Assert.Equal([false, false], await rows.Select(r => r.YN).ToListAsync(Ct));
+
+        if (!SqliteTestStorage.Selected)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => some.ExecuteUpdateAsync(
+                s => s.SetProperty(r => r.YN, r => q.Select(x => x.D.Field(p => p.Featured)).First()), Ct));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => some.ExecuteUpdateAsync(
+                s => s.SetProperty(r => r.YN, r => q.Select(x => !x.D.Field(p => p.Featured)).First()), Ct));
+        }
+    }
+
+    [Fact]
+    public async Task A_converter_that_writes_some_decimals_with_an_exponent_is_refused_against_content()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite holds decimals as text; Postgres compares them as numbers.");
+        await using var host = await Hosts.StartAsync();
+        var (db, q, _, _) = await ConvSetupAsync(host, generated: false);
+        await using var _ = db;
+
+        Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.Exp == x.D.Field(p => p.Price)).ToQueryString());
+    }
+
+    [Fact]
+    public async Task Instants_times_and_ids_with_different_converters_are_refused_beside_content()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite holds these as text of different forms; Postgres refuses the types itself.");
+        await using var host = await Hosts.StartAsync();
+        var (db, q, _, _) = await ConvSetupAsync(host, generated: false);
+        await using var _ = db;
+
+        Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.AtTicks == x.R.At).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.TimeTicks == x.R.Time).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => q.Where(x => x.R.UidText == x.R.Uid).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => q.Select(x => x.R.Id == 1 ? x.R.AtTicks : x.R.At).ToQueryString());
+        // What is computed from one is plain EF Core's.
+        Assert.Equal(2, await q.CountAsync(x => x.R.UidText.ToString().StartsWith("0a"), Ct));
+        // One converter writes both, or the value takes the column's.
+        var at = DateTimeOffset.UnixEpoch;
+        Assert.Equal(2, await q.CountAsync(x => x.R.AtTicks == x.R.AtTicks2, Ct));
+        Assert.Equal(2, await q.CountAsync(x => x.R.AtTicks != at, Ct));
+        Assert.Equal(2, await q.CountAsync(x => x.R.TimeTicks == new TimeOnly(5, 6, 7), Ct));
+        Assert.Equal(2, await q.CountAsync(x => x.R.UidText == new Guid("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"), Ct));
     }
 }

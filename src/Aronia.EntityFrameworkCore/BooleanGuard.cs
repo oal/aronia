@@ -450,8 +450,9 @@ internal static class BooleanGuard
                 return visited;
             }
             var content = IsContentBooleanExpression(visited);
-            // Anything the rewrite changed reads a stored boolean, which SQL would write as true or false.
-            if (IsConvertedBoolean(column) && (content || !ReferenceEquals(visited, value)))
+            // What the rewrite changed reads a stored boolean, which SQL would write as true or false, unless a converter
+            // writes the result: a subquery is rebuilt whatever it reads.
+            if (IsConvertedBoolean(column) && (content || !ReferenceEquals(visited, value) && visited.TypeMapping?.Converter is null))
             {
                 throw ConvertedRefusal();
             }

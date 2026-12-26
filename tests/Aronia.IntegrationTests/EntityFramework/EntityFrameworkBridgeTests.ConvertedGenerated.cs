@@ -106,8 +106,32 @@ public sealed partial class EntityFrameworkBridgeTests
             [Leaf("Price", x => x.R.Price), Leaf("vNumber", _ => ConvValues.Number, column: false), Leaf("20m", _ => 20m, column: false)],
             [Leaf("Cents", x => x.R.Cents), Leaf("Cents2", x => x.R.Cents2), Leaf("vNumber", _ => ConvValues.Number, column: false)],
             [Leaf("c.Price", x => x.D.Field(p => p.Price), true), Leaf("vNumber", _ => ConvValues.Number, column: false)],
+            [Leaf("Dbl", x => x.R.Dbl), Leaf("Dbl2", x => x.R.Dbl2), Leaf("vNumber", _ => ConvValues.Number, column: false), Leaf("5m", _ => 5m, column: false)],
         ];
     }
+
+    private static bool ReadsColumn(Expression e) => e switch
+    {
+        ConditionalExpression choice => ReadsColumn(choice.IfTrue) || ReadsColumn(choice.IfFalse),
+        BinaryExpression binary => ReadsColumn(binary.Left) || ReadsColumn(binary.Right),
+        UnaryExpression unary => ReadsColumn(unary.Operand),
+        MethodCallExpression call => call.Method.Name == "Field" || (call.Object is { } on && ReadsColumn(on)) || call.Arguments.Any(ReadsColumn),
+        MemberExpression member => member.Expression is MemberExpression { Member.Name: nameof(ConvX.R) },
+        _ => false,
+    };
+
+    /// <summary>
+    /// Whether a value holds a <c>??</c> or <c>?:</c> of variables alone. EF Core gives it its own default mapping, not the
+    /// converter of what it meets, so the two are written differently. No column is in it for a guard to see.
+    /// </summary>
+    private static bool Loose(Expression e) => e switch
+    {
+        ConditionalExpression choice => !ReadsColumn(choice) && (choice.IfTrue is not ConstantExpression && choice.IfFalse is not ConstantExpression)
+            || Loose(choice.IfTrue) || Loose(choice.IfFalse),
+        BinaryExpression binary => binary.NodeType == ExpressionType.Coalesce && !ReadsColumn(binary) || Loose(binary.Left) || Loose(binary.Right),
+        UnaryExpression unary => Loose(unary.Operand),
+        _ => false,
+    };
 
     private static ConvNode ConvExpression(Random random, Type type, ConvNode[] leaves, int depth)
     {
@@ -143,6 +167,17 @@ public sealed partial class EntityFrameworkBridgeTests
                 if (type == typeof(bool))
                 {
                     return new(Expression.Not(a.Body), $"!{a.Text}", a.Value, false, false);
+                }
+                // EF Core computes with a decimal that it keeps as a double in SQL's own arithmetic.
+                if (type == typeof(decimal) && leaves.All(l => l.Text is "Dbl" or "Dbl2" or "vNumber" or "5m") && (a.Column || b.Column))
+                {
+                    var (op, sign) = random.Next(3) switch
+                    {
+                        0 => (ExpressionType.Add, "+"),
+                        1 => (ExpressionType.Subtract, "-"),
+                        _ => (ExpressionType.Multiply, "*"),
+                    };
+                    return new(Expression.MakeBinary(op, a.Body, b.Body), $"({a.Text}{sign}{b.Text})", content, simple, false);
                 }
                 return type == typeof(DateOnly)
                     ? new(Expression.Call(a.Body, "AddDays", null, Expression.Constant(0)), $"{a.Text}.AddDays(0)", a.Value, false, false)
@@ -217,6 +252,16 @@ public sealed partial class EntityFrameworkBridgeTests
             case "join": return selected.Join(query.Select(ConvLambda<T>(b)), y => y, z => z, (y, z) => 1).Count().ToString(CultureInfo.InvariantCulture);
             case "select": return Sorted(selected.ToList());
             case "distinct": return Sorted(selected.Distinct().ToList());
+            case "sum" or "having" or "average":
+                var groups = query.GroupBy(x => x.R.Flag);
+                var g = Expression.Parameter(typeof(IGrouping<bool, ConvX>), "g");
+                var total = Expression.Call(typeof(Enumerable), shape == "average" ? "Average" : "Sum", [typeof(ConvX)], g, ConvLambda<T>(a));
+                if (shape == "having")
+                {
+                    var over = Expression.Lambda<Func<IGrouping<bool, ConvX>, bool>>(Expression.GreaterThan(total, first), g);
+                    return Sorted(groups.Where(over).Select(x => x.Count()).ToList());
+                }
+                return Sorted(groups.Select(Expression.Lambda<Func<IGrouping<bool, ConvX>, T>>(total, g)).ToList());
             case "where": return Ids(a);
             case "wherenot": return Ids(Expression.Not(a));
             default: throw new InvalidOperationException(shape);
@@ -268,17 +313,17 @@ public sealed partial class EntityFrameworkBridgeTests
         }
     }
 
-    private static string ConvColumn(Type type, int family, bool postgres, Random random)
+    private static string ConvColumn(Type type, int family, bool doubled, bool postgres, Random random)
     {
         string[] columns = type == typeof(string)
             ? family switch { 1 => ["Rev", "Rev2"], 2 => ["Qz"], 3 => ["Jk"], 4 => ["Same"], _ => ["Label"] }
             : type == typeof(bool) ? family switch { 1 => ["YN", "YN2"], 2 => ["One"], 3 => ["Inv"], _ => ["Flag"] }
             : type == typeof(DateOnly) ? family == 1 ? ["OnInt", "OnInt2"] : ["On"]
-            : family == 1 ? ["Cents", "Cents2"] : ["Price"];
+            : doubled ? ["Dbl", "Dbl2"] : family == 1 ? ["Cents", "Cents2"] : ["Price"];
         if (!postgres && random.Next(3) == 0)
         {
             columns = type == typeof(string) ? ["Label", "Rev", "Qz", "Jk"] : type == typeof(bool) ? ["Flag", "YN", "One", "Inv"]
-                : type == typeof(DateOnly) ? ["On", "OnInt"] : ["Price", "Cents"];
+                : type == typeof(DateOnly) ? ["On", "OnInt"] : ["Price", "Cents", "Dbl"];
         }
         return columns[random.Next(columns.Length)];
     }
@@ -315,20 +360,28 @@ public sealed partial class EntityFrameworkBridgeTests
             var b = ConvExpression(random, type, leaves, random.Next(2));
             var c = ConvExpression(random, type, leaves, 0);
             var shape = random.Next(12) == 0 ? "delete" : random.Next(11) == 0 ? "set" : ConvShapes[random.Next(ConvShapes.Length)];
+            if (type == typeof(decimal) && random.Next(3) == 0)
+            {
+                string[] aggregates = ["sum", "having", "average"];
+                shape = aggregates[random.Next(3)];
+            }
             if (shape is "where" or "wherenot" && type != typeof(bool))
             {
                 shape = "eq";
             }
+            // The family of the decimals kept as doubles; Postgres has one family fewer before it.
+            var doubled = type == typeof(decimal) && !mixed && leaves[0].Text == "Dbl";
             // EF Core writes a negated item of a list as NOT x IN (…), which SQL reads as NOT (x IN (…)), content or not.
             var item = shape == "inlist" ? a : shape is "wherecontains" or "inlineany" ? b : null;
             var negatedItem = item?.Body.NodeType == ExpressionType.Not;
-            var column = shape == "set" ? ConvColumn(type, family, postgres, random) : null;
+            var column = shape == "set" ? ConvColumn(type, family, doubled, postgres, random) : null;
             if (column is not null && family == 0 && type == typeof(string))
             {
                 column = "Label";
             }
             // Whether the query reads a value of content; a condition on content alone doesn't count.
-            var content = a.Value || (shape is not ("select" or "distinct" or "group" or "where" or "wherenot" or "set" or "inlist") && b.Value)
+            var aggregate = shape is "sum" or "having" or "average";
+            var content = a.Value || (!aggregate && shape is not ("select" or "distinct" or "group" or "where" or "wherenot" or "set" or "inlist") && b.Value)
                 || (shape == "in" && c.Value);
             // What the spec says works: values one converter (or none) writes, combined only by ?? and ?:. A list takes a
             // converter only from a column it alone is compared with, and a set operation's side takes none; a decimal
@@ -341,7 +394,18 @@ public sealed partial class EntityFrameworkBridgeTests
                 && !(type == typeof(decimal) && content && shape is not ("eq" or "ne" or "select" or "distinct" or "group"))
                 && !(type == typeof(decimal) && content && !(a.Single && b.Single))
                 && (shape is not ("where" or "wherenot") || (a.Column && family == 0))
+                && (!aggregate || (column is null && a.Column && a.Text.StartsWith("Dbl", StringComparison.Ordinal)))
                 && (shape != "set" || (family == 0 && a.Column && type == typeof(string)));
+            // Arithmetic over doubles only, and a setter of a converted column from a subquery with no stored boolean.
+            var doubles = doubled && a.Simple && b.Simple
+                && !Loose(a.Body) && (aggregate || shape is "select" or "set" || !Loose(b.Body))
+                && (a.Text + (shape is "eq" or "ne" ? b.Text : "")).Contains("Dbl", StringComparison.Ordinal)
+                && shape is "eq" or "ne" or "select" or "sum" or "having" or "average" or "set"
+                && (shape != "set" || column is "Dbl" or "Dbl2");
+            string[] own = family switch { 1 => ["YN", "YN2"], 2 => ["One"], _ => ["Inv"] };
+            var setter = !mixed && shape == "set" && type == typeof(bool) && family != 0 && own.Contains(column)
+                && a.Simple && !a.Value && a.Text != "vBit" && !a.Text.Contains("c.", StringComparison.Ordinal);
+            works = (doubled ? doubles : works) || setter;
             var text = $"seed {seed}: {type.Name} {shape} a={a.Text} b={b.Text}" + (shape == "in" ? $" c={c.Text}" : "")
                 + (column is null ? "" : $" column={column}");
 
@@ -440,7 +504,12 @@ public sealed partial class EntityFrameworkBridgeTests
             if (outcome is "WRONG" or "THREW" or "REFUSED")
             {
                 // Its syntax error for a list of nulls (NULL IN ()) is loud, and its own too.
-                if (negatedItem || detail.Contains("42601", StringComparison.Ordinal) || await EfsOwnAsync())
+                // Wrong before the bridge guarded converters too: EF Core's mapping for variables alone isn't seen.
+                if (outcome == "WRONG" && type == typeof(decimal) && (Loose(a.Body) || Loose(b.Body)))
+                {
+                    outcome = "variables alone";
+                }
+                else if (negatedItem || detail.Contains("42601", StringComparison.Ordinal) || await EfsOwnAsync())
                 {
                     outcome = "EF Core's own";
                 }
