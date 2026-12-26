@@ -631,6 +631,70 @@ describe("a turn cut short", () => {
     expect(boxText()).toBe("Go on");
   });
 
+  /** What the tab keeps each time the turn's note is removed or written: what a reload at that moment would read (#769). */
+  function atEachNote() {
+    const turn = `${storageKey(USER)}:turn`;
+    const removed: ReturnType<typeof readConversation>[] = [];
+    const written: ReturnType<typeof readConversation>[] = [];
+    const remove = sessionStorage.removeItem.bind(sessionStorage);
+    const set = sessionStorage.setItem.bind(sessionStorage);
+    const spies = [
+      vi.spyOn(sessionStorage, "removeItem").mockImplementation((key) => {
+        if (key === turn) removed.push(readConversation(USER));
+        remove(key);
+      }),
+      vi.spyOn(sessionStorage, "setItem").mockImplementation((key, value) => {
+        if (key === turn) written.push(readConversation(USER));
+        set(key, value);
+      }),
+    ];
+    return { removed, written, done: () => spies.forEach((spy) => spy.mockRestore()) };
+  }
+
+  it("stores the conversation before it removes the turn's note, so a reload then loses nothing (#769)", async () => {
+    for (const script of [shortenTurn, deleteTurn]) {
+      setup({ turn: () => turnAnswer(scriptTurn([], script)) });
+      await openPanel();
+      const notes = atEachNote();
+      fireEvent.keyDown(await type(script.person!), { key: "Enter" });
+      await waitFor(() => expect(screen.getByRole("log").getAttribute("aria-busy")).toBe("false"));
+      await waitFor(() => expect(notes.removed.length).toBeGreaterThan(0));
+      notes.done();
+      const kept = notes.removed[0]!;
+      expect(JSON.stringify(kept.messages)).toContain(script.person!);
+      expect(kept.pending === null).toBe(script !== deleteTurn);
+      // The changeset the first write made is kept as soon as the next step's note is, too.
+      if (script === shortenTurn) expect(notes.written.at(-1)!.changeset?.id).toBe(assistantChangeset);
+      cleanup();
+      sessionStorage.clear();
+    }
+  });
+
+  it("leaves no note behind a turn that came whole while the page was going away", async () => {
+    const hold = gate();
+    setup({ turn: () => turnAnswer(scriptTurn([], { ...shortenTurn, hold: { after: 8, until: hold.until } })) });
+    await openPanel();
+    fireEvent.keyDown(await type(shortenTurn.person!), { key: "Enter" });
+    await waitFor(() => expect(outcomes()).toEqual(["ok", "ok", "ok"]));
+    act(() => void window.dispatchEvent(new Event("beforeunload")));
+    hold.release();
+    await waitFor(() => expect(screen.queryByTestId("assistant-stop")).toBeNull());
+    expect(sessionStorage.getItem(`${storageKey(USER)}:turn`)).toBeNull();
+  });
+
+  it("forgets the old conversation before the note of its turn on New conversation", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    setup();
+    await openPanel();
+    await screen.findByTestId("assistant-person");
+    const notes = atEachNote();
+    fireEvent.click(screen.getByTestId("assistant-new"));
+    fireEvent.click(await screen.findByRole("button", { name: /Keep/ }));
+    await waitFor(() => expect(notes.removed.length).toBeGreaterThan(0));
+    notes.done();
+    expect(notes.removed[0]!.messages).toEqual([]);
+  });
+
   it("keeps the note when the stream ends between beforeunload and pagehide, and drops it when the page stays", async () => {
     const turn = `${storageKey(USER)}:turn`;
     for (const stays of [false, true]) {

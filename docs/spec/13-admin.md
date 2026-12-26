@@ -1448,7 +1448,9 @@ turn that failed before answering shown one by one; `AssistantProvider.tsx` runs
   tool events), and a step that was still running as not known, since it may have made its change; they stay in the
   changeset. The message goes back into the box only when no tool step had started. A confirmation stays (in the tab and
   in `sessionStorage`) until a conversation from the host replaces it, so an answer that fails or is stopped can be sent
-  again. Focus moves to the confirmation's heading when it appears and back to the box after Apply or Don't, and to the
+  again. The conversation is written to `sessionStorage` as it changes, before the note of the turn on its way is removed, so a
+  reload as a turn ends keeps the turn (#769). A turn whose conversation is kept leaves no note, even when the page was
+  already going away. Focus moves to the confirmation's heading when it appears and back to the box after Apply or Don't, and to the
   notice when the assistant turns out off or the budget spent. The log is `aria-live="off"`; a status line says the
   answer once it is complete. A finished or empty changeset is left without asking on **New conversation**.
 - A message sent while another answer runs (in another tab, say: [08](08-agents.md#one-turn-at-a-time)) is refused in the
