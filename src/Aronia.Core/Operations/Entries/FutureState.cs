@@ -60,6 +60,9 @@ internal sealed class FutureState
     {
         public Dictionary<(string, string, Guid), RouteRow?> Canonical { get; } = [];
         public Dictionary<Guid, PlacementRow?> Placements { get; } = [];
+
+        /// <summary>Entry rows read in bulk (<see cref="PrefetchTreeAsync"/>).</summary>
+        public Dictionary<Guid, EntryRow> Rows { get; } = [];
         public Dictionary<Guid, string> Effective { get; } = [];
         public Dictionary<(string, string?, string), Guid?> Singletons { get; } = [];
 
@@ -318,6 +321,32 @@ internal sealed class FutureState
             _stored.Placements[id] = stored.GetValueOrDefault(id);
         }
     }
+
+    /// <summary>
+    /// Reads, in a few queries, what validating and planning these tree pages asks about one page at a time: the placements of
+    /// the pages, of their parents and of every page above those, and the rows and effective visibility of the parents the state
+    /// doesn't overlay.
+    /// </summary>
+    public async ValueTask PrefetchTreeAsync(IReadOnlyCollection<LoadedEntry> pages, CancellationToken ct)
+    {
+        var parents = pages.SelectMany(p => new[] { p.CurrentParent, p.Placement?.ParentId, p.SharedPlace?.ParentId }).OfType<Guid>().Distinct().ToList();
+        var ids = pages.Select(p => p.Entry.Id).Concat(parents).ToList();
+        await PrefetchPlacementsAsync(ids, ct).ConfigureAwait(false);
+        await PrefetchPlacementsAsync(ids.SelectMany(id => _stored.Placements.GetValueOrDefault(id)?.Ancestors ?? []), ct).ConfigureAwait(false);
+        await PrefetchEffectiveAsync(parents, ct).ConfigureAwait(false);
+        var rows = parents.Where(p => !_entries.ContainsKey(p) && !_stored.Rows.ContainsKey(p)).ToList();
+        if (rows.Count > 0)
+        {
+            foreach (var row in await _ctx.Content.GetEntriesAsync(rows, ct).ConfigureAwait(false))
+            {
+                _stored.Rows[row.Id] = row;
+            }
+        }
+    }
+
+    /// <summary>An entry's row: overlaid, prefetched (<see cref="PrefetchTreeAsync"/>) or read now.</summary>
+    public async ValueTask<EntryRow?> EntryRowAsync(Guid id, CancellationToken ct) =>
+        Get(id)?.Entry ?? _stored.Rows.GetValueOrDefault(id) ?? await _ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
 
     /// <summary>Every route planned so far, of every overlaid entry.</summary>
     public IEnumerable<RouteRow> AllPlannedRoutes => _routes.Values.SelectMany(r => r);

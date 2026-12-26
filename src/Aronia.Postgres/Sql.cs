@@ -279,7 +279,7 @@ internal static class RouteSql
 internal sealed class PendingWrites(NpgsqlConnection connection, NpgsqlTransaction? transaction)
 {
     /// <summary>How many statements a batch holds at most before it is sent anyway.</summary>
-    private const int MaxBatch = 2000;
+    internal const int MaxBatch = 2000;
 
     private readonly List<NpgsqlBatchCommand> _commands = [];
 
@@ -429,6 +429,35 @@ internal abstract class PostgresStoreBase(NpgsqlConnection connection, NpgsqlTra
         var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddRange(parameters);
         return command;
+    }
+
+    /// <summary>
+    /// Runs one statement once per set of parameters, each seeing what those before it did, in one round trip (batches of at
+    /// most <see cref="PendingWrites.MaxBatch"/>), and returns each run's rows.
+    /// </summary>
+    protected async ValueTask<IReadOnlyList<IReadOnlyList<T>>> ListEachAsync<T>(string sql, IReadOnlyList<NpgsqlParameter[]> parameters,
+        Func<NpgsqlDataReader, T> map, CancellationToken ct)
+    {
+        var results = parameters.Select(_ => new List<T>()).ToArray();
+        try
+        {
+            for (var from = 0; from < parameters.Count; from += PendingWrites.MaxBatch)
+            {
+                var first = from;
+                await ReadBatchAsync(ct, [.. parameters.Skip(first).Take(PendingWrites.MaxBatch).Select(p => (sql, p))], async (r, statement) =>
+                {
+                    while (await r.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        results[first + statement].Add(map(r));
+                    }
+                }).ConfigureAwait(false);
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation || UniqueViolations.IsIndexRowTooLong(ex))
+        {
+            throw UniqueViolations.ToProblem(ex);
+        }
+        return results;
     }
 
     /// <summary>
