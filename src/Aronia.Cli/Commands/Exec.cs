@@ -82,6 +82,54 @@ internal static class Exec
     /// <summary>Signs in, binds the operation from the catalog and runs it. Writes the result's meta (dry run, confirm token, write target) to the envelope.</summary>
     public static async Task<CallResult> RunAsync(Connection connection, string operationName, JsonObject input, ExecOptions options, CancellationToken cancellationToken)
     {
+        try
+        {
+            return await CallAsync(connection, operationName, input, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (CliProblemException e) when (e.Problem.Reason == "changesetNotOpen" && connection.Target is { } target && target != "shared" && Names(input, target))
+        {
+            if (await LeaveTargetAsync(connection, e.Problem, target, cancellationToken).ConfigureAwait(false) is { } problem)
+            {
+                throw new CliProblemException(problem);
+            }
+            throw;
+        }
+    }
+
+    private static bool Names(JsonObject input, string changeset) =>
+        input["changeset"] is JsonValue id && (string?)id == changeset
+        || input["changeset"] is JsonObject plan && (string?)plan["id"] == changeset
+        || input["changesets"] is JsonArray layers && layers.Any(l => (string?)l == changeset);
+
+    /// <summary>
+    /// The refusal with how to leave the write target, when the target is published or abandoned: it takes no write again.
+    /// Null otherwise (a scheduled one can be unscheduled: the host's own advice holds).
+    /// </summary>
+    private static async Task<CliProblem?> LeaveTargetAsync(Connection connection, CliProblem refused, string target, CancellationToken cancellationToken)
+    {
+        string? state;
+        string then;
+        try
+        {
+            var read = await CallAsync(connection, "changesets.get", new JsonObject { ["changeset"] = target }, new ExecOptions(), cancellationToken).ConfigureAwait(false);
+            state = (string?)read.Data?["state"];
+            then = await ChangesetCommands.DefaultTargetAsync(connection, cancellationToken).ConfigureAwait(false);
+        }
+        catch (CliProblemException)
+        {
+            return null;
+        }
+        return state is "published" or "abandoned"
+            ? refused with
+            {
+                Hint = $"It is this project's write target ({Invocation.Prefix} cs use), and a {state} changeset takes no more writes. Clear the target, then run the command again: writes go to {then}.",
+                Fix = Invocation.Fix($"cs use none --env {connection.Name}"),
+            }
+            : null;
+    }
+
+    private static async Task<CallResult> CallAsync(Connection connection, string operationName, JsonObject input, ExecOptions options, CancellationToken cancellationToken)
+    {
         await connection.SignInAsync(cancellationToken).ConfigureAwait(false);
         var catalog = await connection.CatalogAsync(cancellationToken).ConfigureAwait(false);
         var operation = catalog.Get(operationName);

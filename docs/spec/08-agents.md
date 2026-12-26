@@ -178,7 +178,7 @@ Aronia enforces every rule in the domain core.
 |---|---|
 | Read | `get <ref> [--select] [--locale] [--version] [--changeset] [--path <field>]`, `find <type> [--where] [--sort]`, `tree [<ref>] [--depth]`, `resolve <url>`, `refs <ref> [--in\|--out]`, `redirects ls\|check <address>`, `history <ref> [<version>]`, `diff <ref> [--from] [--to]`, `search <q>`, `types`, `type <name>` (fields, constraints, and the C# file and line that defines it), `whoami` |
 | Write | `create <type> [--parent] [--locale] field=value…`, `set <ref> field=value… [field=@file] [--markdown]`, `component add\|set\|move\|remove <ref> <field> [--key] [--after\|--before]`, `move <ref> --parent [--before\|--after]`, `locale add <ref> <locale> [--from <locale>]`, `delete <ref>`, `restore <ref>`, `publish <ref>`, `unpublish <ref>`, `checkpoint <ref> [--note]`, `restore-version <ref> <version> [--field]` |
-| Changesets | `cs new <title>`, `cs ls [--all] [--state]`, `cs show`, `cs diff [--limit] [--cursor] [--all]`, `cs use <id>\|shared` (current write target for this repository), `cs add <ref> [--from shared]` (fork into the changeset), `cs validate`, `cs review`, `cs approve` (opens the browser for a passkey), `cs schedule --at`, `cs publish`, `cs abandon`, `cs preview` (a preview URL) |
+| Changesets | `cs new <title>`, `cs ls [--all] [--state]`, `cs show`, `cs diff [--limit] [--cursor] [--all]`, `cs use <id>\|shared\|none` (current write target for this repository), `cs add <ref> [--from shared]` (fork into the changeset), `cs validate`, `cs review`, `cs approve` (opens the browser for a passkey), `cs schedule --at`, `cs publish`, `cs abandon`, `cs preview` (a preview URL) |
 | Plans | `apply <plan> [--dry-run] [--no-publish] [--title <text>] [--description <text>]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]`, `sync files [--from <env>] [--limit <n>] [--dry-run]` |
 | Platform | `jobs ls\|show\|run <name> [--allow-destructive]`, `webhooks ls\|test <id>\|deliveries <id>`, `env status\|adopt` |
 | Schema | `schema status\|plan\|apply\|prune\|pull`, `codegen [--watch] [--graphql] [--graphql-documents <glob>]`, `graphql register\|ls` |
@@ -248,6 +248,11 @@ its own and running it again is the retry), and `env status|adopt` (the database
   The `cs` commands that take a changeset act on the current target when none is named, and for an agent (by the
   host's actor for the token) without one on its own open changeset (`cs show`, `cs publish`, `cs preview`, …);
   `cs list` is `cs ls`.
+  A `cs publish` or `cs abandon` of the current target clears it and says so (in `meta.warnings` as JSON), so writes go
+  where they go with no target; a dry run, or another changeset's publish, leaves it. `cs use none` clears it by hand.
+  `cs use shared` is a target of its own: an agent's writes then go to the shared draft. A call refused because the
+  target was published or abandoned some other way (`changesetNotOpen`) has a hint saying so and the `fix`
+  `cs use none`.
 - `cs ls` lists the changesets still under way, most recently updated first (`changesets.list` with `finished=false`:
   every state but `published` and `abandoned`); `--all` lists every one, `--state` one state. `cs diff` as text
   shows each entry with what publishing would change: one line per changed field, `heading: "Hello" → "Hello, world"`,

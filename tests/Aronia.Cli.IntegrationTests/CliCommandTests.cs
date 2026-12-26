@@ -464,6 +464,126 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Cs_publish_clears_the_write_target_when_it_published_it_and_says_so()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var author = (string)(await cli.RunAsync("create", "author", "name=Ola")).Ok().Data!["entry"]!["id"]!;
+        var other = (string)(await cli.RunAsync("cs", "new", "Other")).Ok().Data!["id"]!;
+        (await cli.RunAsync("create", "author", "name=Per", "--changeset", other)).Ok();
+        var target = (string)(await cli.RunAsync("cs", "new", "Spring", "--use")).Ok().Data!["id"]!;
+        (await cli.RunAsync("set", author, "name=Ola Nordmann")).Ok();
+
+        // Another changeset published, a dry run and an unconfirmed publish leave the target.
+        (await cli.RunAsync("cs", "publish", other, "--confirm", await ConfirmTokenAsync(cli, "cs", "publish", other))).Ok();
+        (await cli.RunAsync("cs", "publish", "--dry-run")).Ok();
+        Assert.Equal("confirmTokenRequired", (string?)(await cli.RunAsync("cs", "publish")).Problem["reason"]);
+        Assert.Equal(target, (string?)(await cli.RunAsync("set", author, "name=Ola N.")).Ok().Data!["target"]!["changeset"]!["id"]);
+
+        var published = (await cli.RunAsync("cs", "publish", "--confirm", await ConfirmTokenAsync(cli, "cs", "publish"))).Ok();
+
+        Assert.Contains("write target", Assert.Single(published.Envelope["meta"]!["warnings"]!.AsArray())!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal("shared", (string?)(await cli.RunAsync("set", author, "name=Ola")).Ok().Data!["target"]!["kind"]);
+
+        // As text it is a line under the result.
+        var again = (string)(await cli.RunAsync("cs", "new", "Summer", "--use")).Ok().Data!["id"]!;
+        (await cli.RunAsync("set", author, "name=Ola S.")).Ok();
+        var text = (await cli.RunAsync("cs", "publish", "--confirm", await ConfirmTokenAsync(cli, "cs", "publish"), "--text")).Ok().Out;
+        Assert.Contains($"{again} was the write target, so it is cleared: writes go to the shared draft.", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("publish")]
+    [InlineData("abandon")]
+    public async Task A_write_to_a_target_someone_else_finished_says_how_to_leave_it(string finish)
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        using var someone = new CliSession(host);
+        await someone.LoginAsync();
+        var author = (string)(await cli.RunAsync("create", "author", "name=Ola")).Ok().Data!["entry"]!["id"]!;
+        var target = (string)(await cli.RunAsync("cs", "new", "Spring", "--use")).Ok().Data!["id"]!;
+        (await cli.RunAsync("set", author, "name=Ola Nordmann")).Ok();
+        (await someone.RunAsync("cs", finish, target, "--confirm", await ConfirmTokenAsync(someone, "cs", finish, target))).Ok();
+
+        string[][] writes = [["set", author, "name=Kari"], ["create", "author", "name=Per"], ["cs", "add", author], ["cs", "publish"]];
+        JsonObject? fix = null;
+        foreach (var write in writes)
+        {
+            var problem = (await cli.RunAsync(write)).Problem;
+            Assert.Equal("changesetNotOpen", (string?)problem["reason"]);
+            Assert.Contains("write target", (string?)problem["hint"], StringComparison.Ordinal);
+            fix = (JsonObject)problem["fix"]!;
+            Assert.Equal("aronia cs use none --env local", (string?)fix["command"]);
+        }
+
+        // A changeset that isn't the target keeps the host's own advice, whatever the target is.
+        var named = (await cli.RunAsync("set", author, "name=Kari", "--changeset", target)).Problem;
+        Assert.Equal("changesetNotOpen", (string?)named["reason"]);
+        (await cli.RunAsync("cs", "use", "shared")).Ok();
+        Assert.Null((await cli.RunAsync("set", author, "name=Kari", "--changeset", target)).Problem["fix"]);
+        (await cli.RunAsync("cs", "use", target)).Ok();
+
+        (await cli.RunAsync([.. ((string)fix!["command"]!).Split(' ').Skip(1)])).Ok();
+        Assert.Equal("shared", (string?)(await cli.RunAsync("set", author, "name=Kari")).Ok().Data!["target"]!["kind"]);
+    }
+
+    [Fact]
+    public async Task A_scheduled_target_is_kept_and_keeps_the_hosts_advice()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var author = (string)(await cli.RunAsync("create", "author", "name=Ola")).Ok().Data!["entry"]!["id"]!;
+        var target = (string)(await cli.RunAsync("cs", "new", "Spring", "--use")).Ok().Data!["id"]!;
+        (await cli.RunAsync("set", author, "name=Ola Nordmann")).Ok();
+        var at = host.Clock.GetUtcNow().AddDays(1).ToString("O");
+        (await cli.RunAsync("cs", "schedule", "--at", at, "--confirm", await ConfirmTokenAsync(cli, "cs", "schedule", "--at", at))).Ok();
+
+        var problem = (await cli.RunAsync("set", author, "name=Kari")).Problem;
+
+        Assert.Equal("changesetNotOpen", (string?)problem["reason"]);
+        Assert.Contains("Unschedule", (string?)problem["hint"], StringComparison.Ordinal);
+        Assert.Null(problem["fix"]);
+    }
+
+    [Fact]
+    public async Task After_an_agent_publishes_its_next_write_goes_to_a_changeset_of_its_own()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var agent = new CliSession(host, agent: true);
+        await agent.LoginAsync(agent: true);
+        var created = (await agent.RunAsync("create", "author", "name=Ola")).Ok();
+        var author = (string)created.Data!["entry"]!["id"]!;
+        var own = (string)created.Envelope["meta"]!["changeset"]!;
+
+        // Its own changeset, with no write target.
+        (await agent.RunAsync("cs", "publish", "--confirm", await ConfirmTokenAsync(agent, "cs", "publish"))).Ok();
+        var next = (string)(await agent.RunAsync("set", author, "name=Ola N.")).Ok().Envelope["meta"]!["changeset"]!;
+        Assert.NotEqual(own, next);
+
+        // A write target it set, then published: its writes go back to its own changeset, not to the shared draft.
+        var named = (string)(await agent.RunAsync("cs", "new", "Spring", "--use")).Ok().Data!["id"]!;
+        (await agent.RunAsync("create", "author", "name=Per")).Ok();
+        var published = (await agent.RunAsync("cs", "publish", "--confirm", await ConfirmTokenAsync(agent, "cs", "publish"))).Ok();
+        Assert.Contains("your own changeset", published.Envelope["meta"]!["warnings"]![0]!.GetValue<string>(), StringComparison.Ordinal);
+        var after = (await agent.RunAsync("set", author, "name=Ola")).Ok();
+        Assert.Equal(next, (string?)after.Envelope["meta"]!["changeset"]);
+        Assert.NotEqual(named, next);
+
+        // A target someone else finished: the fix leaves the agent in its own changeset.
+        using var person = new CliSession(host);
+        await person.LoginAsync();
+        var theirs = (string)(await agent.RunAsync("cs", "new", "Summer", "--use")).Ok().Data!["id"]!;
+        (await person.RunAsync("cs", "abandon", theirs, "--confirm", await ConfirmTokenAsync(person, "cs", "abandon", theirs))).Ok();
+        var fix = (string)(await agent.RunAsync("set", author, "name=Kari")).Problem["fix"]!["command"]!;
+        (await agent.RunAsync([.. fix.Split(' ').Skip(1)])).Ok();
+        Assert.Equal(next, (string?)(await agent.RunAsync("set", author, "name=Kari")).Ok().Envelope["meta"]!["changeset"]);
+    }
+
+    [Fact]
     public async Task An_agent_finds_its_open_changeset_behind_more_than_a_page_of_newer_finished_ones()
     {
         await using var host = await SampleHost.StartAsync();
