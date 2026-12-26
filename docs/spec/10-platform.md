@@ -1206,7 +1206,7 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   the type, and a filter on an indexed field uses the index. A listing seeks the type's documents in each locale of the
   chain, the site's and the shared ones, and reads no other type's or site's. Without `OrderBy`, the order of its rows
   isn't defined; ordering by id sorts them. A join from very many rows of the app's costs a seek for each row, whether
-  it filters on a content field or not. That is slower than reading a small type once.
+  it filters on a content field or not, unless it asks for one value of an indexed field. That is slower than reading a small type once.
 - **The same as on Postgres:** references, `Published<T>`, the fallback chain, the reader's visibility, `Field`, sorting
   a `[Sortable]` text field by its language key, key history and the refusals. Ids, dates and instants are compared as
   text, so the bridge writes parameters and constants as Aronia stores them. Empty values that come from content (a field,
