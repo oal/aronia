@@ -315,13 +315,15 @@ public sealed class PlanExportFidelityTests
         }
 
         (await cli.RunAsync("export", "--into", plan)).Ok();
-        (await cli.RunAsync("export", "--into", plan)).Ok();
 
         var (to, toFolder) = await SessionAsync(target);
         using var toSession = to;
         File.Copy(plan, Path.Combine(toFolder, "plan.yaml"));
         (await to.RunAsync("apply", Path.Combine(toFolder, "plan.yaml"))).Ok();
         Assert.Equal("[\"members\"]", Visibility(await GetAsync(to, asset)));
+        var yaml = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(yaml, await File.ReadAllTextAsync(plan, Ct));
     }
 
     [Theory]
