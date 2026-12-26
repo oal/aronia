@@ -7,10 +7,12 @@ import type { MiddlewareHandler } from "astro";
 import {
   DEFAULT_DEADLINE_MS,
   ENTRY_HEADER,
+  LIMITED_HEADER,
   ORIGIN_HEADER,
   SITE_HEADER,
   budgetTags,
   checkedFrameAncestors,
+  createPageCacheLimit,
   createRevalidateHandler,
   createTagCache,
   createTagCollector,
@@ -23,6 +25,7 @@ import {
   withImagesFrom,
   type AroniaClient,
   type AroniaError,
+  type PageCacheLimit,
   type SchemaShape,
   type SiteOf,
   type TagCache,
@@ -221,6 +224,16 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
    * with the same Request, and its reads get only what is left of the limit.
    */
   const requestDeadlines = new WeakMap<Request, number>();
+  /**
+   * Each request's page cache limit, shared by its passes (the 404 page is a second pass for the same Request): the
+   * shortest limit anyone in the page's frontmatter or components sets wins.
+   */
+  const requestLimits = new WeakMap<Request, PageCacheLimit>();
+  const limitOf = (request: Request): PageCacheLimit => {
+    let limit = requestLimits.get(request);
+    if (limit === undefined) requestLimits.set(request, (limit = createPageCacheLimit()));
+    return limit;
+  };
   const cache = options.cache === undefined
     ? (configuredSecret() && !isDevelopment()
       ? createTagCache({
@@ -243,7 +256,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     const tags = tagsOf(value);
     const cappedTags = value === null ? [] : budgetTags(tags, bound ? [bound] : [], maxTags);
     const header = cappedTags.join(",");
-    const internal = response.headers.has(SITE_HEADER) || response.headers.has(ENTRY_HEADER);
+    const internal = response.headers.has(SITE_HEADER) || response.headers.has(ENTRY_HEADER) || response.headers.has(LIMITED_HEADER);
     if ((value === null || header === value) && !internal) return response;
     const headers = new Headers(response.headers);
     if (value !== null) {
@@ -252,6 +265,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     }
     headers.delete(SITE_HEADER);
     headers.delete(ENTRY_HEADER);
+    headers.delete(LIMITED_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
   const baseUrl = options.baseUrl ?? cms.baseUrl;
@@ -375,8 +389,25 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       // A static page has no visitor: it reads as one who isn't signed in, whatever groups the token holds (as the loader does).
       // Nor is there a page view to limit: a static build has no request deadline.
       const bound = options.site !== undefined ? cms.forSite(options.site as SiteOf<S>) : cms;
-      setAronia(context.locals, { client: bound.withVisitor(null), preview: null, page: null, tags: createTagCollector() });
-      return next();
+      const limit = createPageCacheLimit();
+      setAronia(context.locals, {
+        client: bound.withVisitor(null), preview: null, page: null, tags: createTagCollector(),
+        cacheAtMost: (seconds, by) => limit.atMost(seconds, by),
+      });
+      let response = await next();
+      // Read whole, so a component's limit is in before it is looked at.
+      if (response.body !== null) response = new Response(await response.arrayBuffer(), response);
+      limit.close();
+      if (limit.seconds === null) return response;
+      // A built page is a file: whatever serves it decides how long it is cached, and only a new build changes it.
+      if (!isDevelopment()) {
+        (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
+          `Aronia: ${context.url.pathname} limits its cache to ${limit.seconds} seconds, but it is prerendered, so the built file stays until the next build. Render it on demand (export const prerender = false), or build the site again that often.`,
+        );
+      }
+      const limited = limit.applyTo(response);
+      limited.headers.delete(LIMITED_HEADER);
+      return limited;
     }
     if (warnedDefaultOff && !warnedNoCache) {
       warnedNoCache = true;
@@ -449,7 +480,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     const signedIn = visitor !== null;
     let renderedSite: string | null = options.site ?? cms.siteId;
     let adminOrigin: string | null = null;
-    const render = async (): Promise<Response> => {
+    const renderPage = async (limit: PageCacheLimit): Promise<Response> => {
       const previewCheck = { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) };
       const session = await previewSessionOfRequest(
         address,
@@ -485,7 +516,11 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         added.set("Cache-Control", "no-store");
       }
       const client = (session ? bound.withToken(session.token).withStega(stega).withHints(true) : bound.withVisitor(visitor)).withTags(tags);
-      setAronia(context.locals, { client, preview: session?.session ?? null, page: null, tags, url, responseHeaders: added, ...(unknownHost ? { unknownHost } : {}) });
+      setAronia(context.locals, {
+        client, preview: session?.session ?? null, page: null, tags, url, responseHeaders: added,
+        cacheAtMost: (seconds, by) => limit.atMost(seconds, by),
+        ...(unknownHost ? { unknownHost } : {}),
+      });
       let response: Response;
       try {
         response = await next();
@@ -597,6 +632,16 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         && (/\bno-store\b/i.test(previous) || (!inPreview && cacheableStatus(response.status) && /\bprivate\b/i.test(previous)));
       headers.set("Cache-Control", previous !== null && previousWins ? previous : mine);
       return new Response(body, { status: response.status, statusText: response.statusText, headers });
+    };
+
+    /** The page with the shortest limit set while it was made on its `Cache-Control`, before the page cache sees it. */
+    const render = async (): Promise<Response> => {
+      const limit = limitOf(request);
+      const response = await renderPage(limit);
+      // From here the headers are final (a streaming page has sent them). Not after an empty 404 or an error: Astro runs
+      // the 404 or 500 page for this same Request next, and it may set its limit too.
+      if (response.body !== null && response.status < 500) limit.close();
+      return limit.applyTo(response);
     };
 
     // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's

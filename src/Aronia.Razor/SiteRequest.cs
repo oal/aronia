@@ -1,7 +1,11 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Aronia.AspNetCore;
 using Aronia.Content;
 using Aronia.Media;
 using Aronia.Operations;
@@ -42,7 +46,7 @@ public sealed class PreviewSession
 /// The request a page is rendered for: its site, what is at its path, and how to read more and link. Every component of the
 /// page can inject it; templates and component views (<see cref="SiteComponent"/>) have its parts as properties.
 /// </summary>
-public sealed class SiteRequest
+public sealed partial class SiteRequest
 {
     private SiteReader? _site;
     private SiteAddress? _address;
@@ -237,7 +241,45 @@ public sealed class SiteRequest
         Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin, earlier.SitePerRequest);
         CacheControl = earlier.CacheControl;
         PreviewPresented = earlier.PreviewPresented;
+        // A page that ends in another answer (NavigationManager.NotFound()) keeps the limits it set.
+        Limit = earlier.Limit;
+        Limit.Closed = false;
     }
+
+    /// <summary>
+    /// Limits how long any shared cache may keep this page (docs/spec/07-frontend.md#cache-limits): for a page that shows
+    /// something no publish purges, such as a poll's numbers. The shortest limit set while the page renders wins, in any
+    /// order; it shortens <see cref="RazorSiteOptions.CacheControl"/> and never lengthens it, and <c>private</c> and
+    /// <c>no-store</c> win over it. It also holds for a redirect or a not-found the page ends in. Templates and component
+    /// views call <see cref="SiteComponent.CacheAtMost"/>. In development the answer's <c>X-Aronia-Cache-Limit</c> names
+    /// the limit and what set it.
+    /// </summary>
+    /// <param name="limit">At least one second; a fraction of a second more is dropped.</param>
+    /// <param name="by">What the development header names. Default: the calling file.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The limit is under one second.</exception>
+    /// <exception cref="InvalidOperationException">In development, the response's headers are already written. Elsewhere that is logged.</exception>
+    public void CacheAtMost(TimeSpan limit, [CallerFilePath] string? by = null)
+    {
+        var seconds = CacheLimitRules.Seconds(limit);
+        if (Limit.Closed)
+        {
+            var services = HttpContext.RequestServices;
+            if (services.GetRequiredService<IOptions<AroniaHostOptions>>().Value.EnvironmentKind == EnvironmentKind.Development)
+            {
+                throw new InvalidOperationException(
+                    $"CacheAtMost({limit}) was called after the response headers were written, so it can't change them. Call it while the page renders: in OnInitialized or OnParametersSet.");
+            }
+            LateLimit(services.GetRequiredService<ILogger<SiteRequest>>(), limit);
+            return;
+        }
+        Limit.Add(seconds, by is null || by.Length == 0 ? "the page" : Path.GetFileName(by.Replace('\\', '/')));
+    }
+
+    /// <summary>The limits set for this request's page.</summary>
+    internal CacheLimit Limit { get; private set; } = new();
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "CacheAtMost({Limit}) was called after the response headers were written, so the page is cached as they say.")]
+    private static partial void LateLimit(ILogger logger, TimeSpan limit);
 
     private string AtEndpoint(string url) => PageEndpoint is null ? url : PageEndpoints.Append(url, PageEndpoint);
 

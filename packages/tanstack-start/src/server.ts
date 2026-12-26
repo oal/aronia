@@ -9,12 +9,15 @@ import {
   AroniaError,
   DEFAULT_DEADLINE_MS,
   ENTRY_HEADER,
+  LIMITED_HEADER,
   ORIGIN_HEADER,
+  PAGE_CACHE_LIMIT_HEADER,
   SITE_HEADER,
   aroniaUrl,
   budgetTags,
   checkedFrameAncestors,
   contentSecurityPolicy,
+  createPageCacheLimit,
   createTagCache,
   createTagCollector,
   createRevalidateHandler,
@@ -30,6 +33,7 @@ import {
   type AnyEntry,
   type AroniaClient,
   type ContentSecurity,
+  type PageCacheLimit,
   type ResolvedEntry,
   type SchemaShape,
   type Site,
@@ -115,6 +119,8 @@ export interface RequestOptions {
 
 /** What a request handler's page view carries to the server functions it runs: its deadline, visitor and preview. */
 interface PageView {
+  /** The shortest cache limit set while the page is made. */
+  limit: PageCacheLimit;
   deadline: number | null;
   visitor: Visitor | null;
   /**
@@ -126,6 +132,40 @@ interface PageView {
 
 /** The page view of the request being handled, set by aroniaHandler around the app's handler. */
 const pageViews = new AsyncLocalStorage<PageView>();
+
+/** The limits of requests without `aroniaHandler` around them. */
+const requestLimits = new WeakMap<Request, PageCacheLimit>();
+
+function limitOfRequest(): PageCacheLimit {
+  const view = pageViews.getStore();
+  if (view) return view.limit;
+  const request = getRequest();
+  let limit = requestLimits.get(request);
+  if (!limit) requestLimits.set(request, (limit = createPageCacheLimit()));
+  return limit;
+}
+
+/** Puts the limit on the response headers as they are now; a later read's `Cache-Control` gets it again. */
+function writeLimit(limit: PageCacheLimit): void {
+  if (limit.seconds === null) return;
+  const current = getResponseHeader("Cache-Control");
+  if (current != null) setResponseHeader("Cache-Control", limit.apply(current));
+  setResponseHeader(LIMITED_HEADER, "1");
+  if (isDevelopment()) setResponseHeader(PAGE_CACHE_LIMIT_HEADER, limit.describe()!);
+}
+
+/**
+ * Limits how long any shared cache may keep the page this request renders, in seconds, from a server function (a loader's):
+ * `if (page.entry.type === "poll") cacheAtMost(60)`. The shortest limit of the request wins, in any order, over every
+ * server function's `cacheControl`, which it never lengthens; `private` and `no-store` win over it. Less than one second
+ * throws. In development the answer's `X-Aronia-Cache-Limit` names the limit and what set it (`by`, else the caller's
+ * file), and a call after the headers are sent throws (docs/spec/07-frontend.md#cache-limits).
+ */
+export function cacheAtMost(seconds: number, by?: string): void {
+  const limit = limitOfRequest();
+  limit.atMost(seconds, by);
+  writeLimit(limit);
+}
 
 /** The longest a JavaScript timer (and so a deadline) can be set for: 2^31 - 1 ms, about 24.8 days. */
 const MAX_TIMER_MS = 2_147_483_647;
@@ -286,6 +326,7 @@ export async function withRequest<S extends SchemaShape, T>(
     // read is no-store (or private, no-store in preview or for a restricted page) whatever was set before.
     const previousWins = previous != null && (/\bno-store\b/i.test(previous) || (!failed && /\bprivate\b/i.test(previous)));
     setResponseHeader("Cache-Control", previous != null && previousWins ? previous : mine);
+    writeLimit(limitOfRequest());
   }
 }
 
@@ -518,7 +559,7 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     const tags = tagsOf(value);
     const cappedTags = value === null ? [] : budgetTags(tags, bound ? [bound] : [], maxTags);
     const header = cappedTags.join(",");
-    const internal = response.headers.has(SITE_HEADER) || response.headers.has(ENTRY_HEADER);
+    const internal = response.headers.has(SITE_HEADER) || response.headers.has(ENTRY_HEADER) || response.headers.has(LIMITED_HEADER);
     if ((value === null || header === value) && !internal) return response;
     const headers = new Headers(response.headers);
     if (value !== null) {
@@ -527,6 +568,7 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     }
     headers.delete(SITE_HEADER);
     headers.delete(ENTRY_HEADER);
+    headers.delete(LIMITED_HEADER);
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   };
   let warnedNoNonce = false;
@@ -647,11 +689,19 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       }
     }
     const signedIn = visitor !== null;
+    /** The page with the shortest limit set while it was made on its `Cache-Control`, before the page cache sees it. */
+    const renderLimited = async (r: Request): Promise<Response> => {
+      const response = await renderSecured(r, next);
+      const { limit } = pageViews.getStore()!;
+      // The headers are final from here (a streaming page sends them now).
+      limit.close();
+      return limit.applyTo(response);
+    };
     // The handler's site option reaches the cache's own budget as the site header, as withRequest's resolved site does.
     const render = options.site === undefined
-      ? (r: Request) => renderSecured(r, next)
+      ? renderLimited
       : async (r: Request): Promise<Response> => {
-        const response = await renderSecured(r, next);
+        const response = await renderLimited(r);
         if (response.headers.has(SITE_HEADER)) return response;
         const headers = new Headers(response.headers);
         headers.set(SITE_HEADER, options.site!);
@@ -659,7 +709,7 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       };
     // The request's preview, checked once for the whole request: undefined until checked, null when refused or out of
     // preview, the session when valid. A server function uses it from the page view instead of asking again.
-    const view: PageView = { deadline, visitor, preview: inPreview ? undefined : null };
+    const view: PageView = { limit: createPageCacheLimit(), deadline, visitor, preview: inPreview ? undefined : null };
     return await pageViews.run(view, async () => {
       if (inPreview) {
         try {

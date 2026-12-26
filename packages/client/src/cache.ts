@@ -10,6 +10,8 @@
 // A page that names its site's origin (`Aronia-Origin`, which the adapters send on other sites) is served from the
 // cache on that origin's host only (and to a probe host): a request on an alias renders, so it gets the alias's redirect.
 
+import { cacheLifetimeSeconds, LIMITED_HEADER } from "./cacheLimit.js";
+
 /**
  * The response header the adapters name a page's origin in (a site whose paths name the locale, or that has one): the
  * page cache serves the page from its cache on that host only, so an alias's request reaches the app and its redirect.
@@ -152,6 +154,10 @@ interface CachedPage {
   tags: string[];
   site: string | null;
   storedAt: number;
+  /** When the page is too old: after the cache's ttl, or sooner for a page with a cache limit. */
+  expiresAt: number;
+  /** A page or component limited its cache: a hit says its `Age`, so another cache doesn't count from zero. */
+  limited: boolean;
   path: string;
   /** Asked for with a query string that is part of its key. */
   queried: boolean;
@@ -393,7 +399,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
     let queried: string | undefined;
     for (const key of variants) {
       const page = pages.get(key)!;
-      if (now() - page.storedAt >= ttl) return key;
+      if (now() >= page.expiresAt) return key;
       if (page.queried) queried ??= key;
     }
     return queried;
@@ -456,6 +462,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
     variants?.add(key);
     const headers = new Headers(hit.headers);
     headers.set("X-Aronia-Cache", "hit");
+    if (hit.limited) headers.set("Age", String(Math.max(0, Math.floor((now() - hit.storedAt) / 1000))));
     return new Response(head ? null : hit.body.slice(0), { status: hit.status, headers });
   }
 
@@ -489,7 +496,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           }
           return capped(response, request);
         }
-        if (hit && now() - hit.storedAt < ttl) return serve(key, hit, head);
+        if (hit && now() < hit.expiresAt) return serve(key, hit, head);
         if (hit) drop(key);
         // With no ttl there is never a kept page to be answered with, so nothing to wait for.
         if (head || ttl <= 0) break;
@@ -518,12 +525,17 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         if (head) return withHeader(response, fullTags, shippedTags);
         const cacheControl = response.headers.get("Cache-Control") ?? "";
         const vary = varyOf(response);
+        // A page with a limit is kept no longer than its Cache-Control now says; other pages for the ttl.
+        const limited = response.headers.has(LIMITED_HEADER);
+        const stated = limited ? cacheLifetimeSeconds(response.headers.get("Cache-Control")) : null;
+        const keepMs = stated === null ? ttl : Math.min(ttl, stated * 1000);
         if (
           response.status !== 200 ||
           fullTags.length === 0 ||
           vary === null ||
           response.headers.has("Set-Cookie") ||
-          /\b(private|no-store)\b/i.test(cacheControl)
+          /\b(private|no-store)\b/i.test(cacheControl) ||
+          (limited && keepMs <= 0)
         ) {
           // The app's own 304 to a conditional request says nothing about whether the page can be kept.
           again = response.status === 304;
@@ -555,13 +567,16 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
           if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
           varyByKey.set(base, vary);
+          const storedAt = now();
           keep(storeKey, {
             body,
             status: response.status,
             headers,
             tags,
             site: pageSite,
-            storedAt: now(),
+            storedAt,
+            expiresAt: storedAt + keepMs,
+            limited,
             path: url.pathname,
             queried: url.search.length > 1 && base !== keyOf(new URL(url.pathname, url)),
             origin: response.headers.get(ORIGIN_HEADER),

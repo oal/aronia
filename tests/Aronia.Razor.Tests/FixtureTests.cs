@@ -41,6 +41,25 @@ public sealed class FixtureTests
     };
 
     [Fact]
+    public void CacheLimits()
+    {
+        var fixture = Fixture("cache/cases.json");
+        foreach (var c in fixture["limits"]!.AsArray())
+        {
+            var cacheControl = (string)c!["cacheControl"]!;
+            var sent = c["limitSeconds"] is { } limit ? CacheLimitRules.Apply(cacheControl, CacheLimitRules.Seconds(TimeSpan.FromSeconds(Math.Min((double)limit, TimeSpan.MaxValue.TotalSeconds / 2)))) : cacheControl;
+            Assert.True((string)c["expected"]! == sent, $"{c["name"]}: {sent}");
+        }
+        foreach (var refused in fixture["refused"]!.AsArray())
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => CacheLimitRules.Seconds(TimeSpan.FromSeconds((double)refused!)));
+        }
+        Assert.Equal(1, CacheLimitRules.Seconds(TimeSpan.FromSeconds(1.9)));
+        Assert.Equal(int.MaxValue, CacheLimitRules.Seconds(TimeSpan.MaxValue));
+        Assert.Throws<ArgumentOutOfRangeException>(() => CacheLimitRules.Seconds(Timeout.InfiniteTimeSpan));
+    }
+
+    [Fact]
     public void Security()
     {
         var fixture = Fixture("security/cases.json");
