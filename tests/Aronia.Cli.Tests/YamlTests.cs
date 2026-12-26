@@ -68,7 +68,7 @@ public sealed class YamlTests
     [
         "", " ", " lead", "trail ", "a\"b", "\"", "\"quoted\"", "'", "it's", "'single'", "a\\b", "\\", "a: b", "a:", ":a", "a:b", "#", "a #b", "a#b",
         "null", "Null", "~", "true", "False", "yes", "no", "on", "1", "-1", "+1", "1.5", ".5", "1e3", "0x1F", "0o17", "Infinity", "NaN", ".inf", "1_000",
-        "- a", "-", "?", "? a", "[a]", "{a}", "a, b", "|", ">", "&a", "*a", "!a", "%a", "@a", "`a", "---", "...",
+        "- a", "-", "?", "? a", "[a]", "{a}", "]", "}", "a]b", "a}b", "[", "{", "a, b", "|", ">", "&a", "*a", "!a", "%a", "@a", "`a", "---", "...",
         "a\nb", "a\nb\n", "\nb", "a\n\nb", "a\n  \nb", "a\tb", "\ta", "a\rb", "a\r\nb", "a\0b", "a\u0001b", "a\u007fb", "a\u0085b", "a\u00a0b", "\u00a0", "a\u2028b",
         "\ufeff", "a\ufeff", "😀", "a 😀: #\"", "Å \u00e6",
     ];
@@ -86,6 +86,7 @@ public sealed class YamlTests
                 new() { [text] = "v", ["k"] = text },
                 new() { ["flow"] = new JsonObject { [text] = text } },
                 new() { ["list"] = new JsonArray(text, "x") },
+                new() { ["outer"] = new JsonObject { [text] = "x", ["y"] = new JsonArray(text, "z") } },
                 new() { ["items"] = new JsonArray(other, new JsonArray(text)) },
                 new() { [text] = new JsonObject { [text] = new JsonArray(new JsonObject { [text] = text }) } },
                 new() { [text] = new JsonArray(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27) },

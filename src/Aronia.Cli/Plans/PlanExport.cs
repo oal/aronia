@@ -257,9 +257,12 @@ internal static class PlanExport
     internal static string LocalName(string name) =>
         string.Concat(name.Select(c => c is '/' or '\\' or ':' || char.IsControl(c) ? '-' : c)) is { Length: > 0 } safe ? safe : "file";
 
-    /// <summary>Whether what an entry publishes is restricted, so the Query API doesn't give its file to anyone.</summary>
+    /// <summary>
+    /// Whether what an entry publishes is restricted, so the Query API doesn't give its file to anyone. Its effective visibility is a list of
+    /// requirements, empty when it is public.
+    /// </summary>
     private static bool IsRestricted(JsonNode read) =>
-        (string?)read["sys"]?["status"] != "unpublished" && read["sys"]?["effectiveVisibility"] is JsonArray visibility && !IsPublic(visibility);
+        (string?)read["sys"]?["status"] != "unpublished" && read["sys"]?["effectiveVisibility"] is JsonArray { Count: > 0 };
 
     /// <summary>
     /// Saves a published asset's file from the Query API (no token needed), or, with <paramref name="signedIn"/>, the uploaded

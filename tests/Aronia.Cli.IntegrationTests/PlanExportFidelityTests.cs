@@ -234,6 +234,26 @@ public sealed class PlanExportFidelityTests
     }
 
     [Fact]
+    public async Task Only_a_restricted_assets_file_comes_from_the_Authoring_API()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: image\n    key: open\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Open }\n"
+            + "  - create: image\n    key: closed\n    visibility: [members]\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Closed }\n"));
+        await ApplyAndPublishAsync(cli, plan);
+        cli.Requests.Clear();
+
+        (await cli.RunAsync("export", "--type", "image", "-o", Path.Combine(folder, "out", "plan.yaml"))).Ok();
+
+        var requests = cli.Requests.ToList();
+        Assert.True(requests.Count(r => r.Contains($"/api/query/v1/assets/{Id("open")}/", StringComparison.Ordinal)) == 1, string.Join('\n', requests));
+        Assert.True(requests.Count(r => r.Contains("/uploads/", StringComparison.Ordinal)) == 1, string.Join('\n', requests));
+        Assert.DoesNotContain(requests, r => r.Contains($"/assets/{Id("closed")}/", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task An_export_into_a_plan_keeps_after_and_before_while_they_are_true()
     {
         await using var source = await SampleHost.StartAsync();

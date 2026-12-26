@@ -77,6 +77,9 @@ internal static partial class Yaml
         private int _index;
         private int _depth;
 
+        /// <summary>How many flow collections the text being read is inside. A bracket in a quoted text is none.</summary>
+        private int _flow;
+
         public Line? Peek => _index < lines.Count ? lines[_index] : null;
 
         public void Next() => _index++;
@@ -333,6 +336,7 @@ internal static partial class Yaml
                 {
                     position++;
                     Enter(line);
+                    _flow++;
                     var obj = new JsonObject();
                     while (true)
                     {
@@ -345,6 +349,7 @@ internal static partial class Yaml
                         {
                             position++;
                             _depth--;
+                            _flow--;
                             return obj;
                         }
                         var key = FlowScalarText(line, text, ref position, ":,}");
@@ -371,6 +376,7 @@ internal static partial class Yaml
                 {
                     position++;
                     Enter(line);
+                    _flow++;
                     var array = new JsonArray();
                     while (true)
                     {
@@ -383,6 +389,7 @@ internal static partial class Yaml
                         {
                             position++;
                             _depth--;
+                            _flow--;
                             return array;
                         }
                         array.Add((JsonNode?)Flow(line, text, ref position));
@@ -397,7 +404,8 @@ internal static partial class Yaml
                     return JsonValue.Create(Quoted(line, text, ref position));
                 default:
                 {
-                    var stop = InFlow(text, position) ? ",]}" : "";
+                    // Inside a flow collection a plain scalar stops at , ] and }.
+                    var stop = _flow > 0 ? ",]}" : "";
                     var start = position;
                     var plain = PlainText(text, ref position, stop);
                     if (plain.Length == 0)
@@ -413,17 +421,6 @@ internal static partial class Yaml
                     return resolved;
                 }
             }
-        }
-
-        /// <summary>Whether the position is inside a flow collection (a plain scalar there stops at , ] and }).</summary>
-        private static bool InFlow(string text, int position)
-        {
-            var depth = 0;
-            for (var i = 0; i < position; i++)
-            {
-                depth += text[i] switch { '{' or '[' => 1, '}' or ']' => -1, _ => 0 };
-            }
-            return depth > 0;
         }
 
         private string FlowScalarText(Line line, string text, ref int position, string stops)
