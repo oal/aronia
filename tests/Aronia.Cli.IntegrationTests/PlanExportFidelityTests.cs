@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Plans;
 using Aronia.Testing;
 using Example.Model;
 
@@ -85,6 +86,27 @@ public sealed class PlanExportFidelityTests
     }
 
     private static async Task<JsonNode> GetAsync(CliSession cli, string id) => (await cli.RunAsync("get", id, "--full")).Ok().Data!;
+
+    private static async Task<JsonObject> ReadPlanAsync(string path) =>
+        Yaml.Parse(await File.ReadAllTextAsync(path, Ct), path)!.AsObject();
+
+    private static async Task MoveAsync(CliSession cli, string entry, string? parent = null, string? after = null, string? before = null)
+    {
+        var args = new List<string> { "op", "entries.move", $"entry={entry}" };
+        if (parent is not null)
+        {
+            args.Add($"parent={parent}");
+        }
+        if (after is not null)
+        {
+            args.Add($"after={after}");
+        }
+        if (before is not null)
+        {
+            args.Add($"before={before}");
+        }
+        await ConfirmedAsync(cli, [.. args]);
+    }
 
     private static string Visibility(JsonNode entry) => entry["sys"]!["visibility"]!.ToJsonString();
 
@@ -538,6 +560,449 @@ public sealed class PlanExportFidelityTests
         Assert.Contains("/steps/8/second", warning, StringComparison.Ordinal);
         Assert.DoesNotContain("colour", warning, StringComparison.Ordinal);
         Assert.DoesNotContain("near", warning, StringComparison.Ordinal);
+    }
+
+    private static string Article(string key, string hero) =>
+        $"  - create: article\n    key: {key}\n    site: main\n    fields: {{ slug: {key}, heading: {key}, publishedOn: 2026-01-02, hero: {hero} }}\n";
+
+    /// <summary>The sample model whose article holds a list of images, a second asset field and a banner with an image.</summary>
+    private sealed class GalleryModel : IContentModel
+    {
+        private const string Hash = "sha256:gallerywithassets00000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(ExampleModel.ManifestJson)!.AsObject();
+            var types = manifest["types"]!.AsArray();
+            var article = types.Single(t => (string)t!["key"]! == "article")!;
+            var fields = article["fields"]!.AsArray();
+            fields.Add(new JsonObject
+            {
+                ["key"] = "gallery", ["kind"] = "refs", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = false,
+                ["default"] = new JsonArray(), ["constraints"] = new JsonObject { ["maxItems"] = 5 }, ["builtIn"] = false, ["targets"] = new JsonArray("image"),
+            });
+            fields.Add(new JsonObject
+            {
+                ["key"] = "other", ["kind"] = "asset", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["targets"] = new JsonArray("image"),
+            });
+            var hero = types.Single(t => (string)t!["key"]! == "hero")!;
+            hero["fields"]!.AsArray().Add(new JsonObject
+            {
+                ["key"] = "art", ["kind"] = "asset", ["format"] = null, ["required"] = false, ["nullable"] = true, ["localized"] = false,
+                ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false, ["targets"] = new JsonArray("image"),
+            });
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, ExampleModel.Model.Types, ExampleModel.Model.Sites);
+        }
+    }
+
+    [Fact]
+    public async Task Each_asset_value_in_a_plan_stays_as_its_own_step_wrote_it()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var sha = Sha(Convert.FromBase64String(Png));
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: One }""")
+            + Article("two", """{ $asset: "@files/dot.png", alt: Two }""")
+            + Article("three", $$"""{ $asset: { sha256: "{{sha}}", name: "dot.png" }, alt: Three }""")
+            + Article("four", $$"""{ $asset: "{{sha}}", alt: Four }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var exported = await ReadPlanAsync(plan);
+        var steps = exported["steps"]!.AsArray().OfType<JsonObject>().ToList();
+        var one = steps.Single(s => (string?)s["create"] == "article" && (string?)s["key"] == "one");
+        var two = steps.Single(s => (string?)s["create"] == "article" && (string?)s["key"] == "two");
+        var three = steps.Single(s => (string?)s["create"] == "article" && (string?)s["key"] == "three");
+        var four = steps.Single(s => (string?)s["create"] == "article" && (string?)s["key"] == "four");
+        Assert.Equal("One", (string?)one["fields"]!["hero"]!["alt"]);
+        Assert.Equal("@files/dot.png", (string?)one["fields"]!["hero"]!["$asset"]);
+        Assert.Equal("Two", (string?)two["fields"]!["hero"]!["alt"]);
+        Assert.Equal("@files/dot.png", (string?)two["fields"]!["hero"]!["$asset"]);
+        Assert.Equal("Three", (string?)three["fields"]!["hero"]!["alt"]);
+        Assert.Equal(sha, (string?)three["fields"]!["hero"]!["$asset"]!["sha256"]);
+        Assert.Equal("dot.png", (string?)three["fields"]!["hero"]!["$asset"]!["name"]);
+        Assert.Equal("Four", (string?)four["fields"]!["hero"]!["alt"]);
+        Assert.Equal(sha, (string?)four["fields"]!["hero"]!["$asset"]);
+
+        var first = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(first, await File.ReadAllTextAsync(plan, Ct));
+    }
+
+    [Fact]
+    public async Task An_asset_in_lists_and_components_keeps_each_value_and_a_moved_use_gets_the_first()
+    {
+        await using var host = await SampleHost.StartAsync<GalleryModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        static JsonObject ArticleStep(string key, string hero, JsonArray? gallery, JsonArray? sections)
+        {
+            var fields = new JsonObject
+            {
+                ["slug"] = key, ["heading"] = key, ["publishedOn"] = "2026-01-02",
+                ["hero"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = hero },
+            };
+            if (gallery is not null)
+            {
+                fields["gallery"] = gallery;
+            }
+            if (sections is not null)
+            {
+                fields["sections"] = sections;
+            }
+            return new JsonObject { ["create"] = "article", ["key"] = key, ["site"] = "main", ["fields"] = fields };
+        }
+        var gallery = new JsonArray(
+            new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "G1" },
+            new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "G2" });
+        var sections = new JsonArray(
+            new JsonObject
+            {
+                ["type"] = "hero", ["key"] = "h1",
+                ["fields"] = new JsonObject { ["headline"] = "H1", ["art"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "C1" } },
+            },
+            new JsonObject
+            {
+                ["type"] = "hero", ["key"] = "h2",
+                ["fields"] = new JsonObject { ["headline"] = "H2", ["art"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "C2" } },
+            });
+        var steps = new JsonArray(
+            new JsonObject
+            {
+                ["create"] = "landingPage", ["key"] = "front", ["site"] = "main",
+                ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" },
+            },
+            new JsonObject
+            {
+                ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+            },
+            new JsonObject
+            {
+                ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+            },
+            ArticleStep("one", "One", null, null),
+            ArticleStep("two", "Two", null, null),
+            ArticleStep("three", "Three", gallery, sections));
+        var file = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(file, new JsonObject
+        {
+            ["version"] = 1, ["namespace"] = Namespace, ["changeset"] = new JsonObject { ["title"] = "Gallery" }, ["steps"] = steps, ["publish"] = true,
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", file)).Ok();
+
+        var asset = (string)(await GetAsync(cli, Id("one")))["fields"]!["hero"]!["id"]!;
+        (await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = Id("one"), ["unset"] = new JsonArray("hero"), ["set"] = new JsonObject { ["other"] = asset } }.ToJsonString())).Ok();
+
+        (await cli.RunAsync("export", "--into", file)).Ok();
+        var exported = JsonNode.Parse(await File.ReadAllTextAsync(file, Ct))!.AsObject();
+        var byKey = exported["steps"]!.AsArray().OfType<JsonObject>().Where(s => (string?)s["create"] == "article")
+            .ToDictionary(s => (string)s["key"]!, s => s);
+        Assert.Equal("One", (string?)byKey["one"]["fields"]!["other"]!["alt"]);
+        Assert.Equal("@files/dot.png", (string?)byKey["one"]["fields"]!["other"]!["$asset"]);
+        Assert.Equal("Two", (string?)byKey["two"]["fields"]!["hero"]!["alt"]);
+        Assert.Equal("Three", (string?)byKey["three"]["fields"]!["hero"]!["alt"]);
+        Assert.Equal(["G1", "G2"], byKey["three"]["fields"]!["gallery"]!.AsArray().Select(i => (string)i!["alt"]!).ToArray());
+        Assert.All(byKey["three"]["fields"]!["gallery"]!.AsArray(), i => Assert.Equal("@files/dot.png", (string?)i!["$asset"]));
+        Assert.Equal(["C1", "C2"], byKey["three"]["fields"]!["sections"]!.AsArray().Select(i => (string)i!["fields"]!["art"]!["alt"]!).ToArray());
+        Assert.All(byKey["three"]["fields"]!["sections"]!.AsArray(), i => Assert.Equal("@files/dot.png", (string?)i!["fields"]!["art"]!["$asset"]));
+        var first = await File.ReadAllTextAsync(file, Ct);
+        (await cli.RunAsync("export", "--into", file)).Ok();
+        Assert.Equal(first, await File.ReadAllTextAsync(file, Ct));
+    }
+
+    [Fact]
+    public async Task A_plan_whose_asset_values_agree_applies_back_as_a_no_op()
+    {
+        await using var host = await SampleHost.StartAsync<GalleryModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + Article("one", """{ $asset: "@files/dot.png", alt: Same }""")
+            + Article("two", """{ $asset: "@files/dot.png", alt: Same }""")));
+        (await cli.RunAsync("apply", plan)).Ok();
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_parent_named_by_a_path_stays_only_while_it_leads_to_the_parent()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        const string child = "  - create: landingPage\n    key: child\n    site: main\n    parent: { path: /old, locale: en }\n    fields: { slug: child, heading: child }\n";
+        (await cli.RunAsync("apply", await WriteAsync(folder, "seed.yaml", Plan(Page("front") + Page("old"))))).Ok();
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(Page("front") + Page("old") + child));
+        (await cli.RunAsync("apply", plan)).Ok();
+        (await cli.RunAsync("export", Id("child"), "--into", plan)).Ok();
+        var kept = await ReadPlanAsync(plan);
+        var keptStep = kept["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "child");
+        Assert.Equal("/old", (string?)keptStep["parent"]!["path"]);
+        await NothingChangesAsync(cli, plan);
+
+        var created = (await cli.RunAsync("create", "landingPage", "slug=new", "heading=New", "--site", "main", "--parent", Id("front"), "--shared")).Ok().Data!;
+        var newId = (string)(created["entry"]?["id"] ?? created["id"])!;
+        await ConfirmedAsync(cli, "publish", newId);
+        await MoveAsync(cli, Id("child"), parent: newId);
+        (await cli.RunAsync("export", Id("child"), "--into", plan)).Ok();
+        var moved = await ReadPlanAsync(plan);
+        var movedStep = moved["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "child");
+        Assert.Equal(newId, (string?)movedStep["parent"]);
+        Assert.DoesNotContain("/old", movedStep["parent"]!.ToJsonString(), StringComparison.Ordinal);
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_parent_path_is_read_once_for_distinct_paths_and_not_at_all_without_one()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        const string parent = "    parent: { path: /old, locale: en }\n";
+        var steps = Page("front") + Page("old")
+            + "  - create: landingPage\n    key: a\n    site: main\n" + parent + "    fields: { slug: a, heading: a }\n"
+            + "  - create: landingPage\n    key: b\n    site: main\n" + parent + "    fields: { slug: b, heading: b }\n";
+        (await cli.RunAsync("apply", await WriteAsync(folder, "seed.yaml", Plan(Page("front") + Page("old"))))).Ok();
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(steps));
+        (await cli.RunAsync("apply", plan)).Ok();
+        static int AliasReads(IEnumerable<string> requests) => requests.Count(r =>
+        {
+            const string entries = "/api/authoring/v1/entries/";
+            var at = r.IndexOf(entries, StringComparison.Ordinal);
+            if (at < 0)
+            {
+                return false;
+            }
+            var segment = r[(at + entries.Length)..].Split('?', ' ', '/')[0];
+            return !Guid.TryParse(Uri.UnescapeDataString(segment), out _);
+        });
+
+        cli.Requests.Clear();
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(1, AliasReads(cli.Requests));
+
+        var noPaths = await WriteAsync(folder, "no-paths.yaml", Plan(
+            Page("front") + Page("old")
+            + "  - create: landingPage\n    key: a\n    site: main\n    parent: { $key: old }\n    fields: { slug: a, heading: a }\n"
+            + "  - create: landingPage\n    key: b\n    site: main\n    parent: { $key: old }\n    fields: { slug: b, heading: b }\n"));
+        cli.Requests.Clear();
+        (await cli.RunAsync("export", "--into", noPaths)).Ok();
+        Assert.Equal(0, AliasReads(cli.Requests));
+    }
+
+    [Fact]
+    public async Task A_move_step_of_an_exported_entry_stays_only_while_its_place_is_true()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Page("old") + Page("new") + Page("child", parent: "old")
+            + "  - move: { $key: child }\n    parent: { $key: old }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        // Still where it says: the step stays, and exporting again changes nothing.
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var kept = await ReadPlanAsync(plan);
+        var keptMoves = kept["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["move"] is not null).ToList();
+        Assert.Single(keptMoves);
+        Assert.Equal("old", (string?)keptMoves[0]["parent"]!["$key"]);
+        var text = await File.ReadAllTextAsync(plan, Ct);
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(text, await File.ReadAllTextAsync(plan, Ct));
+        await NothingChangesAsync(cli, plan);
+
+        await MoveAsync(cli, Id("child"), parent: Id("new"));
+        var exported = (await cli.RunAsync("export", Id("child"), "--into", plan)).Ok();
+        Assert.Contains("/steps/4", exported.Out, StringComparison.Ordinal);
+        var moved = await ReadPlanAsync(plan);
+        Assert.DoesNotContain(moved["steps"]!.AsArray().OfType<JsonObject>(), s => s["move"] is not null);
+        var child = moved["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "child");
+        Assert.Equal("new", (string?)child["parent"]!["$key"]);
+        await NothingChangesAsync(cli, plan);
+        var (to, toFolder) = await SessionAsync(target);
+        using var toSession = to;
+        File.Copy(plan, Path.Combine(toFolder, "plan.yaml"));
+        (await to.RunAsync("apply", Path.Combine(toFolder, "plan.yaml"))).Ok();
+        Assert.Equal(new List<string> { Id("old"), Id("new") }, await ChildrenAsync(target, Id("front")));
+    }
+
+    [Fact]
+    public async Task Several_move_steps_of_one_page_leave_it_where_the_last_true_one_leaves_it()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var pages = Page("front") + Page("old") + Page("new") + Page("child", parent: "old") + Page("other", parent: "front");
+        (await cli.RunAsync("apply", await WriteAsync(folder, "seed.yaml", Plan(pages)))).Ok();
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            pages
+            + "  - move: { $key: child }\n    parent: { $key: new }\n"
+            + "  - move: { $key: child }\n    parent: { $key: old }\n"
+            + "  - move: { $key: other }\n    parent: { $key: old }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        await MoveAsync(cli, Id("other"), parent: Id("new"));
+        // child is under old, the last move step's place; the move to new is false and goes with a warning. The move of an
+        // entry the export doesn't cover stays as it was.
+        var exported = (await cli.RunAsync("export", Id("child"), "--into", plan)).Ok();
+        Assert.Contains("/steps/5", exported.Out, StringComparison.Ordinal);
+        var merged = await ReadPlanAsync(plan);
+        var moves = merged["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["move"] is not null).ToList();
+        var childMove = moves.Single(s => (string?)s["move"]!["$key"] == "child");
+        Assert.Equal("old", (string?)childMove["parent"]!["$key"]);
+        var otherMove = moves.Single(s => (string?)s["move"]!["$key"] == "other");
+        Assert.Equal("old", (string?)otherMove["parent"]!["$key"]);
+    }
+
+    [Theory]
+    [InlineData("after")]
+    [InlineData("before")]
+    public async Task A_move_step_keeps_after_and_before_only_while_the_page_is_there(string name)
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Page("aaa") + Page("bbb") + Page("ccc") + Page("child")
+            + $"  - move: {{ $key: child }}\n    parent: {{ $key: front }}\n    {name}: {{ $key: aaa }}\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var mode = name == "after";
+        // Right after aaa or right before aaa: the step says where the page is, so it stays.
+        var behind = mode ? new[] { Id("aaa"), Id("child") } : new[] { Id("child"), Id("aaa") };
+        Assert.Equal(behind, (await ChildrenAsync(host, Id("front"))).Where(id => id == Id("aaa") || id == Id("child")));
+        var kept = (await cli.RunAsync("export", Id("child"), "--into", plan)).Ok();
+        Assert.DoesNotContain("/steps/5", kept.Out, StringComparison.Ordinal);
+        Assert.Contains($"{name}: {{ $key: aaa }}", await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+        await NothingChangesAsync(cli, plan);
+
+        // Moved after ccc, it is neither right after nor right before aaa: the step goes with a warning.
+        await MoveAsync(cli, Id("child"), parent: Id("front"), after: Id("ccc"));
+        var dropped = (await cli.RunAsync("export", Id("child"), "--into", plan)).Ok();
+        Assert.Contains("/steps/5", dropped.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain($"{name}: {{ $key: aaa }}", await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_page_given_by_id_path_and_url_is_exported_once_and_an_unknown_path_answers_as_get()
+    {
+        await using var host = await SampleHost.StartAsync(new Dictionary<string, string?> { ["Aronia:Sites:main:Origin"] = "https://www.example.com" });
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        const string some = "  - create: landingPage\n    key: some\n    site: main\n    parent: { $key: front }\n    fields: { slug: some-path, heading: Some }\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(Page("front") + some));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var url = "https://www.example.com/some-path";
+        var path = "/some-path";
+
+        async Task<List<string>> ExportedIdsAsync(params string[] args)
+        {
+            var output = Directory.CreateDirectory(Path.Combine(folder, Guid.NewGuid().ToString("N"))).FullName;
+            (await cli.RunAsync(["export", .. args, "--with-refs", "-o", output])).Ok();
+            var exported = await ReadPlanAsync(Path.Combine(output, "plan.yaml"));
+            return [.. exported["steps"]!.AsArray().OfType<JsonObject>().Select(s => (string)s["id"]!)];
+        }
+        var expected = new[] { Id("front"), Id("some") }.Order(StringComparer.OrdinalIgnoreCase).ToList();
+        Assert.Equal(expected, (await ExportedIdsAsync(Id("some"))).Order(StringComparer.OrdinalIgnoreCase).ToList());
+        Assert.Equal(expected, (await ExportedIdsAsync(path)).Order(StringComparer.OrdinalIgnoreCase).ToList());
+        Assert.Equal(expected, (await ExportedIdsAsync(url)).Order(StringComparer.OrdinalIgnoreCase).ToList());
+        Assert.Equal(expected, (await ExportedIdsAsync(Id("some"), path, url, Id("some"))).Order(StringComparer.OrdinalIgnoreCase).ToList());
+
+        // Into the plan: every way updates the one step the plan has.
+        foreach (var by in new[] { Id("some"), path, url, Id("some") })
+        {
+            (await cli.RunAsync("export", by, "--with-refs", "--into", plan)).Ok();
+            var steps = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Where(s => s["create"] is not null).ToList();
+            Assert.Equal(2, steps.Count);
+            Assert.Equal(1, steps.Count(s => (string?)s["key"] == "some"));
+            Assert.DoesNotContain("id: /some-path", await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+            await NothingChangesAsync(cli, plan);
+        }
+
+        var get = await cli.RunAsync("get", "/nowhere");
+        var export = await cli.RunAsync("export", "/nowhere", "-o", Path.Combine(folder, "nowhere"));
+        Assert.Equal(get.Exit, export.Exit);
+        Assert.Equal((string?)get.Problem["code"], (string?)export.Problem["code"]);
+        Assert.Equal((string?)get.Problem["reason"], (string?)export.Problem["reason"]);
+        Assert.Equal((string?)get.Problem["message"], (string?)export.Problem["message"]);
+        var into = await cli.RunAsync("export", "/nowhere", "--into", plan);
+        Assert.Equal((string?)get.Problem["reason"], (string?)into.Problem["reason"]);
+        Assert.Equal((string?)get.Problem["message"], (string?)into.Problem["message"]);
+    }
+
+    [Fact]
+    public async Task Exporting_an_unpublished_asset_says_so_and_names_its_blob()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            "  - create: image\n    key: draft\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Draft }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        await ConfirmedAsync(cli, "unpublish", Id("draft"));
+        var export = (await cli.RunAsync("export", Id("draft"), "--into", plan)).Ok();
+        var warning = Assert.Single(export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!), w => w.Contains("isn't published", StringComparison.Ordinal));
+        Assert.Contains(Id("draft"), warning, StringComparison.Ordinal);
+        var merged = await ReadPlanAsync(plan);
+        var blob = merged["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "draft")["fields"]!["blob"]!;
+        Assert.Equal(Sha(Convert.FromBase64String(Png)), (string?)blob["sha256"]);
+    }
+
+    [Fact]
+    public async Task A_restricted_assets_file_that_isnt_served_says_why()
+    {
+        foreach (var (status, detail) in new[]
+        {
+            (System.Net.HttpStatusCode.Forbidden, "The actor isn't allowed to read this file."),
+            (System.Net.HttpStatusCode.NotFound, "The blob 6b7fa434f92a's file is missing from the blob store."),
+        })
+        {
+            await using var host = await SampleHost.StartAsync();
+            var (cli, folder) = await SessionAsync(host);
+            using var session = cli;
+            var plan = await WriteAsync(folder, "plan.yaml", Plan(
+                "  - create: image\n    key: closed\n    visibility: [members]\n    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Closed }\n"));
+            (await cli.RunAsync("apply", plan)).Ok();
+            cli.WrapHandler = inner => new RefusingUploads(inner, status, detail);
+            var export = await cli.RunAsync("export", Id("closed"), "--into", plan);
+            Assert.True(export.Exit == 0, export.Out + export.Error);
+            var warning = export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!).Single(w => w.Contains(Id("closed"), StringComparison.Ordinal));
+            Assert.Contains(detail, warning, StringComparison.Ordinal);
+            Assert.DoesNotContain("isn't published", warning, StringComparison.Ordinal);
+            var blob = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "closed")["fields"]!["blob"]!;
+            Assert.Equal(Sha(Convert.FromBase64String(Png)), (string?)blob["sha256"]);
+        }
+    }
+
+    private sealed class RefusingUploads(HttpMessageHandler inner, System.Net.HttpStatusCode status, string detail) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get && request.RequestUri?.AbsolutePath.Contains("/uploads/", StringComparison.Ordinal) == true
+                && request.RequestUri.AbsolutePath.EndsWith("/file", StringComparison.Ordinal))
+            {
+                var problem = new JsonObject
+                {
+                    ["code"] = status == System.Net.HttpStatusCode.Forbidden ? "refused" : "not_found",
+                    ["reason"] = status == System.Net.HttpStatusCode.Forbidden ? "missingPermission" : "asset",
+                    ["detail"] = detail,
+                };
+                return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(problem.ToJsonString(), Encoding.UTF8, "application/json") });
+            }
+            return base.SendAsync(request, cancellationToken);
+        }
     }
 
     [Fact]

@@ -255,9 +255,26 @@ internal static class SyncCommands
                 var sha = (string)blob!["sha256"]!;
                 var name = (string?)blob["name"] ?? "file";
                 var path = Path.Combine(folder, sha[..12] + "-" + Path.GetFileName(name));
-                if (!await PlanExport.DownloadAsync(local, (string)blob["asset"]!, name, sha, path, ct).ConfigureAwait(false))
+                var asset = (string)blob["asset"]!;
+                var download = await PlanExport.DownloadFileAsync(local, asset, name, sha, path, ct, signedIn: true).ConfigureAwait(false);
+                if (!download.Saved)
                 {
-                    throw new CliProblemException(new CliProblem("not_found", "asset", $"The file of the asset {blob["asset"]} ({sha[..12]}…) couldn't be read here to push it."));
+                    // One way for every file: the Authoring API (uploads.file, content:read), which serves restricted and
+                    // unpublished assets alike and names no signed URL. Say what stopped it.
+                    var problem = download.Problem;
+                    var what = $"The file of the asset {asset} ({sha[..12]}…)";
+                    throw problem switch
+                    {
+                        { Code: "refused" or "unauthenticated" } => new CliProblemException(new CliProblem(problem.Code, "asset",
+                            $"{what} can't be read here to push it: the token here may not read files ({problem.Message})",
+                            Hint: $"Sign in to this environment as a user who may read files ({Invocation.Prefix} login --env {local.Name}), or push from an environment whose user can.")),
+                        { Code: "not_found" } => new CliProblemException(new CliProblem("not_found", "asset",
+                            $"{what} is gone here, so it can't be pushed: {problem.Message}",
+                            Hint: problem.Hint)),
+                        _ => new CliProblemException(new CliProblem(problem?.Code ?? "unavailable", "asset",
+                            $"{what} couldn't be read here to push it: {problem?.Message ?? $"the host answered HTTP {download.Status}"}",
+                            Hint: problem?.Hint)),
+                    };
                 }
                 await PlanAssets.EnsureUploadedAsync(target, path, ct).ConfigureAwait(false);
             }

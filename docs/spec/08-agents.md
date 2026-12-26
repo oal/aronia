@@ -660,7 +660,7 @@ publish: true
   [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (the entry's own
   `visibility` where it isn't public, its default locale's fields, reference
   stubs as ids, computed fields left out; with `--published-at`, when a published entry first published, the
-  earliest of its locales' `firstPublishedAt`, as the step's `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). Entries that aren't tree pages come first,
+  earliest of its locales' `firstPublishedAt`, as the step's `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). A reference is an id, a path or a URL (`aronia get`), and the same page named in several ways or twice is exported once. Entries that aren't tree pages come first,
   referenced ones before the entries that refer to them where the references allow it. Then come the tree pages,
   parents before children and siblings in the shared tree's order, published or not (`sites.tree`). Applying the export
   recreates that order, and a reference to a later step is fine (a cycle, such as a
@@ -677,14 +677,22 @@ publish: true
   seed), so edits made elsewhere (the CLI, MCP, the admin) flow back into it; the same selection options apply, and
   without them everything is exported. Each exported entry's steps are written again from what it is now, in the
   plan's style: its create step keeps the plan's key (and its `publishedAt`, unless `--published-at` writes it again;
-  its `after` and `before` while the page is still right after or before that one), and gets the entry's own
-  `visibility` (`[public]` where the plan gave one and the entry has none). An asset the plan makes with `$asset` has no
+  its `after` and `before` while the page is still right after or before that one; a parent named by its `path` while
+  the path still leads to the page's parent, resolved as applying resolves it, in the step's site and locale; a path
+  that leads nowhere or to an unpublished page isn't the same place, and the parent is written by its key or id),
+  and gets the entry's own `visibility` (`[public]` where the plan gave one and the entry has none). A `move` step of
+  an exported entry stays while its `parent`, `after` and `before` all hold (by `$key`, id or path); otherwise it goes
+  with a warning naming its step (`/steps/3`), since the create step says where the page is. A move step of an entry
+  the export doesn't cover stays. An asset the plan makes with `$asset` has no
   create step, so its visibility goes on a `set` step of its own (when an exported entry refers to the asset, or the
   selection names or finds it; one the host can't read keeps what the plan says, with a warning). A `set` step
   about such an asset goes, with a warning, when no step makes or
-  uses it any more. What the plan says in such an asset's other fields (its `alt`, say) stays as written. References to the
+  uses it any more. Each `$asset` value stays as its own step and field wrote it, with its reference form (`@files/…`,
+  a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A value that moved to another field, or a new
+  reference to the asset in an exported entry, gets the first `$asset` value the plan wrote for that asset, in step
+  order. References to the
   plan's entries are `{ $key }`, an asset the
-  plan names with `$asset` keeps that value (matched by the file's hash), and rich text is Markdown when it reads back
+  plan names with `$asset` keeps that value, and rich text is Markdown when it reads back
   as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the
   CLI compiles in with the parser and checks against the shared fixtures; internal links as key links,
   `aronia:$key` (with their anchor when they have one), to an entry the plan has a key for (new entries' keys included),
@@ -751,7 +759,8 @@ publish: true
   value's place. A file path sent to the API itself is `usage`/`notSupported`. A blob field takes `{ $blob:
   "@files/hero.jpg", focalPoint? }` the same way (the CLI turns it into `{ sha256, name, focalPoint }`); `aronia export`
   saves each published asset's file under `files/` and writes it so (an unpublished asset keeps its `sha256`, with a
-  warning that the target needs the blob). A restricted asset's file is read from the Authoring API (`uploads.file`). A file that stops coming (nothing for a minute, or a connection that ends) fails the
+  warning that the target needs the blob; a file the token can't read or the host no longer has says why it wasn't
+  exported). A restricted asset's file is read from the Authoring API (`uploads.file`). A file that stops coming (nothing for a minute, or a connection that ends) fails the
   export and leaves no part of it behind; how long a whole file takes has no limit.
 
 ### Typed plans in C#

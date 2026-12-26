@@ -39,12 +39,27 @@ internal static class PlanExport
         IReadOnlySet<string>? skip, bool publishedAt, CancellationToken ct)
     {
         var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
-        var queue = new Queue<string>(refs);
+        var queue = new Queue<string>();
+        var queued = new HashSet<string>(StringComparer.Ordinal);
+        void Enqueue(string value)
+        {
+            if (queued.Add(value))
+            {
+                queue.Enqueue(value);
+            }
+        }
         if (refs.Count == 0)
         {
             foreach (var id in await FindAsync(connection, types, site, ct).ConfigureAwait(false))
             {
-                queue.Enqueue(id);
+                Enqueue(id);
+            }
+        }
+        else
+        {
+            foreach (var reference in refs)
+            {
+                Enqueue(reference);
             }
         }
         var exported = new Dictionary<string, Exported>(StringComparer.OrdinalIgnoreCase);
@@ -53,7 +68,16 @@ internal static class PlanExport
         var order = new List<string>();
         while (queue.Count > 0)
         {
-            var id = queue.Dequeue();
+            var asked = queue.Dequeue();
+            // A skipped asset made by the plan is named by its id from entries.find, and needn't be read.
+            if (skip?.Contains(asked) == true)
+            {
+                skipped.Add(asked);
+                continue;
+            }
+            var first = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = asked }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+            // A path or URL resolves to the page's id: the same page named twice, or as several, comes out once.
+            var id = (string)first["id"]!;
             if (exported.ContainsKey(id))
             {
                 continue;
@@ -63,7 +87,6 @@ internal static class PlanExport
                 skipped.Add(id);
                 continue;
             }
-            var first = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
             var type = FieldValues.Type(schema, (string)first["type"]!);
             var computed = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
             var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -109,14 +132,24 @@ internal static class PlanExport
                 // The file goes beside the plan (when the asset is published, so the Query API serves it).
                 var name = (string?)blob["name"] ?? "file";
                 var file = $"files/{sha[..8]}-{LocalName(name)}";
-                if (await DownloadAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: IsRestricted(first)).ConfigureAwait(false))
+                var download = await DownloadFileAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct, signedIn: IsRestricted(first)).ConfigureAwait(false);
+                if (download.Saved)
                 {
                     create["fields"]!["blob"] = new JsonObject { ["$blob"] = "@" + file, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
                 }
                 else
                 {
                     create["fields"]!["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
-                    connection.Output.Warnings.Add($"The asset {first["id"]} isn't published, so its file wasn't exported; the plan names its blob ({sha[..12]}…), which the target must have.");
+                    var status = (string?)first["sys"]?["status"];
+                    var problem = download.Problem;
+                    var why = status == "unpublished"
+                        ? $"The asset {first["id"]} isn't published, so its file wasn't exported"
+                        : problem is { Code: "refused" or "unauthenticated" }
+                            ? $"The file of the asset {first["id"]} wasn't exported: the token here can't read it ({problem.Message})"
+                            : problem?.Message is { Length: > 0 } message
+                                ? $"The file of the asset {first["id"]} wasn't exported: {message}"
+                                : $"The file of the asset {first["id"]} wasn't exported: the host didn't serve it";
+                    connection.Output.Warnings.Add($"{why}; the plan names its blob ({sha[..12]}…), which the target must have.");
                 }
             }
             var steps = new List<JsonObject> { create };
@@ -144,7 +177,7 @@ internal static class PlanExport
             {
                 foreach (var reference in parentId is null ? references : references.Append(parentId))
                 {
-                    queue.Enqueue(reference);
+                    Enqueue(reference);
                 }
             }
         }
@@ -270,23 +303,39 @@ internal static class PlanExport
     private static bool IsRestricted(JsonNode read) =>
         (string?)read["sys"]?["status"] != "unpublished" && read["sys"]?["effectiveVisibility"] is JsonArray { Count: > 0 };
 
+    /// <summary>A file download's outcome: saved, or why the host didn't give it (its status and problem).</summary>
+    internal sealed record FileDownload(bool Saved, int Status, CliProblem? Problem);
+
     /// <summary>
     /// Saves a published asset's file from the Query API (no token needed), or, with <paramref name="signedIn"/>, the uploaded
-    /// file from the Authoring API (<c>uploads.file</c>), which a restricted asset needs; false when it isn't served. A file that stops coming
-    /// (nothing for <see cref="CliContext.DownloadIdleTimeout"/>, or a connection that ends) is a problem, and leaves what was at
-    /// <paramref name="path"/> as it was: the file gets its name once it is whole.
+    /// file from the Authoring API (<c>uploads.file</c>), which a restricted or unpublished asset needs; false when it isn't served.
+    /// A file that stops coming (nothing for <see cref="CliContext.DownloadIdleTimeout"/>, or a connection that ends) is a
+    /// problem, and leaves what was at <paramref name="path"/> as it was: the file gets its name once it is whole.
     /// </summary>
-    internal static async Task<bool> DownloadAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct, bool signedIn = false)
+    internal static async Task<bool> DownloadAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct, bool signedIn = false) =>
+        (await DownloadFileAsync(connection, asset, name, sha, path, ct, signedIn).ConfigureAwait(false)).Saved;
+
+    /// <summary>As <see cref="DownloadAsync"/>, saying why a file wasn't served.</summary>
+    internal static async Task<FileDownload> DownloadFileAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct, bool signedIn = false)
     {
+        Uri? url = null;
         try
         {
-            using var http = new HttpClient(connection.Context.CreateHttpHandler(), disposeHandler: true) { BaseAddress = connection.BaseUrl, Timeout = TimeSpan.FromMinutes(5) };
+            if (signedIn && connection.Client.Token is null)
+            {
+                await connection.SignInAsync(ct).ConfigureAwait(false);
+            }
+            using var http = signedIn ? null : new HttpClient(connection.Context.CreateHttpHandler(), disposeHandler: true) { BaseAddress = connection.BaseUrl, Timeout = TimeSpan.FromMinutes(5) };
             using var response = signedIn
                 ? await connection.Client.OpenFileAsync($"api/authoring/v1/uploads/{sha}/file", ct).ConfigureAwait(false)
-                : await http.GetAsync(new Uri($"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}?v={sha[..12]}", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                : await http!.GetAsync(new Uri($"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}?v={sha[..12]}", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            url = signedIn
+                ? new Uri(connection.BaseUrl, $"api/authoring/v1/uploads/{sha}/file")
+                : new Uri(connection.BaseUrl, $"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}?v={sha[..12]}");
             if (!response.IsSuccessStatusCode)
             {
-                return false;
+                var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                return new FileDownload(false, (int)response.StatusCode, HostClient.FromServerProblem((int)response.StatusCode, body, HttpMethod.Get, url));
             }
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var partial = $"{path}.{Guid.NewGuid():N}.part";
@@ -302,11 +351,13 @@ internal static class PlanExport
             {
                 File.Delete(partial);
             }
-            return true;
+            return new FileDownload(true, (int)response.StatusCode, null);
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException e)
         {
-            return false;
+            return new FileDownload(false, 0, new CliProblem("unavailable", "unreachable",
+                $"Can't read the file of the asset {asset} ({sha[..12]}…) from {connection.BaseUrl.GetLeftPart(UriPartial.Authority)}: {e.Message}.",
+                Hint: "Check that the host is running and that the environment's URL in aronia.json points at it."));
         }
     }
 

@@ -356,7 +356,7 @@ internal static class PlanCommands
 
     private static Command Export(CliContext context, Func<CliOutput> output)
     {
-        var refs = new Argument<string[]>("ref") { Description = "Entries to export by id (leave out to export by --type, or everything).", Arity = ArgumentArity.ZeroOrMore };
+        var refs = new Argument<string[]>("ref") { Description = "Entries to export by id, path (/news/hello) or URL (leave out to export by --type, or everything).", Arity = ArgumentArity.ZeroOrMore };
         var types = new Option<string[]>("--type") { Description = "Export every entry of this type (repeat it).", HelpName = "type", AllowMultipleArgumentsPerToken = true };
         var site = new Option<string?>("--site") { Description = "Only entries of this site.", HelpName = "site" };
         var withRefs = new Option<bool>("--with-refs") { Description = "Add the entries the exported ones reference, and theirs." };
@@ -370,7 +370,7 @@ internal static class PlanCommands
         {
             Description = "Give each published entry's create step the time it was first published (publishedAt), so applying the plan elsewhere keeps it (that needs the permission content.backdate there). With --into, steps that give one keep it either way.",
         };
-        var command = new Command("export", "Export entries as a plan folder (plan.yaml, and published assets' files in files/): steps that create each entry by id with its visibility and its fields per locale, ready for aronia apply in any environment (a plan with a visibility needs the permission content.visibility there). With --into, write them into an existing plan instead.")
+        var command = new Command("export", "Export entries as a plan folder (plan.yaml, and published assets' files in files/): name entries by id, path or URL; each becomes a step that creates it by id with its visibility and its fields per locale, ready for aronia apply in any environment (a plan with a visibility needs the permission content.visibility there). With --into, write them into an existing plan instead.")
         {
             refs, types, site, withRefs, publishedAt, outDir, into,
         };
