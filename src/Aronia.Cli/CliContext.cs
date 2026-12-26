@@ -24,6 +24,13 @@ internal sealed class CliContext
     /// <summary>Standard input: a plan or an operation's input piped in, or a confirmation typed at a prompt.</summary>
     public TextReader In { get; init; } = TextReader.Null;
 
+    /// <summary>
+    /// Reads a typed line, giving up when cancelled. A console read can't be interrupted, so it is left waiting on its
+    /// thread. <c>aronia dev</c> needs this: nothing else ends it after one Ctrl+C.
+    /// </summary>
+    public Task<string?> ReadAnswerAsync(CancellationToken cancellationToken) =>
+        Task.Run(In.ReadLine, cancellationToken).WaitAsync(cancellationToken);
+
     /// <summary>True when a person can answer a prompt: stdin and stdout are terminals.</summary>
     public bool IsInteractive { get; init; }
 

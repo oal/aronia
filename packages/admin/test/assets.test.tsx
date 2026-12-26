@@ -568,11 +568,15 @@ function articleEntry(fields: { [key: string]: Json } = { heading: "Lakes", hero
 }
 
 function pickerHost(more: Handler = () => undefined) {
+  const base = pickerBase();
+  return host(async (call): Promise<Answer> => (await more(call)) ?? (await base(call)));
+}
+
+/** An article's editor, with an image field and a gallery. */
+function pickerBase(): Handler {
   let fields: { [key: string]: Json } = { heading: "Lakes", hero: null, gallery: [] };
   let revision = 1;
-  return host(async (call): Promise<Answer> => {
-    const answer = await more(call);
-    if (answer) return answer;
+  return async (call): Promise<Answer> => {
     const path = pathOf(call);
     if (path === `${BASE}/entries/${ARTICLE}` && call.method === "GET") return { status: 200, body: articleEntry(fields, revision) };
     if (path === `${BASE}/entries/${ARTICLE}` && call.method === "PATCH") {
@@ -583,7 +587,7 @@ function pickerHost(more: Handler = () => undefined) {
     if (path === `${BASE}/entries/${ARTICLE}/leases/release`) return { status: 200, body: { released: true } };
     if (path === `${BASE}/entries/${ARTICLE}/events`) return { status: 200, body: { items: [], next: null } };
     return undefined;
-  });
+  };
 }
 
 describe("the asset picker", () => {
@@ -621,5 +625,201 @@ describe("the asset picker", () => {
     await waitFor(() => expect(h.calls.some((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/${ARTICLE}`)).toBe(true));
     const patch = h.calls.filter((c) => c.method === "PATCH").at(-1)!.body as { set: { [key: string]: Json } };
     expect(patch.set["hero"]).toEqual({ id: made(1), type: "image" });
+  });
+});
+
+// An asset type limited to some sites ([AllowedIn]) can't be shared, so its upload names one (#734): the only possible
+// site, else the one the person is on, else the admin asks.
+function sitedHost(allowed: string[], more: Handler = () => undefined, base: Handler = () => undefined) {
+  const sited: Json = {
+    ...(manifest as { [key: string]: Json }),
+    types: (manifest as { types: { [key: string]: Json }[] }).types.map((t) => (t["key"] === "image" ? { ...t, allowedSites: allowed } : t)),
+  };
+  const sites: Json = ["main", "docs", "blog"].map((id) => ({ id, locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: id, labels: { en: id[0]!.toUpperCase() + id.slice(1) } }));
+  const h = host(async (call): Promise<Answer> => {
+    const answer = (await more(call)) ?? (await base(call));
+    if (answer) return answer;
+    const path = pathOf(call);
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, sites: ["main", "docs", "blog"].map((site) => ({ site, types: [] })) }) };
+    if (path === `${BASE}/sites`) return { status: 200, body: { items: sites } };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: sited } };
+    if (path === `${BASE}/uploads` && call.method === "POST") return { status: 201, body: stored(call.file!, "image/jpeg", "11".repeat(32)) };
+    return undefined;
+  });
+  return h;
+}
+
+const creates = (h: ReturnType<typeof fakeHost>) => h.calls.filter((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST").map((c) => (c.body as { site?: string }).site ?? null);
+
+async function uploadTo(h: ReturnType<typeof fakeHost>, ...names: string[]) {
+  renderAt("/admin/assets", h);
+  await screen.findByTestId("asset-grid");
+  fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: names.map((n) => new File(["x"], n, { type: "image/jpeg" })) } });
+}
+
+describe("uploads of an asset type limited to sites", () => {
+  it("sends the type's only possible site from the media library", async () => {
+    const h = sitedHost(["docs"]);
+    await uploadTo(h, "a.jpg");
+    await waitFor(() => expect(creates(h)).toEqual(["docs"]));
+  });
+
+  it("sends the switcher's site when it is one of several possible", async () => {
+    sessionStorage.setItem("aronia:site", "docs");
+    const h = sitedHost(["main", "docs"]);
+    await uploadTo(h, "a.jpg");
+    await waitFor(() => expect(creates(h)).toEqual(["docs"]));
+  });
+
+  it("asks under All sites, whichever site the switcher was on last", async () => {
+    sessionStorage.setItem("aronia:site", "*");
+    const h = sitedHost(["main", "docs"]);
+    await uploadTo(h, "a.jpg");
+    await screen.findByTestId("upload-site");
+    expect(creates(h)).toEqual([]);
+  });
+
+  it("asks once for files that could go to several sites, and sends the answer for each", async () => {
+    const h = sitedHost(["docs", "blog"]);
+    await uploadTo(h, "a.jpg", "b.jpg");
+    const question = await screen.findByTestId("upload-site");
+    await waitFor(() => expect(within(question).getByRole("button", { name: "Add 2 files" })).toBeTruthy());
+    expect(creates(h)).toEqual([]);
+    fireEvent.click(within(question).getByRole("button", { name: /Site/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Blog" }));
+    fireEvent.click(within(question).getByRole("button", { name: "Add 2 files" }));
+    await waitFor(() => expect(creates(h)).toEqual(["blog", "blog"]));
+    expect(screen.queryByTestId("upload-site")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("cancels a file that waits for its site, and makes no asset for it", async () => {
+    const h = sitedHost(["docs", "blog"]);
+    await uploadTo(h, "a.jpg");
+    await screen.findByTestId("upload-site");
+    fireEvent.click(screen.getByTestId("upload-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("upload-site")).toBeNull());
+    expect(creates(h)).toEqual([]);
+  });
+
+  it("sends the only possible site for an upload in place on a shared entry", async () => {
+    const h = sitedHost(["docs"], () => undefined, pickerBase());
+    renderAt(`/admin/entries/${ARTICLE}`, h);
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    fireEvent.change(field.querySelector('input[type="file"]')!, { target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] } });
+    await waitFor(() => expect(creates(h)).toEqual(["docs"]));
+  });
+
+  it("asks in place when several sites are possible on a shared entry", async () => {
+    const h = sitedHost(["docs", "blog"], () => undefined, pickerBase());
+    renderAt(`/admin/entries/${ARTICLE}`, h);
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    fireEvent.change(field.querySelector('input[type="file"]')!, { target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] } });
+    const question = await within(field).findByTestId("upload-site");
+    expect(creates(h)).toEqual([]);
+    fireEvent.click(within(question).getByRole("button", { name: "Add 1 file" }));
+    await waitFor(() => expect(creates(h)).toEqual(["docs"]));
+  });
+});
+
+describe("an upload in an asset field that asks for its site", () => {
+  const choose = async (field: HTMLElement, tile: RegExp) => {
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
+    const grid = await within(await screen.findByTestId("entry-picker")).findByTestId("picker-grid");
+    fireEvent.click(within(grid).getByRole("button", { name: tile }));
+    await waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
+  };
+  const pick = (field: HTMLElement) => fireEvent.change(field.querySelector('input[type="file"]')!, { target: { files: [new File(["x"], "face.jpg", { type: "image/jpeg" })] } });
+  const heroes = (h: ReturnType<typeof fakeHost>) => h.calls.filter((c) => c.method === "PATCH").map((c) => (c.body as { set?: { hero?: { id: string } | null } }).set).filter((set) => set && "hero" in set).map((set) => set!.hero?.id ?? null);
+  const open = async (more: Handler = () => undefined, base = pickerBase()) => {
+    const h = sitedHost(["docs", "blog"], more, base);
+    renderAt(`/admin/entries/${ARTICLE}`, h);
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    return { h, field };
+  };
+
+  it("names the file and can be cancelled, and keeps the focus in the field", async () => {
+    const { h, field } = await open();
+    pick(field);
+    const question = await within(field).findByTestId("upload-site");
+    expect(question.textContent).toContain("Choose a site for face.jpg.");
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel uploading face.jpg" }));
+    expect(within(field).queryByTestId("upload-site")).toBeNull();
+    expect(field.contains(document.activeElement)).toBe(true);
+    expect(creates(h)).toEqual([]);
+  });
+
+  it("keeps the focus in the field after the answer", async () => {
+    const { h, field } = await open();
+    pick(field);
+    fireEvent.click(within(await within(field).findByTestId("upload-site")).getByRole("button", { name: "Add 1 file" }));
+    await waitFor(() => expect(creates(h)).toEqual(["docs"]));
+    await waitFor(() => expect(heroes(h)).toEqual([made(1)]));
+    expect(field.contains(document.activeElement)).toBe(true);
+  });
+
+  it("drops the waiting file when another is chosen from the library", async () => {
+    const { h, field } = await open();
+    pick(field);
+    await within(field).findByTestId("upload-site");
+    await choose(field, /A lake at dawn/);
+    expect(within(field).queryByTestId("upload-site")).toBeNull();
+    await waitFor(() => expect(heroes(h)).toEqual([A1]));
+    expect(creates(h)).toEqual([]);
+  });
+
+  it("drops the waiting file when the field's picture is removed", async () => {
+    const { h, field } = await open();
+    await choose(field, /A lake at dawn/);
+    pick(field);
+    await within(field).findByTestId("upload-site");
+    fireEvent.click(within(field).getByRole("button", { name: "Remove" }));
+    expect(within(field).queryByTestId("upload-site")).toBeNull();
+    expect(creates(h)).toEqual([]);
+  });
+
+  it("drops the waiting file when someone else's save changes the field", async () => {
+    const theirs = articleEntry({ heading: "Lakes of the north", hero: { id: A3, type: "image" }, gallery: [] }, 3);
+    const { h, field } = await open((call) =>
+      call.method === "PATCH" && pathOf(call) === `${BASE}/entries/${ARTICLE}` ? { status: 200, body: { entry: theirs, warnings: [] } } : undefined,
+    );
+    pick(field);
+    await within(field).findByTestId("upload-site");
+    fireEvent.change(screen.getByRole("textbox", { name: /^Heading/ }), { target: { value: "Lakes of the north" } });
+    fireEvent.blur(screen.getByRole("textbox", { name: /^Heading/ }));
+    await waitFor(() => expect(within(field).queryByTestId("upload-site")).toBeNull(), { timeout: 3000 });
+    expect(creates(h)).toEqual([]);
+  });
+});
+
+describe("the library's site question", () => {
+  it("moves the focus to the upload list after Cancel and after Add", async () => {
+    const h = sitedHost(["docs", "blog"]);
+    await uploadTo(h, "a.jpg");
+    await screen.findByTestId("upload-site");
+    fireEvent.click(screen.getByTestId("upload-cancel"));
+    expect(document.activeElement).toBe(screen.getByTestId("upload-list"));
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: [new File(["x"], "b.jpg", { type: "image/jpeg" })] } });
+    fireEvent.click(within(await screen.findByTestId("upload-site")).getByRole("button", { name: "Add 1 file" }));
+    expect(document.activeElement).toBe(screen.getByTestId("upload-list"));
+  });
+
+  it("makes three asset entries at a time after one answer for many files", async () => {
+    const answers: (() => void)[] = [];
+    const h = sitedHost(["docs", "blog"], (call) =>
+      pathOf(call) === `${BASE}/entries` && call.method === "POST"
+        ? new Promise<Answer>((resolve) => answers.push(() => resolve({ status: 201, body: created(made(answers.length), "image", null) })))
+        : undefined,
+    );
+    await uploadTo(h, "a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg");
+    const add = await screen.findByRole("button", { name: "Add 5 files" });
+    fireEvent.click(add);
+    await waitFor(() => expect(creates(h)).toHaveLength(3));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(creates(h)).toHaveLength(3);
+    await act(async () => answers.splice(0).forEach((answer) => answer()));
+    await waitFor(() => expect(creates(h)).toHaveLength(5));
+    await act(async () => answers.splice(0).forEach((answer) => answer()));
   });
 });

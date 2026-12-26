@@ -27,6 +27,15 @@ export interface AroniaLocals<S extends SchemaShape> {
   /** The request's tag collector: every read through `client` adds its cache tags. */
   tags: TagCollector & { readonly tags: readonly string[] };
   /**
+   * Limits how long any shared cache may keep this page, in seconds (docs/spec/07-frontend.md#cache-limits). The
+   * shortest limit set by the page, its layout or any component wins; it caps the site's `cacheControl`, never
+   * lengthens it, and `private` and `no-store` win over it. Zero, a negative number and less than a second mean
+   * `no-store`. In development the answer's
+   * `X-Aronia-Cache-Limit` names the limit and what set it. A prerendered page is a file, which no limit reaches: the
+   * build warns.
+   */
+  cacheAtMost: (seconds: number, by?: string) => void;
+  /**
    * Headers the page adds to its response, which the middleware applies: `resolvePage` adds `Vary: Host` on a site with
    * a host per locale, and `Cache-Control: no-store` for a host that is no origin of the site.
    */

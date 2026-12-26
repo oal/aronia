@@ -53,7 +53,7 @@ const manifest: Json = {
     page("story", "Story", { parentTypes: ["news"], leaf: true }),
     { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
     { key: "settings", kind: "entry", name: "Site settings", label: "Site settings", singleton: true, fields: [{ key: "name", kind: "text", label: "Name" }] },
-    { key: "menu", kind: "entry", name: "Menu", label: "Menu", singleton: true, singletonKey: "key", localized: true, titleField: "key", fields: [{ key: "key", kind: "text", label: "Key", required: true }] },
+    { key: "menu", kind: "entry", name: "Menu", label: "Menu", singleton: true, singletonKey: "key", localized: true, titleField: "key", fields: [{ key: "key", kind: "text", label: "Key", required: true, localized: true }] },
     { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt" }] },
     { key: "hero", kind: "component", name: "Hero", label: "Hero", fields: [] },
   ],
@@ -926,6 +926,48 @@ describe("a type's list", () => {
       return undefined;
     });
     renderAt("/admin/content/types/note", h);
+    await screen.findByRole("heading", { level: 1, name: "Note" });
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    const step = await screen.findByTestId("create-step");
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Hei" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "note", locale: "nb", target: "shared", fields: { title: "Hei" } }),
+    );
+  });
+
+  it("creates a type where only some fields are localized in the list's language", async () => {
+    sessionStorage.setItem("aronia:site", "docs");
+    const withNote: Json = {
+      ...manifest,
+      types: [
+        ...(manifest["types"] as Json[]),
+        {
+          key: "note",
+          kind: "entry",
+          name: "Note",
+          label: "Note",
+          titleField: "title",
+          fields: [
+            { key: "title", kind: "text", label: "Title", required: true },
+            { key: "bio", kind: "text", label: "Bio", nullable: true, localized: true },
+          ],
+        },
+      ],
+    };
+    const sites: Json = [
+      { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main" } },
+      { id: "docs", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs", labels: { en: "Docs" } },
+    ];
+    const h = host((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, sites: [{ site: "main", types: [] }, { site: "docs", types: [] }] }) };
+      if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: withNote } };
+      if (path === `${BASE}/sites`) return { status: 200, body: { items: sites } };
+      if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: writeResult("0195f3b0-0000-7000-8000-0000000000ef", "note") };
+      return undefined;
+    });
+    renderAt("/admin/content/types/note?locale=nb", h);
     await screen.findByRole("heading", { level: 1, name: "Note" });
     fireEvent.click(screen.getByRole("button", { name: "New" }));
     const step = await screen.findByTestId("create-step");

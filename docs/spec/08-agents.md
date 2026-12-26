@@ -232,6 +232,14 @@ its own and running it again is the retry), and `env status|adopt` (the database
   an agent. Every write result says which target it used.
   A command that reads an entry before writing it (`set`) reads it in the same layer it writes to, so entries created in
   a changeset can be edited there.
+  `get`, `history` and `refs` default the same way: the current target, else an agent's own changeset, with
+  `--changeset <id>` to name another and `--shared` for the shared draft. `get` reads a changeset's view only for an entry
+  the changeset changes or created. Any other entry, and every entry once the target is published or abandoned, reads as
+  the shared draft does. `history` asks by the entry's id, which lists every layer's versions, and asks in the changeset
+  only for an entry that exists nowhere else. A published version (`--version`, `id@version`) is read as published.
+  `meta.changeset` names the changeset read. `cs diff` follows the same default for which changeset it diffs, and
+  `checkpoint` writes where `set` does. `tree`, `find`, `search` and `redirects ls|check` don't default to a changeset: they read one only when
+  `--changeset` names it.
   The `cs` commands that take a changeset act on the current target when none is named, and for an agent (by the
   host's actor for the token) without one on its own open changeset (`cs show`, `cs publish`, `cs preview`, …);
   `cs list` is `cs ls`.
@@ -260,8 +268,8 @@ the page as published:
 ```sh aronia-test
 aronia cs new "About page rewrite" --use                              # => CS=$.data.id
 aronia set 5d4d1f01-2ed0-5323-bf20-4df46f54f831 heading="About the workshop"   # expect "changeset"
-aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect "About Halvard"
-aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading --changeset $CS   # expect About the workshop
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading --shared   # expect "About Halvard"
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect About the workshop
 aronia cs publish --dry-run                                           # => CONFIRM=$.meta.confirmToken
 aronia cs publish $CS --confirm $CONFIRM
 aronia cs use shared

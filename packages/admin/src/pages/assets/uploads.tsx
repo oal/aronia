@@ -11,19 +11,21 @@ import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { describeProblem } from "../../api.js";
-import { useApp } from "../../app.js";
+import { useApp, useSite } from "../../app.js";
 import { createAssetEntry } from "../../components/assets.js";
 import { Icon } from "../../components/icons.js";
-import { Button } from "../../components/ui.js";
+import { Button, SelectField } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { sizeText } from "../../model/assets.js";
+import { uploadTarget, type CreationPlace } from "../../model/create.js";
 import type { FormModel } from "../../model/form.js";
+import { siteLabelOf } from "../../model/site.js";
 
-export type UploadState = "waiting" | "uploading" | "creating" | "done" | "refused" | "cancelled";
+export type UploadState = "waiting" | "uploading" | "asking" | "creating" | "done" | "refused" | "cancelled";
 
-/** Whether a file is still on its way (cancellable while it waits or uploads; making its entry can't be stopped). */
+/** Whether a file is still on its way (cancellable while it waits, uploads or waits for its site; making its entry can't be stopped). */
 export function isActive(state: UploadState): boolean {
-  return state === "waiting" || state === "uploading" || state === "creating";
+  return state === "waiting" || state === "uploading" || state === "asking" || state === "creating";
 }
 
 export interface UploadItem {
@@ -35,6 +37,8 @@ export interface UploadItem {
   state: UploadState;
   /** Why the core refused the file (its detail and hint), when it did. */
   problem: { message: string; hint: string | null } | null;
+  /** The sites it may go to, while the person is asked which. */
+  sites?: readonly string[];
   /** The asset entry made for it. */
   entry: { id: string; type: string; title: string | null } | null;
 }
@@ -48,32 +52,35 @@ let counter = 0;
 export function useUploadQueue({
   model,
   candidates,
-  site = null,
-  locale,
+  place,
   changeset,
   onCreated,
 }: {
   model: FormModel;
   /** The asset types a file may go into (type keys). */
   candidates: readonly string[];
-  site?: string | null;
-  locale: string | null;
+  /** Where the files are uploaded from: creationTarget's rule chooses their site and locale. */
+  place: CreationPlace;
   changeset: string | null;
   onCreated?: (entry: { id: string; type: string; title: string | null }) => void;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api, upload } = useApp();
+  const { sites, ready } = useSite();
   const [items, setItems] = useState<UploadItem[]>([]);
   const [announcement, setAnnouncement] = useState("");
-  const waiting = useRef<{ key: string; file: File }[]>([]);
+  // Files to upload, and (with `chosen`) uploaded ones whose site the person has named: both take the same turns.
+  const waiting = useRef<{ key: string; file: File; chosen?: { blob: Parameters<typeof createAssetEntry>[2]; site: string } }[]>([]);
   const running = useRef(0);
   const live = useRef(true);
   // Each running upload's abort, and the files cancelled (so an answer that comes after makes no entry).
   const aborts = useRef(new Map<string, AbortController>());
   const cancelled = useRef(new Set<string>());
-  const latest = useRef({ model, candidates, site, locale, changeset, onCreated });
-  latest.current = { model, candidates, site, locale, changeset, onCreated };
+  // The uploaded files that wait for the person to say which site.
+  const asking = useRef(new Map<string, { file: File; blob: Parameters<typeof createAssetEntry>[2] }>());
+  const latest = useRef({ model, candidates, place, sites, ready, changeset, onCreated });
+  latest.current = { model, candidates, place, sites, ready, changeset, onCreated };
   useEffect(() => {
     live.current = true;
     const running = aborts.current;
@@ -92,13 +99,63 @@ export function useUploadQueue({
     if (live.current) setItems((all) => all.map((item) => (item.key === key ? { ...item, ...change } : item)));
   }, []);
 
+  const refuse = useCallback(
+    (key: string, name: string, error: unknown) => {
+      const view = describeProblem(error, i18n);
+      update(key, { state: "refused", problem: { message: view.message, hint: view.hint } });
+      if (live.current) setAnnouncement(t("assets.upload.refusedAnnounce", { name, reason: view.message }));
+    },
+    [update, i18n, t],
+  );
+
+  // Makes the asset entry of an uploaded file, or asks for its site first. Without `pickedSite`, a file that could go to
+  // several waits for `answer`.
+  const create = useCallback(
+    async (key: string, file: File, blob: Parameters<typeof createAssetEntry>[2], pickedSite: string | null) => {
+      const scope = latest.current;
+      try {
+        const target = uploadTarget({
+          model: scope.model,
+          candidates: scope.candidates,
+          mediaType: blob.mediaType,
+          place: scope.place,
+          sites: scope.sites,
+          sitesLoaded: scope.ready,
+          pickedSite,
+        });
+        if (!target) throw new Error(t("editor.asset.noType"));
+        if (target.ask && pickedSite === null) {
+          asking.current.set(key, { file, blob });
+          update(key, { state: "asking", sites: target.possibleSites, loaded: file.size });
+          if (live.current) setAnnouncement(t("assets.upload.askSite", { name: file.name }));
+          return;
+        }
+        update(key, { state: "creating", loaded: file.size });
+        const entry = await createAssetEntry(api, scope.model, blob, { target, changeset: scope.changeset });
+        const made = { id: entry.entry.id, type: target.type, title: entry.entry.sys.title ?? null };
+        update(key, { state: "done", entry: made });
+        if (live.current) setAnnouncement(t("assets.upload.done", { name: file.name }));
+        scope.onCreated?.(made);
+      } catch (error) {
+        refuse(key, file.name, error);
+      }
+    },
+    [api, update, refuse, t],
+  );
+
   const pump = useCallback(() => {
     while (running.current < PARALLEL && waiting.current.length > 0) {
       const next = waiting.current.shift()!;
       running.current++;
-      const { key, file } = next;
+      const { key, file, chosen } = next;
       void (async () => {
-        const scope = latest.current;
+        if (chosen) {
+          // `create` shows its own refusals.
+          await create(key, file, chosen.blob, chosen.site);
+          running.current--;
+          pump();
+          return;
+        }
         const controller = new AbortController();
         aborts.current.set(key, controller);
         try {
@@ -109,23 +166,10 @@ export function useUploadQueue({
           });
           aborts.current.delete(key);
           if (cancelled.current.has(key)) return;
-          update(key, { state: "creating", loaded: file.size });
-          const { entry, type } = await createAssetEntry(api, scope.model, blob, {
-            candidates: scope.candidates,
-            site: scope.site,
-            locale: scope.locale,
-            changeset: scope.changeset,
-            noType: t("editor.asset.noType"),
-          });
-          const made = { id: entry.entry.id, type, title: entry.entry.sys.title ?? null };
-          update(key, { state: "done", entry: made });
-          if (live.current) setAnnouncement(t("assets.upload.done", { name: file.name }));
-          scope.onCreated?.(made);
+          await create(key, file, blob, null);
         } catch (error) {
           if (cancelled.current.has(key)) return;
-          const view = describeProblem(error, i18n);
-          update(key, { state: "refused", problem: { message: view.message, hint: view.hint } });
-          if (live.current) setAnnouncement(t("assets.upload.refusedAnnounce", { name: file.name, reason: view.message }));
+          refuse(key, file.name, error);
         } finally {
           aborts.current.delete(key);
           running.current--;
@@ -133,7 +177,24 @@ export function useUploadQueue({
         }
       })();
     }
-  }, [api, upload, update, i18n, t]);
+  }, [upload, update, create, refuse]);
+
+  /** Makes the entries of files that waited for their site. */
+  const answer = useCallback(
+    (keys: readonly string[], site: string) => {
+      const answered = keys.flatMap((key) => {
+        const waited = asking.current.get(key);
+        if (!waited) return [];
+        asking.current.delete(key);
+        update(key, { state: "waiting" });
+        return [{ key, file: waited.file, chosen: { blob: waited.blob, site } }];
+      });
+      // Ahead of the files still to upload.
+      waiting.current.unshift(...answered);
+      pump();
+    },
+    [pump, update],
+  );
 
   const add = useCallback(
     (files: readonly File[]) => {
@@ -162,10 +223,15 @@ export function useUploadQueue({
         stopped.push(key);
         controller.abort();
       }
+      for (const key of asking.current.keys()) {
+        if (chosen && !chosen.has(key)) continue;
+        stopped.push(key);
+        asking.current.delete(key);
+      }
       for (const key of stopped) cancelled.current.add(key);
       if (stopped.length === 0 || !live.current) return;
       const set = new Set(stopped);
-      setItems((all) => all.map((item) => (set.has(item.key) && (item.state === "waiting" || item.state === "uploading") ? { ...item, state: "cancelled" } : item)));
+      setItems((all) => all.map((item) => (set.has(item.key) && (item.state === "waiting" || item.state === "uploading" || item.state === "asking") ? { ...item, state: "cancelled" } : item)));
       setAnnouncement(t("assets.upload.cancelledAnnounce", { count: stopped.length }));
     },
     [t],
@@ -173,7 +239,43 @@ export function useUploadQueue({
 
   const clear = useCallback(() => setItems((all) => all.filter((item) => isActive(item.state))), []);
   const busy = items.some((item) => isActive(item.state));
-  return { items, add, cancel, clear, busy, announcement };
+  return { items, add, answer, cancel, clear, busy, announcement };
+}
+
+/** The question an upload asks when its asset type may belong to several sites: which one, for `count` files. */
+export function SiteQuestion({
+  possibleSites,
+  count,
+  name,
+  onAnswer,
+  onCancel,
+}: {
+  possibleSites: readonly string[];
+  count: number;
+  /** The one file asked about, where nothing else names it. */
+  name?: string;
+  onAnswer: (site: string) => void;
+  onCancel?: () => void;
+}) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { sites, site } = useSite();
+  const [picked, setPicked] = useState<string | null>(null);
+  const value = picked ?? (site !== null && possibleSites.includes(site) ? site : possibleSites[0]!);
+  return (
+    <div className="upload-site" data-testid="upload-site">
+      {name !== undefined ? <p className="upload-site-name">{t("assets.upload.askSite", { name })}</p> : null}
+      <SelectField label={t("picker.create.site")} value={value} onChange={setPicked} options={possibleSites.map((id) => ({ id, label: siteLabelOf(sites, id, i18n.lang) }))} />
+      <Button size="sm" variant="primary" onPress={() => onAnswer(value)}>
+        {t("assets.upload.addFiles", { count })}
+      </Button>
+      {onCancel ? (
+        <Button size="sm" variant="quiet" onPress={onCancel} {...(name !== undefined ? { "aria-label": t("assets.upload.cancelOf", { name }) } : {})}>
+          {t("common.cancel")}
+        </Button>
+      ) : null}
+    </div>
+  );
 }
 
 /** The queue: each file's name, size, progress or outcome, and the core's reason for a refusal. */
@@ -182,6 +284,7 @@ export function UploadList({
   busy,
   onClear,
   onCancel,
+  onAnswer,
   renderDone,
 }: {
   items: readonly UploadItem[];
@@ -189,24 +292,41 @@ export function UploadList({
   onClear: () => void;
   /** Cancels these files, or every one still waiting or uploading without keys. */
   onCancel: (keys?: readonly string[]) => void;
+  /** Sends the files that wait for their site to this one. */
+  onAnswer: (keys: readonly string[], site: string) => void;
   /** What a finished file links to (the library: Open; the picker: Choose). */
   renderDone?: (item: UploadItem) => ReactNode;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
+  // Cancel and an answer take their buttons with them: the focus goes to the list.
+  const list = useRef<HTMLElement>(null);
+  const cancel = (keys?: readonly string[]) => {
+    list.current?.focus();
+    onCancel(keys);
+  };
   if (items.length === 0) return null;
   const refused = items.filter((item) => item.state === "refused").length;
   const done = items.filter((item) => item.state === "done").length;
-  const cancellable = items.some((item) => item.state === "waiting" || item.state === "uploading");
+  const cancellable = items.some((item) => item.state === "waiting" || item.state === "uploading" || item.state === "asking");
+  // One question for all the files that could go to the same sites.
+  const questions = new Map<string, { sites: readonly string[]; keys: string[] }>();
+  for (const item of items) {
+    if (item.state !== "asking" || !item.sites) continue;
+    const id = item.sites.join(",");
+    const question = questions.get(id) ?? { sites: item.sites, keys: [] };
+    question.keys.push(item.key);
+    questions.set(id, question);
+  }
   return (
-    <section className="upload-list" aria-labelledby="upload-list-title" data-testid="upload-list">
+    <section ref={list} tabIndex={-1} className="upload-list" aria-labelledby="upload-list-title" data-testid="upload-list">
       <header className="upload-list-header">
         <h2 id="upload-list-title" className="upload-list-title">
-          {busy ? t("assets.upload.busy") : t("assets.upload.title")}
+          {items.some((item) => isActive(item.state) && item.state !== "asking") ? t("assets.upload.busy") : t("assets.upload.title")}
         </h2>
         <span className="muted">{t("assets.upload.summary", { done, refused, count: items.length })}</span>
         {cancellable ? (
-          <Button size="sm" variant="quiet" onPress={() => onCancel()} data-testid="upload-cancel-all">
+          <Button size="sm" variant="quiet" onPress={() => cancel()} data-testid="upload-cancel-all">
             {t("assets.upload.cancelAll")}
           </Button>
         ) : null}
@@ -216,6 +336,12 @@ export function UploadList({
           </Button>
         ) : null}
       </header>
+      {[...questions].map(([id, question]) => (
+        <SiteQuestion key={id} possibleSites={question.sites} count={question.keys.length} onAnswer={(site) => {
+            list.current?.focus();
+            onAnswer(question.keys, site);
+          }} />
+      ))}
       <ul className="upload-items">
         {items.map((item) => (
           <li key={item.key} className="upload-item" data-state={item.state} data-testid="upload-item">
@@ -249,11 +375,12 @@ export function UploadList({
                   {item.problem.hint ? <span className="upload-hint"> {item.problem.hint}</span> : null}
                 </p>
               ) : null}
+              {item.state === "asking" ? <span className="upload-status muted">{t("assets.upload.needsSite")}</span> : null}
               {item.state === "done" ? <span className="upload-status">{renderDone ? renderDone(item) : t("assets.upload.uploaded")}</span> : null}
               {item.state === "cancelled" ? <span className="upload-status muted">{t("assets.upload.cancelled")}</span> : null}
             </div>
-            {item.state === "waiting" || item.state === "uploading" ? (
-              <Button size="sm" variant="quiet" onPress={() => onCancel([item.key])} aria-label={t("assets.upload.cancelOf", { name: item.name })} data-testid="upload-cancel">
+            {item.state === "waiting" || item.state === "uploading" || item.state === "asking" ? (
+              <Button size="sm" variant="quiet" onPress={() => cancel([item.key])} aria-label={t("assets.upload.cancelOf", { name: item.name })} data-testid="upload-cancel">
                 {t("common.cancel")}
               </Button>
             ) : null}

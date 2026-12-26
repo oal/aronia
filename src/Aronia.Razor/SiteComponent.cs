@@ -58,6 +58,13 @@ public abstract class SiteComponent : ComponentBase
     /// <summary>The page at the request's path, with what the system knows about it (its id, title, URL, breadcrumbs); null on a not-found or error page.</summary>
     protected ResolvedPage? Page => Request.Page;
 
+    /// <summary>
+    /// Limits how long any shared cache may keep the page this component is on:
+    /// <c>protected override void OnInitialized() => CacheAtMost(TimeSpan.FromMinutes(5));</c>.
+    /// The rules are <see cref="SiteRequest.CacheAtMost"/>'s.
+    /// </summary>
+    protected void CacheAtMost(TimeSpan limit) => Request.CacheAtMost(limit, GetType().Name);
+
     /// <inheritdoc cref="SiteRequest.UrlOf{T}(Ref{T})"/>
     protected string? UrlOf<T>(Ref<T>? target) where T : IEntry => Request.UrlOf(target);
 
