@@ -297,6 +297,227 @@ describe("global search", () => {
     expect(await screen.findByRole("heading", { name: "New author" })).toBeTruthy();
   });
 
+  const siteItems: Json[] = [
+    { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main", nb: "Hoved" } },
+    { id: "docs", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs", labels: { en: "Docs", nb: "Dokumentasjon" } },
+  ];
+  const createdId = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e30";
+
+  function siteHost(options: { served?: Json[]; extraTypes?: Json[]; refuseFirst?: boolean } = {}) {
+    const served = options.served ?? siteItems;
+    const base = manifest as { [key: string]: Json };
+    const siteManifest: Json = {
+      ...base,
+      types: [
+        ...(base["types"] as Json[]),
+        { key: "quote", kind: "entry", name: "Quote", label: "Quote", titleField: "text", allowedSites: ["main", "docs"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] },
+        { key: "guide", kind: "entry", name: "Guide", label: "Guide", titleField: "text", allowedSites: ["docs"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] },
+        ...(options.extraTypes ?? []),
+      ],
+    };
+    let made: { type: string; site: string | null; text: string } | null = null;
+    let posts = 0;
+    const entryOf = (type: string, site: string | null, text: string): Json => ({
+      id: createdId,
+      type,
+      locale: null,
+      sys: { site, version: null, revision: 1, status: "unpublished", title: text, url: null, locales: [], createdAt: "2026-11-29T10:00:00Z", updatedAt: "2026-11-29T10:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+      fields: { text },
+    });
+    return fakeHost((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`)
+        return {
+          status: 200,
+          body: accessOf({ operations, sites: served.map((s) => ({ site: (s as { id: string }).id, types: [] })) }),
+        };
+      if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: siteManifest } };
+      if (path === `${BASE}/sites`) return { status: 200, body: { items: served } };
+      if (path === `${BASE}/entries` && call.method === "POST") {
+        posts++;
+        if (options.refuseFirst && posts === 1) return problem(400, "validation", "badInput", "The request is invalid.", "Choose another site.");
+        const body = call.body as { type: string; site?: string; fields: { text: string } };
+        made = { type: body.type, site: body.site ?? null, text: body.fields.text };
+        return { status: 201, body: { entry: entryOf(made.type, made.site, made.text) } };
+      }
+      if (path === `${BASE}/entries/${createdId}` && call.method === "GET" && made) return { status: 200, body: entryOf(made.type, made.site, made.text) };
+      return undefined;
+    });
+  }
+
+  const createFromPalette = async (query: string) => {
+    const input = await screen.findByTestId("palette-input");
+    fireEvent.change(input, { target: { value: query } });
+    await waitFor(() => expect(options(screen.getByTestId("palette")).map((o) => o.textContent)).toContain("New " + query.replace(/^new /, "")));
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    return screen.findByTestId("new-entry-dialog");
+  };
+
+  it("creates a type allowed in one site under All sites, using that site", async () => {
+    const h = siteHost();
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new guide");
+    expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Text" }), { target: { value: "A guide" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "guide", site: "docs", target: "shared", fields: { text: "A guide" } }),
+    );
+  });
+
+  const localizedSites: Json[] = [
+    { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main", nb: "Hoved" } },
+    { id: "docs", locales: ["en", "nb"], defaultLocale: "nb", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs", labels: { en: "Docs", nb: "Dokumentasjon" } },
+  ];
+
+  it("uses the chosen site's default locale for a page from the palette under All sites", async () => {
+    const h = siteHost({ served: localizedSites });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new page");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Site/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Docs" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Docs page" } });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "No parent (the site's root)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({
+        type: "page",
+        site: "docs",
+        locale: "nb",
+        target: "shared",
+        fields: { title: "Docs page", slug: "docs-page" },
+      }),
+    );
+  });
+
+  it("uses the only allowed site's default locale for a localized type from the palette under All sites, without asking", async () => {
+    const localizedGuide: Json = {
+      key: "localGuide",
+      kind: "entry",
+      name: "Local guide",
+      label: "Local guide",
+      localized: true,
+      titleField: "title",
+      allowedSites: ["docs"],
+      fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }],
+    };
+    const h = siteHost({ served: localizedSites, extraTypes: [localizedGuide] });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new local guide");
+    expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Hei" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({
+        type: "localGuide",
+        site: "docs",
+        locale: "nb",
+        target: "shared",
+        fields: { title: "Hei" },
+      }),
+    );
+  });
+
+  it("asks for the site under All sites when the type is allowed in several", async () => {
+    const h = siteHost();
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new quote");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Site/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Docs" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Text" }), { target: { value: "A quote" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "quote", site: "docs", target: "shared", fields: { text: "A quote" } }),
+    );
+  });
+
+  it("uses the site chosen in the switcher for the palette's New …, without asking", async () => {
+    sessionStorage.setItem("aronia:site", "main");
+    const h = siteHost();
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "new " } });
+    await waitFor(() => expect(options(palette).map((o) => o.textContent)).toEqual(expect.arrayContaining(["New quote", "New author"])));
+    expect(options(palette).map((o) => o.textContent)).not.toContain("New guide");
+    fireEvent.change(input, { target: { value: "new quote" } });
+    await waitFor(() => expect(options(palette).map((o) => o.textContent)).toContain("New quote"));
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    const dialog = await screen.findByTestId("new-entry-dialog");
+    expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Text" }), { target: { value: "In main" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "quote", site: "main", target: "shared", fields: { text: "In main" } }),
+    );
+  });
+
+  it("uses the one visible site when another allowed site is not served", async () => {
+    const h = siteHost({ served: [siteItems[0]!] });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new quote");
+    expect(within(dialog).queryByRole("button", { name: /Site/ })).toBeNull();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Text" }), { target: { value: "Only main" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "quote", site: "main", target: "shared", fields: { text: "Only main" } }),
+    );
+  });
+
+  it("doesn't offer a type with no visible allowed site", async () => {
+    const h = siteHost({ served: [siteItems[0]!] });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "new guide" } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(options(palette).map((o) => o.textContent)).not.toContain("New guide");
+  });
+
+  it("doesn't offer a type allowed only in a site the person can't see under All sites", async () => {
+    const third: Json = { key: "third", kind: "entry", name: "Third", label: "Third", titleField: "text", allowedSites: ["third"], fields: [{ key: "text", kind: "text", label: "Text", required: true }] };
+    const h = siteHost({ served: siteItems, extraTypes: [third] });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "new third" } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(options(palette).map((o) => o.textContent)).not.toContain("New third");
+  });
+
+  it("clears a refusal when another site is chosen in the create dialog", async () => {
+    const h = siteHost({ refuseFirst: true });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    await openPalette();
+    const dialog = await createFromPalette("new quote");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Text" }), { target: { value: "Try again" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    expect(await within(dialog).findByText("The request is invalid.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Site/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Docs" }));
+    expect(within(dialog).queryByText("The request is invalid.")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: /Site/ }).textContent).toContain("Docs");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => {
+      const posts = h.calls.filter((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST");
+      expect(posts).toHaveLength(2);
+      expect(posts[1]!.body).toEqual({ type: "quote", site: "docs", target: "shared", fields: { text: "Try again" } });
+    });
+  });
+
   it("speaks Norwegian", async () => {
     renderAt("/admin/", host(), { browserLanguages: ["nb-NO"] });
     await screen.findByRole("navigation", { name: "Seksjoner" });

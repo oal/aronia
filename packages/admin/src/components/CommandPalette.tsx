@@ -14,7 +14,8 @@ import { mayRun, useAccess, useApp, useSessionInfo, useSite, useWorkingIn } from
 import { siteLabelOf } from "../model/site.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
-import { allowedIn, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { creationTarget, type CreationPlace, type CreationSite } from "../model/create.js";
+import { typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { readRecent } from "../model/recent.js";
 import { useContentModel, useSiteLocale } from "../pages/content/ContentLayout.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
@@ -54,12 +55,19 @@ interface Option {
   run: () => void | Promise<void>;
 }
 
-/** The types the palette offers to create: entries made on their own (not pages that need a parent, assets, singletons). */
-/** The types New … offers: entries and top-level pages, in the site the palette creates in (`[AllowedIn]`). */
-function quickTypes(model: FormModel | null, site: string | null): TypeDef[] {
+/**
+ * The types New … offers: entries and top-level pages that creationTarget says may be created for `place` (in the
+ * switcher's site when possible, in the only possible site, or asking in the create step).
+ */
+function quickTypes(model: FormModel | null, place: CreationPlace, sites: readonly CreationSite[]): TypeDef[] {
   if (!model) return [];
   return [...model.types.values()].filter(
-    (type) => type.kind !== "component" && !type.singleton && type.assetKind === null && (!type.tree || type.parentTypes === null) && allowedIn(type, site),
+    (type) =>
+      type.kind !== "component" &&
+      !type.singleton &&
+      type.assetKind === null &&
+      (!type.tree || type.parentTypes === null) &&
+      creationTarget({ type, place, sites }).offered,
   );
 }
 
@@ -122,7 +130,7 @@ export function GlobalSearch({ initialOpen = false, initialText = "" }: { initia
           </Dialog>
         </Modal>
       </ModalOverlay>
-      {creating ? <QuickCreate type={creating} site={site} changeset={changeset} onClose={() => setCreating(null)} /> : null}
+      {creating ? <QuickCreate type={creating} site={scope} changeset={changeset} onClose={() => setCreating(null)} /> : null}
     </>
   );
 }
@@ -133,7 +141,7 @@ function QuickCreate({ type, site, changeset, onClose }: { type: TypeDef; site: 
   const { model } = useContentModel();
   const locale = useSiteLocale();
   if (!model) return null;
-  return <NewEntryDialog isOpen onClose={onClose} types={[type]} scope={{ model, site, changeset, locale }} heading={t("content.list.newOf", { type: asNoun(typeLabel(model, type.key)) })} />;
+  return <NewEntryDialog isOpen onClose={onClose} types={[type]} scope={{ model, site, changeset, locale }} from="palette" heading={t("content.list.newOf", { type: asNoun(typeLabel(model, type.key)) })} />;
 }
 
 function PaletteBody({
@@ -286,7 +294,8 @@ function PaletteBody({
       });
   }
   if (!address && mayRun(access.data, "entries.create")) {
-    for (const type of quickTypes(model, site)) {
+    const place: CreationPlace = { from: "palette", site: scope, locale: sites.find((s) => s.id === site)?.defaultLocale ?? null };
+    for (const type of quickTypes(model, place, sites)) {
       const label = t("palette.new", { type: asNoun(typeLabel(model!, type.key)) });
       if (matches(label)) options.push({ id: `n:${type.key}`, group: "actions", label, icon: "plus", run: () => onCreate(type) });
     }
