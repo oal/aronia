@@ -291,6 +291,15 @@ phases are built. Each phase covers both storages, the three front ends and the 
 
 Later, when asked for: fully static sites, and checking bots by their operators' published addresses.
 
+## Forms
+
+Planned, not started: an optional package for forms that editors build ([plan](../plans/forms.md)). Two larger changes in the core come first, both useful without it: content
+types from packages ([ADR 0042](../adr/0042-packages-bring-types-to-the-sites-one-model.md)) and matched lists
+([ADR 0043](../adr/0043-matched-lists-are-kept-alike-not-shared.md)). Publish until ([ADR 0044](../adr/0044-publish-until-belongs-to-the-entry.md)) is beside them.
+Smaller ones open what is closed to modules today: a scope and a permission of their own, a rate limit per visitor, event types, component views in Razor, a check at publish,
+a reply-to in email, and a reference whose target must have every language that is published. They go to `main` one by one, and the package collects on a branch of its own
+([issue 823](https://github.com/oal/aronia/issues/823)).
+
 ## After v1
 
 | After v1 | v1 instead |
