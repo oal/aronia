@@ -722,6 +722,12 @@ internal sealed partial class PostgresContentStore
     public async ValueTask<IReadOnlyList<Guid>> GetSubtreeAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync(SubtreeSql, r => r.GetGuid(0), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
+    public async ValueTask<ILookup<Guid, Guid>> GetSubtreesAsync(IReadOnlyList<Guid> entryIds, CancellationToken ct)
+    {
+        var found = await ListEachAsync(SubtreeSql, [.. entryIds.Select(id => new[] { Sql.Uuid(id) })], r => r.GetGuid(0), ct).ConfigureAwait(false);
+        return entryIds.Zip(found).SelectMany(x => x.Second.Select(entry => (Root: x.First, Entry: entry))).ToLookup(x => x.Root, x => x.Entry);
+    }
+
     internal const string SubtreeSql =
         """
         SELECT p.entry_id FROM placements t
@@ -993,21 +999,20 @@ internal sealed partial class PostgresContentStore
         await WriteAsync("DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND entry_id = $3 AND kind = $4",
             ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(kind)).ConfigureAwait(false);
 
+    /// <summary>
+    /// The route's anchor id is worked out by the statement that inserts it, so that writing it reads nothing: a publish holds
+    /// its writes back, and a read would send them (<see cref="PendingWrites"/>).
+    /// </summary>
     public async ValueTask InsertEntryRouteAsync(RouteRow route, CancellationToken ct)
     {
-        Guid? anchorId = null;
-        if (route.AnchorKey is { } key)
+        if (route is { AnchorKey: { } key, AnchorEntryId: { } anchorEntry, AnchorPath: { } anchorPath })
         {
-            anchorId = await AnchorIdAsync(route.SiteId, route.Locale, key, route.AnchorEntryId, ct).ConfigureAwait(false);
-            if (anchorId is null)
-            {
-                if (route.AnchorEntryId is not { } anchorEntry || route.AnchorPath is null)
-                {
-                    throw new InvalidOperationException($"The anchor '{key}' of a route in {route.SiteId}/{route.Locale} doesn't exist; mounts are written before the routes below them.");
-                }
-                // A reference prefix's anchor row is created with the first route below it.
-                anchorId = await InsertAnchorRowAsync(RouteRow.Anchor, route.SiteId, route.Locale, route.AnchorPath, anchorEntry, key, anchorEntry, route.CreatedAt, ct).ConfigureAwait(false);
-            }
+            // A reference prefix's anchor row is created with the first route below it.
+            await WriteAsync(
+                "INSERT INTO routes (site_id, locale, path, entry_id, kind, anchor_key, anchor_entry_id, created_at) SELECT $1, $2, $3, $4, $5, $6, $4, $7 " +
+                $"WHERE NOT EXISTS ({AnchorIdSql("$1", "$2", "$6", "$4")})",
+                ct, Sql.Text(route.SiteId), Sql.Text(route.Locale), Sql.Text(anchorPath), Sql.Uuid(anchorEntry), Sql.Text(RouteRow.Anchor), Sql.Text(key),
+                Sql.Time(route.CreatedAt)).ConfigureAwait(false);
         }
         if (route.Kind is RouteRow.Canonical or RouteRow.Fallback)
         {
@@ -1015,11 +1020,21 @@ internal sealed partial class PostgresContentStore
             await WriteAsync("DELETE FROM routes WHERE site_id = $1 AND locale = $2 AND path = $3 AND kind = 'redirect' AND source_entry_id IS NULL",
                 ct, Sql.Text(route.SiteId), Sql.Text(route.Locale), Sql.Text(route.Path)).ConfigureAwait(false);
         }
+        if (route.AnchorKey is null)
+        {
+            await WriteAsync(
+                "INSERT INTO routes (site_id, locale, path, entry_id, kind, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                ct, Sql.Text(route.SiteId), Sql.Text(route.Locale), Sql.Text(route.Path), Sql.Uuid(route.EntryId), Sql.Text(route.Kind),
+                Sql.Int(route.Status), Sql.Time(route.CreatedAt)).ConfigureAwait(false);
+            return;
+        }
+        // Mounts are written before the routes below them. One that is missing anyway leaves the path null, which the column refuses.
         await WriteAsync(
             "INSERT INTO routes (site_id, locale, path, entry_id, kind, anchor_route_id, anchor_key, anchor_entry_id, status, created_at) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-            ct, Sql.Text(route.SiteId), Sql.Text(route.Locale), Sql.Text(anchorId is null ? route.Path : route.StoredPath), Sql.Uuid(route.EntryId), Sql.Text(route.Kind),
-            Sql.Uuid(anchorId), Sql.Text(route.AnchorKey), Sql.Uuid(route.AnchorEntryId), Sql.Int(route.Status), Sql.Time(route.CreatedAt)).ConfigureAwait(false);
+            "SELECT $1, $2, CASE WHEN a.id IS NOT NULL THEN $3 END, $4, $5, a.id, $6, $7, $8, $9 " +
+            $"FROM (SELECT ({AnchorIdSql("$1", "$2", "$6", "$7")}) AS id) a",
+            ct, Sql.Text(route.SiteId), Sql.Text(route.Locale), Sql.Text(route.StoredPath), Sql.Uuid(route.EntryId), Sql.Text(route.Kind),
+            Sql.Text(route.AnchorKey), Sql.Uuid(route.AnchorEntryId), Sql.Int(route.Status), Sql.Time(route.CreatedAt)).ConfigureAwait(false);
     }
 
     public async ValueTask InsertRedirectAsync(RouteRow redirect, CancellationToken ct)
@@ -1132,18 +1147,17 @@ internal sealed partial class PostgresContentStore
             Sql.BoolArray(redirects.Select(r => r.Replaces)), Sql.TextArray(redirects.Select(r => r.AnchorPath ?? "")), PrefixesOf(redirects.Select(r => r.Path))).ConfigureAwait(false);
     }
 
-    public async ValueTask<IReadOnlyList<MovedRoute>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath,
-        IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
-    {
-        // The root page's path is the locale prefix ('/' without one), which its children's paths extend.
-        var oldPrefix = oldPath == "/" ? "" : oldPath;
-        var newPrefix = newPath == "/" ? "" : newPath;
-        return await ListAsync(
+    public ValueTask<IReadOnlyList<IReadOnlyList<MovedRoute>>> MoveDescendantRoutesAsync(IReadOnlyList<SubtreeMove> moves, CancellationToken ct) =>
+        ListEachAsync(
             MoveDescendantRoutesSql,
-            r => new MovedRoute(r.GetGuid(0), r.GetString(1), r.GetString(2)),
-            ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId), Sql.Text(oldPrefix), Sql.Text(newPrefix),
-            Sql.UuidArray([.. excludingSubtrees])).ConfigureAwait(false);
-    }
+            [.. moves.Select(m => new[]
+            {
+                Sql.Text(m.SiteId), Sql.Text(m.Locale), Sql.Uuid(m.EntryId), Sql.Text(Prefix(m.OldPath)), Sql.Text(Prefix(m.NewPath)), Sql.UuidArray([.. m.Excluding]),
+            })],
+            r => new MovedRoute(r.GetGuid(0), r.GetString(1), r.GetString(2)), ct);
+
+    // The root page's path is the locale prefix ('/' without one), which its children's paths extend.
+    private static string Prefix(string path) => path == "/" ? "" : path;
 
     internal static readonly string MoveDescendantRoutesSql =
         $$"""
@@ -1276,11 +1290,12 @@ internal sealed partial class PostgresContentStore
 
     // Anchors
 
+    private static string AnchorIdSql(string site, string locale, string key, string anchorEntry) =>
+        $"SELECT id FROM routes WHERE site_id = {site} AND locale = {locale} AND anchor_key = {key} AND kind IN ('mount', 'anchor') AND anchor_entry_id IS NOT DISTINCT FROM {anchorEntry}";
+
     private async ValueTask<Guid?> AnchorIdAsync(string siteId, string locale, string key, Guid? anchorEntry, CancellationToken ct)
     {
-        await using var command = await CommandAsync(ct, 
-            "SELECT id FROM routes WHERE site_id = $1 AND locale = $2 AND anchor_key = $3 AND kind IN ('mount', 'anchor') AND anchor_entry_id IS NOT DISTINCT FROM $4",
-            Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry));
+        await using var command = await CommandAsync(ct, AnchorIdSql("$1", "$2", "$3", "$4"), Sql.Text(siteId), Sql.Text(locale), Sql.Text(key), Sql.Uuid(anchorEntry));
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as Guid?;
     }
 
@@ -1547,16 +1562,11 @@ internal sealed partial class PostgresContentStore
             """,
             r => (r.GetGuid(0), r.GetString(1), r.GetText(2) ?? ""), ct, Sql.Text(type), Sql.TextArray(sites), Sql.Int(limit)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<MovedDescendant>> GetMovedDescendantsAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath,
-        CancellationToken ct)
-    {
-        var oldPrefix = oldPath == "/" ? "" : oldPath;
-        var newPrefix = newPath == "/" ? "" : newPath;
-        return await ListAsync(
+    public ValueTask<IReadOnlyList<IReadOnlyList<MovedDescendant>>> GetMovedDescendantsAsync(IReadOnlyList<SubtreeMove> moves, CancellationToken ct) =>
+        ListEachAsync(
             MovedDescendantsSql,
-            r => new MovedDescendant(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetUuid(3)),
-            ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale), Sql.Text(oldPrefix), Sql.Text(newPrefix)).ConfigureAwait(false);
-    }
+            [.. moves.Select(m => new[] { Sql.Uuid(m.EntryId), Sql.Text(m.SiteId), Sql.Text(m.Locale), Sql.Text(Prefix(m.OldPath)), Sql.Text(Prefix(m.NewPath)) })],
+            r => new MovedDescendant(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetUuid(3)), ct);
 
     internal const string MovedDescendantsSql =
         """

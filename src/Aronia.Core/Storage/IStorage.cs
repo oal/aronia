@@ -235,6 +235,9 @@ public interface IContentStore
 
     ValueTask<EntryRow?> GetEntryAsync(Guid id, CancellationToken cancellationToken);
 
+    /// <summary>The rows of the entries that exist, in one query.</summary>
+    ValueTask<IReadOnlyList<EntryRow>> GetEntriesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>
     /// What loading an entry reads (its row, parts, drafts in every layer, published and last published versions,
     /// placement and open changes), for many entries in a fixed number of statements: the preview overlay loads its
@@ -538,6 +541,9 @@ public interface IContentStore
     /// <summary>The ids of a tree page's published descendants (its subtree, without it), in id order.</summary>
     ValueTask<IReadOnlyList<Guid>> GetSubtreeAsync(Guid entryId, CancellationToken cancellationToken);
 
+    /// <summary><see cref="GetSubtreeAsync"/> of several pages, by page, in one round trip.</summary>
+    ValueTask<ILookup<Guid, Guid>> GetSubtreesAsync(IReadOnlyList<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>
     /// How many levels below the root a tree page is, as a changeset leaves the tree (its moves, then its creates, over the published
     /// places and the drafted ones), or as the shared draft has it. 0 for a root; a loop of parents counts each page once.
@@ -638,14 +644,14 @@ public interface IContentStore
     ValueTask DeletePrefixRedirectsAsync(Guid anchorId, IReadOnlyCollection<string> paths, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Moves the full-path routes of a tree page's descendants from below <paramref name="oldPath"/> to below
-    /// <paramref name="newPath"/> and rewrites their published documents' <c>sys.url</c>. Descendants in the subtree of
-    /// an entry in <paramref name="excludingSubtrees"/> are left alone (another entry's own move in the same publish
-    /// decides them). Returns each moved route: its entry, old path and kind. Route history is decided by the publish's
-    /// single history write, not here.
+    /// For each move in turn, moves the full-path routes of the tree page's descendants from below
+    /// <see cref="SubtreeMove.OldPath"/> to below <see cref="SubtreeMove.NewPath"/> and rewrites their published documents'
+    /// <c>sys.url</c>. Descendants in the subtree of an entry in <see cref="SubtreeMove.Excluding"/> are left alone (another
+    /// entry's own move in the same publish decides them). A move sees what those before it did. Returns each move's routes:
+    /// its entry, old path and kind. Route history is decided by the publish's single history write, not here. One round
+    /// trip for all of them.
     /// </summary>
-    ValueTask<IReadOnlyList<MovedRoute>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath,
-        IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<IReadOnlyList<MovedRoute>>> MoveDescendantRoutesAsync(IReadOnlyList<SubtreeMove> moves, CancellationToken cancellationToken);
 
     /// <summary>
     /// Removes the redirects from history at the full paths these entries' canonical routes have now (a subtree moved onto
@@ -711,11 +717,11 @@ public interface IContentStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// The stored descendants of a tree page whose path changes from <paramref name="oldPath"/> to
-    /// <paramref name="newPath"/>, each with its new full path and the entry outside the subtree whose full-path
-    /// canonical route holds it (one query for the whole subtree).
+    /// For each move, the stored descendants of a tree page whose path changes from <see cref="SubtreeMove.OldPath"/> to
+    /// <see cref="SubtreeMove.NewPath"/>, each with its new full path and the entry outside the subtree whose full-path
+    /// canonical route holds it (one query per subtree, all in one round trip). <see cref="SubtreeMove.Excluding"/> isn't read.
     /// </summary>
-    ValueTask<IReadOnlyList<MovedDescendant>> GetMovedDescendantsAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath, CancellationToken cancellationToken);
+    ValueTask<IReadOnlyList<IReadOnlyList<MovedDescendant>>> GetMovedDescendantsAsync(IReadOnlyList<SubtreeMove> moves, CancellationToken cancellationToken);
 
     /// <summary>
     /// Full-path canonical routes that the routes below an anchor would collide with if the anchor moved to
@@ -1636,6 +1642,12 @@ public sealed record SitemapRow(string Locale, string Path, Guid EntryId, string
 
 /// <summary>An anchor's prefix redirect: a path the anchor had, when it left it, and when the redirect ends.</summary>
 public sealed record AnchorPrefixRedirect(Guid AnchorId, string Path, DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt);
+
+/// <summary>A tree page whose path in a site and locale changes, and the pages whose subtrees move on their own.</summary>
+public sealed record SubtreeMove(Guid EntryId, string SiteId, string Locale, string OldPath, string NewPath)
+{
+    public IReadOnlyCollection<Guid> Excluding { get; init; } = [];
+}
 
 /// <summary>A stored descendant of a moving tree page: its materialised tree path, its new full path, and who holds that path now.</summary>
 public sealed record MovedDescendant(Guid EntryId, string TreePath, string NewPath, Guid? Holder);

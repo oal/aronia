@@ -72,6 +72,9 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     public ValueTask<EntryRow?> GetEntryAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {EntryColumns} FROM entries WHERE id = $1", MapEntry, ct, Sql.Uuid(id));
 
+    public async ValueTask<IReadOnlyList<EntryRow>> GetEntriesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? [] : await ListAsync($"SELECT {EntryColumns} FROM entries WHERE id = ANY($1)", MapEntry, ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyDictionary<Guid, string?>> GetEntrySitesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         if (ids.Count == 0)

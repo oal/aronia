@@ -37,6 +37,10 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public ValueTask<EntryRow?> GetEntryAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {EntryColumns} FROM entries WHERE id = $1", MapEntry, ct, Sql.Uuid(id));
 
+    public async ValueTask<IReadOnlyList<EntryRow>> GetEntriesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? [] : await ListAsync($"SELECT {EntryColumns} FROM entries WHERE id IN (SELECT value FROM json_each($1))", MapEntry, ct, Sql.UuidArray(ids))
+            .ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyDictionary<Guid, string?>> GetEntrySitesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         if (ids.Count == 0)
@@ -952,6 +956,17 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await ListAsync($"{RouteSelect} WHERE r.entry_id IN (SELECT value FROM json_each($1)) AND r.kind = 'canonical' ORDER BY r.entry_id, r.site_id, r.locale", MapRoute, ct, Sql.UuidArray(entryIds))
             .ConfigureAwait(false);
 
+    // There are no round trips to save here: many are asked one by one.
+    public async ValueTask<ILookup<Guid, Guid>> GetSubtreesAsync(IReadOnlyList<Guid> entryIds, CancellationToken ct)
+    {
+        var rows = new List<(Guid Root, Guid Entry)>();
+        foreach (var root in entryIds)
+        {
+            rows.AddRange((await GetSubtreeAsync(root, ct).ConfigureAwait(false)).Select(entry => (root, entry)));
+        }
+        return rows.ToLookup(r => r.Root, r => r.Entry);
+    }
+
     public async ValueTask<IReadOnlyList<Guid>> GetSubtreeAsync(Guid entryId, CancellationToken ct) =>
         await ListAsync(
             "SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $1 AND p.tree_path > t.tree_path || '/' AND p.tree_path < t.tree_path || '0' ORDER BY p.entry_id",
@@ -1290,7 +1305,17 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await WriteAsync(InsertHistoryRedirectsSql, ct, Sql.TextRows(rows)).ConfigureAwait(false);
     }
 
-    public async ValueTask<IReadOnlyList<MovedRoute>> MoveDescendantRoutesAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath,
+    public async ValueTask<IReadOnlyList<IReadOnlyList<MovedRoute>>> MoveDescendantRoutesAsync(IReadOnlyList<SubtreeMove> moves, CancellationToken ct)
+    {
+        var moved = new List<IReadOnlyList<MovedRoute>>(moves.Count);
+        foreach (var move in moves)
+        {
+            moved.Add(await MoveBelowAsync(move.SiteId, move.Locale, move.EntryId, move.OldPath, move.NewPath, move.Excluding, ct).ConfigureAwait(false));
+        }
+        return moved;
+    }
+
+    private async ValueTask<IReadOnlyList<MovedRoute>> MoveBelowAsync(string siteId, string locale, Guid entryId, string oldPath, string newPath,
         IReadOnlyCollection<Guid> excludingSubtrees, CancellationToken ct)
     {
         // Postgres does this in one statement whose parts write; here each part is a statement, over the rows the first one finds.
@@ -1504,7 +1529,17 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         return found;
     }
 
-    public async ValueTask<IReadOnlyList<MovedDescendant>> GetMovedDescendantsAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath,
+    public async ValueTask<IReadOnlyList<IReadOnlyList<MovedDescendant>>> GetMovedDescendantsAsync(IReadOnlyList<SubtreeMove> moves, CancellationToken ct)
+    {
+        var descendants = new List<IReadOnlyList<MovedDescendant>>(moves.Count);
+        foreach (var move in moves)
+        {
+            descendants.Add(await MovedBelowAsync(move.EntryId, move.SiteId, move.Locale, move.OldPath, move.NewPath, ct).ConfigureAwait(false));
+        }
+        return descendants;
+    }
+
+    private async ValueTask<IReadOnlyList<MovedDescendant>> MovedBelowAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath,
         CancellationToken ct)
     {
         var oldPrefix = oldPath == "/" ? "" : oldPath;
