@@ -250,9 +250,11 @@ public sealed partial class AuthorizationMatrixTests
                     {
                         expected = new Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
                     }
-                    // A limited grant may refuse a call the policy lets through for the entries it touches: the refusal names them.
+                    // A limited grant may refuse a call the policy lets through for the entries it touches: the refusal names them, or
+                    // for a create in a site no grant reaches, the site.
                     if (credential.Limited && expected is Allowed && actual is Problem { Reason: "missingPermission" } &&
-                        reply.Body?["errors"]?.AsArray().All(e => ((string?)e?["pointer"])?.StartsWith("/entries/", StringComparison.Ordinal) == true) == true &&
+                        reply.Body?["errors"]?.AsArray().All(e => ((string?)e?["pointer"])?.StartsWith("/entries/", StringComparison.Ordinal) == true ||
+                            (operation.Name == "entries.create" && (string?)e?["pointer"] == "/site")) == true &&
                         reply.Body?["errors"]?.AsArray().Count > 0)
                     {
                         counts["limited"] = counts.GetValueOrDefault("limited") + 1;

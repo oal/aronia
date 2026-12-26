@@ -22,6 +22,8 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
     {
         var type = ResolveType(ctx.Schema, op.Type);
         var siteId = CheckSite(ctx, type, op.Site);
+        // Before anything of the site's content is looked up.
+        EntryLimits.RequireSite(ctx, siteId);
         // A shared-draft tree page can re-key unplaced siblings (draft_places), which changesets publishing read: take
         // the publish lock before any entry, changeset or placement lock (ADR 0022).
         if (type.IsTreePage && !ChangeRecording.Recorded(ctx, op.Changeset, op.Target))
