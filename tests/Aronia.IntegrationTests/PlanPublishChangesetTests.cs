@@ -618,7 +618,8 @@ public sealed class PlanPublishChangesetTests
         await Task.WhenAll(plans.Concat(singles));
         Assert.DoesNotContain(logs.Messages, message => message.Contains("Retrying", StringComparison.Ordinal));
         Assert.DoesNotContain(logs.Messages, message => message.Contains("gave up waiting", StringComparison.Ordinal));
-        Assert.Empty(failures);
+        // The whole problems: Assert.Empty cuts them off before the reason.
+        Assert.True(failures.IsEmpty, string.Join("\n", failures));
     }
 
     [Fact]

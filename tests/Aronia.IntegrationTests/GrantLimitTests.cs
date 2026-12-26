@@ -373,18 +373,25 @@ public sealed class GrantLimitTests
             approvals.Required = false;
             for (var i = 0; i < size; i++)
             {
+                // A publish goes by the entries' ids, and how many of its deferred writes leave as one batch depends on what comes between them. Ids
+                // in the order the entries are made give every changeset the same order, where the fake clock's ids would be in a random one.
+                JsonObject With(JsonObject body)
+                {
+                    body["id"] = $"01900000-0000-7000-8000-{sets:x4}{i:x8}";
+                    return body;
+                }
                 // New pages in the tree, pages moved further down in it, and stories, which hang under the blog through the site's settings.
                 switch (i % 3)
                 {
                     case 0:
-                        await Entries.CreateAsync(host, Entries.LandingPage($"new-{size}-{sets}-{i}", $"Page {i}", "main", site.Post).With("changeset", changeset));
+                        await Entries.CreateAsync(host, With(Entries.LandingPage($"new-{size}-{sets}-{i}", $"Page {i}", "main", site.Post)).With("changeset", changeset));
                         break;
                     case 1:
-                        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage($"moved-{size}-{sets}-{i}", $"Page {i}", "main", site.Blog));
+                        var page = await Entries.CreateAndPublishAsync(host, With(Entries.LandingPage($"moved-{size}-{sets}-{i}", $"Page {i}", "main", site.Blog)));
                         (await host.Authoring.PostJson($"entries/{page}/move", new JsonObject { ["parent"] = site.Post, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
                         break;
                     default:
-                        await Entries.CreateAsync(host, Routes.Story($"story-{size}-{sets}-{i}").With("changeset", changeset));
+                        await Entries.CreateAsync(host, With(Routes.Story($"story-{size}-{sets}-{i}")).With("changeset", changeset));
                         break;
                 }
             }
@@ -429,8 +436,8 @@ public sealed class GrantLimitTests
             trips.Add([.. shown, .. limited.Zip(without, (l, w) => l - w)]);
         }
         Assert.Equal(trips[0][..2], trips[1][..2]);
-        // What publishing asks varies by up to about 20 from run to run, by what else it finds to do; a read for each of the 60 entries more would add 60.
-        Assert.All(trips[0][2..].Zip(trips[1][2..], (few, many) => many - few), more => Assert.True(more <= 30, $"a changeset of 66 entries asked {more} round trips more than one of 6"));
+        // A read for each of the 60 entries more would add 60; the few left over are for a connection opened while one is counted.
+        Assert.All(trips[0][2..].Zip(trips[1][2..], (few, many) => many - few), more => Assert.True(more <= 5, $"a changeset of 66 entries asked {more} round trips more than one of 6"));
 
         // A list of more changesets asks no more either.
         await ApprovedAsync(3);
