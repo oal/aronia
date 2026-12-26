@@ -244,6 +244,7 @@ public sealed class LockWaitTests
         await RunAsync();
         var waiting = (await WaitingOnAsync(host, "test.busy-handler"))!;
         Assert.Equal(1, (int)waiting["attempts"]!);
+        Assert.Equal("changesetBusy", (string?)waiting["reason"]);
         Assert.Contains("changeset", (string)waiting["error"]!, StringComparison.Ordinal);
 
         // Handled: nothing is left of it.
@@ -257,6 +258,11 @@ public sealed class LockWaitTests
         await Routes.PageAsync(host, "second", page);
         await RunAsync();
         Assert.Equal(0, (int)(await WaitingOnAsync(host, "test.busy-handler"))!["attempts"]!);
+        var dry = (await host.Authoring.PostJson("handlers/test.busy-handler/skip?dryRun=true")).Expect(HttpStatusCode.OK);
+        Assert.Equal("changesetBusy", (string?)dry.Json["skipped"]!["reason"]);
+        var refused = await host.Authoring.PostJson("handlers/test.busy-handler/skip");
+        Assert.Contains("waits for another operation", (string)refused.Json["detail"]!, StringComparison.Ordinal);
+        Assert.DoesNotContain("failed on", (string)refused.Json["detail"]!, StringComparison.Ordinal);
         (await host.Authoring.PostConfirmed("handlers/test.busy-handler/skip")).Expect(HttpStatusCode.OK);
         Assert.Null(await WaitingOnAsync(host, "test.busy-handler"));
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures WHERE state = 'parked'"));
@@ -275,6 +281,50 @@ public sealed class LockWaitTests
         Assert.Equal(0, (int)waiting["attempts"]!);
         (await host.Authoring.PostConfirmed("handlers/test.self-waiting/skip")).Expect(HttpStatusCode.OK);
         Assert.Null(await WaitingOnAsync(host, "test.self-waiting"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_busy_replay_is_parked_again_and_the_replays_behind_it_are_handled(bool waitsForItself)
+    {
+        Assert.SkipWhen(waitsForItself && SqliteTestStorage.Selected, "On SQLite an operation a handler runs joins the handler's transaction, so it doesn't wait for it.");
+        var probe = new BusyProbe { Fails = true };
+        await using var host = await StartHandlerAsync<ReplayedHandler>(probe, "system:test.replayed");
+        var first = await Routes.PageAsync(host, "home");
+        var second = await Routes.PageAsync(host, "second", first);
+        async Task<JsonArray> ParkedAsync() =>
+            (await host.Authoring.GetJson("handlers/failures?handler=test.replayed")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        async Task<JsonNode> ViewAsync() =>
+            (await host.Authoring.GetJson("handlers")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Single(h => (string?)h!["name"] == "test.replayed")!;
+
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
+        Assert.Equal(2, (await ParkedAsync()).Count);
+        Assert.All(await ParkedAsync(), f => Assert.Null(f!["reason"]));
+
+        (probe.Fails, probe.Entry) = (false, Guid.Parse(first));
+        (probe.Busy, probe.WaitsForItself) = (!waitsForItself, waitsForItself);
+        (await host.Authoring.PostJson("handlers/test.replayed/replay")).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
+
+        Assert.Equal(Guid.Parse(second), Assert.Single(probe.Handled));
+        var left = Assert.Single(await ParkedAsync())!;
+        Assert.Equal("parked", (string?)left["state"]);
+        Assert.Equal(1, (int)left["attempts"]!);
+        // SQLite can't say what its writer holds, but this handler throws the changeset's problem itself.
+        Assert.Equal(waitsForItself ? "writeBusy" : "changesetBusy", (string?)left["reason"]);
+        Assert.Contains("longer than a write waits", (string)left["error"]!, StringComparison.Ordinal);
+        Assert.Equal(0, (int)(await ViewAsync())["replaying"]!);
+
+        // Not tried again until someone asks.
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
+        Assert.Equal((string?)left["lastFailedAt"], (string?)Assert.Single(await ParkedAsync())!["lastFailedAt"]);
+
+        (probe.Busy, probe.WaitsForItself) = (false, false);
+        (await host.Authoring.PostJson("handlers/test.replayed/replay")).Expect(HttpStatusCode.OK);
+        Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
+        Assert.Empty(await ParkedAsync());
     }
 
     // What has acted outside Aronia is never run again for a wait
@@ -407,6 +457,38 @@ public sealed class LockWaitTests
     }
 
     [Fact]
+    public async Task A_job_that_gave_up_a_wait_and_times_out_later_does_not_name_it()
+    {
+        var probe = new BusyProbe();
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.Services.AddSingleton(probe);
+            cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddJob<GivingUpJob>();
+        }, configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Storage:EntriesWait"] = "00:00:01",
+            ["Aronia:Access:Grants:busy:User"] = "system:test.giving-up-write",
+            ["Aronia:Access:Grants:busy:Roles:0"] = "admin",
+        });
+        probe.Entry = Guid.Parse(await Routes.PageAsync(host, "home"));
+        probe.Changeset = Guid.Parse(await Cs.CreateAsync(host, "Held"));
+        var run = (await host.Authoring.PostJson("jobs/test.giving-up-write/run", new JsonObject())).Expect(HttpStatusCode.Accepted);
+
+        var working = host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await using (await HoldAsync(host, async s => await s.Content.LockChangesetAsync(probe.Changeset, exclusive: true, Ct)))
+        {
+            probe.Go.SetResult();
+            // Past the job's timeout.
+            await Task.Delay(TimeSpan.FromSeconds(9), Ct);
+        }
+        await working.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var view = (await host.Authoring.GetJson($"jobs/runs/{(string)run.Json["id"]!}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains("longer than the job's timeout", (string)view["error"]!, StringComparison.Ordinal);
+        Assert.DoesNotContain("waiting for another operation", (string)view["error"]!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_jobs_operation_waits_for_a_busy_changeset_without_spending_an_attempt()
     {
         var probe = new BusyProbe();
@@ -514,6 +596,8 @@ public sealed class BusyProbe
 
     public volatile bool Fails;
 
+    public volatile bool WaitsForItself;
+
     /// <summary>Set by a job once its run is claimed; it writes when <see cref="Go"/> is.</summary>
     public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -565,6 +649,55 @@ public sealed class BusyJob(BusyProbe probe) : IJob
         {
             Entry = new EntryRef(probe.Entry), Changeset = probe.Changeset, Set = new JsonObject { ["summary"] = "From a job" },
         }, cancellationToken);
+        return null;
+    }
+}
+
+/// <summary>Parks at once what fails; for the probe's entry, can be busy or wait for itself.</summary>
+public sealed class ReplayedHandler(BusyProbe probe) : IEventHandler
+{
+    public static EventHandlerDefinition Definition => new("test.replayed", ["entry.published"]) { MaxAttempts = 1 };
+
+    public async Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken cancellationToken)
+    {
+        var entry = e.Event.EntryId!.Value;
+        if (probe.Fails)
+        {
+            throw new InvalidOperationException("Not this time.");
+        }
+        if (entry == probe.Entry && probe.Busy)
+        {
+            throw Fail.ChangesetBusy();
+        }
+        if (entry == probe.Entry && probe.WaitsForItself)
+        {
+            await context.Session.Content.LockEntriesAsync([entry], cancellationToken);
+            await context.ExecuteAsync(new UpdateEntry { Entry = new EntryRef(entry), Set = new JsonObject { ["summary"] = "Mine" } }, cancellationToken);
+        }
+        probe.Handled.Enqueue(entry);
+    }
+}
+
+public sealed class GivingUpJob(BusyProbe probe) : IJob
+{
+    public static JobDefinition Definition => new("test.giving-up-write", null) { Description = "Writes into a changeset, or not.", Timeout = TimeSpan.FromSeconds(6) };
+
+    public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        await probe.GateAsync();
+        using var mine = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        mine.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            await context.ExecuteAsync(new UpdateEntry
+            {
+                Entry = new EntryRef(probe.Entry), Changeset = probe.Changeset, Set = new JsonObject { ["summary"] = "From a job" },
+            }, mine.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
         return null;
     }
 }

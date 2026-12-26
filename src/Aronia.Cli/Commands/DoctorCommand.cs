@@ -318,7 +318,11 @@ internal static class DoctorCommand
                     if (handler["waitingOn"] is JsonObject waiting)
                     {
                         problems++;
-                        add("handlers", "warning", $"The event handler '{handlerName}' waits on a failing event ({(int?)waiting["attempts"]} attempt(s)): {(string?)waiting["error"]}",
+                        var attempts = (int?)waiting["attempts"] ?? 0;
+                        var on = (string?)waiting["reason"] is null
+                            ? $"waits on a failing event ({attempts} attempt(s))"
+                            : "waits for another operation to handle an event" + (attempts > 0 ? $" (it also failed on it {attempts} time(s))" : "");
+                        add("handlers", "warning", $"The event handler '{handlerName}' {on}: {(string?)waiting["error"]}",
                             Invocation.Command($"handlers failures {handlerName}"), name);
                     }
                 }

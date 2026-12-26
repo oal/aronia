@@ -530,7 +530,11 @@ public sealed class NotifySlack : IEventHandler
 - **Waiting for another operation.** A failure with `changesetBusy` or `writeBusy` is no attempt: someone else's long
   write never parks an event. It is recorded as a `retrying` row with the busy error and the attempts the event had, and
   tried again after 30 s, so `handlers.list` (`waitingOn`), doctor and the admin show it and `handlers.skip` can move the
-  handler on. A handler that waits for itself, having locked in its own session what an operation it runs needs, stays
+  handler on. The row's `reason` (`changesetBusy` or `writeBusy`, null for a failure of the handler's own) is how they
+  tell a wait from a failure and word it, never the error's text. A **replay** that waited is parked again with the busy
+  error, its reason and the attempts it had, as any failed replay is, and the replays behind it go on in the same run.
+  It is not left marked `replay`: it would be tried on every run, hold up the replays behind it, and one that waits for
+  itself would never end, with nothing to show why. A handler that waits for itself, having locked in its own session what an operation it runs needs, stays
   there until it is skipped. The handler's own timeout still counts as an attempt, and so does an operation that may
   already have acted outside Aronia, which fails as a `conflict`.
 - **Where it starts.** A new handler starts at the end of the log, not at its beginning; `StartAt = Beginning` asks for
@@ -572,7 +576,7 @@ public sealed class NotifySlack : IEventHandler
   (`{handler}:{event id}`) is the key to pass for writes that must happen once, and queueing a job (which does join
   the handler's transaction) stays the exactly-once way. `handlers.skip` parks the event it passes (it stays
   replayable) rather than dropping it. `handlers.forget` is `POST handlers/{handler}/forget` (no operation is a
-  `DELETE`). Doctor reports parked events, a handler waiting on a failing event, and handlers no longer declared.
+  `DELETE`). Doctor reports parked events, a handler waiting on a failing event or for another operation, and handlers no longer declared.
   Verification fixes: a handler's transaction sets `statement_timeout` to its timeout, and a timed-out attempt whose
   session can't roll back (a statement still running) has its connection ended (`IStorageSession.AbortAsync`, which
   waits until the backend is gone) before the failure is recorded, so the claim is free for it; a retrying row the cursor passes (an event the handler stopped

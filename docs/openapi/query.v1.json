@@ -3825,7 +3825,7 @@
           {
             "code": "conflict",
             "reason": "handlerNotBlocked",
-            "description": "The event handler isn't waiting on a failing event, so there is nothing to skip.",
+            "description": "The event handler isn't waiting on an event, so there is nothing to skip.",
             "hint": "See handlers.list for where it is; parked events are replayed with handlers.replay."
           },
           {

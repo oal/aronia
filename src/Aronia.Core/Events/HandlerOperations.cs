@@ -9,7 +9,7 @@ using Aronia.Storage;
 namespace Aronia.Events;
 
 [Operation("handlers.list", Effect = Effect.Read, Scope = Scopes.Admin, Permissions = [Permissions.HandlersManage],
-    Summary = "List the event handlers: each declared one's events, kinds and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget).")]
+    Summary = "List the event handlers: each declared one's events, kinds and filters, its cursor and lag, its parked events and the event it waits on (one it failed on, or one whose handling waits for another operation); handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget).")]
 [HttpEndpoint("GET", "handlers")]
 [OperationExample("Every event handler", "{}")]
 [OperationReasons(RefusedReason.MissingPermission)]
@@ -53,7 +53,7 @@ public sealed record ReplayHandlerEvents : IOperation<HandlerReplayResult>
 }
 
 [Operation("handlers.skip", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Permissions.HandlersManage],
-    Summary = "Move a handler past the event it is waiting on (one it keeps failing on, a blocking handler's above all): the event is parked, so it can still be replayed, and the handler goes on with the next. Needs the confirm token from a dry run.")]
+    Summary = "Move a handler past the event it is waiting on (one it keeps failing on, a blocking handler's above all, or one whose handling keeps waiting for another operation): the event is parked, so it can still be replayed, and the handler goes on with the next. Needs the confirm token from a dry run.")]
 [HttpEndpoint("POST", "handlers/{handler}/skip")]
 [OperationExample("Skip the event a handler is stuck on", """{ "handler": "search.mirror" }""")]
 [OperationReasons(NotFoundReason.Handler, ConflictReason.HandlerNotBlocked, NeedsConfirmationReason.ConfirmTokenRequired)]
@@ -83,7 +83,7 @@ public sealed record HandlerList(IReadOnlyList<HandlerView> Items, bool RunnerOn
 /// <summary>
 /// An event handler: its declaration (null fields for one no longer declared), its cursor (<c>{txId}.{position}</c>,
 /// null before its first run), its lag (events after the cursor, counted up to 1000, and when the oldest happened), its
-/// failures by state, and the failing event it waits on, if any. Its kinds are the manifest kinds it filters on.
+/// failures by state, and the event it waits on, if any. Its kinds are the manifest kinds it filters on.
 /// </summary>
 public sealed record HandlerView(
     string Name,
@@ -109,7 +109,11 @@ public sealed record HandlerView(
     int Replaying,
     HandlerFailureView? WaitingOn);
 
-/// <summary>An event a handler failed on: the event, its state, the attempts, the last error and when it is tried again.</summary>
+/// <summary>
+/// An event a handler failed on: the event, its state, the attempts, the last error and when it is tried again. When the last
+/// attempt only waited for another operation, <see cref="Reason"/> says so (<c>changesetBusy</c>, <c>writeBusy</c>); such a
+/// wait isn't counted in <see cref="Attempts"/>.
+/// </summary>
 public sealed record HandlerFailureView(
     string Handler,
     Guid Event,
@@ -119,12 +123,13 @@ public sealed record HandlerFailureView(
     string Error,
     DateTimeOffset FirstFailedAt,
     DateTimeOffset LastFailedAt,
-    DateTimeOffset? NextAttemptAt)
+    DateTimeOffset? NextAttemptAt,
+    string? Reason)
 {
     public static HandlerFailureView From(HandlerFailureRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return new(row.Handler, row.EventId, row.EventType, row.State, row.Attempts, row.Error, row.FirstFailedAt, row.LastFailedAt, row.NextAttemptAt);
+        return new(row.Handler, row.EventId, row.EventType, row.State, row.Attempts, row.Error, row.FirstFailedAt, row.LastFailedAt, row.NextAttemptAt, row.Reason);
     }
 }
 
@@ -160,7 +165,7 @@ internal static class HandlerViews
     }
 
     /// <summary>
-    /// The failing event a handler waits on: its oldest retrying failure after its cursor (the cursor stays before it). A
+    /// The event a handler waits on: its oldest retrying failure after its cursor (the cursor stays before it). A
     /// retrying row the cursor has passed (an event the handler stopped wanting) is no wait.
     /// </summary>
     public static async ValueTask<HandlerFailureRow?> WaitingOnAsync(OperationContext ctx, string name, CancellationToken ct)
@@ -243,11 +248,16 @@ internal sealed class SkipHandlerEventHandler(EventHandlers handlers) : IOperati
         // The handler's claim, waiting for an event it is handling now: the cursor and its failures stay as read here.
         await ctx.Session.Events.ClaimConsumerAsync(consumer, ct).ConfigureAwait(false);
         var waiting = await HandlerViews.WaitingOnAsync(ctx, op.Handler, ct).ConfigureAwait(false)
-            ?? throw Fail.Conflict(ConflictReason.HandlerNotBlocked, $"The event handler '{op.Handler}' isn't waiting on a failing event.",
+            ?? throw Fail.Conflict(ConflictReason.HandlerNotBlocked, $"The event handler '{op.Handler}' isn't waiting on an event.",
                 "See where it is with handlers.list; its parked events are replayed with handlers.replay.");
         ctx.Observe("waitingOn", $"{waiting.EventId}:{waiting.Attempts}");
+        var why = waiting.Reason is null
+            ? $"it failed on {waiting.Attempts} time(s)"
+            : waiting.Attempts == 0
+                ? "whose handling waits for another operation"
+                : $"whose handling waits for another operation, after failing on it {waiting.Attempts} time(s)";
         ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Skipping an event needs confirming",
-            $"The event handler '{op.Handler}' moves past the {waiting.EventType} event {waiting.EventId} it failed on {waiting.Attempts} time(s) ({(ctx.Actor.WithholdsPersonalData ? EntryLoader.WithheldText : waiting.Error)}). The event is parked, so it can be replayed later.");
+            $"The event handler '{op.Handler}' moves past the {waiting.EventType} event {waiting.EventId}{(waiting.Reason is null ? " " : ", ")}{why} ({(ctx.Actor.WithholdsPersonalData ? EntryLoader.WithheldText : waiting.Error)}). The event is parked, so it can be replayed later.");
         var parked = waiting with { State = HandlerFailureStates.Parked, NextAttemptAt = null };
         await ctx.Session.Events.SaveHandlerFailureAsync(parked, ct).ConfigureAwait(false);
         await ctx.Session.Events.MoveConsumerAsync(consumer, waiting.Cursor, ctx.Now, ct).ConfigureAwait(false);

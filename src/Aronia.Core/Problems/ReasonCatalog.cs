@@ -179,7 +179,7 @@ public static class ReasonCatalog
         Info(ConflictReason.SyncSourceChanged, "The sync source is another environment or database than the one the stored cursor was read from (it was restored or replaced).",
             "Pull again with reset: true (aronia sync pull --reset) to read its change feed from the start; the three-way check still protects this environment's changes."),
         Info(ConflictReason.HandlerDeclared, "The event handler is declared by this host, so its cursor and parked events stay.", "Remove the handler from the host's code and deploy first; forget it after that."),
-        Info(ConflictReason.HandlerNotBlocked, "The event handler isn't waiting on a failing event, so there is nothing to skip.", "See handlers.list for where it is; parked events are replayed with handlers.replay."),
+        Info(ConflictReason.HandlerNotBlocked, "The event handler isn't waiting on an event, so there is nothing to skip.", "See handlers.list for where it is; parked events are replayed with handlers.replay."),
         Info(ConflictReason.ChangesetNotPublished, "The changeset isn't published, so it has no versions a version overlay could read.", "Preview an open changeset with changesets (and shared), or name a published one."),
         Info(ConflictReason.PreviewOutdated, "The preview token reads a version overlay built for a model that is no longer applied.", "Make a new preview token with the same versions: it builds the overlay again for the applied model."),
         Info(ConflictReason.TurnRunning, "The admin assistant is already answering the person, in this tab or another: one turn runs at a time.", "Wait until it ends or stop it, then send again. A turn whose host died stops counting after half a minute."),

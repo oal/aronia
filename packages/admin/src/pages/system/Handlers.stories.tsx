@@ -13,7 +13,7 @@ function Page() {
 }
 
 /**
- * Event handlers: each one's lag, the failing event it waits on and its parked events; Replay (one or all), Skip
+ * Event handlers: each one's lag, the event it waits on and its parked events; Replay (one or all), Skip
  * (confirmed against the dry run) and Forget for a handler the host no longer declares.
  */
 const meta = {
@@ -27,6 +27,9 @@ type Story = StoryObj<typeof meta>;
 
 /** A handler with parked events, a blocking one waiting on a failing event, and one no longer declared. */
 export const Default: Story = {};
+
+/** A handler that waits for another operation, not one that fails: no attempt counted. */
+export const WaitingForAnother: Story = { parameters: { fakeHost: systemHost({ waiting: true }) } };
 
 /** No handlers declared. */
 export const Empty: Story = { parameters: { fakeHost: systemHost({ empty: true }) } };
@@ -59,6 +62,16 @@ export const Card: StoryObj<typeof HandlerCard> = {
 
 /** Skip…: what the handler moves past, from the dry run. */
 export const Skip: StoryObj<typeof HandlerActionDialog> = {
+  render: () => (
+    <StoryRouter path="/system/handlers">
+      <HandlerActionDialog action={{ kind: "skip", handler: handlers.ledger as unknown as Handler }} onClose={() => undefined} onDone={() => undefined} />
+    </StoryRouter>
+  ),
+};
+
+/** Skip… an event whose handling waits for another operation. */
+export const SkipWaiting: StoryObj<typeof HandlerActionDialog> = {
+  parameters: { fakeHost: systemHost({ waiting: true }) },
   render: () => (
     <StoryRouter path="/system/handlers">
       <HandlerActionDialog action={{ kind: "skip", handler: handlers.ledger as unknown as Handler }} onClose={() => undefined} onDone={() => undefined} />

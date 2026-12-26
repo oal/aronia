@@ -455,7 +455,7 @@ Remove the cursor and parked events of an event handler that is no longer declar
 
 ## `aronia handlers ls`
 
-List the event handlers: events, cursor and lag, parked events, the failing event one waits on, and handlers no longer declared (handlers.list).
+List the event handlers: events, cursor and lag, parked events, the event one waits on, and handlers no longer declared (handlers.list).
 
 ## `aronia handlers replay <handler>`
 
@@ -470,7 +470,7 @@ Replay a handler's parked events (one, or all): the worker handles them again be
 
 ## `aronia handlers skip <handler>`
 
-Move a handler past the failing event it waits on (a blocking handler's above all); the event is parked, so it can still be replayed. Confirmed with the token from a dry run (handlers.skip).
+Move a handler past the event it waits on, one it keeps failing on (a blocking handler's above all) or waits for another operation on; the event is parked, so it can still be replayed. Confirmed with the token from a dry run (handlers.skip).
 
 | Option | Description |
 |---|---|

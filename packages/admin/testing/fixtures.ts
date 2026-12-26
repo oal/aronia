@@ -1560,6 +1560,8 @@ export function schemaHost(options: { approved?: boolean; upToDate?: boolean } =
 // System (M18-C): webhooks with their deliveries, jobs with runs, event handlers with parked events.
 
 export interface SystemOptions {
+  /** audit.ledger waits for another operation instead of failing, and a parked replay waited too. */
+  waiting?: boolean;
   /** Which System permissions the actor holds (all three by default). */
   permissions?: readonly ("webhooks.manage" | "jobs.run" | "handlers.manage")[];
   /** No webhooks, no handlers. */
@@ -1735,7 +1737,7 @@ export const handlers = {
     parked: 0,
     retrying: 1,
     replaying: 0,
-    waitingOn: { handler: "audit.ledger", event: "0195f3a2-3333-7000-8000-000000000009", eventType: "changeset.published", state: "retrying", attempts: 6, error: "The ledger answered 409: entry 'ledger-41' exists.", firstFailedAt: ago(42), lastFailedAt: ago(2), nextAttemptAt: inHours(0.05) },
+    waitingOn: { handler: "audit.ledger", event: "0195f3a2-3333-7000-8000-000000000009", eventType: "changeset.published", state: "retrying", attempts: 6, error: "The ledger answered 409: entry 'ledger-41' exists.", firstFailedAt: ago(42), lastFailedAt: ago(2), nextAttemptAt: inHours(0.05), reason: null },
   },
   removed: {
     name: "chat.articles",
@@ -1765,10 +1767,17 @@ export const handlers = {
 
 export const parkedFailures: Json = {
   items: [
-    { handler: "search.mirror", event: "0195f3a2-3333-7000-8000-000000000001", eventType: "entry.published", state: "parked", attempts: 5, error: "Search service answered 400: field 'summary' too long.", firstFailedAt: ago(60 * 5), lastFailedAt: ago(60 * 4), nextAttemptAt: null },
-    { handler: "search.mirror", event: "0195f3a2-3333-7000-8000-000000000002", eventType: "entry.unpublished", state: "parked", attempts: 5, error: "Timed out after 30 seconds.", firstFailedAt: ago(60 * 3), lastFailedAt: ago(60 * 2), nextAttemptAt: null },
-    { handler: "chat.articles", event: "0195f3a2-3333-7000-8000-000000000003", eventType: "entry.published", state: "parked", attempts: 3, error: "HTTP 404 from chat.example.com", firstFailedAt: ago(60 * 24 * 10), lastFailedAt: ago(60 * 24 * 10), nextAttemptAt: null },
+    { handler: "search.mirror", event: "0195f3a2-3333-7000-8000-000000000001", eventType: "entry.published", state: "parked", attempts: 5, error: "Search service answered 400: field 'summary' too long.", firstFailedAt: ago(60 * 5), lastFailedAt: ago(60 * 4), nextAttemptAt: null, reason: null },
+    { handler: "search.mirror", event: "0195f3a2-3333-7000-8000-000000000002", eventType: "entry.unpublished", state: "parked", attempts: 5, error: "Timed out after 30 seconds.", firstFailedAt: ago(60 * 3), lastFailedAt: ago(60 * 2), nextAttemptAt: null, reason: null },
+    { handler: "chat.articles", event: "0195f3a2-3333-7000-8000-000000000003", eventType: "entry.published", state: "parked", attempts: 3, error: "HTTP 404 from chat.example.com", firstFailedAt: ago(60 * 24 * 10), lastFailedAt: ago(60 * 24 * 10), nextAttemptAt: null, reason: null },
   ],
+};
+
+/** What a handler's failure looks like when it only waited for another operation: no attempt counted, and the typed reason. */
+const busyWait = {
+  reason: "changesetBusy",
+  attempts: 0,
+  error: "ProblemException: Another operation held the changeset for longer than a write waits. Nothing was changed.",
 };
 
 /** The System section's host: webhooks, jobs and handlers as an administrator sees them. */
@@ -1777,6 +1786,11 @@ export function systemHost(options: SystemOptions = {}): Handler {
   const permissions = options.permissions ?? ["webhooks.manage", "jobs.run", "handlers.manage"];
   const steppedUp = !options.needsStepUp;
   const tests: { [key: string]: Json }[] = [];
+  const ledger = options.waiting ? { ...handlers.ledger, waitingOn: { ...handlers.ledger.waitingOn, ...busyWait } } : handlers.ledger;
+  // A replay that waited is parked again, with the attempts it had.
+  const parkedList = options.waiting
+    ? { items: (parkedFailures as { items: Record<string, Json>[] }).items.map((f, i) => (i === 0 ? { ...f, ...busyWait, attempts: 5 } : f)) }
+    : parkedFailures;
   return (call: Call) => {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
@@ -1842,14 +1856,14 @@ export function systemHost(options: SystemOptions = {}): Handler {
       });
     }
     // Event handlers
-    if (path === `${BASE}/handlers`) return ok({ items: options.empty ? [] : Object.values(handlers), runnerOn: true, restored: options.restored === true });
-    if (path === `${BASE}/handlers/failures`) return ok(options.empty ? { items: [] } : parkedFailures);
+    if (path === `${BASE}/handlers`) return ok({ items: options.empty ? [] : Object.values({ ...handlers, ledger }), runnerOn: true, restored: options.restored === true });
+    if (path === `${BASE}/handlers/failures`) return ok(options.empty ? { items: [] } : parkedList);
     const act = /^\/api\/authoring\/v1\/handlers\/([^/]+)\/(replay|skip|forget)$/.exec(path);
     if (act) {
       const name = decodeURIComponent(act[1] ?? "");
       if (act[2] === "replay") return ok({ handler: name, replaying: body["event"] ? 1 : 2 });
       if (act[2] === "skip") {
-        const skipped = { ...handlers.ledger.waitingOn, state: "parked", nextAttemptAt: null };
+        const skipped = { ...ledger.waitingOn, state: "parked", nextAttemptAt: null };
         return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_skip" }, body: { handler: name, skipped, cursor: "975.1" } } : ok({ handler: name, skipped, cursor: "975.2" });
       }
       return ok({ handler: name, cursor: true, failures: 1 });

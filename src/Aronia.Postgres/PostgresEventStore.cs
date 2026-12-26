@@ -148,22 +148,22 @@ internal sealed class PostgresEventStore(NpgsqlConnection connection, NpgsqlTran
     public async ValueTask<LoggedEvent?> GetEventAsync(Guid id, CancellationToken ct) =>
         await SingleAsync($"SELECT {PostgresEventLog.Columns} FROM events WHERE id = $1", PostgresEventLog.Map, ct, Sql.Uuid(id)).ConfigureAwait(false);
 
-    private const string FailureColumns = "handler, event_id, tx_id, position, event_type, state, attempts, error, first_failed_at, last_failed_at, next_attempt_at";
+    private const string FailureColumns = "handler, event_id, tx_id, position, event_type, state, attempts, error, first_failed_at, last_failed_at, next_attempt_at, reason";
 
     private static HandlerFailureRow MapFailure(NpgsqlDataReader r) => new(
         r.GetString(0), r.GetGuid(1), new EventCursor(r.GetFieldValue<ulong>(2), r.GetInt64(3)), r.GetString(4), r.GetString(5), r.GetInt32(6), r.GetString(7),
-        r.GetTime(8), r.GetTime(9), r.GetTimeOrNull(10));
+        r.GetTime(8), r.GetTime(9), r.GetTimeOrNull(10), r.IsDBNull(11) ? null : r.GetString(11));
 
     public ValueTask<HandlerFailureRow?> GetHandlerFailureAsync(string handler, Guid eventId, CancellationToken ct) =>
         SingleAsync($"SELECT {FailureColumns} FROM handler_failures WHERE handler = $1 AND event_id = $2", MapFailure, ct, Sql.Text(handler), Sql.Uuid(eventId));
 
     public async ValueTask SaveHandlerFailureAsync(HandlerFailureRow f, CancellationToken ct) =>
         await ExecuteAsync($"""
-            INSERT INTO handler_failures ({FailureColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            INSERT INTO handler_failures ({FailureColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             ON CONFLICT (handler, event_id) DO UPDATE SET state = excluded.state, attempts = excluded.attempts, error = excluded.error,
-                last_failed_at = excluded.last_failed_at, next_attempt_at = excluded.next_attempt_at
+                last_failed_at = excluded.last_failed_at, next_attempt_at = excluded.next_attempt_at, reason = excluded.reason
             """, ct, Sql.Text(f.Handler), Sql.Uuid(f.EventId), Sql.Xid8(f.Cursor.TxId), Sql.Long(f.Cursor.Position), Sql.Text(f.EventType), Sql.Text(f.State),
-            Sql.Int(f.Attempts), Sql.Text(f.Error), Sql.Time(f.FirstFailedAt), Sql.Time(f.LastFailedAt), Sql.Time(f.NextAttemptAt)).ConfigureAwait(false);
+            Sql.Int(f.Attempts), Sql.Text(f.Error), Sql.Time(f.FirstFailedAt), Sql.Time(f.LastFailedAt), Sql.Time(f.NextAttemptAt), Sql.Text(f.Reason)).ConfigureAwait(false);
 
     public async ValueTask<bool> DeleteHandlerFailureAsync(string handler, Guid eventId, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM handler_failures WHERE handler = $1 AND event_id = $2", ct, Sql.Text(handler), Sql.Uuid(eventId)).ConfigureAwait(false) == 1;

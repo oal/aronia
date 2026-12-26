@@ -1421,7 +1421,8 @@ public sealed record HandlerFailureRow(
     string Error,
     DateTimeOffset FirstFailedAt,
     DateTimeOffset LastFailedAt,
-    DateTimeOffset? NextAttemptAt);
+    DateTimeOffset? NextAttemptAt,
+    string? Reason = null);
 
 public static class HandlerFailureStates
 {

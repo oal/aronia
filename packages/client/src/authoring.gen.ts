@@ -4796,6 +4796,7 @@ export interface HandlersFailuresResult {
     firstFailedAt: string;
     lastFailedAt: string;
     nextAttemptAt: string | null;
+    reason: string | null;
   })[];
 }
 
@@ -4844,6 +4845,7 @@ export interface HandlersListResult {
       firstFailedAt: string;
       lastFailedAt: string;
       nextAttemptAt: string | null;
+      reason: string | null;
     } | null;
   })[];
   runnerOn: boolean;
@@ -4876,6 +4878,7 @@ export interface HandlersSkipResult {
     firstFailedAt: string;
     lastFailedAt: string;
     nextAttemptAt: string | null;
+    reason: string | null;
   };
   cursor: string;
 }
@@ -7369,11 +7372,11 @@ export interface AuthoringOperations {
   "handlers.failures": { input: HandlersFailuresInput; result: HandlersFailuresResult };
   /** Remove the cursor and the parked events of an event handler that is no longer declared (a renamed or removed handler). A declared handler can't be forgotten. */
   "handlers.forget": { input: HandlersForgetInput; result: HandlersForgetResult };
-  /** List the event handlers: each declared one's events, kinds and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget). */
+  /** List the event handlers: each declared one's events, kinds and filters, its cursor and lag, its parked events and the event it waits on (one it failed on, or one whose handling waits for another operation); handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget). */
   "handlers.list": { input: HandlersListInput; result: HandlersListResult };
   /** Replay a handler's parked events (one, or all of them): the worker handles them again, before the events at its cursor, and a replay that fails is parked again with its new error. */
   "handlers.replay": { input: HandlersReplayInput; result: HandlersReplayResult };
-  /** Move a handler past the event it is waiting on (one it keeps failing on, a blocking handler's above all): the event is parked, so it can still be replayed, and the handler goes on with the next. Needs the confirm token from a dry run. */
+  /** Move a handler past the event it is waiting on (one it keeps failing on, a blocking handler's above all, or one whose handling keeps waiting for another operation): the event is parked, so it can still be replayed, and the handler goes on with the next. Needs the confirm token from a dry run. */
   "handlers.skip": { input: HandlersSkipInput; result: HandlersSkipResult };
   /** Read a job with its recent runs, newest first, and the JSON schema of its input (for a job with input). */
   "jobs.get": { input: JobsGetInput; result: JobsGetResult };
