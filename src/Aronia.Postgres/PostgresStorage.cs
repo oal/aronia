@@ -408,6 +408,14 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public void LimitLockWaits(TimeSpan? wait = null)
+    {
+        if (wait is { } own)
+        {
+            _writes.LockWaitMs = AdvisoryLocks.WaitMs(own, connection.CommandTimeout);
+        }
+    }
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Ending a connection that is already gone is the outcome wanted.")]
     public async ValueTask AbortAsync()
     {

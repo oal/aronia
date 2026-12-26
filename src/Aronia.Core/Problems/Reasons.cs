@@ -530,9 +530,14 @@ public static class Fail
             $"Another operation held {held} for longer than a write waits. Nothing was changed.",
             "Try again when it is done (Retry-After).");
 
-    /// <summary>Whether this is <see cref="ChangesetBusy"/> or <see cref="WriteBusy"/>: the same call works once the holder is done.</summary>
-    public static bool IsBusy(Exception exception) =>
-        exception is ProblemException { Problem: { Code: ProblemCode.Unavailable, Reason: "changesetBusy" or "writeBusy" } };
+    /// <summary>
+    /// Whether this is <see cref="ChangesetBusy"/>, <see cref="EntriesBusy"/> or <see cref="WriteBusy"/>: another operation holds
+    /// what was waited for, nothing was changed, and the same call works once the holder is done. The one list of those reasons.
+    /// </summary>
+    public static bool IsBusy(Exception exception) => exception is ProblemException problem && IsBusy(problem.Problem);
+
+    /// <summary>As <see cref="IsBusy(Exception)"/>, for a problem.</summary>
+    public static bool IsBusy(Problem problem) => problem is { Code: ProblemCode.Unavailable, Reason: "changesetBusy" or "entriesBusy" or "writeBusy" };
 
     private static ProblemException Create(
         ProblemCode code, string reason, string title, string detail, string? hint,

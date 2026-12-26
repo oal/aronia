@@ -22,7 +22,7 @@ public static class ProblemWriter
             // Until a deploy or a schema plan is done; the host looks for another applied model this often.
             response.Headers.RetryAfter = "10";
         }
-        else if (problem.Code == ProblemCode.Unavailable && problem.Reason is "entriesBusy" or "changesetBusy" or "writeBusy" && response.Headers.RetryAfter.Count == 0)
+        else if (Fail.IsBusy(problem) && response.Headers.RetryAfter.Count == 0)
         {
             // What holds a write up this long (a plan, a large publish, an operation over very many entries) takes seconds to a minute.
             response.Headers.RetryAfter = "5";

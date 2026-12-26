@@ -113,8 +113,11 @@ public interface IStorage
     /// </summary>
     bool IsLockTimeout(Exception exception) => false;
 
-    /// <summary>Whether a wait for something another transaction holds ran out: nothing was written, so a loop tries again later.</summary>
-    bool IsBusy(Exception exception) => Problems.Fail.IsBusy(exception) || IsLockTimeout(exception);
+    /// <summary>
+    /// Whether a wait for something another transaction holds ran out: nothing was written, so a loop tries again later. What
+    /// queues for every entry's lock asks <see cref="IsEntriesBusy"/> before this.
+    /// </summary>
+    bool IsBusy(Exception exception) => Problems.Fail.IsBusy(exception) || IsLockTimeout(exception) || IsEntriesBusy(exception);
 }
 
 /// <summary>One transaction. Disposing a session that wasn't committed rolls it back.</summary>
@@ -152,11 +155,12 @@ public interface IStorageSession : IAsyncDisposable
     ValueTask LimitStatementsAsync(TimeSpan timeout, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 
     /// <summary>
-    /// Makes this session give up a wait for another writer after <see cref="StorageOptions.EntriesWait"/>, with
-    /// <see cref="Problems.Fail.WriteBusy"/>: for an operation's session, whose caller is waiting. Postgres bounds every session's
-    /// waits already; on SQLite a loop's session waits as long as it takes.
+    /// Makes this session give up a wait for another writer after <paramref name="wait"/> (<see cref="StorageOptions.EntriesWait"/>
+    /// when null), with <see cref="Problems.Fail.WriteBusy"/>: for an operation's session, whose caller is waiting. Postgres bounds
+    /// every session's waits already, so there only a <paramref name="wait"/> of its own changes anything; on SQLite a loop's
+    /// session waits as long as it takes.
     /// </summary>
-    void LimitLockWaits()
+    void LimitLockWaits(TimeSpan? wait = null)
     {
     }
 
