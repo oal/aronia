@@ -549,8 +549,8 @@ public sealed partial class EventHandlers(
 
     /// <summary>
     /// Moves the cursor forward, and drops every retrying failure at or behind it: one of an event the handler stopped
-    /// matching after a deploy would stay for good, since nothing retries it. Every move goes through here, so a row left
-    /// behind earlier goes with the next one.
+    /// matching after a deploy would stay for good, since nothing retries it. Every move does so (<c>handlers.skip</c>'s
+    /// too), so a row left behind earlier goes with the next one.
     /// </summary>
     private async Task PassAsync(IStorageSession session, EventHandlerDefinition definition, EventCursor passed, CancellationToken cancellationToken)
     {

@@ -261,6 +261,8 @@ internal sealed class SkipHandlerEventHandler(EventHandlers handlers) : IOperati
         var parked = waiting with { State = HandlerFailureStates.Parked, NextAttemptAt = null };
         await ctx.Session.Events.SaveHandlerFailureAsync(parked, ct).ConfigureAwait(false);
         await ctx.Session.Events.MoveConsumerAsync(consumer, waiting.Cursor, ctx.Now, ct).ConfigureAwait(false);
+        // As every move does (EventHandlers.PassAsync): nothing retries a row behind the cursor.
+        await ctx.Session.Events.DeleteRetryingHandlerFailuresAsync(op.Handler, waiting.Cursor, ct).ConfigureAwait(false);
         return new HandlerSkipResult(op.Handler, HandlerFailureView.From(parked), HandlerViews.Format(waiting.Cursor));
     }
 }

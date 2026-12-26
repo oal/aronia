@@ -402,9 +402,18 @@ public sealed class EventHandlerTests
         Assert.Equal("retrying", (string?)failure["state"]);
         Assert.Equal(5, (int)failure["attempts"]!);
 
+        // A row left behind the cursor before a move removed them goes with the skip too.
+        await using (var session = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            var now = host.Clock.GetUtcNow();
+            await session.Events.SaveHandlerFailureAsync(new HandlerFailureRow("test.blocking", Guid.CreateVersion7(), new EventCursor(0, 1),
+                "entry.published", HandlerFailureStates.Retrying, 1, "Earlier.", now, now, null, null), Ct);
+            await session.CommitAsync(Ct);
+        }
         (await host.Authoring.PostJson("handlers/test.blocking/skip")).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
         var skipped = (await host.Authoring.PostConfirmed("handlers/test.blocking/skip")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("parked", (string?)skipped["skipped"]!["state"]);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures WHERE state = 'retrying'"));
         Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
         Assert.Equal(2, probe.CallsOf("test.blocking"));
         (await host.Authoring.PostConfirmed("handlers/test.blocking/skip")).Problem(HttpStatusCode.Conflict, "conflict", "handlerNotBlocked");

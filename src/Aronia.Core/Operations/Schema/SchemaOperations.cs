@@ -159,13 +159,14 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         ITimer? stillWaiting = null;
         try
         {
-            // Said at once and then every 30 s: the wait has no limit, and a starting host does nothing else meanwhile.
+            // The wait has no limit, and a starting host does nothing else meanwhile, so a long one is a warning. A short one is
+            // ordinary: every start takes this lock for a moment.
             await ctx.Session.Schema.AcquireSchemaLockAsync(() =>
             {
                 if (logger is not null)
                 {
                     LogWaiting(logger);
-                    stillWaiting = TimeProvider.System.CreateTimer(_ => LogStillWaiting(logger), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+                    stillWaiting = TimeProvider.System.CreateTimer(_ => LogStillWaiting(logger), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30));
                 }
             }, ct).ConfigureAwait(false);
         }
@@ -303,10 +304,10 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         return new SchemaApplyResult(true, number, code.Hash, plan, ctx.DryRun);
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Waiting for the schema lock: another host (or a schema.apply) is applying a schema plan. This one goes on when it is done, however long it takes")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "Waiting for the schema lock, which another host's start or a schema.apply holds (on SQLite, whatever is writing)")]
     private static partial void LogWaiting(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Still waiting for the schema lock")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Still waiting for the schema lock, which another host's start or a schema.apply holds (on SQLite, whatever is writing)")]
     private static partial void LogStillWaiting(ILogger logger);
 
     private static async ValueTask SyncSitesAsync(OperationContext ctx, ContentSchema code, CancellationToken ct)

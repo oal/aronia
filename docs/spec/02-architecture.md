@@ -505,7 +505,8 @@ language.
   through or the host is told to stop, whatever `Aronia:Storage:EntriesWait` says. A warning names what is held after about 5
   seconds and then about every 30. The other locks of a start:
   - The migrations' lock and the sort keys' lock wait as long as it takes, and say nothing.
-  - The schema lock (another host applying a plan) waits as long as it takes, with a warning at once and then every 30 seconds.
+  - The schema lock, which every start takes for a moment and holds while it applies a plan, waits as long as it takes. A warning
+    comes after 5 seconds and then every 30. On SQLite this is the wait for whoever writes, and part of the apply's own.
   - The locks around the Data Protection key, the tokens, and the modules' own tables are held for moments. A host that waits 30
     seconds for one of them (on SQLite, some wait as long as it takes) doesn't start.
 
