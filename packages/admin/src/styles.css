@@ -4691,6 +4691,7 @@ img.ProseMirror-separator {
 }
 .rt:not(:focus-within) .rt-hint {
   opacity: 0;
+  cursor: text;
 }
 .rt-dropcursor {
   background: var(--accent);

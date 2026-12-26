@@ -532,7 +532,7 @@ and writes it with no converter, and `@aronia-cms/richtext`'s types check what i
   `/`; the arrows choose, Enter or Tab inserts, Escape closes and leaves the text. Items with a Markdown shortcut say it
   (`## and a space`), and a hint under the field while it has focus names the shortcuts the field allows (it is the
   text's description for screen readers too). The hint's room is there all along and only its text shows and hides, so
-  focusing the field or leaving it moves nothing below (#757). In write mode the menu also
+  focusing the field or leaving it moves nothing below (#757), and a click there puts the caret at the end of the text. In write mode the menu also
   offers other places ([Write mode](#write-mode)).
 - **The `@` menu**: `@` at the start of a text block or after a space, an opening bracket or a quote (across formatted
   runs too; never inside an email address) opens a menu of the entries the field may link to: the link dialog's types
