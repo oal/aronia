@@ -156,7 +156,23 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
                 "Review the plan again (schema.plan), then apply it with the new hash.");
         }
 
-        await ctx.Session.Schema.AcquireSchemaLockAsync(() => { if (logger is not null) { LogWaiting(logger); } }, ct).ConfigureAwait(false);
+        ITimer? stillWaiting = null;
+        try
+        {
+            // Said at once and then every 30 s: the wait has no limit, and a starting host does nothing else meanwhile.
+            await ctx.Session.Schema.AcquireSchemaLockAsync(() =>
+            {
+                if (logger is not null)
+                {
+                    LogWaiting(logger);
+                    stillWaiting = TimeProvider.System.CreateTimer(_ => LogStillWaiting(logger), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+                }
+            }, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            stillWaiting?.Dispose();
+        }
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
         // Reads go through the key history of the applied revisions, whatever happens next (a pending plan included), and so does the plan.
@@ -287,8 +303,11 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         return new SchemaApplyResult(true, number, code.Hash, plan, ctx.DryRun);
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Waiting for the schema lock: another host (or a schema.apply) is applying a schema plan. This one goes on when it is done, however long it takes")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Waiting for the schema lock: another host (or a schema.apply) is applying a schema plan. This one goes on when it is done, however long it takes")]
     private static partial void LogWaiting(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Still waiting for the schema lock")]
+    private static partial void LogStillWaiting(ILogger logger);
 
     private static async ValueTask SyncSitesAsync(OperationContext ctx, ContentSchema code, CancellationToken ct)
     {

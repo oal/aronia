@@ -98,7 +98,8 @@ internal sealed class SqliteSession : IStorageSession
     /// <summary>On connections of their own, which a session never keeps from them (<see cref="SqliteConnections.Sessions"/> has a limit of its own).</summary>
     public IStackReads StackReads => _stackReads ?? throw new NotSupportedException("Only a session of BeginQueryReadAsync reads preview stacks.");
 
-    public void LimitLockWaits() => _writerWaitMs = _connections.WriterWaitMs;
+    public void LimitLockWaits(TimeSpan? wait = null) =>
+        _writerWaitMs = wait is { } own ? (int)Math.Clamp(own.TotalMilliseconds, 1, int.MaxValue) : _connections.WriterWaitMs;
 
     /// <summary>The connection this session's statements run on. The stores reach it through <see cref="Read"/> and <see cref="Write"/>, which hold the gate.</summary>
     public SqliteDb Db => Root._own ?? throw new ObjectDisposedException(nameof(SqliteSession));

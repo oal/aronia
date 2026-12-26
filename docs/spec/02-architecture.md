@@ -500,6 +500,17 @@ language.
   reads its key ring when it starts, finds `data_protection_keys` on a fresh database). Content-model changes are
   different: a pending schema plan is applied according to policy, which defaults to non-destructive changes only
   outside development (see [04 Schema](04-schema.md#applying-plans)).
+- <a id="waiting-at-startup"></a>**A start waits for what another host holds.** Nobody waits for an HTTP answer then, so the schema apply
+  doesn't give up: while another operation holds what it needs (a long publish holds the publish lock), it is run again until it gets
+  through or the host is told to stop, whatever `Aronia:Storage:EntriesWait` says. A warning names what is held after about 5
+  seconds and then about every 30. The other locks of a start:
+  - The migrations' lock and the sort keys' lock wait as long as it takes, and say nothing.
+  - The schema lock (another host applying a plan) waits as long as it takes, with a warning at once and then every 30 seconds.
+  - The locks around the Data Protection key, the tokens, and the modules' own tables are held for moments. A host that waits 30
+    seconds for one of them (on SQLite, some wait as long as it takes) doesn't start.
+
+  **An orchestrator's own limit on a start still applies.** A startup probe or a deploy's health timeout that runs out restarts or
+  gives up on a host that is only waiting, so allow for the longest publish or plan.
 - **The first read path is warmed before the host is ready.** After the schema plan (on a site-only host, once it has found the
   database ready for this build and run its other startup tasks), a host that maps the site or the Query API reads the root page of its first served
   site through the query engine once, as a visitor without groups sees it (`StartupReadWarmup`). The read compiles the

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Aronia.Operations;
 using Aronia.Operations.Schema;
@@ -17,6 +18,12 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
     Schema.SchemaRegistry? registry = null, Content.RichTextOptions? richText = null)
 {
     private bool _completed;
+
+    /// <summary>
+    /// How long each attempt at the schema plan waits for another operation before startup says so and runs it again: the first
+    /// is short, so the log names what is held soon; the others are under the command timeout, and are how often it is said.
+    /// </summary>
+    internal (TimeSpan First, TimeSpan Then) SchemaWaits { get; set; } = (TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(25));
 
     /// <summary>Whether startup finished (the readiness check waits for it).</summary>
     public bool Completed => _completed && siteOnly?.Ready != false;
@@ -80,12 +87,37 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
         _completed = true;
     }
 
-    private async Task ApplySchemaAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs <c>schema.apply</c> until another operation lets it (issue 779): unlike a request, startup has nobody waiting for an
+    /// answer, so a long publish or another host's plan delays it and doesn't stop the host. Each attempt rolled back whole. It
+    /// ends when the host is told to stop, and with any failure that isn't a wait, a database that doesn't answer included.
+    /// </summary>
+    private async Task<SchemaApplyResult> ExecuteApplyAsync(CancellationToken cancellationToken)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var wait = SchemaWaits.First;
+        while (true)
+        {
+            try
+            {
+                return await executor.ExecuteAsync(new ApplySchema(), new ExecutionOptions(Actor.System) { LockWait = wait }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ProblemException ex) when (Fail.IsBusy(ex))
+            {
+                LogWaiting(logger, (int)Stopwatch.GetElapsedTime(started).TotalSeconds, ex.Problem.Detail ?? "");
+                wait = SchemaWaits.Then;
+                // A wait that ended at once (a short lock_timeout of the database's own) mustn't spin.
+                await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    internal async Task ApplySchemaAsync(CancellationToken cancellationToken)
     {
         SchemaApplyResult result;
         try
         {
-            result = await executor.ExecuteAsync(new ApplySchema(), new ExecutionOptions(Actor.System), cancellationToken).ConfigureAwait(false);
+            result = await ExecuteApplyAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.NeedsConfirmation)
         {
@@ -117,6 +149,9 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The database doesn't answer ({Error}); the site comes up when it does")]
     private static partial void LogUnreachable(ILogger logger, string error);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Startup has waited {Seconds} s to apply the schema plan, and goes on waiting: {Detail} Whatever limit the orchestrator has for a start still applies")]
+    private static partial void LogWaiting(ILogger logger, int seconds, string detail);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Applied schema revision {Revision} ({Hash}) with {Steps} step(s)")]
     private static partial void LogApplied(ILogger logger, int revision, string hash, int steps);

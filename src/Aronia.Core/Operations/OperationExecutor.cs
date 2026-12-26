@@ -744,7 +744,8 @@ public sealed partial class OperationExecutor(
 
         // Deadlocks and serialization failures roll the transaction back; the operation runs again from the start,
         // with a short randomised backoff (docs/spec/05-storage.md#transactions-and-concurrency).
-        var busy = new EntriesBusy(logger, storage, (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
+        var busy = new EntriesBusy(logger, storage,
+            call.Options.LockWait ?? (services.GetService(typeof(StorageOptions)) as StorageOptions)?.EntriesWait ?? TimeSpan.FromSeconds(30));
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -931,7 +932,7 @@ public sealed partial class OperationExecutor(
         await using var session = isRead
             ? await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false)
             : await storage.BeginAsync(turn, cancellationToken).ConfigureAwait(false);
-        session.LimitLockWaits();
+        session.LimitLockWaits(call.Options.LockWait);
         // Checked on the view the operation then goes by: another may have come since the call began (a lock it waited for, a retry).
         var view = registry.View;
         EnsureSchema(operation, view);

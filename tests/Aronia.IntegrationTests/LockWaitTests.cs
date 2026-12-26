@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Events;
+using Aronia.Hosting;
 using Aronia.Jobs;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
@@ -350,6 +351,107 @@ public sealed class LockWaitTests
         (await host.Authoring.PostJson("handlers/test.replayed/replay")).Expect(HttpStatusCode.OK);
         Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
         Assert.Empty(await ParkedAsync());
+    }
+
+    // Startup (issue 779)
+
+    private static Task<AroniaTestHost> StartLoggingAsync(ConcurrentQueue<string> logs) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>();
+            cms.Services.AddSingleton<ILoggerProvider>(new Messages(logs));
+        }, configuration: new Dictionary<string, string?> { ["Aronia:Storage:EntriesWait"] = "00:00:01" });
+
+    /// <summary>A database that applied an older manifest, so that the next start has a rename to apply, under the publish lock.</summary>
+    private static Task PretendOlderAsync(AroniaTestHost host) => SchemaPlanTests.PretendAppliedAsync(host, m =>
+    {
+        var page = SchemaPlanTests.Type(m, "landingPage");
+        var heading = (JsonObject)page["fields"]!.AsArray().Single(f => (string?)f!["key"] == "heading")!;
+        heading["key"] = "title";
+        heading.Remove("renamedFrom");
+        page["titleField"] = "title";
+    });
+
+    private static int Waits(ConcurrentQueue<string> logs) => logs.Count(m => m.StartsWith("Startup has waited", StringComparison.Ordinal));
+
+    private static async Task SaidItWaitsAsync(ConcurrentQueue<string> logs, int times, Task starting)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        while (Waits(logs) < times)
+        {
+            if (starting.IsCompleted)
+            {
+                await starting;
+                Assert.Fail("Startup didn't wait.");
+            }
+            await Task.Delay(50, deadline.Token);
+        }
+    }
+
+    private static Task<long> OlderRevisionsAsync(AroniaTestHost host) => Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions");
+
+    [Fact]
+    public async Task A_start_with_a_plan_waits_for_the_publish_lock_past_what_a_write_waits_and_says_so()
+    {
+        var logs = new ConcurrentQueue<string>();
+        await using var host = await StartLoggingAsync(logs);
+        await PretendOlderAsync(host);
+        var initializer = host.Services.GetRequiredService<AroniaInitializer>();
+        initializer.SchemaWaits = (TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        Task starting;
+        await using (await HoldAsync(host, s => s.Content.AcquirePublishLockAsync(Ct)))
+        {
+            starting = Task.Run(() => initializer.ApplySchemaAsync(Ct), Ct);
+            // Several attempts, each as long as a write waits.
+            await SaidItWaitsAsync(logs, 3, starting);
+            Assert.Equal(1, await OlderRevisionsAsync(host));
+        }
+        await starting.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.Equal(2, await OlderRevisionsAsync(host));
+        Assert.Contains(logs, m => m.StartsWith("Startup has waited", StringComparison.Ordinal)
+            && m.Contains(SqliteTestStorage.Selected ? "right to write" : "publish lock", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_start_that_waits_ends_when_the_host_is_told_to_stop()
+    {
+        var logs = new ConcurrentQueue<string>();
+        await using var host = await StartLoggingAsync(logs);
+        await PretendOlderAsync(host);
+        var initializer = host.Services.GetRequiredService<AroniaInitializer>();
+        initializer.SchemaWaits = (TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        await using var holder = await HoldAsync(host, s => s.Content.AcquirePublishLockAsync(Ct));
+        var starting = Task.Run(() => initializer.ApplySchemaAsync(stop.Token), Ct);
+        // In its second, long, attempt.
+        await SaidItWaitsAsync(logs, 1, starting);
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+
+        await stop.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => starting.WaitAsync(TimeSpan.FromSeconds(20), Ct));
+    }
+
+    [Fact]
+    public async Task A_new_host_starts_once_the_publish_lock_is_free()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A second process can't open a SQLite database, so nothing holds its writer while a host starts.");
+        var logs = new ConcurrentQueue<string>();
+        var host = await StartLoggingAsync(logs);
+        await PretendOlderAsync(host);
+        await using var other = new PostgresStorage(new PostgresStorageOptions { ConnectionString = host.ConnectionString });
+        Task<AroniaTestHost> starting;
+        await using (var holder = await other.BeginAsync(Ct))
+        {
+            await holder.Content.AcquirePublishLockAsync(Ct);
+            starting = host.RestartAsync();
+            await SaidItWaitsAsync(logs, 1, starting);
+        }
+
+        await using var restarted = await starting.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        Assert.Equal(2, await OlderRevisionsAsync(restarted));
     }
 
     // What has acted outside Aronia is never run again for a wait
