@@ -1,5 +1,5 @@
 {
-  "about": "An entry's title (sys.title): the [Title] field's text as it is when it isn't blank (spaces, tabs and line breaks), else null (no other field stands in); for a type without one, the first text field with a value that isn't blank, among the text fields that aren't retired and that every reader gets (no visibility, no required permission), in the type's order; else null. An asset type's other fields never name it (the core names an asset without a title by its file). The core's EntryLoader.Title (TitleFixtureTests) and the admin's titleOf (title.test.ts) both run these. Fields are written as the manifest writes them.",
+  "about": "An entry's title (sys.title): the [Title] field's text as it is when it isn't blank (spaces, tabs and line breaks), else null (no other field stands in); for a type without one, the first text field with a value that isn't blank, among the text fields that aren't retired, aren't computed values and that every reader gets (no visibility, no required permission), in the type's order; else null. An asset type's other fields never name it (the core names an asset without a title by its file). The core's EntryLoader.Title (TitleFixtureTests) and the admin's titleOf (title.test.ts) both run these. Fields are written as the manifest writes them, except that a computed value is a field with \"computed\": true (the manifest lists those apart).",
   "cases": [
     {
       "name": "the [Title] field",
@@ -299,6 +299,28 @@
       },
       "fields": {
         "caption": "A caption"
+      },
+      "title": null
+    },
+    {
+      "name": "a computed text value is never the title",
+      "type": {
+        "titleField": null,
+        "fields": [
+          {
+            "key": "text",
+            "kind": "text"
+          },
+          {
+            "key": "label",
+            "kind": "text",
+            "computed": true
+          }
+        ]
+      },
+      "fields": {
+        "text": null,
+        "label": "from-computed"
       },
       "title": null
     }

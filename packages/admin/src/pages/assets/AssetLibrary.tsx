@@ -9,7 +9,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { Button as AriaButton, ToggleButton, ToggleButtonGroup } from "react-aria-components";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
+import { mayRun, useAccess, useSite, useApp, useWorkingIn } from "../../app.js";
 import { AddToChangesetButton, SharedOnlyChip, sharedOnly } from "../../components/sharedDraft.js";
 import { AssetThumb } from "../../components/assets.js";
 import { Icon } from "../../components/icons.js";
@@ -64,6 +64,7 @@ function AssetLibrary({ model, search }: { model: FormModel; search: AssetSearch
   const queryClient = useQueryClient();
   const { changeset, checking } = useWorkingIn();
   const locale = useSiteLocale();
+  const { site, allSites } = useSite();
   const types = assetTypes(model).map((type) => type.key);
   const input = assetFindInput(types, changeset, search);
   const query = useInfiniteQuery({
@@ -78,7 +79,7 @@ function AssetLibrary({ model, search }: { model: FormModel; search: AssetSearch
   const queue = useUploadQueue({
     model,
     candidates: search.type && types.includes(search.type) ? [search.type] : types,
-    locale,
+    place: { from: "typeList", site: allSites ? null : site, locale },
     changeset,
     onCreated: () => void queryClient.invalidateQueries({ queryKey: ["assets"] }),
   });
@@ -242,6 +243,7 @@ function AssetLibrary({ model, search }: { model: FormModel; search: AssetSearch
         busy={queue.busy}
         onClear={queue.clear}
         onCancel={queue.cancel}
+        onAnswer={queue.answer}
         renderDone={(item) =>
           item.entry ? (
             <Link to="/entries/$id" params={{ id: item.entry.id }} search={changeset ? { changeset } : {}} className="text-link">

@@ -216,6 +216,17 @@ describe("locales", () => {
 });
 
 describe("translation mode", () => {
+  it("offers languages and translation mode for a type where only some fields are localized", async () => {
+    // Like the sample's author: the type isn't [Localized], some of its fields are.
+    const partial = { ...(manifest as { types: { [key: string]: Json }[] }), types: (manifest as { types: { [key: string]: Json }[] }).types.map((t) => (t["key"] === "article" ? { ...t, localized: false } : t)) };
+    const h = host((call) => (pathOf(call) === `${BASE}/schema` ? { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: partial as Json } } : undefined));
+    await open(h, `/admin/entries/${ID}?locale=nb`);
+    expect(screen.getByTestId("locale-switcher")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: /^Heading/ })).toHaveProperty("value", "Hei");
+    fireEvent.click(screen.getByRole("button", { name: "Translation mode" }));
+    await waitFor(() => expect(screen.getAllByTestId("translation-aside").map((a) => a.dataset["path"])).toContain("summary"));
+  });
+
   it("shows the other locale beside each localized field (nested ones by key), never beside shared fields, and Copy writes a patch", async () => {
     const h = host();
     await open(h, `/admin/entries/${ID}?locale=nb`);

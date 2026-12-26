@@ -759,6 +759,11 @@ form's layer); the core decides the rules again on create.
   published value), with a "copy" action per field. Invariant fields aren't repeated.
 - The preview follows the form's locale.
 
+A type has languages when any of its fields is localized, as the core decides which types have variants. The manifest's
+`types[].localized` is only the default for the type's fields, so the admin doesn't go by it: it works the answer out
+where it reads the manifest (`readForm`, `model/form.ts`), and the switcher, translation mode, creating, publishing and
+the type lists all follow it. The sample's `author`, with only its `bio` localized, has languages.
+
 *As built (M12-B)*: the **locale switcher** is a menu beside the status in the editor's header
 (`editor/locales.tsx`): the site's locales (the entry's own first when it has no site) in the site's order, each
 existing variant with its status in the form's layer, and under "Not translated yet" **Add {language}…** (when the actor
@@ -1667,6 +1672,17 @@ opened; the bundle's own files moved to `/admin/static/` so the address is the l
   Making the entry, once started, isn't cancelled. Leaving the library while files upload asks first (Stay until they
   finish, or Cancel them and leave; the browser's own prompt on unload); changing the filters or the view doesn't ask.
   A queue that goes away (the picker closed) cancels what it still runs.
+  An asset type with `[AllowedIn]` can't be shared, so its upload names a site, by the rule creating uses
+  (`uploadTarget` over `creationTarget`, `model/create.ts`): from a reference field on an entry of a site, that site;
+  else the type's only possible site, else the site the switcher is on when it is one of them, else the admin asks.
+  The library and the picker ask once for all the files that could go to the same sites (**Site** and **Add _n_
+  files**, above the list), and an upload in an asset field asks under the field, naming the file. A file that waits
+  for its answer can be cancelled. A field's question belongs to the value the field had when it asked: choosing
+  another, **Remove**, undo or someone else's save drops the waiting file, and a field open over the full screen asks
+  before closing would lose it. A type that may be shared is made as before: without a site, except from a reference field on an
+  entry of a site, whose uploads are that site's. Among asset types of the file's kind, one allowed in the place's
+  site comes first. Where the type isn't offered at all (not allowed in the entry's site, or required on a shared
+  entry), the core's refusal shows.
 - **An asset's form** shows the file large: an image (not SVG) as the focal point picker, other files as their
   thumbnail, with the name, media type, dimensions and size, and Replace. **The focal point picker**
   (`editor/FocalPoint.tsx`) is the image with a marker and a crosshair at the point: a click or a drag moves it (only the

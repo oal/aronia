@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { creationTarget, type CreationPlace, type CreationSite, type CreationTarget } from "../src/model/create.js";
-import type { TypeDef } from "../src/model/form.js";
+import { creationTarget, uploadTarget, type CreationPlace, type CreationSite, type CreationTarget } from "../src/model/create.js";
+import type { FormModel, TypeDef } from "../src/model/form.js";
 
 const sites: readonly CreationSite[] = [
   { id: "main", locales: ["en", "nb"], defaultLocale: "en" },
@@ -308,4 +308,34 @@ describe("creationTarget", () => {
       expect(result).toEqual(c.expected);
     });
   }
+});
+
+describe("uploadTarget", () => {
+  const image = (key: string, extra: Partial<TypeDef> = {}) => typeOf({ key, kind: "asset", assetKind: "image", ...extra });
+  const modelOf = (...types: TypeDef[]): FormModel => ({ types: new Map(types.map((t) => [t.key, t])), objects: new Map(), enums: new Map(), labels: {} });
+  const of = (model: FormModel, place: CreationPlace) => uploadTarget({ model, candidates: [...model.types.keys()], mediaType: "image/png", place, sites });
+
+  it("leaves a shared type without a site from the library, and gives it the entry's site from a reference", () => {
+    const model = modelOf(image("image"));
+    expect(of(model, list("docs"))).toMatchObject({ type: "image", site: null });
+    expect(of(model, reference("docs"))).toMatchObject({ type: "image", site: "docs" });
+    expect(of(model, reference(null))).toMatchObject({ type: "image", site: null });
+  });
+
+  it("takes a type allowed in the place's site before another of the same kind", () => {
+    const model = modelOf(image("docsImage", { sites: ["docs"] }), image("image"));
+    expect(of(model, list("main"))).toMatchObject({ type: "image", site: null });
+    expect(of(model, list("docs"))).toMatchObject({ type: "docsImage", site: "docs" });
+    expect(of(model, reference("main"))).toMatchObject({ type: "image", site: "main" });
+  });
+
+  it("sends the place's site for a type that isn't offered there, for the core to refuse", () => {
+    const model = modelOf(image("docsImage", { sites: ["docs"] }));
+    expect(of(model, reference("main"))).toMatchObject({ type: "docsImage", site: "main", ask: false });
+    expect(of(model, reference(null, null, true))).toMatchObject({ type: "docsImage", site: null, ask: false });
+  });
+
+  it("is null when the model has no asset type to take the file", () => {
+    expect(of(modelOf(), list(null))).toBeNull();
+  });
 });
