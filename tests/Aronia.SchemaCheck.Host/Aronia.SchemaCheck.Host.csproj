@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- A site host for SchemaCheckProgramTests: its own model, a slow getter, and an endpoint surface MapAronia must not resolve during a check. -->
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.SchemaCheck.Model/Aronia.SchemaCheck.Model.csproj" />
+    <ProjectReference Include="../../src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Aronia.Postgres/Aronia.Postgres.csproj" />
+    <ProjectReference Include="../../src/Aronia.Sqlite/Aronia.Sqlite.csproj" />
+  </ItemGroup>
+</Project>

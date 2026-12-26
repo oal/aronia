@@ -165,7 +165,9 @@ Aronia enforces every rule in the domain core.
   generated files always say `aronia`. On a terminal, problems go to stderr as `error:`, `hint:` and `fix:` lines; stdout carries only
   results.
 - Exit codes follow [06 API](06-api.md#errors): 0 ok, 1 usage/internal, 2 not_found, 3 refused, 4 unreachable or
-  rate-limited, 5 conflict/validation, 6 needs_confirmation, 8 unauthenticated, 130 cancelled.
+  rate-limited, 5 conflict/validation, 6 needs_confirmation, 8 unauthenticated, 130 cancelled. The host's own
+  `schema check` takes the same envelope with `--json` and these exit codes for the deploy it checks
+  ([04](04-schema.md#checking-before-a-deploy)); its report is on stdout and progress, errors and logs are on stderr.
 - **Context economy for agents:** in JSON output, long rich-text fields become
   `{ "$truncated": true, "length": 5120, "preview": "…" }` unless `--full` or `--select` asks for them. List
   commands page with `meta.next`.

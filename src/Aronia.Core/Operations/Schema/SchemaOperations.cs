@@ -91,7 +91,13 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
     public async ValueTask<SchemaPlanResult> Handle(PlanSchema op, OperationContext ctx, CancellationToken ct) => await CurrentAsync(ctx, ct).ConfigureAwait(false);
 
     /// <summary>The plan from the applied manifest to the code's, analysed, with its hash and whether a person approved it.</summary>
-    public static async ValueTask<SchemaPlanResult> CurrentAsync(OperationContext ctx, CancellationToken ct)
+    public static async ValueTask<SchemaPlanResult> CurrentAsync(OperationContext ctx, CancellationToken ct) =>
+        (await ReadAsync(ctx, ct).ConfigureAwait(false)).Result;
+
+    /// <summary>
+    /// <see cref="CurrentAsync"/> with what it was read from: the applied manifest and the code's, as applying the plan would read stored content.
+    /// </summary>
+    public static async ValueTask<(SchemaPlanResult Result, ContentSchema? Applied, ContentSchema Code)> ReadAsync(OperationContext ctx, CancellationToken ct)
     {
         var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
@@ -110,12 +116,12 @@ internal sealed class PlanSchemaHandler : IOperationHandler<PlanSchema, SchemaPl
         plan = await SchemaAnalysis.RepairIndexesAsync(ctx, plan, code, ct).ConfigureAwait(false);
         plan = await SchemaAnalysis.AnalyzeAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         var hash = SchemaRules.PlanHash(plan);
-        return new SchemaPlanResult(plan, plan.IsEmpty)
+        return (new SchemaPlanResult(plan, plan.IsEmpty)
         {
             PlanHash = hash,
             Approved = await ctx.Session.Schema.GetSchemaApprovalAsync(hash, ct).ConfigureAwait(false) is not null,
             ApprovalPath = SchemaRules.ApprovalPath(hash),
-        };
+        }, applied, code);
     }
 }
 

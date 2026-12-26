@@ -48,6 +48,8 @@ public static class AroniaHostingExtensions
     {
         var services = builder.Services;
         var environment = builder.Environment;
+        var added = services.Count;
+        var check = SchemaCheckCommand.Requested;
         services.AddOptions<AroniaHostOptions>()
             .BindResumable(AroniaHostOptions.Section, static (configuration, options) => configuration.Bind(options))
             .PostConfigure(options => options.EnvironmentKind = ResolveKind(options.Environment, environment))
@@ -163,7 +165,23 @@ public static class AroniaHostingExtensions
             builder.Configuration.GetSection("Aronia:Webhooks").Bind(webhooks);
             return webhooks;
         });
-        services.AddAroniaCore(configure);
+        try
+        {
+            services.AddAroniaCore(configure, deploymentCheck: check is not null);
+        }
+        catch (Exception ex) when (check is not null && ex is not OperationCanceledException)
+        {
+            // The site's own configuration code failed before the host was built: leave Aronia's services out (their dependencies
+            // aren't there) and run the check alone, which reports it as a configuration failure.
+            while (services.Count > added)
+            {
+                services.RemoveAt(services.Count - 1);
+            }
+            services.AddOptions();
+            check.RecordConfigurationFailure(ex);
+            check.Register(services);
+            return builder;
+        }
         services.TryAddSingleton<IAuthoringAuthenticator, DevelopmentTokenAuthenticator>();
         services.TryAddSingleton<IQueryAccess, TokenQueryAccess>();
         services.TryAddSingleton(sp =>
@@ -231,10 +249,10 @@ public static class AroniaHostingExtensions
         services.AddHostedService<JobService>();
         services.AddHostedService<EventHandlerService>();
         services.AddHostedService<WebhookService>();
+        check?.Register(services);
         services.AddHealthChecks().AddCheck<AroniaReadinessCheck>("aronia", tags: ["ready"]);
         return builder;
     }
-
 
     /// <summary>
     /// Maps every Aronia surface: the Authoring API (<c>/api/authoring/v1</c>), the Query API (<c>/api/query/v1</c>), the health
@@ -244,6 +262,13 @@ public static class AroniaHostingExtensions
     public static IEndpointRouteBuilder MapAronia(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        if (SchemaCheckCommand.Requested is not null)
+        {
+            // The check validates the configuration itself and serves nothing: map nothing and resolve no endpoint surface, so
+            // chained calls still get this. When a site replaced the check's lifetime, MapAronia runs the check itself and ends there.
+            SchemaCheckCommand.RunFromMapAronia(endpoints.ServiceProvider);
+            return endpoints;
+        }
         AroniaStartupValidation.Validate(endpoints);
         var services = endpoints.ServiceProvider;
         services.GetRequiredService<StartupReadWarmup>().Enable();

@@ -78,11 +78,11 @@ internal sealed class UncomputedEntries
                 "correct and publish them on a host with the model that is applied now, or make the getter handle the value",
             Thrown = thrown,
         };
-
-        // Never between the halves of a surrogate pair.
-        static string Cut(string message) =>
-            (message.Length > Said ? message[..(char.IsHighSurrogate(message[Said - 1]) ? Said - 1 : Said)] + "…" : message).TrimEnd('.');
     }
+
+    /// <summary>An exception's message as far as it is quoted, without its full stop. Never cut between the halves of a surrogate pair.</summary>
+    public static string Cut(string message) =>
+        (message.Length > Said ? message[..(char.IsHighSurrogate(message[Said - 1]) ? Said - 1 : Said)] + "…" : message).TrimEnd('.');
 
     /// <summary>Whether a step is why a type's published documents are built again, or its pages routed again.</summary>
     public static bool Projects(SchemaStep step, ContentTypeSchema type, bool reroutes) => step.Actions.Any(a => a.Kind switch

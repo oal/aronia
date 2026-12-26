@@ -68,6 +68,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
     private readonly Backups _backups;
     private readonly TimeSpan? _readLimit;
     private readonly AsyncLocal<SqliteSession?> _ambient = new();
+    private (long Length, DateTime LastWriteTimeUtc)? _immutableStart;
 
     public SqliteStorage(SqliteStorageOptions options, QueryOptions? query = null, HostInfo? host = null, TimeProvider? clock = null, ILogger<SqliteStorage>? logger = null,
         NewerDatabase? newer = null, StorageOptions? storage = null)
@@ -161,6 +162,152 @@ public sealed class SqliteStorage : IStorage, IDisposable
         {
             StorageLog.Network(_logger, _path);
         }
+    }
+
+    /// <summary>
+    /// Refuses a database that a running host has, as a host would, and opens it read-only otherwise. Without a write-ahead log
+    /// holding anything it reads the file as immutable, writing nothing beside it; with one it reads it as SQLite needs, which may
+    /// write the shared-memory file SQLite rebuilds. A copy whose header says rollback journal mode ignores a write-ahead log beside it,
+    /// as startup moves that log aside. A rollback journal with content, or a folder the check can't enter, is unchecked.
+    /// <see cref="ConfirmInspectionAsync"/> verifies an immutable read afterwards.
+    /// </summary>
+    public async ValueTask<StorageInspection> InspectAsync(CancellationToken cancellationToken)
+    {
+        DatabaseFile.RefuseMountedFile(_path);
+        var journal = _path + "-journal";
+        if (File.Exists(journal) && new FileInfo(journal).Length > 0)
+        {
+            throw new StorageUncheckedException(
+                $"A rollback journal with content lies beside '{_path}': another tool may be writing the database, or a transaction was cut off before " +
+                "SQLite rolled it back. Stop that tool and let SQLite finish the transaction (start the host or open the file with sqlite3), then run the check " +
+                "again, or run it on a copy made after that.");
+        }
+        if (!DatabasePresent(_path))
+        {
+            return new StorageInspection(null);
+        }
+        if (ProcessLock.HeldByAnother(_path) is { } holder)
+        {
+            throw new StorageHeldException(
+                $"Another process has the database '{_path}' open: {holder}. SQLite storage is for one process at a time: run the check on a copy of the " +
+                "database (the storage.backup job's copy, or the file copied while the host is stopped), or stop the host first.");
+        }
+        DatabaseFile.DatabaseHeader header;
+        try
+        {
+            header = DatabaseFile.ReadHeader(_path, writable: false);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new StorageUncheckedException(
+                $"The database file '{_path}' can't be read ({ex.Message.TrimEnd('.')}). Check its permissions, or run the check as a user who can read it.");
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new StorageInspection(null);
+        }
+        var warnings = new List<string>();
+        var wal = _path + "-wal";
+        var hasWal = false;
+        if (header.ReplacedLog)
+        {
+            if (File.Exists(wal))
+            {
+                warnings.Add(
+                    $"The database '{_path}' looks like a copy (its header says rollback journal mode), and a write-ahead log lies beside it: startup moves " +
+                    $"that log aside to '{DatabaseFile.ReplacedLog(_path)}' and opens the copy without it.");
+            }
+        }
+        else
+        {
+            hasWal = File.Exists(wal) && new FileInfo(wal).Length > 0;
+        }
+        if (!header.HasContent)
+        {
+            var before = new FileInfo(_path);
+            _immutableStart = (before.Length, before.LastWriteTimeUtc);
+            return new StorageInspection(SystemSchemaState.Empty) { Warnings = warnings };
+        }
+        if (hasWal)
+        {
+            _immutableStart = null;
+            _connections.OpenToRead(immutable: false);
+        }
+        else
+        {
+            var before = new FileInfo(_path);
+            _immutableStart = (before.Length, before.LastWriteTimeUtc);
+            _connections.OpenToRead(immutable: true);
+        }
+        try
+        {
+            var db = await _connections.RentAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _migrator.Check(db);
+                var state = Migrator.IsEmpty(db) ? SystemSchemaState.Empty
+                    : _migrator.FindNewer(db) is not null ? SystemSchemaState.Newer
+                    : _migrator.Pending(db).Count == 0 ? SystemSchemaState.Current
+                    : SystemSchemaState.Older;
+                return new StorageInspection(state) { Warnings = warnings };
+            }
+            finally
+            {
+                _connections.Return(db);
+            }
+        }
+        catch (SqliteException ex) when (hasWal && ex.SqliteErrorCode is 8 or 14)
+        {
+            throw new StorageUncheckedException(
+                $"SQLite has a write-ahead log with content beside '{_path}', and its folder can't be written for the shared-memory file " +
+                $"SQLite needs to read it. Copy '{_path}' and '{wal}' to a folder that can be written, then run the check on the copy.");
+        }
+    }
+
+    /// <summary>Whether a database file is there; a folder this user can't enter is unchecked, not a missing database.</summary>
+    private static bool DatabasePresent(string path)
+    {
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.Directory) != 0)
+            {
+                throw new AroniaStartupException($"Aronia: '{path}' isn't a SQLite database. Give SQLite storage a file of its own.");
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new StorageUncheckedException(
+                $"The check can't enter the folder of '{path}' ({ex.Message.TrimEnd('.')}). Fix the folder's permissions, or run the check as a user who can enter it.");
+        }
+    }
+
+    /// <summary>The database file and its lock stay as they were while an immutable read ran; otherwise the database changed under it.</summary>
+    public ValueTask ConfirmInspectionAsync(CancellationToken cancellationToken)
+    {
+        if (_immutableStart is not { } before)
+        {
+            return default;
+        }
+        if (ProcessLock.HeldByAnother(_path) is { } holder)
+        {
+            throw new StorageUncheckedException(
+                $"Another process took the database '{_path}' while the check was reading it: {holder}. Run the check on a copy made while the host " +
+                "is stopped, or stop the host first.");
+        }
+        var after = new FileInfo(_path);
+        if (!after.Exists || after.Length != before.Length || after.LastWriteTimeUtc != before.LastWriteTimeUtc)
+        {
+            throw new StorageUncheckedException(
+                $"The database file '{_path}' changed while the check was reading it, so what it read may not be one state. Stop the host, or copy " +
+                "the database while it is stopped, and run the check again.");
+        }
+        return default;
     }
 
     public async ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken)

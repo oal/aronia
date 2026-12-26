@@ -3,6 +3,38 @@ using Aronia.Schema;
 
 namespace Aronia.Storage;
 
+/// <summary>Another process has the database, where storage is for one at a time (<see cref="IStorage.InspectAsync"/>).</summary>
+public sealed class StorageHeldException(string message) : Exception(message);
+
+/// <summary>Storage couldn't be checked without writing or reading it safely (<see cref="IStorage.InspectAsync"/>).</summary>
+/// <param name="message">Why, and what to do about it.</param>
+/// <param name="reason">The report's reason when nothing else was found: <c>checkIncomplete</c> or <c>databaseUnreachable</c>.</param>
+public sealed class StorageUncheckedException(string message, string reason = "checkIncomplete") : Exception(message)
+{
+    public string Reason { get; } = reason;
+}
+
+/// <summary>A database's system schema beside this build's (<see cref="IStorage.InspectAsync"/>). A newer one is refused unless allowed.</summary>
+public enum SystemSchemaState
+{
+    /// <summary>Aronia has made nothing in it: startup makes everything.</summary>
+    Empty,
+
+    /// <summary>It lacks migrations that startup applies.</summary>
+    Older,
+
+    Current,
+
+    /// <summary>It has migrations this build doesn't know, and <see cref="StorageOptions.AllowNewerDatabase"/> lets startup run on it.</summary>
+    Newer,
+}
+
+/// <summary>What <see cref="IStorage.InspectAsync"/> found: the database's system schema (null when there is no database yet), and warnings about how startup would take the files.</summary>
+public sealed record StorageInspection(SystemSchemaState? Database)
+{
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
+
 /// <summary>The storage provider (Aronia.Postgres). The domain core talks to storage only through these interfaces.</summary>
 public interface IStorage
 {
@@ -17,6 +49,23 @@ public interface IStorage
     /// asks <see cref="NewerDatabase"/> as <see cref="MigrateAsync"/> does.
     /// </summary>
     ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// For what reads a database that no host of this process has started on (<c>schema check</c>): says how its system schema compares with this
+    /// build's, and makes <see cref="BeginReadAsync"/> work without writing anything, not a file beside the database's and not a lock that stays.
+    /// Refuses as startup would (<see cref="NewerDatabase"/>). Null database: there is no database, so nothing to read.
+    /// </summary>
+    async ValueTask<StorageInspection> InspectAsync(CancellationToken cancellationToken) =>
+        new(await IsMigratedAsync(cancellationToken).ConfigureAwait(false) ? SystemSchemaState.Current : SystemSchemaState.Older);
+
+    /// <summary>
+    /// After reading through <see cref="InspectAsync"/>: a storage that read without locking verifies nothing changed underneath it.
+    /// Throws <see cref="StorageUncheckedException"/> when it did.
+    /// </summary>
+    ValueTask ConfirmInspectionAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+    /// <summary>Whether the exception is the database refusing the user's sign-in, as opposed to a schema or query failure.</summary>
+    bool IsSignInRefused(Exception exception) => false;
 
     /// <summary>
     /// Whether the storage works in the caller's thread, so that its calls return only when they are done. Site code that uses it then may not return to

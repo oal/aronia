@@ -322,7 +322,9 @@ the file, then gives up. What opens the database by itself, such as the sample's
   so in its log, and `aronia.db-wal` goes with the copy.
 - **Restore.** Stop the host, copy a backup to `aronia.db`, start the host. Remove `aronia.db-wal`, `aronia.db-shm` and `aronia.db-journal` first, whichever are there: they belong to the
   database you replace, and can ruin the copy. If you forget the first two, the host moves the old log aside (to `aronia.db-wal-replaced`, kept for 30 days) when the
-  file is a copy it made. A journal, which only another tool or a first start that was cut off leaves, it can't tell from the copy's own. In an environment other than the one
+  file is a copy it made. A journal, which only another tool or a first start that was cut off leaves, it can't tell from the copy's own. The
+  [pre-deploy check](04-schema.md#checking-before-a-deploy) follows the same header rule: it ignores a log beside a copy and warns that startup
+  moves it aside, and reports a nonempty journal as unchecked. In an environment other than the one
   it was made in, the copy starts in [restored mode](11-dx-testing.md#environment-sync).
 - **Deleted people.** A backup holds what the database held that night, so a person's deletion reaches the backups only as they rotate (`Backup:Keep`). `storage.backup` also
   removes what an upgrade or a restore left beside the database once it is 30 days old. Copies elsewhere are yours to remove; after a restore, delete again who was deleted since.

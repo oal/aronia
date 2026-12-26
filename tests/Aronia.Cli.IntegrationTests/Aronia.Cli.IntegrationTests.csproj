@@ -16,6 +16,10 @@
     <ProjectReference Include="../../src/Aronia.Media.NetVips/Aronia.Media.NetVips.csproj" />
     <ProjectReference Include="../../samples/Example.Model/Example.Model.csproj" />
     <ProjectReference Include="../Aronia.TestModel/Aronia.TestModel.csproj" />
+    <ProjectReference Include="../Aronia.SchemaCheck.Model/Aronia.SchemaCheck.Model.csproj" />
+    <!-- SchemaCheckProgramTests runs the sample host as a program, so it is built with the tests and not referenced. -->
+    <ProjectReference Include="../../samples/Example.Cms/Example.Cms.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="../Aronia.SchemaCheck.Host/Aronia.SchemaCheck.Host.csproj" ReferenceOutputAssembly="false" Private="false" />
     <!-- The test module's operation catalog (SampleModule.cs) is generated like a real module's. -->
     <ProjectReference Include="../../src/Aronia.Generators/Aronia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>

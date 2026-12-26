@@ -78,6 +78,17 @@ internal sealed partial class Migrator(NpgsqlDataSource dataSource, string schem
         return Migrations.All(m => applied.ContainsKey(m.Version));
     }
 
+    /// <summary>The same, telling a database Aronia has made nothing in from one that lacks migrations. It only reads.</summary>
+    public async Task<SystemSchemaState?> InspectAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var applied = await AppliedAsync(connection, cancellationToken).ConfigureAwait(false);
+        Check(connection, applied);
+        return applied.Count == 0 ? SystemSchemaState.Empty
+            : Unknown(applied).Count > 0 ? SystemSchemaState.Newer
+            : Migrations.All(m => applied.ContainsKey(m.Version)) ? SystemSchemaState.Current : SystemSchemaState.Older;
+    }
+
     /// <summary>What <c>aronia doctor</c> says when the database has migrations this build doesn't know.</summary>
     public async Task<StorageFinding?> FindNewerAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
     {

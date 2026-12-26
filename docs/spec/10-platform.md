@@ -787,7 +787,8 @@ decompression-bomb checks):
   keys `blobs/ab/cd/<sha256>.<id>` and `transforms/ab/<sha256>/<params hash>.<id>.<ext>`, written to a temporary file and moved
   into place. The id is new each time a file is stored ([removing files](#removing-files)), so a file is found by its row's
   `storage_key`, never by its hash alone. The folder is made for the host's user only (mode 0700 outside Windows), since it holds
-  files that aren't published; one that is there keeps its access. Files stored by earlier versions have keys without one, and keep them. So copying
+  files that aren't published; one that is there keeps its access. `schema check` makes none and warns when the folder is missing
+  and couldn't be made; reading a missing folder makes none. Files stored by earlier versions have keys without one, and keep them. So copying
   another host's folder of blobs gives this host no file: a site moved by environment sync fetches its files from the old one
   with `aronia sync files` ([11](11-dx-testing.md#environment-sync)), whatever its blob store is. A store that doesn't take a file (a folder that isn't writable, a bucket or container out of
   reach), or a host that can't stage the upload (`Aronia:Media:StagingDirectory` full or not writable), fails the upload as `unavailable`/`blobStoreUnavailable` (503; the blob row rolls back, the cause goes to the

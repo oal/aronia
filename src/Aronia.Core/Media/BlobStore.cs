@@ -73,19 +73,35 @@ public static class BlobKeys
 /// <summary>
 /// The built-in blob store: files under a root folder (<c>UseFileSystemBlobs("./data/blobs")</c>). A missing root is made so
 /// that only the user the host runs as may enter it, which keeps everything below it private; one that is there keeps its access.
+/// <c>schema check</c> makes none and warns when the folder is missing and couldn't be made.
 /// </summary>
 public sealed class FileSystemBlobStore : IBlobStore, ILocalBlobStore
 {
     private readonly string _root;
+    private readonly bool _createdFolder;
 
-    public FileSystemBlobStore(string root)
+    public FileSystemBlobStore(string root) : this(root, createFolder: true)
+    {
+    }
+
+    /// <summary><paramref name="createFolder"/> false: <c>schema check</c>, which writes nothing and warns if the folder couldn't be made.</summary>
+    internal FileSystemBlobStore(string root, bool createFolder)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         _root = Path.GetFullPath(root);
-        PrivateFiles.CreateFolder(_root);
+        _createdFolder = createFolder;
+        if (createFolder)
+        {
+            PrivateFiles.CreateFolder(_root);
+        }
     }
 
     public string Root => _root;
+
+    /// <summary>What a check warns when the folder isn't there and this user couldn't make it; null when it is there or could be made.</summary>
+    internal string? MissingFolderProblem => !_createdFolder && !Directory.Exists(_root) && !PrivateFiles.CouldCreateFolder(_root)
+        ? $"The blob folder '{_root}' doesn't exist and can't be made here, so a host run by this user wouldn't start: create it and make it writable for this user, or configure another blob store."
+        : null;
 
     public string LocalPath(string key) => PathOf(key);
 

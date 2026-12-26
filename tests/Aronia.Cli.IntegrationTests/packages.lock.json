@@ -588,6 +588,12 @@
           "Npgsql": "[10.0.4, )"
         }
       },
+      "aronia.schemacheck.model": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Abstractions": "[0.1.0, )"
+        }
+      },
       "aronia.sqlite": {
         "type": "Project",
         "dependencies": {

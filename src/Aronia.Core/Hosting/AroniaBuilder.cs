@@ -12,9 +12,15 @@ public sealed class AroniaBuilder
     private readonly List<SiteDefinition> _sites = [];
     private ContentModel? _model;
 
-    internal AroniaBuilder(IServiceCollection services) => Services = services;
+    internal AroniaBuilder(IServiceCollection services, bool deploymentCheck = false)
+    {
+        Services = services;
+        DeploymentCheck = deploymentCheck;
+    }
 
     public IServiceCollection Services { get; }
+
+    internal bool DeploymentCheck { get; }
 
     /// <summary>Registers the generated content model of a model assembly.</summary>
     public AroniaBuilder AddContentModel<TModel>() where TModel : IContentModel
@@ -124,7 +130,7 @@ public sealed class AroniaBuilder
     /// <summary>Keeps blobs in a folder on the local disk (docs/spec/10-platform.md#media): the built-in blob store.</summary>
     public AroniaBuilder UseFileSystemBlobs(string root)
     {
-        Services.AddSingleton<Media.IBlobStore>(new Media.FileSystemBlobStore(root));
+        Services.AddSingleton<Media.IBlobStore>(new Media.FileSystemBlobStore(root, createFolder: !DeploymentCheck));
         return this;
     }
 
@@ -248,10 +254,11 @@ public sealed class AroniaBuilder
 public static class AroniaServiceCollectionExtensions
 {
     /// <summary>Adds the Aronia domain core. Hosts normally call <c>AddAronia</c> from Aronia.AspNetCore instead.</summary>
-    public static IServiceCollection AddAroniaCore(this IServiceCollection services, Action<AroniaBuilder> configure)
+    /// <param name="deploymentCheck">True for <c>schema check</c>, which writes nothing and makes no blob folder.</param>
+    public static IServiceCollection AddAroniaCore(this IServiceCollection services, Action<AroniaBuilder> configure, bool deploymentCheck = false)
     {
         ArgumentNullException.ThrowIfNull(configure);
-        var builder = new AroniaBuilder(services);
+        var builder = new AroniaBuilder(services, deploymentCheck);
         configure(builder);
         builder.Build();
         return services;
