@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Aronia.Cli;
+using Aronia.Cli.Host;
 using Aronia.Cli.Manifest;
 using Aronia.Cli.Output;
 using Aronia.Cli.Skill;
@@ -94,6 +95,17 @@ public sealed class SkillGeneratorTests
                 Assert.Equal(files[i].Fixture, blocksFound[i].Groups["code"].Value.TrimEnd('\n'));
             }
         }
+    }
+
+    [Fact]
+    public void The_reference_marks_an_operation_agents_cannot_run()
+    {
+        var manifest = ManifestLoader.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")), "sample");
+        var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root };
+        var root = AroniaCli.Build(context, () => null!);
+        var skill = SkillGenerator.Generate(root,
+            [new CatalogOperation { Name = "sample.peopleOnly", Effect = "read", Summary = "Only people can run it.", NoAgents = true }], manifest);
+        Assert.Contains("- `sample.peopleOnly` (read, no agents): Only people can run it.", skill.ReferenceMd, StringComparison.Ordinal);
     }
 
     [Fact]

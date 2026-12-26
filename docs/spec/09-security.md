@@ -323,13 +323,17 @@ below). The principles below hold in both.
   `client_secret_post`), which issues hour-long `aro_` access tokens for the Authoring API, so a leaked access token is
   short-lived, a pipeline speaks plain OAuth (any client credentials library works), and rotating the secret
   (`clients.rotateSecret`) revokes the tokens issued with the old one at once. Both act as a service whose roles may
-  grant only permissions their creator has, narrowed by their scopes, and both need `tokens.manage`. `clients.create`
-  and `clients.rotateSecret` are `NoAgents`: a service client's token isn't an agent's, so a secret that stands for no
-  agent is made by a person, and an agent's token or the assistant is refused `refused`/`agentNotAllowed`. A service client
-  acting with its own access token creates no tokens and no clients (M8-B2, `refused`/`serviceClient`): what it made
-  would outlive its secret's rotation and its deletion. It may make preview tokens (`preview.createToken`), which never
-  outlive the access token that made them and are revoked with it. Prefer a service
-  client for CI and services that can do the client credentials grant; a service token for scripts that can't.
+  grant only permissions their creator has, narrowed by their scopes, and both need `tokens.manage`. An agent or the
+  assistant may register and rotate clients. A service client one of them registers is an agent's too: its metadata
+  carries the agent mark, shown as `agent` on `ClientView`, and every token the client credentials grant issues for it
+  is an agent's token, so it is refused every `NoAgents` operation whatever the client's roles and scopes. An agent or
+  the assistant may rotate only a client an agent made; for any other client `clients.rotateSecret` refuses
+  `refused`/`agentNotAllowed` before anything changes and says a person must rotate it. A person may rotate any client,
+  and rotating an agent's client leaves it an agent's; a person's client is no agent. A service client acting with its
+  own access token creates no tokens and no clients (M8-B2, `refused`/`serviceClient`): what it made would outlive its
+  secret's rotation and its deletion. It may make preview tokens (`preview.createToken`), which never outlive the access
+  token that made them and are revoked with it. Prefer a service client for CI and services that can do the client
+  credentials grant; a service token for scripts that can't.
 
 - **Tokens.**
   - Authoring API access tokens are opaque reference tokens, stored hashed, validated with a short in-process cache.
@@ -384,7 +388,8 @@ below). The principles below hold in both.
     10-second in-process cache (revoking drops it at once on the replica that revoked). Read and preview tokens are
     refused there; the Query API enforces them from M4. Preview tokens are opaque stored tokens, not signed ones.
   - A token carries its client's name and whether the client is an agent, so the per-client changeset is keyed by
-    the token's client; the self-reported `Aronia-Client`/`Aronia-Agent` headers count only with the development token.
+    the token's client; a service client's client credentials token takes the client's agent mark. The self-reported
+    `Aronia-Client`/`Aronia-Agent` headers count only with the development token.
   - The local developer identity: `Aronia:Authoring:DevelopmentToken` (development, loopback), and
     `POST /api/authoring/v1/auth/local`, which in development over loopback issues a personal access token for the
     local developer (for `aronia login --env local`, M5, and for the CLI signing in by itself on a loopback host,
@@ -921,8 +926,10 @@ keeps what counts things (booleans, counts, codes and step outcomes) and says no
 or reason, asset identifiers are left out, and an embedded run's result and problem are treated the same way. When the
 run's changeset is seen or there is none, a stored problem about another changeset the actor doesn't see is reduced by
 what the problem names. `runs.get`, `runs.list` and `runs.cancel` apply this (one read of the changesets for a whole
-list, each run's own changeset and those its result and problem name included; none for an actor who reads every site),
-and a failed changeset's `failure` applies it when it is about another changeset too. A pending sync changeset that
+list, each run's own changeset and those its result and problem name included; none for an actor who reads every site).
+An agent or the assistant is refused a run whose operation the catalog no longer knows, and `runs.list` leaves those
+and runs of `NoAgents` operations out in SQL before the limit; people see them as before. A failed changeset's
+`failure` applies it when it is about another changeset too. A pending sync changeset that
 has ended and is settled as the system's own bookkeeping records the source row's update time, and finishing a published one
 emits `sync.applied` without its changeset id. A scheduled publish and a run use the stored actor's rights and work in
 their changeset even when its entries have changed since; a run's own reads and writes keep that changeset seen while
@@ -1024,8 +1031,7 @@ so production can't be mistaken for anything else.
   - The same rule (`StepUps` in the core) guards what a session-bound token does that matters as much: changing
     passkeys, a destructive `jobs.run` (M18-C), and, since M18-C's verification, minting a credential that acts without
     a session (`tokens.create`, `clients.create`, `clients.rotateSecret`), so a session can't make a token to run a
-    destructive job unasked; its `stepUp` returns to `/admin/settings/connections`. `clients.create` and
-    `clients.rotateSecret` are also `NoAgents`: an agent's token can't make a secret that stands for no agent. It also guards what gives someone a
+    destructive job unasked; its `stepUp` returns to `/admin/settings/connections`. It also guards what gives someone a
     way in or changes what they may do, and deleting them: `users.invite` and `users.recover` (by email or as a link),
     `users.setRoles`, `users.enable` and `users.delete`, dry runs included, with a `stepUp` that returns to `/admin/people`.
     What only takes access away isn't asked, since it can be urgent: `users.disable`, `users.revokeInvitation`,
@@ -1783,7 +1789,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
 | Dynamic registration flooded, or used to pose as a known app (M8-B1) | Public clients only; redirect URIs on loopback or the allow-list (checked at every authorization); per network (an IPv4 address or an IPv6 /64) 10 registrations an hour and 20 unused, 500 unused in all with one unused registration making room (M8-B2): the oldest from the network holding the most, never one with an authorization request still waiting (M8-C); unused registrations expire in a day; loopback redirects as IP literals, never mixed with web redirects; the consent page says the name isn't verified and names the host it returns to; the client's name on tokens and changesets carries that host |
 | A device code phished: someone gets a person to enter a code they started (M8-B1) | Device codes for the host's own CLI only; the consent page shows the client, the scopes and the code with a warning to deny unless the person just ran `aronia login`; codes last 10 minutes and are used once; user codes have about 2.6 × 10¹⁰ values and 20 tries per IP in 15 minutes |
 | A remembered consent used by another local app to get tokens without the person looking (M8-B1) | Consent is remembered only for https redirect URIs on a non-loopback host; loopback and app-scheme redirects, and device sign-ins, are asked every time |
-| A service client's secret leaked (M8-B1) | Secrets are hashed and shown once; they go only to the token endpoint; access tokens last an hour; `clients.rotateSecret` and `clients.delete` revoke the tokens issued with it; the client's roles grant only what its registrar has; and it mints nothing that would outlive that (M8-B2): `tokens.create` and `clients.create`/`rotateSecret`/`delete` are refused to a service client acting with its own token (`refused`/`serviceClient`), whatever its roles; `clients.create` and `clients.rotateSecret` are `NoAgents` (issue 833), so an agent's token can't make a secret whose token isn't an agent's; the preview tokens it makes end with the access token that made them |
+| A service client's secret leaked (M8-B1) | Secrets are hashed and shown once; they go only to the token endpoint; access tokens last an hour; `clients.rotateSecret` and `clients.delete` revoke the tokens issued with it; the client's roles grant only what its registrar has; and it mints nothing that would outlive that (M8-B2): `tokens.create` and `clients.create`/`rotateSecret`/`delete` are refused to a service client acting with its own token (`refused`/`serviceClient`), whatever its roles; an agent or the assistant that registers a service client marks it an agent's (issue 833), so every token it issues is an agent's token and is refused `NoAgents` operations, and an agent or the assistant can rotate only a client with that mark (otherwise `refused`/`agentNotAllowed`, for a person to rotate; a person rotating an agent's client leaves the mark); the preview tokens it makes end with the access token that made them |
 | A user's runs or scheduled changesets act after the user is deleted or disabled, or as a later user with the same id (M8-B2) | Deletion and disabling take the user's access lock exclusively and cancel their runs; every run chunk, due changeset and counted approval re-checks its stored actor (`StoredActors`): the same user row, enabled, token not revoked, rights read again; run chunks and a run's publish are authorized again with them (M8-C) |
 | A phished password, or a provider session without its second factor, registers a passkey that then steps up (M9-A) | Adding a passkey from the account page needs a step-up (a passkey, or the provider's multi-factor sign-in within the window), never a fresh sign-in alone; a first passkey otherwise comes only from an invitation or recovery link |
 | An invitation or recovery link handed back (`delivery: link`) instead of emailed: someone with `users.manage` alone takes one for an address configuration makes an administrator, or the link lands in an agent's transcript or a stored result | The actor needs every permission the address will hold, configuration grants included; agents' and services' tokens are refused; a person confirms with the dry run's token; results are stored for retries without the link (`IShownOnceResult`), and events record only the delivery; the link lasts 24 hours |

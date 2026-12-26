@@ -1052,18 +1052,22 @@ v1 completes it as described here:
     interval; the interval grows by 5 seconds), `access_denied`, `expired_token`, or once approved the tokens, once: the
     same shape as the browser sign-in (a first-party CLI connection, the Authoring API only, the person's own tokens that
     may mint the agent token). A device code presented again after that revokes its connection.
-  - **Service clients** for CI and services: confidential clients an administrator registers with `clients.create`
-    (`tokens.manage`, the `admin` scope; ids `svc_…`, a `arcs_` secret shown once and stored as its SHA-256), with roles
-    (each may grant only permissions the registrar has, like a service token's) and scopes (default `content:read
-    content:write`). The client credentials grant at the token endpoint (`client_secret_basic`, or `client_secret_post`;
-    one, not both) issues an hour-long `aro_` access token for the Authoring API only, with no refresh token, acting as
-    a service (`service:{client id}`, named after the client) with the client's roles narrowed by the scopes asked for
-    within the client's. `clients.rotateSecret` replaces the secret and revokes the tokens issued with the old one;
-    `clients.delete` removes a client (a service client's tokens, a registered MCP host's connections); `clients.list`
-    lists both kinds. `clients.create` and `clients.rotateSecret` are `NoAgents`: a service client's token isn't an agent's,
-    so a secret that stands for no agent is made by a person. An agent's token or the assistant is refused
-    `refused`/`agentNotAllowed`. `client.registered`, `client.secretRotated` and `client.deleted` are audited. The CLI's
-    `aronia clients` verbs call them. How they relate to service tokens: [09](09-security.md#identity).
+  - **Service clients** for CI and services: confidential clients a person, an agent or the assistant registers with
+    `clients.create` (`tokens.manage`, the `admin` scope; ids `svc_…`, a `arcs_` secret shown once and stored as its
+    SHA-256), with roles (each may grant only permissions the registrar has, like a service token's) and scopes (default
+    `content:read content:write`). The client credentials grant at the token endpoint (`client_secret_basic`, or
+    `client_secret_post`; one, not both) issues an hour-long `aro_` access token for the Authoring API only, with no
+    refresh token, acting as a service (`service:{client id}`, named after the client) with the client's roles narrowed
+    by the scopes asked for within the client's. `clients.rotateSecret` replaces the secret and revokes the tokens issued
+    with the old one; `clients.delete` removes a client (a service client's tokens, a registered MCP host's connections);
+    `clients.list` lists both kinds. A service client an agent or the assistant registers is an agent's too: its
+    metadata carries the `agent` mark, shown as `agent` on `ClientView` where clients are read, and every access token
+    its client credentials grant issues is an agent's token, refused for `NoAgents` operations whatever the client's
+    roles and scopes. A person's client isn't an agent's. An agent or the assistant may call `clients.rotateSecret`
+    only for a client with the mark; for any other client it refuses `refused`/`agentNotAllowed` before anything
+    changes, and says a person must rotate it. A person may rotate any client, and rotating an agent's client leaves it
+    an agent's. `client.registered`, `client.secretRotated` and `client.deleted` are audited. The CLI's `aronia
+    clients` verbs call them. How they relate to service tokens: [09](09-security.md#identity).
   - The authorization server metadata now lists `device_authorization_endpoint`, `registration_endpoint`, the grant
     types `authorization_code`, `refresh_token`, `urn:ietf:params:oauth:grant-type:device_code` and
     `client_credentials`, and the token endpoint auth methods `none`, `client_secret_basic` and `client_secret_post`.
@@ -1085,9 +1089,9 @@ metadata.
 `noAgents` in `GET /operations`) is for people and the site's own code only. The executor refuses an actor with
 `Actor.Agent` or `Actor.IsAssistant` with `refused`/`agentNotAllowed`, before the policy (so a site's policy can't relax
 it), and for dry runs and stored results alike. Neither MCP server nor the admin assistant offers such an operation as a
-tool. A module marks its forms operations this way; an operation agents may run stays unmarked. The core marks
-`clients.create` and `clients.rotateSecret` this way too: a service client's token isn't an agent's, so an agent can't
-make or rotate a secret that stands for no agent.
+tool. A module marks its forms operations this way; an operation agents may run stays unmarked. Stored runs fail closed
+for them: `runs.get` and `runs.cancel` refuse a run of a `NoAgents` operation or one whose operation the catalog no
+longer knows, and `runs.list` leaves both out in SQL before the limit; people see them as before.
 
 - **As built (M7):** `/mcp` (Streamable HTTP, `ModelContextProtocol.AspNetCore`, stateful sessions bound to the
   user and client that started them) lists every operation the catalog marks with `[McpTool]` and no `NoAgents` (the curated tools

@@ -623,7 +623,7 @@ internal sealed class CreatePreviewTokenHandler(Content.IUrlSites? hosts = null)
             }
         }
         var row = new TokenRow(ctx.NewId(), TokenKinds.Preview, OperationExecutor.HashToken(secret), TokenSecrets.Display(secret), "Preview",
-            ctx.Actor.Id, ctx.Actor.Client, false, [], [], op.Site, details, now, ctx.Actor.ToRef(), expires, null, null);
+            ctx.Actor.Id, ctx.Actor.Client, ctx.Actor.Agent, [], [], op.Site, details, now, ctx.Actor.ToRef(), expires, null, null);
         await ctx.Session.Operations.InsertTokenAsync(row, ct).ConfigureAwait(false);
         TokenEvents.Emit(ctx, EventTypes.TokenCreated, row);
         return new CreatedToken(TokenView.From(row), secret)

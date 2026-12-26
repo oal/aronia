@@ -293,9 +293,9 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
     public async ValueTask<int> PruneRunsAsync(DateTimeOffset before, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM runs WHERE state IN ('succeeded', 'failed', 'cancelled') AND finished_at < $1", ct, Sql.Time(before)).ConfigureAwait(false);
 
-    public async ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, IReadOnlyCollection<string> excludedOperations, CancellationToken ct) =>
-        await ListAsync($"SELECT {RunColumns} FROM runs WHERE ($1 IS NULL OR actor ->> 'id' = $1) AND operation NOT IN (SELECT value FROM json_each($3)) ORDER BY created_at DESC, id DESC LIMIT $2",
-            MapRun, ct, Sql.Text(actorId), Sql.Int(limit), Sql.TextArray(excludedOperations)).ConfigureAwait(false);
+    public async ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, IReadOnlyCollection<string>? allowedOperations, CancellationToken ct) =>
+        await ListAsync($"SELECT {RunColumns} FROM runs WHERE ($1 IS NULL OR actor ->> 'id' = $1) AND ($3 IS NULL OR operation IN (SELECT value FROM json_each($3))) ORDER BY created_at DESC, id DESC LIMIT $2",
+            MapRun, ct, Sql.Text(actorId), Sql.Int(limit), allowedOperations is null ? Sql.NullTextArray() : Sql.TextArray(allowedOperations)).ConfigureAwait(false);
 
     /// <summary>
     /// OAuth access tokens a day after they expire, except one that stored work still names (a queued or running run, a scheduled

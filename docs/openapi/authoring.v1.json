@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:6428018175e58158253bfb74539152d29b98f9ada3cc2861ab8d07ca2582d876"
+    "x-aronia-catalog-hash": "sha256:060006da8f520ef59628b993cd782e711c2317a7db9b362b4962a4428d9ff70d"
   },
   "servers": [
     {
@@ -1868,7 +1868,7 @@
     "/clients": {
       "post": {
         "operationId": "clients.create",
-        "summary": "Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries.",
+        "summary": "Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries. A client an agent or the assistant registers is an agent too: its tokens are agents' tokens and are refused operations marked NoAgents.",
         "tags": [
           "clients"
         ],
@@ -1958,7 +1958,7 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
-        "x-aronia-no-agents": true,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "refused/missingPermission",
           "refused/missingScope",
@@ -2161,7 +2161,7 @@
     "/clients/{client}/rotate-secret": {
       "post": {
         "operationId": "clients.rotateSecret",
-        "summary": "Give a service client a new secret (returned once): the old one stops working at once, and so do the access tokens issued with it. Its roles must grant only permissions you have.",
+        "summary": "Give a service client a new secret (returned once): the old one stops working at once, and so do the access tokens issued with it. Its roles must grant only permissions you have. An agent or the assistant may rotate only a client an agent registered.",
         "tags": [
           "clients"
         ],
@@ -2249,11 +2249,12 @@
         "x-aronia-dry-run": true,
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
-        "x-aronia-no-agents": true,
+        "x-aronia-no-agents": false,
         "x-aronia-reasons": [
           "not_found/client",
           "refused/missingPermission",
           "refused/serviceClient",
+          "refused/agentNotAllowed",
           "refused/stepUpRequired"
         ]
       }
@@ -21925,6 +21926,9 @@
                   "type": "string"
                 }
               },
+              "agent": {
+                "type": "boolean"
+              },
               "secret": {
                 "type": [
                   "string",
@@ -21964,6 +21968,7 @@
               "redirectUris",
               "roles",
               "scopes",
+              "agent",
               "secret",
               "createdAt",
               "lastUsedAt",
@@ -22025,6 +22030,9 @@
               "type": "string"
             }
           },
+          "agent": {
+            "type": "boolean"
+          },
           "secret": {
             "type": [
               "string",
@@ -22064,6 +22072,7 @@
           "redirectUris",
           "roles",
           "scopes",
+          "agent",
           "secret",
           "createdAt",
           "lastUsedAt",
@@ -22137,6 +22146,9 @@
                     "type": "string"
                   }
                 },
+                "agent": {
+                  "type": "boolean"
+                },
                 "secret": {
                   "type": [
                     "string",
@@ -22176,6 +22188,7 @@
                 "redirectUris",
                 "roles",
                 "scopes",
+                "agent",
                 "secret",
                 "createdAt",
                 "lastUsedAt",
@@ -22241,6 +22254,9 @@
                   "type": "string"
                 }
               },
+              "agent": {
+                "type": "boolean"
+              },
               "secret": {
                 "type": [
                   "string",
@@ -22280,6 +22296,7 @@
               "redirectUris",
               "roles",
               "scopes",
+              "agent",
               "secret",
               "createdAt",
               "lastUsedAt",

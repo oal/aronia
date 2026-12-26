@@ -27,6 +27,9 @@ public static class OAuthClients
     /// <summary>A service client's secret's prefix, recognisable to secret scanners.</summary>
     public const string SecretPrefix = "arcs_";
 
+    /// <summary>The client metadata key that marks a service client registered by an agent or the assistant as an agent's.</summary>
+    public const string AgentKey = "agent";
+
     public static string NewId(string kind) => (kind == Service ? ServicePrefix : DynamicPrefix) + OperationExecutor.Base64Url(RandomNumberGenerator.GetBytes(16));
 
     public static string NewSecret() => SecretPrefix + OperationExecutor.Base64Url(RandomNumberGenerator.GetBytes(32));
@@ -39,6 +42,20 @@ public static class OAuthClients
 
     /// <summary>The actor id a service client's tokens act as (stable across its hour-long tokens, for the audit and its changesets).</summary>
     public static string ActorId(string clientId) => "service:" + clientId;
+
+    /// <summary>Whether a service client is an agent's: registered by an agent or the assistant, so every token it issues is an agent's too.</summary>
+    public static bool IsAgent(ClientRow client)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        return client.Metadata[AgentKey] is JsonValue value && value.TryGetValue<bool>(out var agent) && agent;
+    }
+
+    /// <summary>Marks a service client's metadata as an agent's.</summary>
+    public static void MarkAgent(JsonObject metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        metadata[AgentKey] = true;
+    }
 
     /// <summary>Whether the actor is a service client acting with one of its access tokens (client credentials).</summary>
     public static bool IsClientActor(Actor actor) =>
@@ -177,6 +194,7 @@ public sealed record ClientView(
     IReadOnlyList<string> RedirectUris,
     IReadOnlyList<string> Roles,
     IReadOnlyList<string> Scopes,
+    bool Agent,
     string? Secret,
     DateTimeOffset CreatedAt,
     DateTimeOffset? LastUsedAt,
@@ -184,7 +202,7 @@ public sealed record ClientView(
     DateTimeOffset? ExpiresAt)
 {
     internal static ClientView From(ClientRow c) => new(c.Id, c.Kind, c.Name,
-        [.. (c.Metadata["redirect_uris"] as JsonArray ?? []).Select(u => (string?)u).OfType<string>()], c.Roles, c.Scopes, c.SecretDisplay, c.CreatedAt, c.LastUsedAt,
+        [.. (c.Metadata["redirect_uris"] as JsonArray ?? []).Select(u => (string?)u).OfType<string>()], c.Roles, c.Scopes, OAuthClients.IsAgent(c), c.SecretDisplay, c.CreatedAt, c.LastUsedAt,
         c.SecretRotatedAt, c.ExpiresAt);
 }
 
@@ -213,8 +231,8 @@ public sealed record ListClients : IOperation<ClientList>
     public string? After { get; init; }
 }
 
-[Operation("clients.create", Effect = Effect.Write, Scope = Operations.Scopes.Admin, Permissions = [Access.Permissions.TokensManage], NoAgents = true,
-    Summary = "Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries.")]
+[Operation("clients.create", Effect = Effect.Write, Scope = Operations.Scopes.Admin, Permissions = [Access.Permissions.TokensManage],
+    Summary = "Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries. A client an agent or the assistant registers is an agent too: its tokens are agents' tokens and are refused operations marked NoAgents.")]
 [HttpEndpoint("POST", "clients", SuccessStatus = 201)]
 [OperationExample("A deploy pipeline that publishes", """{ "name": "Deploy pipeline", "roles": ["editor"], "scopes": ["content:read", "content:write", "content:publish"] }""")]
 [OperationReasons(RefusedReason.MissingPermission, RefusedReason.MissingScope, RefusedReason.ServiceClient, RefusedReason.StepUpRequired)]
@@ -247,11 +265,11 @@ public sealed record CreateClient : IOperation<CreatedClient>, IValidatableOpera
     }
 }
 
-[Operation("clients.rotateSecret", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.TokensManage], NoAgents = true,
-    Summary = "Give a service client a new secret (returned once): the old one stops working at once, and so do the access tokens issued with it. Its roles must grant only permissions you have.")]
+[Operation("clients.rotateSecret", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.TokensManage],
+    Summary = "Give a service client a new secret (returned once): the old one stops working at once, and so do the access tokens issued with it. Its roles must grant only permissions you have. An agent or the assistant may rotate only a client an agent registered.")]
 [HttpEndpoint("POST", "clients/{client}/rotate-secret")]
 [OperationExample("Rotate a leaked secret", """{ "client": "svc_Qm9vdHN0cmFwQ2xpZW50" }""")]
-[OperationReasons(NotFoundReason.Client, RefusedReason.MissingPermission, RefusedReason.ServiceClient, RefusedReason.StepUpRequired)]
+[OperationReasons(NotFoundReason.Client, RefusedReason.MissingPermission, RefusedReason.ServiceClient, RefusedReason.AgentNotAllowed, RefusedReason.StepUpRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RotateClientSecret : IOperation<CreatedClient>
 {
@@ -332,6 +350,10 @@ internal sealed class CreateClientHandler(AccessOptions access) : IOperationHand
         await Users.StepUps.RequireToMintAsync(ctx, "Registering a service client", ct).ConfigureAwait(false);
         var secret = OAuthClients.NewSecret();
         var metadata = new JsonObject();
+        if (ctx.Actor.Agent || ctx.Actor.IsAssistant)
+        {
+            OAuthClients.MarkAgent(metadata);
+        }
         if (await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false))
         {
             LocalDeveloperCredentials.Stamp(metadata);
@@ -355,6 +377,12 @@ internal sealed class RotateClientSecretHandler(AccessOptions access, TokenAuthe
         // Serializes with token issue (client credentials) and revocation before the client row or its tokens change.
         await ctx.Session.Operations.LockTokensAsync(ct).ConfigureAwait(false);
         var row = await ClientRules.GetAsync(ctx, op.Client, ct).ConfigureAwait(false);
+        if ((ctx.Actor.Agent || ctx.Actor.IsAssistant) && !OAuthClients.IsAgent(row))
+        {
+            throw Fail.Refused(RefusedReason.AgentNotAllowed,
+                $"An agent can rotate only a client an agent made; '{row.Name}' isn't an agent's client.",
+                "Have a person rotate this client's secret.");
+        }
         if (row.Kind != OAuthClients.Service)
         {
             throw Fail.Usage(UsageReason.BadInput, $"'{row.Id}' registered itself and has no secret.", "Only service clients have secrets.");

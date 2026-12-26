@@ -403,7 +403,7 @@ public sealed partial class AuthorizationServer
         var accessToken = TokenKinds.PrefixOf(TokenKinds.OAuth) + Secret();
         var expires = now + Options.AccessTokenLifetime;
         await session.Operations.InsertTokenAsync(new TokenRow(
-            Guid.CreateVersion7(now), TokenKinds.OAuth, OperationExecutor.HashToken(accessToken), accessToken[..10] + "…", client.Name, null, client.Name, Agent: false,
+            Guid.CreateVersion7(now), TokenKinds.OAuth, OperationExecutor.HashToken(accessToken), accessToken[..10] + "…", client.Name, null, client.Name, Agent: OAuthClients.IsAgent(client),
             scopes, client.Roles, null, ServiceTokenDetails(client), now,
             new ActorRef(ActorKind.Service, OAuthClients.ActorId(client.Id), client.Name), expires, null, null), cancellationToken).ConfigureAwait(false);
         if (client.LastUsedAt is not { } last || now - last > TimeSpan.FromMinutes(1))

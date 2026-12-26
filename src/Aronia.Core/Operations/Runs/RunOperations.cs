@@ -85,9 +85,23 @@ internal static class Runs
 {
     private static readonly HashSet<Guid> NoUnseen = [];
 
-    /// <summary>Refuses a run of an operation marked NoAgents to an agent or the assistant, as the executor does for the operation itself.</summary>
-    public static Problem? AgentRefusal(Actor actor, RunRow row, OperationCatalog catalog) =>
-        catalog.Find(row.Operation) is { } operation ? OperationExecutor.AgentRefusal(actor, operation) : null;
+    /// <summary>
+    /// Refuses a run of an operation marked NoAgents to an agent or the assistant, as the executor does for the operation
+    /// itself. A run of an operation the catalog no longer knows is refused to them too: removing a module doesn't expose
+    /// its stored results.
+    /// </summary>
+    public static Problem? AgentRefusal(Actor actor, RunRow row, OperationCatalog catalog)
+    {
+        if (catalog.Find(row.Operation) is { } operation)
+        {
+            return OperationExecutor.AgentRefusal(actor, operation);
+        }
+        return actor.Agent || actor.IsAssistant
+            ? Fail.Refused(RefusedReason.AgentNotAllowed,
+                $"Only people and the site's own code can reach a run of '{row.Operation}', which the catalog no longer has: an agent or the assistant can't.",
+                "Ask a person who administers the host to read or cancel it.").Problem
+            : null;
+    }
 
     private static void EnsureAgentAllowed(OperationContext ctx, RunRow row, OperationCatalog catalog)
     {
@@ -179,12 +193,13 @@ internal sealed class ListRunsHandler(OperationCatalog catalog) : IOperationHand
         {
             throw Fail.Refused(RefusedReason.MissingPermission, "Listing everyone's runs needs the permission 'audit.read'.", "List your own (leave out all).");
         }
-        // A run of a NoAgents operation is not a stored result an agent or the assistant may read: it is left out in the
-        // query, before the limit, so their own older runs still fill their page.
-        var excluded = ctx.Actor.Agent || ctx.Actor.IsAssistant
-            ? catalog.Operations.Where(o => o.Metadata.NoAgents).Select(o => o.Name).ToList()
-            : [];
-        var rows = await ctx.Session.Operations.ListRunsAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), excluded, ct).ConfigureAwait(false);
+        // A run of a NoAgents operation, or of one the catalog no longer knows, is not a stored result an agent or the
+        // assistant may read: the query keeps only what they may see, before the limit, so their older runs still fill
+        // their page.
+        var allowed = ctx.Actor.Agent || ctx.Actor.IsAssistant
+            ? catalog.Operations.Where(o => !o.Metadata.NoAgents).Select(o => o.Name).ToList()
+            : null;
+        var rows = await ctx.Session.Operations.ListRunsAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), allowed, ct).ConfigureAwait(false);
         return new RunList(await Runs.ViewsAsync(ctx, rows, catalog, ct).ConfigureAwait(false), null);
     }
 }
