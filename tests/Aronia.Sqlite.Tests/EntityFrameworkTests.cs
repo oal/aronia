@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.AspNetCore;
 using Aronia.Content;
@@ -40,9 +42,12 @@ public sealed partial class EntityFrameworkTests
     private static DbContextOptions<ShopDb> Options(IServiceProvider services, string connectionString, Action<Microsoft.EntityFrameworkCore.Infrastructure.SqliteDbContextOptionsBuilder>? sqlite = null) =>
         Options(services, o => o.UseSqlite(connectionString, x => { x.UseAronia(services); sqlite?.Invoke(x); }));
 
-    private static DbContextOptions<ShopDb> Options(IServiceProvider services, Action<DbContextOptionsBuilder<ShopDb>> configure)
+    private static DbContextOptions<ShopDb> Options(IServiceProvider services, Action<DbContextOptionsBuilder<ShopDb>> configure) =>
+        Options<ShopDb>(services, o => configure((DbContextOptionsBuilder<ShopDb>)o));
+
+    private static DbContextOptions<T> Options<T>(IServiceProvider services, Action<DbContextOptionsBuilder> configure) where T : DbContext
     {
-        var builder = new DbContextOptionsBuilder<ShopDb>();
+        var builder = new DbContextOptionsBuilder<T>();
         configure(builder);
         builder.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return builder.Options;
@@ -311,6 +316,137 @@ public sealed partial class EntityFrameworkTests
         var sorted = await PlanAsync(db, pages.OrderBy(d => d.Field(p => p.Summary)).Select(d => d.Id).Take(20));
         Assert.Contains("aronia_s_landingPage_summary", sorted, StringComparison.Ordinal);
         Assert.DoesNotContain("TEMP B-TREE", sorted, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("nb")] // A fallback chain of two.
+    public async Task A_join_by_id_of_a_type_that_may_be_shared_seeks_the_documents_key(string locale)
+    {
+        await using var host = await StartAsync();
+        var commands = new Recording();
+        await using var db = new TagDb(Options<TagDb>(host.Services,
+            o => o.UseSqlite($"Data Source={AppPath(host, "tags.db")}", x => x.UseAronia(host.Services)).AddInterceptors(commands)));
+        await db.Database.EnsureCreatedAsync(Ct);
+        var tags = db.Published<Model.Tag>(Model.DocsSite.Definition, locale);
+        var joined = db.Marks.Join(tags, m => m.Tag, d => d.Id, (m, d) => new { m.Id, m.Rank, d.Locale });
+
+        foreach (var run in new Func<Task>[]
+        {
+            () => joined.ToListAsync(Ct),
+            () => db.Marks.LeftJoin(tags, m => m.Tag, d => d.Id, (m, d) => new { m.Id, d!.Locale }).ToListAsync(Ct),
+            () => joined.GroupBy(j => j.Rank).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(Ct),
+            () => joined.CountAsync(Ct),
+            () => joined.Select(j => j.Locale).Distinct().ToListAsync(Ct),
+            () => joined.OrderBy(j => j.Rank).Select(j => j.Id).Take(10).ToListAsync(Ct),
+        })
+        {
+            await run();
+            var plan = await ExplainAsync(db, commands.Last!);
+            var searches = plan.Split('\n').Where(line => line.StartsWith("SEARCH pd USING", StringComparison.Ordinal)
+                && line.Contains("INDEX published_documents_", StringComparison.Ordinal)).ToList();
+            var search = Assert.Single(searches);
+            Assert.DoesNotContain("SCAN pd USING", plan, StringComparison.Ordinal);
+            if (locale == "en")
+            {
+                // Each of the app's rows seeks its entry, and nothing is read ahead into a temporary table or index.
+                Assert.Contains("INDEX published_documents_key (<expr>=? AND entry_id=? AND locale=?", search, StringComparison.Ordinal);
+                Assert.DoesNotContain("MATERIALIZE", plan, StringComparison.Ordinal);
+                Assert.DoesNotContain("AUTOMATIC", plan, StringComparison.Ordinal);
+            }
+            else
+            {
+                // A chain's documents are read before the join, so what bounds the read is the type: without it, every
+                // published document of the site.
+                Assert.Contains("type=?", search, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("en", "INDEX aronia_f_note_summary (ANY(site_id) AND locale=? AND <expr>=?)")]
+    // A chain picks each entry's locale before the filter applies, so it reads the type's documents.
+    [InlineData("nb", "type=?")]
+    public async Task A_filter_on_a_field_of_a_type_that_may_be_shared_does_not_read_other_types(string locale, string expected)
+    {
+        // The test model with the note's summary filterable, so that a type that may be shared has a field index.
+        await using var host = await SqliteHost.StartAsync(model: cms => cms.AddContentModel<FilterableNotes>().AddSite<Model.MainSite>().AddSite<Model.DocsSite>());
+        await using var db = await ShopAsync(host);
+        var notes = db.Published<Model.Note>(Model.DocsSite.Definition, locale);
+
+        // The site is no column of the field's index that the condition can seek: SQLite skips through it (Statistics.cs).
+        var plan = await PlanAsync(db, notes.Where(d => d.Field(n => n.Summary) == "Ridge").Select(d => d.Id));
+
+        var search = Assert.Single(plan.Split('\n'), line => line.StartsWith("SEARCH pd USING", StringComparison.Ordinal));
+        Assert.Contains(expected, search, StringComparison.Ordinal);
+    }
+
+    private sealed class FilterableNotes : IContentModel
+    {
+        public static ContentModel Model { get; } = Build();
+
+        private static ContentModel Build()
+        {
+            var manifest = JsonNode.Parse(Aronia.TestModel.TestModel.Model.ManifestJson)!.AsObject();
+            var note = manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "note")!;
+            note["fields"]!.AsArray().Single(f => (string?)f!["key"] == "summary")!["filterable"] = true;
+            var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
+            manifest["hash"] = hash;
+            return new ContentModel(manifest.ToJsonString(), hash, Aronia.TestModel.TestModel.Model.Types, Aronia.TestModel.TestModel.Model.Sites);
+        }
+    }
+
+    /// <summary>The last query the context ran, to ask for its plan: a count has no queryable to take it from.</summary>
+    private sealed class Recording : DbCommandInterceptor
+    {
+        public (string Text, (string Name, object? Value)[] Parameters)? Last { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Last = (command.CommandText, [.. command.Parameters.Cast<DbParameter>().Select(p => (p.ParameterName, p.Value))]);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private static async Task<string> ExplainAsync(DbContext db, (string Text, (string Name, object? Value)[] Parameters)? recorded)
+    {
+        await db.Database.OpenConnectionAsync(Ct);
+        try
+        {
+            await using var command = db.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "EXPLAIN QUERY PLAN " + recorded!.Value.Text;
+            foreach (var (name, value) in recorded.Value.Parameters)
+            {
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = name;
+                parameter.Value = value;
+                command.Parameters.Add(parameter);
+            }
+            var lines = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            while (await reader.ReadAsync(Ct))
+            {
+                lines.Add(reader.GetString(3));
+            }
+            return string.Join("\n", lines);
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+        }
+    }
+
+    public sealed class Mark
+    {
+        public int Id { get; set; }
+        public Ref<Model.Tag> Tag { get; set; } = null!;
+        public int Rank { get; set; }
+    }
+
+    public sealed class TagDb(DbContextOptions<TagDb> options) : DbContext(options)
+    {
+        public DbSet<Mark> Marks => Set<Mark>();
     }
 
     [Fact]

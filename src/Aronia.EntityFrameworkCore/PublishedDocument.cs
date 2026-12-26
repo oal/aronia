@@ -27,7 +27,10 @@ public sealed class PublishedDocument<T> where T : class, IEntry
     [Column("entry_id")]
     public Ref<T> Id { get; private set; } = null!;
 
-    /// <summary>The site, or null for a shared entry (one document per locale serves every site).</summary>
+    /// <summary>
+    /// The site, or null for a shared entry (one document per locale serves every site). A type whose entries may be shared
+    /// can have both kinds in one result.
+    /// </summary>
     [Column("site_id")]
     public string? SiteId { get; private set; }
 
