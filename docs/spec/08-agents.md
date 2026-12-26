@@ -660,7 +660,7 @@ publish: true
   [--with-refs] [--published-at] -o <dir>` writes `plan.yaml`: a `create` step per entry by `id` (the entry's own
   `visibility` where it isn't public, its default locale's fields, reference
   stubs as ids, computed fields left out; with `--published-at`, when a published entry first published, the
-  earliest of its locales' `firstPublishedAt`, as the step's `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). Entries that aren't tree pages come first,
+  earliest of its locales' `firstPublishedAt`, as the step's `publishedAt`, so the copy keeps its dates), a `set` step per other locale (its localized fields). A reference is an id, a path or a URL (`aronia get`), and the same page named in several ways or twice is exported once. Entries that aren't tree pages come first,
   referenced ones before the entries that refer to them where the references allow it. Then come the tree pages,
   parents before children and siblings in the shared tree's order, published or not (`sites.tree`). Applying the export
   recreates that order, and a reference to a later step is fine (a cycle, such as a
@@ -677,28 +677,52 @@ publish: true
   seed), so edits made elsewhere (the CLI, MCP, the admin) flow back into it; the same selection options apply, and
   without them everything is exported. Each exported entry's steps are written again from what it is now, in the
   plan's style: its create step keeps the plan's key (and its `publishedAt`, unless `--published-at` writes it again;
-  its `after` and `before` while the page is still right after or before that one), and gets the entry's own
-  `visibility` (`[public]` where the plan gave one and the entry has none). An asset the plan makes with `$asset` has no
+  its `after` and `before` while the page is still right after or before that one; a parent named by its `path` while
+  the path still leads to the page's parent, resolved as applying resolves it, in the step's site and locale; a path
+  that leads nowhere or to an unpublished page isn't the same place, and the parent is written by its key or id),
+  and gets the entry's own `visibility` (`[public]` where the plan gave one and the entry has none). A `move` step of
+  an exported entry stays while its `parent` (by `$key`, id or path) and its `after` and `before` (by `$key` or id only)
+  all hold; otherwise it goes with a warning naming its step (`/steps/3`), since the create step says where the page is. A move step of an entry
+  the export doesn't cover stays. An asset the plan makes with `$asset` has no
   create step, so its visibility goes on a `set` step of its own (when an exported entry refers to the asset, or the
   selection names or finds it; one the host can't read keeps what the plan says, with a warning). A `set` step
   about such an asset goes, with a warning, when no step makes or
-  uses it any more. What the plan says in such an asset's other fields (its `alt`, say) stays as written. References to the
+  uses it any more. Each `$asset` value stays as its own step and field wrote it, with its reference form (`@files/…`,
+  a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A value that moved to another field, or a new
+  reference to the asset in an exported entry, gets the first `$asset` value the plan wrote for that asset, in step
+  order. References to the
   plan's entries are `{ $key }`, an asset the
-  plan names with `$asset` keeps that value (matched by the file's hash), and rich text is Markdown when it reads back
-  as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the
-  CLI compiles in with the parser and checks against the shared fixtures; internal links as key links,
-  `aronia:$key` (with their anchor when they have one), to an entry the plan has a key for (new entries' keys included),
-  else as `aronia:` refs, and an internal link with a query as `aronia:<id>?<query>#<anchor>`,
-  components as directives): into the plan's own text file where the step named one (`@texts/hello.md`, rewritten
-  only when what it says changed: another table separator, or a directive without the key its component has in that
-  place, is the same), inline otherwise, and JSON when Markdown can't say it (so a link's `newTab` is kept as JSON,
-  not lost). Values are written as a write takes
-  them: a link without the `url` the host computes, a shared component as its `sys.ref` (a `$key`) without the fields
-  read with it. Fields at their default are left out unless the plan set them, and so are empty values inside them
-  (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the plan's order. A step that
+  plan names with `$asset` keeps that value, and a rich text field's form follows what the plan wrote for that field: a
+  field written as `{ $markdown: … }` (inline or a text file) stays Markdown when Markdown reads back as the same
+  document, with the asset's id in it (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of
+  `toMarkdown`, which the CLI compiles in with the parser and checks against the shared fixtures; internal links as key
+  links, `aronia:$key` (with their anchor when they have one), to an entry the plan has a key for (new entries' keys
+  included), else as `aronia:` refs, and an internal link with a query as `aronia:<id>?<query>#<anchor>`, components as
+  directives): into the plan's own text file where the step named one (`@texts/hello.md`, rewritten only when what it
+  says changed: another table separator, or a directive without the key its component has in that place, is the same),
+  inline otherwise. A JSON document that has a `$asset` directive stays JSON so each `$asset` keeps its form; a JSON
+  document without `$asset`, and a field the plan didn't have, are Markdown when Markdown can say it and JSON otherwise
+  (so a link's `newTab` is kept as JSON, not lost), as before. When no other exported field makes an asset that a
+  Markdown field names with its id, that field stays JSON with its `$asset` value, so the plan still applies to an empty
+  environment. Items of component lists, rich text and nested lists match the plan's items by their key (a component or
+  list item's `key`, or a rich-text component's `attrs.key`), then, for a keyless plan item, by what the plan wrote:
+  `$asset` matches only a reference to the asset it makes (its `@file` hash or stored hash, a SHA-256 or
+  `{ sha256 }`), `$key` the id the key stands for, `$markdown` and `$html` a document whose text reads back as the same
+  (inline or file, where it can be compared), and `$blob` a blob with the file's hash and its name and focal point;
+  `$localFile` is refused as `badPlan`, and other directives are compared as written. A full match (the exported item
+  has no other non-empty field) is assigned for every item before any partial match, equal candidates prefer the item
+  at the same place, one plan item is never matched to two items, and a keyless item that matches nothing may take the
+  keyless plan item at its place. Matching compares precomputed path/hash pairs, not every pair of deep values. Values
+  are written as a write takes them: a link without the `url` the host computes, a shared component as its `sys.ref`
+  (a `$key`) without the fields read with it. Fields at their default are left out unless the plan set them, and so are
+  empty values inside them (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the
+  plan's order. A step that
   says what the plan's step said is the plan's step. An entry the plan creates by `id` without a key stays so. A new entry gets a key from its type and slug or title (`landingPage-pricing`) with its own `id` (a key and an
   id together: `$key` names that id), and a plan entry the environment no longer has is removed with its steps (only
-  when everything is exported). Steps keep their place, new ones go at the end, and siblings' create steps swap places
+  when everything is exported). A step goes only when its entry is known gone: export asks `access.mine` which sites and
+  types the actor reads, and for what it can't settle (an entry of a type or place outside a limited grant, a shared
+  entry) makes one bulk `entries.find` deleted read. Steps whose entries it can't confirm gone stay, with one warning
+  naming their places and why. An actor whose grants have no limit asks for neither. Steps keep their place, new ones go at the end, and siblings' create steps swap places
   so a fresh database gets the tree's order. A YAML plan's unchanged steps are written back as they were (comments,
   flow style, quoting), and a changed step is written again under the comments before it (comments inside it are
   dropped, and a warning says so); a plan whose steps' text can't be split item by item is written whole, keeping only
@@ -751,7 +775,8 @@ publish: true
   value's place. A file path sent to the API itself is `usage`/`notSupported`. A blob field takes `{ $blob:
   "@files/hero.jpg", focalPoint? }` the same way (the CLI turns it into `{ sha256, name, focalPoint }`); `aronia export`
   saves each published asset's file under `files/` and writes it so (an unpublished asset keeps its `sha256`, with a
-  warning that the target needs the blob). A restricted asset's file is read from the Authoring API (`uploads.file`). A file that stops coming (nothing for a minute, or a connection that ends) fails the
+  warning that the target needs the blob; a file the token can't read or the host no longer has says why it wasn't
+  exported). A restricted asset's file is read from the Authoring API (`uploads.file`). A file that stops coming (nothing for a minute, or a connection that ends) fails the
   export and leaves no part of it behind; how long a whole file takes has no limit.
 
 ### Typed plans in C#
@@ -786,7 +811,7 @@ the actor reads, as `plans.check` and the other operations do ([09](09-security.
 step's parent path is looked up in the moved page's own site, since only that site can hold its parent. A `move` step's `site`
 may be left out; an unknown one, or one the actor doesn't read, is refused as a `create` step's is, and one that isn't the
 page's is refused (`usage`/`badInput`, `/steps/{i}/site`). A target (`set`, `move`, `delete`, `unpublish`, `parent`, `after`,
-`before`) is an id or an object, and its `$key`, `id`, `path` and `locale` are texts: a value of another type is refused with a
+`before`) is an id or an object with a `$key` or an `id`; a `parent` can also take `path` and `locale`. Their values are texts: a value of another type is refused with a
 pointer to it (`usage`/`badInput`; `plans.check` lists it), and so are an empty `path` and a name starting with `$` among a step's `fields`. A `null` `locale` is one left out. `{ "$key": "…" }`
 anywhere in field values is the id `UUIDv5(namespace, key)`, or the `id` of the create step that gives the key one
 too (an entry made elsewhere, kept in a seed under a key; one key with two ids is `usage`/`badInput`); `{ "$markdown": "…" }` with inline Markdown goes to the

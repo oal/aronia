@@ -957,7 +957,10 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   - **A push** (`aronia sync push --to <env>`) reads this environment's `sync.changes` from the cursor the target keeps
     for it (`sync.sources`: `push:{this database's id}`) and sends each page to the target's `sync.push` (`content:write`),
     which applies it as a pull's page is applied (the page must continue from that cursor); files the target lacks
-    come back as `missingBlobs`, and the CLI uploads them from here and sends the page again. Finishing publishes the
+    come back as `missingBlobs`, and the CLI uploads them from here and sends the page again. It reads each file
+    through the Authoring API (`uploads.file`, `content:read`, which the local environment needs for `sync.changes`
+    already): one way for public, restricted and unpublished assets alike, with no signed URL or `access` value in the
+    output, and a file the token can't read or that is gone ends in a message saying why. Finishing publishes the
     changeset in a `development` target and asks for its review everywhere else, where it waits for a person's
     approval (M8-B2's gate; finishing first sets aside what wouldn't publish, and the CLI finishes again). A push
     after an earlier one a person published or abandoned settles it first, so its pages compare with what that push

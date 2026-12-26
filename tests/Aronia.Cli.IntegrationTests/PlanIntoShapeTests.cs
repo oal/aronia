@@ -161,6 +161,7 @@ public sealed class PlanIntoShapeTests
     [InlineData("plan.yaml", "version: 1\nnamespace: 0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d\nchangeset: { title: \"\\U99999999\" }\nsteps: []\n", "code point")]
     [InlineData("plan.json", """{ "version": 1, "namespace": "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d", "namespace": "x", "steps": [] }""", "twice")]
     [InlineData("plan.json", """{ "version": 1, "namespace": "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d", "steps": [ { "create": "\ud800" } ] }""", "surrogate")]
+    [InlineData("plan.json", """{ "version": 1, "namespace": "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d", "steps": [ { "create": "author", "fields": { "portrait": { "$localFile": "/etc/hostname" } } } ] }""", "$localFile")]
     [InlineData("plan.json", """{ "version": 1, "namespace": "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d", "steps": [ { "create": "author", "fields": { "portrait": { "$asset": "@a\u0000b" } } } ] }""", "NUL")]
     public async Task A_malformed_plan_is_left_as_it_was(string name, string plan, string named)
     {

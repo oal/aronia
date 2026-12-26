@@ -14,8 +14,11 @@ namespace Aronia.Cli.Plans;
 /// plan written with keys (a seed), so edits made elsewhere (the CLI, MCP, the admin) flow back into it. Each exported
 /// entry's steps are written again from what it is now, in the plan's style: its create step keeps the plan's key,
 /// references to the plan's entries are <c>{ $key }</c>, its visibility is what the entry has now, <c>after</c> and <c>before</c> stay while true, an asset the plan names with <c>$asset</c> keeps that value, and
-/// rich text is Markdown when it reads back as the same document (into the plan's own text file where the step named
-/// one, inline otherwise; JSON when Markdown can't say it). Fields at their default are left out unless the plan set
+/// rich text keeps the form the plan wrote for its field: <c>$markdown</c> stays Markdown when it reads back as the same
+/// document (into the plan's own text file where the step named one, inline otherwise), a JSON document with a
+/// <c>$asset</c> directive stays JSON, and other rich text is Markdown when it reads back as the same document, JSON when
+/// Markdown can't say it (a Markdown field whose asset no other exported field makes stays JSON with its <c>$asset</c>).
+/// Fields at their default are left out unless the plan set
 /// them. A new entry gets a key from its slug or title (and its id, which isn't the key's); a plan entry the
 /// environment no longer has is removed (only when everything is exported). Steps keep their place; new ones go at the
 /// end, and siblings' create steps swap places so their order is the tree's. A YAML plan's steps whose content didn't
@@ -101,23 +104,78 @@ internal static class PlanMerge
         // The entries the plan's steps give a visibility: they are given one, public included.
         var planned = steps.Where(s => s["visibility"] is not null).Select(EntryOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // The asset entries the plan's $asset values make (UUIDv5(namespace, "asset:<sha256>")): kept as written.
-        var assets = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+        // The asset entries the plan's $asset values make (UUIDv5(namespace, "asset:<sha256>")): each value as its step and
+        // field wrote it, in plan order, and the first for a new reference to the asset.
+        var assetValues = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
+        var assetNodes = new Dictionary<JsonObject, HashSet<string>>(ReferenceEqualityComparer.Instance);
         var madeBy = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var value in Walk(original["steps"]).OfType<JsonObject>())
+        var fileShas = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        async Task<List<string>> ReferenceShasAsync(string reference, CancellationToken ct)
         {
-            if (value["$asset"] is JsonValue file && file.GetValueKind() == JsonValueKind.String && file.GetValue<string>() is { Length: > 1 } reference && reference[0] == '@')
+            if (!fileShas.TryGetValue(reference, out var shas))
             {
-                if (madeBy.ContainsKey(reference))
+                fileShas[reference] = shas = await ShasAsync(connection, PlanFile.ResolveReference(reference, folder, display), ct).ConfigureAwait(false);
+            }
+            return shas;
+        }
+        void AddUse(string asset, JsonObject value)
+        {
+            if (!assetNodes.TryGetValue(value, out var ids))
+            {
+                assetNodes[value] = ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            }
+            if (ids.Add(asset))
+            {
+                if (!assetValues.TryGetValue(asset, out var values))
                 {
-                    continue;
+                    assetValues[asset] = values = [];
                 }
-                var ids = madeBy[reference] = [];
-                foreach (var sha in await ShasAsync(connection, PlanFile.ResolveReference(reference, folder, display), ct).ConfigureAwait(false))
+                values.Add(value);
+            }
+        }
+        foreach (var step in steps)
+        {
+            if (step["fields"] is not JsonObject fields)
+            {
+                continue;
+            }
+            foreach (var value in AssetNodesInOrder(fields))
+            {
+                switch (value["$asset"])
                 {
-                    var asset = DeterministicIds.Create(ns, "asset:" + sha).ToString();
-                    ids.Add(asset);
-                    assets.TryAdd(asset, value);
+                    case JsonValue scalar when scalar.GetValueKind() == JsonValueKind.String && scalar.GetValue<string>() is { } assetText:
+                        if (assetText.Length > 1 && assetText[0] == '@')
+                        {
+                            if (!madeBy.TryGetValue(assetText, out var ids))
+                            {
+                                ids = madeBy[assetText] = [];
+                                foreach (var sha in await ReferenceShasAsync(assetText, ct).ConfigureAwait(false))
+                                {
+                                    ids.Add(DeterministicIds.Create(ns, "asset:" + sha).ToString());
+                                }
+                            }
+                            foreach (var asset in ids)
+                            {
+                                AddUse(asset, value);
+                            }
+                        }
+                        else if (assetText.Length == 64 && assetText.All(char.IsAsciiHexDigit))
+                        {
+                            AddUse(DeterministicIds.Create(ns, "asset:" + assetText.ToLowerInvariant()).ToString(), value);
+                        }
+                        break;
+                    case JsonObject blob when (string?)blob["sha256"] is { Length: 64 } hash && hash.All(char.IsAsciiHexDigit):
+                        AddUse(DeterministicIds.Create(ns, "asset:" + hash.ToLowerInvariant()).ToString(), value);
+                        break;
+                }
+            }
+            // $blob values name files too, hashed once for matching a keyless item's blob field.
+            foreach (var value in Walk(fields).OfType<JsonObject>())
+            {
+                if (value["$blob"] is JsonValue blobValue && blobValue.GetValueKind() == JsonValueKind.String
+                    && blobValue.GetValue<string>() is { Length: > 1 } reference && reference[0] == '@')
+                {
+                    _ = await ReferenceShasAsync(reference, ct).ConfigureAwait(false);
                 }
             }
         }
@@ -141,7 +199,7 @@ internal static class PlanMerge
             }
         }
 
-        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, assets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct)
+        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, assetValues.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), publishedAt, ct)
             .ConfigureAwait(false);
         var everything = refs.Count == 0 && types.Count == 0 && site is null;
         var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -149,7 +207,7 @@ internal static class PlanMerge
         // What the plan's own assets ($asset) have as their visibility now: those an exported entry refers to and those the
         // selection names or finds. Read before any text file is written.
         var assetVisibility = new Dictionary<string, JsonArray>(StringComparer.OrdinalIgnoreCase);
-        var held = export.Order.SelectMany(id => export.Entries[id].References).Where(assets.ContainsKey).Concat(export.Skipped).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var held = export.Order.SelectMany(id => export.Entries[id].References).Where(assetValues.ContainsKey).Concat(export.Skipped).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var asset in held.Order(StringComparer.OrdinalIgnoreCase))
         {
             try
@@ -190,16 +248,278 @@ internal static class PlanMerge
         var siblings = new Dictionary<(string?, string?), List<string>>();
         async Task<List<string>> SiblingsAsync(string? parent, string? entrySite) =>
             siblings.TryGetValue((parent, entrySite), out var known) ? known : siblings[(parent, entrySite)] = await PlanExport.SiblingsAsync(connection, parent, entrySite, ct).ConfigureAwait(false);
+        // A path target is resolved as the plan's own apply resolves it: in the step's site, and in its locale when the site's
+        // paths don't name locales. One read per distinct path, none when a plan names no path. A path that leads nowhere or
+        // to an unpublished page isn't the same place.
+        var resolvedPaths = new Dictionary<(string Site, string? Locale, string Path), Task<string?>>();
+        async Task<string?> ResolveAliasAsync(string alias, CancellationToken ct)
+        {
+            try
+            {
+                var read = await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = alias }, new ExecOptions(), ct).ConfigureAwait(false);
+                return read.Data?["id"] is JsonValue value && value.TryGetValue<string>(out var text) ? IdText(text) : null;
+            }
+            catch (CliProblemException e) when (e.Problem.Code == "not_found" || (e.Problem.Code == "usage" && e.Problem.Reason == "badRef"))
+            {
+                return null;
+            }
+        }
+        async Task<string?> ResolvePathAsync(JsonObject target, string? site, CancellationToken ct)
+        {
+            if ((string?)target["path"] is not { } raw || NormalizePath(raw) is not { } normalized)
+            {
+                return null;
+            }
+            var named = (string?)target["locale"];
+            var siteManifest = site is null ? null : export.Schema.Sites.FirstOrDefault(s => s.Id == site);
+            var pathsNameLocale = siteManifest is null || siteManifest.UrlStrategy != "hostPerLocale" || siteManifest.Locales.Count == 1;
+            var locale = named is not null && !pathsNameLocale ? named : null;
+            var key = (site ?? "", locale ?? "", normalized);
+            if (!resolvedPaths.TryGetValue(key, out var pending))
+            {
+                var alias = site is null ? normalized : locale is null ? $"{site}:{normalized}" : $"{site}:{locale}:{normalized}";
+                resolvedPaths[key] = pending = ResolveAliasAsync(alias, ct);
+            }
+            return await pending.ConfigureAwait(false);
+        }
+        async Task<(bool Ok, string? Id)> ResolveTargetAsync(JsonNode? target, string? site, CancellationToken ct)
+        {
+            if (target is null)
+            {
+                return (true, null);
+            }
+            if (target is JsonObject o && (string?)o["path"] is not null)
+            {
+                var path = await ResolvePathAsync(o, site, ct).ConfigureAwait(false);
+                return path is null ? (false, null) : (true, path);
+            }
+            return Target(target) is { } id ? (true, id) : (false, null);
+        }
         var written = new List<string>();
         var units = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
-        JsonNode? Map(JsonNode? node) => node switch
+        // A value's reference to an asset the plan's $asset values make keeps the value the same field wrote, else the first
+        // value the plan wrote for that asset; other references become the plan's key for the entry. Items of a list or a
+        // rich text are matched to the plan's items by their key (a component or list item's key, or a rich-text component's
+        // attrs.key), then, when the plan item had no key, by what the plan wrote (its directives matched to what they
+        // stand for), preferring a full match over a partial one for every item before places are used; one item is never
+        // matched to two items and equal candidates prefer the item at the same place.
+        var matcher = new Matcher(export.Schema, folder, display, links, assetNodes, fileShas, IdOfKey);
+        JsonArray MapArray(JsonArray nodes, JsonArray? beforeArray, ManifestField? field = null)
         {
-            JsonValue v when export.ReferenceNodes.Contains(v) && v.GetValue<string>() is var id =>
-                assets.TryGetValue(id, out var asset) ? asset.DeepClone() : keyOf.TryGetValue(id, out var key) ? new JsonObject { ["$key"] = key } : id,
-            JsonObject o => new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, Map(p.Value)))),
-            JsonArray a => new JsonArray([.. a.Select(Map)]),
-            _ => node?.DeepClone(),
-        };
+            var matched = matcher.MatchArray(beforeArray, nodes);
+            return new JsonArray([.. nodes.Select((item, i) => Map(item, matched[i], field))]);
+        }
+        JsonObject MapFields(JsonObject node, JsonObject? before, List<ManifestField>? fields)
+        {
+            var result = new JsonObject();
+            foreach (var (name, value) in node)
+            {
+                result[name] = Map(value, before?[name], fields?.FirstOrDefault(f => f.Key == name));
+            }
+            return result;
+        }
+        JsonNode? Map(JsonNode? node, JsonNode? before, ManifestField? field = null)
+        {
+            switch (node)
+            {
+                case JsonValue v when export.ReferenceNodes.Contains(v) && v.GetValue<string>() is var id:
+                    return assetValues.TryGetValue(id, out var uses)
+                        ? before is JsonObject written && assetNodes.TryGetValue(written, out var ids) && ids.Contains(id)
+                            ? written.DeepClone()
+                            : uses[0].DeepClone()
+                        : keyOf.TryGetValue(id, out var key) ? new JsonObject { ["$key"] = key } : id;
+                case JsonObject o when field?.Kind == "richText" && (string?)o["type"] == "doc":
+                    return MarkdownValue(o, before) ?? new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, Map(p.Value, (before as JsonObject)?[p.Key]))));
+                case JsonObject o when field?.Kind is "component" or "components" && o["type"] is JsonValue typeValue && typeValue.GetValueKind() == JsonValueKind.String:
+                {
+                    var typeFields = export.Schema.Types.FirstOrDefault(t => t.Key == typeValue.GetValue<string>())?.Fields;
+                    var result = new JsonObject();
+                    foreach (var (name, value) in o)
+                    {
+                        result[name] = name == "fields" && value is JsonObject inner
+                            ? MapFields(inner, (before as JsonObject)?["fields"] as JsonObject, typeFields)
+                            : Map(value, (before as JsonObject)?[name]);
+                    }
+                    return result;
+                }
+                case JsonObject o when field?.Kind is "object" or "objects":
+                {
+                    var objectFields = export.Schema.Objects?.FirstOrDefault(s => s.Name == field.Object)?.Fields;
+                    if (field.Kind == "object")
+                    {
+                        return MapFields(o, before as JsonObject, objectFields);
+                    }
+                    var result = new JsonObject();
+                    foreach (var (name, value) in o)
+                    {
+                        result[name] = name == "fields" && value is JsonObject inner
+                            ? MapFields(inner, (before as JsonObject)?["fields"] as JsonObject, objectFields)
+                            : Map(value, (before as JsonObject)?[name]);
+                    }
+                    return result;
+                }
+                case JsonObject o:
+                    return new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, Map(p.Value, (before as JsonObject)?[p.Key]))));
+                case JsonArray a:
+                    return MapArray(a, before as JsonArray, field);
+                default:
+                    return node?.DeepClone();
+            }
+        }
+        // The field's form follows what the plan wrote for it: a JSON document with a $asset directive stays JSON, so
+        // each $asset keeps its form; $markdown stays Markdown where it can say the same document (with the asset's id
+        // in it); a JSON document without $asset and a field the plan didn't have are written as before, Markdown when
+        // Markdown can say it.
+        bool KeepsJson(JsonNode? beforeValue) => beforeValue is JsonObject value && !(value.Count == 1 && value.ContainsKey("$markdown"))
+            && Walk(value).OfType<JsonObject>().Any(o => o.ContainsKey("$asset"));
+        // The assets the exported plan will still make with a $asset directive outside a Markdown field that only names
+        // their ids. A Markdown field whose asset no other field makes stays JSON with its $asset value, so the exported
+        // plan still applies to an empty environment (as the branch did before; main lost the asset and failed there).
+        var makerIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void CollectMakers(JsonNode? node, JsonNode? beforeNode, ManifestField? field)
+        {
+            if (node is JsonValue reference && export.ReferenceNodes.Contains(reference)
+                && reference.GetValue<string>() is { } id && assetValues.ContainsKey(id))
+            {
+                makerIds.Add(id);
+                return;
+            }
+            switch (node)
+            {
+                case JsonObject o when field?.Kind == "richText" && (string?)o["type"] == "doc":
+                    if (!KeepsJson(beforeNode) && ToMarkdown(o, export.Schema, links) is not null)
+                    {
+                        // It is written as Markdown, naming ids rather than making assets.
+                        return;
+                    }
+                    // Values inside a JSON document may be references to assets, which then become $asset values.
+                    foreach (var value in Walk(o).OfType<JsonValue>())
+                    {
+                        if (export.ReferenceNodes.Contains(value) && value.GetValue<string>() is { } nested && assetValues.ContainsKey(nested))
+                        {
+                            makerIds.Add(nested);
+                        }
+                    }
+                    return;
+                case JsonObject o when field?.Kind is "component" or "components" && o["type"] is JsonValue typeValue && typeValue.GetValueKind() == JsonValueKind.String:
+                {
+                    var typeFields = export.Schema.Types.FirstOrDefault(t => t.Key == typeValue.GetValue<string>())?.Fields;
+                    foreach (var (name, value) in o)
+                    {
+                        if (name == "fields" && value is JsonObject inner)
+                        {
+                            foreach (var (fieldName, fieldValue) in inner)
+                            {
+                                CollectMakers(fieldValue, ((beforeNode as JsonObject)?["fields"] as JsonObject)?[fieldName], typeFields?.FirstOrDefault(f => f.Key == fieldName));
+                            }
+                        }
+                        else
+                        {
+                            CollectMakers(value, (beforeNode as JsonObject)?[name], null);
+                        }
+                    }
+                    return;
+                }
+                case JsonObject o when field?.Kind is "object" or "objects":
+                {
+                    var objectFields = export.Schema.Objects?.FirstOrDefault(s => s.Name == field.Object)?.Fields;
+                    if (field.Kind == "object")
+                    {
+                        foreach (var (fieldName, fieldValue) in o)
+                        {
+                            CollectMakers(fieldValue, (beforeNode as JsonObject)?[fieldName], objectFields?.FirstOrDefault(f => f.Key == fieldName));
+                        }
+                    }
+                    else
+                    {
+                        foreach (var (name, value) in o)
+                        {
+                            if (name == "fields" && value is JsonObject inner)
+                            {
+                                foreach (var (fieldName, fieldValue) in inner)
+                                {
+                                    CollectMakers(fieldValue, ((beforeNode as JsonObject)?["fields"] as JsonObject)?[fieldName], objectFields?.FirstOrDefault(f => f.Key == fieldName));
+                                }
+                            }
+                            else
+                            {
+                                CollectMakers(value, (beforeNode as JsonObject)?[name], null);
+                            }
+                        }
+                    }
+                    return;
+                }
+                case JsonObject o:
+                    foreach (var (name, value) in o)
+                    {
+                        if (name != "key")
+                        {
+                            CollectMakers(value, (beforeNode as JsonObject)?[name], null);
+                        }
+                    }
+                    return;
+                case JsonArray a:
+                    var beforeArray = beforeNode as JsonArray;
+                    for (var i = 0; i < a.Count; i++)
+                    {
+                        CollectMakers(a[i], i < (beforeArray?.Count ?? 0) ? beforeArray![i] : null, field);
+                    }
+                    return;
+            }
+        }
+        foreach (var id in export.Order)
+        {
+            var entry = export.Entries[id];
+            var before = originals.GetValueOrDefault(id);
+            for (var s = 0; s < entry.Steps.Count; s++)
+            {
+                if (entry.Steps[s]["fields"] is not JsonObject exportFields)
+                {
+                    continue;
+                }
+                var beforeFields = s == 0 ? before?["fields"] as JsonObject : originalSets.GetValueOrDefault((id, (string)entry.Steps[s]["locale"]!))?["fields"] as JsonObject;
+                foreach (var (key, value) in exportFields)
+                {
+                    CollectMakers(value, beforeFields?[key], entry.Type.Fields.FirstOrDefault(f => f.Key == key));
+                }
+            }
+        }
+        var markdownKeptJson = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
+        JsonObject? MarkdownValue(JsonObject doc, JsonNode? beforeValue, string? textFile = null)
+        {
+            if (markdownKeptJson.Contains(doc) || KeepsJson(beforeValue) || ToMarkdown(doc, export.Schema, links) is not { } markdown)
+            {
+                return null;
+            }
+            var references = Walk(doc).OfType<JsonValue>()
+                .Where(value => export.ReferenceNodes.Contains(value) && value.GetValue<string>() is { } id && assetValues.ContainsKey(id))
+                .Select(value => value.GetValue<string>()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (references.Any(id => !makerIds.Contains(id)))
+            {
+                // It stays JSON and its references become $asset values, which makes those assets for later fields.
+                markdownKeptJson.Add(doc);
+                makerIds.UnionWith(references);
+                return null;
+            }
+            var file = textFile;
+            if (file is null && beforeValue is JsonObject { Count: 1 } planned && (string?)planned["$markdown"] is { } reference
+                && PlanFile.IsFileReference(reference))
+            {
+                file = reference;
+            }
+            if (file is not null)
+            {
+                // A file that already says the same (another table separator, say) is left as it is.
+                var path = PlanFile.ResolveReference(file, folder, display);
+                if (!File.Exists(path) || !ReadsAs(File.ReadAllText(path), doc, export.Schema, links))
+                {
+                    File.WriteAllText(path, markdown + "\n", new UTF8Encoding(false));
+                    written.Add(file[1..]);
+                }
+                return new JsonObject { ["$markdown"] = file };
+            }
+            return new JsonObject { ["$markdown"] = markdown };
+        }
         JsonObject FieldsOf(string id, PlanExport.Exported entry, JsonObject fields, JsonObject? before, string name, JsonObject? createFields)
         {
             var result = new JsonObject();
@@ -212,26 +532,13 @@ internal static class PlanMerge
                 {
                     continue;
                 }
-                if (field?.Kind == "richText" && value is JsonObject doc && (string?)doc["type"] == "doc" && ToMarkdown(doc, export.Schema, links) is { } markdown)
+                if (field?.Kind == "richText" && value is JsonObject doc && (string?)doc["type"] == "doc"
+                    && MarkdownValue(doc, before?[key], texts.TryGetValue((id, name, key), out var file) ? file : null) is { } markdown)
                 {
-                    if (texts.TryGetValue((id, name, key), out var file))
-                    {
-                        // A file that already says the same (another table separator, say) is left as it is.
-                        var path = PlanFile.ResolveReference(file, folder, display);
-                        if (!File.Exists(path) || !ReadsAs(File.ReadAllText(path), doc, export.Schema, links))
-                        {
-                            File.WriteAllText(path, markdown + "\n", new UTF8Encoding(false));
-                            written.Add(file[1..]);
-                        }
-                        result[key] = new JsonObject { ["$markdown"] = file };
-                    }
-                    else
-                    {
-                        result[key] = new JsonObject { ["$markdown"] = markdown };
-                    }
+                    result[key] = markdown;
                     continue;
                 }
-                result[key] = values.Shape(Map(value), before?[key], field);
+                result[key] = values.Shape(Map(value, before?[key], field), before?[key], field);
             }
             return result;
         }
@@ -258,8 +565,13 @@ internal static class PlanMerge
             {
                 // The plan's own way of naming the parent stays while it names the same page (a path is taken to).
                 var named = before?["parent"];
-                var same = named is not null && (Target(named) is not { } target || string.Equals(target, parent, StringComparison.OrdinalIgnoreCase));
-                if (keyOf.TryGetValue(parent, out var parentKey))
+                var same = named is not null && await ResolveTargetAsync(named, (string?)create["site"] ?? entry.Site, ct).ConfigureAwait(false) is { Ok: true, Id: var target }
+                    && string.Equals(target, parent, StringComparison.OrdinalIgnoreCase);
+                if (same && named is JsonObject path && path["path"] is not null)
+                {
+                    step["parent"] = named.DeepClone();
+                }
+                else if (keyOf.TryGetValue(parent, out var parentKey))
                 {
                     var reference = new JsonObject { ["$key"] = parentKey };
                     foreach (var (name, value) in same && named is JsonObject o ? o.Where(p => !TargetNames.Contains(p.Key)) : [])
@@ -322,6 +634,76 @@ internal static class PlanMerge
             units[id] = [KeepUnknown(step, before), .. unit.Skip(1).Select(s => KeepUnknown(s, originalSets.GetValueOrDefault((id, (string)s["locale"]!))))];
         }
 
+        // A move step of an exported entry stays only while applying it keeps the page where it is: its parent (by $key, id
+        // or path) and its after and before (by $key or id only) all true. Otherwise it goes with a warning naming its place:
+        // the create step says where the page is. A move step of an entry this export doesn't cover stays as it was.
+        string? MoveTarget(JsonObject step) => step["move"] is null ? null : Target(step["move"]);
+        async Task<bool> MoveIsTrueAsync(JsonObject step, string id, CancellationToken ct)
+        {
+            var entry = export.Entries[id];
+            var resolvedParent = await ResolveTargetAsync(step.TryGetPropertyValue("parent", out var parentNode) ? parentNode : null, entry.Site, ct).ConfigureAwait(false);
+            if (!resolvedParent.Ok || !string.Equals(resolvedParent.Id, entry.Parent, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            var hasAfter = step.TryGetPropertyValue("after", out var afterNode) && afterNode is not null;
+            var hasBefore = step.TryGetPropertyValue("before", out var beforeNode) && beforeNode is not null;
+            if (!hasAfter && !hasBefore)
+            {
+                return true;
+            }
+            string? afterId = null;
+            string? beforeId = null;
+            if (hasAfter)
+            {
+                var resolved = await ResolveTargetAsync(afterNode, entry.Site, ct).ConfigureAwait(false);
+                if (!resolved.Ok || resolved.Id is null)
+                {
+                    return false;
+                }
+                afterId = resolved.Id;
+            }
+            if (hasBefore)
+            {
+                var resolved = await ResolveTargetAsync(beforeNode, entry.Site, ct).ConfigureAwait(false);
+                if (!resolved.Ok || resolved.Id is null)
+                {
+                    return false;
+                }
+                beforeId = resolved.Id;
+            }
+            var order = await SiblingsAsync(entry.Parent, entry.Site).ConfigureAwait(false);
+            int Find(string? other) => other is null ? -1 : order.FindIndex(s => string.Equals(s, other, StringComparison.OrdinalIgnoreCase));
+            var at = Find(id);
+            if (at < 0)
+            {
+                return false;
+            }
+            if (hasAfter && hasBefore)
+            {
+                var (afterAt, beforeAt) = (Find(afterId), Find(beforeId));
+                return afterAt >= 0 && beforeAt >= 0 && afterAt < at && at < beforeAt;
+            }
+            if (hasAfter)
+            {
+                var afterPosition = Find(afterId);
+                return afterPosition >= 0 && afterPosition == at - 1;
+            }
+            var beforePosition = Find(beforeId);
+            return beforePosition >= 0 && beforePosition == at + 1;
+        }
+        var droppedMoves = new HashSet<JsonObject>(ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            if (step["move"] is not null && MoveTarget(step) is { } moveEntry && exported.Contains(moveEntry)
+                && !await MoveIsTrueAsync(step, moveEntry, ct).ConfigureAwait(false))
+            {
+                droppedMoves.Add(step);
+                connection.Output.Warnings.Add($"The move step at /steps/{i} doesn't leave the page where it is, so it was removed; the create step says where the page is.");
+            }
+        }
+
         // The assets the plan makes from its files ($asset): the steps that say their visibility say what it is now, a create
         // step the plan has for one too. Where none does, a set step of its own says it.
         var replaced = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
@@ -347,10 +729,131 @@ internal static class PlanMerge
         var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (everything)
         {
-            foreach (var (id, step) in originals.Where(o => !exported.Contains(o.Key) && !held.Contains(o.Key)))
+            // A step goes only when its entry is known to be gone. An actor with a site limit doesn't see another site's
+            // entries in entries.find, and entries.find leaves soft-deleted entries out: ask access.mine for the sites and
+            // types this actor reads, then one bulk entries.find deleted read for the candidates it can't settle.
+            var candidates = originals.Where(o => !exported.Contains(o.Key) && !held.Contains(o.Key)).ToList();
+            int PlaceOf(JsonObject step)
             {
-                gone.Add(id);
-                removed.Add((string?)step["key"] ?? id);
+                for (var i = 0; i < steps.Count; i++)
+                {
+                    if (ReferenceEquals(steps[i], step))
+                    {
+                        return i;
+                    }
+                }
+                return -1;
+            }
+            string? SiteOf(JsonObject step, HashSet<string> seen)
+            {
+                if ((string?)step["site"] is { } declared)
+                {
+                    return declared;
+                }
+                if (step["parent"] is not { } parent || Target(parent) is not { } parentId || !seen.Add(parentId))
+                {
+                    return null;
+                }
+                if (originals.TryGetValue(parentId, out var parentStep))
+                {
+                    return SiteOf(parentStep, seen);
+                }
+                return export.Entries.TryGetValue(parentId, out var parentEntry) ? parentEntry.Site : null;
+            }
+            static JsonObject? TypeAccessOf(JsonObject? access, string site, string? type)
+            {
+                if (access?["sites"] is not JsonArray sites)
+                {
+                    return null;
+                }
+                foreach (var found in sites.OfType<JsonObject>().Where(s => (string?)s["site"] == site))
+                {
+                    return (found["types"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(t => (string?)t["type"] == type);
+                }
+                return null;
+            }
+            static bool CanRead(JsonObject? access, string site, string? type) =>
+                TypeAccessOf(access, site, type) is { } typeAccess
+                && typeAccess["permissions"] is JsonArray permissions && permissions.Any(p => (string?)p == "content.read")
+                && (typeAccess["limited"] is not JsonArray limited || limited.Count == 0);
+            string ReasonFor(string? site, string? type, JsonObject? access)
+            {
+                if (site is null)
+                {
+                    return "its entry has no site in the plan (a shared entry or a parent outside it)";
+                }
+                if (access?["sites"] is not JsonArray sites || !sites.OfType<JsonObject>().Any(s => (string?)s["site"] == site))
+                {
+                    return $"you don't read the site '{site}'";
+                }
+                return CanRead(access, site, type)
+                    ? "it may still be in a changeset this export doesn't see"
+                    : $"'{type}' entries there are outside your grant in '{site}'";
+            }
+            async Task<HashSet<string>> DeletedIdsAsync(CancellationToken ct)
+            {
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string? cursor = null;
+                do
+                {
+                    var input = new JsonObject { ["limit"] = 100, ["deleted"] = true };
+                    if (cursor is not null)
+                    {
+                        input["cursor"] = cursor;
+                    }
+                    var page = (await Exec.RunAsync(connection, "entries.find", input, new ExecOptions(), ct).ConfigureAwait(false)).Data;
+                    foreach (var item in page?["items"]?.AsArray().OfType<JsonObject>() ?? [])
+                    {
+                        if ((string?)item["id"] is { } id)
+                        {
+                            ids.Add(id);
+                        }
+                    }
+                    cursor = (string?)page?["next"];
+                }
+                while (cursor is not null);
+                return ids;
+            }
+            if (candidates.Count > 0)
+            {
+                var meta = await connection.MetaAsync(ct).ConfigureAwait(false);
+                // The local developer and a grant of everything hold no limit; nothing extra to ask. Reads that returned
+                // no sys.rights also show an actor without a limited grant.
+                var noLimits = meta.Permissions.Contains("*") || meta.Actor.Id == "local-developer" || export.ActorLimited == false;
+                JsonObject? access = null;
+                HashSet<string> deleted = [];
+                if (!noLimits)
+                {
+                    access = (await Exec.RunAsync(connection, "access.mine", new JsonObject(), new ExecOptions(), ct).ConfigureAwait(false)).Data as JsonObject;
+                    if (AccessHasNoLimits(access, export.Schema.Sites))
+                    {
+                        noLimits = true;
+                    }
+                    else
+                    {
+                        deleted = await DeletedIdsAsync(ct).ConfigureAwait(false);
+                    }
+                }
+                var kept = new List<(string Key, JsonObject Step, string? Site, string? Type, string Reason)>();
+                foreach (var (id, step) in candidates)
+                {
+                    var stepSite = SiteOf(step, []);
+                    var stepType = (string?)step["create"];
+                    if (noLimits || deleted.Contains(id))
+                    {
+                        gone.Add(id);
+                        removed.Add((string?)step["key"] ?? id);
+                    }
+                    else
+                    {
+                        kept.Add(((string?)step["key"] ?? id, step, stepSite, stepType, ReasonFor(stepSite, stepType, access)));
+                    }
+                }
+                if (kept.Count > 0)
+                {
+                    connection.Output.Warnings.Add($"Left {kept.Count} step(s) alone because this export can't tell whether their entries are gone: "
+                        + string.Join("; ", kept.Select(k => $"/steps/{PlaceOf(k.Step)} ({k.Key} {k.Type}{(k.Site is null ? "" : $" in {k.Site}")}): {k.Reason}")) + ".");
+                }
             }
         }
         var sequence = new List<object>();
@@ -358,6 +861,10 @@ internal static class PlanMerge
         foreach (var step in steps)
         {
             var entry = EntryOf(step);
+            if (droppedMoves.Contains(step))
+            {
+                continue;
+            }
             if (step["create"] is not null && entry is not null && exported.Contains(entry))
             {
                 if (placed.Add(entry))
@@ -377,7 +884,7 @@ internal static class PlanMerge
         sequence.AddRange(export.Order.Where(placed.Add));
         // Which of those assets a step of the plan makes, or names as it names any other entry. A step about one counts for what
         // its fields hold once something makes the asset it is about.
-        bool About(JsonObject step) => step["set"] is not null && Target(step["set"]) is { } target && assets.ContainsKey(target);
+        bool About(JsonObject step) => step["set"] is not null && Target(step["set"]) is { } target && assetValues.ContainsKey(target);
         var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Count(JsonObject step)
         {
@@ -611,6 +1118,96 @@ internal static class PlanMerge
         return (header.ToString(), lines.Skip(i).Any(l => l.TrimStart().StartsWith('#')));
     }
 
+    /// <summary>The <c>$asset</c> values in a value, in document order, each as its own value (an asset's other fields aren't looked into).</summary>
+    private static IEnumerable<JsonObject> AssetNodesInOrder(JsonNode? node)
+    {
+        var pending = new Stack<JsonNode?>([node]);
+        while (pending.TryPop(out var current))
+        {
+            switch (current)
+            {
+                case JsonObject o when o.ContainsKey("$asset"):
+                    yield return o;
+                    break;
+                case JsonObject o:
+                {
+                    var children = o.Select(p => p.Value).ToList();
+                    for (var i = children.Count - 1; i >= 0; i--)
+                    {
+                        if (children[i] is not null)
+                        {
+                            pending.Push(children[i]);
+                        }
+                    }
+                    break;
+                }
+                case JsonArray a:
+                    for (var i = a.Count - 1; i >= 0; i--)
+                    {
+                        if (a[i] is not null)
+                        {
+                            pending.Push(a[i]);
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    /// <summary>Whether <c>access.mine</c> shows no limit: every served site and type gives content.read everywhere, and no narrower grant is listed.</summary>
+    private static bool AccessHasNoLimits(JsonObject? access, IEnumerable<ManifestSite> sites)
+    {
+        if (access?["sites"] is not JsonArray siteList)
+        {
+            return false;
+        }
+        static bool Full(JsonObject type) =>
+            type["permissions"] is JsonArray permissions && permissions.Any(p => (string?)p == "content.read")
+            && (type["limited"] is not JsonArray limited || limited.Count == 0);
+        var listed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var site in siteList.OfType<JsonObject>())
+        {
+            if ((string?)site["site"] is not { } id || site["types"] is not JsonArray types)
+            {
+                return false;
+            }
+            listed.Add(id);
+            if (types.OfType<JsonObject>().Any(type => !Full(type)))
+            {
+                return false;
+            }
+        }
+        if (sites.Any(site => !listed.Contains(site.Id)))
+        {
+            return false;
+        }
+        return access["unsited"] is not JsonArray unsited || !unsited.OfType<JsonObject>().Any(type => !Full(type));
+    }
+
+    /// <summary>A route path as the domain core normalises it: a leading slash, no trailing slash except the root, no query or fragment, no empty, dot or dotdot segment.</summary>
+    private static string? NormalizePath(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return null;
+        }
+        var end = path.IndexOfAny(['?', '#']);
+        var trimmed = end >= 0 ? path[..end] : path;
+        if (!trimmed.StartsWith('/'))
+        {
+            trimmed = "/" + trimmed;
+        }
+        if (trimmed.Length > 1)
+        {
+            trimmed = trimmed.TrimEnd('/');
+        }
+        if (trimmed.Length is 0 or > 2048 || trimmed.Contains('\0'))
+        {
+            return null;
+        }
+        return trimmed == "/" || !trimmed.Split('/').Skip(1).Any(segment => segment.Length == 0 || segment is "." or "..") ? trimmed : null;
+    }
+
     private static IEnumerable<JsonNode> Walk(JsonNode? node)
     {
         var pending = new Stack<JsonNode?>([node]);
@@ -702,6 +1299,783 @@ internal static class PlanMerge
 
     private static string? Text(JsonNode? node) => node is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
 
+    private enum MatchQuality { None, Partial, Full }
+
+    /// <summary>A plan value as constraints on path/hash pairs, and an exported value's own pairs.</summary>
+    private sealed class Matcher
+    {
+        private readonly SchemaManifest _schema;
+        private readonly string _folder;
+        private readonly string _display;
+        private readonly PlanLinks? _links;
+        private readonly Dictionary<JsonObject, HashSet<string>> _assetNodes;
+        private readonly Dictionary<string, List<string>> _fileShas;
+        private readonly Func<string, string> _idOfKey;
+        private readonly Dictionary<JsonNode, PlanProfile> _planCache = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<JsonNode, ActualProfile> _actualCache = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<(bool Html, string Source), string?> _sources = [];
+        private readonly Dictionary<string, string?> _localShas = new(StringComparer.Ordinal);
+        private readonly PlanProfile _nullPlan = new();
+
+        public Matcher(SchemaManifest schema, string folder, string display, PlanLinks? links, Dictionary<JsonObject, HashSet<string>> assetNodes,
+            Dictionary<string, List<string>> fileShas, Func<string, string> idOfKey)
+        {
+            _schema = schema;
+            _folder = folder;
+            _display = display;
+            _links = links;
+            _assetNodes = assetNodes;
+            _fileShas = fileShas;
+            _idOfKey = idOfKey;
+            Constrain(_nullPlan, "@value", "null");
+            _nullPlan.Covered.Add("");
+        }
+
+        private sealed class PlanProfile
+        {
+            public Dictionary<string, Constraint> Constraints { get; } = new(StringComparer.Ordinal);
+            public List<string> Covered { get; } = [];
+            public Dictionary<string, JsonNode> ParsedDocs { get; } = new(StringComparer.Ordinal);
+            public List<string> MarkdownPaths { get; } = [];
+        }
+
+        private sealed class Constraint
+        {
+            public HashSet<string> Values { get; } = new(StringComparer.Ordinal);
+            public bool Markdown { get; init; }
+        }
+
+        private sealed class ActualProfile
+        {
+            public Dictionary<string, string> Lookup { get; } = new(StringComparer.Ordinal);
+            public List<(string Path, string Value, bool Empty)> Entries { get; } = [];
+            public Dictionary<string, JsonNode> Docs { get; } = new(StringComparer.Ordinal);
+        }
+
+        private static string EscapePath(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+
+        private static string Serialize(JsonNode? node, bool stripComponentKeys = false)
+        {
+            var builder = new StringBuilder();
+            Append(node, builder, stripComponentKeys);
+            return builder.ToString();
+
+            static void Append(JsonNode? node, StringBuilder builder, bool strip)
+            {
+                switch (node)
+                {
+                    case null:
+                        builder.Append("null");
+                        break;
+                    case JsonObject o:
+                    {
+                        builder.Append('{');
+                        var first = true;
+                        foreach (var (key, value) in o.OrderBy(p => p.Key, StringComparer.Ordinal))
+                        {
+                            if (strip && key == "key" && o.ContainsKey("componentType"))
+                            {
+                                continue;
+                            }
+                            if (!first)
+                            {
+                                builder.Append(',');
+                            }
+                            first = false;
+                            builder.Append(JsonValue.Create(key)!.ToJsonString()).Append(':');
+                            Append(value, builder, strip);
+                        }
+                        builder.Append('}');
+                        break;
+                    }
+                    case JsonArray a:
+                        builder.Append('[');
+                        for (var i = 0; i < a.Count; i++)
+                        {
+                            if (i > 0)
+                            {
+                                builder.Append(',');
+                            }
+                            Append(a[i], builder, strip);
+                        }
+                        builder.Append(']');
+                        break;
+                    default:
+                        builder.Append(node.ToJsonString());
+                        break;
+                }
+            }
+        }
+
+        private static void Constrain(PlanProfile profile, string path, string value, bool markdown = false)
+        {
+            if (!profile.Constraints.TryGetValue(path, out var constraint))
+            {
+                profile.Constraints[path] = constraint = new Constraint { Markdown = markdown };
+            }
+            constraint.Values.Add(value);
+        }
+
+        private static string BlobKey(string sha, string? name, JsonNode? focal) =>
+            $"sha:{sha}|name:{name ?? ""}|focal:{Serialize(focal)}";
+
+        private static bool IsDoc(JsonObject o) => Text(o["type"]) == "doc";
+
+        private static bool IsCovered(string path, List<string> covered)
+        {
+            foreach (var prefix in covered)
+            {
+                if (path == prefix || path.StartsWith(prefix + "/", StringComparison.Ordinal) || path.StartsWith(prefix + "@", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private PlanProfile PlanOf(JsonNode? node)
+        {
+            if (node is null)
+            {
+                return _nullPlan;
+            }
+            if (_planCache.TryGetValue(node, out var cached))
+            {
+                return cached;
+            }
+            var profile = new PlanProfile();
+            BuildPlan(node, "", profile);
+            _planCache[node] = profile;
+            return profile;
+        }
+
+        private void BuildPlan(JsonNode? node, string path, PlanProfile profile)
+        {
+            switch (node)
+            {
+                case JsonObject o when o.ContainsKey("$asset"):
+                {
+                    if (_assetNodes.TryGetValue(o, out var ids))
+                    {
+                        foreach (var id in ids)
+                        {
+                            Constrain(profile, path + "@value", Serialize(JsonValue.Create(id)));
+                        }
+                    }
+                    else
+                    {
+                        Constrain(profile, path + "@value", "\0none");
+                    }
+                    profile.Covered.Add(path);
+                    break;
+                }
+                case JsonObject o when o.TryGetPropertyValue("$blob", out var blobNode) && Text(blobNode) is { Length: > 1 } blobRef && blobRef[0] == '@':
+                {
+                    var values = new List<string>();
+                    if (ResolveReferencePath(blobRef) is { } resolved)
+                    {
+                        var shas = _fileShas.TryGetValue(blobRef, out var known) ? known : LocalSha(resolved) is { } local ? [local] : [];
+                        var name = Text(o["name"]) ?? Path.GetFileName(resolved);
+                        foreach (var sha in shas)
+                        {
+                            values.Add(BlobKey(sha, name, o["focalPoint"]));
+                        }
+                    }
+                    if (values.Count == 0)
+                    {
+                        Constrain(profile, path + "@blob", "\0none");
+                    }
+                    foreach (var value in values)
+                    {
+                        Constrain(profile, path + "@blob", value);
+                    }
+                    profile.Covered.Add(path);
+                    break;
+                }
+                case JsonObject o when Text(o["$key"]) is { } key:
+                    Constrain(profile, path + "@value", Serialize(JsonValue.Create(_idOfKey(key))));
+                    profile.Covered.Add(path);
+                    break;
+                case JsonObject { Count: 1 } o when Text(o["$markdown"]) is { } markdown:
+                {
+                    var source = Source(markdown, html: false);
+                    var parsed = source is null ? null : PlanMerge.ParseMarkdownDocument(source, _schema, _links);
+                    if (parsed is null)
+                    {
+                        Constrain(profile, path + "@doc", "\0none", markdown: true);
+                    }
+                    else
+                    {
+                        var canonical = PlanMerge.Canonical(parsed)!;
+                        profile.ParsedDocs[path] = canonical;
+                        profile.MarkdownPaths.Add(path);
+                        Constrain(profile, path + "@doc", Serialize(canonical, stripComponentKeys: true), markdown: true);
+                        profile.Covered.Add(path);
+                    }
+                    break;
+                }
+                case JsonObject { Count: 1 } o when Text(o["$html"]) is { } html:
+                {
+                    var source = Source(html, html: true);
+                    var parsed = source is null ? null : ParseHtmlDocument(source);
+                    if (parsed is null)
+                    {
+                        Constrain(profile, path + "@docexact", "\0none");
+                    }
+                    else
+                    {
+                        var canonical = PlanMerge.Canonical(parsed)!;
+                        Constrain(profile, path + "@docexact", Serialize(canonical));
+                        profile.Covered.Add(path);
+                    }
+                    break;
+                }
+                case JsonObject o when o.Select(p => p.Key).Any(k => k.StartsWith('$')):
+                    // A directive this CLI doesn't know: compare the value as written, never as a wildcard.
+                    Constrain(profile, path + "@value", Serialize(o));
+                    profile.Covered.Add(path);
+                    break;
+                case JsonObject o:
+                    Constrain(profile, path + "@obj", "1");
+                    foreach (var (name, value) in o)
+                    {
+                        if (name == "key")
+                        {
+                            continue;
+                        }
+                        BuildPlan(value, path + "/k:" + EscapePath(name), profile);
+                    }
+                    break;
+                case JsonArray a:
+                    Constrain(profile, path + "@arr", "1");
+                    Constrain(profile, path + "@len", a.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    for (var i = 0; i < a.Count; i++)
+                    {
+                        BuildPlan(a[i], path + "/i:" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), profile);
+                    }
+                    break;
+                default:
+                    Constrain(profile, path + "@value", Serialize(node));
+                    break;
+            }
+        }
+
+        private ActualProfile ActualOf(JsonNode node)
+        {
+            if (_actualCache.TryGetValue(node, out var cached))
+            {
+                return cached;
+            }
+            var profile = new ActualProfile();
+            BuildActual(node, "", profile);
+            _actualCache[node] = profile;
+            return profile;
+        }
+
+        private void BuildActual(JsonNode? node, string path, ActualProfile profile)
+        {
+            switch (node)
+            {
+                case null:
+                    profile.Lookup[path + "@value"] = "null";
+                    profile.Entries.Add((path + "@value", "null", true));
+                    break;
+                case JsonValue:
+                {
+                    var raw = Serialize(node);
+                    profile.Lookup[path + "@value"] = raw;
+                    profile.Entries.Add((path + "@value", raw, PlanValues.IsEmpty(node)));
+                    break;
+                }
+                case JsonObject o:
+                {
+                    profile.Lookup[path + "@obj"] = "1";
+                    profile.Entries.Add((path + "@obj", "1", PlanValues.IsEmpty(o)));
+                    if (o.Select(p => p.Key).Any(k => k.StartsWith('$')))
+                    {
+                        profile.Lookup[path + "@value"] = Serialize(o);
+                    }
+                    if (IsDoc(o))
+                    {
+                        var canonical = PlanMerge.Canonical(o)!;
+                        profile.Lookup[path + "@doc"] = Serialize(canonical, stripComponentKeys: true);
+                        profile.Lookup[path + "@docexact"] = Serialize(canonical);
+                        profile.Docs[path] = canonical;
+                    }
+                    if (ActualBlobKey(o) is { } blob)
+                    {
+                        profile.Lookup[path + "@blob"] = blob;
+                    }
+                    foreach (var (name, value) in o)
+                    {
+                        if (name == "key")
+                        {
+                            continue;
+                        }
+                        BuildActual(value, path + "/k:" + EscapePath(name), profile);
+                    }
+                    break;
+                }
+                case JsonArray a:
+                {
+                    var empty = PlanValues.IsEmpty(a);
+                    profile.Lookup[path + "@arr"] = "1";
+                    profile.Entries.Add((path + "@arr", "1", empty));
+                    var length = a.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    profile.Lookup[path + "@len"] = length;
+                    profile.Entries.Add((path + "@len", length, empty));
+                    for (var i = 0; i < a.Count; i++)
+                    {
+                        BuildActual(a[i], path + "/i:" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), profile);
+                    }
+                    break;
+                }
+            }
+        }
+
+        private string? ActualBlobKey(JsonObject o)
+        {
+            if (o["$blob"] is JsonValue blob && blob.GetValueKind() == JsonValueKind.String
+                && blob.GetValue<string>() is { Length: > 1 } reference && reference[0] == '@')
+            {
+                if (ResolveReferencePath(reference) is not { } resolved || LocalSha(resolved) is not { } sha)
+                {
+                    return null;
+                }
+                return BlobKey(sha, Text(o["name"]) ?? Path.GetFileName(resolved), o["focalPoint"]);
+            }
+            if (o["sha256"] is JsonValue shaValue && shaValue.GetValueKind() == JsonValueKind.String
+                && shaValue.GetValue<string>() is { Length: 64 } text && text.All(char.IsAsciiHexDigit))
+            {
+                return BlobKey(text.ToLowerInvariant(), Text(o["name"]) ?? "", o["focalPoint"]);
+            }
+            return null;
+        }
+
+        private string? ResolveReferencePath(string reference)
+        {
+            try
+            {
+                var path = PlanFile.ResolveReference(reference, _folder, _display);
+                return File.Exists(path) ? path : null;
+            }
+            catch (CliProblemException)
+            {
+                return null;
+            }
+        }
+
+        private string? LocalSha(string path)
+        {
+            if (_localShas.TryGetValue(path, out var known))
+            {
+                return known;
+            }
+            string? sha = null;
+            try
+            {
+                using var stream = File.OpenRead(path);
+                sha = Convert.ToHexStringLower(SHA256.HashData(stream));
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+            return _localShas[path] = sha;
+        }
+
+        private string? Source(string value, bool html)
+        {
+            var key = (html, value);
+            if (_sources.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+            string? source;
+            var file = html ? PlanFile.IsHtmlFileReference(value) : PlanFile.IsFileReference(value);
+            if (!file)
+            {
+                source = value;
+            }
+            else
+            {
+                try
+                {
+                    var path = PlanFile.ResolveReference(value, _folder, _display);
+                    source = File.Exists(path) ? File.ReadAllText(path, Encoding.UTF8) : null;
+                }
+                catch (CliProblemException)
+                {
+                    source = null;
+                }
+            }
+            return _sources[key] = source;
+        }
+
+        private static JsonObject? ParseHtmlDocument(string html)
+        {
+            HtmlResult parsed;
+            try
+            {
+                parsed = Html.ToRichText(html);
+            }
+            catch (HtmlTooLargeException)
+            {
+                return null;
+            }
+            return parsed.Unsupported.Count == 0 ? parsed.Document : null;
+        }
+
+        private MatchQuality Quality(PlanProfile plan, ActualProfile actual)
+        {
+            foreach (var (path, constraint) in plan.Constraints)
+            {
+                if (!actual.Lookup.TryGetValue(path, out var value) || !constraint.Values.Contains(value))
+                {
+                    return MatchQuality.None;
+                }
+            }
+            foreach (var path in plan.MarkdownPaths)
+            {
+                if (!actual.Docs.TryGetValue(path, out var actualDoc) || !MarkdownDocsEqual(plan.ParsedDocs[path], actualDoc))
+                {
+                    return MatchQuality.None;
+                }
+            }
+            foreach (var (path, _, empty) in actual.Entries)
+            {
+                if (plan.Constraints.ContainsKey(path) || empty || IsCovered(path, plan.Covered))
+                {
+                    continue;
+                }
+                return MatchQuality.Partial;
+            }
+            return MatchQuality.Full;
+        }
+
+        /// <summary>Whether a parsed Markdown document equals a host document, allowing a directive without a key to take the key of the component in its place (as ReadsAs does).</summary>
+        private static bool MarkdownDocsEqual(JsonNode? parsed, JsonNode? actual)
+        {
+            var pending = new Stack<(JsonNode? Parsed, JsonNode? Actual, int Mode)>();
+            pending.Push((parsed, actual, 1));
+            while (pending.TryPop(out var top))
+            {
+                var (p, a, mode) = top;
+                if (mode == 1)
+                {
+                    // The document: compare its keys, and its content array item by item as components may take the host's key.
+                    if (p is not JsonObject po || a is not JsonObject ao || po.Count != ao.Count)
+                    {
+                        return false;
+                    }
+                    foreach (var (key, value) in po)
+                    {
+                        if (!ao.TryGetPropertyValue(key, out var other))
+                        {
+                            return false;
+                        }
+                        if (key == "content" && value is JsonArray blocks && other is JsonArray current)
+                        {
+                            if (blocks.Count != current.Count)
+                            {
+                                return false;
+                            }
+                            for (var i = blocks.Count - 1; i >= 0; i--)
+                            {
+                                pending.Push((blocks[i], current[i], 2));
+                            }
+                        }
+                        else
+                        {
+                            pending.Push((value, other, 0));
+                        }
+                    }
+                    continue;
+                }
+                if (mode == 2)
+                {
+                    if (p is JsonObject component && a is JsonObject found
+                        && component["type"] is JsonValue type && found["type"] is JsonValue foundType
+                        && type.GetValueKind() == JsonValueKind.String && foundType.GetValueKind() == JsonValueKind.String
+                        && type.GetValue<string>() == "component" && foundType.GetValue<string>() == "component"
+                        && component["attrs"] is JsonObject attrs && found["attrs"] is JsonObject foundAttrs
+                        && !attrs.ContainsKey("key") && attrs.ContainsKey("componentType") && foundAttrs.ContainsKey("componentType")
+                        && string.Equals((string?)attrs["componentType"], (string?)foundAttrs["componentType"], StringComparison.Ordinal)
+                        && component.Count == found.Count)
+                    {
+                        foreach (var (key, value) in component)
+                        {
+                            if (!found.TryGetPropertyValue(key, out var other))
+                            {
+                                return false;
+                            }
+                            pending.Push((value, other, key == "attrs" ? 3 : 0));
+                        }
+                        continue;
+                    }
+                    pending.Push((p, a, 0));
+                    continue;
+                }
+                if (mode == 3)
+                {
+                    if (p is not JsonObject attrsObj || a is not JsonObject foundObj)
+                    {
+                        return false;
+                    }
+                    foreach (var (key, value) in attrsObj)
+                    {
+                        if (key == "key")
+                        {
+                            continue;
+                        }
+                        if (!foundObj.TryGetPropertyValue(key, out var other))
+                        {
+                            return false;
+                        }
+                        pending.Push((value, other, 0));
+                    }
+                    foreach (var (key, _) in foundObj)
+                    {
+                        if (key != "key" && !attrsObj.ContainsKey(key))
+                        {
+                            return false;
+                        }
+                    }
+                    continue;
+                }
+                if (p is JsonObject pObj && a is JsonObject aObj)
+                {
+                    if (pObj.Count != aObj.Count)
+                    {
+                        return false;
+                    }
+                    foreach (var (key, value) in pObj)
+                    {
+                        if (!aObj.TryGetPropertyValue(key, out var other))
+                        {
+                            return false;
+                        }
+                        pending.Push((value, other, 0));
+                    }
+                }
+                else if (p is JsonArray pArray && a is JsonArray aArray)
+                {
+                    if (pArray.Count != aArray.Count)
+                    {
+                        return false;
+                    }
+                    for (var i = 0; i < pArray.Count; i++)
+                    {
+                        pending.Push((pArray[i], aArray[i], 0));
+                    }
+                }
+                else if (!JsonNode.DeepEquals(p, a))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public JsonNode?[] MatchArray(JsonArray? beforeArray, JsonArray nodes)
+        {
+            var before = beforeArray?.ToList() ?? [];
+            var used = new bool[before.Count];
+            var matched = new JsonNode?[nodes.Count];
+            static string? ItemKey(JsonNode? item) => item switch
+            {
+                JsonObject o when (string?)o["key"] is { } key => key,
+                JsonObject o when o["attrs"] is JsonObject attrs && (string?)attrs["key"] is { } richKey => richKey,
+                _ => null,
+            };
+            // Items with a key match the plan's item with that key.
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                if (ItemKey(nodes[i]) is not { } key)
+                {
+                    continue;
+                }
+                for (var j = 0; j < before.Count; j++)
+                {
+                    if (!used[j] && ItemKey(before[j]) == key)
+                    {
+                        matched[i] = before[j];
+                        used[j] = true;
+                        break;
+                    }
+                }
+            }
+
+            var actualProfiles = new ActualProfile?[nodes.Count];
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                if (matched[i] is null && nodes[i] is not null)
+                {
+                    actualProfiles[i] = ActualOf(nodes[i]!);
+                }
+            }
+            var planProfiles = new PlanProfile?[before.Count];
+            PlanProfile PlanAt(int j) => planProfiles[j] ??= PlanOf(before[j]);
+            MatchQuality Check(int j, int i)
+            {
+                if (used[j] || ItemKey(before[j]) is not null || matched[i] is not null || actualProfiles[i] is null)
+                {
+                    return MatchQuality.None;
+                }
+                return Quality(PlanAt(j), actualProfiles[i]!);
+            }
+
+            // Full matches at the same place first, then full matches anywhere, before any partial match and before places
+            // are given out. A candidate at the same place wins among equal ones.
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                if (matched[i] is null && actualProfiles[i] is not null && i < before.Count && Check(i, i) == MatchQuality.Full)
+                {
+                    matched[i] = before[i];
+                    used[i] = true;
+                }
+            }
+
+            // Index the exported items by their path/hash pairs once, so a plan item only checks the items its own fields name.
+            var index = new Dictionary<(string Path, string Value), List<int>>();
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                if (actualProfiles[i] is not { } profile)
+                {
+                    continue;
+                }
+                foreach (var (path, value) in profile.Lookup)
+                {
+                    var key = (path, value);
+                    if (!index.TryGetValue(key, out var list))
+                    {
+                        index[key] = list = [];
+                    }
+                    list.Add(i);
+                }
+            }
+            List<int>? Bucket(string path, Constraint constraint)
+            {
+                if (constraint.Values.Count == 0)
+                {
+                    return [];
+                }
+                if (constraint.Values.Count == 1)
+                {
+                    return index.TryGetValue((path, constraint.Values.First()), out var single) ? single : [];
+                }
+                var found = new HashSet<int>();
+                foreach (var value in constraint.Values)
+                {
+                    if (index.TryGetValue((path, value), out var list))
+                    {
+                        found.UnionWith(list);
+                    }
+                }
+                return [.. found.Order()];
+            }
+            var candidates = new List<int>?[before.Count];
+            var actualCandidates = new List<int>?[nodes.Count];
+            for (var j = 0; j < before.Count; j++)
+            {
+                if (used[j] || ItemKey(before[j]) is not null)
+                {
+                    continue;
+                }
+                var profile = PlanAt(j);
+                List<int>? best = null;
+                foreach (var (path, constraint) in profile.Constraints)
+                {
+                    var bucket = Bucket(path, constraint);
+                    if (bucket is null || bucket.Count == 0)
+                    {
+                        best = [];
+                        break;
+                    }
+                    if (best is null || bucket.Count < best.Count)
+                    {
+                        best = bucket;
+                        if (best.Count == 1)
+                        {
+                            break;
+                        }
+                    }
+                }
+                candidates[j] = best ?? [];
+                foreach (var i in best ?? [])
+                {
+                    if (matched[i] is null && actualProfiles[i] is not null)
+                    {
+                        (actualCandidates[i] ??= []).Add(j);
+                    }
+                }
+            }
+
+            MatchQuality? Match(int j, int i)
+            {
+                if (used[j] || matched[i] is not null || actualProfiles[i] is null || ItemKey(before[j]) is not null)
+                {
+                    return null;
+                }
+                return Quality(PlanAt(j), actualProfiles[i]!);
+            }
+            // Full matches for all remaining items before any partial match.
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                if (matched[i] is not null || actualProfiles[i] is null)
+                {
+                    continue;
+                }
+                foreach (var j in actualCandidates[i] ?? [])
+                {
+                    if (Match(j, i) == MatchQuality.Full)
+                    {
+                        matched[i] = before[j];
+                        used[j] = true;
+                        break;
+                    }
+                }
+            }
+            // Partial matches, preferring the same place among equal candidates.
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                if (matched[i] is null && actualProfiles[i] is not null && i < before.Count && Match(i, i) is not null)
+                {
+                    matched[i] = before[i];
+                    used[i] = true;
+                }
+            }
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                if (matched[i] is not null || actualProfiles[i] is null)
+                {
+                    continue;
+                }
+                foreach (var j in actualCandidates[i] ?? [])
+                {
+                    if (Match(j, i) is not null)
+                    {
+                        matched[i] = before[j];
+                        used[j] = true;
+                        break;
+                    }
+                }
+            }
+            // Place last: an unmatched item may take the keyless plan item at its place, if that one is still free.
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                if (matched[i] is null && nodes[i] is not null && i < before.Count && !used[i] && ItemKey(before[i]) is null)
+                {
+                    matched[i] = before[i];
+                    used[i] = true;
+                }
+            }
+            return matched;
+        }
+    }
+
     /// <summary>
     /// A rich-text document as Markdown when it reads back as the same document (internal links as <c>aronia:</c> refs, a
     /// directive's body in its component type's first rich-text field), else null.
@@ -759,8 +2133,11 @@ internal static class PlanMerge
         }
     }
 
-    /// <summary>Whether Markdown reads back as the document (nothing it can't express, the same nodes).</summary>
-    internal static bool ReadsAs(string markdown, JsonObject doc, SchemaManifest schema, PlanLinks? links = null)
+    /// <summary>
+    /// Parses Markdown into the document the host's normaliser makes of it (its directive bodies moved into their
+    /// component type's first rich-text field), or null when it has unsupported constructs or too large.
+    /// </summary>
+    internal static JsonObject? ParseMarkdownDocument(string markdown, SchemaManifest schema, PlanLinks? links = null)
     {
         MarkdownResult parsed;
         try
@@ -769,11 +2146,11 @@ internal static class PlanMerge
         }
         catch (MarkdownTooLargeException)
         {
-            return false;
+            return null;
         }
         if (parsed.Unsupported.Count > 0)
         {
-            return false;
+            return null;
         }
         foreach (var node in (parsed.Document["content"] as JsonArray ?? []).OfType<JsonObject>().Where(n => (string?)n["type"] == "component"))
         {
@@ -785,13 +2162,23 @@ internal static class PlanMerge
             var type = schema.Types.FirstOrDefault(t => t.Key == (string?)attrs["componentType"]);
             if (type?.Fields.FirstOrDefault(f => f.Kind == "richText") is not { } target || attrs["fields"] is not JsonObject fields || fields.ContainsKey(target.Key))
             {
-                return false;
+                return null;
             }
             attrs.Remove("body");
             fields[target.Key] = body;
         }
+        return parsed.Document;
+    }
+
+    /// <summary>Whether Markdown reads back as the document (nothing it can't express, the same nodes).</summary>
+    internal static bool ReadsAs(string markdown, JsonObject doc, SchemaManifest schema, PlanLinks? links = null)
+    {
+        if (ParseMarkdownDocument(markdown, schema, links) is not { } parsed)
+        {
+            return false;
+        }
         // A directive without a key keeps the key of the component in its place when it's written (03), so it says the same.
-        if (parsed.Document["content"] is JsonArray blocks && doc["content"] is JsonArray current)
+        if (parsed["content"] is JsonArray blocks && doc["content"] is JsonArray current)
         {
             for (var i = 0; i < blocks.Count && i < current.Count; i++)
             {
@@ -803,7 +2190,7 @@ internal static class PlanMerge
                 }
             }
         }
-        return JsonNode.DeepEquals(Canonical(doc), Canonical(parsed.Document));
+        return JsonNode.DeepEquals(Canonical(doc), Canonical(parsed));
     }
 
     /// <summary>Whether HTML (or the written Markdown of the same document) reads back as the document (no unsupported constructs, the same nodes).</summary>
