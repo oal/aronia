@@ -363,6 +363,8 @@ describe("autosave", () => {
     fireEvent.focus(slug);
     fireEvent.change(slug, { target: { value: "hello-" } });
     expect(screen.queryByRole("alert")).toBeNull();
+    // The message's room is there already, so leaving the field moves nothing (#757). Hidden text isn't read out.
+    expect(slug.closest(".slug-editor")?.querySelector(".field-local-error-held")?.textContent).toContain("Use lowercase letters");
     fireEvent.blur(slug);
     expect(screen.getByRole("alert").textContent).toContain("Use lowercase letters");
     expect(updates(fake)).toHaveLength(0);

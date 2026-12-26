@@ -1138,8 +1138,8 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     ).entry.id;
   const entry = await makeArticle("plain");
   const entryWithImage = await makeArticle("image", { hero: image });
-  const open = async ({ device = "desktop", arrangement = "canvas", id = entry, locale = "nb", changeset = null } = {}) => {
-    const context = await browser.newContext({ ...VIEWPORTS[device], locale: "en-US", storageState });
+  const open = async ({ device = "desktop", viewport = null, arrangement = "canvas", id = entry, locale = "nb", changeset = null } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], ...(viewport ? { viewport } : {}), locale: "en-US", storageState });
     await watch(context);
     const page = await context.newPage();
     const errors = [];
@@ -1352,6 +1352,84 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     await cspCheck(page, at, errors);
     await context.close();
     ok(`${at}: the badge and the globe lie over nothing in the box`);
+  }
+
+  // Issue #757: the rich text's Markdown hint and the slug's error take their room before focus changes, so a control
+  // below either stays where it is while it is pressed.
+  const after = (page, path) =>
+    page.evaluateHandle((path) => {
+      const field = document.querySelector(`[data-path="${path}"]`);
+      return [...document.querySelectorAll(".editor-form button, .editor-form input, .editor-form textarea")].find(
+        (el) => !field.contains(el) && field.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && el.offsetParent !== null,
+      );
+    }, path);
+  for (const [name, viewport, arrangement] of [
+    ["desktop", null, "canvas"],
+    ["320 px", { width: 320, height: 800 }, "canvas"],
+    ["write mode", null, "write"],
+  ]) {
+    const { context, page, errors } = await open({ viewport, arrangement, locale: "nb" });
+    const body = page.locator('[data-path="body"] .ProseMirror');
+    await body.waitFor({ timeout: 15_000 });
+    const hint = page.locator('[data-path="body"] .rt-hint');
+    const hintShown = () => hint.evaluate((el) => getComputedStyle(el).opacity !== "0" && el.getBoundingClientRect().height > 1);
+    if (arrangement === "canvas") {
+      await body.click();
+      if (!(await hintShown())) fail(`${name}: the rich text's hint doesn't show while it has focus`);
+      await shoot(page, `first-click-hint-focused-${name.replace(" ", "")}`);
+      const tags = page.locator('[data-path="tags"]').getByRole("button", { name: "Add…" });
+      await tags.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      const before = await tags.boundingBox();
+      await shoot(page, `first-click-hint-up-${name.replace(" ", "")}`);
+      const during = await press(page, before, async () => {
+        await shoot(page, `first-click-hint-pressed-${name.replace(" ", "")}`);
+        return tags.boundingBox();
+      });
+      if (during === null || moved(before, during)) fail(`${name}: "Add…" below the rich text moved between press and release (${JSON.stringify(before)} -> ${JSON.stringify(during)})`);
+      await page.locator('[data-testid="entry-picker"]').waitFor({ timeout: 2_000 }).catch(() => fail(`${name}: one click on "Add…" below the focused rich text didn't open the picker`));
+      await page.getByRole("button", { name: "Cancel" }).click();
+    } else {
+      // Write mode: the document is as tall with the caret in the text as without it.
+      const height = () => page.getByTestId("write-document").evaluate((el) => el.getBoundingClientRect().height);
+      await page.locator('[data-testid="write-document"] textarea').first().click();
+      const blurred = await height();
+      await body.click();
+      const focused = await height();
+      if (Math.abs(blurred - focused) > 1) fail(`${name}: the document changed height when the text took focus (${blurred} -> ${focused})`);
+      if (!(await hintShown())) fail(`${name}: the rich text's hint doesn't show while it has focus`);
+    }
+
+    // The slug: `my-page-` is no mistake while it is being typed, and is one once the field is left.
+    if (arrangement === "canvas") {
+      const slug = page.locator('[data-path="slug"] .slug-input');
+      const error = page.locator('[data-path="slug"]').getByRole("alert");
+      await slug.scrollIntoViewIfNeeded();
+      await slug.fill("first-click-page-");
+      await page.waitForTimeout(200);
+      if ((await error.count()) !== 0) fail(`${name}: the slug is marked while it is still being typed`);
+      const control = await after(page, "slug");
+      const place = () => control.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const slug = document.querySelector('[data-path="slug"]').getBoundingClientRect();
+        return { x: r.x, y: r.y - slug.y, width: r.width, height: r.height };
+      });
+      const before = await place();
+      await shoot(page, `first-click-slug-typing-${name.replace(" ", "")}`);
+      const during = await press(page, await control.asElement().boundingBox(), async () => {
+        await shoot(page, `first-click-slug-pressed-${name.replace(" ", "")}`);
+        return place();
+      });
+      if (moved(before, during)) fail(`${name}: the control below the slug moved between press and release (${JSON.stringify(before)} -> ${JSON.stringify(during)})`);
+      await error.waitFor({ timeout: 2_000 }).catch(() => fail(`${name}: leaving an invalid slug didn't say what is wrong`));
+      if (!(await error.isVisible())) fail(`${name}: the slug's error isn't visible`);
+      await page.keyboard.press("Escape");
+      await error.scrollIntoViewIfNeeded();
+      await shoot(page, `first-click-slug-${name.replace(" ", "")}`);
+    }
+    await cspCheck(page, `the rich-text hint and slug error (${name})`, errors);
+    await context.close();
+    ok(`${name}: focus changes no height below the rich text or the slug`);
   }
 
   return written;
@@ -7642,6 +7720,56 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
     await b.context.close();
   }
   ok(`write mode is axe and CSP clean in English and Norwegian, light and dark, desktop and phone; ${written.length} screenshots in ${out}`);
+  // 9. Issue #763: a lead image with long names. In write mode's place its details go under the picture, and neither
+  // there, in the form nor on the asset's own page does the page get wider than a phone.
+  const longName = `IMG_20261226_snow_on_the_ridge_above_the_reading_room_final_for_print.png`;
+  const longAlt = `Snøen_ligger_på_fjellryggen_over_lesesalen_i_romjulen`;
+  const blob = await upload(host, dev, longName, orchard(960, 540, 1));
+  const image = (await asDev("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name: longName }, alt: longAlt } })).entry.id;
+  const pictured = (
+    await asDev("POST", "entries", { type: "article", site: "main", locale: "en", fields: { slug: `long-names-${randomUUID().slice(0, 8)}`, heading: "Long names", publishedOn: "2026-12-26", body: md("One picture."), hero: image } })
+  ).entry.id;
+  const inside = (page, label) =>
+    page.locator('[data-path="hero"] .asset-editor, [data-testid="blob-editor"]').first().evaluate((el) => {
+      const right = el.getBoundingClientRect().right;
+      return [...el.querySelectorAll("*")]
+        .filter((n) => !n.closest(".visually-hidden") && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().right > right + 1)
+        .map((n) => `${n.tagName.toLowerCase()}.${n.classList[0] ?? ""}`)
+        .slice(0, 5);
+    }).then((wider) => wider.length > 0 && fail(`${label}: ${wider.join(", ")} goes outside the asset editor`));
+  for (const [width, lang] of [[320, "en"], [390, "en"], [640, "en"], [320, "nb"], [390, "nb"], [640, "nb"]]) {
+    const b = await open({ lang, viewport: { width, height: 800 } });
+    const label = `write mode's lead image at ${width} px (${lang})`;
+    await b.page.goto(`${host}/admin/entries/${pictured}?locale=en`);
+    await b.page.getByTestId("write-document").waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the article didn't open in write mode`));
+    const picture = b.page.locator('[data-path="hero"] .asset-chosen .thumb img');
+    await picture.waitFor({ timeout: 15_000 });
+    await b.page.locator('[data-path="hero"] .ref-title', { hasText: longAlt.slice(0, 20) }).waitFor({ timeout: 10_000 });
+    await picture.scrollIntoViewIfNeeded();
+    await shoot(b.page, `lead-image-${width}-${lang}`);
+    await noSidewaysScroll(b.page, label);
+    await inside(b.page, label);
+    const [thumb, meta] = [await b.page.locator('[data-path="hero"] .thumb').boundingBox(), await b.page.locator('[data-path="hero"] .asset-meta').boundingBox()];
+    if (meta.y < thumb.y + thumb.height - 1) fail(`${label}: the picture's details aren't under it (${JSON.stringify({ thumb, meta })})`);
+    await check(b.page, b.errors, label);
+    // The same field in the form beside the preview, and the asset's own page.
+    await b.page.goto(`${host}/admin/entries/${image}?locale=en`);
+    await b.page.getByTestId("blob-editor").locator(".blob-facts, [data-testid=blob-facts]").first().waitFor({ timeout: 15_000 });
+    await noSidewaysScroll(b.page, `the image's own page at ${width} px (${lang})`);
+    await inside(b.page, `the image's own page at ${width} px (${lang})`);
+    await b.page.evaluate(async () => {
+      const res = await fetch("/auth/session/token", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" } });
+      const { user } = await res.json();
+      localStorage.setItem(`aronia:arrangement:${user.id}:article`, "canvas");
+    });
+    await b.page.goto(`${host}/admin/entries/${pictured}?locale=en`);
+    await b.page.locator('[data-path="hero"] .asset-chosen').waitFor({ timeout: 15_000 });
+    await noSidewaysScroll(b.page, `the lead image in the form at ${width} px (${lang})`);
+    await inside(b.page, `the lead image in the form at ${width} px (${lang})`);
+    await b.context.close();
+  }
+  ok("a lead image with long names fits at 320, 390 and 640 px in English and Norwegian, its details under it in write mode");
+
   return written;
 }
 

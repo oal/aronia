@@ -211,6 +211,17 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   /** Puts a message that wasn't answered back into the box, before what was typed since. */
   const putBack = useCallback((message: string) => setDraft((typed) => (typed.trim().length === 0 ? message : `${message}\n\n${typed}`)), []);
 
+  /**
+   * Changes the conversation and keeps it at once. The effect below writes only after the screen is drawn, and a reload
+   * in between would find neither what a turn said nor its note, which goes as soon as the turn ends (#769).
+   */
+  const change = useCallback((update: (c: Conversation) => Conversation) => {
+    const next = update(current.current);
+    current.current = next;
+    writeConversation(person.current, next);
+    setConversation(update);
+  }, []);
+
   /** Drops everything a person sees here, the turn on its way with it: nobody after them in this tab sees or sends it. */
   const clear = useCallback(() => {
     generation.current++;
@@ -353,6 +364,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       let messages: ConversationMessage[] | null = null;
       let pending: PendingConfirm | null = null;
       let end: TurnEnd | null = null;
+      let settled = false;
       /** Takes the host's conversation as the turn left it; false when none came. */
       const settle = (): boolean => {
         const said = messages;
@@ -361,7 +373,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
         const ended = end ?? { stop: pending !== null ? ("confirm" as const) : ("failed" as const), problem: null, reason: "brokenOff" };
         const kept = changeset;
         const asks = ended.stop === "confirm" ? pending : null;
-        setConversation((c) => ({
+        change((c) => ({
           model: c.model ?? modelOf(said) ?? null,
           changeset: kept,
           // A changeset the person chose stays theirs (New conversation leaves it as it is).
@@ -370,6 +382,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
           pending: asks,
           end: ended.stop === "answered" || ended.stop === "confirm" ? null : ended,
         }));
+        settled = true;
         return true;
       };
       try {
@@ -390,7 +403,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
               case "changeset": {
                 changeset = { id: event.id, title: event.title };
                 const made = changeset;
-                setConversation(({ chosen: _chosen, ...c }) => ({ ...c, changeset: made }));
+                change(({ chosen: _chosen, ...c }) => ({ ...c, changeset: made }));
                 if (workingIn.current !== event.id) setSwitchOffer(event.id);
                 void queries.invalidateQueries({ queryKey: ["changesets"] });
                 break;
@@ -435,14 +448,15 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
       } finally {
         if (abort.current === controller) abort.current = null;
         if (mine()) {
-          if (!leaving.current) keepTurn(user, null);
+          // A turn whose conversation is kept says itself, even to the page that comes after a reload.
+          if (settled || !leaving.current) keepTurn(user, null);
           setLive(null);
           setRunning(false);
         }
         void queries.invalidateQueries({ queryKey: ["assistant-state"] });
       }
     },
-    [client, queries, putBack, setPointed],
+    [client, queries, putBack, setPointed, change],
   );
 
   const send = useCallback(
@@ -501,18 +515,18 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
   const stop = useCallback(() => abort.current?.abort(), []);
 
   const reset = useCallback(() => {
-    keepTurn(person.current, null);
     generation.current++;
     abort.current?.abort();
     abort.current = null;
-    setConversation((c) => ({ ...EMPTY, model: c.messages.length === 0 ? c.model : null }));
+    change((c) => ({ ...EMPTY, model: c.messages.length === 0 ? c.model : null }));
+    keepTurn(person.current, null);
     setPointed(null);
     setLive(null);
     setRunning(false);
     setProblem(null);
     setStopped(null);
     setSwitchOffer(null);
-  }, []);
+  }, [change]);
 
   const setModel = useCallback((model: string | null) => setConversation((c) => (c.messages.length === 0 ? { ...c, model } : c)), []);
   const workIn = useCallback(
