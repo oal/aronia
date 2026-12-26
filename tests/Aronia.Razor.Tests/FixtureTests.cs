@@ -50,13 +50,10 @@ public sealed class FixtureTests
             var sent = c["limitSeconds"] is { } limit ? CacheLimitRules.Apply(cacheControl, CacheLimitRules.Seconds(TimeSpan.FromSeconds(Math.Min((double)limit, TimeSpan.MaxValue.TotalSeconds / 2)))) : cacheControl;
             Assert.True((string)c["expected"]! == sent, $"{c["name"]}: {sent}");
         }
-        foreach (var refused in fixture["refused"]!.AsArray())
-        {
-            Assert.Throws<ArgumentOutOfRangeException>(() => CacheLimitRules.Seconds(TimeSpan.FromSeconds((double)refused!)));
-        }
+        // The fixture's lifetimes are TypeScript's alone (its lifetimesNote says why).
         Assert.Equal(1, CacheLimitRules.Seconds(TimeSpan.FromSeconds(1.9)));
         Assert.Equal(int.MaxValue, CacheLimitRules.Seconds(TimeSpan.MaxValue));
-        Assert.Throws<ArgumentOutOfRangeException>(() => CacheLimitRules.Seconds(Timeout.InfiniteTimeSpan));
+        Assert.Equal(0, CacheLimitRules.Seconds(Timeout.InfiniteTimeSpan));
     }
 
     [Fact]

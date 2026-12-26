@@ -1,4 +1,4 @@
-import { createClient } from "@aronia-cms/client";
+import { createClient, createTagCache } from "@aronia-cms/client";
 import type { MiddlewareHandler } from "astro";
 import { sequence } from "astro:middleware";
 import { aroniaMiddleware } from "../../../src/index.js";
@@ -12,4 +12,4 @@ const own: MiddlewareHandler = async (context, next) => {
 
 // The CMS's address from a setting of the site's own: only the client is given it.
 const cms = createClient({ baseUrl: process.env["CMS_ADDRESS"]!, site: "main" });
-export const onRequest = sequence(aroniaMiddleware(cms, { cache: null, frameAncestors: ["https://partner.example.com"] }), own);
+export const onRequest = sequence(aroniaMiddleware(cms, { cache: process.env["PAGE_CACHE"] ? createTagCache() : null, frameAncestors: ["https://partner.example.com"] }), own);

@@ -1,4 +1,5 @@
 {
+  "lifetimesNote": "Only TypeScript runs lifetimes: its page cache reads them for limited pages. Aronia.Razor's page cache has another rule (PageCache.LifetimeOf): public only, at most an hour, and no page with max-age=0 alone.",
   "limits": [
     {
       "name": "no limit keeps the site's header byte for byte",
@@ -113,6 +114,54 @@
       "cacheControl": "private, no-store",
       "limitSeconds": 30,
       "expected": "private, no-store"
+    },
+    {
+      "name": "zero means don't cache",
+      "cacheControl": "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60",
+      "limitSeconds": 0,
+      "expected": "no-store"
+    },
+    {
+      "name": "a negative limit means don't cache",
+      "cacheControl": "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60",
+      "limitSeconds": -60,
+      "expected": "no-store"
+    },
+    {
+      "name": "under a second means don't cache",
+      "cacheControl": "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60",
+      "limitSeconds": 0.5,
+      "expected": "no-store"
+    },
+    {
+      "name": "zero on a private page keeps it private",
+      "cacheControl": "private, max-age=60",
+      "limitSeconds": 0,
+      "expected": "private, no-store"
+    },
+    {
+      "name": "zero leaves a no-store header as it is",
+      "cacheControl": "private, no-store",
+      "limitSeconds": 0,
+      "expected": "private, no-store"
+    },
+    {
+      "name": "stale-if-error is cut as stale-while-revalidate is",
+      "cacheControl": "public, max-age=0, s-maxage=120, stale-if-error=86400",
+      "limitSeconds": 150,
+      "expected": "public, max-age=0, s-maxage=120, stale-if-error=30"
+    },
+    {
+      "name": "both stale windows are cut",
+      "cacheControl": "public, s-maxage=600, stale-while-revalidate=60, stale-if-error=600",
+      "limitSeconds": 60,
+      "expected": "public, s-maxage=60, stale-while-revalidate=0, stale-if-error=0"
+    },
+    {
+      "name": "a limit on max-age=0 keeps the header",
+      "cacheControl": "public, max-age=0",
+      "limitSeconds": 3600,
+      "expected": "public, max-age=0"
     }
   ],
   "lifetimes": [
@@ -132,9 +181,9 @@
       "seconds": 120
     },
     {
-      "name": "a zero max-age",
+      "name": "a zero max-age alone speaks to browsers",
       "cacheControl": "public, max-age=0",
-      "seconds": 0
+      "seconds": null
     },
     {
       "name": "a zero s-maxage",
@@ -171,6 +220,5 @@
       "cacheControl": "max-age=90",
       "seconds": 90
     }
-  ],
-  "refused": [0, -1, -60, 0.5]
+  ]
 }

@@ -5,8 +5,8 @@
 import { isDevelopment } from "./env.js";
 
 /**
- * The response header an adapter marks a limited page with, for the page cache: it then keeps the page no longer than
- * the page's `Cache-Control` says. The adapters take it off the answer.
+ * The response header an adapter marks a limited page with, its value the limit in seconds: the page cache keeps the
+ * page no longer than that, nor than its `Cache-Control` says. The adapters take it off the answer.
  */
 export const LIMITED_HEADER = "Aronia-Limited";
 
@@ -17,18 +17,15 @@ export const PAGE_CACHE_LIMIT_HEADER = "X-Aronia-Cache-Limit";
 export const MAX_CACHE_LIMIT_SECONDS = 2_147_483_647;
 
 /**
- * Checks a page cache limit and returns it in whole seconds, rounded down and capped at MAX_CACHE_LIMIT_SECONDS.
- * Zero, a negative number, a value below one second and a non-finite number are refused: use `Cache-Control: no-store`
- * to keep a page out of caches.
+ * Checks a page cache limit and returns it in whole seconds, rounded down and capped at MAX_CACHE_LIMIT_SECONDS. Zero,
+ * a negative number and anything under a second are 0, which keeps the page out of caches: a limit computed from "until
+ * the next event" gets there by itself. NaN and infinity are refused.
  */
 export function checkCacheLimit(seconds: number): number {
   if (typeof seconds !== "number" || !Number.isFinite(seconds)) {
-    throw new RangeError(`cacheAtMost takes a finite number of seconds, one or more; it is ${String(seconds)}.`);
+    throw new RangeError(`cacheAtMost takes a finite number of seconds; it is ${String(seconds)}.`);
   }
-  if (seconds < 1) {
-    throw new RangeError(`cacheAtMost takes at least one second; it is ${String(seconds)}. Use Cache-Control: no-store to keep a page out of caches.`);
-  }
-  return Math.min(Math.floor(seconds), MAX_CACHE_LIMIT_SECONDS);
+  return seconds < 1 ? 0 : Math.min(Math.floor(seconds), MAX_CACHE_LIMIT_SECONDS);
 }
 
 interface Directive {
@@ -72,8 +69,9 @@ function rewrite(directive: Directive, value: number): void {
 }
 
 /**
- * The shared fresh lifetime a `Cache-Control` states, in seconds: `s-maxage`, else `max-age`. Null when it states none
- * or is private or no-store; 0 for `no-cache` or a stated zero.
+ * The shared fresh lifetime a `Cache-Control` states, in seconds: `s-maxage`, else a `max-age` above zero (`max-age=0`
+ * alone speaks to browsers, which ask again, and says nothing about how long the page cache keeps a page). Null when it
+ * states none or is private or no-store; 0 for `no-cache` or `s-maxage=0`.
  */
 export function cacheLifetimeSeconds(cacheControl: string | null | undefined): number | null {
   if (cacheControl === null || cacheControl === undefined || cacheControl.trim().length === 0) return null;
@@ -82,19 +80,23 @@ export function cacheLifetimeSeconds(cacheControl: string | null | undefined): n
   if (directives.some((d) => d.name === "no-cache")) return 0;
   const shared = directives.find((d) => d.name === "s-maxage");
   const fallback = directives.find((d) => d.name === "max-age");
-  const value = numberOf((shared ?? fallback)?.value ?? null);
-  return value;
+  if (shared) return numberOf(shared.value);
+  return numberOf(fallback?.value ?? null) || null;
 }
 
 /**
  * Applies a page cache limit to a `Cache-Control` value: the shortest freshness wins, and `stale-while-revalidate`
- * never reaches past the limit. Without a limit the original string comes back unchanged. `private` and `no-store`
- * win over the limit.
+ * and `stale-if-error` never reach past the limit. Without a limit the original string comes back unchanged. `private`
+ * and `no-store` win over the limit. A limit under a second is `no-store` (`private, no-store` where it was private).
  */
 export function applyCacheLimit(cacheControl: string, limitSeconds: number | null | undefined): string {
   if (limitSeconds === null || limitSeconds === undefined) return cacheControl;
   const limit = checkCacheLimit(limitSeconds);
   const directives = parse(cacheControl);
+  if (limit === 0) {
+    if (directives.some((d) => d.name === "no-store")) return cacheControl;
+    return isUnshared(directives) ? "private, no-store" : "no-store";
+  }
   if (isUnshared(directives)) return cacheControl;
   let changed = false;
   let sharedFresh: number | null = null;
@@ -127,7 +129,7 @@ export function applyCacheLimit(cacheControl: string, limitSeconds: number | nul
   }
   const fresh = sharedFresh ?? fallbackFresh ?? 0;
   for (const directive of directives) {
-    if (directive.name !== "stale-while-revalidate") continue;
+    if (directive.name !== "stale-while-revalidate" && directive.name !== "stale-if-error") continue;
     const value = numberOf(directive.value);
     if (value === null) continue;
     const capped = Math.min(value, Math.max(0, limit - fresh));
@@ -146,11 +148,16 @@ export interface PageCacheLimit {
   readonly seconds: number | null;
   /** Records a limit. After `close()` it throws in development, and is logged and ignored otherwise. */
   atMost(seconds: number, by?: string): void;
+  /**
+   * Takes over the limit of an answer made inside this page view (a page rewritten to), and how old that answer already
+   * is when it came from the page cache.
+   */
+  include(response: Response): void;
   /** Applies the limit to a `Cache-Control` value (unchanged when none was set). */
   apply(cacheControl: string): string;
   /**
-   * The response with the limit applied: its `Cache-Control` capped, marked for the page cache and, in development,
-   * naming the limit. The response itself when no limit was set.
+   * The response with the limit applied: its `Cache-Control` capped, marked with the seconds for the page cache and, in
+   * development, naming the limit. The response itself when no limit was set.
    */
   applyTo(response: Response): Response;
   /** Says the response's headers are final: later limits can't change them. */
@@ -186,6 +193,7 @@ export function createPageCacheLimit(options: PageCacheLimitOptions = {}): PageC
   let setBy: string[] = [];
   let closed = false;
   let warned = false;
+  let age = 0;
   const describe = (): string | null => (seconds === null ? null : `${seconds}; set by ${setBy.join(", ")}`);
   const apply = (cacheControl: string): string => (seconds === null ? cacheControl : applyCacheLimit(cacheControl, seconds));
   return {
@@ -210,13 +218,21 @@ export function createPageCacheLimit(options: PageCacheLimitOptions = {}): PageC
         setBy.push(name);
       }
     },
+    include(response: Response) {
+      const marked = response.headers.get(LIMITED_HEADER);
+      if (marked === null) return;
+      this.atMost(Number(marked), "the rewritten page");
+      age = Math.max(age, Number(response.headers.get("Age") ?? 0) || 0);
+    },
     apply,
     applyTo(response: Response): Response {
       if (seconds === null) return response;
       const headers = new Headers(response.headers);
       const own = headers.get("Cache-Control");
       if (own !== null) headers.set("Cache-Control", apply(own));
-      headers.set(LIMITED_HEADER, "1");
+      else if (seconds === 0) headers.set("Cache-Control", "no-store");
+      headers.set(LIMITED_HEADER, String(seconds));
+      if (age > 0) headers.set("Age", String(Math.max(age, Number(headers.get("Age") ?? 0) || 0)));
       if (development) headers.set(PAGE_CACHE_LIMIT_HEADER, describe()!);
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
     },

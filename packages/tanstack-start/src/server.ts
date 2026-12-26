@@ -150,15 +150,16 @@ function writeLimit(limit: PageCacheLimit): void {
   if (limit.seconds === null) return;
   const current = getResponseHeader("Cache-Control");
   if (current != null) setResponseHeader("Cache-Control", limit.apply(current));
-  setResponseHeader(LIMITED_HEADER, "1");
+  else if (limit.seconds === 0) setResponseHeader("Cache-Control", "no-store");
+  setResponseHeader(LIMITED_HEADER, String(limit.seconds));
   if (isDevelopment()) setResponseHeader(PAGE_CACHE_LIMIT_HEADER, limit.describe()!);
 }
 
 /**
  * Limits how long any shared cache may keep the page this request renders, in seconds, from a server function (a loader's):
  * `if (page.entry.type === "poll") cacheAtMost(60)`. The shortest limit of the request wins, in any order, over every
- * server function's `cacheControl`, which it never lengthens; `private` and `no-store` win over it. Less than one second
- * throws. In development the answer's `X-Aronia-Cache-Limit` names the limit and what set it (`by`, else the caller's
+ * server function's `cacheControl`, which it never lengthens; `private` and `no-store` win over it. Zero, a negative
+ * number and less than a second mean `no-store`. In development the answer's `X-Aronia-Cache-Limit` names the limit and what set it (`by`, else the caller's
  * file), and a call after the headers are sent throws (docs/spec/07-frontend.md#cache-limits).
  */
 export function cacheAtMost(seconds: number, by?: string): void {

@@ -29,7 +29,8 @@ export interface AroniaLocals<S extends SchemaShape> {
   /**
    * Limits how long any shared cache may keep this page, in seconds (docs/spec/07-frontend.md#cache-limits). The
    * shortest limit set by the page, its layout or any component wins; it caps the site's `cacheControl`, never
-   * lengthens it, and `private` and `no-store` win over it. Less than one second throws. In development the answer's
+   * lengthens it, and `private` and `no-store` win over it. Zero, a negative number and less than a second mean
+   * `no-store`. In development the answer's
    * `X-Aronia-Cache-Limit` names the limit and what set it. A prerendered page is a file, which no limit reaches: the
    * build warns.
    */

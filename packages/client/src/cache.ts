@@ -525,10 +525,13 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         if (head) return withHeader(response, fullTags, shippedTags);
         const cacheControl = response.headers.get("Cache-Control") ?? "";
         const vary = varyOf(response);
-        // A page with a limit is kept no longer than its Cache-Control now says; other pages for the ttl.
-        const limited = response.headers.has(LIMITED_HEADER);
-        const stated = limited ? cacheLifetimeSeconds(response.headers.get("Cache-Control")) : null;
-        const keepMs = stated === null ? ttl : Math.min(ttl, stated * 1000);
+        // A page with a limit is kept for the shortest of the ttl, the limit and what its Cache-Control states; other pages
+        // for the ttl. A rewritten page from the cache comes with its Age, which counts against the limit too.
+        const marked = response.headers.get(LIMITED_HEADER);
+        const limited = marked !== null;
+        const age = limited ? Number(response.headers.get("Age") ?? 0) || 0 : 0;
+        const seconds = limited ? Math.min(Number(marked), cacheLifetimeSeconds(response.headers.get("Cache-Control")) ?? Number(marked)) - age : null;
+        const keepMs = seconds === null ? ttl : Math.min(ttl, seconds * 1000);
         if (
           response.status !== 200 ||
           fullTags.length === 0 ||
@@ -567,7 +570,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
           // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
           if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
           varyByKey.set(base, vary);
-          const storedAt = now();
+          const storedAt = now() - age * 1000;
           keep(storeKey, {
             body,
             status: response.status,
@@ -575,7 +578,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
             tags,
             site: pageSite,
             storedAt,
-            expiresAt: storedAt + keepMs,
+            expiresAt: now() + keepMs,
             limited,
             path: url.pathname,
             queried: url.search.length > 1 && base !== keyOf(new URL(url.pathname, url)),

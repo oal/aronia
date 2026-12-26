@@ -229,6 +229,8 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
    * shortest limit anyone in the page's frontmatter or components sets wins.
    */
   const requestLimits = new WeakMap<Request, PageCacheLimit>();
+  /** The limit of the pass that is rendering, by `locals`: `Astro.rewrite` runs a pass inside it, with the same `locals` and a new Request. */
+  const rendering = new WeakMap<object, PageCacheLimit>();
   const limitOf = (request: Request): PageCacheLimit => {
     let limit = requestLimits.get(request);
     if (limit === undefined) requestLimits.set(request, (limit = createPageCacheLimit()));
@@ -637,17 +639,28 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     /** The page with the shortest limit set while it was made on its `Cache-Control`, before the page cache sees it. */
     const render = async (): Promise<Response> => {
       const limit = limitOf(request);
-      const response = await renderPage(limit);
+      const outer = rendering.get(context.locals);
+      rendering.set(context.locals, limit);
+      let response: Response;
+      try {
+        response = await renderPage(limit);
+      } finally {
+        if (outer) rendering.set(context.locals, outer);
+        else rendering.delete(context.locals);
+      }
       // From here the headers are final (a streaming page has sent them). Not after an empty 404 or an error: Astro runs
       // the 404 or 500 page for this same Request next, and it may set its limit too.
       if (response.body !== null && response.status < 500) limit.close();
       return limit.applyTo(response);
     };
 
+    // A page rewritten to (this pass, inside another's render) hands its limit and age on, also when it came from the cache.
+    const outer = rendering.get(context.locals);
     // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's
     // or one whose visitor hook failed. A request whose origin lookup failed may have fallen back to the first site, so
     // it is never kept or answered from it.
     const response = cache && !inPreview && !signedIn && !originsUnread && !hookFailed.has(request) ? await cache.handle(address, render, { deadline: requestDeadline }) : await render();
+    outer?.include(response);
     // Outside the cache, so a page it answers counts too. Astro shows 404.astro for an empty 404, through this middleware
     // again or, when that page is prerendered, without it: so it counts here, as the page it becomes, and only once.
     if (collector && !missed.has(request)) {

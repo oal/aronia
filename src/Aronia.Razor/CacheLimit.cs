@@ -11,21 +11,32 @@ internal static class CacheLimitRules
     /// <summary>The response header a development answer carries when a page or component limited its cache.</summary>
     public const string Header = "X-Aronia-Cache-Limit";
 
-    /// <summary>A limit in whole seconds, rounded down and capped at the largest a <c>Cache-Control</c> takes; less than one second is refused.</summary>
-    public static int Seconds(TimeSpan limit) => limit >= TimeSpan.FromSeconds(1)
-        ? (int)Math.Min(limit.Ticks / TimeSpan.TicksPerSecond, int.MaxValue)
-        : throw new ArgumentOutOfRangeException(nameof(limit), limit, "CacheAtMost takes at least one second. Use Cache-Control: no-store to keep a page out of caches.");
+    /// <summary>
+    /// A limit in whole seconds, rounded down and capped at the largest a <c>Cache-Control</c> takes. Zero, a negative one and
+    /// less than a second are 0, which keeps the page out of caches: a limit computed from "until the next event" gets there.
+    /// </summary>
+    public static int Seconds(TimeSpan limit) => limit < TimeSpan.FromSeconds(1) ? 0 : (int)Math.Min(limit.Ticks / TimeSpan.TicksPerSecond, int.MaxValue);
 
     /// <summary>
     /// <paramref name="cacheControl"/> with the limit applied: <c>max-age</c> and <c>s-maxage</c> are no longer than it (with
-    /// neither, <c>s-maxage</c> is added), and <c>stale-while-revalidate</c> doesn't reach past it. <c>private</c> and
-    /// <c>no-store</c> win over it. A value the limit doesn't shorten comes back as it is.
+    /// neither, <c>s-maxage</c> is added), and <c>stale-while-revalidate</c> and <c>stale-if-error</c> don't reach past it.
+    /// <c>private</c> and <c>no-store</c> win over it. A limit of 0 is <c>no-store</c> (<c>private, no-store</c> where it
+    /// was private). A value the limit doesn't shorten comes back as it is.
     /// </summary>
     public static string Apply(string cacheControl, int limit)
     {
         var directives = cacheControl.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Directive.Parse).ToList();
+        if (directives.Any(d => d.Name == "no-store"))
+        {
+            return cacheControl;
+        }
         // A private that names headers keeps only those from shared caches.
-        if (directives.Any(d => d.Name == "no-store" || d is { Name: "private", HasValue: false }))
+        var oneVisitors = directives.Any(d => d is { Name: "private", HasValue: false });
+        if (limit == 0)
+        {
+            return oneVisitors ? "private, no-store" : "no-store";
+        }
+        if (oneVisitors)
         {
             return cacheControl;
         }
@@ -62,7 +73,7 @@ internal static class CacheLimitRules
         var left = Math.Max(0, limit - (shared ?? fallback ?? 0));
         for (var i = 0; i < directives.Count; i++)
         {
-            if (directives[i] is { Name: "stale-while-revalidate", Value: { } value } directive && value > left)
+            if (directives[i] is { Name: "stale-while-revalidate" or "stale-if-error", Value: { } value } directive && value > left)
             {
                 directives[i] = directive.With(left);
                 changed = true;
@@ -101,27 +112,48 @@ internal static class CacheLimitRules
 /// <summary>A page's limits while it is rendered: the shortest wins, and who set it is kept for development.</summary>
 internal sealed class CacheLimit
 {
+    // Components that resume after an await may run at once, on other threads.
+    private readonly Lock _lock = new();
     private readonly List<string> _setBy = [];
+    private int? _seconds;
 
     /// <summary>The shortest limit set so far, in seconds; null when none was.</summary>
-    public int? Seconds { get; private set; }
+    public int? Seconds
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _seconds;
+            }
+        }
+    }
 
     /// <summary>Whether the response's headers are written, so no limit can change them.</summary>
     public bool Closed { get; set; }
 
     public void Add(int seconds, string by)
     {
-        if (Seconds is null || seconds < Seconds)
+        lock (_lock)
         {
-            Seconds = seconds;
-            _setBy.Clear();
-        }
-        if (seconds == Seconds && !_setBy.Contains(by))
-        {
-            _setBy.Add(by);
+            if (_seconds is null || seconds < _seconds)
+            {
+                _seconds = seconds;
+                _setBy.Clear();
+            }
+            if (seconds == _seconds && !_setBy.Contains(by))
+            {
+                _setBy.Add(by);
+            }
         }
     }
 
     /// <summary>What the development header shows, in the printable ASCII a header takes.</summary>
-    public string Describe() => string.Create(CultureInfo.InvariantCulture, $"{Seconds}; set by {string.Join(", ", _setBy.Select(n => new string([.. n.Select(c => c is >= ' ' and <= '~' ? c : '?')])))}");
+    public string Describe()
+    {
+        lock (_lock)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{_seconds}; set by {string.Join(", ", _setBy.Select(n => new string([.. n.Select(c => c is >= ' ' and <= '~' ? c : '?')])))}");
+        }
+    }
 }

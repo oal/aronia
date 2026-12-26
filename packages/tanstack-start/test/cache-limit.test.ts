@@ -114,8 +114,35 @@ describe("a page's cache limit in TanStack Start", () => {
     expect(() => late!()).toThrow(/after the response headers were sent/);
   });
 
-  it("refuses less than a second", () => {
-    expect(() => cacheAtMost(0)).toThrow(/no-store/);
-    expect(() => cacheAtMost(-5)).toThrow(RangeError);
+  it("caps the answer of a server route that returns a Response of its own, and the page cache keeps it no longer", async () => {
+    let time = 0;
+    const cache = createTagCache({ ttlMs: 60 * 60 * 1000, now: () => time });
+    const handler = aroniaHandler({ baseUrl, cache, statistics: false, fetch: fetchCms });
+    for (const [path, own, sent] of [["/untold", null, null], ["/own", "public, s-maxage=600", "public, s-maxage=2"], ["/again", "public, max-age=0", "public, max-age=0"]] as const) {
+      const seconds = own === "public, max-age=0" ? 3600 : 2;
+      const next = async () => {
+        cacheAtMost(seconds);
+        return new Response("x", { headers: { "Cache-Tag": "e:1", ...(own ? { "Cache-Control": own } : {}) } });
+      };
+      const get = () => handler(new Request(`https://www.example.com${path}`), next);
+      time = 0;
+      expect((await get()).headers.get("Cache-Control")).toBe(sent);
+      time = 1_000;
+      expect((await get()).headers.get("X-Aronia-Cache")).toBe("hit");
+      time = 60_000;
+      expect((await get()).headers.get("X-Aronia-Cache")).toBe(seconds === 2 ? "miss" : "hit");
+    }
+  });
+
+  it("takes zero and a negative number as no-store, and refuses what isn't finite", async () => {
+    for (const seconds of [0, -5]) {
+      headers.clear();
+      current = new Request("https://www.example.com/");
+      await withRequest(cms, async () => cacheAtMost(seconds), { fetch: fetchCms });
+      expect(headers.get("Cache-Control")).toBe("no-store");
+      cacheAtMost(600);
+      expect(headers.get("Cache-Control")).toBe("no-store");
+    }
+    expect(() => cacheAtMost(Number.NaN)).toThrow(RangeError);
   });
 });

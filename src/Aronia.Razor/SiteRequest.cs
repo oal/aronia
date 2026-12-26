@@ -243,7 +243,6 @@ public sealed partial class SiteRequest
         PreviewPresented = earlier.PreviewPresented;
         // A page that ends in another answer (NavigationManager.NotFound()) keeps the limits it set.
         Limit = earlier.Limit;
-        Limit.Closed = false;
     }
 
     /// <summary>
@@ -254,9 +253,8 @@ public sealed partial class SiteRequest
     /// views call <see cref="SiteComponent.CacheAtMost"/>. In development the answer's <c>X-Aronia-Cache-Limit</c> names
     /// the limit and what set it.
     /// </summary>
-    /// <param name="limit">At least one second; a fraction of a second more is dropped.</param>
+    /// <param name="limit">Whole seconds count. Zero, a negative one and less than a second mean <c>no-store</c>.</param>
     /// <param name="by">What the development header names. Default: the calling file.</param>
-    /// <exception cref="ArgumentOutOfRangeException">The limit is under one second.</exception>
     /// <exception cref="InvalidOperationException">In development, the response's headers are already written. Elsewhere that is logged.</exception>
     public void CacheAtMost(TimeSpan limit, [CallerFilePath] string? by = null)
     {

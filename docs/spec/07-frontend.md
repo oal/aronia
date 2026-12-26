@@ -1347,17 +1347,23 @@ changing thing says how long the page may be kept, in every front end:
 The rules are the same everywhere, and `tests/fixtures/cache/cases.json` holds the C# and TypeScript copies of the header's rule together:
 
 - **The shortest limit on the page wins,** whoever sets it and in any order. A limit only shortens the site's `CacheControl` (`cacheControl`), never lengthens it.
-- **What it changes:** `s-maxage` and `max-age` are no longer than the limit (with neither, `s-maxage` is added), and `stale-while-revalidate` is cut to what is left
-  of the limit after them. With the default header, a limit of 300 sends `public, max-age=0, s-maxage=300, stale-while-revalidate=0`, so no shared cache serves the page
-  older than five minutes, and the first visitor after that waits for the render.
+- **What it changes:** `s-maxage` and `max-age` are no longer than the limit (with neither, `s-maxage` is added), and `stale-while-revalidate` and `stale-if-error`
+  are cut to what is left of the limit after them. With the default header, a limit of 300 sends `public, max-age=0, s-maxage=300, stale-while-revalidate=0`, so no
+  shared cache that counts `Age` serves the page older than five minutes, and the first visitor after that waits for the render. A response with no `Cache-Control`
+  gets none from a limit of a second or more.
 - **`private` and `no-store` win,** so previews, signed-in visitors, restricted pages and errors are cached as before.
 - **It holds for whatever the request answers:** a redirect or a 404 the page ends in too, and a not-found template can set one.
-- **Values:** at least one second (a fraction over is dropped). Zero, a negative number and anything under a second are refused, with a pointer to `no-store`. A huge one
-  is cut to what `Cache-Control` takes, and the site's header is the limit anyway.
+- **Values:** whole seconds (a fraction over is dropped). Zero, a negative number and anything under a second mean don't cache: the answer is `no-store` (`private,
+  no-store` where it was private). So a computed limit such as `nextEvent - now` needs no check of its own. NaN and infinity are refused. A huge one is cut to what
+  `Cache-Control` takes, and the site's header is the limit anyway.
 - **Too late:** once the response's headers are sent (an Astro site with `stream: true`, a read that TanStack Start defers, Razor's `OnStarting`) no limit can change
   them. Development throws; elsewhere it is logged and the page is cached as its headers say.
-- **The page caches** keep a limited page no longer than its `Cache-Control` says, and answer it with an `Age`, so a CDN in front counts the time it was kept here. Pages
-  without a limit are kept and answered as before, without one. A CDN-only header that the app sets itself (`CDN-Cache-Control`, `Surrogate-Control`) is the app's to keep in step.
+- **The page caches** keep a limited page no longer than its limit, its `Cache-Control` or their own lifetime, and answer it with an `Age`, so a CDN in front counts
+  the time it was kept here. `createTagCache` keeps a limited page with `max-age=0` alone for the limit, since that speaks to browsers. Pages without a limit are kept
+  and answered as before, without an `Age`. A CDN-only header that the app sets itself (`CDN-Cache-Control`, `Surrogate-Control`) is the app's to keep in step.
+- **A rewritten page** (`Astro.rewrite`) shares its limit with the page that rewrote to it, and the time it was already kept counts.
+- **A CDN** holds the limit if it counts `Age` (RFC 9111). One that ignores it can keep a page up to twice as long. A copy made before a page had a limit stays for the
+  lifetime it was sent with, so purge the page when you first give it one.
 - **Publishing still purges** by tag at once.
 - **Tracing:** in development the answer carries `X-Aronia-Cache-Limit: 300; set by PollView`: the component, or the file that called (`by` names it in the
   JavaScript adapters).

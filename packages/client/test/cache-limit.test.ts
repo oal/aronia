@@ -16,7 +16,6 @@ import {
 interface Cases {
   limits: { name: string; cacheControl: string; limitSeconds: number | null; expected: string }[];
   lifetimes: { name: string; cacheControl: string; seconds: number | null }[];
-  refused: number[];
 }
 const cases = JSON.parse(readFileSync(new URL("../../../tests/fixtures/cache/cases.json", import.meta.url), "utf8")) as Cases;
 
@@ -29,13 +28,8 @@ describe("the page cache limit rule", () => {
     expect(cacheLifetimeSeconds(cacheControl)).toBe(seconds);
   });
 
-  it.each(cases.refused)("refuses %j as a limit and points at no-store", (seconds) => {
-    expect(() => checkCacheLimit(seconds)).toThrow(RangeError);
-    expect(() => checkCacheLimit(seconds)).toThrow(/no-store/);
-    expect(() => applyCacheLimit("public, max-age=60", seconds)).toThrow(RangeError);
-  });
-
-  it("refuses a non-finite limit and clamps a huge one", () => {
+  it("takes zero, a negative number and under a second as don't cache, refuses what isn't finite and clamps a huge one", () => {
+    for (const seconds of [0, -1, -60, 0.5]) expect(checkCacheLimit(seconds)).toBe(0);
     for (const seconds of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
       expect(() => checkCacheLimit(seconds)).toThrow(RangeError);
     }
@@ -99,7 +93,7 @@ describe("a page's limit while it is made", () => {
 
 describe("the tag cache follows a limited page's Cache-Control and reports Age", () => {
   const page = (headers: Record<string, string>, body = "page") => async () =>
-    new Response(body, { status: 200, headers: { "Cache-Tag": "e:1", [LIMITED_HEADER]: "1", ...headers } });
+    new Response(body, { status: 200, headers: { "Cache-Tag": "e:1", [LIMITED_HEADER]: "3600", ...headers } });
 
   it("keeps a page no longer than its s-maxage, even with a longer ttl, and sends Age on a hit", async () => {
     let time = 0;
@@ -117,7 +111,35 @@ describe("the tag cache follows a limited page's Cache-Control and reports Age",
     expect([expired.headers.get("X-Aronia-Cache"), expired.headers.get("Age")]).toEqual(["miss", null]);
   });
 
-  it("uses max-age when there is no s-maxage, and never keeps s-maxage=0 or max-age=0", async () => {
+  it("keeps a limited page no longer than its limit, also with no Cache-Control or a longer one", async () => {
+    let time = 0;
+    const cache = createTagCache({ ttlMs: 60 * 60 * 1000, now: () => time });
+    for (const [path, headers] of [["/own", {}], ["/long", { "Cache-Control": "public, s-maxage=600" }]] as const) {
+      const render = page({ [LIMITED_HEADER]: "2", ...headers });
+      const request = new Request(`https://www.example.com${path}`);
+      time = 0;
+      await cache.handle(request, render);
+      time = 1_000;
+      expect((await cache.handle(request, render)).headers.get("X-Aronia-Cache")).toBe("hit");
+      time = 2_000;
+      expect((await cache.handle(request, render)).headers.get("X-Aronia-Cache")).toBe("miss");
+    }
+  });
+
+  it("counts the Age a limited page comes with against its limit", async () => {
+    let time = 10_000;
+    const cache = createTagCache({ now: () => time });
+    const request = new Request("https://www.example.com/rewrites");
+    const render = page({ [LIMITED_HEADER]: "5", Age: "3" });
+    await cache.handle(request, render);
+    time += 1_000;
+    const hit = await cache.handle(request, render);
+    expect([hit.headers.get("X-Aronia-Cache"), hit.headers.get("Age")]).toEqual(["hit", "4"]);
+    time += 1_000;
+    expect((await cache.handle(request, render)).headers.get("X-Aronia-Cache")).toBe("miss");
+  });
+
+  it("uses max-age when there is no s-maxage, keeps a limited page with max-age=0 alone, and never s-maxage=0", async () => {
     let time = 0;
     const cache = createTagCache({ ttlMs: 60 * 60 * 1000, now: () => time });
     const request = new Request("https://www.example.com/news");
@@ -129,8 +151,10 @@ describe("the tag cache follows a limited page's Cache-Control and reports Age",
 
     const zero = createTagCache({ now: () => time });
     expect((await zero.handle(new Request("https://www.example.com/a"), page({ "Cache-Control": "public, max-age=0, s-maxage=0" }))).headers.get("X-Aronia-Cache")).toBeNull();
-    expect((await zero.handle(new Request("https://www.example.com/b"), page({ "Cache-Control": "public, max-age=0" }))).headers.get("X-Aronia-Cache")).toBeNull();
     expect(zero.size).toBe(0);
+    // A site that has browsers ask again, with a limit of an hour, keeps its page cache.
+    expect((await zero.handle(new Request("https://www.example.com/b"), page({ "Cache-Control": "public, max-age=0" }))).headers.get("X-Aronia-Cache")).toBe("miss");
+    expect(zero.size).toBe(1);
   });
 
   it("keeps a page without a limit for the ttl, whatever its Cache-Control says, and adds no Age", async () => {

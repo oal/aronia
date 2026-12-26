@@ -46,10 +46,21 @@ public sealed class CacheLimitTests
     }
 
     [Fact]
-    public async Task A_limit_under_a_second_fails_the_page_and_a_late_one_too_in_development()
+    public async Task Zero_and_a_negative_limit_keep_the_page_out_of_caches_and_the_shortest_still_wins()
+    {
+        await using var host = await StartAsync(null, ("Aronia:PageCache:Megabytes", "8"));
+        foreach (var path in new[] { "/en/jam?limit=0", "/en/jam?limit=-30", "/en/jam?layout-limit=600&limit=0", "/en/jam?layout-limit=0&limit=600" })
+        {
+            var reply = await host.GetAsync(path);
+            Assert.Equal((HttpStatusCode.OK, "no-store", null), (reply.Status, reply.Header("Cache-Control"), reply.Header("ETag")));
+            Assert.Null(reply.Header("X-Aronia-Cache"));
+        }
+    }
+
+    [Fact]
+    public async Task A_late_limit_fails_the_request_in_development()
     {
         await using var host = await StartAsync();
-        Assert.Equal(HttpStatusCode.InternalServerError, (await host.GetAsync("/en/jam?limit=0")).Status);
         // The page's OnStarting callback asks once the headers are written: the request fails (the test server hands the exception on).
         var late = await Assert.ThrowsAnyAsync<Exception>(() => host.GetAsync("/en/jam?late=1"));
         Assert.Contains("after the response headers were written", late.ToString(), StringComparison.Ordinal);

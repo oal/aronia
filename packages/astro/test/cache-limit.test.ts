@@ -137,20 +137,74 @@ describe("a page's cache limit in Astro", () => {
     expect(cache.size).toBe(0);
   });
 
-  it("refuses zero and negative limits, and allows one second and a huge limit", async () => {
-    const { get } = setup();
+  it("takes zero and a negative limit as no-store, which keeps the page out of the page cache", async () => {
+    const cache = createTagCache();
+    const { get } = setup({ cache });
+    for (const seconds of [0, -1, 0.5]) {
+      const { response } = await get("https://www.example.com/", (context) => {
+        context.locals.aronia!.cacheAtMost(600, "Layout");
+        context.locals.aronia!.cacheAtMost(seconds, "Countdown");
+      });
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(response.headers.get("X-Aronia-Cache-Limit")).toBe("0; set by Countdown");
+    }
+    expect(cache.size).toBe(0);
     const refused = await get("https://www.example.com/", (context) => {
-      for (const seconds of [0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      for (const seconds of [Number.NaN, Number.POSITIVE_INFINITY]) {
         expect(() => context.locals.aronia!.cacheAtMost(seconds, "Bad")).toThrow(RangeError);
       }
     });
     expect(refused.response.headers.get("Cache-Control")).toBe(PUBLIC);
-
-    const one = await get("https://www.example.com/", (context) => context.locals.aronia!.cacheAtMost(1, "One"));
-    expect(one.response.headers.get("Cache-Control")).toBe("public, max-age=0, s-maxage=1, stale-while-revalidate=0");
-
     const huge = await get("https://www.example.com/", (context) => context.locals.aronia!.cacheAtMost(999999999999, "Huge"));
     expect(huge.response.headers.get("Cache-Control")).toBe(PUBLIC);
+  });
+
+  /**
+   * `/rewrites` returns `Astro.rewrite("/limited")`: the middleware runs again, inside the first pass, with a new Request
+   * and the same `locals`. `/limited` limits itself to 2 seconds.
+   */
+  function rewriting(reads: boolean) {
+    let time = 0;
+    const cache = createTagCache({ ttlMs: 60 * 60 * 1000, now: () => time });
+    const { middleware } = setup({ cache });
+    const run = async (url: string, locals: object): Promise<Response> => {
+      const context = { ...contextFor(new Request(url)), locals } as ReturnType<typeof contextFor>;
+      return (await middleware(context, async () => {
+        const limited = context.request.url.endsWith("/limited");
+        if (limited || reads) await resolvePage(context);
+        if (!limited) return run("https://www.example.com/limited", locals);
+        context.locals.aronia!.cacheAtMost(2, "Limited");
+        return new Response("<h1>Limited</h1>", { headers: { "content-type": "text/html" } });
+      })) as Response;
+    };
+    const get = async (path: string) => {
+      const response = await run(`https://www.example.com${path}`, {});
+      await response.text();
+      return [response.headers.get("X-Aronia-Cache"), response.headers.get("Cache-Control"), response.headers.get("Age")];
+    };
+    return { get, at: (ms: number) => void (time = ms) };
+  }
+  const TWO = "public, max-age=0, s-maxage=2, stale-while-revalidate=0";
+
+  it.each([true, false])("keeps the limit of a page that was rewritten to (the outer page reads: %s)", async (reads) => {
+    const { get, at } = rewriting(reads);
+    expect((await get("/rewrites"))[1]).toBe(TWO);
+    at(1_000);
+    expect(await get("/rewrites")).toEqual(["hit", TWO, "1"]);
+    at(3_000);
+    expect((await get("/rewrites"))[0]).toBe("miss");
+  });
+
+  it.each([true, false])("counts the time the rewritten page was already kept (the outer page reads: %s)", async (reads) => {
+    const { get, at } = rewriting(reads);
+    await get("/limited");
+    at(1_000);
+    // Rendered around the kept copy, which is a second old.
+    expect((await get("/rewrites")).slice(1)).toEqual([TWO, "1"]);
+    at(1_500);
+    expect(await get("/rewrites")).toEqual(["hit", TWO, "1"]);
+    at(2_000);
+    expect((await get("/rewrites"))[0]).toBe("miss");
   });
 
   it("fails loudly in development when a streamed page sets its limit after the headers are sent", async () => {
@@ -203,9 +257,16 @@ describe("a page's cache limit in Astro", () => {
     vi.stubEnv("DEV", false);
     try {
       const context = contextFor(new Request("https://www.example.com/"), true);
+      // Astro streams: a component's frontmatter runs while the body is read.
       const response = (await middleware(context, async () => {
-        context.locals.aronia!.cacheAtMost(60, "StaticPage");
-        return new Response("<h1>Home</h1>", { headers: { "content-type": "text/html", "Cache-Control": "public, max-age=600" } });
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            context.locals.aronia!.cacheAtMost(60, "StaticComponent");
+            controller.enqueue(new TextEncoder().encode("<h1>Home</h1>"));
+            controller.close();
+          },
+        }, { highWaterMark: 0 });
+        return new Response(body, { headers: { "content-type": "text/html", "Cache-Control": "public, max-age=600" } });
       })) as Response;
       expect(response.headers.get("Cache-Control")).toBe("public, max-age=60");
       expect(response.headers.get("Aronia-Limited")).toBeNull();
