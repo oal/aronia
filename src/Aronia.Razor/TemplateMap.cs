@@ -100,7 +100,7 @@ internal sealed partial class TemplateMap(RazorSiteOptions options, SchemaRegist
         var siteAssemblies = options.Assemblies.Distinct().ToList();
         var registeredAssemblies = packages.Select(p => p.Assembly).Distinct().ToList();
         var packageAssemblies = registeredAssemblies.Except(siteAssemblies).ToList();
-        RefusePackageTemplates(registeredAssemblies.SelectMany(a => a.GetTypes()));
+        RefusePackageTemplates(registeredAssemblies.SelectMany(a => a.GetTypes()).Where(Usable));
         var allSiteTypes = siteAssemblies.SelectMany(a => a.GetTypes()).Concat(TemplateReload.Updated.Where(t => siteAssemblies.Contains(t.Assembly))).Distinct().ToList();
         var siteTypes = allSiteTypes.Where(Usable).ToList();
         var allPackageTypes = packageAssemblies.SelectMany(a => a.GetTypes()).Distinct().ToList();
@@ -113,7 +113,7 @@ internal sealed partial class TemplateMap(RazorSiteOptions options, SchemaRegist
         var views = MatchViews(siteViews, packageViews, out var includeViews);
         return new Found(version, Match(typeof(IPage), templates, "templates"), views,
             Only(siteTypes, typeof(NotFoundTemplate)), Only(siteTypes, typeof(ErrorTemplate)),
-            siteAssemblies.SelectMany(a => a.GetCustomAttributes<WithoutViewAttribute>()).SelectMany(a => a.Types).ToHashSet())
+            siteAssemblies.Concat(registeredAssemblies).Distinct().SelectMany(a => a.GetCustomAttributes<WithoutViewAttribute>()).SelectMany(a => a.Types).ToHashSet())
         {
             Includes = ReadIncludes.From(templates.Concat(includeViews.Select(r => (r.Model, r.Component)))),
         };

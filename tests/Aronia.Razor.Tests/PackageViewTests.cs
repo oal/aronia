@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Aronia.Razor.Tests.Site;
 
 namespace Aronia.Razor.Tests;
@@ -146,6 +147,78 @@ public sealed class PackageViewTests
         Assert.False(map.Current.Views.ContainsKey(typeof(Aside)));
         Assert.Null(map.ViewFor(typeof(Aside)));
         Assert.Contains(typeof(Aside), map.Missing().Components);
+    }
+
+    [Fact]
+    public async Task A_packages_without_view_attribute_is_honoured_at_startup()
+    {
+        var package = TestPackage.Compile("PackageWithoutView", """
+            using Aronia.Razor;
+            using Aronia.Razor.Tests.Site;
+            [assembly: WithoutView(typeof(Aside))]
+            """);
+        var logs = new Logged();
+        await using var host = await SiteHost.StartAsync(more: cms =>
+        {
+            cms.AddComponentViews(package);
+            cms.Services.AddSingleton<ILoggerProvider>(logs);
+        });
+        var map = host.Services.GetRequiredService<TemplateMap>();
+        Assert.DoesNotContain(typeof(Aside), map.Missing().Components);
+        Assert.Null(map.ViewFor(typeof(Aside)));
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("Aside", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_package_view_for_a_type_outside_the_model_adds_nothing_to_includes()
+    {
+        var package = TestPackage.Compile("ForeignPackage", """
+            using Aronia;
+            using Aronia.Razor;
+            using Aronia.Reading;
+            using Microsoft.AspNetCore.Components.Rendering;
+            public sealed record Foreign : IComponent;
+            [Include("By")]
+            public sealed class ForeignView : ComponentView<Foreign>
+            {
+                protected override void BuildRenderTree(RenderTreeBuilder builder) { }
+            }
+            """);
+        await using var host = await SiteHost.StartAsync(more: cms => cms.AddComponentViews(package));
+        var map = host.Services.GetRequiredService<TemplateMap>();
+        Assert.DoesNotContain(map.Current.Includes.Declared, d => d.Model.Assembly == package);
+    }
+
+    [Fact]
+    public async Task Abstract_and_open_generic_page_templates_in_a_package_are_ignored()
+    {
+        var package = TestPackage.Compile("PackageBases", """
+            using Aronia.Razor;
+            using Aronia.Razor.Tests.Site;
+            public abstract class BasePage : PageTemplate<Home>;
+            public class GenericPage<T> : PageTemplate<T> where T : class;
+            """);
+        await using var host = await SiteHost.StartAsync(more: cms => cms.AddComponentViews(package));
+        var map = host.Services.GetRequiredService<TemplateMap>();
+        Assert.DoesNotContain(map.Current.Templates.Values, view => view.Assembly == package);
+    }
+
+    private sealed class Logged : ILoggerProvider, ILogger
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Lines { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Enqueue(formatter(state, exception));
+
+        public void Dispose()
+        {
+        }
     }
 
     [Fact]
