@@ -8,7 +8,8 @@ import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/author
 import type { UploadResult } from "../api.js";
 import { useApp } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
-import { blobFieldOf, extensionOf, kindOf, typeForFile } from "../model/assets.js";
+import { blobFieldOf, extensionOf, kindOf } from "../model/assets.js";
+import type { UploadTarget } from "../model/create.js";
 import type { FormModel } from "../model/form.js";
 import { Icon, type IconName } from "./icons.js";
 
@@ -79,24 +80,21 @@ export function AssetThumb({ file, alt, width = 384, className }: { file: ThumbF
 export type CreatedEntry = AuthoringResult<"entries.create">;
 
 /**
- * Makes the asset entry for an uploaded file (entries.create) where the tab's edits go: the type among `candidates`
- * that fits the file, its blob field naming the file, in `locale` when the type is localized.
+ * Makes the asset entry for an uploaded file (entries.create) where the tab's edits go: of the type, in the site and the
+ * locale `uploadTarget` chose, its blob field naming the file.
  */
 export async function createAssetEntry(
   api: AuthoringClient,
   model: FormModel,
   blob: UploadResult["blob"],
-  options: { candidates: readonly string[]; site?: string | null; locale: string | null; changeset: string | null; noType: string },
-): Promise<{ entry: CreatedEntry; type: string }> {
-  const type = typeForFile(model, options.candidates, blob.mediaType);
-  if (!type) throw new Error(options.noType);
-  const def = model.types.get(type);
-  const entry = await api.call("entries.create", {
+  options: { target: Pick<UploadTarget, "type" | "site" | "locale">; changeset: string | null },
+): Promise<CreatedEntry> {
+  const { type, site, locale } = options.target;
+  return api.call("entries.create", {
     type,
-    ...(options.site ? { site: options.site } : {}),
-    locale: def?.localized ? options.locale : null,
+    ...(site ? { site } : {}),
+    locale,
     ...(options.changeset ? { changeset: options.changeset } : { target: "shared" }),
-    fields: { [blobFieldOf(def)]: { sha256: blob.sha256, name: blob.name } },
+    fields: { [blobFieldOf(model.types.get(type))]: { sha256: blob.sha256, name: blob.name } },
   });
-  return { entry, type };
 }

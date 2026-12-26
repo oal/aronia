@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:2b38f59c89c312c949de5ad316a7f182
+aronia-skill-hash: sha256:47a6c6f5f606785077ba40dab8210297
 ---
 # Aronia
 
@@ -24,7 +24,7 @@ This project's content lives in an Aronia host. Change it only through `aronia` 
 
 - Orient first: `aronia whoami` (actor, scopes, environment kind), `aronia types` and `aronia type <name>`.
 - Find and read: `aronia find <type> --q <text>`, then `aronia get <id> --select heading,summary` (rich text is shortened in JSON unless `--full` or `--select` names it). `aronia redirects check <address>` says where an address leads, and `aronia redirects ls` lists the redirects there are.
-- Write: `aronia set <id> field=value…` (rich text takes Markdown; `field=@file.md` reads a file), `aronia create <type> field=value…`. As an agent your writes go to your per-client changeset; the result's `target` says which. Read what you changed there with `--changeset <id>`: without it, `aronia get` shows the shared draft. A `baseRevision` is the `sys.revision` read in the changeset the write goes to; the shared draft's is another.
+- Write: `aronia set <id> field=value…` (rich text takes Markdown; `field=@file.md` reads a file), `aronia create <type> field=value…`. As an agent your writes go to your per-client changeset; the result's `target` says which. `aronia get` and `aronia history` read it there too (`meta.changeset` names the changeset read, and `--shared` reads the shared draft). A `baseRevision` is the `sys.revision` read in the changeset the write goes to; the shared draft's is another.
 - Review: `aronia cs show <id>`, `aronia cs diff <id>`, `aronia cs preview <id>` (a preview link for the user). `aronia cs review <id>` asks a person to approve it and prints the approval page; `aronia cs approve <id>` only opens that page (a person approves there with their passkey; the CLI can't).
 - Publish only when asked: `aronia cs publish <id>` fails with exit code 6 and `details.dryRun` plus a `fix` command carrying `--confirm <token>`. Show the user the dry run, and run the fix only after they agree.
 - Anything else: `aronia ops` lists every operation, `aronia op <name> --input '{…}'` runs one.
@@ -129,7 +129,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia env status`: The database's environment identity beside the host's, and whether it runs in restored mode (system.status).
 - `aronia export`: Export entries as a plan folder (plan.yaml, and published assets' files in files/): steps that create each entry by id with its fields per locale, ready for aronia apply in any environment.
 - `aronia find`: Find entries (entries.find): by type, site, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).
-- `aronia get`: Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or a changeset's view.
+- `aronia get`: Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or the view of a changeset that changes the entry (--changeset, else the current target, else an agent's own changeset).
 - `aronia graphql ls`: List the trusted documents, newest first, each checked against the schema the host serves now (graphql.listDocuments): one a schema change broke shows invalid.
 - `aronia graphql register`: Register trusted documents with the host (graphql.registerDocuments): each is checked against its schema and stored by the SHA-256 of its text; registering one again changes nothing.
 - `aronia handlers failures`: The events handlers failed on: parked (the handler moved on), retrying (it waits) or waiting to be replayed, with the error (handlers.failures).

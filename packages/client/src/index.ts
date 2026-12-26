@@ -77,3 +77,13 @@ export type { ReplayGuard } from "./revalidate.js";
 export type { RevalidatePayload, RevalidateHandlerOptions, VerifyOptions } from "./revalidate.js";
 export { budgetTags, createTagCache, defaultCacheKey, isProbeHost, uncachedError, ENTRY_HEADER, ORIGIN_HEADER, SITE_HEADER } from "./cache.js";
 export type { TagCache, TagCacheHandleOptions, TagCacheOptions } from "./cache.js";
+export {
+  applyCacheLimit,
+  cacheLifetimeSeconds,
+  checkCacheLimit,
+  createPageCacheLimit,
+  LIMITED_HEADER,
+  MAX_CACHE_LIMIT_SECONDS,
+  PAGE_CACHE_LIMIT_HEADER,
+} from "./cacheLimit.js";
+export type { PageCacheLimit, PageCacheLimitOptions } from "./cacheLimit.js";

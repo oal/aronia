@@ -5,6 +5,10 @@
     protected override async Task OnParametersSetAsync()
     {
         await base.OnParametersSetAsync();
+        if (int.TryParse(Request.HttpContext.Request.Query["banner-limit"], out var limit))
+        {
+            CacheAtMost(TimeSpan.FromSeconds(limit));
+        }
         // A read a test can make hang, to check that a component view's own read shares the page's time limit.
         if (Request.HttpContext.Request.Query.ContainsKey("component-read"))
         {

@@ -210,11 +210,9 @@ public sealed class OlderHostFieldRuleTests
             async Task<List<JsonNode?>> BodiesAsync(HttpClient client) =>
                 [.. (await client.GetJson($"webhooks/{webhook}/deliveries?payloads=true&limit=200")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
                     .Select(d => d!["payload"]!["data"]!["document"]?["body"]?["fields"]).Where(f => f is not null)];
-            for (var i = 0; i < 200 && (await BodiesAsync(newer.Authoring)).Count == 0; i++)
-            {
-                await newer.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
-                await Task.Delay(25, Ct);
-            }
+            // The dispatcher reads only below the oldest transaction open on the server, which other tests share.
+            await newer.WaitForEventsAsync(Ct);
+            await newer.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
             foreach (var on in new[] { newer, host })
             {
                 Assert.All(await BodiesAsync(on.Authoring), f => Assert.Equal("Her phone", (string?)f!["phone"]));

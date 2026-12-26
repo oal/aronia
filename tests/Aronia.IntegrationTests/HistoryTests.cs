@@ -236,6 +236,13 @@ public sealed class HistoryTests
         Assert.Equal("Ola", (string?)read["fields"]!["name"]);
         (await host.Authoring.GetJson($"entries/{id}/versions/{Guid.CreateVersion7()}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
 
+        // Restoring a version of an entry created in a changeset works in that changeset, and nowhere else.
+        (await host.Authoring.PostJson($"entries/{id}/versions/{version}/restore", new JsonObject { ["target"] = "shared" }))
+            .Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        var restored = (await host.Authoring.PostJson($"entries/{id}/versions/{version}/restore", new JsonObject { ["changeset"] = changeset }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Ola", (string?)restored["entry"]!["fields"]!["name"]);
+
         // An unknown changeset is not found once the entry is found.
         var published = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
         (await host.Authoring.GetJson($"entries/{published}/versions?changeset={Guid.CreateVersion7()}"))

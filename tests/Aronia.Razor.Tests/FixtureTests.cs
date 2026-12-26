@@ -41,6 +41,22 @@ public sealed class FixtureTests
     };
 
     [Fact]
+    public void CacheLimits()
+    {
+        var fixture = Fixture("cache/cases.json");
+        foreach (var c in fixture["limits"]!.AsArray())
+        {
+            var cacheControl = (string)c!["cacheControl"]!;
+            var sent = c["limitSeconds"] is { } limit ? CacheLimitRules.Apply(cacheControl, CacheLimitRules.Seconds(TimeSpan.FromSeconds(Math.Min((double)limit, TimeSpan.MaxValue.TotalSeconds / 2)))) : cacheControl;
+            Assert.True((string)c["expected"]! == sent, $"{c["name"]}: {sent}");
+        }
+        // The fixture's lifetimes are TypeScript's alone (its lifetimesNote says why).
+        Assert.Equal(1, CacheLimitRules.Seconds(TimeSpan.FromSeconds(1.9)));
+        Assert.Equal(int.MaxValue, CacheLimitRules.Seconds(TimeSpan.MaxValue));
+        Assert.Equal(0, CacheLimitRules.Seconds(Timeout.InfiniteTimeSpan));
+    }
+
+    [Fact]
     public void Security()
     {
         var fixture = Fixture("security/cases.json");

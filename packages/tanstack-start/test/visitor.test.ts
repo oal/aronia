@@ -44,6 +44,7 @@ type Named = { visitor?: Visitor | null };
 /** What each export gives an app to read with: a function that uses its client, or null for one that hands out none. */
 const handsOut: Record<string, ((named: Named, use: (client: AroniaClient<Schema>) => Promise<unknown>) => Promise<unknown>) | null> = {
   aroniaHandler: null,
+  cacheAtMost: null,
   clientForRequest: async (named, use) => use(await server.clientForRequest(bare, new Request("https://www.example.com/sitemap.xml"), named)),
   createTagCache: null,
   // It reads the page itself.

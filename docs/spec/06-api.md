@@ -675,7 +675,11 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   (`Aronia-Idempotent-Replay: true`). A different body with the same key is a `conflict`. As built (M3): keys are per
   actor and kept 24 hours (`idempotency_keys`); the result is stored in the operation's own transaction, so for
   operations that aren't external, concurrent requests with one key run once (the others get the stored result, or
-  `conflict`/`concurrentChange` while the first is still running). An operation with effect `External` claims its
+  `conflict`/`concurrentChange` while the first is still running). The result is stored after the handler has run, so a
+  second call can look the key up before the first commits and then fail on what the first did (`changesetNotOpen` for a
+  changeset it abandoned, say): a real call that fails looks the key up once more, and answers with the stored result if
+  there is one, with the checks a replay makes. Nothing is recorded for the failure then, a refusal included. With nothing
+  stored the failure stands, and a key stored for a different body answers `conflict`/`idempotencyKeyReused`. An operation with effect `External` claims its
   key durably in a short transaction of its own before its preparation or handler runs; with a confirm token it claims
   both in that transaction, or neither. A call that finds the key claimed by another that hasn't stored a result, or
   that failed or died after claiming it, answers `conflict`/`concurrentChange` without acting and says the operation

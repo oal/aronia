@@ -160,8 +160,8 @@ describe("the entry editor's form", () => {
     expect(within(screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).getByText("*")).toBeTruthy();
     expect(document.querySelector(".form-legend")?.textContent).toBe("* Required Shared by all languages");
     expect(screen.queryByText("Optional")).toBeNull();
-    // In the site's first language, focusing a shared field adds nothing.
-    expect(publishedRow.querySelector(".field-shared-hint")).toBeNull();
+    // In the site's first language, a shared field has no focus hint.
+    expect(publishedRow.querySelector(".field-shared-text")).toBeNull();
     expect(screen.queryByText("secret")).toBeNull();
     // Computed and rich text are shown, not edited.
     expect(screen.getByLabelText("Reading time")).toHaveProperty("readOnly", true);
@@ -200,18 +200,62 @@ describe("the entry editor's form", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("shows a computed value's display name, translation, description, group and order, and hides a [Hidden] one", async () => {
+    const model = JSON.parse(JSON.stringify(manifest)) as {
+      types: { key: string; computed?: { [key: string]: Json }[] }[];
+      labels: { nb: { [key: string]: Json } };
+    };
+    const article = model.types.find((t) => t.key === "article")!;
+    article.computed = [
+      { key: "plainCount", kind: "number", label: "Plain count" },
+      { key: "readingTime", kind: "number", label: "Reading time", description: "Counted from the text.", group: "Details", order: 1 },
+      { key: "secretScore", kind: "number", label: "Secret score", hidden: true },
+    ];
+    model.labels.nb["article.readingTime"] = "Lesetid";
+    model.labels.nb["article.readingTime:description"] = "Telles ut fra teksten.";
+    model.labels.nb["article.secretScore"] = "Hemmelig poeng";
+    const withModel = (call: Call): Answer | undefined =>
+      pathOf(call) === `${BASE}/schema` ? { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: model as unknown as Json } } : undefined;
+
+    // English: the label, description and group are the model's; Order = 1 puts it first in its group, and the group first.
+    const english = host({ more: withModel });
+    await open(english);
+    const readingTime = screen.getByLabelText("Reading time");
+    expect(readingTime).toHaveProperty("readOnly", true);
+    expect(readingTime.closest("[data-path]")!.getAttribute("data-path")).toBe("readingTime");
+    expect(screen.getByText("Counted from the text.")).toBeTruthy();
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(titles.slice(0, 3)).toEqual(["Details", "Content", "SEO"]);
+    expect(screen.queryByText("Secret score")).toBeNull();
+    expect(screen.queryByText("Secret score".toLowerCase())).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+
+    // Norwegian: the labels file's translation replaces the model's default, for the label and the description.
+    cleanup();
+    const norwegian = host({ more: withModel });
+    await open(norwegian, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
+    expect(screen.getByLabelText("Lesetid")).toHaveProperty("readOnly", true);
+    expect(screen.getByText("Telles ut fra teksten.")).toBeTruthy();
+    expect(screen.queryByText("Hemmelig poeng")).toBeNull();
+    expect(screen.queryByText("Secret score")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("says on a shared field that a change reaches every language when editing a language other than the site's first", async () => {
     const fake = host({ read: () => ({ ...(entryBody(startFields(), 3) as { [key: string]: Json }), locale: "nb" }) });
     await open(fake, `/admin/entries/${ID}?locale=nb`);
     const publishedOn = screen.getByLabelText("Published on");
     const row = publishedOn.closest("[data-path]") as HTMLElement;
-    // Once the site's languages are read (its first is English).
-    await waitFor(() => expect(row.querySelector(".field-shared-hint")?.textContent).toBe("Shared by all languages: a change here changes every language."));
-    expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain(
-      "Shared by all languages: a change here changes every language.",
-    );
+    // Once the site's languages are read (its first is English): the short words sit beside the globe in the field's
+    // head, and the full sentence is the globe's title and the field's description. The layout is held by
+    // firstClickFlow in the browser.
+    const shared = "Shared by all languages: a change here changes every language.";
+    await waitFor(() => expect(row.querySelector(".field-shared-text")?.textContent).toBe("Shared by all languages"));
+    expect(within(row).getByTestId("field-shared").getAttribute("title")).toBe(shared);
+    expect(row.querySelector(".field-shared .visually-hidden")?.textContent).toBe(shared);
+    expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain(shared);
     // Only shared fields carry it.
-    expect((screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).querySelector(".field-shared-hint")).toBeNull();
+    expect((screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).querySelector(".field-shared-text")).toBeNull();
     expect(await axeViolations()).toEqual([]);
   });
 

@@ -395,7 +395,9 @@ internal static class Publisher
         }
         var parent = state.Get(parentId)?.Entry ?? await ctx.Content.GetEntryAsync(parentId, ct).ConfigureAwait(false);
         var parentType = parent is null ? null : ctx.Schema.FindType(parent.Type);
-        if (parent is null || parent.Lifecycle != "active" || parent.CreatedIn is not null || parentType is not { IsTreePage: true } || parent.SiteId != entry.SiteId)
+        // Told last, since publishing the parent doesn't help a page that it can't hold.
+        var createdHere = parent?.CreatedIn is { } createdIn && createdIn == layer;
+        if (parent is null || parent.Lifecycle != "active" || (parent.CreatedIn is not null && !createdHere) || parentType is not { IsTreePage: true } || parent.SiteId != entry.SiteId)
         {
             throw Fail.Validation(ValidationReason.NotAllowedChild, "The parent can't hold this page",
                 $"The new parent '{parentId}' must be an active tree page in the site '{entry.SiteId}'.",
@@ -421,6 +423,13 @@ internal static class Publisher
                 break;
             }
             ancestors.Add(id);
+        }
+        if (createdHere)
+        {
+            throw Fail.Validation(ValidationReason.NotAllowedChild, "The parent can't hold this page",
+                $"The new parent '{parentId}' was created in this changeset and isn't published yet, so pages can't be moved under it.",
+                "Publish it first, or create the page under it in this changeset.",
+                errors: [new ProblemError("/parent", "notAllowedChild", "The parent was created in this changeset and isn't published yet")]);
         }
 
         async ValueTask<Guid?> UpAsync(Guid id)

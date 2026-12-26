@@ -91,14 +91,14 @@ function articleWith(changes: { [key: string]: { [key: string]: Json } }): Json 
   return edited as unknown as Json;
 }
 
-function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[]; manifest?: Json; readOnlyFields?: string[]; signInAgain?: Json[] } = {}) {
+function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[]; manifest?: Json; readOnlyFields?: string[]; signInAgain?: Json[]; shared?: boolean; extra?: (call: Call) => { status: number; body: Json } | undefined } = {}) {
   let fields = start();
   let revision = 2;
   const entry = (): Json => ({
     id: ID,
     type: "article",
     locale: "en",
-    sys: { site: "main", version: null, revision, status: "published", title: String(fields["heading"]), url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: options.leases ?? [] },
+    sys: { site: options.shared ? null : "main", version: null, revision, status: "published", title: String(fields["heading"]), url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: options.leases ?? [] },
     fields: fields as Json,
   });
   const patches: { set?: { [path: string]: Json }; unset?: string[]; ops?: ListOp[]; baseRevision?: number }[] = [];
@@ -111,6 +111,8 @@ function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[
   const host: { refuse: (patch: (typeof patches)[number]) => boolean; heldBy: Json | null } = { refuse: () => false, heldBy: null };
   const fake = fakeHost((call) => {
     const path = pathOf(call);
+    const extra = options.extra?.(call);
+    if (extra) return extra;
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({
         operations: options.operations ?? operations,
         ...(options.signInAgain ? { signInAgain: options.signInAgain } : {}),
@@ -691,6 +693,32 @@ describe("something typed that isn't finished (M23)", () => {
     none();
     await act(() => new Promise((r) => setTimeout(r, 30)));
     expect(site.fields()[path]).toEqual(start()[path]);
+  });
+
+  it("covers a file that waits for its site", async () => {
+    const edited = JSON.parse(JSON.stringify(manifest)) as { types: { [key: string]: Json }[] };
+    (edited.types[0]!["fields"] as Json[]).push({ key: "hero", kind: "asset", label: "Hero image", targets: ["image"], nullable: true });
+    edited.types.push({ key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", allowedSites: ["docs", "blog"], fields: [{ key: "blob", kind: "blob", required: true }] });
+    const sites = ["main", "docs", "blog"].map((id) => ({ id, locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefix", origin: null, aliases: [], indexable: false, label: id, labels: {} }));
+    const { ask } = await open(
+      cms({
+        // Only a shared entry asks: an upload on a site's own entry is that site's.
+        shared: true,
+        manifest: edited as unknown as Json,
+        operations: [...operations, "uploads.create", "entries.create"],
+        extra: (call) => {
+          if (pathOf(call) === `${BASE}/sites`) return { status: 200, body: { items: sites } };
+          if (pathOf(call) === `${BASE}/uploads` && call.method === "POST")
+            return { status: 201, body: { blob: { sha256: "11".repeat(32), size: 3, mediaType: "image/jpeg", width: 8, height: 6, duration: null, name: "face.jpg", createdAt: "2026-11-29T10:00:00Z" }, created: true } };
+          return undefined;
+        },
+      }),
+    );
+    ask("hero");
+    fireEvent.change(surface().querySelector('input[type="file"]')!, { target: { files: [new File(["x"], "face.jpg", { type: "image/jpeg" })] } });
+    await within(surface()).findByTestId("upload-site");
+    fireEvent.click(screen.getByTestId("field-surface-done"));
+    expect(asks()).toBeTruthy();
   });
 
   it("keeps what was saved beside it by closing, and offers to take that back too", async () => {

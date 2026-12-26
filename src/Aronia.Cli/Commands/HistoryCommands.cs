@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Host;
 using Aronia.Cli.Output;
 
 namespace Aronia.Cli.Commands;
@@ -22,11 +23,12 @@ internal static class HistoryCommands
         var locale = new Option<string?>("--locale", "-l") { Description = "Only one part's versions: invariant, or a locale.", HelpName = "locale" };
         var kind = new Option<string?>("--kind") { Description = "published or checkpoint (both when left out).", HelpName = "kind" };
         var changeset = new Option<string?>("--changeset", "-c") { Description = "Only the checkpoints of this changeset's drafts.", HelpName = "id" };
+        var shared = new Option<bool>("--shared") { Description = "Don't look in the current target or an agent's own changeset for an entry that exists only there." };
         var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 100, default 20).", HelpName = "n" };
         var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
-        var command = new Command("history", "An entry's history (entries.versions), newest first: published versions and draft checkpoints (saves, the autosave history) with who and when. With a version, read that one (entries.getVersion).")
+        var command = new Command("history", "An entry's history (entries.versions), newest first: published versions and draft checkpoints (saves, the autosave history) with who and when. With a version, read that one (entries.getVersion). An entry that exists only in the current target's changeset, or an agent's own, is found there.")
         {
-            reference, version, locale, kind, changeset, limit, cursor,
+            reference, version, locale, kind, changeset, shared, limit, cursor,
         };
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
@@ -39,13 +41,42 @@ internal static class HistoryCommands
             var input = new JsonObject { ["entry"] = entry };
             ContentCommands.Put(input, "locale", parse.GetValue(locale));
             ContentCommands.Put(input, "kind", parse.GetValue(kind));
-            ContentCommands.Put(input, "changeset", parse.GetValue(changeset));
             if (parse.GetValue(limit) is { } n)
             {
                 input["limit"] = n;
             }
             ContentCommands.Put(input, "cursor", parse.GetValue(cursor));
-            var result = await Exec.RunAsync(connection, "entries.versions", input, new ExecOptions(), ct).ConfigureAwait(false);
+            var explicitChangeset = parse.GetValue(changeset);
+            var readShared = parse.GetValue(shared);
+            string? changesetUsed = null;
+            CallResult result;
+            if (explicitChangeset is not null || readShared)
+            {
+                changesetUsed = await ContentCommands.ChangesetForReadAsync(connection, explicitChangeset, readShared, ct).ConfigureAwait(false);
+                ContentCommands.Put(input, "changeset", changesetUsed);
+                result = await Exec.RunAsync(connection, "entries.versions", input, new ExecOptions(), ct).ConfigureAwait(false);
+            }
+            else
+            {
+                var target = await ContentCommands.ChangesetForReadAsync(connection, null, false, ct).ConfigureAwait(false);
+                try
+                {
+                    // Asking by id keeps published and shared versions (and checkpoints of every layer); a
+                    // changeset filter returns only that changeset's checkpoints.
+                    result = await Exec.RunAsync(connection, "entries.versions", input, new ExecOptions(), ct).ConfigureAwait(false);
+                }
+                catch (CliProblemException e) when (target is not null && e.Problem.Code == "not_found" && e.Problem.Reason == "entry")
+                {
+                    // An entry created in the agent's (or current target's) changeset exists only there.
+                    changesetUsed = target;
+                    input["changeset"] = target;
+                    result = await Exec.RunAsync(connection, "entries.versions", input, new ExecOptions(), ct).ConfigureAwait(false);
+                }
+            }
+            if (changesetUsed is not null)
+            {
+                output().Changeset = changesetUsed;
+            }
             var text = new StringBuilder();
             foreach (var item in result.Data?["items"]?.AsArray() ?? [])
             {

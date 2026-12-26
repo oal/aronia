@@ -53,7 +53,7 @@ const manifest: Json = {
     page("story", "Story", { parentTypes: ["news"], leaf: true }),
     { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
     { key: "settings", kind: "entry", name: "Site settings", label: "Site settings", singleton: true, fields: [{ key: "name", kind: "text", label: "Name" }] },
-    { key: "menu", kind: "entry", name: "Menu", label: "Menu", singleton: true, singletonKey: "key", localized: true, titleField: "key", fields: [{ key: "key", kind: "text", label: "Key", required: true }] },
+    { key: "menu", kind: "entry", name: "Menu", label: "Menu", singleton: true, singletonKey: "key", localized: true, titleField: "key", fields: [{ key: "key", kind: "text", label: "Key", required: true, localized: true }] },
     { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt" }] },
     { key: "hero", kind: "component", name: "Hero", label: "Hero", fields: [] },
   ],
@@ -397,6 +397,46 @@ describe("the page tree", () => {
     fireEvent.keyDown(contact, { key: "ArrowUp", altKey: true });
     expect(await screen.findByText("A section can't go there.")).toBeTruthy();
     expect(screen.getByTestId("tree-announcer").textContent).toBe("Contact wasn't moved");
+  });
+
+  it.each([
+    { language: "en-US", treeLabel: "The site's pages", actions: "Actions for News", moveTo: "Move to…", top: "The site's top level", confirm: "Move", cancel: "Cancel" },
+    { language: "nb-NO", treeLabel: "Sidene på nettstedet", actions: "Handlinger for News", moveTo: "Flytt til …", top: "Øverste nivå på nettstedet", confirm: "Flytt", cancel: "Avbryt" },
+  ])("shows a move refusal's reason and hint in the tree and Move to… ($language)", async ({ language, treeLabel, actions, moveTo, top, confirm, cancel }) => {
+    const detail = "The new parent '0195f3b0-0000-7000-8000-00000000c501' was created in this changeset and isn't published yet, so pages can't be moved under it.";
+    const hint = "Publish it first, or create the page under it in this changeset.";
+    const title = "The parent can't hold this page";
+    const refusal: Answer = {
+      status: 422,
+      body: { type: "about:blank", title, status: 422, code: "validation", reason: "notAllowedChild", detail, hint, errors: [{ pointer: "/parent", code: "notAllowedChild", message: "The parent was created in this changeset and isn't published yet" }] },
+    };
+    const h = host((call) => (pathOf(call).endsWith("/move") ? refusal : undefined));
+    renderAt("/admin/content", h, { browserLanguages: [language] });
+    await screen.findByRole("treegrid", { name: treeLabel });
+    await screen.findByRole("row", { name: /^News/ });
+
+    // Move to…: the dialog shows the core's title, reason and way forward.
+    fireEvent.click(screen.getByRole("button", { name: actions }));
+    const menu = await screen.findByRole("menu", { name: actions });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: moveTo }));
+    const dialog = await screen.findByTestId("move-dialog");
+    fireEvent.click(await within(dialog).findByRole("radio", { name: top }));
+    await waitFor(() => expect((within(dialog).getByRole("button", { name: confirm }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(dialog).getByRole("button", { name: confirm }));
+    expect(await within(dialog).findByText(title)).toBeTruthy();
+    expect(within(dialog).getByText(detail)).toBeTruthy();
+    expect(within(dialog).getByText(hint)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+
+    // The tree's own move shows the same refusal in its notice.
+    fireEvent.click(within(dialog).getByRole("button", { name: cancel }));
+    await waitFor(() => expect(screen.queryByTestId("move-dialog")).toBeNull());
+    const news = screen.getByRole("row", { name: /^News/ });
+    act(() => news.focus());
+    fireEvent.keyDown(news, { key: "ArrowUp", altKey: true });
+    expect(await screen.findByText(detail)).toBeTruthy();
+    expect(screen.getByText(hint)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
   });
 
   it("asks before moving a published page in the shared draft, with the addresses that change, and moves with the dry run's token (M14-A2)", async () => {
@@ -886,6 +926,48 @@ describe("a type's list", () => {
       return undefined;
     });
     renderAt("/admin/content/types/note", h);
+    await screen.findByRole("heading", { level: 1, name: "Note" });
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    const step = await screen.findByTestId("create-step");
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Hei" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "note", locale: "nb", target: "shared", fields: { title: "Hei" } }),
+    );
+  });
+
+  it("creates a type where only some fields are localized in the list's language", async () => {
+    sessionStorage.setItem("aronia:site", "docs");
+    const withNote: Json = {
+      ...manifest,
+      types: [
+        ...(manifest["types"] as Json[]),
+        {
+          key: "note",
+          kind: "entry",
+          name: "Note",
+          label: "Note",
+          titleField: "title",
+          fields: [
+            { key: "title", kind: "text", label: "Title", required: true },
+            { key: "bio", kind: "text", label: "Bio", nullable: true, localized: true },
+          ],
+        },
+      ],
+    };
+    const sites: Json = [
+      { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main", labels: { en: "Main" } },
+      { id: "docs", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs", labels: { en: "Docs" } },
+    ];
+    const h = host((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations, sites: [{ site: "main", types: [] }, { site: "docs", types: [] }] }) };
+      if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: withNote } };
+      if (path === `${BASE}/sites`) return { status: 200, body: { items: sites } };
+      if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: writeResult("0195f3b0-0000-7000-8000-0000000000ef", "note") };
+      return undefined;
+    });
+    renderAt("/admin/content/types/note?locale=nb", h);
     await screen.findByRole("heading", { level: 1, name: "Note" });
     fireEvent.click(screen.getByRole("button", { name: "New" }));
     const step = await screen.findByTestId("create-step");

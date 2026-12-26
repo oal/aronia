@@ -57,7 +57,7 @@ internal static class DevReset
         if (context.IsInteractive && !context.IsAgent && !output.IsJson)
         {
             context.Error.Write("Reset the database? [y/N] ");
-            if ((await context.In.ReadLineAsync(cancellationToken).ConfigureAwait(false))?.Trim().ToLowerInvariant() is not ("y" or "yes"))
+            if ((await context.ReadAnswerAsync(cancellationToken).ConfigureAwait(false))?.Trim().ToLowerInvariant() is not ("y" or "yes"))
                 throw new CliProblemException(new CliProblem("cancelled", "notConfirmed", "Not confirmed; nothing changed."));
             return null;
         }

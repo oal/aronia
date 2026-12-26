@@ -214,6 +214,46 @@ describe("the layout", () => {
     expect(textLikeType(model, ["banner", "quote"])).toMatchObject({ type: "quote", field: { key: "text" } });
     expect(textLikeType(model, ["banner"])).toBeNull();
   });
+
+  it("shows a computed value's display name as a chip, in its group, and leaves a [Hidden] one out", async () => {
+    const model = JSON.parse(JSON.stringify(manifest)) as {
+      types: { key: string; computed?: { [key: string]: Json }[] }[];
+      labels: { nb: { [key: string]: Json } };
+    };
+    const article = model.types.find((t) => t.key === "article")!;
+    article.computed = [
+      { key: "plainCount", kind: "number", label: "Plain count" },
+      { key: "readingTime", kind: "number", label: "Reading time", group: "Details" },
+      { key: "secretScore", kind: "number", label: "Secret score", hidden: true },
+    ];
+    model.labels.nb["article.readingTime"] = "Lesetid";
+    const read = readForm(model as unknown as Json, "en");
+    const layout = writeLayout(read.types.get("article")!);
+    expect(layout.chips.map((g) => [g.group, g.fields.map((f) => f.key)])).toEqual([
+      [null, ["slug", "plainCount"]],
+      ["Details", ["publishedOn", "author", "note", "readingTime"]],
+    ]);
+    expect(layout.places.flatMap((p) => p.field.key)).not.toContain("secretScore");
+
+    const h = host({ manifest: model as unknown as Json, fields: { readingTime: 3, plainCount: 4 } });
+    await open(h);
+    const chips = screen.getByRole("group", { name: "About this article" });
+    expect(within(chips).getByRole("button", { name: /Reading time/ })).toBeTruthy();
+    expect(within(chips).getByRole("button", { name: /Plain count/ })).toBeTruthy();
+    expect(within(chips).queryByRole("button", { name: /Secret score/ })).toBeNull();
+    expect(screen.queryByText("Secret score")).toBeNull();
+
+    // In Norwegian, the label is the translation, both as the chip's label and in the layout's groups.
+    const nb = readForm(model as unknown as Json, "nb");
+    expect(nb.types.get("article")!.fields.find((f) => f.key === "readingTime")!.label).toBe("Reading time");
+    expect(nb.labels["article.readingTime"]).toBe("Lesetid");
+    cleanup();
+    const hNb = host({ manifest: model as unknown as Json, fields: { readingTime: 3, plainCount: 4 } });
+    renderAt(`/admin/entries/${ID}?locale=en`, hNb, { previewUrl: PREVIEW, browserLanguages: ["nb-NO"] });
+    await screen.findByTestId("write-document");
+    const nbChips = screen.getByRole("group", { name: "Om denne: artikkel" });
+    expect(within(nbChips).getByRole("button", { name: /Lesetid/ })).toBeTruthy();
+  });
 });
 
 describe("write mode", () => {

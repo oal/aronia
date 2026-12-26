@@ -1,0 +1,7 @@
+---
+// A tagged, public page that limits itself (test/built-server.test.ts).
+Astro.response.headers.set("Cache-Control", "public, s-maxage=600");
+Astro.response.headers.set("Cache-Tag", "e:1");
+Astro.locals.aronia!.cacheAtMost(2);
+---
+<h1>Limited</h1>

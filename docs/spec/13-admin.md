@@ -352,8 +352,9 @@ spark, or a neutral *Shared draft*), the type, the locale switcher, Translate, w
 agent as its spark) and, at its end, the amber "{n} problems to fix", which opens the Problems tab. **The form** takes
 M16's look: flat sections, hairline fields with 6 px radii, a red asterisk after the label of a required field and
 a small grey globe after an invariant one's (both explained by a one-line legend above the form, and said in the field's
-description for screen readers; in a locale other than the site's first, focusing an invariant field says a change
-reaches every locale), help text, the slug in a box with the page's place before it (host and parent
+description for screen readers; in a locale other than the site's first, a writable invariant field's globe has
+"Shared by all languages" beside it), help text, the
+slug in a box with the page's place before it (host and parent
 path, hidden from screen readers), the conflict and conflict-marker boxes in amber with the two values side by side
 (stacked in a column under 560 px: the inspector), and leases as neutral notes (an agent's by its spark and name, no
 tinted box). In a changeset, top fields the changeset changes are marked "Changed in {changeset}" in its colour, from
@@ -400,7 +401,8 @@ already in its places, read from the entry like any other value; the admin holds
   component is a block, or a line that adds one; an asset is the picture, or a line that adds one; any other kind is the
   field's own editor with its label. Places after the first long one (rich text or a component list) carry a quiet label.
 - **Every field with a `Group` is a chip** under the title and subtitle, by group in group order (Details, then SEO, …),
-  with the slug, computed and retired fields that belong to no group before them. A chip shows the label and a short value
+  with the slug, computed and retired fields that belong to no group before them. A computed field's `[Display]` group and
+  order place its chip too, its label is translated like a field's, and a `[Hidden]` one is left out. A chip shows the label and a short value
   ("Add Author" while empty, marked when the field has a problem) and opens the field's own editor in a popover over the
   document; Escape, Done or a click outside closes it.
 - **Enter** in the title or subtitle goes to the next place; **ArrowUp** at the start of a place goes back to the one before.
@@ -441,10 +443,21 @@ Each field shows its label and description from the manifest, falling back to th
 `[Display(Group)]` into sections, ordered by where each group's first field is. `[Hidden]` fields aren't shown; `[ReadOnly]`,
 `[Computed]` and `[Retired]` fields are shown read-only, and so are fields whose `requiresPermission` the actor lacks, each with
 everything inside it; nothing that is read-only is marked as required.
+A computed value is an ordinary row here with its own `[Display]` label, description, group and order, its
+`{type}.{computed}` translation, and `[Hidden]` leaves it out as for a field; every API still returns its value.
 Required fields and constraints are marked from the manifest; they are hints, and the core decides.
 
 Invariant fields carry a mark saying they are shared by every locale (the globe above), and editing one in any locale's
 form changes the invariant part.
+
+*As built (#741)*: in a locale other than the site's first, a writable shared field shows "Shared by all languages"
+beside the globe in the field's head, always, so focusing the field moves nothing and one click opens its control. The
+full sentence ("a change here changes every language") is the globe's title and the field's description for screen
+readers. The words take what is left of the head's one line: where they don't fit, and in write mode's empty
+picture place, whose own name is centred beside its marks, the globe is shown alone. In the single-field
+surface, which has no label before the globe, another language than the default shows the whole sentence beside it,
+and the default one "Shared by all languages". `firstClickFlow` in `scripts/admin-shots.mjs` clicks once with a real
+mouse at the centre and bottom edge of controls in shared fields.
 
 *As built (typing with many fields)*: a field's row (`FieldRow`) and a list's item (`ListItem`) are memoised, so a key
 press renders only the row it changes and what depends on it (the heading, slug, counts, state, preview and warnings),
@@ -746,6 +759,11 @@ form's layer); the core decides the rules again on create.
   published value), with a "copy" action per field. Invariant fields aren't repeated.
 - The preview follows the form's locale.
 
+A type has languages when any of its fields is localized, as the core decides which types have variants. The manifest's
+`types[].localized` is only the default for the type's fields, so the admin doesn't go by it: it works the answer out
+where it reads the manifest (`readForm`, `model/form.ts`), and the switcher, translation mode, creating, publishing and
+the type lists all follow it. The sample's `author`, with only its `bio` localized, has languages.
+
 *As built (M12-B)*: the **locale switcher** is a menu beside the status in the editor's header
 (`editor/locales.tsx`): the site's locales (the entry's own first when it has no site) in the site's order, each
 existing variant with its status in the form's layer, and under "Not translated yet" **Add {language}…** (when the actor
@@ -810,6 +828,13 @@ dry run's confirm token to an `onConfirmToken` callback (`@aronia-cms/client/aut
 Restore and resolving a marker go through `EditorSession.serverWrite`: what was typed is written first, no batch goes
 out while the operation runs (with `baseRevision`, the revision the form saw), and then the draft is read again with
 anything typed meanwhile rebased on it, as on any newer state (the property test's `own` command writes this way).
+*Since #737*: the Versions tab asks `entries.versions` by the entry id alone. Only when that answers `not_found` does
+it ask again with the form's target changeset, inside the same query, so no error shows in between; the layer that
+answered the first page serves the following pages. An entry that exists outside the changeset, including one created
+in a changeset that has since been published, is answered by the first call, so the changeset's checkpoint filter
+never hides its shared versions. `entries.diff` and `entries.restoreVersion` already take the target changeset;
+`entries.events` and `entries.getVersion` find an entry created in a changeset on their own.
+
 **Conflict markers** are read with the entry (`entries.get` gives `sys.conflicts` since M12-B) and after every write;
 each shows on its top-level field with the value before both changes (`entries.getVersion` of the marker's base),
 the published value and this draft's, and **Keep this draft's** / **Take the published** (`drafts.resolveConflicts`);
@@ -1647,6 +1672,17 @@ opened; the bundle's own files moved to `/admin/static/` so the address is the l
   Making the entry, once started, isn't cancelled. Leaving the library while files upload asks first (Stay until they
   finish, or Cancel them and leave; the browser's own prompt on unload); changing the filters or the view doesn't ask.
   A queue that goes away (the picker closed) cancels what it still runs.
+  An asset type with `[AllowedIn]` can't be shared, so its upload names a site, by the rule creating uses
+  (`uploadTarget` over `creationTarget`, `model/create.ts`): from a reference field on an entry of a site, that site;
+  else the type's only possible site, else the site the switcher is on when it is one of them, else the admin asks.
+  The library and the picker ask once for all the files that could go to the same sites (**Site** and **Add _n_
+  files**, above the list), and an upload in an asset field asks under the field, naming the file. A file that waits
+  for its answer can be cancelled. A field's question belongs to the value the field had when it asked: choosing
+  another, **Remove**, undo or someone else's save drops the waiting file, and a field open over the full screen asks
+  before closing would lose it. A type that may be shared is made as before: without a site, except from a reference field on an
+  entry of a site, whose uploads are that site's. Among asset types of the file's kind, one allowed in the place's
+  site comes first. Where the type isn't offered at all (not allowed in the entry's site, or required on a shared
+  entry), the core's refusal shows.
 - **An asset's form** shows the file large: an image (not SVG) as the focal point picker, other files as their
   thumbnail, with the name, media type, dimensions and size, and Replace. **The focal point picker**
   (`editor/FocalPoint.tsx`) is the image with a marker and a crosshair at the point: a click or a drag moves it (only the
@@ -2357,13 +2393,13 @@ the editor names Publish… right for them, and Content under All sites lists th
 
 ### The model's labels
 
-- `[Display(Name, Description, Group, Order, Placeholder)]` on types, fields and enum members gives the default labels
+- `[Display(Name, Description, Group, Order, Placeholder)]` on types, fields, computed values and enum members gives the default labels
   (English by convention; a model written for one language may use it), and a field's `Placeholder` the hint shown while
-  it is empty (*write mode*; `fields[].placeholder` in the manifest, beside `types[].writeMode` for `[WriteMode]`). A
+  it is empty (*write mode*; `fields[].placeholder` in the manifest, beside `types[].writeMode` for `[WriteMode]`); a computed value takes no `Placeholder`. A
   group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]` and
-  `[Format]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)).
+  `[Format]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)): `[Hidden]` and `[Display]` apply to a computed value too, while `[ReadOnly]`, `[MultiLine]`, `[Format]` and `Placeholder` are `ARN0030` on one.
 - **Translations** are `.resx` files in the model project, one per language (`Labels.nb.resx`), keyed
-  `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field,
+  `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field (a computed value's `{type}.{computed}` and `{type}.{computed}:description` use the same keys),
   `{object}.{field}` (and `:description`, `:placeholder`) for a plain object's field wherever the object is used, and
   `{type}.{field}.{field}` for one use of it (looked up first), `group:{name}` for a group (once per model, since
   groups such as "SEO" repeat across types), and `{enum}.{member}` for an enum member. Descriptions and groups are
@@ -2700,7 +2736,7 @@ model attribute, built in M11.
 
 | What | Purpose |
 |---|---|
-| `[Display]` (types, fields, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping and hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
+| `[Display]` (types, fields, computed values, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping and hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
 | `sites.list`, `sites.tree` | The sites, and a site's tree in a layer, drafts included |
 | `redirects.list`, `redirects.check` | A site's redirects, and where an address leads ([06](06-api.md#redirects)) |
 | `entries.search` | Full-text search over drafts and published content in a layer, filtered by what the actor can read |

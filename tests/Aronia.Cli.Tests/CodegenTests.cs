@@ -64,6 +64,25 @@ public sealed partial class CodegenTests
     }
 
     [Fact]
+    public void A_computed_values_description_is_read_from_the_manifest()
+    {
+        var manifest = ModelCompiler.Manifest("""
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Entry("e")] public sealed partial record E : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                [Computed, Display("Name length", Description = "Counted when the entry is published.")]
+                public int NameLength => Name.Length;
+            }
+            """);
+        var code = TypeScriptGenerator.Generate(ManifestLoader.Parse(manifest, "model"));
+        Assert.Contains("Counted when the entry is published.", code, StringComparison.Ordinal);
+        Assert.Contains("Computed from the other fields when the entry is published; read-only.", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_model_in_the_global_namespace_generates_the_same_TypeScript()
     {
         const string usings = "using Aronia;\n";

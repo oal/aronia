@@ -165,9 +165,9 @@ describe("a turn", () => {
     expect(context["person"]).toBe("Ola Nordmann");
     expect(typeof context["timeZone"]).toBe("string");
     expect(context["today"]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    // Kept in this tab for the person, as the host returned it.
+    // Kept in this tab for the person, as the host returned it (stored just after what the screen shows).
+    await waitFor(() => expect(readConversation(USER).messages).toEqual(final));
     const kept = readConversation(USER);
-    expect(kept.messages).toEqual(final);
     expect(kept.changeset?.id).toBe(assistantChangeset);
     expect(kept.model).toBe("default");
   });
@@ -759,7 +759,7 @@ describe("a new conversation", () => {
       [false, "ct_abandon"],
     ]);
     await waitFor(() => expect(screen.queryByTestId("assistant-changeset")).toBeNull());
-    expect(readConversation(USER).messages).toEqual([]);
+    await waitFor(() => expect(readConversation(USER).messages).toEqual([]));
   });
 
   it("keeps the changeset when asked to", async () => {
