@@ -157,8 +157,10 @@ internal static class SchemaAnalysis
         {
             return plan;
         }
+        // Judged only where the plan can otherwise run: what it can't read it couldn't compute from either.
+        var uncomputed = plan.Steps.All(s => s.Supported) ? await UncomputedAsync(ctx, plan, code, ct).ConfigureAwait(false) : new UncomputedEntries();
         var tooLong = await TooLongToIndexAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
-        if (tooLong.Count == 0 && plan.Steps.All(s => s.Check == SchemaCheck.None))
+        if (uncomputed.IsEmpty && tooLong.Count == 0 && plan.Steps.All(s => s.Check == SchemaCheck.None))
         {
             return plan;
         }
@@ -181,7 +183,69 @@ internal static class SchemaAnalysis
             }
             steps.Add(step.Check is SchemaCheck.None or SchemaCheck.FormerType or SchemaCheck.FormerMember ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
         }
+        return Refuse(plan with { Steps = steps }, uncomputed, code, reroutes: false);
+    }
+
+    /// <summary>The plan with each type whose computed values couldn't be computed refused at the first step that projects it.</summary>
+    public static SchemaPlan Refuse(SchemaPlan plan, UncomputedEntries uncomputed, ContentSchema code, bool reroutes)
+    {
+        var steps = plan.Steps.ToList();
+        foreach (var type in uncomputed.Types.Order(StringComparer.Ordinal))
+        {
+            var at = steps.FindIndex(s => s.Supported && UncomputedEntries.Projects(s, code.FindType(type)!, reroutes));
+            if (at >= 0)
+            {
+                steps[at] = uncomputed.Refuse(steps[at], type);
+            }
+        }
         return plan with { Steps = steps };
+    }
+
+    /// <summary>
+    /// The published entries whose computed values would throw where the plan builds their documents again, read as applying it reads
+    /// them (#704). Pages that are only routed again aren't here: which of them are written is known when they are.
+    /// </summary>
+    private static async ValueTask<UncomputedEntries> UncomputedAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code, CancellationToken ct)
+    {
+        var uncomputed = new UncomputedEntries();
+        var before = ctx.Schema;
+        ctx.Schema = code;
+        try
+        {
+            foreach (var type in code.Types.Where(t => t.CanBeEntry && t.Computed.Count > 0 && plan.Steps.Any(s => UncomputedEntries.Projects(s, t, reroutes: false))))
+            {
+                var gainsVariants = plan.Steps.Any(s => s.Actions.Any(a => a.Kind == SchemaActionKind.CreateVariants && a.Type == type.Key));
+                var stored = StoredKey(plan, type.Key);
+                for (Guid? after = null; ;)
+                {
+                    var ids = await ctx.Content.GetEntryIdsAsync(stored, EntryScope.Active, after, Page, ct).ConfigureAwait(false);
+                    var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+                    foreach (var input in inputs.Values.Where(i => i.Entry.CreatedIn is null))
+                    {
+                        // Its type may be stored under an earlier key still.
+                        var entry = EntryLoader.Load(ctx, input with { Entry = input.Entry with { Type = type.Key } }, null);
+                        foreach (var key in Publishing.DocumentKeys(code, entry.Entry))
+                        {
+                            // A variant the plan makes is published where the invariant part is.
+                            if (entry.IsLive(key.Locale) || (gainsVariants && entry.Invariant.Published is not null && !entry.Variants.ContainsKey(key.Locale)))
+                            {
+                                uncomputed.Project(ctx, type, type.Upgrade(Publishing.PublishedValues(entry, key.Locale)), entry.Entry.Id);
+                            }
+                        }
+                    }
+                    if (ids.Count < Page)
+                    {
+                        break;
+                    }
+                    after = ids[^1];
+                }
+            }
+        }
+        finally
+        {
+            ctx.Schema = before;
+        }
+        return uncomputed;
     }
 
     /// <summary>What helps where an editor can still change the values.</summary>

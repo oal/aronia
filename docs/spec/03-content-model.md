@@ -927,12 +927,13 @@ back nothing else ([04](04-schema.md#schema-migrations)): a getter that reads it
 and one that fails on that fails the publish as any other failure in it does.
 An enum member the model no longer has is no value to a getter either ([04](04-schema.md#reading-old-versions)). When a schema plan
 projects published entries again and a getter fails on one whose values the model refuses or can't read any more, its computed values are
-`null` until it is published again, and the plan goes on; a getter that fails on values the model takes still stops it.
+`null` until it is published again, and the plan goes on; a getter that fails on values the model takes refuses the plan, and nothing is
+applied ([04](04-schema.md#getters-that-throw)).
 
 Validating a publish computes the values of every document it will write, so whatever validates (`changesets.validate`, a review
 request, an approval, scheduling, a dry run, and the check of scheduled changesets, over what is published when each comes due)
-reports the same problem as the publish: `fieldInvalid` naming the entry, the locale for a type with variants, and the type's computed
-fields, with the exception's message in its detail (withheld as [08](08-agents.md#personal-data) says). It is the last check of
+reports the same problem as the publish: `fieldInvalid` naming the entry, the locale for a type with variants, and the computed
+fields whose getters threw, with the exception's message in its detail (withheld as [08](08-agents.md#personal-data) says). It is the last check of
 an entry, so a field that breaks a rule is reported as that. A publish writes all of an entry's documents again, so a value that can't
 be computed in a live locale it doesn't change refuses it too; a draft it doesn't publish never does. The publish stores the values
 validation computed, and so runs the code once for each document. Sync sets such an entry aside

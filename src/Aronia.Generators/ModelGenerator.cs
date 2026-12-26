@@ -855,16 +855,30 @@ public sealed class ModelGenerator : IIncrementalGenerator
     {
         private readonly Dictionary<string, EnumModel> _enums = enums.ToDictionary(e => e.FullName, StringComparer.Ordinal);
 
-        /// <summary>The computed properties of an entry type, evaluated from an instance.</summary>
+        /// <summary>
+        /// The computed properties of an entry type, evaluated from an instance. Each on its own, so that a failure says which getters threw
+        /// (<c>ComputedFailure</c>).
+        /// </summary>
         public void EmitComputed(StringBuilder sb, string name, string fullName, IReadOnlyList<FieldModel> computed)
         {
-            sb.Append("    private static global::System.Text.Json.Nodes.JsonObject ").Append(name).Append("Computed(").Append(fullName).Append(" value) => new()\n");
+            const string Failure = "global::Aronia.Serialization.ComputedFailure";
+            sb.Append("    private static global::System.Text.Json.Nodes.JsonObject ").Append(name).Append("Computed(").Append(fullName).Append(" value)\n");
             sb.Append("    {\n");
+            sb.Append("        var computed = new global::System.Text.Json.Nodes.JsonObject();\n");
+            sb.Append("        global::System.Exception? failure = null;\n");
             foreach (var field in computed)
             {
-                sb.Append("        [").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + CSharpNames.Identifier(field.PropertyName))).Append(",\n");
+                sb.Append("        try\n        {\n");
+                sb.Append("            computed[").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + CSharpNames.Identifier(field.PropertyName))).Append(";\n");
+                sb.Append("        }\n        catch (global::System.Exception exception)\n        {\n");
+                sb.Append("            failure = ").Append(Failure).Append(".Add(failure, exception, ").Append(Literal(field.Key)).Append(");\n");
+                sb.Append("        }\n");
             }
-            sb.Append("    };\n");
+            sb.Append("        if (failure is not null)\n        {\n");
+            sb.Append("            ").Append(Failure).Append(".Throw(failure);\n");
+            sb.Append("        }\n");
+            sb.Append("        return computed;\n");
+            sb.Append("    }\n");
         }
 
         /// <summary>An enum's conversions to and from its member keys, without reflection.</summary>

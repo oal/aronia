@@ -828,6 +828,16 @@ and doesn't run again (`alreadyApplied`); one that didn't publish writes into th
 - **Startup never guesses.** If the code needs a step it isn't allowed to apply, the host refuses to start. The
   message names the step and the command to run; in development it also says that if `aronia dev` runs this database,
   `aronia dev --reset` starts over, losing all content, users, passkeys and tokens (never outside development).
+- <a id="getters-that-throw"></a>**Getters that throw.** Where a plan projects a type's published documents again, the
+  analysis computes every published entry's values first, as applying the plan would read them. A getter that throws on
+  values the model takes refuses the step (`notSupported`): its description names the fields whose getters threw, how
+  many entries fail, the first five of them and the exception's type, so `schema.plan`, a dry run and a host that
+  doesn't start all say it in one go. The exception's message is in the refusal of `schema.apply` alone, never in the
+  plan. Pages that the plan only routes again are computed as they are written: an apply or its dry run refuses with the
+  same text, `schema.plan` doesn't list them. Entries whose values the model refuses or can't read don't count
+  ([03](03-content-model.md#computed-values)). Correct and publish the entries on a host with the model that is applied
+  now, or make the getter handle the value. Changing only a getter's body changes no manifest and builds nothing again,
+  so a getter that starts to throw is found by the next plan that builds the type's documents, or by the next publish.
 - **Judged by what is stored when it writes.** Whether a step removes anything, or is refused for what is stored, is asked
   while the plan holds the publish lock and the locks of every entry it touches. A draft that a replica with older code
   writes before that counts, so a removal that began as "no stored values" is destructive by then, and waits to be
