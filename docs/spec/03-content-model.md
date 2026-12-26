@@ -623,7 +623,8 @@ comes due.
   the changeset moved elsewhere no longer counts, though its draft was written under it. The removal takes the placement lock under the
   page in the changeset first, as a create under it does before it reads its parent, so the two take turns: a create
   that waited finds its parent gone (`not_found`). Only pages created in the
-  changeset can be under one, since moving an existing page there is refused (`notAllowedChild`). In that changeset
+  changeset can be under one, since moving an existing page there is refused (`notAllowedChild`). A page already under
+  it can be put in another order there (`after`, `before`), since its parent stays. In that changeset
   the refusal says the new parent was created there and isn't published yet, and gives the way forward: publish it
   first, or create the page under it in this changeset. A move in another changeset, or without one, answers as a
   parent id that doesn't exist does, so it doesn't say which changeset holds the page.
@@ -927,12 +928,13 @@ back nothing else ([04](04-schema.md#schema-migrations)): a getter that reads it
 and one that fails on that fails the publish as any other failure in it does.
 An enum member the model no longer has is no value to a getter either ([04](04-schema.md#reading-old-versions)). When a schema plan
 projects published entries again and a getter fails on one whose values the model refuses or can't read any more, its computed values are
-`null` until it is published again, and the plan goes on; a getter that fails on values the model takes still stops it.
+`null` until it is published again, and the plan goes on; a getter that fails on values the model takes refuses the plan, and nothing is
+applied ([04](04-schema.md#getters-that-throw)).
 
 Validating a publish computes the values of every document it will write, so whatever validates (`changesets.validate`, a review
 request, an approval, scheduling, a dry run, and the check of scheduled changesets, over what is published when each comes due)
-reports the same problem as the publish: `fieldInvalid` naming the entry, the locale for a type with variants, and the type's computed
-fields, with the exception's message in its detail (withheld as [08](08-agents.md#personal-data) says). It is the last check of
+reports the same problem as the publish: `fieldInvalid` naming the entry, the locale for a type with variants, and the computed
+fields whose getters threw, with the exception's message in its detail (withheld as [08](08-agents.md#personal-data) says). It is the last check of
 an entry, so a field that breaks a rule is reported as that. A publish writes all of an entry's documents again, so a value that can't
 be computed in a live locale it doesn't change refuses it too; a draft it doesn't publish never does. The publish stores the values
 validation computed, and so runs the code once for each document. Sync sets such an entry aside

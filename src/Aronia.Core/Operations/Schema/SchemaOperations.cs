@@ -218,10 +218,17 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         var blocked = plan.Steps.Where(s => !s.Supported).ToList();
         if (blocked.Count > 0)
         {
+            // What the model's code threw may quote values: an error marked as a computed field's says so to whoever withholds them.
+            var thrown = blocked.Where(s => s.Thrown is not null).ToList();
             throw Fail.Usage(UsageReason.NotSupported,
-                "The schema plan has steps that can't be applied: " + string.Join("; ", blocked.Select(s => s.Description)) + ".",
-                "Revert those model changes, or follow expand/contract: add the new field or type, migrate the content with a content migration, then retire the old one.",
-                [.. blocked.Select(s => new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "notSupported", s.Description))]);
+                "The schema plan has steps that can't be applied: " + string.Join("; ", blocked.Select(s => s.Description)) + "." +
+                    string.Concat(thrown.Select(s => $" {s.Thrown}")),
+                thrown.Count == blocked.Count
+                    ? "Nothing was changed. The plan applies once the getters can compute every published entry."
+                    : "Revert those model changes, or follow expand/contract: add the new field or type, migrate the content with a content migration, then retire the old one.",
+                [.. blocked.Select(s => new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "notSupported", s.Description)),
+                    .. thrown.SelectMany(s => s.Affected.Select(entry =>
+                        new ProblemError($"/plan/steps/{SchemaRules.IndexOf(plan.Steps, s)}", "fieldInvalid", ComputedValues.NotComputed) { Entry = entry }))]);
         }
     }
 
@@ -251,8 +258,19 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         // was, and the startup rebuild after this apply fills every field's key.
         var keysCurrent = applied is null
             || await ctx.Session.Content.GetSortKeysMarkerAsync(ct).ConfigureAwait(false) == DocumentSortKeys.MarkerFor(applied);
-        var tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied, tokens,
-            new SchemaApplication.Judgement(locked, SchemaAnalysis.RemovingNothing(planned, plan))).ConfigureAwait(false);
+        // The analysis has refused what it can foresee; pages that are only routed again are known as they are written.
+        var uncomputed = ctx.Uncomputed = new UncomputedEntries();
+        IReadOnlyList<string> tags;
+        try
+        {
+            tags = await SchemaApplication.ApplyAsync(ctx, plan, ct, applied, tokens,
+                new SchemaApplication.Judgement(locked, SchemaAnalysis.RemovingNothing(planned, plan))).ConfigureAwait(false);
+        }
+        finally
+        {
+            ctx.Uncomputed = null;
+        }
+        CheckSupported(SchemaAnalysis.Refuse(plan, uncomputed, code, reroutes: true));
         if (keysCurrent)
         {
             await ctx.Session.Content.SetSortKeysMarkerAsync(DocumentSortKeys.MarkerFor(code), ct).ConfigureAwait(false);

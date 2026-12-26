@@ -184,20 +184,20 @@ public sealed class TypingRuleTests
             using Aronia;
             public sealed partial class SampleModel : IContentModel;
             [Site("main", "en")] public sealed partial class MainSite : ISite;
-            public enum Mood { True, False, Null }
+            public enum Mood { New, Delete, Function }
             public sealed record Class { public string? Text { get; init; } }
             [Entry("article")]
             public sealed partial record Article : IEntry
             {
                 [Title] public required string Heading { get; init; }
                 public string? @class { get; init; }
-                public Mood Mood { get; init; } = Mood.True;
+                public Mood Mood { get; init; } = Mood.New;
                 public Class? Extra { get; init; }
             }
             """);
         var code = TypeScriptGenerator.Generate(ManifestLoader.Parse(manifest, "test"));
         Assert.Contains("export interface Class {", code, StringComparison.Ordinal);
-        Assert.Contains("export type Mood = \"true\" | \"false\" | \"null\";", code, StringComparison.Ordinal);
+        Assert.Contains("export type Mood = \"new\" | \"delete\" | \"function\";", code, StringComparison.Ordinal);
         Assert.Contains("class: string | null;", code, StringComparison.Ordinal);
     }
 

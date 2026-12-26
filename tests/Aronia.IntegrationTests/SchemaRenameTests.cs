@@ -21,7 +21,7 @@ internal sealed class EditedModel : IContentModel
     public static ContentModel Model => Current.Value ?? TestModel.TestModel.Model;
 
     /// <summary>The model hosts the running test starts from now on have.</summary>
-    public static void Use(Action<JsonObject> edit)
+    public static void Use(Action<JsonObject> edit, params IContentTypeInfo[] replaced)
     {
         var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
         edit(manifest);
@@ -31,7 +31,8 @@ internal sealed class EditedModel : IContentModel
         var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));
         manifest["hash"] = hash;
         var keys = types.Select(t => (string)t["key"]!).ToHashSet(StringComparer.Ordinal);
-        Current.Value = new ContentModel(manifest.ToJsonString(), hash, [.. TestModel.TestModel.Model.Types.Where(t => keys.Contains(t.Key))], TestModel.TestModel.Model.Sites);
+        Current.Value = new ContentModel(manifest.ToJsonString(), hash,
+            [.. TestModel.TestModel.Model.Types.Where(t => keys.Contains(t.Key)).Select(t => replaced.FirstOrDefault(r => r.Key == t.Key) ?? t)], TestModel.TestModel.Model.Sites);
     }
 
     /// <summary>A host on the model, serving its sites as the edited manifest declares them (a path's locale follows its strategy and locales).</summary>

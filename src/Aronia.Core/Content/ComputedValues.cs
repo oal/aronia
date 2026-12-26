@@ -53,6 +53,43 @@ public static class ComputedValues
         {
             return null;
         }
+        var values = Compute(type, info, fields, out var failure);
+        return failure is null ? values : throw Refusal(type, failure, entry, locale);
+    }
+
+    /// <summary>
+    /// <see cref="Published"/> where a plan projects published values again, or a version overlay builds earlier ones for comparing a changeset, which
+    /// nobody can change first (#407): when a value the model's rules refuse since, or can't read (a member that is gone, a missing required one, in a
+    /// retired field too), keeps them from being computed they are null, until the entry is published again. A getter that fails on anything else still throws.
+    /// </summary>
+    public static JsonObject? Projected(SchemaRegistry registry, ContentTypeSchema type, JsonObject fields, Guid entry, string locale)
+    {
+        var values = TryProject(registry, type, fields, out var failure);
+        return failure is null ? values : throw Refusal(type, failure, entry, locale);
+    }
+
+    /// <summary><see cref="Projected"/>, with what it would throw about left in <paramref name="failure"/>.</summary>
+    internal static JsonObject? TryProject(SchemaRegistry registry, ContentTypeSchema type, JsonObject fields, out Failure? failure)
+    {
+        failure = null;
+        if (type.Computed.Count == 0 || Info(registry, type) is not { } info)
+        {
+            return null;
+        }
+        var values = Compute(type, info, fields, out var thrown);
+        if (thrown is not null && FieldValues.Check(type, fields, registry.Schema, patterns: null).Count == 0 && Reads(info, fields))
+        {
+            failure = thrown;
+        }
+        return values;
+    }
+
+    /// <summary>A computation that threw: the fields whose getters did (all of the type's when that can't be told), and what the first threw.</summary>
+    internal sealed record Failure(IReadOnlyList<string> Fields, Exception Exception);
+
+    private static JsonObject? Compute(ContentTypeSchema type, IContentTypeInfo info, JsonObject fields, out Failure? failure)
+    {
+        failure = null;
         try
         {
             // Publishing has refused a value missing from a field that is written in the parts it publishes, so what is missing is in a
@@ -65,29 +102,19 @@ public static class ComputedValues
         }
         catch (Exception ex)
         {
-            var variant = type.HasVariants ? locale : null;
-            throw Fail.Validation(ValidationReason.FieldInvalid, "A computed field couldn't be computed",
-                $"'{type.Key}' couldn't compute {string.Join(", ", type.Computed.Select(c => $"'{c.Key}'"))} of '{entry}'{(variant is null ? "" : $" in '{variant}'")}: {ex.Message}",
-                "Check the fields it is computed from, or the computed property in the model (a value missing from a retired field reads as null there).",
-                [.. type.Computed.Select(c => new ProblemError("/fields/" + c.Key, "fieldInvalid", NotComputed) { Entry = entry, Locale = variant })]);
+            var thrown = ComputedFailure.Fields(ex);
+            failure = new Failure([.. type.Computed.Select(c => c.Key).Where(k => thrown.Count == 0 || thrown.Contains(k))], ex);
+            return null;
         }
     }
 
-    /// <summary>
-    /// <see cref="Published"/> where a plan projects published values again, or a version overlay builds earlier ones for comparing a changeset, which
-    /// nobody can change first (#407): when a value the model's rules refuse since, or can't read (a member that is gone, a missing required one, in a
-    /// retired field too), keeps them from being computed they are null, until the entry is published again. A getter that fails on anything else still throws.
-    /// </summary>
-    public static JsonObject? Projected(SchemaRegistry registry, ContentTypeSchema type, JsonObject fields, Guid entry, string locale)
+    private static ProblemException Refusal(ContentTypeSchema type, Failure failure, Guid entry, string locale)
     {
-        try
-        {
-            return Published(registry, type, fields, entry, locale);
-        }
-        catch (ProblemException) when (FieldValues.Check(type, fields, registry.Schema, patterns: null).Count > 0 || !Reads(Info(registry, type)!, fields))
-        {
-            return null;
-        }
+        var variant = type.HasVariants ? locale : null;
+        return Fail.Validation(ValidationReason.FieldInvalid, "A computed field couldn't be computed",
+            $"'{type.Key}' couldn't compute {string.Join(", ", failure.Fields.Select(f => $"'{f}'"))} of '{entry}'{(variant is null ? "" : $" in '{variant}'")}: {failure.Exception.Message}",
+            "Check the fields it is computed from, or the computed property in the model (a value missing from a retired field reads as null there).",
+            [.. failure.Fields.Select(f => new ProblemError("/fields/" + f, "fieldInvalid", NotComputed) { Entry = entry, Locale = variant })]);
     }
 
     /// <summary>Whether the fields can be read as the C# type as they are, with nothing missing or removed read as null.</summary>

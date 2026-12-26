@@ -457,7 +457,16 @@ export default function RichTextEditor(p: FieldEditorProps) {
         ) : null}
         <EditorContent editor={editor} className="rt-content" />
         {p.readOnly ? null : (
-          <p className="rt-hint" id={hintId}>
+          <p
+            className="rt-hint"
+            id={hintId}
+            // Its room is there while its text doesn't show, and looks like the end of the text: a click there writes on.
+            onMouseDown={(e) => {
+              if (e.button !== 0 || editor.isFocused) return;
+              e.preventDefault();
+              editor.commands.focus("end");
+            }}
+          >
             {markdownHint(allowed, i18n)}
           </p>
         )}

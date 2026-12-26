@@ -102,9 +102,11 @@ public sealed class ModelGenerator : IIncrementalGenerator
         }
 
         // Whatever else is wrong with the model: a partial property without its getter would be one error more for each.
-        foreach (var type in types.Where(t => t.Computed.Any(c => c.GuardedType is not null)))
+        var guarded = types.Where(t => t.Computed.Any(c => c.GuardedType is not null)).ToList();
+        var guardedFiles = CSharpNames.FileNames(guarded.Select(t => (t.FullName, CSharpNames.FileName(t.FullName))));
+        foreach (var type in guarded)
         {
-            context.AddSource($"{CSharpNames.FileName(type.FullName)}.Computed.g.cs", EmitGuarded(type));
+            context.AddSource($"{guardedFiles[type.FullName]}.Computed.g.cs", EmitGuarded(type));
         }
 
         foreach (var group in types.GroupBy(t => t.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
@@ -125,9 +127,11 @@ public sealed class ModelGenerator : IIncrementalGenerator
             hasErrors = true;
         }
 
-        foreach (var site in sites.Where(s => !s.HasErrors))
+        var written = sites.Where(s => !s.HasErrors).ToList();
+        var siteFiles = CSharpNames.FileNames(written.Select(s => (s.Namespace + "." + s.ClassName, s.ClassName)));
+        foreach (var site in written)
         {
-            context.AddSource($"{site.ClassName}.Site.g.cs", EmitSite(site));
+            context.AddSource($"{siteFiles[site.Namespace + "." + site.ClassName]}.Site.g.cs", EmitSite(site));
         }
 
         if (markers.Count > 1)
@@ -700,6 +704,12 @@ public sealed class ModelGenerator : IIncrementalGenerator
                 return objects.FirstOrDefault(o => o.Name == error.Owner)?.Location;
             case "enum":
                 return enums.FirstOrDefault(e => e.Name == error.Owner)?.Location;
+            case "member":
+            {
+                var dot = error.Owner.LastIndexOf('.');
+                var owner = enums.FirstOrDefault(e => e.Name == error.Owner.Substring(0, dot));
+                return owner?.Members.FirstOrDefault(m => m.Key == error.Owner.Substring(dot + 1))?.Location ?? owner?.Location;
+            }
             case "interface":
                 return types.SelectMany(t => t.Fields).FirstOrDefault(f => f.Interface is { } i && (i == error.Owner || i.EndsWith("." + error.Owner, StringComparison.Ordinal)))?.Location;
             default:
@@ -845,16 +855,30 @@ public sealed class ModelGenerator : IIncrementalGenerator
     {
         private readonly Dictionary<string, EnumModel> _enums = enums.ToDictionary(e => e.FullName, StringComparer.Ordinal);
 
-        /// <summary>The computed properties of an entry type, evaluated from an instance.</summary>
+        /// <summary>
+        /// The computed properties of an entry type, evaluated from an instance. Each on its own, so that a failure says which getters threw
+        /// (<c>ComputedFailure</c>).
+        /// </summary>
         public void EmitComputed(StringBuilder sb, string name, string fullName, IReadOnlyList<FieldModel> computed)
         {
-            sb.Append("    private static global::System.Text.Json.Nodes.JsonObject ").Append(name).Append("Computed(").Append(fullName).Append(" value) => new()\n");
+            const string Failure = "global::Aronia.Serialization.ComputedFailure";
+            sb.Append("    private static global::System.Text.Json.Nodes.JsonObject ").Append(name).Append("Computed(").Append(fullName).Append(" value)\n");
             sb.Append("    {\n");
+            sb.Append("        var computed = new global::System.Text.Json.Nodes.JsonObject();\n");
+            sb.Append("        global::System.Exception? failure = null;\n");
             foreach (var field in computed)
             {
-                sb.Append("        [").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + CSharpNames.Identifier(field.PropertyName))).Append(",\n");
+                sb.Append("        try\n        {\n");
+                sb.Append("            computed[").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + CSharpNames.Identifier(field.PropertyName))).Append(";\n");
+                sb.Append("        }\n        catch (global::System.Exception exception)\n        {\n");
+                sb.Append("            failure = ").Append(Failure).Append(".Add(failure, exception, ").Append(Literal(field.Key)).Append(");\n");
+                sb.Append("        }\n");
             }
-            sb.Append("    };\n");
+            sb.Append("        if (failure is not null)\n        {\n");
+            sb.Append("            ").Append(Failure).Append(".Throw(failure);\n");
+            sb.Append("        }\n");
+            sb.Append("        return computed;\n");
+            sb.Append("    }\n");
         }
 
         /// <summary>An enum's conversions to and from its member keys, without reflection.</summary>
