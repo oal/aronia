@@ -623,7 +623,8 @@ comes due.
   the changeset moved elsewhere no longer counts, though its draft was written under it. The removal takes the placement lock under the
   page in the changeset first, as a create under it does before it reads its parent, so the two take turns: a create
   that waited finds its parent gone (`not_found`). Only pages created in the
-  changeset can be under one, since moving an existing page there is refused (`notAllowedChild`). In that changeset
+  changeset can be under one, since moving an existing page there is refused (`notAllowedChild`). A page already under
+  it can be put in another order there (`after`, `before`), since its parent stays. In that changeset
   the refusal says the new parent was created there and isn't published yet, and gives the way forward: publish it
   first, or create the page under it in this changeset. A move in another changeset, or without one, answers as a
   parent id that doesn't exist does, so it doesn't say which changeset holds the page.

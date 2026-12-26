@@ -373,10 +373,11 @@ internal static class Publisher
     /// a parent under the page only by its drafted place is in its subtree too. With <paramref name="layerParents"/> (a move
     /// recorded in a changeset: where the changeset's own moves and creates put pages), those come first, so a move under a
     /// page the changeset has already put below this one is a cycle too. <paramref name="layer"/> is the changeset the move is
-    /// recorded in or published from.
+    /// recorded in or published from. A parent created in that changeset takes no page from elsewhere; with
+    /// <paramref name="toAnotherParent"/> false the page is under it already and only its order changes.
     /// </summary>
     public static async ValueTask CheckMoveAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct, bool drafted = false,
-        IReadOnlyDictionary<Guid, Guid?>? layerParents = null, Guid? layer = null)
+        IReadOnlyDictionary<Guid, Guid?>? layerParents = null, Guid? layer = null, bool toAnotherParent = true)
     {
         var entry = after.Entry;
         if (!after.Type.IsTreePage)
@@ -424,7 +425,7 @@ internal static class Publisher
             }
             ancestors.Add(id);
         }
-        if (createdHere)
+        if (createdHere && toAnotherParent)
         {
             throw Fail.Validation(ValidationReason.NotAllowedChild, "The parent can't hold this page",
                 $"The new parent '{parentId}' was created in this changeset and isn't published yet, so pages can't be moved under it.",
