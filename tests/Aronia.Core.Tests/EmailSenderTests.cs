@@ -72,8 +72,14 @@ public sealed class EmailSenderTests
     [InlineData("Ola@Example.COM", true)]
     [InlineData("kari.nordmann+news@mail.example.org", true)]
     [InlineData("o_la@example.com", true)]
-    [InlineData("üser@example.com", true)]
+    [InlineData("üser@example.com", false)]
+    [InlineData("\U00010428ser@example.com", false)]
     [InlineData("a@exämple.com", true)]
+    [InlineData("a@\U00010428xample.com", true)]
+    [InlineData("a@c\u037ad.e", false)]
+    [InlineData("a@c\uFC5Ed.e", false)]
+    [InlineData("a@c\uFC5Fd.e", false)]
+    [InlineData("a@c\uFC60d.e", false)]
     [InlineData("", false)]
     [InlineData(" ", false)]
     [InlineData(" ola@example.com", false)]
@@ -141,13 +147,20 @@ public sealed class EmailSenderTests
     }
 
     [Theory]
-    [InlineData("\U00010428ser@example.com")]
-    [InlineData("a@\U00010428xample.com")]
-    public void Reply_to_accepts_letters_outside_the_basic_plane(string address)
+    [InlineData("\U00010428ser@example.com", false)]
+    [InlineData("a@\U00010428xample.com", true)]
+    [InlineData("üser@example.com", false)]
+    [InlineData("a@exämple.com", true)]
+    public void Reply_to_uses_runes_and_allows_letters_outside_ascii_only_in_the_domain(string address, bool valid)
     {
-        Assert.True(EmailMessage.IsValidReplyTo(address));
-        var message = new EmailMessage("ola@example.com", "Subject", "Text") { ReplyTo = address };
-        Assert.Equal(address, message.ReplyTo);
+        Assert.Equal(valid, EmailMessage.IsValidReplyTo(address));
+        if (valid)
+        {
+            var message = new EmailMessage("ola@example.com", "Subject", "Text") { ReplyTo = address };
+            Assert.Equal(address, message.ReplyTo);
+            return;
+        }
+        Assert.Throws<ArgumentException>(() => new EmailMessage("ola@example.com", "Subject", "Text") { ReplyTo = address });
     }
 
     [Fact]
@@ -179,6 +192,9 @@ public sealed class EmailSenderTests
             var logger = new Captured();
             var sender = new DevelopmentEmailSender(new EmailOptions { Directory = directory.FullName }, TimeProvider.System, logger);
             var message = new EmailMessage("ola@example.com", "Contact form", "secret-answer-text") { Private = true };
+            Assert.DoesNotContain("secret-answer-text", message.ToString(), StringComparison.Ordinal);
+            Assert.Contains("ola@example.com", message.ToString(), StringComparison.Ordinal);
+            Assert.Contains("secret-answer-text", new EmailMessage("ola@example.com", "Contact form", "secret-answer-text").ToString(), StringComparison.Ordinal);
             await sender.SendAsync(message, Ct);
 
             var log = Assert.Single(logger.Lines);

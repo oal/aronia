@@ -115,6 +115,12 @@ public sealed class SmtpEmailSenderTests
             "\"Ola\" <a@b.c>",
             "\"a\"@b.c",
             "a b@c.d",
+            "üser@example.com",
+            "\U00010428ser@example.com",
+            "a@c\u037ad.e",
+            "a@c\uFC5Ed.e",
+            "a@c\uFC5Fd.e",
+            "a@c\uFC60d.e",
             "",
             new string('a', 300) + "@example.com",
         ];
@@ -127,9 +133,8 @@ public sealed class SmtpEmailSenderTests
         string[] valid =
         [
             "a@b.c",
-            "üser@example.com",
-            "\U00010428ser@example.com",
             "a@exämple.com",
+            "a@\U00010428xample.com",
             new string('a', 200) + "@example.com",
         ];
         var directory = Directory.CreateTempSubdirectory("aronia-email-");
@@ -141,16 +146,10 @@ public sealed class SmtpEmailSenderTests
                 var before = Directory.GetFiles(directory.FullName).ToHashSet(StringComparer.Ordinal);
                 await development.SendAsync(new EmailMessage("ola@example.com", "Hello", "Body") { ReplyTo = address }, Ct);
                 var eml = await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(directory.FullName).Except(before)), Ct);
-                Assert.Contains("Reply-To: ", eml, StringComparison.Ordinal);
+                Assert.Contains($"Reply-To: {address}\r\n", eml, StringComparison.Ordinal);
                 var smtp = await SendSmtpAsync(address);
-                Assert.Contains("Reply-To: ", smtp, StringComparison.Ordinal);
+                Assert.Contains($"Reply-To: {ReplyToWritten(address)}\n", smtp, StringComparison.Ordinal);
             }
-            var emls = Directory.GetFiles(directory.FullName).Select(file => File.ReadAllTextAsync(file, Ct)).ToArray();
-            var texts = await Task.WhenAll(emls);
-            Assert.Contains(texts, text => text.Contains("Reply-To: a@b.c\r\n", StringComparison.Ordinal));
-            Assert.Contains(texts, text => text.Contains("Reply-To: üser@example.com\r\n", StringComparison.Ordinal));
-            Assert.Contains(texts, text => text.Contains("Reply-To: a@exämple.com\r\n", StringComparison.Ordinal));
-            Assert.Contains(texts, text => text.Contains($"Reply-To: {new string('a', 200)}@example.com\r\n", StringComparison.Ordinal));
         }
         finally
         {
@@ -158,8 +157,15 @@ public sealed class SmtpEmailSenderTests
         }
     }
 
+    private static string ReplyToWritten(string address) => address switch
+    {
+        "a@exämple.com" => "a@xn--exmple-cua.com",
+        "a@\U00010428xample.com" => "a@xn--xample-o339a.com",
+        _ => address,
+    };
+
     [Fact]
-    public void Whatever_reply_to_the_rule_accepts_MimeKit_parses()
+    public void Whatever_reply_to_the_rule_accepts_MimeKit_writes_and_reads_back_as_one_mailbox()
     {
         foreach (var address in Enumerable.Range(0, 128).Select(i => (char)i).Append('ü').Append('é').SelectMany(c => new[] { $"a{c}b@c.d", $"a@c{c}d.e" }))
         {
@@ -167,15 +173,35 @@ public sealed class SmtpEmailSenderTests
             {
                 continue;
             }
-            _ = new MailboxAddress("", address);
-            _ = MailboxAddress.Parse(address);
+            AssertOneMailbox(new MailboxAddress("", address));
         }
-        foreach (var address in new[] { "\U00010428ser@example.com", "a@\U00010428xample.com" })
+        foreach (var address in new[] { "a@\U00010428xample.com" })
         {
             Assert.True(EmailMessage.IsValidReplyTo(address));
-            _ = new MailboxAddress("", address);
-            _ = MailboxAddress.Parse(address);
+            AssertOneMailbox(new MailboxAddress("", address));
         }
+        foreach (var address in new[] { "a@c\u037ad.e", "a@c\uFC5Ed.e", "a@c\uFC5Fd.e", "a@c\uFC60d.e" })
+        {
+            Assert.False(EmailMessage.IsValidReplyTo(address));
+        }
+    }
+
+    private static void AssertOneMailbox(MailboxAddress expected)
+    {
+        var mime = new MimeMessage();
+        mime.From.Add(new MailboxAddress("Aronia", "no-reply@example.com"));
+        mime.To.Add(new MailboxAddress("", "ola@example.com"));
+        mime.ReplyTo.Add(expected);
+        mime.Subject = "Hello";
+        mime.Body = new TextPart("plain") { Text = "Body" };
+        using var stream = new MemoryStream();
+        mime.WriteTo(stream, default);
+        stream.Position = 0;
+        var loaded = MimeMessage.Load(stream);
+        Assert.Single(loaded.ReplyTo);
+        var mailbox = Assert.Single(loaded.ReplyTo.Mailboxes);
+        Assert.Equal(expected.Address, mailbox.Address);
+        Assert.Equal(expected.Name, mailbox.Name);
     }
 
     private sealed class SilentLogger : Microsoft.Extensions.Logging.ILogger<DevelopmentEmailSender>

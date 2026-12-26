@@ -39,6 +39,21 @@ public sealed record EmailMessage
     /// <summary>Whether an address can be set as <see cref="ReplyTo"/>: null, or exactly one plain address with no display name or list.</summary>
     public static bool IsValidReplyTo(string? address) => address is null || IsPlainAddress(address);
 
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("To = ").Append(To);
+        builder.Append(", Subject = ").Append(Subject);
+        if (!Private)
+        {
+            builder.Append(", Text = ").Append(Text);
+        }
+        builder.Append(", ToName = ").Append(ToName);
+        builder.Append(", ReplyTo = ").Append(ReplyTo);
+        builder.Append(", Language = ").Append(Language);
+        builder.Append(", Private = ").Append(Private);
+        return true;
+    }
+
     private static bool IsHeaderBreak(char c) => char.IsControl(c) || c is '\u2028' or '\u2029';
 
     private static string Check(string? value, string property) =>
@@ -62,13 +77,14 @@ public sealed record EmailMessage
     }
 
     /// <summary>
-    /// Exactly one plain address (<c>name@example.com</c>): one <c>@</c>, no surrounding space, display name or list,
-    /// a dotted domain, and only characters a mail parser reads as an <c>addr-spec</c>. Letters outside ASCII are allowed.
+    /// Exactly one plain address (<c>name@example.com</c>): one <c>@</c>, no display name or list, a dotted domain,
+    /// and only characters a mail parser reads as an <c>addr-spec</c>. The local part is ASCII, since it is sent as
+    /// written without SMTPUTF8. The domain may have letters outside ASCII, which are written as punycode, unless its
+    /// compatibility normal form has whitespace, which would make the header more than one address.
     /// </summary>
     private static bool IsPlainAddress(string? email)
     {
-        if (email is not { Length: > 2 and <= 254 }
-            || email.EnumerateRunes().Any(r => Rune.IsWhiteSpace(r) || Rune.IsControl(r) || r.Value is 0x2028 or 0x2029))
+        if (email is not { Length: > 2 and <= 254 })
         {
             return false;
         }
@@ -85,19 +101,12 @@ public sealed record EmailMessage
         }
         foreach (var rune in local.EnumerateRunes())
         {
-            if (rune.Value == '.')
+            if (rune.Value > 0x7F)
             {
-                continue;
+                return false;
             }
-            if (rune.Value <= 0x7F)
-            {
-                var c = (char)rune.Value;
-                if (!(char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-/=?^_`{|}~".Contains(c)))
-                {
-                    return false;
-                }
-            }
-            else if (!IsLetterOrDigitOrMark(rune))
+            var c = (char)rune.Value;
+            if (!(char.IsAsciiLetterOrDigit(c) || ".!#$%&'*+-/=?^_`{|}~".Contains(c)))
             {
                 return false;
             }
@@ -129,7 +138,7 @@ public sealed record EmailMessage
                 }
             }
         }
-        return true;
+        return !domain.Normalize(NormalizationForm.FormKC).Any(char.IsWhiteSpace);
     }
 
     private static bool IsLetterOrDigitOrMark(Rune rune) =>
