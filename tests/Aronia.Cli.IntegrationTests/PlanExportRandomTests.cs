@@ -809,7 +809,7 @@ public sealed class PlanExportRandomTests
                     var sections = fields["sections"] is JsonArray current ? (JsonArray)current.DeepClone() : op == 1 ? new JsonArray() : null;
                     if (sections is not null)
                     {
-                        if (op == 1 || ListOp(sections, op, NewSection, Inline))
+                        if (ListOp(sections, op, NewSection, Inline))
                         {
                             return await MutateList(op, sections, id, "sections");
                         }
@@ -822,7 +822,7 @@ public sealed class PlanExportRandomTests
                     var links = fields["links"] is JsonArray current ? (JsonArray)current.DeepClone() : op == 1 ? new JsonArray() : null;
                     if (links is not null)
                     {
-                        if (op == 1 || ListOp(links, op, NewLinkItem))
+                        if (ListOp(links, op, NewLinkItem))
                         {
                             return await MutateList(op, links, id, "links");
                         }
@@ -838,7 +838,7 @@ public sealed class PlanExportRandomTests
                         if (faq?["fields"]?["items"] is JsonArray itemsRaw)
                         {
                             var items = (JsonArray)itemsRaw.DeepClone();
-                            if (op == 1 || ListOp(items, op, NewFaqItem))
+                            if (ListOp(items, op, NewFaqItem))
                             {
                                 faq["fields"]!["items"] = items;
                                 return await MutateList(op, sections, artJson, "sections");
