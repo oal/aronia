@@ -1656,8 +1656,10 @@ opened; the bundle's own files moved to `/admin/static/` so the address is the l
   (`uploadTarget` over `creationTarget`, `model/create.ts`): from a reference field on an entry of a site, that site;
   else the type's only possible site, else the site the switcher is on when it is one of them, else the admin asks.
   The library and the picker ask once for all the files that could go to the same sites (**Site** and **Add _n_
-  files**, above the list), and an upload in an asset field asks under the field. A file that waits for its answer
-  can be cancelled. A type that may be shared is made as before: without a site, except from a reference field on an
+  files**, above the list), and an upload in an asset field asks under the field, naming the file. A file that waits
+  for its answer can be cancelled. A field's question belongs to the value the field had when it asked: choosing
+  another, **Remove**, undo or someone else's save drops the waiting file, and a field open over the full screen asks
+  before closing would lose it. A type that may be shared is made as before: without a site, except from a reference field on an
   entry of a site, whose uploads are that site's. Among asset types of the file's kind, one allowed in the place's
   site comes first. Where the type isn't offered at all (not allowed in the entry's site, or required on a shared
   entry), the core's refusal shows.

@@ -8383,6 +8383,10 @@ a.asset-card:focus-visible {
 .upload-list-title {
   font-size: var(--text-base);
 }
+.upload-site-name {
+  flex-basis: 100%;
+  margin: 0;
+}
 .upload-site {
   display: flex;
   flex-wrap: wrap;

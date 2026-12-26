@@ -70,7 +70,8 @@ export function useUploadQueue({
   const { sites, ready } = useSite();
   const [items, setItems] = useState<UploadItem[]>([]);
   const [announcement, setAnnouncement] = useState("");
-  const waiting = useRef<{ key: string; file: File }[]>([]);
+  // Files to upload, and (with `chosen`) uploaded ones whose site the person has named: both take the same turns.
+  const waiting = useRef<{ key: string; file: File; chosen?: { blob: Parameters<typeof createAssetEntry>[2]; site: string } }[]>([]);
   const running = useRef(0);
   const live = useRef(true);
   // Each running upload's abort, and the files cancelled (so an answer that comes after makes no entry).
@@ -146,8 +147,15 @@ export function useUploadQueue({
     while (running.current < PARALLEL && waiting.current.length > 0) {
       const next = waiting.current.shift()!;
       running.current++;
-      const { key, file } = next;
+      const { key, file, chosen } = next;
       void (async () => {
+        if (chosen) {
+          // `create` shows its own refusals.
+          await create(key, file, chosen.blob, chosen.site);
+          running.current--;
+          pump();
+          return;
+        }
         const controller = new AbortController();
         aborts.current.set(key, controller);
         try {
@@ -174,15 +182,18 @@ export function useUploadQueue({
   /** Makes the entries of files that waited for their site. */
   const answer = useCallback(
     (keys: readonly string[], site: string) => {
-      for (const key of keys) {
+      const answered = keys.flatMap((key) => {
         const waited = asking.current.get(key);
-        if (!waited) continue;
+        if (!waited) return [];
         asking.current.delete(key);
-        update(key, { state: "creating" });
-        void create(key, waited.file, waited.blob, site);
-      }
+        update(key, { state: "waiting" });
+        return [{ key, file: waited.file, chosen: { blob: waited.blob, site } }];
+      });
+      // Ahead of the files still to upload.
+      waiting.current.unshift(...answered);
+      pump();
     },
-    [create, update],
+    [pump, update],
   );
 
   const add = useCallback(
@@ -232,7 +243,20 @@ export function useUploadQueue({
 }
 
 /** The question an upload asks when its asset type may belong to several sites: which one, for `count` files. */
-export function SiteQuestion({ possibleSites, count, onAnswer }: { possibleSites: readonly string[]; count: number; onAnswer: (site: string) => void }) {
+export function SiteQuestion({
+  possibleSites,
+  count,
+  name,
+  onAnswer,
+  onCancel,
+}: {
+  possibleSites: readonly string[];
+  count: number;
+  /** The one file asked about, where nothing else names it. */
+  name?: string;
+  onAnswer: (site: string) => void;
+  onCancel?: () => void;
+}) {
   const i18n = useI18n();
   const { t } = i18n;
   const { sites, site } = useSite();
@@ -240,10 +264,16 @@ export function SiteQuestion({ possibleSites, count, onAnswer }: { possibleSites
   const value = picked ?? (site !== null && possibleSites.includes(site) ? site : possibleSites[0]!);
   return (
     <div className="upload-site" data-testid="upload-site">
+      {name !== undefined ? <p className="upload-site-name">{t("assets.upload.askSite", { name })}</p> : null}
       <SelectField label={t("picker.create.site")} value={value} onChange={setPicked} options={possibleSites.map((id) => ({ id, label: siteLabelOf(sites, id, i18n.lang) }))} />
       <Button size="sm" variant="primary" onPress={() => onAnswer(value)}>
         {t("assets.upload.addFiles", { count })}
       </Button>
+      {onCancel ? (
+        <Button size="sm" variant="quiet" onPress={onCancel} {...(name !== undefined ? { "aria-label": t("assets.upload.cancelOf", { name }) } : {})}>
+          {t("common.cancel")}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -269,6 +299,12 @@ export function UploadList({
 }) {
   const i18n = useI18n();
   const { t } = i18n;
+  // Cancel and an answer take their buttons with them: the focus goes to the list.
+  const list = useRef<HTMLElement>(null);
+  const cancel = (keys?: readonly string[]) => {
+    list.current?.focus();
+    onCancel(keys);
+  };
   if (items.length === 0) return null;
   const refused = items.filter((item) => item.state === "refused").length;
   const done = items.filter((item) => item.state === "done").length;
@@ -283,14 +319,14 @@ export function UploadList({
     questions.set(id, question);
   }
   return (
-    <section className="upload-list" aria-labelledby="upload-list-title" data-testid="upload-list">
+    <section ref={list} tabIndex={-1} className="upload-list" aria-labelledby="upload-list-title" data-testid="upload-list">
       <header className="upload-list-header">
         <h2 id="upload-list-title" className="upload-list-title">
           {items.some((item) => isActive(item.state) && item.state !== "asking") ? t("assets.upload.busy") : t("assets.upload.title")}
         </h2>
         <span className="muted">{t("assets.upload.summary", { done, refused, count: items.length })}</span>
         {cancellable ? (
-          <Button size="sm" variant="quiet" onPress={() => onCancel()} data-testid="upload-cancel-all">
+          <Button size="sm" variant="quiet" onPress={() => cancel()} data-testid="upload-cancel-all">
             {t("assets.upload.cancelAll")}
           </Button>
         ) : null}
@@ -301,7 +337,10 @@ export function UploadList({
         ) : null}
       </header>
       {[...questions].map(([id, question]) => (
-        <SiteQuestion key={id} possibleSites={question.sites} count={question.keys.length} onAnswer={(site) => onAnswer(question.keys, site)} />
+        <SiteQuestion key={id} possibleSites={question.sites} count={question.keys.length} onAnswer={(site) => {
+            list.current?.focus();
+            onAnswer(question.keys, site);
+          }} />
       ))}
       <ul className="upload-items">
         {items.map((item) => (
@@ -341,7 +380,7 @@ export function UploadList({
               {item.state === "cancelled" ? <span className="upload-status muted">{t("assets.upload.cancelled")}</span> : null}
             </div>
             {item.state === "waiting" || item.state === "uploading" || item.state === "asking" ? (
-              <Button size="sm" variant="quiet" onPress={() => onCancel([item.key])} aria-label={t("assets.upload.cancelOf", { name: item.name })} data-testid="upload-cancel">
+              <Button size="sm" variant="quiet" onPress={() => cancel([item.key])} aria-label={t("assets.upload.cancelOf", { name: item.name })} data-testid="upload-cancel">
                 {t("common.cancel")}
               </Button>
             ) : null}

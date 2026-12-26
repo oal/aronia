@@ -343,7 +343,8 @@ function SearchStep({
           items={queue.items}
           busy={queue.busy}
           onClear={queue.clear}
-          onCancel={queue.cancel} onAnswer={queue.answer}
+          onCancel={queue.cancel}
+          onAnswer={queue.answer}
           renderDone={(item) =>
             item.entry ? (
               <Button size="sm" onPress={() => onPick({ id: item.entry!.id, type: item.entry!.type, title: item.entry!.title ?? item.name, status: "unpublished", url: null })}>

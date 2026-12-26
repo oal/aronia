@@ -4,7 +4,7 @@
 // type's own blob. Thumbnails of unpublished files come through the Authoring API (uploads.file) as data URLs, which
 // the page's CSP allows.
 import { useQuery } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { describeProblem } from "../api.js";
 import { AssetThumb, createAssetEntry, useThumbnail } from "../components/assets.js";
 import { uploadTarget } from "../model/create.js";
@@ -423,9 +423,20 @@ export function AssetEditor(p: FieldEditorProps) {
     (key) => ctx.model.types.get(key)?.assetKind !== null,
   );
   const { sites, ready } = useSite();
-  // An uploaded file that waits for the person to say which site its asset belongs to.
-  const [asking, setAsking] = useState<{ name: string; blob: Parameters<typeof createAssetEntry>[2]; sites: readonly string[] } | null>(null);
-  const create = async (name: string, blob: Parameters<typeof createAssetEntry>[2], pickedSite: string | null) => {
+  // An uploaded file that waits for the person to say which site its asset belongs to. It waits for the value the field
+  // had when the question was asked (`was`): any other value, whoever set it, drops it, so an answer never replaces
+  // what the person didn't see then.
+  const [asking, setAsking] = useState<{ name: string; blob: Parameters<typeof createAssetEntry>[2]; sites: readonly string[]; was: string | null } | null>(null);
+  const waiting = asking !== null && asking.was === id && !p.readOnly ? asking : null;
+  useEffect(() => {
+    if (asking !== null && waiting === null) setAsking(null);
+  }, [asking, waiting]);
+  useUnfinished(waiting !== null);
+  const latest = useRef(id);
+  latest.current = id;
+  // Where the focus goes when the question goes away with its buttons.
+  const box = useRef<HTMLDivElement>(null);
+  const create = async (name: string, blob: Parameters<typeof createAssetEntry>[2], pickedSite: string | null, was: string | null = null) => {
     const target = uploadTarget({
       model: ctx.model,
       candidates: assetTypes,
@@ -437,14 +448,17 @@ export function AssetEditor(p: FieldEditorProps) {
     });
     if (!target) throw new Error(t("editor.asset.noType"));
     if (target.ask && pickedSite === null) {
-      setAsking({ name, blob, sites: target.possibleSites });
+      setAsking({ name, blob, sites: target.possibleSites, was: latest.current });
       ctx.announce(t("assets.upload.askSite", { name }));
       return;
     }
     const entry = await createAssetEntry(api, ctx.model, blob, { target, changeset: ctx.changeset });
     ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type: target.type, url: entry.entry.sys.url });
-    p.onChange({ id: entry.entry.id, type: target.type });
-    p.onBlur();
+    // The field may have changed while an answered file's entry was made: the newer value stays.
+    if (pickedSite === null || latest.current === was) {
+      p.onChange({ id: entry.entry.id, type: target.type });
+      p.onBlur();
+    }
     ctx.announce(t("editor.asset.uploaded", { name }));
   };
   const run = async (name: string, work: () => Promise<void>) => {
@@ -468,6 +482,8 @@ export function AssetEditor(p: FieldEditorProps) {
   const name = known?.title ?? file.data?.title ?? file.data?.blob?.name ?? "";
   return (
     <div
+      ref={box}
+      tabIndex={-1}
       className={`asset-editor${p.appearance === "place" ? " asset-editor-place" : ""}${id ? "" : " asset-editor-empty"}`}
       id={p.id}
       aria-describedby={p.describedBy}
@@ -515,6 +531,7 @@ export function AssetEditor(p: FieldEditorProps) {
               size="sm"
               variant="quiet"
               onPress={() => {
+                setAsking(null);
                 p.onChange(null);
                 p.onBlur();
               }}
@@ -524,7 +541,21 @@ export function AssetEditor(p: FieldEditorProps) {
           ) : null}
         </div>
       )}
-      {asking ? <SiteQuestion possibleSites={asking.sites} count={1} onAnswer={(site) => void run(asking.name, () => create(asking.name, asking.blob, site))} /> : null}
+      {waiting ? (
+        <SiteQuestion
+          possibleSites={waiting.sites}
+          count={1}
+          name={waiting.name}
+          onAnswer={(site) => {
+            box.current?.focus();
+            void run(waiting.name, () => create(waiting.name, waiting.blob, site, waiting.was));
+          }}
+          onCancel={() => {
+            box.current?.focus();
+            setAsking(null);
+          }}
+        />
+      ) : null}
       <EntryPicker
         isOpen={open}
         onOpenChange={setOpen}
@@ -535,6 +566,7 @@ export function AssetEditor(p: FieldEditorProps) {
         title={t("editor.asset.pickTitle", { label: p.label })}
         assets={{ site: ctx.site, locale: ctx.locale }}
         onPick={(entry) => {
+          setAsking(null);
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
           p.onChange(stub(entry));
           p.onBlur();
