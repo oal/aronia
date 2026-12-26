@@ -5,6 +5,7 @@ using Aronia.Identity;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Changesets;
+using Aronia.Plans;
 using Aronia.Operations.Tokens;
 using Aronia.TestStorage;
 using Aronia.Storage;
@@ -327,6 +328,177 @@ public sealed class GrantLimitTests
         RefusedFor(await blogger.PostJson($"entries/{site.Post}/move", new JsonObject { ["parent"] = site.About, ["changeset"] = changeset }), site.Post);
         // And into it from outside.
         RefusedFor(await blogger.PostConfirmed($"entries/{site.About}/move", new JsonObject { ["parent"] = site.Blog }), site.About);
+    }
+
+    private const string MainOnly = "main-only@example.com";
+
+    private static async Task<HttpClient> InAsync(AroniaTestHost host, string user, JsonObject grant)
+    {
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = user, ["grants"] = new JsonArray(grant) })).Expect(HttpStatusCode.Created);
+        return host.CreateAuthoringClient(await TokenForAsync(host, user));
+    }
+
+    private sealed record Docs(string Home, string Settings, string Panel);
+
+    private static async Task<Docs> DocsAsync(AroniaTestHost host)
+    {
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "docs"));
+        var settings = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "settings", ["site"] = "docs", ["fields"] = new JsonObject() });
+        var panel = await Entries.CreateAsync(host, Panel("drafted"));
+        var changeset = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Panel("changeset").With("changeset", changeset));
+        return new Docs(home, settings, panel);
+    }
+
+    private static JsonObject Panel(string key, string site = "docs") =>
+        new() { ["type"] = "panel", ["site"] = site, ["fields"] = new JsonObject { ["key"] = key, ["heading"] = "Panel" } };
+
+    /// <summary>What a refusal says, to compare one with another.</summary>
+    private static string Said(Reply reply)
+    {
+        var problem = reply.Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        // A plan names the step by its key or id first.
+        var detail = (string)problem["detail"]!;
+        detail = detail.StartsWith("Step ", StringComparison.Ordinal) ? detail[(detail.IndexOf("): ", StringComparison.Ordinal) + 3)..] : detail;
+        return $"{detail} | {problem["hint"]} | {problem["errors"]?.ToJsonString()}";
+    }
+
+    [Fact]
+    public async Task Every_create_in_a_site_the_actor_may_not_create_in_gets_the_same_refusal()
+    {
+        await using var host = await StartAsync();
+        var docs = await DocsAsync(host);
+        using var person = await InAsync(host, MainOnly, Grant("editor", site: "main"));
+        var mine = (string)(await person.PostJson("changesets", new JsonObject { ["title"] = "Mine" })).Expect(HttpStatusCode.Created).Json["id"]!;
+
+        JsonObject Under(string parent) => Entries.LandingPage("child", site: "docs", parent: parent);
+        JsonObject WithId(string id) => Entries.LandingPage("chosen", site: "docs").With("id", id);
+        var unknown = Guid.CreateVersion7().ToString();
+        var bodies = new Dictionary<string, Func<JsonObject>>
+        {
+            ["a published singleton"] = () => new JsonObject { ["type"] = "settings", ["site"] = "docs" },
+            ["a drafted keyed singleton"] = () => Panel("drafted"),
+            ["a keyed singleton in a changeset"] = () => Panel("changeset"),
+            ["no such singleton"] = () => Panel("none"),
+            ["a parent"] = () => Under(docs.Home),
+            ["a parent that takes no such child"] = () => Under(docs.Settings),
+            ["no such parent"] = () => Under(unknown),
+            ["a taken id"] = () => WithId(docs.Home),
+            ["an id of nothing"] = () => WithId(unknown),
+            ["a plain page"] = () => Entries.LandingPage("plain", site: "docs"),
+        };
+        var said = new Dictionary<string, string>();
+        foreach (var (name, body) in bodies)
+        {
+            foreach (var path in new[] { "entries?dryRun=true", "entries" })
+            {
+                said[$"{name}, {path}, shared"] = Said(await person.PostJson(path, body()));
+                said[$"{name}, {path}, changeset"] = Said(await person.PostJson(path, body().With("changeset", mine)));
+            }
+        }
+        var first = said.Values.First();
+        Assert.All(said, s => Assert.True(s.Value == first, $"{s.Key}: {s.Value} isn't {first}"));
+        Assert.Contains("in the site 'docs'", first, StringComparison.Ordinal);
+
+        // A taken id from another site says so to one who may create in the site named.
+        (await person.PostJson("entries", Entries.LandingPage("taken", site: "main").With("id", docs.Home))).Problem(HttpStatusCode.Conflict, "conflict", "entryExists");
+        // A shared entry has no site: judged as ever, by where it is.
+        Assert.Contains("/entries/", Said(await person.PostJson("entries", Entries.Author("Kari"))), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_grant_that_reaches_a_site_in_part_keeps_its_own_refusals_there()
+    {
+        await using var host = await StartAsync();
+        var docs = await DocsAsync(host);
+        var section = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("section", site: "docs", parent: docs.Home));
+        using var person = await InAsync(host, MainOnly, Grant("editor", site: "docs", subtree: section));
+        using var owner = await InAsync(host, "own-only@example.com", new JsonObject { ["role"] = "editor", ["site"] = "docs", ["ownOnly"] = true });
+
+        (await person.PostJson("entries", Entries.LandingPage("in", site: "docs", parent: section))).Expect(HttpStatusCode.Created);
+        var outside = await person.PostJson("entries", Entries.LandingPage("out", site: "docs", parent: docs.Home));
+        Assert.Contains("/entries/", Said(outside), StringComparison.Ordinal);
+        (await person.PostJson("entries", new JsonObject { ["type"] = "settings", ["site"] = "docs" })).Problem(HttpStatusCode.Conflict, "conflict", "singletonExists");
+        (await person.PostJson("entries", Entries.LandingPage("taken", site: "docs", parent: section).With("id", docs.Home))).Problem(HttpStatusCode.Conflict, "conflict", "entryExists");
+
+        (await owner.PostJson("entries", Entries.LandingPage("own", site: "docs", parent: docs.Home))).Expect(HttpStatusCode.Created);
+        (await owner.PostJson("entries", new JsonObject { ["type"] = "settings", ["site"] = "docs" })).Problem(HttpStatusCode.Conflict, "conflict", "singletonExists");
+    }
+
+    private static JsonObject Plan(JsonArray steps) => new()
+    {
+        ["plan"] = new JsonObject { ["version"] = 1, ["namespace"] = "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", ["changeset"] = new JsonObject { ["title"] = "Planned" }, ["steps"] = steps },
+    };
+
+    private static JsonObject Step(string type, JsonObject? fields = null, string? site = "docs", JsonNode? parent = null, string? id = null, string? mode = null, string? key = null)
+    {
+        var step = new JsonObject { ["create"] = type, ["fields"] = fields ?? new JsonObject { ["slug"] = "planned", ["heading"] = "Planned", ["publishedOn"] = "2027-03-01" } };
+        foreach (var (name, value) in new (string, JsonNode?)[] { ("site", site), ("parent", parent), ("id", id), ("mode", mode), ("key", key) })
+        {
+            if (value is not null)
+            {
+                step[name] = value;
+            }
+        }
+        return step;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_plans_create_in_a_site_the_actor_may_not_create_in_is_refused_before_the_site_is_looked_at(bool inChunks)
+    {
+        await using var host = await StartAsync(inChunks ? new() { ["Aronia:Plans:DryRunStepLimit"] = "1", ["Aronia:Plans:ChunkSize"] = "1" } : null);
+        var docs = await DocsAsync(host);
+        using var person = await InAsync(host, MainOnly, Grant("editor", site: "main"));
+        var unknown = Guid.CreateVersion7().ToString();
+
+        JsonObject Path(string path) => new() { ["path"] = path };
+        JsonObject Key(string key) => new() { ["key"] = key, ["heading"] = "Panel" };
+        var cases = new Dictionary<string, Func<JsonArray>>
+        {
+            ["a singleton"] = () => [Step("settings", new JsonObject(), key: "a")],
+            ["a drafted keyed singleton"] = () => [Step("panel", Key("drafted"), key: "a")],
+            ["a keyed singleton in a changeset"] = () => [Step("panel", Key("changeset"), key: "a")],
+            ["no such singleton"] = () => [Step("panel", Key("none"), key: "a")],
+            ["a parent by path"] = () => [Step("landingPage", parent: Path("/en"), key: "a")],
+            ["no page at the path"] = () => [Step("landingPage", parent: Path("/en/none"), key: "a")],
+            ["a parent by id"] = () => [Step("landingPage", parent: docs.Home, key: "a")],
+            ["no such parent"] = () => [Step("landingPage", parent: unknown, key: "a")],
+            ["a taken id, mode create"] = () => [Step("landingPage", id: docs.Home, mode: "create")],
+            ["a taken id"] = () => [Step("landingPage", id: docs.Home)],
+            ["a taken id of another type"] = () => [Step("landingPage", id: docs.Settings)],
+            ["an id in a changeset"] = () => [Step("panel", Key("changeset"), id: docs.Panel)],
+            ["an id of nothing"] = () => [Step("landingPage", id: unknown)],
+            ["a parent the plan makes"] = () => [Step("landingPage", parent: new JsonObject { ["$key"] = "a" }, key: "b"), Step("landingPage", key: "a")],
+        };
+        var said = new Dictionary<string, string>();
+        foreach (var (name, steps) in cases)
+        {
+            if (!inChunks)
+            {
+                said[name + ", dry"] = Said(await person.PostJson("plans/apply?dryRun=true", Plan(steps())));
+                said[name] = Said(await person.PostJson("plans/apply", Plan(steps())));
+                continue;
+            }
+            // Over the dry run's step limit the plan runs in chunks: a step in the actor's own site first, so the one under test is in a later chunk.
+            JsonArray longer = [Step("landingPage", site: "main"), .. steps().Select(s => s!.DeepClone())];
+            var started = (await person.PostJson("plans/apply", Plan(longer))).Expect(HttpStatusCode.Accepted).Json;
+            await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
+            var run = (await person.GetJson($"runs/{started["run"]!["id"]}")).Expect(HttpStatusCode.OK).Json;
+            Assert.True((string?)run["state"] == "failed", $"{name}: {run.ToJsonString()}");
+            said[name] = run.ToJsonString().Replace("\\u0027", "'", StringComparison.Ordinal);
+        }
+        if (inChunks)
+        {
+            Assert.All(said, s => Assert.True(s.Value.Contains("in the site 'docs'", StringComparison.Ordinal), s.Value));
+        }
+        else
+        {
+            var first = said.Values.First();
+            Assert.All(said, s => Assert.True(s.Value == first, $"{s.Key}: {s.Value} isn't {first}"));
+            Assert.Contains("in the site 'docs'", first, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

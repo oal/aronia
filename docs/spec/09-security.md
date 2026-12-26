@@ -672,6 +672,10 @@ limits narrow the role it gives:
 - **Moves are checked at both ends.** `entries.move`, a create's parent, and a change to a reference that anchors a
   route (an article's category) need the right at the entry's place and at the new one. Descendants come along
   unchecked; they are inside the source already.
+- **A create asks about its site first.** Before `entries.create`, or a plan's create step, looks up anything in the
+  site, one of the actor's grants must give the permission
+  somewhere in that site. Otherwise it is `refused`/`missingPermission` with `/site`, the same for every such create.
+  Limits narrower than a site are judged at the new entry's place, as below. A shared entry has no site.
 - **Changesets.** Each write into a changeset is checked per entry (others may hold entries in it the writer can't
   change). Publishing a changeset needs the right for every entry at its place after the publish
   (`refused`/`missingPermission` naming the entries), and, for an entry it deletes, `content.delete` there too (what

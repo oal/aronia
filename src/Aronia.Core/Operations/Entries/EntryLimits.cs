@@ -127,6 +127,20 @@ internal static class EntryLimits
     }
 
     /// <summary>
+    /// Refuses unless one of the actor's grants gives the permissions somewhere in the site, before a create looks at anything the
+    /// site holds. It doesn't replace <see cref="RequireCreateAsync"/>: a grant narrowed further is judged there. An entry of no
+    /// site is left to that check.
+    /// </summary>
+    public static void RequireSite(OperationContext ctx, string? site, IReadOnlyList<string>? permissions = null)
+    {
+        if (site is not null && !Unlimited(ctx, permissions)
+            && ctx.Policy.AuthorizeSite(ctx.Actor, ctx.Operation, permissions ?? ctx.LimitPermissions, site) is { } refusal)
+        {
+            throw new ProblemException(refusal);
+        }
+    }
+
+    /// <summary>
     /// Refuses unless the actor may create an entry of a type with these first values: a tree page by its parent, an
     /// anchored page by its anchor (a mount's page, or the entry its route reference names), anything else by itself.
     /// </summary>

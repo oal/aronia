@@ -21,6 +21,14 @@ public interface IOperationPolicy
         Access.GrantLimitRules.Decide(actor, operation, permissions, places);
 
     /// <summary>
+    /// Decides whether the actor may use each of <paramref name="permissions"/> anywhere in <paramref name="site"/>, asked before
+    /// a create looks at the site's content. Where each entry is, is still
+    /// decided by <see cref="AuthorizeEntries"/>. The default: a grant giving the permission whose site limit, if any, is this site.
+    /// </summary>
+    Problem? AuthorizeSite(Actor actor, OperationDescriptor operation, IReadOnlyList<string> permissions, string site) =>
+        Access.GrantLimitRules.DecideSite(actor, operation, permissions, site);
+
+    /// <summary>
     /// The input to pass when asking whether an actor may run an operation at all, before any input (<c>access.mine</c>,
     /// <c>changesets.list</c>'s <c>awaitingMyReview</c>): what the operation's scope and permissions allow, without the
     /// permissions a particular input would add.

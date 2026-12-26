@@ -645,6 +645,26 @@ internal static class PlanExecutor
     }
 
     /// <summary>
+    /// What <c>entries.create</c> asks first (<see cref="EntryLimits.RequireSite"/>), for a create step before the plan looks at
+    /// anything for it. A step that upserts an entry the actor reads creates nothing, and one that
+    /// only updates never does.
+    /// </summary>
+    private static async ValueTask RequireStepSiteAsync(OperationContext ctx, PlanStep step, Guid id, CancellationToken ct)
+    {
+        IReadOnlyList<string> permissions = [Operations.Access.Permissions.ContentWrite];
+        if (EntryLimits.Unlimited(ctx, permissions) || Mode(step) == "update")
+        {
+            return;
+        }
+        var row = ctx.PlanEntries?.TryGetRow(id, out var known) == true ? known : await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+        if (row is null || !ctx.Actor.ReadsSite(row.SiteId))
+        {
+            var type = CreateEntryHandler.ResolveType(ctx.Schema, step.Create!);
+            EntryLimits.RequireSite(ctx, CreateEntryHandler.CheckSite(ctx, type, step.Site), permissions);
+        }
+    }
+
+    /// <summary>
     /// The entry a create step (or a <c>$asset</c> value) upserts by id, as the plan's changeset sees it: null when there is
     /// none, so the step creates it. An entry that exists only in another changeset is either left over from one that was
     /// abandoned or published without taking it along (nothing can reach it any more, so it is removed and the step creates
@@ -799,6 +819,7 @@ internal static class PlanExecutor
             var step = plan.Steps[index];
             try
             {
+                await RequireStepSiteAsync(ctx, step, EntryOf(index), ct).ConfigureAwait(false);
                 if (await ExistingAsync(ctx, EntryOf(index), changeset, ct).ConfigureAwait(false) is null)
                 {
                     making.Push((index, new Queue<int>(Dependencies(ctx, step, names, creates))));
