@@ -297,7 +297,7 @@ Delete an entry (entries.delete): it leaves the site and can be restored. Confir
 
 ## `aronia dev`
 
-Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything.
+Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything and waits until it has; a second Ctrl+C ends at once.
 
 | Option | Description |
 |---|---|

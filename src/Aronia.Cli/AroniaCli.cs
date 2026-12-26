@@ -66,6 +66,13 @@ internal static class AroniaCli
             return problem.ExitCode;
         }
         var configuration = new InvocationConfiguration { Output = context.Out, Error = context.Error };
+        if (parse.CommandResult.Command is { Name: "dev" } command && command.Parents.Contains(root))
+        {
+            // Dev's cleanup can take longer than System.CommandLine's two-second termination timeout: wait for it,
+            // print how to end it at once, and end it at once on a second signal.
+            configuration.ProcessTerminationTimeout = null;
+            return await Commands.DevTermination.RunAsync(parse, configuration, context, cancellationToken).ConfigureAwait(false);
+        }
         return await parse.InvokeAsync(configuration, cancellationToken).ConfigureAwait(false);
     }
 

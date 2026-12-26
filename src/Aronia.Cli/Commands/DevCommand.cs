@@ -38,7 +38,7 @@ internal static class DevCommand
         };
         var pgPort = new Option<int?>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage.", HelpName = "port" };
         var command = new Command("dev",
-            "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything.")
+            "Run the project locally without Aspire: Postgres in a container (persistent volume; none for a project with SQLite storage), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything and waits until it has; a second Ctrl+C ends at once.")
         {
             noWeb, noSeed, reset, dryRun, confirm, pgPort,
         };
@@ -883,7 +883,8 @@ internal static class DevCommand
             connection.Client.Token = token;
             var plan = PlanFile.Read(context, seedPlan);
             await PlanAssets.UploadAsync(connection, plan, cancellationToken).ConfigureAwait(false);
-            var applied = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = plan }, new ExecOptions(), cancellationToken).ConfigureAwait(false);
+            var applied = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = plan },
+                new ExecOptions { InterruptiblePrompt = true }, cancellationToken).ConfigureAwait(false);
             var changed = applied.Data?["steps"]?.AsArray().Count(s => (string?)s?["outcome"] != "unchanged") ?? 0;
             log.Note($"Seed: {context.Display(seedPlan)} applied ({changed} step(s) changed{((bool?)applied.Data?["published"] == true ? ", published" : "")})");
             foreach (var warning in applied.Data?["warnings"]?.AsArray() ?? [])

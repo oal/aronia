@@ -317,7 +317,11 @@ As built (M6-B):
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
   and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
   host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
-  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume. Only a dev that passed the
+  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume, and so does SIGTERM. `aronia dev` exits only when
+  that is done, however long it takes, and holds the project's lock until then, so a new `aronia dev` meanwhile is refused.
+  After two seconds it says it is still stopping. A second Ctrl+C (or SIGTERM) ends it at once, and the container may then
+  keep running; one within half a second of the first is taken for the same signal, which `npm run` and the `dotnet` host
+  pass on twice. Only a dev that passed the
   project lock (and, on Postgres, the container's lock) manages the project's Postgres container; a refused dev
   starts, changes and stops nothing. It takes ownership of the container just before it starts or takes over it, so
   Ctrl+C or a timeout while Postgres starts still stops it, and an already running container with no other dev using
