@@ -169,6 +169,12 @@ public sealed record PendingMove(int Page, int Parent) : RouteCommand;
 /// </summary>
 public sealed record PendingLoop(int Page, int Below) : RouteCommand;
 
+/// <summary>
+/// Puts a page under a parent created in the open changeset before or after one of its siblings there, creating such a
+/// parent with two pages under it first when there is none: it always takes effect, and the changeset's tree shows it (#755).
+/// </summary>
+public sealed record PendingReorder(int Page, int Next, bool Before) : RouteCommand;
+
 /// <summary>Changes a page's heading in the open changeset: it is drafted there without moving.</summary>
 public sealed record PendingEdit(int Page) : RouteCommand;
 
@@ -240,6 +246,7 @@ public static class RoutePrograms
         (3, Gen.Select(Page, Slug, Gen.Bool, (p, s, u) => (RouteCommand)new PendingAdd(p, s, u))),
         (2, Gen.Select(Page, Page, (p, q) => (RouteCommand)new PendingMove(p, q))),
         (1, Gen.Select(Page, Page, (p, q) => (RouteCommand)new PendingLoop(p, q))),
+        (2, Gen.Select(Page, Page, Gen.Bool, (p, q, b) => (RouteCommand)new PendingReorder(p, q, b))),
         (2, Page.Select(p => (RouteCommand)new PendingEdit(p))),
         (2, Gen.Select(Page, Gen.Bool, (p, c) => (RouteCommand)new PendingRemove(p, c))),
         (1, Gen.Bool.Select(a => (RouteCommand)new PendingClose(a))),
@@ -1119,6 +1126,9 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
             case PendingMove(var page, var parent):
                 await PendingMoveAsync(Page(page), Page(parent), loop: false);
                 break;
+            case PendingReorder(var page, var next, var before):
+                await PendingReorderAsync(page, next, before);
+                break;
             case PendingLoop(var page, var below):
             {
                 // A landing page (articles take no children) under itself or a page below it in the changeset's tree.
@@ -1640,6 +1650,66 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool 
                 return;
             }
         }
+    }
+
+    /// <summary>A move that only changes a page's place among the pages under a parent created in the open changeset (#755).</summary>
+    private async Task PendingReorderAsync(int page, int next, bool before)
+    {
+        var open = await OpenAsync();
+        var group = await ReorderableAsync(open);
+        if (group.Count < 2)
+        {
+            if (await AddPendingAsync(open, Page(page), "a") is not { } parent)
+            {
+                return;
+            }
+            await AddPendingAsync(open, parent, "b");
+            await AddPendingAsync(open, parent, "c");
+            group = await ReorderableAsync(open);
+            if (group.Count < 2)
+            {
+                return;
+            }
+        }
+        var moving = group[page % group.Count];
+        var target = group.Where(p => p != moving).ElementAt(next % (group.Count - 1));
+        var above = (await LayerTreeAsync(open)).Above(moving)[0];
+        var body = new JsonObject { [before ? "before" : "after"] = target.ToString(), ["changeset"] = open.ToString() };
+        foreach (var path in (string[])[$"entries/{moving}/move?dryRun=true", $"entries/{moving}/move"])
+        {
+            var (status, json, _) = await SendWithTokenAsync(path, (JsonObject)body.DeepClone(), null);
+            Expect(status == HttpStatusCode.OK, $"putting {moving} {(before ? "before" : "after")} {target} under {above} in {open} answered {(int)status}: {json}");
+        }
+        var (read, tree) = await SendAsync(HttpMethod.Get, $"sites/{site}/tree?root={above}&depth=1&limit=200&changeset={open}", null);
+        Expect(read == HttpStatusCode.OK, $"sites.tree answered {(int)read}: {tree}");
+        var shown = tree!["items"]!.AsArray().Where(i => (int)i!["depth"]! == 1).Select(i => Guid.Parse((string)i!["id"]!)).ToList();
+        Expect(shown.IndexOf(moving) == shown.IndexOf(target) + (before ? -1 : 1),
+            $"{moving} was put {(before ? "before" : "after")} {target}, but {open}'s tree shows [{string.Join(", ", shown)}].");
+    }
+
+    /// <summary>The pages under one parent the open changeset created, where it has two or more; else none.</summary>
+    private async Task<List<Guid>> ReorderableAsync(Guid open)
+    {
+        var created = await CreatedInOpenAsync();
+        var tree = await LayerTreeAsync(open);
+        return created.Where(p => tree.Above(p) is [var parent, ..] && created.Contains(parent))
+            .GroupBy(p => tree.Above(p)[0]).Where(g => g.Count() > 1).OrderBy(g => g.Key).FirstOrDefault()?.ToList() ?? [];
+    }
+
+    /// <summary>A page created in the open changeset; null where its parent refuses it (deleted, or a leaf).</summary>
+    private async Task<Guid?> AddPendingAsync(Guid open, Guid parent, string slug)
+    {
+        var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = site, ["changeset"] = open.ToString(), ["parent"] = parent.ToString(),
+            ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = "Pending", ["publishedOn"] = "2027-03-01" },
+        });
+        if ((int)status is >= 400 and < 500 && json?["code"] is not null)
+        {
+            return null;
+        }
+        Expect(status == HttpStatusCode.Created, $"creating a page in {open}: {json}");
+        return Guid.Parse((string)json!["entry"]!["id"]!);
     }
 
     /// <summary>The tree as a changeset has it: each page's parent (its move or create there, else its placement, else its drafted place).</summary>

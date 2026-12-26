@@ -4,9 +4,10 @@ using System.Text.Json.Nodes;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// A move under a page created in the changeset it is recorded in is always refused (<c>notAllowedChild</c>,
+/// A move from elsewhere under a page created in the changeset it is recorded in is refused (<c>notAllowedChild</c>,
 /// docs/spec/03-content-model.md#entries), with a reason and a way forward of its own. Another changeset, or no
-/// changeset, answers as a parent id that doesn't exist does.
+/// changeset, answers as a parent id that doesn't exist does. A move of a page already under it, which changes only the
+/// order, works.
 /// </summary>
 public sealed class MoveUnderCreatedParentTests
 {
@@ -103,4 +104,55 @@ public sealed class MoveUnderCreatedParentTests
         Assert.Equal((string?)missingShared["errors"]![0]!["message"], (string?)shared["errors"]![0]!["message"]);
         Assert.DoesNotContain("changeset", shared.ToJsonString(), StringComparison.OrdinalIgnoreCase);
     }
+
+    [Theory]
+    [InlineData("before")]
+    [InlineData("after")]
+    public async Task Pages_of_a_parent_created_in_the_changeset_are_put_in_another_order_there(string position)
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var changeset = await Cs.CreateAsync(host);
+        var parent = await Entries.CreateAsync(host, Entries.LandingPage("parent", "Parent", "main", root).With("changeset", changeset));
+        var a = await Entries.CreateAsync(host, Entries.LandingPage("a", "A", "main", parent).With("changeset", changeset));
+        var b = await Entries.CreateAsync(host, Entries.LandingPage("b", "B", "main", parent).With("changeset", changeset));
+        var c = await Entries.CreateAsync(host, Entries.LandingPage("c", "C", "main", parent).With("changeset", changeset));
+        var (moving, target) = position == "before" ? (c, a) : (a, c);
+        string[] expected = position == "before" ? [c, a, b] : [b, c, a];
+        var body = new JsonObject { [position] = target, ["changeset"] = changeset };
+
+        (await host.Authoring.PostJson($"entries/{moving}/move?dryRun=true", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK);
+        var moved = (await Routes.MoveAsync(host, moving, (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(parent, (string?)moved["entry"]!["sys"]!["parent"]);
+        Assert.Equal(expected, ChildrenAsync(await host.Authoring.GetJson($"sites/main/tree?root={parent}&depth=1&changeset={changeset}")));
+        // Naming the parent changes nothing about it: the same move again is already done.
+        var again = (await Routes.MoveAsync(host, moving, (JsonObject)body.DeepClone().AsObject().With("parent", parent))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("nothingToMove", (string?)again["warnings"]![0]!["code"]);
+
+        var token = (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["changesets"] = new JsonArray(changeset) }))
+            .Expect(HttpStatusCode.Created).Json["secret"]!.ToString();
+        Assert.Equal(expected, ChildrenAsync(await host.Query.GetJson($"sites/main/tree?root={parent}&depth=1", PreviewTests.With(token))));
+
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal(expected, await Routes.ChildrenInOrderAsync(host, parent));
+        Assert.Equal(expected, ChildrenAsync(await host.Query.GetJson($"sites/main/tree?root={parent}&depth=1")));
+    }
+
+    [Fact]
+    public async Task A_page_that_left_a_parent_created_in_the_changeset_cant_be_moved_back_under_it()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var changeset = await Cs.CreateAsync(host);
+        var parent = await Entries.CreateAsync(host, Entries.LandingPage("parent", "Parent", "main", root).With("changeset", changeset));
+        var child = await Entries.CreateAsync(host, Entries.LandingPage("child", "Child", "main", parent).With("changeset", changeset));
+        (await Routes.MoveAsync(host, child, new JsonObject { ["parent"] = root, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+
+        var problem = (await Routes.MoveAsync(host, child, new JsonObject { ["parent"] = parent, ["changeset"] = changeset }))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "notAllowedChild");
+        Assert.Contains("created in this changeset", (string?)problem["detail"], StringComparison.Ordinal);
+    }
+
+    private static string[] ChildrenAsync(Reply tree) =>
+        [.. tree.Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Where(i => (int)i!["depth"]! == 1).Select(i => (string)i!["id"]!)];
 }

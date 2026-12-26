@@ -515,6 +515,12 @@ public sealed record ExecutionOptions(Actor Actor, bool DryRun = false)
 
     /// <summary>The confirm token from a dry run of the same call.</summary>
     public string? ConfirmToken { get; init; }
+
+    /// <summary>
+    /// For a call that names entries by path: its input as it was sent (<see cref="OperationExecutor.BindAndRunAsync"/>),
+    /// which the idempotency key is compared by instead of the input the paths resolved to.
+    /// </summary>
+    internal string? SentHash { get; init; }
 }
 
 /// <summary>What running an operation gave: the result, and how it came about.</summary>
