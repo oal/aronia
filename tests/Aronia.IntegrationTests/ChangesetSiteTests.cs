@@ -579,7 +579,7 @@ public sealed class ChangesetSiteTests
     }
 
     [Fact]
-    public async Task Sync_leaves_out_a_pending_changeset_it_does_not_see()
+    public async Task Sync_refuses_a_waiting_pending_changeset_it_does_not_see()
     {
         await using var host = await StartAsync(new Dictionary<string, string?>
         {
@@ -606,12 +606,10 @@ public sealed class ChangesetSiteTests
         Assert.Equal(hidden, Assert.Single((await AsAsync(host, lead, new ListSyncSources())).Items, i => i.Name == "prod").PendingChangeset);
 
         var page = new SyncChanges(new SyncEnvironment(environment, "development", "development"), "sha256:x", null, [], "812.2", false);
-        var pushed = await AsAsync(host, main, new SyncPush { Changes = page });
-        Assert.Equal("upToDate", pushed.Step);
-        Assert.Null(pushed.Changeset);
-        var pulled = await AsAsync(host, main, new SyncPull { Source = "prod" });
-        Assert.Equal("upToDate", pulled.Step);
-        Assert.Null(pulled.Changeset);
+        var refusedPush = await Assert.ThrowsAsync<ProblemException>(() => AsAsync(host, main, new SyncPush { Changes = page }));
+        Assert.Equal(("conflict", "syncChangesetWaiting"), (refusedPush.Problem.Code.WireName(), refusedPush.Problem.Reason));
+        var refusedPull = await Assert.ThrowsAsync<ProblemException>(() => AsAsync(host, main, new SyncPull { Source = "prod" }));
+        Assert.Equal(("conflict", "syncChangesetWaiting"), (refusedPull.Problem.Code.WireName(), refusedPull.Problem.Reason));
         Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.sync_sources WHERE pending_changeset = $1", hidden));
     }
 

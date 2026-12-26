@@ -281,6 +281,9 @@ public enum ConflictReason
     /// </summary>
     EntryInAnotherChangeset,
 
+    /// <summary>A sync source's pending changeset is waiting, with entries in sites the actor doesn't read: someone who reads them must publish or abandon it, or sync.</summary>
+    SyncChangesetWaiting,
+
     /// <summary>The event handler is declared by this host, so its cursor stays (M18-A: only one no longer declared is forgotten).</summary>
     HandlerDeclared,
 

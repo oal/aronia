@@ -116,8 +116,8 @@ public sealed record GetSyncChanges : IOperation<SyncChanges>
 [HttpEndpoint("POST", "sync/pull")]
 [OperationExample("Pull from production", """{ "source": "prod" }""")]
 [OperationExample("Pull, scrubbing personal data and taking the source's side of conflicts", """{ "source": "prod", "scrub": true, "theirs": true }""")]
-[OperationReasons(NotFoundReason.SyncSource, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.ConcurrentChange, UnavailableReason.SyncSourceUnavailable,
-    UnavailableReason.RestoredDatabase, ValidationReason.FieldInvalid, RefusedReason.MissingPermission)]
+[OperationReasons(NotFoundReason.SyncSource, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.ConcurrentChange, ConflictReason.SyncChangesetWaiting,
+    UnavailableReason.SyncSourceUnavailable, UnavailableReason.RestoredDatabase, ValidationReason.FieldInvalid, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPull : IOperation<SyncResult>
 {
@@ -138,8 +138,8 @@ public sealed record SyncPull : IOperation<SyncResult>
     Summary = "Receive a page of another environment's change feed (sync.changes) into a sync changeset here, upserting by id (entries changed here since its last push are conflicts unless theirs); with finish, publish the changeset in a development environment, or ask for a review everywhere else (it waits for approval). The environment pushing must be listed in Aronia:Sync:PushFrom here, by name; with none listed only a development environment takes pushes. aronia sync push sends the pages.")]
 [HttpEndpoint("POST", "sync/push")]
 [OperationExample("Finish a push", """{ "changes": { "environment": { "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "name": "development", "kind": "development" }, "schema": "sha256:…", "since": "812.4410", "items": [], "next": "812.4410", "more": false }, "finish": true }""")]
-[OperationReasons(UsageReason.BadInput, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.RevisionMismatch, ValidationReason.FieldInvalid,
-    RefusedReason.MissingPermission, RefusedReason.EnvironmentPolicy, RefusedReason.SyncPushNotAccepted)]
+[OperationReasons(UsageReason.BadInput, ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.RevisionMismatch, ConflictReason.SyncChangesetWaiting,
+    ValidationReason.FieldInvalid, RefusedReason.MissingPermission, RefusedReason.EnvironmentPolicy, RefusedReason.SyncPushNotAccepted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SyncPush : IOperation<SyncResult>, IRequiresPermissions
 {
@@ -293,6 +293,19 @@ internal sealed class GetSyncChangesHandler(SyncOptions options, Hosting.Environ
     }
 }
 
+internal static class SyncPending
+{
+    /// <summary>A source's pending sync changeset that is waiting and in sites the actor doesn't read.</summary>
+    public static ProblemException Unseen() =>
+        Fail.Conflict(ConflictReason.SyncChangesetWaiting,
+            "Another sync changeset is waiting here, with entries in sites you don't read.",
+            "Someone who reads those sites must publish or abandon it, or sync; then sync again.");
+
+    /// <summary>Whether a pending changeset has ended outside sync (published, abandoned or failed), so syncing settles it as bookkeeping.</summary>
+    public static bool Ended(ChangesetRow? changeset) =>
+        changeset is null || changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned or ChangesetStates.Failed;
+}
+
 /// <summary>
 /// What a <c>sync.pull</c> step asks the source for: a page of its change feed after a cursor, or (<see cref="Conflicts"/>)
 /// the entries earlier pulls left as conflicts. Decided from the state kept for the source, by the preparation that asks and
@@ -304,15 +317,26 @@ internal sealed record SyncPullRequest(string? Since, int Limit, bool Scrub, IRe
     public static async ValueTask<SyncPullRequest?> ForAsync(SyncPull op, SyncOptions options, Actor actor, SyncSourceRow? row, IStorageSession session, CancellationToken ct)
     {
         var size = Math.Clamp(options.PageSize, 1, 500);
+        if (row?.PendingChangeset is { } pending)
+        {
+            var changeset = await session.Content.GetChangesetAsync(pending, ct).ConfigureAwait(false);
+            if (!await ChangesetAccess.SeesAsync(session.Content, actor, pending, ct).ConfigureAwait(false))
+            {
+                if (!SyncPending.Ended(changeset))
+                {
+                    throw SyncPending.Unseen();
+                }
+                // An ended changeset is settled as bookkeeping by the handler; this step goes on from the cursor.
+                row = row with { PendingChangeset = null, CaughtUp = false };
+            }
+            else if (op.Reset != true && (row.CaughtUp || changeset is not { State: ChangesetStates.Open }))
+            {
+                return null;
+            }
+        }
         if (op.Reset == true)
         {
             return new SyncPullRequest(null, size, op.Scrub == true, null);
-        }
-        if (row?.PendingChangeset is { } pending
-            && (row.CaughtUp || !await ChangesetAccess.SeesAsync(session.Content, actor, pending, ct).ConfigureAwait(false)
-                || await session.Content.GetChangesetAsync(pending, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open }))
-        {
-            return null;
         }
         var conflicts = op.Theirs == true && row is not null ? await session.Platform.GetSyncConflictsAsync(op.Source, size, ct).ConfigureAwait(false) : [];
         return new SyncPullRequest(row?.Cursor, size, op.Scrub == true, conflicts.Count > 0 ? conflicts : null);
@@ -367,6 +391,10 @@ internal sealed class SyncPullHandler(SyncOptions options) : IOperationHandler<S
         ctx.LeasesExempt = true;
         await ctx.Platform.LockSyncSourceAsync(op.Source, ct).ConfigureAwait(false);
         var row = await ctx.Platform.GetSyncSourceAsync(op.Source, ct).ConfigureAwait(false);
+        // A pending changeset the actor doesn't see must be settled here as bookkeeping (or refused) before this step goes on.
+        var unseenPending = await SyncApplier.SettleUnseenAsync(ctx, row, ct).ConfigureAwait(false);
+        row = unseenPending.Row;
+        var settled = unseenPending.Bases;
         if (await SyncPullRequest.ForAsync(op, options, ctx.Actor, row, ctx.Session, ct).ConfigureAwait(false) is not { } request)
         {
             // The feed was read to its end into the changeset (or it left the open state): this step publishes or waits.
@@ -379,11 +407,12 @@ internal sealed class SyncPullHandler(SyncOptions options) : IOperationHandler<S
             throw new StalePreparationException(Fail.Conflict(ConflictReason.ConcurrentChange, $"Other pulls from '{op.Source}' (or resets) kept going on while this one read the source.",
                 "Pull again: it goes on from the cursor kept now."));
         }
-        IReadOnlyList<(Guid Entry, string Hash)> settled = [];
         if (op.Reset == true)
         {
             // Reading from the start: a changeset a person published or abandoned since is settled first.
-            (row, settled) = await SyncApplier.SettleAsync(ctx, row, ct).ConfigureAwait(false);
+            var resetSettled = await SyncApplier.SettleAsync(ctx, row, ct).ConfigureAwait(false);
+            row = resetSettled.Row;
+            settled = [.. settled, .. resetSettled.Bases];
         }
         var page = pulled.Changes;
         if (request.Conflicts is not null)
@@ -422,10 +451,22 @@ internal sealed class SyncPushHandler(SyncOptions options, Operations.HostInfo? 
         var key = SyncDirections.PushKey(op.Changes.Environment);
         await ctx.Platform.LockSyncSourceAsync(key, ct).ConfigureAwait(false);
         var row = await ctx.Platform.GetSyncSourceAsync(key, ct).ConfigureAwait(false);
-        // A pending changeset the actor doesn't see is not one it can finish, continue, or name in its result.
+        IReadOnlyList<(Guid Entry, string Hash)> unseenBases = [];
         if (row?.PendingChangeset is { } unseenPending && !await ChangesetAccess.SeesAsync(ctx, unseenPending, ct).ConfigureAwait(false))
         {
-            return new SyncResult(key, "upToDate", null, [], [], false) { Cursor = row.Cursor, DryRun = ctx.DryRun };
+            var changeset = await ctx.Content.GetChangesetAsync(unseenPending, ct).ConfigureAwait(false);
+            if (!SyncPending.Ended(changeset))
+            {
+                throw SyncPending.Unseen();
+            }
+            if (op.Finish == true)
+            {
+                // A completed step settles an ended changeset as bookkeeping without naming it.
+                return await SyncApplier.FinishAsync(ctx, row, publish: false, ct).ConfigureAwait(false);
+            }
+            var unseen = await SyncApplier.SettleUnseenAsync(ctx, row, ct).ConfigureAwait(false);
+            row = unseen.Row;
+            unseenBases = unseen.Bases;
         }
         if (op.Finish == true)
         {
@@ -444,8 +485,8 @@ internal sealed class SyncPushHandler(SyncOptions options, Operations.HostInfo? 
             // It still waits for a person.
             return await SyncApplier.FinishAsync(ctx, row, publish: false, ct).ConfigureAwait(false);
         }
-        return await SyncApplier.ApplyPageAsync(ctx, key, SyncDirections.Push, null, row, op.Changes, new SyncApplyOptions(op.Theirs == true, false, op.Reset == true), ct, settled.Bases)
-            .ConfigureAwait(false);
+        return await SyncApplier.ApplyPageAsync(ctx, key, SyncDirections.Push, null, row, op.Changes, new SyncApplyOptions(op.Theirs == true, false, op.Reset == true), ct,
+            [.. settled.Bases, .. unseenBases]).ConfigureAwait(false);
     }
 }
 
@@ -1123,6 +1164,32 @@ internal static class SyncApplier
     }
 
     /// <summary>
+    /// Settles a pending sync changeset that has ended (published, abandoned or failed) but is one the actor doesn't see, as
+    /// the system's own bookkeeping: clears the source's pending changeset, and for a published one records the bases it left
+    /// by reading every site's content, without naming it in any answer. A waiting changeset in sites the actor doesn't read
+    /// is refused (<see cref="SyncPending.Unseen"/>).
+    /// </summary>
+    public static async ValueTask<SyncSettlement> SettleUnseenAsync(OperationContext ctx, SyncSourceRow? row, CancellationToken ct)
+    {
+        if (row?.PendingChangeset is not { } id || await ChangesetAccess.SeesAsync(ctx, id, ct).ConfigureAwait(false))
+        {
+            return new SyncSettlement(row, []);
+        }
+        var changeset = await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false);
+        if (!SyncPending.Ended(changeset))
+        {
+            throw SyncPending.Unseen();
+        }
+        if (changeset is not { State: ChangesetStates.Published } published)
+        {
+            return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false }, []);
+        }
+        using var everySite = ctx.ReadEverySite();
+        var bases = await PublishedBasesAsync(ctx, row.Name, published, ct).ConfigureAwait(false);
+        return new SyncSettlement(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = published.PublishedAt ?? ctx.Now }, bases);
+    }
+
+    /// <summary>
     /// Settles a sync changeset that left the open state outside sync (a person published or abandoned it) before a page is
     /// applied: the source has no pending changeset any more, and a published one's entries' bases are the states it
     /// published (recorded when it went to review, <see cref="PublishedBasesAsync"/>), not their state now, which may hold
@@ -1233,9 +1300,21 @@ internal static class SyncApplier
     /// </summary>
     public static async ValueTask<SyncResult> FinishAsync(OperationContext ctx, SyncSourceRow row, bool publish, CancellationToken ct)
     {
-        if (row.PendingChangeset is not { } id
-            || !await ChangesetAccess.SeesAsync(ctx, id, ct).ConfigureAwait(false)
-            || await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { } changeset)
+        if (row.PendingChangeset is not { } id)
+        {
+            return new SyncResult(row.Name, "upToDate", null, [], [], false) { Cursor = row.Cursor, DryRun = ctx.DryRun };
+        }
+        if (!await ChangesetAccess.SeesAsync(ctx, id, ct).ConfigureAwait(false))
+        {
+            // An ended changeset is settled as bookkeeping with no changeset in the answer; a waiting one is refused.
+            var unseen = await SettleUnseenAsync(ctx, row, ct).ConfigureAwait(false);
+            var settledRow = unseen.Row!;
+            await ctx.Platform.UpsertSyncEntriesAsync(row.Name, unseen.Bases, ctx.Now, ct).ConfigureAwait(false);
+            await ctx.Platform.UpsertSyncSourceAsync(settledRow, ct).ConfigureAwait(false);
+            await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
+            return new SyncResult(row.Name, "upToDate", null, [], [], false) { Cursor = settledRow.Cursor, DryRun = ctx.DryRun };
+        }
+        if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is not { } changeset)
         {
             return new SyncResult(row.Name, "upToDate", null, [], [], false) { Cursor = row.Cursor, DryRun = ctx.DryRun };
         }
