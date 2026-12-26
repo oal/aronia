@@ -754,8 +754,10 @@ transaction: `namespace`, `changeset` (`title`, `description`, or the `id` of an
 the default, `create` or `update`), `set`, `move` (with `parent`, or to the root), `delete` or `unpublish` (a target:
 `{ "$key" }`, `{ "id" }` or an id; `unpublish` with `locale` takes down only that variant, M10-B2); `parent` may also be `{ "path": "/en/news" }`, a published page. A plan's steps find entries and paths in the sites
 the actor reads, as `plans.check` and the other operations do ([09](09-security.md#grant-limits-m21)): an `id` of an entry elsewhere finds none, and a create step with it is refused the taken id as `entries.create` refuses it
-(`conflict`/`entryExists`). A parent path is looked up in the step's `site`, else in the first served site the actor reads.
-A target (`set`, `move`, `delete`, `unpublish`, `parent`, `after`,
+(`conflict`/`entryExists`). A `create` step's parent path is looked up in the step's `site`, else in the first served site the actor reads. A `move`
+step's parent path is looked up in the moved page's own site, since only that site can hold its parent. A `move` step's `site`
+may be left out; an unknown one, or one the actor doesn't read, is refused as a `create` step's is, and one that isn't the
+page's is refused (`usage`/`badInput`, `/steps/{i}/site`). A target (`set`, `move`, `delete`, `unpublish`, `parent`, `after`,
 `before`) is an id or an object, and its `$key`, `id`, `path` and `locale` are texts: a value of another type is refused with a
 pointer to it (`usage`/`badInput`; `plans.check` lists it). A `null` `locale` is one left out. `{ "$key": "…" }`
 anywhere in field values is the id `UUIDv5(namespace, key)`, or the `id` of the create step that gives the key one

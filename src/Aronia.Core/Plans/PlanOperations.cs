@@ -632,7 +632,8 @@ internal static class PlanExecutor
             case "move":
             {
                 var id = Target(step.Move!, idOf);
-                var parent = step.Parent is null ? (Guid?)null : await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false);
+                var site = await MoveSiteAsync(ctx, step, index, id, changeset, ct).ConfigureAwait(false);
+                var parent = step.Parent is null ? (Guid?)null : await ParentAsync(ctx, step, site, idOf, ct).ConfigureAwait(false);
                 var moved = await ctx.StepAsync(new MoveEntryHandler(), new MoveEntry
                 {
                     Entry = new EntryRef(id),
@@ -666,6 +667,39 @@ internal static class PlanExecutor
                 throw Fail.Usage(UsageReason.BadInput, "A step names one of create, set, move, delete or unpublish.");
         }
     }
+
+    /// <summary>
+    /// The site of the page a <c>move</c> step moves, which is where its parent is (null for an entry of no site, which the move
+    /// refuses). A <c>site</c> the step names must be that one.
+    /// </summary>
+    private static async ValueTask<string?> MoveSiteAsync(OperationContext ctx, PlanStep step, int index, Guid id, Guid changeset, CancellationToken ct)
+    {
+        CheckMoveSite(ctx, step.Site);
+        // The plan read the pages its steps name. One it didn't find, or that the actor doesn't read, is loaded for the answer
+        // the move itself would give.
+        if (ctx.PlanEntries?.TryGetSite(id, out var site) != true || !ctx.Actor.ReadsSite(site))
+        {
+            site = (await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, layer: changeset).ConfigureAwait(false)).Entry.SiteId;
+        }
+        if (step.Site is { } named && site is not null && named != site)
+        {
+            throw WrongMoveSite(site, named, $"/steps/{index}/site");
+        }
+        return site;
+    }
+
+    /// <summary>A <c>move</c> step's <c>site</c> is one the host serves and the actor reads.</summary>
+    internal static void CheckMoveSite(OperationContext ctx, string? named)
+    {
+        if (named is not null && (ctx.Registry.FindServedSite(named) is null || !ctx.Actor.ReadsSite(named)))
+        {
+            throw CreateEntryHandler.UnservedSite(ctx, named);
+        }
+    }
+
+    internal static ProblemException WrongMoveSite(string site, string named, string pointer) =>
+        Fail.Usage(UsageReason.BadInput, $"The page is in the site '{site}', not '{named}': a page moves only within its site.", "Leave out 'site'.",
+            [new ProblemError(pointer, "badInput", $"The page is in the site '{site}', not '{named}'")]);
 
     /// <summary>
     /// What <c>entries.create</c> asks first (<see cref="EntryLimits.RequireSite"/>), for a create step before the plan looks at
@@ -746,7 +780,7 @@ internal static class PlanExecutor
     private static async ValueTask<EntryWriteResult> CreateAsync(OperationContext ctx, PlanStep step, Guid id, JsonObject? fields, Guid changeset, Func<string, Guid> idOf,
         CancellationToken ct, bool place = true)
     {
-        var parent = step.Parent is null ? (EntryRef?)null : new EntryRef(await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false));
+        var parent = step.Parent is null ? (EntryRef?)null : new EntryRef(await ParentAsync(ctx, step, step.Site, idOf, ct).ConfigureAwait(false));
         return await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry
         {
             Type = step.Create!,
@@ -1413,15 +1447,15 @@ internal static class PlanExecutor
     };
 
     /// <summary>
-    /// A step's parent: a target, or <c>{ "path": "/en/news" }</c> (a page published at that path in the step's site; with
-    /// a host per locale, in <c>"locale"</c> beside the path, else in the locale that has a page there). Without a <c>site</c>,
-    /// the first served site the actor reads. A site it doesn't read has no pages, as for paths in other operations' input.
+    /// A step's parent: a target, or <c>{ "path": "/en/news" }</c> (a page published at that path in the site given; with
+    /// a host per locale, in <c>"locale"</c> beside the path, else in the locale that has a page there). Without one, as for a
+    /// <c>create</c> step without a <c>site</c>, the first served site the actor reads. A site it doesn't read has no pages, as for paths in other operations' input.
     /// </summary>
-    private static async ValueTask<Guid> ParentAsync(OperationContext ctx, PlanStep step, Func<string, Guid> idOf, CancellationToken ct)
+    private static async ValueTask<Guid> ParentAsync(OperationContext ctx, PlanStep step, string? siteId, Func<string, Guid> idOf, CancellationToken ct)
     {
         if (step.Parent is JsonObject o && (string?)o["path"] is { } path)
         {
-            var site = (step.Site is not null ? ctx.Schema.FindSite(step.Site) : null)
+            var site = (siteId is not null ? ctx.Schema.FindSite(siteId) : null)
                 ?? ctx.Registry.ServedSites.FirstOrDefault(s => ctx.Actor.ReadsSite(s.Id))
                 ?? ctx.Registry.ServedSites.FirstOrDefault() ?? ctx.Schema.Sites[0];
             var normalized = RoutePaths.Normalize(path) ?? path;

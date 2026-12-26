@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Plans;
+using Aronia.Operations.Runs;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -7,10 +10,12 @@ namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// What a plan's steps take as free JSON (docs/spec/08-agents.md#plans): a value of the wrong type is refused with the step
-/// and a pointer to it.
+/// and a pointer to it, and a <c>move</c> step's <c>site</c> is the moved page's.
 /// </summary>
 public sealed class PlanInputTests
 {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
     private static Task<AroniaTestHost> StartAsync(bool inChunks = false) =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
             configuration: inChunks ? new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "1", ["Aronia:Plans:ChunkSize"] = "1" } : null);
@@ -145,5 +150,106 @@ public sealed class PlanInputTests
             Assert.Equal((string?)created.Json["reason"], (string?)reply.Json["reason"]);
         }
         (await host.Authoring.PostJson("plans/check", Plan([step.DeepClone()]))).Expect(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_move_step_looks_its_parent_path_up_in_the_moved_pages_site(bool inChunks)
+    {
+        await using var host = await StartAsync(inChunks);
+        var docsHome = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "docs"));
+        var target = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("target", site: "docs", parent: docsHome));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("page", site: "docs", parent: docsHome));
+        var mainHome = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("only-main", site: "main", parent: mainHome));
+
+        async Task<string> RunAsync(JsonObject step)
+        {
+            JsonArray Steps() => inChunks ? [Page("first-" + Guid.NewGuid().ToString("n")), step.DeepClone()] : [step.DeepClone()];
+            var reply = await host.Authoring.PostJson(inChunks ? "plans/apply" : "plans/apply?dryRun=true", Plan(Steps()));
+            if (!inChunks)
+            {
+                return (int)reply.Status < 300 ? (string)reply.Json["steps"]![0]!["outcome"]! : $"{reply.Json["reason"]} {reply.Json["detail"]}";
+            }
+            if (reply.Status != HttpStatusCode.Accepted)
+            {
+                return $"{reply.Json["reason"]} {reply.Json["detail"]}";
+            }
+            await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
+            var run = (await host.Authoring.GetJson($"runs/{reply.Json["run"]!["id"]}")).Expect(HttpStatusCode.OK).Json;
+            return (string)run["state"]! == "succeeded" ? "succeeded" : $"{run["problem"]!["reason"]} {run["problem"]!["detail"]}";
+        }
+
+        JsonObject Move(string? site, string path) =>
+            new() { ["move"] = page, ["site"] = site, ["parent"] = new JsonObject { ["path"] = path, ["locale"] = "en" } };
+        async Task SaysAsync(JsonObject step, string expected)
+        {
+            var said = await RunAsync(step);
+            Assert.True(said.Contains(expected, StringComparison.Ordinal), $"{step.ToJsonString()}: {said}");
+        }
+
+        // Without a site: the page's own, though main is served first.
+        await SaysAsync(Move(null, "/en/target"), inChunks ? "succeeded" : "moved");
+        await SaysAsync(Move(null, "/en/only-main"), "in 'docs'");
+        // An unknown site, with a path, an id or no parent.
+        foreach (var step in new[]
+        {
+            Move("nope", "/en/target"),
+            new JsonObject { ["move"] = page, ["site"] = "nope", ["parent"] = target },
+            new JsonObject { ["move"] = page, ["site"] = "nope" },
+        })
+        {
+            await SaysAsync(step, "badInput");
+            await SaysAsync(step, "This host doesn't serve a site 'nope'.");
+            var check = (await host.Authoring.PostJson("plans/check", Plan([step.DeepClone()]))).Expect(HttpStatusCode.OK).Json;
+            var problem = Assert.Single(check["problems"]!.AsArray())!;
+            Assert.Equal("/steps/0/site", (string?)problem["path"]);
+            Assert.Equal("This host doesn't serve a site 'nope'.", (string?)problem["message"]);
+        }
+        // A site the host serves that isn't the page's.
+        foreach (var step in new[]
+        {
+            Move("main", "/en/target"),
+            new JsonObject { ["move"] = page, ["site"] = "main", ["parent"] = target },
+            new JsonObject { ["move"] = page, ["site"] = "main" },
+        })
+        {
+            await SaysAsync(step, "The page is in the site 'docs', not 'main'");
+            var check = (await host.Authoring.PostJson("plans/check", Plan([step.DeepClone()]))).Expect(HttpStatusCode.OK).Json;
+            var problem = Assert.Single(check["problems"]!.AsArray())!;
+            Assert.Equal("/steps/0/site", (string?)problem["path"]);
+            Assert.StartsWith("The page is in the site 'docs', not 'main'", (string?)problem["message"], StringComparison.Ordinal);
+        }
+        // The page's own site, named (in chunks it is there already).
+        await SaysAsync(Move("docs", "/en/target"), inChunks ? "succeeded" : "moved");
+    }
+
+    [Fact]
+    public async Task A_move_step_moves_pages_the_plan_and_its_changeset_made()
+    {
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "docs"));
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("target", site: "docs", parent: home));
+        var changeset = await Cs.CreateAsync(host);
+        var drafted = await Entries.CreateAsync(host, Entries.LandingPage("drafted", site: "docs", parent: home).With("changeset", changeset));
+        // A $key parent is a page an earlier apply published.
+        var sections = Plan([Page("section", "docs", home)]);
+        sections["plan"]!["publish"] = true;
+        (await host.Authoring.PostJson("plans/apply", sections)).Expect(HttpStatusCode.OK);
+        var plan = Plan(
+        [
+            Page("made", "docs", home),
+            // Made in this plan, under a $key parent and under a path, without a site.
+            new JsonObject { ["move"] = new JsonObject { ["$key"] = "made" }, ["parent"] = new JsonObject { ["$key"] = "section" } },
+            new JsonObject { ["move"] = new JsonObject { ["$key"] = "made" }, ["parent"] = new JsonObject { ["path"] = "/en/target" } },
+            // Only in the changeset, after the steps before it wrote.
+            new JsonObject { ["move"] = drafted, ["parent"] = new JsonObject { ["path"] = "/en/target" } },
+        ]);
+        plan["plan"]!["changeset"] = new JsonObject { ["title"] = "Mine", ["id"] = changeset };
+
+        var done = (await host.Authoring.PostJson("plans/apply", plan)).Expect(HttpStatusCode.OK).Json;
+
+        Assert.Equal(["created", "moved", "moved", "moved"], done["steps"]!.AsArray().Select(s => (string)s!["outcome"]!));
     }
 }

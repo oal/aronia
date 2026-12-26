@@ -1075,6 +1075,16 @@ internal sealed class PlanChecker
     private async ValueTask CheckMoveAsync(int index, PlanStep step, CancellationToken ct)
     {
         var target = step.Move!;
+        var siteRefused = false;
+        try
+        {
+            PlanExecutor.CheckMoveSite(_ctx, step.Site);
+        }
+        catch (ProblemException ex)
+        {
+            siteRefused = true;
+            AddProblem(index, "/site", ex);
+        }
         var key = KeyOf(target);
         if (key is not null)
         {
@@ -1095,6 +1105,10 @@ internal sealed class PlanChecker
             AddTargetProblem(index, "/move", targetError);
         }
         var info = id is { } knownId ? KnownEntry(knownId) : null;
+        if (!siteRefused && step.Site is { } named && info?.SiteId is { } pageSite && named != pageSite)
+        {
+            AddProblem(index, "/site", PlanExecutor.WrongMoveSite(pageSite, named, $"/steps/{index}/site"));
+        }
         if (info is null && id is { } missingMove && !_heads.ContainsKey(missingMove))
         {
             Add(index, "/move", "not_found", "entry", $"There is no entry '{missingMove}'.");
