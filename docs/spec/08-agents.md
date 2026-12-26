@@ -34,6 +34,11 @@ Aronia enforces every rule in the domain core.
   reach its scripts only as environment variables, quoted (never `${{ inputs.* }}` inside a `run:`, which a crafted
   version could turn into commands run with the release job's `contents: write` token), and every action is pinned by
   commit SHA with its version in a comment (M10-D; the CI workflow too).
+- The `npx` launcher waits for the binary, then exits with its code, or ends by the signal the binary ended by. On Linux
+  and macOS a SIGINT, SIGTERM or SIGHUP sent to the launcher alone is passed on to the binary. One sent to the whole
+  process group, as Ctrl+C in a terminal is, has reached the binary already and isn't sent again (the launcher keeps a
+  `cat` in its group, which only a signal to the group ends, to tell the two apart). Killing the launcher with SIGKILL
+  leaves the binary running.
 - `aronia.json` at the repository root names the project's environments by URL (`local`, `staging`, `prod`). It
   holds no secrets and is committed. `aronia login --env prod` signs in through the browser (PKCE on a loopback
   redirect), or with the device flow on a headless machine. Tokens are kept in the OS keychain (or, without one, in a
