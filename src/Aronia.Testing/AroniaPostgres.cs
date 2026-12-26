@@ -40,7 +40,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
     private static AroniaPostgres? _vector;
 
     private readonly IContainer? _container;
-    private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _templates = new();
+    private readonly ConcurrentDictionary<string, TestDatabase.TemplateEntry> _templates = new();
     private readonly SemaphoreSlim _cloneLock = new(1, 1);
 
     private AroniaPostgres(string adminConnectionString, IContainer? container)
@@ -202,7 +202,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
     /// </summary>
     public async Task<TestDatabase> CreateDatabaseAsync(ContentModel model, Action<AroniaBuilder> configure, CancellationToken cancellationToken = default)
     {
-        var template = await _templates.GetOrAdd(model.ManifestHash, _ => new Lazy<Task<string>>(() => CreateTemplateAsync(model, configure))).Value.ConfigureAwait(false);
+        var template = await TestDatabase.GetOrCreateTemplateAsync(_templates, model.ManifestHash, () => CreateTemplateAsync(model, configure)).ConfigureAwait(false);
         var name = "aronia_test_" + Guid.NewGuid().ToString("N")[..16];
         await _cloneLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -310,6 +310,35 @@ public sealed class TestDatabase : IAsyncDisposable
 
     internal TestDatabase(string name, string connectionString, Action<AroniaBuilder> use, Func<Task> drop) =>
         (Name, ConnectionString, Use, _drop) = (name, connectionString, use, drop);
+
+    /// <summary>Makes and keeps a database template, keyed by model. A failed attempt is removed, and its caller gets the
+    /// failure; whoever waited for another caller's attempt tries again with its own configuration.</summary>
+    internal static async Task<string> GetOrCreateTemplateAsync(
+        ConcurrentDictionary<string, TemplateEntry> templates, string key, Func<Task<string>> create)
+    {
+        while (true)
+        {
+            var mine = new TemplateEntry(create);
+            var entry = templates.GetOrAdd(key, mine);
+            try
+            {
+                return await entry.Template.Value.ConfigureAwait(false);
+            }
+            catch
+            {
+                templates.TryRemove(new KeyValuePair<string, TemplateEntry>(key, entry));
+                if (ReferenceEquals(entry, mine))
+                {
+                    throw;
+                }
+            }
+        }
+    }
+
+    internal sealed class TemplateEntry(Func<Task<string>> create)
+    {
+        public Lazy<Task<string>> Template { get; } = new(create);
+    }
 
     /// <summary>Makes the databases of hosts that name no server, instead of the shared Postgres server (<see cref="AroniaSqlite"/>).</summary>
     internal static Func<ContentModel, Action<AroniaBuilder>, Task<TestDatabase>>? Replacement { get; set; }

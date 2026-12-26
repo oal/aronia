@@ -14,7 +14,7 @@ namespace Aronia.Testing;
 /// </summary>
 public static class AroniaSqlite
 {
-    private static readonly ConcurrentDictionary<string, Lazy<Task<string>>> Templates = new();
+    private static readonly ConcurrentDictionary<string, TestDatabase.TemplateEntry> Templates = new();
     private static readonly Lazy<string> Folder = new(() =>
     {
         var folder = Directory.CreateDirectory(Path.Combine(Parent(), $"aronia-test-{Environment.ProcessId}-{Guid.NewGuid():N}")).FullName;
@@ -47,16 +47,13 @@ public static class AroniaSqlite
 
     private static async Task<TestDatabase> CreateDatabaseAsync(ContentModel model, Action<AroniaBuilder> configure)
     {
-        var template = await Templates.GetOrAdd(model.ManifestHash, _ => new Lazy<Task<string>>(() => CreateTemplateAsync(model, configure))).Value.ConfigureAwait(false);
+        var template = await TestDatabase.GetOrCreateTemplateAsync(Templates, model.ManifestHash, () => CreateTemplateAsync(model, configure)).ConfigureAwait(false);
         var name = "test-" + Guid.NewGuid().ToString("N")[..16];
         var file = Path.Combine(Folder.Value, name + ".db");
         File.Copy(template, file);
         return new TestDatabase(name, ConnectionString(file), cms => cms.UseSqlite(file, o => o.AnyRoles = true), () =>
         {
-            foreach (var suffix in (string[])["", "-wal", "-shm", "-lock"])
-            {
-                File.Delete(file + suffix);
-            }
+            DeleteFiles(file);
             return Task.CompletedTask;
         });
     }
@@ -66,6 +63,8 @@ public static class AroniaSqlite
     private static async Task<string> CreateTemplateAsync(ContentModel model, Action<AroniaBuilder> configure)
     {
         var file = Path.Combine(Folder.Value, $"template-{model.ManifestHash.Replace("sha256:", "", StringComparison.Ordinal)[..16]}.db");
+        // An earlier attempt that failed may have left a half-made file.
+        DeleteFiles(file);
         var services = new ServiceCollection();
         services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
         services.AddAroniaCore(cms =>
@@ -86,5 +85,13 @@ public static class AroniaSqlite
         command.CommandText = "DELETE FROM consumers WHERE name LIKE 'handler:%'";
         await command.ExecuteNonQueryAsync().ConfigureAwait(false);
         return file;
+    }
+
+    private static void DeleteFiles(string file)
+    {
+        foreach (var suffix in (string[])["", "-wal", "-shm", "-lock"])
+        {
+            File.Delete(file + suffix);
+        }
     }
 }
