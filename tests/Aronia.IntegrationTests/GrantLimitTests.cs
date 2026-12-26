@@ -501,6 +501,187 @@ public sealed class GrantLimitTests
         }
     }
 
+    /// <summary>What an answer to a plan or a check says, with each of the ids named put as one.</summary>
+    private static string Answered(Reply reply, params string[] ids) => Normalized(
+        (int)reply.Status < 300
+            ? $"{(int)reply.Status} {string.Join(",", reply.Json["steps"]!.AsArray().Select(s => (string?)s!["outcome"]))}"
+            : ProblemSaid(reply.Json), ids);
+
+    private static string ProblemSaid(JsonNode problem) =>
+        $"{problem["code"]}/{problem["reason"]} {problem["detail"]} | {problem["hint"]} | {problem["errors"]?.ToJsonString()}";
+
+    private static string Normalized(string text, params string[] ids) =>
+        ids.Aggregate(text.Replace("\\u0027", "'", StringComparison.Ordinal), (t, id) => t.Replace(id, "<id>", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Applies the steps as a run, a step a chunk, after one in the actor's own <paramref name="site"/>, so the step under test is
+    /// in a later chunk: what the run says it failed with, or that it succeeded.
+    /// </summary>
+    private static async Task<string> RanAsync(AroniaTestHost host, HttpClient person, string site, JsonObject step, params string[] ids)
+    {
+        var first = Step("landingPage", site: site);
+        first["fields"]!["slug"] = $"first-{Guid.NewGuid():n}";
+        var started = (await person.PostJson("plans/apply", Plan([first, step]))).Expect(HttpStatusCode.Accepted).Json;
+        await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
+        var run = (await person.GetJson($"runs/{started["run"]!["id"]}")).Expect(HttpStatusCode.OK).Json;
+        var said = (string)run["state"]! == "succeeded" ? "succeeded" : ProblemSaid(run["problem"]!);
+        // The run's steps are counted with the one put first.
+        return Normalized(said, ids).Replace("Step 1 (", "Step 0 (", StringComparison.Ordinal);
+    }
+
+    private static Task<AroniaTestHost> StartPlansAsync(bool inChunks, Dictionary<string, string?>? extra = null)
+    {
+        var configuration = new Dictionary<string, string?>(extra ?? []);
+        if (inChunks)
+        {
+            configuration["Aronia:Plans:DryRunStepLimit"] = "1";
+            configuration["Aronia:Plans:ChunkSize"] = "1";
+        }
+        return StartAsync(configuration);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_plans_step_that_names_an_entry_of_a_site_the_actor_doesnt_read_finds_no_entry(bool inChunks)
+    {
+        await using var host = await StartPlansAsync(inChunks);
+        var docs = await DocsAsync(host);
+        var changeset = await Cs.CreateAsync(host);
+        var elsewhere = await Entries.CreateAsync(host, Panel("elsewhere").With("changeset", changeset));
+        using var person = await InAsync(host, MainOnly, Grant("editor", site: "main"));
+        var mine = (string)(await person.PostJson("changesets", new JsonObject { ["title"] = "Mine" })).Expect(HttpStatusCode.Created).Json["id"]!;
+
+        var steps = new Dictionary<string, Func<string, JsonObject>>
+        {
+            ["a set"] = id => new() { ["set"] = id, ["fields"] = new JsonObject { ["heading"] = "No" } },
+            ["a set of nothing"] = id => new() { ["set"] = id },
+            ["a set of visibility"] = id => new() { ["set"] = id, ["visibility"] = new JsonArray("public") },
+            ["a move"] = id => new() { ["move"] = id },
+            ["a delete"] = id => new() { ["delete"] = id },
+            ["an unpublish"] = id => new() { ["unpublish"] = id },
+            ["an update"] = id => Step("landingPage", site: "main", id: id, mode: "update"),
+            ["an update of nothing"] = id => Step("landingPage", new JsonObject(), site: "main", id: id, mode: "update"),
+        };
+        var creates = new Dictionary<string, Func<string, JsonObject>>
+        {
+            ["a create"] = id => Step("landingPage", site: "main", id: id),
+            ["a create of nothing"] = id => Step("landingPage", new JsonObject(), site: "main", id: id),
+            ["a create, mode create"] = id => Step("landingPage", site: "main", id: id, mode: "create"),
+        };
+
+        async Task<string> CheckedAsync(JsonObject step, string id) =>
+            Normalized((await person.PostJson("plans/check", Plan([step]))).Expect(HttpStatusCode.OK).Json.ToJsonString(), id);
+
+        // What a step is answered with, every way it can be applied.
+        async Task<List<(string How, string Said)>> AppliedAsync(Func<string, JsonObject> step, string id)
+        {
+            if (inChunks)
+            {
+                return [("run", await RanAsync(host, person, "main", step(id), id))];
+            }
+            var answers = new List<(string, string)>();
+            foreach (var (how, path, into) in new[] { ("dry run", "plans/apply?dryRun=true", null), ("real", "plans/apply", null), ("in a changeset", "plans/apply", mine) })
+            {
+                var plan = Plan([step(id)]);
+                if (into is not null)
+                {
+                    plan["plan"]!["changeset"] = new JsonObject { ["title"] = "Mine", ["id"] = into };
+                }
+                answers.Add((how, Answered(await person.PostJson(path, plan), id)));
+            }
+            return answers;
+        }
+
+        var wrong = new List<string>();
+        foreach (var hidden in new[] { docs.Home, docs.Settings, docs.Panel, elsewhere })
+        {
+            // As for an id no entry has.
+            foreach (var (name, step) in steps)
+            {
+                var unknown = Guid.CreateVersion7().ToString();
+                var none = await AppliedAsync(step, unknown);
+                wrong.AddRange((await AppliedAsync(step, hidden)).Zip(none).Where(a => a.First.Said != a.Second.Said)
+                    .Select(a => $"{name}, {a.First.How}, {hidden}: {a.First.Said} isn't {a.Second.Said}"));
+            }
+            // A create is one of the taken id, refused as entries.create refuses it, with nothing else about the entry.
+            var refused = (await person.PostJson("entries", Entries.LandingPage("taken", site: "main").With("id", hidden)))
+                .Problem(HttpStatusCode.Conflict, "conflict", "entryExists");
+            var expected = Normalized($"conflict/entryExists Step 0 (create '{hidden}'): {refused["detail"]} | {refused["hint"]} | []", hidden);
+            foreach (var (name, step) in creates)
+            {
+                wrong.AddRange((await AppliedAsync(step, hidden)).Where(a => a.Said != expected)
+                    .Select(a => $"{name}, {a.How}, {hidden}: {a.Said} isn't {expected}"));
+                // plans.check writes nothing, and says of the taken id what it says of one no entry has.
+                var unknown = Guid.CreateVersion7().ToString();
+                var (one, other) = (await CheckedAsync(step(hidden), hidden), await CheckedAsync(step(unknown), unknown));
+                if (one != other)
+                {
+                    wrong.Add($"{name}, check, {hidden}: {one} isn't {other}");
+                }
+            }
+            if (!inChunks)
+            {
+                foreach (var (name, step) in steps)
+                {
+                    var unknown = Guid.CreateVersion7().ToString();
+                    var (one, other) = (await CheckedAsync(step(hidden), hidden), await CheckedAsync(step(unknown), unknown));
+                    if (one != other)
+                    {
+                        wrong.Add($"{name}, check, {hidden}: {one} isn't {other}");
+                    }
+                }
+            }
+        }
+        Assert.True(wrong.Count == 0, string.Join(Environment.NewLine, wrong));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_plans_path_is_looked_up_in_the_sites_the_actor_reads(bool inChunks)
+    {
+        await using var host = await StartPlansAsync(inChunks, new() { ["Aronia:Access:Roles:writer:0"] = "content.write" });
+        var docs = await DocsAsync(host);
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("only-main", site: "main", parent: home));
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("only-docs", site: "docs", parent: docs.Home));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("mine", site: "main", parent: home));
+        using var inMain = await InAsync(host, MainOnly, Grant("editor", site: "main"));
+        // Writes everywhere and reads docs, so nothing asks about the site before the path is looked up.
+        (await host.Authoring.PostJson("users", new JsonObject
+        {
+            ["email"] = "reads-docs@example.com",
+            ["grants"] = new JsonArray(Grant("writer"), Grant("viewer", site: "docs")),
+        })).Expect(HttpStatusCode.Created);
+        using var readsDocs = host.CreateAuthoringClient(await TokenForAsync(host, "reads-docs@example.com"));
+
+        async Task<string[]> SaidAsync(HttpClient person, string own, Func<JsonObject, JsonObject> step, string path)
+        {
+            JsonObject At() => new() { ["path"] = path };
+            string[] said = inChunks
+                ? [await RanAsync(host, person, own, step(At()), page)]
+                :
+                [
+                    Answered(await person.PostJson("plans/apply?dryRun=true", Plan([step(At())])), page),
+                    Answered(await person.PostJson("plans/apply", Plan([step(At())])), page),
+                ];
+            return [.. said.Select(s => s.Replace(path, "<path>", StringComparison.Ordinal))];
+        }
+
+        // A move in a site the actor doesn't read.
+        Func<JsonObject, JsonObject> move = at => new() { ["move"] = page, ["site"] = "docs", ["parent"] = at };
+        var taken = await SaidAsync(inMain, "main", move, "/en/only-docs");
+        Assert.Equal(await SaidAsync(inMain, "main", move, "/en/nowhere"), taken);
+        Assert.All(taken, s => Assert.StartsWith("not_found/route Step 0 (move '<id>'): No page is published at '<path>' in 'docs'.", s, StringComparison.Ordinal));
+
+        // A create that names no site: the path is looked up in the site the actor reads, not in the first the host serves.
+        Func<JsonObject, JsonObject> create = at => Step("landingPage", site: null, parent: at, key: "a");
+        var elsewhere = await SaidAsync(readsDocs, "docs", create, "/only-main");
+        Assert.Equal(await SaidAsync(readsDocs, "docs", create, "/en/nowhere"), elsewhere);
+        Assert.All(elsewhere, s => Assert.True(s.Contains("in 'docs'", StringComparison.Ordinal), s));
+    }
+
     [Fact]
     public async Task A_version_of_a_draft_is_saved_only_where_the_grant_covers_the_parts_it_keeps()
     {

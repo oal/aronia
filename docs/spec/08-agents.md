@@ -752,7 +752,9 @@ var result = await plan.Apply(dryRun: true);   // the same transactional apply, 
 transaction: `namespace`, `changeset` (`title`, `description`, or the `id` of an open changeset to resume), `steps` and
 `publish`. A step is `create` (a type key, with `key`, `id` or both, `site`, `parent`, `locale`, `fields` and `mode`: `upsert`,
 the default, `create` or `update`), `set`, `move` (with `parent`, or to the root), `delete` or `unpublish` (a target:
-`{ "$key" }`, `{ "id" }` or an id; `unpublish` with `locale` takes down only that variant, M10-B2); `parent` may also be `{ "path": "/en/news" }`, a published page. `{ "$key": "…" }`
+`{ "$key" }`, `{ "id" }` or an id; `unpublish` with `locale` takes down only that variant, M10-B2); `parent` may also be `{ "path": "/en/news" }`, a published page. A plan's steps find entries and paths in the sites
+the actor reads, as `plans.check` and the other operations do ([09](09-security.md#grant-limits-m21)): an `id` of an entry elsewhere finds none, and a create step with it is refused the taken id as `entries.create` refuses it
+(`conflict`/`entryExists`). A parent path is looked up in the step's `site`, else in the first served site the actor reads. `{ "$key": "…" }`
 anywhere in field values is the id `UUIDv5(namespace, key)`, or the `id` of the create step that gives the key one
 too (an entry made elsewhere, kept in a seed under a key; one key with two ids is `usage`/`badInput`); `{ "$markdown": "…" }` with inline Markdown goes to the
 rich-text field, which converts it (M5-A), and `{ "$html": "…" }` with inline HTML goes to it too (converted by the
