@@ -291,6 +291,12 @@ phases are built. Each phase covers both storages, the three front ends and the 
 
 Later, when asked for: fully static sites, and checking bots by their operators' published addresses.
 
+## Forms
+
+Planned, not started: an optional package for forms that editors build ([plan](../plans/forms.md)). Two changes in the core come first, both useful without it: content
+types from packages ([ADR 0042](../adr/0042-packages-bring-types-to-the-sites-one-model.md)) and matched lists
+([ADR 0043](../adr/0043-matched-lists-are-kept-alike-not-shared.md)). Publish until ([ADR 0044](../adr/0044-publish-until-belongs-to-the-entry.md)) is beside them.
+
 ## After v1
 
 | After v1 | v1 instead |

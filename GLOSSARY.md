@@ -145,6 +145,14 @@ first publish records it as `firstPublishedAt` and `publishedAt` instead of its 
 really published.
 _Avoid_: Backdate (except as the permission's name), import date
 
+**Publish until**:
+The time at which something published is taken down by itself. It is kept with what is published and stays through later publishes.
+_Avoid_: Expiry date, end date, unpublish schedule
+
+**Matched list**:
+A localized component list whose items are kept the same in every language an entry has, while each language has its own texts.
+_Avoid_: Shared list, synced list
+
 ## Changes
 
 **Changeset**:
@@ -547,6 +555,26 @@ _Avoid_: AI view, AI visibility, crawl, hit
 Something the statistics show that a person can act on, such as a search that finds nothing or an address that doesn't exist, with its count. It can be
 dismissed for a site.
 _Avoid_: Insight, alert, recommendation, issue
+
+## Forms
+
+**Form**:
+An entry that asks a site's visitors for something, such as a contact form. What it asks is its form inputs. The page
+where an editor changes an entry is **the editor's form** wherever the two could be confused.
+_Avoid_: Survey, form type (each form is content, not a type)
+
+**Form input**:
+A component in a form that asks for one thing, such as an email address or a choice.
+_Avoid_: Form field (a field is a value on a content type), question, control, element
+
+**Submission**:
+What one visitor sent with one form, kept for a limited time. It isn't an entry: it has no drafts, versions or
+published state.
+_Avoid_: Response, record, entry (for what a visitor sent)
+
+**Answer**:
+The value a submission holds for one form input.
+_Avoid_: Field value, response
 
 ## The system
 
