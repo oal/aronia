@@ -1753,7 +1753,7 @@ export const en = {
   "handlers.skipTitle": "Move {handler} past the event?",
   "handlers.skipText": { one: "It failed on this {type} event {count} time.", other: "It failed on this {type} event {count} times." },
   "handlers.skipWaitText": "Handling this {type} event waits for another operation.",
-  "handlers.skipWaitFailed": { one: "It has also failed on it {count} time.", other: "It has also failed on it {count} times." },
+  "handlers.skipWaitFailed": { one: "The handler has also failed on it {count} time.", other: "The handler has also failed on it {count} times." },
   "handlers.skipHint": "The event is parked, so it can be replayed later; the handler goes on with the next one.",
   "handlers.skipped": "{handler} moved past the {type} event; it is parked.",
   "handlers.forget": "Forget",

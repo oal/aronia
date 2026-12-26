@@ -1740,7 +1740,7 @@ export const nb: Catalog = {
   "handlers.skipTitle": "Flytte {handler} forbi hendelsen?",
   "handlers.skipText": { one: "Den feilet på denne {type}-hendelsen {count} gang.", other: "Den feilet på denne {type}-hendelsen {count} ganger." },
   "handlers.skipWaitText": "Behandlingen av denne {type}-hendelsen venter på en annen operasjon.",
-  "handlers.skipWaitFailed": { one: "Den har også feilet på den {count} gang.", other: "Den har også feilet på den {count} ganger." },
+  "handlers.skipWaitFailed": { one: "Behandleren har også feilet på den {count} gang.", other: "Behandleren har også feilet på den {count} ganger." },
   "handlers.skipHint": "Hendelsen parkeres, så den kan kjøres på nytt senere; behandleren går videre med den neste.",
   "handlers.skipped": "{handler} gikk forbi {type}-hendelsen; den er parkert.",
   "handlers.forget": "Glem",
