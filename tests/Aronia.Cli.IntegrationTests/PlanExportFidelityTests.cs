@@ -15,6 +15,7 @@ public sealed class PlanExportFidelityTests
 {
     private const string Namespace = "7a1f4c2d-9b3e-4f8a-b6d5-0c1e2f3a4b5c";
     private const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    private const string Png2 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -625,6 +626,31 @@ public sealed class PlanExportFidelityTests
         public static ContentModel Model { get; } = GalleryModel.WithoutExtraList;
     }
 
+    /// <summary>The sample model with a rich-text field on its quote component, so a keyless item can hold Markdown.</summary>
+    private sealed class RichNoteModel : IContentModel
+    {
+        private const string Hash = "sha256:galleryrichnote000000000000";
+
+        public static ContentModel Model { get; } = Make();
+
+        private static ContentModel Make()
+        {
+            var manifest = JsonNode.Parse(ExampleModel.ManifestJson)!.AsObject();
+            var quote = manifest["types"]!.AsArray().Single(t => (string)t!["key"]! == "quote")!;
+            quote["fields"]!.AsArray().Add(new JsonObject
+            {
+                ["key"] = "note", ["kind"] = "richText", ["format"] = null, ["required"] = false, ["nullable"] = false, ["localized"] = false,
+                ["default"] = new JsonObject
+                {
+                    ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 }, ["content"] = new JsonArray(),
+                },
+                ["constraints"] = new JsonObject(), ["builtIn"] = false,
+            });
+            manifest["hash"] = Hash;
+            return new ContentModel(manifest.ToJsonString(), Hash, ExampleModel.Model.Types, ExampleModel.Model.Sites);
+        }
+    }
+
     [Fact]
     public async Task Each_asset_value_in_a_plan_stays_as_its_own_step_wrote_it()
     {
@@ -990,7 +1016,7 @@ public sealed class PlanExportFidelityTests
     }
 
     [Fact]
-    public async Task A_rich_text_written_as_Markdown_gets_the_first_asset_form_for_new_uses()
+    public async Task A_rich_text_written_as_Markdown_stays_Markdown_with_the_asset_id()
     {
         await using var host = await SampleHost.StartAsync<MarkdownGalleryModel>();
         var (cli, folder) = await SessionAsync(host);
@@ -1044,18 +1070,371 @@ public sealed class PlanExportFidelityTests
         var exported = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!.AsObject();
         var exportedFields = exported["steps"]!.AsArray().OfType<JsonObject>()
             .Single(s => (string?)s["create"] == "article" && (string?)s["key"] == "art")["fields"]!;
-        var components = exportedFields["body"]!["content"]!.AsArray().OfType<JsonObject>().Where(n => (string?)n["type"] == "component").ToList();
+        var markdown = (string?)exportedFields["body"]!["$markdown"];
+        Assert.NotNull(markdown);
+        Assert.Contains($"art={assetId}", markdown, StringComparison.Ordinal);
+        Assert.Contains("text=Q1", markdown, StringComparison.Ordinal);
+        Assert.Contains("text=Q2", markdown, StringComparison.Ordinal);
+        Assert.Equal("First", (string?)exportedFields["other"]!["alt"]);
+        Assert.Equal("Base", (string?)exportedFields["hero"]!["alt"]);
+        var beforeArticle = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        var beforeAsset = (await GetAsync(cli, assetId))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(beforeArticle, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+        Assert.Equal(beforeAsset, (await GetAsync(cli, assetId))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Keyless_sections_that_differ_only_in_a_planned_asset_keep_each_ones_value()
+    {
+        await using var host = await SampleHost.StartAsync<GalleryModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        await File.WriteAllBytesAsync(Path.Combine(folder, "files", "two.png"), Convert.FromBase64String(Png2), Ct);
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = Namespace,
+            ["changeset"] = new JsonObject { ["title"] = "Assets" },
+            ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "landingPage", ["key"] = "front", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" } },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "art", ["site"] = "main",
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = "art", ["heading"] = "Art", ["publishedOn"] = "2026-01-02",
+                        ["other"] = new JsonObject { ["$asset"] = "@files/two.png", ["alt"] = "First" },
+                        ["sections"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["type"] = "hero",
+                                ["fields"] = new JsonObject { ["headline"] = "Same", ["art"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "Dot" } },
+                            },
+                            new JsonObject
+                            {
+                                ["type"] = "hero",
+                                ["fields"] = new JsonObject { ["headline"] = "Same", ["art"] = new JsonObject { ["$asset"] = "@files/two.png", ["alt"] = "ItemTwo" } },
+                            }),
+                    },
+                }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        var read = await GetAsync(cli, Id("art"));
+        var sections = (JsonArray)read["fields"]!["sections"]!.DeepClone();
+        sections = new JsonArray(sections[1]!.DeepClone(), sections[0]!.DeepClone());
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["sections"] = sections } }.ToJsonString())).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var exported = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!.AsObject();
+        var exportedFields = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        var exportedSections = exportedFields["sections"]!.AsArray().OfType<JsonObject>().ToList();
+        Assert.Equal("@files/two.png", (string?)exportedSections[0]["fields"]!["art"]!["$asset"]);
+        Assert.Equal("ItemTwo", (string?)exportedSections[0]["fields"]!["art"]!["alt"]);
+        Assert.Equal("@files/dot.png", (string?)exportedSections[1]["fields"]!["art"]!["$asset"]);
+        Assert.Equal("Dot", (string?)exportedSections[1]["fields"]!["art"]!["alt"]);
+        Assert.Equal("@files/two.png", (string?)exportedFields["other"]!["$asset"]);
+        Assert.Equal("First", (string?)exportedFields["other"]!["alt"]);
+
+        var dotId = AssetId(Convert.FromBase64String(Png));
+        var twoId = AssetId(Convert.FromBase64String(Png2));
+        var ids = new[] { Id("art"), dotId, twoId };
+        var before = new List<string>();
+        foreach (var id in ids)
+        {
+            before.Add((await GetAsync(cli, id))["fields"]!.ToJsonString());
+        }
+        (await cli.RunAsync("apply", plan)).Ok();
+        for (var i = 0; i < ids.Length; i++)
+        {
+            Assert.Equal(before[i], (await GetAsync(cli, ids[i]))["fields"]!.ToJsonString());
+        }
+    }
+
+    [Fact]
+    public async Task Keyless_items_that_differ_only_in_markdown_match_by_their_text()
+    {
+        await using var host = await SampleHost.StartAsync<RichNoteModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "a.md"), "Alpha\n", Ct);
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "b.md"), "Beta\n", Ct);
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = Namespace,
+            ["changeset"] = new JsonObject { ["title"] = "Markdown items" },
+            ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "landingPage", ["key"] = "front", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" } },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "art", ["site"] = "main",
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = "art", ["heading"] = "Art", ["publishedOn"] = "2026-01-02",
+                        ["sections"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["type"] = "quote",
+                                ["fields"] = new JsonObject { ["text"] = "Same", ["attribution"] = "By", ["note"] = new JsonObject { ["$markdown"] = "@texts/a.md" } },
+                            },
+                            new JsonObject
+                            {
+                                ["type"] = "quote",
+                                ["fields"] = new JsonObject { ["text"] = "Same", ["attribution"] = "By", ["note"] = new JsonObject { ["$markdown"] = "@texts/b.md" } },
+                            }),
+                    },
+                }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        var read = await GetAsync(cli, Id("art"));
+        var sections = (JsonArray)read["fields"]!["sections"]!.DeepClone();
+        sections = new JsonArray(sections[1]!.DeepClone(), sections[0]!.DeepClone());
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["sections"] = sections } }.ToJsonString())).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var exported = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!.AsObject();
+        var exportedSections = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!["sections"]!.AsArray();
+        Assert.Equal("@texts/b.md", (string?)exportedSections[0]!["fields"]!["note"]!["$markdown"]);
+        Assert.Equal("@texts/a.md", (string?)exportedSections[1]!["fields"]!["note"]!["$markdown"]);
+        Assert.Equal("Alpha\n", await File.ReadAllTextAsync(Path.Combine(folder, "texts", "a.md"), Ct));
+        Assert.Equal("Beta\n", await File.ReadAllTextAsync(Path.Combine(folder, "texts", "b.md"), Ct));
+
+        var before = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(before, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+        await using var empty = await SampleHost.StartAsync<RichNoteModel>();
+        using var other = new CliSession(empty);
+        await other.LoginAsync();
+        (await other.RunAsync("apply", plan)).Ok();
+        Assert.Equal(before, (await GetAsync(other, Id("art")))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Markdown_with_an_asset_no_other_field_makes_stays_json_and_still_applies_to_an_empty_environment()
+    {
+        await using var source = await SampleHost.StartAsync<MarkdownGalleryModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, body: { $markdown: \":::quote{#q1 text=Q1 attribution=By}\\n:::\\n\\n:::quote{#q2 text=Q2 attribution=By}\\n:::\\n\" }, other: { $asset: \"@files/dot.png\", alt: First } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var entry = await GetAsync(cli, Id("art"));
+        var assetId = (string)entry["fields"]!["other"]!["id"]!;
+        var body = (JsonObject)entry["fields"]!["body"]!.DeepClone();
+        var first = true;
+        foreach (var component in body["content"]!.AsArray().OfType<JsonObject>())
+        {
+            component["attrs"]!["fields"]!["art"] = assetId;
+            if (first)
+            {
+                component["attrs"]!["fields"]!["text"] = "Changed";
+                first = false;
+            }
+        }
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["unset"] = new JsonArray("other"), ["set"] = new JsonObject { ["body"] = body } }.ToJsonString())).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.Null(fields["body"]!["$markdown"]);
+        var components = fields["body"]!["content"]!.AsArray().OfType<JsonObject>().Where(n => (string?)n["type"] == "component").ToList();
         Assert.Equal(2, components.Count);
         Assert.All(components, c =>
         {
             Assert.Equal("@files/dot.png", (string?)c["attrs"]!["fields"]!["art"]!["$asset"]);
             Assert.Equal("First", (string?)c["attrs"]!["fields"]!["art"]!["alt"]);
         });
+
+        // Applying it where it came from leaves what is stored as it was (even though an asset value is rewritten).
         var beforeArticle = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
         var beforeAsset = (await GetAsync(cli, assetId))["fields"]!.ToJsonString();
         (await cli.RunAsync("apply", plan)).Ok();
         Assert.Equal(beforeArticle, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
         Assert.Equal(beforeAsset, (await GetAsync(cli, assetId))["fields"]!.ToJsonString());
+
+        // And it makes the asset in an empty environment, so the Markdown's $asset value was not lost.
+        await using var empty = await SampleHost.StartAsync<MarkdownGalleryModel>();
+        using var other = new CliSession(empty);
+        await other.LoginAsync();
+        (await other.RunAsync("apply", plan)).Ok();
+        var made = await GetAsync(other, Id("art"));
+        Assert.Equal(beforeArticle, made["fields"]!.ToJsonString());
+        Assert.Equal(beforeAsset, (await GetAsync(other, assetId))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Two_thousand_keyless_items_match_by_their_text_without_quadratic_deep_comparisons()
+    {
+        await using var host = await SampleHost.StartAsync<RichNoteModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var sections = new JsonArray();
+        for (var i = 0; i < 2000; i++)
+        {
+            var blocks = new JsonArray();
+            for (var p = 0; p < 4; p++)
+            {
+                blocks.Add(new JsonObject
+                {
+                    ["type"] = "paragraph",
+                    ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = $"Paragraph {i}-{p} with some words." }),
+                });
+            }
+            sections.Add(new JsonObject
+            {
+                ["type"] = "quote",
+                ["fields"] = new JsonObject
+                {
+                    ["text"] = "Same", ["attribution"] = "By",
+                    ["note"] = new JsonObject
+                    {
+                        ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 }, ["content"] = blocks,
+                    },
+                },
+            });
+        }
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1, ["namespace"] = Namespace, ["changeset"] = new JsonObject { ["title"] = "Many" }, ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "landingPage", ["key"] = "front", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" } },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "art", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["slug"] = "art", ["heading"] = "Art", ["publishedOn"] = "2026-01-02", ["sections"] = sections },
+                }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var before = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        var exportedFields = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.Equal(2000, exportedFields["sections"]!.AsArray().Count);
+        await NothingChangesAsync(cli, plan);
+        Assert.Equal(before, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_markdown_file_with_an_asset_in_its_directive_stays_that_file_where_it_came_from_and_in_an_empty_environment()
+    {
+        await using var source = await SampleHost.StartAsync<MarkdownGalleryModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"),
+            ":::quote{#q1 text=Q1 attribution=By}\n:::\n\n:::quote{#q2 text=Q2 attribution=By}\n:::\n", Ct);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, body: { $markdown: \"@texts/body.md\" }, other: { $asset: \"@files/dot.png\", alt: First } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var entry = await GetAsync(cli, Id("art"));
+        var assetId = (string)entry["fields"]!["other"]!["id"]!;
+        var body = (JsonObject)entry["fields"]!["body"]!.DeepClone();
+        foreach (var component in body["content"]!.AsArray().OfType<JsonObject>())
+        {
+            component["attrs"]!["fields"]!["art"] = assetId;
+        }
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["body"] = body } }.ToJsonString())).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var exported = await ReadPlanAsync(plan);
+        var fields = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        Assert.Equal("@texts/body.md", (string?)fields["body"]!["$markdown"]);
+        var markdown = await File.ReadAllTextAsync(Path.Combine(folder, "texts", "body.md"), Ct);
+        Assert.Contains($"art={assetId}", markdown, StringComparison.Ordinal);
+        Assert.Contains("text=Q1", markdown, StringComparison.Ordinal);
+        Assert.Contains("text=Q2", markdown, StringComparison.Ordinal);
+
+        // Applying it where it came from changes nothing.
+        var before = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(before, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+
+        // And it makes the asset and the document in an empty environment.
+        await using var empty = await SampleHost.StartAsync<MarkdownGalleryModel>();
+        using var other = new CliSession(empty);
+        await other.LoginAsync();
+        (await other.RunAsync("apply", plan)).Ok();
+        var made = await GetAsync(other, Id("art"));
+        Assert.Equal(before, made["fields"]!.ToJsonString());
+        Assert.Equal(assetId, (string?)made["fields"]!["other"]!["id"]);
+    }
+
+    [Fact]
+    public async Task A_markdown_inline_with_an_asset_in_its_directive_applies_to_where_it_came_from_and_an_empty_environment()
+    {
+        await using var source = await SampleHost.StartAsync<MarkdownGalleryModel>();
+        var (cli, folder) = await SessionAsync(source);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, body: { $markdown: \":::quote{#q1 text=Q1 attribution=By}\\n:::\\n\\n:::quote{#q2 text=Q2 attribution=By}\\n:::\\n\" }, other: { $asset: \"@files/dot.png\", alt: First } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var entry = await GetAsync(cli, Id("art"));
+        var assetId = (string)entry["fields"]!["other"]!["id"]!;
+        var body = (JsonObject)entry["fields"]!["body"]!.DeepClone();
+        foreach (var component in body["content"]!.AsArray().OfType<JsonObject>())
+        {
+            component["attrs"]!["fields"]!["art"] = assetId;
+        }
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["body"] = body } }.ToJsonString())).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var fields = (await ReadPlanAsync(plan))["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        var markdown = (string?)fields["body"]!["$markdown"];
+        Assert.NotNull(markdown);
+        Assert.Contains($"art={assetId}", markdown, StringComparison.Ordinal);
+        Assert.Contains("text=Q1", markdown, StringComparison.Ordinal);
+        Assert.Contains("text=Q2", markdown, StringComparison.Ordinal);
+
+        var before = (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString();
+        (await cli.RunAsync("apply", plan)).Ok();
+        Assert.Equal(before, (await GetAsync(cli, Id("art")))["fields"]!.ToJsonString());
+
+        await using var empty = await SampleHost.StartAsync<MarkdownGalleryModel>();
+        using var other = new CliSession(empty);
+        await other.LoginAsync();
+        (await other.RunAsync("apply", plan)).Ok();
+        Assert.Equal(before, (await GetAsync(other, Id("art")))["fields"]!.ToJsonString());
     }
 
     [Fact]
