@@ -2,6 +2,7 @@
 // a diff and Restore, Discard, conflict markers, the picker's Create new, and the working-in switch. The editor holds no
 // rules; these check what it sends (dry runs first, confirm tokens, base revisions) and how it shows what comes back.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
@@ -363,6 +364,45 @@ describe("history in a changeset", () => {
       { changeset: CS, cursor: null },
       { changeset: CS, cursor: "cursor-2" },
     ]);
+  });
+
+  it("asks by id again when the first page is refetched, so a changeset published while the drawer is open shows the entry's versions", async () => {
+    const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ec4";
+    const asked: { changeset: string | null; cursor: string | null }[] = [];
+    let published = false;
+    const notFound = { status: 404, body: { type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "entry", detail: "There is no entry.", hint: null, fix: null, errors: [] } };
+    const h = host((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/entries/${ID}/versions`) {
+        const changeset = url(call).searchParams.get("changeset");
+        const cursor = url(call).searchParams.get("cursor");
+        asked.push({ changeset, cursor });
+        if (changeset === null) return published ? { status: 200, body: VERSIONS } : notFound;
+        // Once published, the changeset's own checkpoint filter holds nothing for this entry.
+        return published ? { status: 200, body: { items: [], next: null } } : { status: 200, body: VERSIONS };
+      }
+      if (path === `${BASE}/entries/${ID}/diff`) return { status: 200, body: { entry: ID, type: "article", from: "published", to: "draft", parts: [] } };
+      return undefined;
+    });
+    await open(h, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    const drawer = await screen.findByTestId("history");
+    const list = await within(drawer).findByTestId("history-versions");
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    expect(asked).toEqual([
+      { changeset: null, cursor: null },
+      { changeset: CS, cursor: null },
+    ]);
+    // The changeset is published while the drawer is open; the window coming back refetches the first page.
+    published = true;
+    act(() => focusManager.setFocused(true));
+    await waitFor(() => expect(asked).toEqual([
+      { changeset: null, cursor: null },
+      { changeset: CS, cursor: null },
+      { changeset: null, cursor: null },
+    ]));
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(2));
+    expect(within(drawer).queryByText("No versions yet")).toBeNull();
   });
 
   it("asks entries.versions by id alone when the entry exists outside the changeset, even if the changeset says it created it", async () => {

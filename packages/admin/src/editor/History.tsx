@@ -142,8 +142,9 @@ function HistoryBody({
   // An entry created in the changeset exists only in its layer, so entries.versions asked by id answers not_found.
   // Only then is it asked again with the form's changeset, which also filters the list to that changeset's
   // checkpoints; an entry that exists outside the changeset (including one created in a now published changeset) is
-  // answered by the first call. Both questions run in one query, so no error shows in between, and later pages stay in
-  // the layer that answered the first page.
+  // answered by the first call. Both questions run in one query, so no error shows in between. The layer that
+  // answered the first page is remembered for the following pages only: the first page, read again (the window coming
+  // back), asks by id first, so a changeset published while the drawer is open is seen at once.
   const layer = useRef<{ key: string; changeset: string | null } | null>(null);
   const layerKey = `${target.entry}|${target.changeset ?? ""}|${session.sys.revision}`;
   const readVersions = (changeset: string | null, cursor: string | null) =>
@@ -151,7 +152,7 @@ function HistoryBody({
   const versions = useInfiniteQuery({
     queryKey: ["history", target.entry, "versions", target.changeset, session.sys.revision],
     queryFn: async ({ pageParam }) => {
-      const answered = layer.current?.key === layerKey ? layer.current.changeset : undefined;
+      const answered = pageParam !== null && layer.current?.key === layerKey ? layer.current.changeset : undefined;
       if (answered !== undefined) return readVersions(answered, pageParam);
       try {
         const page = await readVersions(null, pageParam);

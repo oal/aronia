@@ -389,11 +389,9 @@ by the text, `spark` among them.
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
   a red `*` after a required field's label and a 16 px grey globe after a shared (invariant) one's, explained by
   `.form-legend` above the form and said in the field's `aria-describedby`; in a language other than the site's first,
-  focusing a shared field shows `.field-shared-hint` ("a change here changes every language") in its own row under
-  the label. The row is in the layout at all times, hidden by visibility until focus (one line, two where the column
-  is narrow), so showing it moves nothing in the field or below it and it never covers a control. At rest it adds one
-  hint line plus the form's 8 px gap on a shared field in another language (about 25 px, or 42 px where it wraps).
-  Messages stay directly under the editor. No "Optional".
+  a writable shared field has "Shared by all languages" beside its globe (`.field-shared-text`, 12 px, `--text-3`),
+  always, so focus changes nothing. It stays on the head's one line: in a head too narrow for it, and in write mode's
+  empty picture place at 640 px or less, the globe is alone. The full sentence is the globe's title. No "Optional".
 - **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo.
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),

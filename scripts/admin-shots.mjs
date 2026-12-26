@@ -1109,11 +1109,11 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
 
 /**
  * Issue #741: one real mouse click on a control in a field shared by all languages, on an entry open in a language
- * other than the default, must open it, at the button's centre and near its bottom edge. The hint that appears on
- * focus keeps its row in the layout, so nothing being pressed moves between press and release and the hint overlaps
- * neither the editor nor any control. Checks the canvas form (Choose…, and the Tags Add… below it), a phone's width
- * where the hint wraps, write mode with and without a lead image, and a chip's Done. Screenshots in `out`
- * (artifacts/admin-shots/first-click). Returns the paths written.
+ * other than the default, must open it, at the button's centre and near its bottom edge. The short hint beside the
+ * globe is in the field's head from the start (one line, over nothing), so nothing being pressed moves between press
+ * and release. Checks the canvas form (Choose…, and the Tags Add… below it) at a desktop's and a phone's width, and
+ * write mode at both with and without a lead image, with a chip's Choose… and Done. Screenshots in
+ * `out` (artifacts/admin-shots/first-click). Returns the paths written.
  */
 export async function firstClickFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
@@ -1173,45 +1173,78 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     return during;
   };
   const moved = (a, b) => Math.abs(a.x - b.x) > 1 || Math.abs(a.y - b.y) > 1 || Math.abs(a.width - b.width) > 1 || Math.abs(a.height - b.height) > 1;
-  /** What the shared hint overlaps, if anything: any other child of its field (the editor, its controls, messages). */
-  const clashes = (row) =>
-    row.evaluate((el) => {
-      const hint = el.querySelector(".field-shared-hint");
-      if (!hint) return ["no hint"];
-      const h = hint.getBoundingClientRect();
-      return [...el.children]
-        .filter((child) => child !== hint)
-        .filter((child) => {
-          const r = child.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 && r.left < h.right && r.right > h.left && r.top < h.bottom && r.bottom > h.top;
-        })
-        .map((child) => `${child.tagName}.${child.className}`);
-    });
   /**
-   * One real click on a control inside a shared field, holding that its hint showed, it didn't move, the hint
-   * overlapped nothing, and the picker opened.
+   * The shared mark in a field's head: whether its short words are on the head's line or the globe is alone (the words
+   * then wrap under it, clipped), how tall the head is, and what text or control in the field the globe or the words
+   * lie over.
    */
-  const clickShared = async (page, row, name, label, where = "center") => {
+  const markState = (row) =>
+    row.evaluate((el) => {
+      const head = el.querySelector(":scope > .form-field-head");
+      const mark = head?.querySelector(":scope > .field-shared");
+      const text = mark?.querySelector(".field-shared-text");
+      if (!mark || !text) return { missing: true };
+      const box = mark.getBoundingClientRect();
+      const words = text.getBoundingClientRect();
+      const headBox = head.getBoundingClientRect();
+      const shown = words.width > 0 && words.top < box.bottom - 1 && words.right <= box.right + 0.5;
+      const painted = [mark.querySelector(".icon").getBoundingClientRect(), ...(shown ? [words] : [])];
+      const hit = (r) => r.width > 0 && r.height > 0 && painted.some((p) => r.left < p.right && r.right > p.left && r.top < p.bottom && r.bottom > p.top);
+      const overlaps = [];
+      for (const node of el.querySelectorAll("*")) {
+        if (mark.contains(node) || node.closest(".visually-hidden")) continue;
+        const rects = node.matches("button, input, textarea, select, img") ? [node.getBoundingClientRect()] : [];
+        for (const child of node.childNodes) {
+          if (child.nodeType !== Node.TEXT_NODE || !child.textContent.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(child);
+          rects.push(...range.getClientRects());
+        }
+        if (rects.some(hit)) overlaps.push(`${node.tagName}.${node.className}`);
+      }
+      return {
+        text: text.textContent,
+        shown,
+        headHeight: headBox.height,
+        withinHead: painted.every((p) => p.left >= headBox.left - 0.5 && p.right <= headBox.right + 0.5),
+        overlaps,
+      };
+    });
+  const checkMark = (state, label, words = true) => {
+    if (state.missing) fail(`${label}: the shared field has no short hint beside the globe`);
+    if (state.shown !== words) fail(`${label}: the shared field should show ${words ? "the short hint beside the globe" : "the globe alone"}`);
+    if (state.text !== "Shared by all languages") fail(`${label}: the shared field's short hint says ${JSON.stringify(state.text)}`);
+    if (!state.withinHead || state.headHeight > 30) {
+      fail(`${label}: the shared field's head wrapped or the mark overflowed it (head ${state.headHeight} px, within ${state.withinHead})`);
+    }
+    if (state.overlaps.length > 0) fail(`${label}: the shared mark lies over ${state.overlaps.join(", ")}`);
+  };
+  /**
+   * One real click on a control inside a shared field, holding that the head is one line with the mark over nothing
+   * (with its short words, unless `words` says the globe is alone), the pressed control doesn't move, and the picker
+   * opens.
+   */
+  const clickShared = async (page, row, name, label, where = "center", words = true) => {
     const control = row.getByRole("button", { name });
     await control.scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
     const before = await control.boundingBox();
     if (before === null) fail(`${label}: no "${name}" button in the shared field`);
+    const markBefore = await markState(row);
+    checkMark(markBefore, `${label} before pressing "${name}"`, words);
     const during = await press(
       page,
       before,
-      async () => ({
-        hint: await row.locator(".field-shared-hint").evaluate((el) => getComputedStyle(el).visibility),
-        control: await control.boundingBox(),
-        clashes: await clashes(row),
-      }),
+      async () => ({ control: await control.boundingBox(), mark: await markState(row) }),
       where,
     );
-    if (during.hint !== "visible") fail(`${label}: focusing "${name}" (${where}) didn't show the shared-field hint`);
+    checkMark(during.mark, `${label} while pressing "${name}" at its ${where}`, words);
+    if (Math.abs(during.mark.headHeight - markBefore.headHeight) > 0.5) {
+      fail(`${label}: the field's head changed height on focus (${markBefore.headHeight} -> ${during.mark.headHeight})`);
+    }
     if (during.control === null || moved(before, during.control)) {
       fail(`${label}: "${name}" moved between press and release at its ${where} (${JSON.stringify(before)} -> ${JSON.stringify(during.control)})`);
     }
-    if (during.clashes.length > 0) fail(`${label}: the shared-field hint overlaps ${during.clashes.join(", ")} when "${name}" is pressed at its ${where}`);
     await page.locator('[data-testid="entry-picker"]').waitFor({ timeout: 2_000 }).catch(() => fail(`${label}: one mouse click on "${name}" at its ${where} didn't open the picker`));
     await page.getByRole("button", { name: "Cancel" }).click();
     await page.waitForTimeout(200);
@@ -1240,69 +1273,51 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     }
     await cspCheck(page, "the first click in a shared field (desktop)", errors);
     await context.close();
-    ok("desktop: Choose…, the Tags Add… below it and the hero's library open on one mouse click at the centre and at the bottom edge; nothing moves and the hint overlaps nothing");
+    ok("desktop: Choose…, the Tags Add… below it and the hero's library open on one mouse click at the centre and at the bottom edge; nothing moves and the hint lies over nothing");
   }
 
-  // Phone width: the hint wraps to two lines.
+  // Phone width: the short hint stays on the head's one line.
   {
     const { context, page, errors } = await open({ device: "phone" });
     const author = page.locator('[data-path="author"]');
     for (const where of ["center", "bottom"]) {
-      const choose = author.getByRole("button", { name: "Choose…" });
-      await choose.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(200);
-      const before = await choose.boundingBox();
-      if (before === null) fail("phone: no Choose… button in the shared field");
-      const during = await press(
-        page,
-        before,
-        async () => ({
-          control: await choose.boundingBox(),
-          clashes: await clashes(author),
-        }),
-        where,
-      );
-      if (during.control === null || moved(before, during.control)) {
-        fail(`phone: Choose… moved between press and release at its ${where} (${JSON.stringify(before)} -> ${JSON.stringify(during.control)})`);
-      }
-      if (during.clashes.length > 0) fail(`phone: the shared-field hint overlaps ${during.clashes.join(", ")} when Choose… is pressed at its ${where}`);
-      await page.locator('[data-testid="entry-picker"]').waitFor({ timeout: 2_000 }).catch(() => fail(`phone: one mouse click on Choose… at its ${where} didn't open the picker`));
-      await page.getByRole("button", { name: "Cancel" }).click();
-      await page.waitForTimeout(200);
+      await clickShared(page, author, "Choose…", "phone", where);
     }
     await shoot(page, "first-click-choose-phone");
     await cspCheck(page, "the first click in a shared field (phone)", errors);
     await context.close();
-    ok("phone: the shared-field hint's second line keeps its room, overlaps nothing, and one click on Choose… opens the picker");
+    ok("phone: the short hint stays in a one-line head without overlapping anything, and one click on Choose… opens the picker at the centre and bottom edge");
   }
 
-  // Write mode: the shared hero place without a picture and with one, then a chip's Choose… and Done.
-  for (const [name, id] of [["without a picture", entry], ["with a picture", entryWithImage]]) {
-    const { context, page, errors } = await open({ arrangement: "write", id });
+  // Write mode, on a desktop and a phone: the shared hero place without a picture and with one, then a chip's Choose…
+  // and Done. A phone's empty picture place has no room for the words beside the box's own name: the globe is alone.
+  for (const [device, name, id] of ["desktop", "phone"].flatMap((d) => [[d, "without a picture", entry], [d, "with a picture", entryWithImage]])) {
+    const { context, page, errors } = await open({ device, arrangement: "write", id });
+    const at = `write mode ${name} (${device})`;
     await page.locator('[data-testid="write-document"]').waitFor({ timeout: 15_000 });
     await page.waitForTimeout(500);
     const hero = page.locator('[data-path="hero"]');
     for (const where of ["center", "bottom"]) {
-      await clickShared(page, hero, "Choose from the library…", `write mode ${name}`, where);
+      await clickShared(page, hero, "Choose from the library…", at, where, !(device === "phone" && id === entry));
     }
-    await shoot(page, `first-click-write-${name.split(" ")[0]}`);
+    await shoot(page, `first-click-write-${name.split(" ")[0]}${device === "phone" ? "-phone" : ""}`);
     await page.getByTestId("write-chip-author").click();
     const popover = page.getByTestId("write-chip-popover");
     await popover.waitFor({ timeout: 5_000 });
     await page.waitForTimeout(200);
     const chipField = popover.locator(".form-field").first();
-    await clickShared(page, chipField, "Choose…", `write mode ${name} chip`);
+    await clickShared(page, chipField, "Choose…", `${at} chip`);
     const done = popover.getByRole("button", { name: "Done" });
     const doneBefore = await done.boundingBox();
     if (doneBefore === null) fail("write mode: no Done button in the Author chip's popover");
-    const during = await press(page, doneBefore, async () => ({ control: await done.boundingBox(), clashes: await clashes(chipField) }));
-    if (during.control === null || moved(doneBefore, during.control)) fail(`write mode ${name}: a chip's Done moved between press and release`);
-    if (during.clashes.length > 0) fail(`write mode ${name}: the shared-field hint overlaps ${during.clashes.join(", ")} when Done is pressed`);
+    const during = await press(page, doneBefore, async () => ({ control: await done.boundingBox(), mark: await markState(chipField) }));
+    checkMark(during.mark, `${at} while pressing Done`);
+    if (during.control === null || moved(doneBefore, during.control)) fail(`${at}: a chip's Done moved between press and release`);
     await page.waitForTimeout(300);
-    if ((await page.getByTestId("write-chip-popover").count()) !== 0) fail(`write mode ${name}: one mouse click on a chip's Done didn't close its popover`);
-    await cspCheck(page, `the first click in a shared field (write mode, ${name})`, errors);
+    if ((await page.getByTestId("write-chip-popover").count()) !== 0) fail(`${at}: one mouse click on a chip's Done didn't close its popover`);
+    await cspCheck(page, `the first click in a shared field (${at})`, errors);
     await context.close();
-    ok(`write mode ${name}: one mouse click at the centre and bottom edge of the library button and on a chip's Choose… and Done works, and the hint overlaps nothing`);
+    ok(`${at}: the head stays one line with the mark over nothing, and one mouse click at the centre and bottom edge of the library button and on a chip's Choose… and Done works`);
   }
 
   return written;
