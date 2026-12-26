@@ -121,9 +121,10 @@ internal static class PlanRuns
             await ChangesetAccess.RequireSeenAsync(ctx, earlierId, ct).ConfigureAwait(false);
             if (earlier.State is RunStates.Failed or RunStates.Cancelled)
             {
-                if (await ctx.Content.GetChangesetAsync(earlierId, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open })
+                // Under its lock, so a run that ends meanwhile and would delete the changeset sees this one waiting, or has deleted it.
+                if (await ctx.Content.LockChangesetAsync(earlierId, exclusive: false, ct).ConfigureAwait(false) is not { State: ChangesetStates.Open })
                 {
-                    // Its changeset was published or abandoned since: there is nothing to resume into, so the plan starts afresh.
+                    // Its changeset was published, abandoned or deleted since: there is nothing to resume into, so the plan starts afresh.
                     break;
                 }
                 await EnsureMayStartAsync(ctx, options, ct).ConfigureAwait(false);

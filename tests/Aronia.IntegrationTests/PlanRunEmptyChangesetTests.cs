@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Aronia.Content;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
@@ -8,6 +9,7 @@ using Aronia.Plans;
 using Aronia.Search;
 using Aronia.Storage;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using Aronia.Webhooks;
 
 namespace Aronia.IntegrationTests;
@@ -252,6 +254,60 @@ public sealed class PlanRunEmptyChangesetTests
         Assert.Equal(changeset.ToString(), (string?)firstRun["result"]!["changeset"]);
         Assert.Equal(changeset.ToString(), (string?)secondRun["result"]!["changeset"]);
         Assert.Equal("open", (string?)(await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json["state"]);
+    }
+
+    [Fact]
+    public async Task A_run_keeps_its_changeset_when_another_run_of_it_is_resumed_as_it_ends()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "Two transactions at once on Postgres; SQLite has one writer.");
+        await using var host = await StartAsync();
+        var author = Guid.Parse(await Entries.CreateAndPublishAsync(host, Entries.Author("Kari")));
+        var changeset = Guid.NewGuid();
+        var first = (await host.Authoring.PostJson("plans/apply", ApplyBody(author, changeset))).Expect(HttpStatusCode.Accepted).Json;
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        var secondBody = ApplyBody(author, changeset);
+        secondBody["plan"]!["namespace"] = Guid.NewGuid().ToString();
+        var second = (await host.Authoring.PostJson("plans/apply", secondBody)).Expect(HttpStatusCode.Accepted).Json;
+        var secondId = Guid.Parse((string)second["run"]!["id"]!);
+        (await host.Authoring.PostJson($"runs/{secondId}/cancel")).Expect(HttpStatusCode.OK);
+
+        // The second run is resumed up to its row, which is held, while the first one ends.
+        Task<Reply> resuming;
+        Task ending;
+        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        {
+            await connection.OpenAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            await using (var hold = new NpgsqlCommand("SELECT 1 FROM runs WHERE id = $1 FOR UPDATE", connection, transaction) { Parameters = { new() { Value = secondId } } })
+            {
+                await hold.ExecuteNonQueryAsync(Ct);
+            }
+            resuming = host.Authoring.PostJson("plans/apply", secondBody);
+            await WaitingAsync(host, 1, resuming);
+            ending = host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(Ct);
+            await WaitingAsync(host, 2, ending);
+            await transaction.RollbackAsync(Ct);
+        }
+        var resumed = (await resuming).Expect(HttpStatusCode.Accepted).Json;
+        Assert.Equal(secondId.ToString(), (string?)resumed["run"]!["id"]);
+        await ending;
+
+        var run = await FinishAsync(host, secondId.ToString());
+        Assert.Equal("succeeded", (string?)run["state"]);
+        Assert.Equal(changeset.ToString(), (string?)run["result"]!["changeset"]);
+        Assert.Equal("succeeded", (string?)(await host.Authoring.GetJson($"runs/{first["run"]!["id"]}")).Expect(HttpStatusCode.OK).Json["state"]);
+    }
+
+    /// <summary>Until so many of the host's transactions wait for a lock, or <paramref name="work"/> is done without waiting.</summary>
+    private static async Task WaitingAsync(AroniaTestHost host, int transactions, Task work)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!work.IsCompleted
+            && await Database.ScalarAsync(host, "SELECT count(DISTINCT pid) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") < transactions)
+        {
+            Assert.True(DateTime.UtcNow < deadline, $"{transactions} of the host's transactions wait for a lock");
+            await Task.Delay(20, Ct);
+        }
     }
 
     [Theory]
