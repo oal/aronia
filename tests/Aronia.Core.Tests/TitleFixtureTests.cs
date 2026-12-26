@@ -38,6 +38,16 @@ public sealed class TitleFixtureTests
             type["assetKind"] = assetKind.DeepClone();
             type["fields"]!.AsArray().Insert(0, JsonNode.Parse("""{ "key": "blob", "kind": "blob" }"""));
         }
+        // The manifest lists computed values apart from fields.
+        var computed = new JsonArray();
+        var fields = type["fields"]!.AsArray();
+        foreach (var field in fields.Where(f => (bool?)f!["computed"] == true).ToList())
+        {
+            fields.Remove(field);
+            field!.AsObject().Remove("computed");
+            computed.Add((JsonNode)field);
+        }
+        type["computed"] = computed;
         var manifest = new JsonObject
         {
             ["formatVersion"] = 1, ["hash"] = "sha256:titles",
