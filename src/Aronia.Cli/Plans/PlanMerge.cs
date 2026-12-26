@@ -23,6 +23,12 @@ namespace Aronia.Cli.Plans;
 /// </summary>
 internal static class PlanMerge
 {
+    private static readonly HashSet<string> StepProperties = new(StringComparer.Ordinal)
+    {
+        "create", "set", "move", "delete", "unpublish", "key", "id", "site", "locale", "mode", "parent", "after", "before", "fields",
+        "visibility", "publishedAt",
+    };
+
     /// <summary>
     /// The merged plan, the keys it added and removed, the text files it wrote, and whether comments inside it were
     /// dropped; <see cref="Text"/> is the YAML plan's new text when its steps' text could be kept (else null: write the
@@ -49,17 +55,17 @@ internal static class PlanMerge
         var explicitIds = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var step in steps.Where(s => s["create"] is not null && (string?)s["key"] is not null && (string?)s["id"] is not null))
         {
-            explicitIds.TryAdd((string)step["key"]!, ((string)step["id"]!).ToLowerInvariant());
+            explicitIds.TryAdd((string)step["key"]!, IdText((string)step["id"]!));
         }
         string IdOfKey(string key) => explicitIds.TryGetValue(key, out var id) ? id : DeterministicIds.Create(ns, key).ToString();
         string? EntryOf(JsonObject step) => step["create"] is not null
-            ? (string?)step["id"] is { } id ? id.ToLowerInvariant() : (string?)step["key"] is { } key ? IdOfKey(key) : null
+            ? (string?)step["id"] is { } id ? IdText(id) : (string?)step["key"] is { } key ? IdOfKey(key) : null
             : Target(step["set"]);
         string? Target(JsonNode? target) => target switch
         {
             JsonObject o when (string?)o["$key"] is { } key => IdOfKey(key),
-            JsonObject o when (string?)o["id"] is { } id => id.ToLowerInvariant(),
-            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>().ToLowerInvariant(),
+            JsonObject o when (string?)o["id"] is { } id => IdText(id),
+            JsonValue v when v.GetValueKind() == JsonValueKind.String => IdText(v.GetValue<string>()),
             _ => null,
         };
         var keyOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -238,7 +244,7 @@ internal static class PlanMerge
                     ["fields"] = FieldsOf(id, entry, (JsonObject)set["fields"]!, beforeSet?["fields"] as JsonObject, "set:" + setLocale, createFields),
                 });
             }
-            units[id] = unit;
+            units[id] = [KeepUnknown(step, before), .. unit.Skip(1).Select(s => KeepUnknown(s, originalSets.GetValueOrDefault((id, (string)s["locale"]!))))];
         }
 
         // The steps: each in its place, an exported entry's create step standing for its new steps and its old set steps
@@ -323,6 +329,33 @@ internal static class PlanMerge
             merged = planText.Write(final, out dropped);
         }
         return new Result(plan, header, added, removed, written, dropped, merged);
+    }
+
+    /// <summary>An id as the export writes one: a plan may give a target's without hyphens or in braces.</summary>
+    private static string IdText(string id) => Guid.TryParse(id, out var guid) ? guid.ToString() : id.ToLowerInvariant();
+
+    /// <summary>The properties of a plan's step this CLI doesn't know (a newer host's), carried to the step written again, each after the one it followed.</summary>
+    private static JsonObject KeepUnknown(JsonObject written, JsonObject? before)
+    {
+        if (before is null || before.All(p => StepProperties.Contains(p.Key)))
+        {
+            return written;
+        }
+        var properties = written.ToList();
+        var after = 0;
+        foreach (var (name, value) in before)
+        {
+            var at = properties.FindIndex(p => p.Key == name);
+            if (at >= 0)
+            {
+                after = at + 1;
+            }
+            else if (!StepProperties.Contains(name))
+            {
+                properties.Insert(after++, KeyValuePair.Create(name, value));
+            }
+        }
+        return new JsonObject(properties.Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
     }
 
     /// <summary>The file's leading comment lines (kept), and whether it has comments after them (which aren't).</summary>

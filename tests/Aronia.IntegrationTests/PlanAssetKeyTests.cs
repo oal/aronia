@@ -75,6 +75,8 @@ public sealed class PlanAssetKeyTests : IDisposable
 
     private static JsonObject Key(string key) => new() { ["$key"] = key };
 
+    private static JsonObject Nested(string sha) => new() { ["$asset"] = new JsonObject { ["sha256"] = sha } };
+
     private static Guid IdOf(string key) => DeterministicId.Create(Guid.Parse(Namespace), key);
 
     [Theory]
@@ -118,6 +120,20 @@ public sealed class PlanAssetKeyTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_blob_beside_an_asset_is_overwritten_by_apply_and_passed_by_check(bool typed)
+    {
+        await using var host = await StartAsync(inChunks: false);
+        var sha = await UploadAsync(host);
+        var blob = new JsonObject { ["focalPoint"] = new JsonObject { ["x"] = 0.5, ["y"] = 0.5 } };
+        JsonArray Steps() => [Kari(sha, "blob", blob.DeepClone(), typed)];
+        var check = (await host.Authoring.PostJson("plans/check", Request(Steps()))).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)check["valid"]!, check.ToJsonString());
+        (await host.Authoring.PostJson("plans/apply", Request(Steps()))).Expect(HttpStatusCode.OK);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -130,6 +146,9 @@ public sealed class PlanAssetKeyTests : IDisposable
         var cases = new List<(string Field, JsonNode Value)>
         {
             ("alt", Key("ola")), ("alt", Key("nobody")), ("alt", new JsonObject { ["$key"] = 5 }), ("$key", "ola"), ("$markdown", "x"),
+            // An asset isn't made inside another's fields, wherever in them it stands.
+            ("alt", Nested(sha)), ("photographer", Nested(sha)), ("pictured", new JsonArray(Nested(sha))), ("alt", new JsonObject { ["x"] = Nested(sha) }),
+            ("photographer", new JsonObject { ["$asset"] = 5 }),
         };
         if (typed)
         {

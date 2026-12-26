@@ -404,7 +404,13 @@ internal static partial class Yaml
                     {
                         throw Error(line, $"Expected a value at '{text[start..]}'.");
                     }
-                    return Resolve(plain);
+                    var resolved = Resolve(plain);
+                    // Neither JSON nor what reads a plan has an infinity, which 1e999 reads as.
+                    if (resolved is JsonValue number && number.TryGetValue<double>(out var real) && !double.IsFinite(real))
+                    {
+                        throw Error(line, $"'{plain}' is too large a number.");
+                    }
+                    return resolved;
                 }
             }
         }
@@ -528,7 +534,7 @@ internal static partial class Yaml
             {
                 return ((char)code).ToString();
             }
-            if (code > 0x10FFFF || code is >= 0xD800 and <= 0xDFFF)
+            if ((uint)code > 0x10FFFF || code is >= 0xD800 and <= 0xDFFF)
             {
                 throw Error(line, $"\\U{code:X8} isn't a Unicode code point.");
             }

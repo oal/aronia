@@ -117,7 +117,8 @@ internal static class PlanCommands
                 }
             }
         }
-        var publishes = (bool?)document["publish"] == true;
+        // Anything else than true or false is the host's to refuse.
+        var publishes = document["publish"]?.GetValueKind() == System.Text.Json.JsonValueKind.True;
         var result = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = document }, options with { ForceConfirmation = publishes, ChangesNothing = ChangesNothing }, ct).ConfigureAwait(false);
         return Exec.Print(connection.Output, result.Data, text: PlanText(result.Data));
     }
