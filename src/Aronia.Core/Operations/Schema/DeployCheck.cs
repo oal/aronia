@@ -189,19 +189,29 @@ public sealed class DeployCheck(IServiceProvider services)
         {
             found.Refusals.Add(ex.Message);
         }
-        var inspection = await _storage.InspectAsync(ct).ConfigureAwait(false);
-        found.Database = inspection;
-        if (inspection is null or SystemSchemaState.Empty)
+        if (services.GetService<Aronia.Media.IBlobStore>() is Aronia.Media.FileSystemBlobStore { MissingFolderProblem: { } folderProblem })
         {
-            found.Warnings.Add((inspection is null ? "There is no database yet" : "Aronia has made nothing in the database yet") +
-                ": startup makes it, so there is no content to check. If this database has content, the connection points elsewhere.");
+            found.Warnings.Add(folderProblem);
+        }
+        var siteOnly = services.GetService<HostInfo>()?.SiteOnly == true;
+        var inspection = await _storage.InspectAsync(ct).ConfigureAwait(false);
+        found.Database = inspection.Database;
+        found.Warnings.AddRange(inspection.Warnings);
+        if (inspection.Database is null or SystemSchemaState.Empty)
+        {
+            found.Warnings.Add((inspection.Database is null ? "There is no database yet" : "Aronia has made nothing in the database yet") +
+                (siteOnly
+                    ? ". This site-only host doesn't make or migrate it: the host with the web,worker roles does, and this one waits for that and answers 503 until then, so there is no content to check. If this database has content, the connection points elsewhere."
+                    : ": startup makes it, so there is no content to check. If this database has content, the connection points elsewhere."));
             return;
         }
-        if (inspection == SystemSchemaState.Older)
+        if (inspection.Database == SystemSchemaState.Older)
         {
-            found.Warnings.Add("The database's system schema is older than this build's, and startup upgrades it first: the check read it as it is.");
+            found.Warnings.Add(siteOnly
+                ? "The database's system schema is older than this build's; the host with the web,worker roles upgrades it first, and this one waits until it has: the check read it as it is."
+                : "The database's system schema is older than this build's, and startup upgrades it first: the check read it as it is.");
         }
-        if (inspection == SystemSchemaState.Newer)
+        if (inspection.Database == SystemSchemaState.Newer)
         {
             found.Warnings.Add("The database's system schema is newer than this build's, and Aronia:Storage:AllowNewerDatabase lets the host start on it: the check read it as it is.");
         }
@@ -242,7 +252,7 @@ public sealed class DeployCheck(IServiceProvider services)
             }
             else
             {
-                var (result, applied, planned) = await PlanSchemaHandler.ReadAsync(context, computed: true, ct).ConfigureAwait(false);
+                var (result, applied, planned) = await PlanSchemaHandler.ReadAsync(context, ct).ConfigureAwait(false);
                 (plan, code) = (result.Plan, planned);
                 found.Plan = plan;
                 found.PlanHash = result.PlanHash;

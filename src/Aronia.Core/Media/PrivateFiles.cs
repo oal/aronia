@@ -31,6 +31,41 @@ internal static class PrivateFiles
         return path;
     }
 
+    /// <summary>
+    /// Whether a folder at <paramref name="path"/> could be made by this user, without writing: the nearest folder above it exists and this
+    /// user may write in and enter it, and no existing file is in its way. True where the system doesn't say.
+    /// </summary>
+    public static bool CouldCreateFolder(string path)
+    {
+        var at = Path.GetFullPath(path);
+        while (!Directory.Exists(at))
+        {
+            if (File.Exists(at))
+            {
+                return false;
+            }
+            var parent = Path.GetDirectoryName(at);
+            if (parent is null || parent == at)
+            {
+                return false;
+            }
+            at = parent;
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            return true;
+        }
+        try
+        {
+            // W_OK | X_OK: make an entry under it and open what is made.
+            return access(at, 2 | 1) == 0;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return true;
+        }
+    }
+
     /// <summary>Makes a new file that only this user may read, open for writing.</summary>
     public static FileStream Create(string path)
     {
@@ -77,4 +112,8 @@ internal static class PrivateFiles
     [DllImport("libc")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int lchown([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint owner, uint group);
+
+    [DllImport("libc")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int access([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode);
 }

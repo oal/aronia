@@ -55,7 +55,7 @@ internal static class AroniaStartupValidation
                 }
                 return;
             }
-            IStartupValidator? validator = services.GetService<SchemaCheckStartupValidation>()?.Validator ?? services.GetService<IStartupValidator>();
+            IStartupValidator? validator = services.GetService<IStartupValidator>();
             if (validator is null)
             {
                 state.Complete = true;
@@ -133,15 +133,6 @@ internal static class AroniaStartupValidation
             }
         };
     }
-}
-
-/// <summary>
-/// Keeps the options startup validator for <c>schema check</c> after removing its <see cref="IStartupValidator"/> registration, so the host's
-/// own start does not validate and abort before the check reports it itself.
-/// </summary>
-internal sealed class SchemaCheckStartupValidation(IStartupValidator? validator)
-{
-    public IStartupValidator? Validator { get; } = validator;
 }
 
 /// <summary>Checks <c>Aronia:RateLimits</c> at startup (docs/spec/02-architecture.md, 06's rate limits).</summary>

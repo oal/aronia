@@ -152,15 +152,14 @@ internal static class SchemaAnalysis
     private const int Named = 5;
 
     /// <param name="plan">The plan with the indexes it repairs (<see cref="RepairIndexesAsync"/>), which stored values can be too long for as well.</param>
-    public static async ValueTask<SchemaPlan> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, ContentSchema? applied, ContentSchema code, CancellationToken ct,
-        bool computed = true)
+    public static async ValueTask<SchemaPlan> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, ContentSchema? applied, ContentSchema code, CancellationToken ct)
     {
         if (applied is null)
         {
             return plan;
         }
         // Judged only where the plan can otherwise run: what it can't read it couldn't compute from either.
-        var uncomputed = computed && plan.Steps.All(s => s.Supported) ? await UncomputedAsync(ctx, plan, code, ct).ConfigureAwait(false) : new UncomputedEntries();
+        var uncomputed = plan.Steps.All(s => s.Supported) ? await UncomputedAsync(ctx, plan, code, ct).ConfigureAwait(false) : new UncomputedEntries();
         var tooLong = await TooLongToIndexAsync(ctx, plan, applied, code, ct).ConfigureAwait(false);
         if (uncomputed.IsEmpty && tooLong.Count == 0 && plan.Steps.All(s => s.Check == SchemaCheck.None))
         {

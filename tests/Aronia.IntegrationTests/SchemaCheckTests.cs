@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,7 +34,7 @@ public sealed class SchemaCheckTests
 
     /// <summary>A new build beside <paramref name="host"/>'s database that has started nothing, as the program that checks is.</summary>
     private static async Task<WebApplication> BuildAppAsync(AroniaTestHost host, bool development = true, string? connectionString = null, bool? people = null,
-        IReadOnlyDictionary<string, string?>? configuration = null, Action<IServiceCollection>? more = null)
+        IReadOnlyDictionary<string, string?>? configuration = null, Action<IServiceCollection>? more = null, bool anyRoles = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = development ? "Development" : "Production" });
         builder.Logging.ClearProviders();
@@ -46,7 +47,9 @@ public sealed class SchemaCheckTests
         var target = connectionString ?? (SqliteTestStorage.Selected ? host.ConnectionString : await ReadOnlyUserAsync(host));
         builder.AddAronia(cms =>
         {
-            (target.StartsWith("Data Source=", StringComparison.Ordinal) ? cms.UseSqlite(FileOf(target)) : cms.UsePostgres(target))
+            (target.StartsWith("Data Source=", StringComparison.Ordinal)
+                    ? cms.UseSqlite(FileOf(target), o => o.AnyRoles = anyRoles)
+                    : cms.UsePostgres(target))
                 .AddContentModel<EditedModel>().AddSite<MainSite>().AddSite<DocsSite>();
         });
         more?.Invoke(builder.Services);
@@ -54,14 +57,35 @@ public sealed class SchemaCheckTests
     }
 
     private static async Task<(DeployCheckReport Report, int Exit, string Text, JsonObject Json)> CheckAsync(AroniaTestHost host, bool development = true,
-        string? connectionString = null, bool? people = null, IReadOnlyDictionary<string, string?>? configuration = null)
+        string? connectionString = null, bool? people = null, IReadOnlyDictionary<string, string?>? configuration = null, bool anyRoles = false)
     {
-        await using var app = await BuildAppAsync(host, development, connectionString, people, configuration);
+        await using var app = await BuildAppAsync(host, development, connectionString, people, configuration, anyRoles: anyRoles);
         using var output = new StringWriter();
         var command = SchemaCheckCommand.Parse(["schema", "check", "--json"])!;
         var exit = await command.RunAsync(app.Services, output, TextWriter.Null, Ct);
         var report = await new DeployCheck(app.Services).RunAsync(null, Ct);
         return (report, exit, SchemaCheckCommand.Text(report), JsonNode.Parse(output.ToString())!.AsObject());
+    }
+
+    /// <summary>A real host started on a SQLite copy of the files, counted as it would serve them.</summary>
+    private static async Task<long> PublishedAuthorsAsync(string path)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", Args = AroniaTestHost.WithoutFileWatching });
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "development",
+            ["Aronia:Authoring:DevelopmentToken"] = AroniaTestHost.DevelopmentToken,
+            ["Aronia:Roles"] = "web",
+        });
+        builder.AddAronia(cms => cms.UseSqlite(path, o => o.AnyRoles = true).AddContentModel<EditedModel>().AddSite<MainSite>().AddSite<DocsSite>());
+        await using var app = builder.Build();
+        app.MapAronia();
+        await app.StartAsync(Ct);
+        var storage = app.Services.GetRequiredService<IStorage>();
+        await using var read = await storage.BeginReadAsync(Ct);
+        return await read.Content.CountEntriesAsync("author", EntryScope.Live, Ct);
     }
 
     /// <summary>Every row of every table of Aronia's, or on SQLite the database file and its log, byte for byte.</summary>
@@ -591,6 +615,225 @@ public sealed class SchemaCheckTests
     }
 
     [Fact]
+    public async Task On_SQLite_a_replaced_database_ignores_the_old_log_as_startup_does()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        UncomputedPlanTests.UseCard(new UncomputedPlanTests.Getter { Throws = false });
+        await using var host = await EditedModel.StartAsync();
+        await UncomputedPlanTests.PublishAsync(host, "Kari", "Ola", "Per");
+        var sourceFile = FileOf(host.ConnectionString);
+        var folder = Directory.CreateTempSubdirectory("aronia-check-replaced-").FullName;
+        var hostFolder = Directory.CreateTempSubdirectory("aronia-check-replaced-host-").FullName;
+        try
+        {
+            var backup = Path.Combine(folder, "backup.db");
+            await using (var source = await TestDb.OpenAsync(host))
+            {
+                await source.ExecuteAsync($"VACUUM INTO '{backup.Replace("'", "''", StringComparison.Ordinal)}'");
+            }
+            Assert.Equal((byte)1, (await File.ReadAllBytesAsync(backup, Ct))[18]);
+            await UncomputedPlanTests.PublishAsync(host, [.. Enumerable.Range(1, 7).Select(i => $"Extra {i}")]);
+            var wal = sourceFile + "-wal";
+            Assert.True(new FileInfo(wal).Length > 0, "the old host's writes should be in its log");
+            var file = Path.Combine(folder, "site.db");
+            File.Move(backup, file);
+            File.Copy(wal, file + "-wal");
+            var before = FolderFiles(folder);
+
+            var check = await CheckAsync(host, connectionString: "Data Source=" + file);
+
+            Assert.True(check.Report.Outcome == DeployCheckOutcome.Ok, check.Text);
+            Assert.Equal(3, check.Report.Computed);
+            Assert.Contains(check.Report.Warnings, w => w.Contains("-wal-replaced", StringComparison.Ordinal) && w.Contains("moves that log aside", StringComparison.Ordinal));
+            Assert.Equal(before, FolderFiles(folder));
+
+            var hostFile = Path.Combine(hostFolder, "site.db");
+            File.Copy(file, hostFile);
+            File.Copy(file + "-wal", hostFile + "-wal");
+            Assert.Equal(3, await PublishedAuthorsAsync(hostFile));
+            Assert.True(File.Exists(hostFile + "-wal-replaced"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(hostFolder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_hot_journal_is_unchecked_and_a_host_rolls_it_back()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        UncomputedPlanTests.UseCard(new UncomputedPlanTests.Getter { Throws = false });
+        await using var host = await EditedModel.StartAsync();
+        await UncomputedPlanTests.PublishAsync(host, "Kari", "Ola", "Per");
+        await using (var source = await TestDb.OpenAsync(host))
+        {
+            await source.ExecuteAsync("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
+        var folder = Directory.CreateTempSubdirectory("aronia-check-journal-").FullName;
+        var hostFolder = Directory.CreateTempSubdirectory("aronia-check-journal-host-").FullName;
+        try
+        {
+            var work = Path.Combine(folder, "work.db");
+            File.Copy(FileOf(host.ConnectionString), work);
+            await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = work, Pooling = false }.ConnectionString))
+            {
+                await connection.OpenAsync(Ct);
+                await using (var pragma = connection.CreateCommand())
+                {
+                    pragma.CommandText = "PRAGMA journal_mode=DELETE";
+                    Assert.Equal("delete", (string?)await pragma.ExecuteScalarAsync(Ct));
+                }
+                await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(Ct);
+                await using (var delete = connection.CreateCommand())
+                {
+                    delete.Transaction = transaction;
+                    delete.CommandText = "DELETE FROM published_documents";
+                    await delete.ExecuteNonQueryAsync(Ct);
+                }
+                var journal = work + "-journal";
+                Assert.True(File.Exists(journal) && new FileInfo(journal).Length > 0, "the transaction should have a journal");
+                var file = Path.Combine(folder, "site.db");
+                var hostFile = Path.Combine(hostFolder, "site.db");
+                File.Copy(work, file);
+                File.Copy(journal, file + "-journal");
+                File.Copy(work, hostFile);
+                File.Copy(journal, hostFile + "-journal");
+                await transaction.RollbackAsync(Ct);
+                File.Delete(work);
+            }
+            var checkFile = Path.Combine(folder, "site.db");
+            var before = FolderFiles(folder);
+
+            var check = await CheckAsync(host, connectionString: "Data Source=" + checkFile);
+
+            Assert.Equal(4, check.Exit);
+            Assert.True(check.Report.Outcome == DeployCheckOutcome.Unchecked, check.Text);
+            Assert.Contains(check.Report.Unchecked, line => line.Contains("journal", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(before, FolderFiles(folder));
+            Assert.Equal(3, await PublishedAuthorsAsync(Path.Combine(hostFolder, "site.db")));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+            Directory.Delete(hostFolder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_path_with_percent_question_and_hash_opens_that_file()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Question marks and hashes aren't in Windows paths.");
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        var parent = Directory.CreateTempSubdirectory("aronia-check-uri-").FullName;
+        try
+        {
+            var folder = Path.Combine(parent, "db %41?#");
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, "site.db");
+            await using (var source = await TestDb.OpenAsync(host))
+            {
+                await source.ExecuteAsync($"VACUUM INTO '{file.Replace("'", "''", StringComparison.Ordinal)}'");
+            }
+            var before = FolderFiles(folder);
+
+            var check = await CheckAsync(host, connectionString: "Data Source=" + file);
+
+            Assert.True(check.Report.Outcome == DeployCheckOutcome.Ok, check.Text);
+            Assert.Equal(SystemSchemaState.Current, check.Report.Database);
+            Assert.Equal(before, FolderFiles(folder));
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_folder_it_cannot_enter_is_unchecked()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes.");
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        var folder = Directory.CreateTempSubdirectory("aronia-check-denied-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "site.db");
+            await using (var source = await TestDb.OpenAsync(host))
+            {
+                await source.ExecuteAsync($"VACUUM INTO '{file.Replace("'", "''", StringComparison.Ordinal)}'");
+            }
+            File.SetUnixFileMode(folder, UnixFileMode.None);
+
+            var check = await CheckAsync(host, connectionString: "Data Source=" + file);
+
+            Assert.Equal(4, check.Exit);
+            Assert.True(check.Report.Outcome == DeployCheckOutcome.Unchecked, check.Text);
+            Assert.Contains(check.Report.Unchecked, line => line.Contains("folder", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task On_SQLite_a_file_that_is_not_a_database_says_so_without_select_grants()
+    {
+        Assert.SkipUnless(SqliteTestStorage.Selected, "SQLite files.");
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        var folder = Directory.CreateTempSubdirectory("aronia-check-notdb-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "site.db");
+            await File.WriteAllTextAsync(file, "not a database", Ct);
+
+            var check = await CheckAsync(host, connectionString: "Data Source=" + file);
+
+            Assert.Equal(3, check.Exit);
+            Assert.True(check.Report.Outcome == DeployCheckOutcome.Refused, check.Text);
+            Assert.Contains("isn't a SQLite database", check.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("SELECT", check.Text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_site_only_host_is_told_the_cms_host_makes_an_empty_database()
+    {
+        UncomputedPlanTests.UseCard(null);
+        await using var host = await EditedModel.StartAsync();
+        string connectionString;
+        var file = Path.Combine(Path.GetTempPath(), $"aronia-check-site-only-{Guid.NewGuid():N}.db");
+        if (SqliteTestStorage.Selected)
+        {
+            connectionString = "Data Source=" + file;
+        }
+        else
+        {
+            var empty = new NpgsqlConnectionStringBuilder(host.ConnectionString) { Database = "check_" + Guid.NewGuid().ToString("N") };
+            await Database.ExecuteAsync(host, $"CREATE DATABASE {empty.Database}");
+            connectionString = empty.ConnectionString;
+        }
+
+        var check = await CheckAsync(host, connectionString: connectionString, configuration: new Dictionary<string, string?> { ["Aronia:Roles"] = "site" }, anyRoles: true);
+
+        Assert.Equal(0, check.Exit);
+        Assert.Contains(check.Report.Warnings, w => w.Contains("web,worker", StringComparison.Ordinal) || w.Contains("503", StringComparison.Ordinal));
+        Assert.DoesNotContain("startup makes it", check.Text, StringComparison.Ordinal);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
     public async Task An_empty_database_has_nothing_to_check_and_stays_empty()
     {
         UncomputedPlanTests.UseCard(null);
@@ -664,7 +907,7 @@ public sealed class SchemaCheckTests
         {
             if (targetMethod!.Name == nameof(IStorage.InspectAsync))
             {
-                return ValueTask.FromException<SystemSchemaState?>(new PostgresException("password authentication failed for user \"postgres\"", "FATAL", "FATAL", "28P01"));
+                return ValueTask.FromException<StorageInspection>(new PostgresException("password authentication failed for user \"postgres\"", "FATAL", "FATAL", "28P01"));
             }
             if (targetMethod.Name == nameof(IStorage.IsSignInRefused))
             {

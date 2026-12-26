@@ -126,7 +126,16 @@ public sealed partial class PostgresStorageOptions
         {
             throw new InvalidOperationException("Aronia: the PostgreSQL connection string is empty. Set ConnectionStrings:aronia (or pass it to UsePostgres).");
         }
-        if (Budget() is var budget and < 3)
+        int budget;
+        try
+        {
+            budget = Budget();
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            throw Hosting.ConnectionStringFailure.Mark(ex);
+        }
+        if (budget < 3)
         {
             var source = MaxConnections is null ? "the connection string's Maximum Pool Size" : "MaxConnections";
             throw new InvalidOperationException($"Aronia: {source} is {budget}; the connection budget needs at least 3 (2 for operations, 1 for reads).");
@@ -164,45 +173,52 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     {
         options.Validate();
         Options = options;
-        // One budget for both pools, most of it for reads: a burst of reads waits for a pooled connection rather than
-        // making the server refuse connections to everyone, operations and the worker included (02).
-        (_operationConnections, _readConnections) = PostgresStorageOptions.ConnectionSplit(options.Budget());
-        _entryQueue = new EntryQueue(_operationConnections);
-        var builder = new NpgsqlDataSourceBuilder(options.ConnectionString);
-        // Unqualified table names in every statement resolve to the Aronia schema.
-        builder.ConnectionStringBuilder.SearchPath = options.Schema;
-        builder.ConnectionStringBuilder.MaxPoolSize = _operationConnections;
-        options.CloseIdleConnections(builder.ConnectionStringBuilder);
-        builder.ConnectionStringBuilder.MinPoolSize = Math.Min(builder.ConnectionStringBuilder.MinPoolSize, _operationConnections);
-        _lockWaitMs = AdvisoryLocks.WaitMs((storage ?? new StorageOptions()).EntriesWait, builder.ConnectionStringBuilder.CommandTimeout);
-        _dataSource = builder.Build();
-        _migrator = new Migrator(_dataSource, options.Schema, newer ?? new NewerDatabase(), logger ?? NullLogger<PostgresStorage>.Instance);
-        var reads = new NpgsqlDataSourceBuilder(options.ConnectionString);
-        reads.ConnectionStringBuilder.SearchPath = options.Schema;
-        reads.ConnectionStringBuilder.MaxPoolSize = _readConnections;
-        options.CloseIdleConnections(reads.ConnectionStringBuilder);
-        // Reads set nothing that outlives their transaction, so Npgsql's reset between two of them would find nothing to put back
-        // (ReadConnectionTests). Without it, closing a connection still rolls back a transaction left open.
-        reads.ConnectionStringBuilder.NoResetOnClose = true;
-        reads.ConnectionStringBuilder.MinPoolSize = Math.Min(reads.ConnectionStringBuilder.MinPoolSize, _readConnections);
-        var statementTimeout = query?.StatementTimeout ?? Aronia.Query.QueryOptions.DefaultStatementTimeout;
-        var timeout = (int)statementTimeout.TotalMilliseconds;
-        if (timeout > 0)
+        try
         {
-            var existing = reads.ConnectionStringBuilder.Options;
-            reads.ConnectionStringBuilder.Options = (string.IsNullOrWhiteSpace(existing) ? "" : existing + " ") +
-                "-c statement_timeout=" + timeout.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // One budget for both pools, most of it for reads: a burst of reads waits for a pooled connection rather than
+            // making the server refuse connections to everyone, operations and the worker included (02).
+            (_operationConnections, _readConnections) = PostgresStorageOptions.ConnectionSplit(options.Budget());
+            _entryQueue = new EntryQueue(_operationConnections);
+            var builder = new NpgsqlDataSourceBuilder(options.ConnectionString);
+            // Unqualified table names in every statement resolve to the Aronia schema.
+            builder.ConnectionStringBuilder.SearchPath = options.Schema;
+            builder.ConnectionStringBuilder.MaxPoolSize = _operationConnections;
+            options.CloseIdleConnections(builder.ConnectionStringBuilder);
+            builder.ConnectionStringBuilder.MinPoolSize = Math.Min(builder.ConnectionStringBuilder.MinPoolSize, _operationConnections);
+            _lockWaitMs = AdvisoryLocks.WaitMs((storage ?? new StorageOptions()).EntriesWait, builder.ConnectionStringBuilder.CommandTimeout);
+            _dataSource = builder.Build();
+            _migrator = new Migrator(_dataSource, options.Schema, newer ?? new NewerDatabase(), logger ?? NullLogger<PostgresStorage>.Instance);
+            var reads = new NpgsqlDataSourceBuilder(options.ConnectionString);
+            reads.ConnectionStringBuilder.SearchPath = options.Schema;
+            reads.ConnectionStringBuilder.MaxPoolSize = _readConnections;
+            options.CloseIdleConnections(reads.ConnectionStringBuilder);
+            // Reads set nothing that outlives their transaction, so Npgsql's reset between two of them would find nothing to put back
+            // (ReadConnectionTests). Without it, closing a connection still rolls back a transaction left open.
+            reads.ConnectionStringBuilder.NoResetOnClose = true;
+            reads.ConnectionStringBuilder.MinPoolSize = Math.Min(reads.ConnectionStringBuilder.MinPoolSize, _readConnections);
+            var statementTimeout = query?.StatementTimeout ?? Aronia.Query.QueryOptions.DefaultStatementTimeout;
+            var timeout = (int)statementTimeout.TotalMilliseconds;
+            if (timeout > 0)
+            {
+                var existing = reads.ConnectionStringBuilder.Options;
+                reads.ConnectionStringBuilder.Options = (string.IsNullOrWhiteSpace(existing) ? "" : existing + " ") +
+                    "-c statement_timeout=" + timeout.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            var plans = options.PlansOf(reads);
+            _queryDataSource = reads.Build();
+            Query = new PostgresQueryStore(_queryDataSource, _dataSource, plans, statementTimeout, query?.ExactSearchTimeout ?? Aronia.Query.QueryOptions.DefaultExactSearchTimeout);
+            var claims = new NpgsqlDataSourceBuilder(options.ConnectionString);
+            claims.ConnectionStringBuilder.SearchPath = options.Schema;
+            claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;
+            claims.ConnectionStringBuilder.MinPoolSize = 0;
+            options.CloseIdleConnections(claims.ConnectionStringBuilder);
+            _claimDataSource = claims.Build();
+            EventLog = new PostgresEventLog(_dataSource, _claimDataSource, options.Schema);
         }
-        var plans = options.PlansOf(reads);
-        _queryDataSource = reads.Build();
-        Query = new PostgresQueryStore(_queryDataSource, _dataSource, plans, statementTimeout, query?.ExactSearchTimeout ?? Aronia.Query.QueryOptions.DefaultExactSearchTimeout);
-        var claims = new NpgsqlDataSourceBuilder(options.ConnectionString);
-        claims.ConnectionStringBuilder.SearchPath = options.Schema;
-        claims.ConnectionStringBuilder.MaxPoolSize = PostgresStorageOptions.ClaimConnections;
-        claims.ConnectionStringBuilder.MinPoolSize = 0;
-        options.CloseIdleConnections(claims.ConnectionStringBuilder);
-        _claimDataSource = claims.Build();
-        EventLog = new PostgresEventLog(_dataSource, _claimDataSource, options.Schema);
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            throw Hosting.ConnectionStringFailure.Mark(ex);
+        }
     }
 
     public PostgresStorageOptions Options { get; }
@@ -337,8 +353,8 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     public ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken) =>
         new(_migrator.IsMigratedAsync(cancellationToken));
 
-    public ValueTask<SystemSchemaState?> InspectAsync(CancellationToken cancellationToken) =>
-        new(_migrator.InspectAsync(cancellationToken));
+    public async ValueTask<StorageInspection> InspectAsync(CancellationToken cancellationToken) =>
+        new(await _migrator.InspectAsync(cancellationToken).ConfigureAwait(false));
 
     public bool IsSignInRefused(Exception exception)
     {

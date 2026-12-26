@@ -42,6 +42,8 @@ internal sealed class SchemaCheckCommand
     /// <summary>A site's own configuration code threw while adding Aronia, before a host could be built.</summary>
     public Exception? ConfigurationFailure { get; private set; }
 
+    private bool _started;
+
     public void RecordConfigurationFailure(Exception failure) => ConfigurationFailure = failure;
 
     /// <summary>
@@ -112,14 +114,6 @@ internal sealed class SchemaCheckCommand
 
     public void Register(IServiceCollection services)
     {
-        // Keep the options startup validator for the check (which reports its failure in the envelope or on stderr) and take its
-        // registration out so Host.StartAsync does not validate and abort before the check reports it itself.
-        var startup = services.LastOrDefault(d => d.ServiceType == typeof(IStartupValidator));
-        services.RemoveAll<IStartupValidator>();
-        if (startup?.ImplementationType is { } type)
-        {
-            services.AddSingleton(sp => new SchemaCheckStartupValidation((IStartupValidator)ActivatorUtilities.CreateInstance(sp, type)));
-        }
         // Run in the host lifetime's first step, before Host.StartAsync resolves any hosted service (the app's, a module's or a worker
         // loop's): resolving one can construct it, open a folder or touch the database before the check has even started.
         var lifetime = services.LastOrDefault(d => d.ServiceType == typeof(IHostLifetime));
@@ -128,6 +122,13 @@ internal sealed class SchemaCheckCommand
         {
             services.AddSingleton<IHostLifetime>(sp => new SchemaCheckLifetime(this, sp, ResolveLifetime(lifetime, sp)));
         }
+        // The last line of defence: a site that replaced the host lifetime and never called MapAronia reaches hosted services without the
+        // check having run. Before any of them is constructed, end with an error instead of serving.
+        services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(sp =>
+        {
+            AbandonStartup(sp);
+            return new SchemaCheckDefence();
+        }));
 
         static IHostLifetime ResolveLifetime(ServiceDescriptor descriptor, IServiceProvider services) => descriptor switch
         {
@@ -136,6 +137,62 @@ internal sealed class SchemaCheckCommand
             { ImplementationType: { } type } => (IHostLifetime)ActivatorUtilities.CreateInstance(services, type),
             _ => throw new InvalidOperationException("The host has no IHostLifetime Aronia can hold the check in."),
         };
+    }
+
+    /// <summary>
+    /// Called by <c>MapAronia</c>: when a site registered another <see cref="IHostLifetime"/> after <c>AddAronia</c> it replaced the
+    /// check's, so the check runs here instead, before the host starts; when the check's lifetime is still the resolved one, it runs there.
+    /// </summary>
+    public static void RunFromMapAronia(IServiceProvider services)
+    {
+        if (Requested is not { } check || check._started || services.GetService<IHostLifetime>() is SchemaCheckLifetime)
+        {
+            return;
+        }
+        check.RunAndExit(services, services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+    }
+
+    private async Task RunAndExitAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (_started)
+        {
+            return;
+        }
+        _started = true;
+        var code = await RunAsync(services, Report, Console.Error, cancellationToken).ConfigureAwait(false);
+        await Report.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+        // Writes out what the loggers still hold.
+        services.GetService<ILoggerFactory>()?.Dispose();
+        Environment.Exit(code);
+    }
+
+    private void RunAndExit(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (_started)
+        {
+            return;
+        }
+        _started = true;
+        var code = RunAsync(services, Report, Console.Error, cancellationToken).GetAwaiter().GetResult();
+        Report.Flush();
+        // Writes out what the loggers still hold.
+        services.GetService<ILoggerFactory>()?.Dispose();
+        Environment.Exit(code);
+    }
+
+    /// <summary>The check never ran before Host.StartAsync resolved hosted services: end with an error instead of serving.</summary>
+    private void AbandonStartup(IServiceProvider services)
+    {
+        if (_started)
+        {
+            return;
+        }
+        _started = true;
+        var code = Fail(services, Report, Console.Error, "internal", null,
+            "The schema check couldn't run before the host started: call MapAronia(), or keep Aronia's host lifetime.", null, 1);
+        Report.Flush();
+        services.GetService<ILoggerFactory>()?.Dispose();
+        Environment.Exit(code);
     }
 
     /// <summary>Runs the check, writes the report and returns the process's exit code.</summary>
@@ -185,7 +242,7 @@ internal sealed class SchemaCheckCommand
         AroniaStartupException startup => Redact(startup.Message),
         OptionsValidationException options => "Aronia can't start: fix these configuration settings:\n" +
             string.Join("\n", options.Failures.Distinct(StringComparer.Ordinal).Select(line => "  - " + Redact(line))),
-        ArgumentException or FormatException => "Aronia can't start: the database connection string is invalid.",
+        _ when ConnectionStringFailure.Is(ex) => "Aronia can't start: the database connection string is invalid.",
         _ => "Aronia can't start: " + Redact(ex.Message.Trim()),
     };
 
@@ -438,13 +495,16 @@ internal sealed class SchemaCheckCommand
             // The host's start token, and the stopping token that Ctrl+C and SIGTERM cancel.
             var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stopping);
-            var code = await command.RunAsync(services, command.Report, Console.Error, linked.Token).ConfigureAwait(false);
-            await command.Report.FlushAsync(CancellationToken.None).ConfigureAwait(false);
-            // Writes out what the loggers still hold.
-            services.GetService<ILoggerFactory>()?.Dispose();
-            Environment.Exit(code);
+            await command.RunAndExitAsync(services, linked.Token).ConfigureAwait(false);
         }
 
         public Task StopAsync(CancellationToken cancellationToken) => inner.StopAsync(cancellationToken);
+    }
+
+    private sealed class SchemaCheckDefence : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

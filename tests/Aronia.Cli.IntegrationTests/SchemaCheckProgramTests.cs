@@ -136,6 +136,23 @@ public sealed class SchemaCheckProgramTests
         Assert.Equal("invalidConfiguration", (string?)empty.Envelope()["error"]!["reason"]);
         Assert.Contains("connection string is empty", (string?)empty.Envelope()["error"]!["message"], StringComparison.Ordinal);
         Assert.DoesNotContain("   at ", empty.Out + empty.Error, StringComparison.Ordinal);
+
+        // A site's own configuration exception keeps its message: only a connection string that failed to parse gets that blame.
+        var own = await RunAsync(SlowDll, Slow, "", "--json", new Dictionary<string, string?> { ["ARONIA_TEST_CONFIG_THROW"] = "1" });
+        Assert.Equal(1, own.Exit);
+        Assert.False((bool)own.Envelope()["ok"]!);
+        Assert.Equal("invalidConfiguration", (string?)own.Envelope()["error"]!["reason"]);
+        Assert.Contains("site setting is bad", (string?)own.Envelope()["error"]!["message"], StringComparison.Ordinal);
+        Assert.DoesNotContain("connection string is invalid", (string?)own.Envelope()["error"]!["message"], StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("   at ", own.Out + own.Error, StringComparison.Ordinal);
+
+        var emptyBlobs = await RunAsync(SlowDll, Slow, "Data Source=" + Path.Combine(Path.GetTempPath(), $"aronia-check-empty-blobs-{Guid.NewGuid():N}.db"), "--json",
+            new Dictionary<string, string?> { ["ARONIA_TEST_EMPTY_BLOBS"] = "1" });
+        Assert.Equal(1, emptyBlobs.Exit);
+        Assert.False((bool)emptyBlobs.Envelope()["ok"]!);
+        Assert.Equal("invalidConfiguration", (string?)emptyBlobs.Envelope()["error"]!["reason"]);
+        Assert.Contains("root", (string?)emptyBlobs.Envelope()["error"]!["message"], StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("connection string is invalid", (string?)emptyBlobs.Envelope()!["error"]!["message"]!.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -145,11 +162,81 @@ public sealed class SchemaCheckProgramTests
         var env = new Dictionary<string, string?>
         {
             ["ARONIA_TEST_ENDPOINT_MUST_NOT_RESOLVE"] = "1",
+            ["ARONIA_TEST_HOSTED_BEFORE_MUST_NOT_RESOLVE"] = "1",
             ["ARONIA_TEST_HOSTED_SERVICE_MUST_NOT_RESOLVE"] = "1",
         };
         var check = await RunAsync(SlowDll, Slow, host.ConnectionString, "--json", env);
         Assert.True(check.Exit == 0, check.ToString());
         Assert.Equal("ok", (string?)check.Envelope()["data"]!["outcome"]);
+    }
+
+    [Fact]
+    public async Task A_lifetime_registered_after_AddAronia_still_runs_the_check_before_hosted_services()
+    {
+        await using var host = await AroniaTestHost.StartAsync<SlowModel>(cms => cms.AddSite<MainSite>());
+        var env = new Dictionary<string, string?>
+        {
+            ["ARONIA_TEST_ENDPOINT_MUST_NOT_RESOLVE"] = "1",
+            ["ARONIA_TEST_HOSTED_BEFORE_MUST_NOT_RESOLVE"] = "1",
+            ["ARONIA_TEST_HOSTED_SERVICE_MUST_NOT_RESOLVE"] = "1",
+            ["ARONIA_TEST_LIFETIME_AFTER"] = "1",
+        };
+        var check = await RunAsync(SlowDll, Slow, host.ConnectionString, "--json", env);
+        Assert.True(check.Exit == 0, check.ToString());
+        Assert.Equal("ok", (string?)check.Envelope()["data"]!["outcome"]);
+        Assert.DoesNotContain("Now listening", check.Out + check.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_site_that_never_calls_MapAronia_still_checks_from_the_host_lifetime()
+    {
+        await using var host = await AroniaTestHost.StartAsync<SlowModel>(cms => cms.AddSite<MainSite>());
+        var env = new Dictionary<string, string?>
+        {
+            ["ARONIA_TEST_HOSTED_BEFORE_MUST_NOT_RESOLVE"] = "1",
+            ["ARONIA_TEST_HOSTED_SERVICE_MUST_NOT_RESOLVE"] = "1",
+            ["ARONIA_TEST_SKIP_MAP"] = "1",
+        };
+        var check = await RunAsync(SlowDll, Slow, host.ConnectionString, "--json", env);
+        Assert.True(check.Exit == 0, check.ToString());
+        Assert.Equal("ok", (string?)check.Envelope()["data"]!["outcome"]);
+        Assert.DoesNotContain("Now listening", check.Out + check.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_check_that_reaches_host_startup_ends_with_an_error_instead_of_serving()
+    {
+        await using var host = await AroniaTestHost.StartAsync<SlowModel>(cms => cms.AddSite<MainSite>());
+        var env = new Dictionary<string, string?>
+        {
+            ["ARONIA_TEST_HOSTED_BEFORE_MUST_NOT_RESOLVE"] = "1",
+            ["ARONIA_TEST_HOSTED_SERVICE_MUST_NOT_RESOLVE"] = "1",
+            ["ARONIA_TEST_LIFETIME_AFTER"] = "1",
+            ["ARONIA_TEST_SKIP_MAP"] = "1",
+        };
+        var run = await RunAsync(SlowDll, Slow, host.ConnectionString, "--json", env);
+        Assert.True(run.Exit == 1, run.ToString());
+        Assert.DoesNotContain("Now listening", run.Out + run.Error, StringComparison.Ordinal);
+        var envelope = run.Envelope();
+        Assert.False((bool)envelope["ok"]!);
+        Assert.Contains("schema check", (string?)envelope["error"]!["message"], StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task A_blob_folder_that_cannot_be_made_is_warned_and_a_missing_one_that_can_is_not_made()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Uses a path on /proc.");
+        var database = "Data Source=" + Path.Combine(Path.GetTempPath(), $"aronia-check-blobs-{Guid.NewGuid():N}.db");
+        var refused = await RunAsync(SlowDll, Slow, database, "--json", new Dictionary<string, string?> { ["ARONIA_TEST_BLOBS_ROOT"] = "/proc/nope/blobs" });
+        Assert.True(refused.Exit == 0, refused.ToString());
+        var warnings = refused.Envelope()["meta"]!["warnings"]!.AsArray().Select(w => (string)w!).ToList();
+        Assert.Contains(warnings, w => w.Contains("/proc/nope/blobs", StringComparison.Ordinal));
+
+        var missing = Path.Combine(Path.GetTempPath(), $"aronia-check-blobs-{Guid.NewGuid():N}", "blobs");
+        var fine = await RunAsync(SlowDll, Slow, database, "--json", new Dictionary<string, string?> { ["ARONIA_TEST_BLOBS_ROOT"] = missing });
+        Assert.True(fine.Exit == 0, fine.ToString());
+        Assert.DoesNotContain(fine.Envelope()["meta"]!["warnings"]!.AsArray(), w => ((string)w!).Contains(missing, StringComparison.Ordinal));
+        Assert.False(Directory.Exists(missing));
     }
 
     [Fact]

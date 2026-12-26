@@ -79,28 +79,41 @@ internal static class DatabaseFile
             SetAsideLog(path);
             return;
         }
+        var header = ReadHeader(path, writable: true);
+        MakePrivate(path);
+        if (header.ReplacedLog)
+        {
+            SetAsideLog(path);
+        }
+    }
+
+    /// <summary>What the header says of the file's journal mode: a copy this provider made starts with rollback journal mode (1), so a write-ahead log beside it belongs to another database.</summary>
+    public readonly record struct DatabaseHeader(bool HasContent, bool ReplacedLog);
+
+    /// <summary>
+    /// Reads the first bytes of the database file with the rule <see cref="Prepare"/> and the pre-deploy check both go by: a file whose
+    /// beginning isn't SQLite's is refused, and one with 1 in byte 18 is a copy that keeps its own rollback journal, not a write-ahead log beside it.
+    /// </summary>
+    public static DatabaseHeader ReadHeader(string path, bool writable)
+    {
         Span<byte> header = stackalloc byte[20];
         int read;
         try
         {
-            using var file = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+            using var file = File.Open(path, FileMode.Open, writable ? FileAccess.ReadWrite : FileAccess.Read, FileShare.ReadWrite);
             read = file.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
         }
-        catch (UnauthorizedAccessException ex)
+        catch (UnauthorizedAccessException ex) when (writable)
         {
             throw NotWritable(path, ex.Message);
         }
-        MakePrivate(path);
         if (read > 0 && (read < header.Length || !header.StartsWith("SQLite format 3\0"u8)))
         {
             throw new AroniaStartupException($"Aronia: '{path}' isn't a SQLite database, or its beginning is damaged. Put back a backup, or give SQLite storage a file of its own.");
         }
         // A file that was in use says 2 for write-ahead logging; the copies this provider makes say 1. SQLite would replay a log
         // left beside such a copy into it, and ruin it.
-        if (read > 0 && header[18] == 1)
-        {
-            SetAsideLog(path);
-        }
+        return new DatabaseHeader(read > 0, read > 0 && header[18] == 1);
     }
 
     /// <summary>The log that was found beside a copy put back, which isn't its own.</summary>
@@ -216,8 +229,20 @@ internal static class DatabaseFile
         if (immutable)
         {
             // SQLite's immutable URI reads without locks, -shm or -wal (which would miss what a log holds, so only without one).
-            var uri = new Uri(Path.GetFullPath(path)).AbsoluteUri;
-            source = (uri.Contains('?', StringComparison.Ordinal) ? uri + "&" : uri + "?") + "immutable=1";
+            // Its path is a URI, so a percent, question mark or hash in a file name must be escaped or SQLite opens another path.
+            var full = Path.GetFullPath(path);
+            var parts = full.Replace('\\', '/').Split('/');
+            if (OperatingSystem.IsWindows())
+            {
+                // C:/… keeps its drive letter and colon; every later part is a name.
+                parts = [.. parts.Select((part, i) => i == 0 && part.Length == 2 && part[1] == ':' ? Uri.EscapeDataString(part[..1]) + ":" : Uri.EscapeDataString(part))];
+                source = "file:///" + string.Join('/', parts);
+            }
+            else
+            {
+                source = "file://" + string.Join('/', parts.Select(Uri.EscapeDataString));
+            }
+            source += "?immutable=1";
         }
         return new SqliteConnectionStringBuilder
         {

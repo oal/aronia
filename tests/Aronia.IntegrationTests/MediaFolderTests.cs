@@ -1,4 +1,7 @@
 using System.Globalization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
+using Aronia.AspNetCore;
 using Aronia.Media;
 using Aronia.Problems;
 
@@ -23,10 +26,11 @@ public sealed class MediaFolderTests : IDisposable
         var root = Path.Combine(_folder, "data", "blobs");
         var store = new FileSystemBlobStore(root);
         var key = BlobKeys.NewBlob(new string('a', 64));
+        Assert.True(Directory.Exists(root));
+        Assert.Equal(Folder, File.GetUnixFileMode(root));
         Assert.Null(await store.OpenReadAsync(key, Ct));
         Assert.False(await store.ExistsAsync(key, Ct));
         await store.DeleteAsync(key, Ct);
-        Assert.False(Directory.Exists(root));
         await store.PutAsync(key, new MemoryStream("notes"u8.ToArray()), Ct);
         Assert.Equal(Folder, File.GetUnixFileMode(root));
 
@@ -39,6 +43,21 @@ public sealed class MediaFolderTests : IDisposable
         // Whatever the folder allows, a staged file is private.
         using var upload = await new BlobUploads(options, store).StageAsync(new MemoryStream("notes"u8.ToArray()), "notes.txt", Ct);
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(upload.Path));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("site")]
+    public void An_ordinary_host_refuses_a_blob_folder_it_cannot_make(string? role)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Uses a path on /proc.");
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        if (role is not null)
+        {
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Aronia:Roles"] = role });
+        }
+        var refused = Assert.ThrowsAny<Exception>(() => builder.AddAronia(cms => cms.UseFileSystemBlobs("/proc/nope/blobs")));
+        Assert.Contains("/proc/nope", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
