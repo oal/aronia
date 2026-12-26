@@ -63,6 +63,52 @@ public sealed class YamlTests
         Assert.Equal("Field test: the Skjold 2 tent", (string?)tent["fields"]!["heading"]);
     }
 
+    /// <summary>Texts that a YAML reader could take for something else than themselves.</summary>
+    private static readonly string[] Awkward =
+    [
+        "", " ", " lead", "trail ", "a\"b", "\"", "\"quoted\"", "'", "it's", "'single'", "a\\b", "\\", "a: b", "a:", ":a", "a:b", "#", "a #b", "a#b",
+        "null", "Null", "~", "true", "False", "yes", "no", "on", "1", "-1", "+1", "1.5", ".5", "1e3", "0x1F", "0o17", "Infinity", "NaN", ".inf", "1_000",
+        "- a", "-", "?", "? a", "[a]", "{a}", "a, b", "|", ">", "&a", "*a", "!a", "%a", "@a", "`a", "---", "...",
+        "a\nb", "a\nb\n", "\nb", "a\n\nb", "a\n  \nb", "a\tb", "\ta", "a\rb", "a\r\nb", "a\0b", "a\u0001b", "a\u007fb", "a\u0085b", "a\u00a0b", "\u00a0", "a\u2028b",
+        "\ufeff", "a\ufeff", "😀", "a 😀: #\"", "Å \u00e6",
+    ];
+
+    [Fact]
+    public void Keys_and_values_written_read_back_as_they_were()
+    {
+        var failures = new List<string>();
+        foreach (var text in Awkward)
+        {
+            var other = new JsonObject { [text] = text, ["a"] = 1 };
+            JsonObject[] documents =
+            [
+                // In a block mapping, a flow mapping, a list, a flow list and a list item's mapping.
+                new() { [text] = "v", ["k"] = text },
+                new() { ["flow"] = new JsonObject { [text] = text } },
+                new() { ["list"] = new JsonArray(text, "x") },
+                new() { ["items"] = new JsonArray(other, new JsonArray(text)) },
+                new() { [text] = new JsonObject { [text] = new JsonArray(new JsonObject { [text] = text }) } },
+                new() { [text] = new JsonArray(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27) },
+            ];
+            foreach (var document in documents)
+            {
+                var yaml = YamlWriter.Write(document);
+                try
+                {
+                    if (Yaml.Parse(yaml, "plan.yaml")?.ToJsonString() != document.ToJsonString())
+                    {
+                        failures.Add($"{JsonValue.Create(text).ToJsonString()} read back otherwise: {yaml}");
+                    }
+                }
+                catch (CliProblemException e)
+                {
+                    failures.Add($"{JsonValue.Create(text).ToJsonString()}: {e.Problem.Message}: {yaml}");
+                }
+            }
+        }
+        Assert.True(failures.Count == 0, string.Join('\n', failures));
+    }
+
     [Theory]
     [InlineData("a: &anchor 1", "Anchors")]
     [InlineData("a: [1, 2", "unclosed '['")]

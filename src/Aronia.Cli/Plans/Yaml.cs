@@ -106,7 +106,7 @@ internal static partial class Yaml
                 {
                     return Sequence(line.Indent);
                 }
-                if (KeyOf(line.Content) is not null)
+                if (KeyOf(line) is not null)
                 {
                     return Mapping(line.Indent);
                 }
@@ -170,7 +170,7 @@ internal static partial class Yaml
                 // "- key: value" starts a mapping whose keys sit at the column after "- ".
                 var column = indent + 2 + (rest.Length - restTrimmed.Length);
                 // "- key: value" and "- - item" start a collection at that column.
-                if (KeyOf(restTrimmed) is not null || restTrimmed.StartsWith("- ", StringComparison.Ordinal) || restTrimmed == "-")
+                if (KeyOf(new Line(restTrimmed, line.Number)) is not null || restTrimmed.StartsWith("- ", StringComparison.Ordinal) || restTrimmed == "-")
                 {
                     lines[_index] = new Line(new string(' ', column) + restTrimmed, line.Number);
                     array.Add(Block(column));
@@ -200,7 +200,7 @@ internal static partial class Yaml
                     }
                     return obj;
                 }
-                var key = KeyOf(line.Content) ?? throw Error(line, "Expected 'key: value'.");
+                var key = KeyOf(line) ?? throw Error(line, "Expected 'key: value'.");
                 var name = key.Name;
                 if (obj.ContainsKey(name))
                 {
@@ -549,20 +549,21 @@ internal static partial class Yaml
             }
         }
 
-        /// <summary>A block mapping key at the start of the text: plain or quoted, followed by ':' and a space or the end.</summary>
-        private static (string Name, int End)? KeyOf(string content)
+        /// <summary>A block mapping key at the start of the line's content: plain or quoted, followed by ':' and a space or the end.</summary>
+        private (string Name, int End)? KeyOf(Line line)
         {
+            var content = line.Content;
             if (content.Length == 0 || content[0] is '[' or '{' or '#' or '|' or '>')
             {
                 return null;
             }
             if (content[0] is '"' or '\'')
             {
-                var quote = content[0];
-                var close = content.IndexOf(quote, 1);
+                var close = ClosingQuote(content);
                 if (close > 0 && close + 1 < content.Length && content[close + 1] == ':' && (close + 2 == content.Length || content[close + 2] == ' '))
                 {
-                    return (content[1..close], close + 2);
+                    var position = 0;
+                    return (Quoted(line, content, ref position), close + 2);
                 }
                 return null;
             }
@@ -578,6 +579,28 @@ internal static partial class Yaml
                 }
             }
             return null;
+        }
+
+        /// <summary>Where the quoted text the content starts with ends (<c>\"</c> and <c>\\</c> in double quotes, <c>''</c> in single ones don't end it), or -1.</summary>
+        private static int ClosingQuote(string content)
+        {
+            var quote = content[0];
+            for (var i = 1; i < content.Length; i++)
+            {
+                if (quote == '"' && content[i] == '\\')
+                {
+                    i++;
+                }
+                else if (content[i] == quote)
+                {
+                    if (quote != '\'' || i + 1 >= content.Length || content[i + 1] != '\'')
+                    {
+                        return i;
+                    }
+                    i++;
+                }
+            }
+            return -1;
         }
 
         private static JsonNode? Resolve(string plain)

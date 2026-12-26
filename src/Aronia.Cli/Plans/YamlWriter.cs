@@ -155,7 +155,9 @@ internal static class YamlWriter
             return false;
         }
         if (s is "null" or "Null" or "NULL" or "true" or "True" or "TRUE" or "false" or "False" or "FALSE" or "~"
-            || double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            || double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _)
+            // Hexadecimal and octal integers, which the reader takes too.
+            || s.StartsWith("0x", StringComparison.Ordinal) || s.StartsWith("0o", StringComparison.Ordinal))
         {
             return false;
         }
