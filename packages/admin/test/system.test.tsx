@@ -225,6 +225,23 @@ describe("event handlers", () => {
   });
 });
 
+describe("an event handler that waits for another operation", () => {
+  it("says it waits, never that it failed, unless it did", async () => {
+    renderAt("/system/handlers", fakeHost(systemHost({ waiting: true })));
+    const list = await screen.findByTestId("handler-list");
+    const ledger = list.querySelector('[data-handler="audit.ledger"]') as HTMLElement;
+    expect(within(ledger).getByText("Waiting for another operation")).toBeTruthy();
+    expect(within(ledger).getByTestId("handler-waiting").textContent).toContain("Waited for another operation");
+    expect(ledger.textContent).not.toContain("0 attempts");
+    expect(ledger.textContent).not.toContain("failing");
+    const mirror = list.querySelector('[data-handler="search.mirror"]') as HTMLElement;
+    await waitFor(() => expect(within(mirror).getByText(/Waited for another operation · failed 5 times/)).toBeTruthy());
+    fireEvent.click(within(ledger).getByTestId("handler-skip"));
+    const dialog = await screen.findByTestId("handler-dialog");
+    expect(await within(dialog).findByText("Handling this changeset.published event waits for another operation.")).toBeTruthy();
+  });
+});
+
 describe("the event picker's rules", () => {
   const types = [
     { name: "entry.published", retention: "", document: "published", entry: true, label: { en: "", nb: "" } },

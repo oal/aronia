@@ -41,8 +41,9 @@ internal static class Routing
     public static async ValueTask PlanAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct,
         ICollection<ChangesetProblem>? problems = null)
     {
-        // The publish's pages' stored routes, read at once (the moves and collisions below compare against them).
-        await state.PrefetchRoutesAsync(outcomes.Where(o => o.After.Type.IsPage).Select(o => o.After.Entry.Id), ct).ConfigureAwait(false);
+        // The publish's pages' and their parents' stored routes, read at once (the moves and collisions below compare against them).
+        var pages = outcomes.Where(o => o.After.Type.IsPage).Select(o => o.After).ToList();
+        await state.PrefetchRoutesAsync([.. pages.Select(p => p.Entry.Id), .. outcomes.Count > 1 ? pages.Select(p => p.CurrentParent).OfType<Guid>() : []], ct).ConfigureAwait(false);
         var follow = state.Entries.Count == outcomes.Count ? [] : Followers(state, outcomes);
         var depths = new Dictionary<Guid, int>();
         var trees = outcomes.Select(o => o.After).Concat(follow).Where(e => e.Type.IsTreePage).ToList();
@@ -114,7 +115,7 @@ internal static class Routing
         {
             await CheckMovesAsync(ctx, state, outcomes, followed, ct).ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (problems is not null)
+        catch (ProblemException ex) when (problems is not null && !Fail.IsBusy(ex))
         {
             problems.Add(new ChangesetProblem(ex.Entry, ex.Problem));
             return;
@@ -227,7 +228,7 @@ internal static class Routing
         {
             return (await Named(outcome, planning()).ConfigureAwait(false), false);
         }
-        catch (ProblemException ex) when (problems is not null)
+        catch (ProblemException ex) when (problems is not null && !Fail.IsBusy(ex))
         {
             problems.Add(Collected(outcome, ex));
             return (default!, true);
@@ -242,7 +243,7 @@ internal static class Routing
             await Named(outcome, planning()).ConfigureAwait(false);
             return false;
         }
-        catch (ProblemException ex) when (problems is not null)
+        catch (ProblemException ex) when (problems is not null && !Fail.IsBusy(ex))
         {
             problems.Add(Collected(outcome, ex));
             return true;
@@ -262,7 +263,7 @@ internal static class Routing
         {
             return await planning.ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (ex.Entry is null || ex.RoutesOf is null)
+        catch (ProblemException ex) when (!Fail.IsBusy(ex) && (ex.Entry is null || ex.RoutesOf is null))
         {
             throw Name(outcome, ex);
         }
@@ -277,7 +278,7 @@ internal static class Routing
         {
             await planning.ConfigureAwait(false);
         }
-        catch (ProblemException ex) when (ex.Entry is null || ex.RoutesOf is null)
+        catch (ProblemException ex) when (!Fail.IsBusy(ex) && (ex.Entry is null || ex.RoutesOf is null))
         {
             throw Name(outcome, ex);
         }
@@ -676,6 +677,8 @@ internal static class Routing
         var trees = outcomes.Where(o => o.After.Type.IsTreePage && o.After.Entry.SiteId is not null)
             .Select(o => (o.After.Entry, Routes: (IEnumerable<RouteRow>)o.Routes))
             .Concat(followed.Select(f => (state.Get(f.Entry)!.Entry, Routes: (IEnumerable<RouteRow>)f.Moved)).Where(f => state.Get(f.Entry.Id)!.Type.IsTreePage));
+        // Which pages move, then their descendants all in one round trip, then the checks page by page.
+        var moving = new List<(EntryRow Entry, RouteRow Planned, RouteRow Stored, string? Was)>();
         foreach (var (entry, routes) in trees)
         {
             foreach (var planned in routes.Where(r => r.Kind == RouteRow.Canonical))
@@ -683,61 +686,66 @@ internal static class Routing
                 var stored = await state.StoredCanonicalRouteAsync(planned.SiteId, planned.Locale, entry.Id, ct).ConfigureAwait(false);
                 // Where the page was already, so are the pages below it: those an earlier change moved there were checked with it, and stay in Sections.
                 var was = stored is null ? null : await state.WasAtAsync(stored, ct).ConfigureAwait(false);
-                if (stored is null || was == planned.Path)
+                if (stored is not null && was != planned.Path)
+                {
+                    moving.Add((entry, planned, stored, was));
+                }
+            }
+        }
+        var found = moving.Count == 0 ? [] : await ctx.Content.GetMovedDescendantsAsync(
+            [.. moving.Select(m => new SubtreeMove(m.Entry.Id, m.Planned.SiteId, m.Planned.Locale, m.Stored.Path, m.Planned.Path))], ct).ConfigureAwait(false);
+        foreach (var ((entry, planned, stored, was), descendants) in moving.Zip(found))
+        {
+            var pages = new List<(Guid Entry, string Path)>();
+            // The pages below it go as much deeper as it does, and their paths become as much longer as its own: only then can that be refused.
+            var depth = await state.DepthAsync(entry.Id, [], ct).ConfigureAwait(false);
+            var deeper = !state.Reroutes && !(depth <= await state.WasDepthAsync(state.Get(entry.Id)!, ct).ConfigureAwait(false));
+            var longer = !state.Reroutes && (was is null || Encoding.UTF8.GetByteCount(planned.Path) > Encoding.UTF8.GetByteCount(was));
+            foreach (var descendant in descendants)
+            {
+                if (state.Entries.ContainsKey(descendant.EntryId) || MovesWithNearerAncestor(state, descendant, entry.Id))
                 {
                     continue;
                 }
-                var pages = new List<(Guid Entry, string Path)>();
-                // The pages below it go as much deeper as it does, and their paths become as much longer as its own: only then can that be refused.
-                var depth = await state.DepthAsync(entry.Id, [], ct).ConfigureAwait(false);
-                var deeper = !state.Reroutes && !(depth <= await state.WasDepthAsync(state.Get(entry.Id)!, ct).ConfigureAwait(false));
-                var longer = !state.Reroutes && (was is null || Encoding.UTF8.GetByteCount(planned.Path) > Encoding.UTF8.GetByteCount(was));
-                foreach (var descendant in await ctx.Content.GetMovedDescendantsAsync(entry.Id, planned.SiteId, planned.Locale, stored.Path, planned.Path, ct).ConfigureAwait(false))
+                var moved = new RouteRow(planned.SiteId, planned.Locale, descendant.NewPath, descendant.EntryId, RouteRow.Canonical, ctx.Now);
+                if (deeper && depth + LevelsBelow(descendant, entry.Id) > RoutePaths.MaxDepth)
                 {
-                    if (state.Entries.ContainsKey(descendant.EntryId) || MovesWithNearerAncestor(state, descendant, entry.Id))
-                    {
-                        continue;
-                    }
-                    var moved = new RouteRow(planned.SiteId, planned.Locale, descendant.NewPath, descendant.EntryId, RouteRow.Canonical, ctx.Now);
-                    if (deeper && depth + LevelsBelow(descendant, entry.Id) > RoutePaths.MaxDepth)
-                    {
-                        throw TooDeep(entry.Id, descendant.EntryId);
-                    }
-                    if (longer && RoutePaths.IsTooLong(moved.Path))
-                    {
-                        throw PathTooLong(moved.SiteId, moved.Locale, $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to", entry.Id, "/sys/url");
-                    }
-                    if (ReservedAddresses.Check(ctx, moved, descendant.EntryId, "/sys/url", $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to") is { } reserved)
-                    {
-                        throw new ProblemException(reserved.Problem) { Entry = entry.Id };
-                    }
-                    Guid? holder = null;
-                    if (descendant.Holder is { } stays && !state.Entries.ContainsKey(stays) && state.PlannedRoutes(stays) is null &&
-                        (await state.CanonicalRouteAsync(moved.SiteId, moved.Locale, stays, ct).ConfigureAwait(false))?.Path == moved.Path)
-                    {
-                        holder = stays;
-                    }
-                    holder ??= state.PlannedHolder(moved.SiteId, moved.Locale, moved.Path, descendant.EntryId);
-                    if (holder is null && claimed.TryGetValue((moved.SiteId, moved.Locale, moved.Path), out var other))
-                    {
-                        holder = other;
-                    }
-                    if (holder is { } taken)
-                    {
-                        throw RouteTaken(moved, taken, descendant.EntryId,
-                            $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to '{moved.Path}' in '{moved.SiteId}' ({moved.Locale}), which belongs to entry '{taken}'.",
-                            "Change one of the slugs, or move the pages apart.", "/sys/url");
-                    }
-                    claimed[(moved.SiteId, moved.Locale, moved.Path)] = descendant.EntryId;
-                    pages.Add((descendant.EntryId, moved.Path));
+                    throw TooDeep(entry.Id, descendant.EntryId);
                 }
-                if (pages.Count > 0)
+                if (longer && RoutePaths.IsTooLong(moved.Path))
                 {
-                    subtrees.Add(new AnchorCollisions.Subtree(planned.SiteId, planned.Locale, entry.Id, stored.Path, planned.Path, pages));
-                    if (stored.Path != planned.Path)
-                    {
-                        state.AddSection(new FutureState.MovedSection(planned.SiteId, planned.Locale, entry.Id, stored.Path, planned.Path));
-                    }
+                    throw PathTooLong(moved.SiteId, moved.Locale, $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to", entry.Id, "/sys/url");
+                }
+                if (ReservedAddresses.Check(ctx, moved, descendant.EntryId, "/sys/url", $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to") is { } reserved)
+                {
+                    throw new ProblemException(reserved.Problem) { Entry = entry.Id };
+                }
+                Guid? holder = null;
+                if (descendant.Holder is { } stays && !state.Entries.ContainsKey(stays) && state.PlannedRoutes(stays) is null &&
+                    (await state.CanonicalRouteAsync(moved.SiteId, moved.Locale, stays, ct).ConfigureAwait(false))?.Path == moved.Path)
+                {
+                    holder = stays;
+                }
+                holder ??= state.PlannedHolder(moved.SiteId, moved.Locale, moved.Path, descendant.EntryId);
+                if (holder is null && claimed.TryGetValue((moved.SiteId, moved.Locale, moved.Path), out var other))
+                {
+                    holder = other;
+                }
+                if (holder is { } taken)
+                {
+                    throw RouteTaken(moved, taken, descendant.EntryId,
+                        $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to '{moved.Path}' in '{moved.SiteId}' ({moved.Locale}), which belongs to entry '{taken}'.",
+                        "Change one of the slugs, or move the pages apart.", "/sys/url");
+                }
+                claimed[(moved.SiteId, moved.Locale, moved.Path)] = descendant.EntryId;
+                pages.Add((descendant.EntryId, moved.Path));
+            }
+            if (pages.Count > 0)
+            {
+                subtrees.Add(new AnchorCollisions.Subtree(planned.SiteId, planned.Locale, entry.Id, stored.Path, planned.Path, pages));
+                if (stored.Path != planned.Path)
+                {
+                    state.AddSection(new FutureState.MovedSection(planned.SiteId, planned.Locale, entry.Id, stored.Path, planned.Path));
                 }
             }
         }

@@ -1,4 +1,4 @@
-// System › Event handlers (docs/spec/13-admin.md#system): each handler's lag, its parked events and the failing event it
+// System › Event handlers (docs/spec/13-admin.md#system): each handler's lag, its parked events and the event it
 // waits on; Replay (all, or one parked event), Skip (confirmed against the dry run's token) and Forget for a handler
 // the host no longer declares.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -118,6 +118,18 @@ export function HandlersPage() {
   );
 }
 
+/** How often a handler failed on an event, or that its last attempt only waited for another operation (the `reason`). */
+function Attempted({ failure }: { failure: HandlerFailure }) {
+  const { t } = useI18n();
+  if (!failure.reason) return <>{t("webhooks.attempts", { count: failure.attempts })}</>;
+  return (
+    <>
+      {t("handlers.waited")}
+      {failure.attempts > 0 ? ` · ${t("handlers.failedTimes", { count: failure.attempts })}` : null}
+    </>
+  );
+}
+
 /** One handler: its state, lag and filters, the event it waits on, and its parked events with Replay. */
 export function HandlerCard({
   handler: h,
@@ -145,7 +157,7 @@ export function HandlerCard({
           {!h.declared ? (
             <Badge tone="neutral">{t("handlers.undeclared")}</Badge>
           ) : h.waitingOn ? (
-            <Badge tone="danger">{t("handlers.waiting")}</Badge>
+            <Badge tone="danger">{h.waitingOn.reason ? t("handlers.waitingOperation") : t("handlers.waiting")}</Badge>
           ) : h.pending > 0 ? (
             <Badge tone="accent">{t("handlers.behind")}</Badge>
           ) : (
@@ -216,7 +228,7 @@ export function HandlerCard({
         <Notice tone="danger" title={t("handlers.waitingTitle", { type: h.waitingOn.eventType })} testId="handler-waiting">
           <p className="run-error">{h.waitingOn.error}</p>
           <p className="notice-hint">
-            {t("webhooks.attempts", { count: h.waitingOn.attempts })}
+            <Attempted failure={h.waitingOn} />
             {h.waitingOn.nextAttemptAt ? (
               <>
                 {" · "}
@@ -245,7 +257,7 @@ export function HandlerCard({
                   <th scope="row">
                     <span className="cell-title-plain">{f.eventType}</span>
                     <span className="cell-detail">
-                      <RelativeTime value={f.lastFailedAt} /> · {t("webhooks.attempts", { count: f.attempts })}
+                      <RelativeTime value={f.lastFailedAt} /> · <Attempted failure={f} />
                     </span>
                   </th>
                   <td data-label={t("handlers.col.error")} className="cell-muted run-error">
@@ -332,7 +344,16 @@ export function HandlerActionDialog({ action, onClose, onDone }: { action: Actio
       {action.kind === "skip" ? (
         dry?.skipped ? (
           <>
-            <p>{t("handlers.skipText", { type: dry.skipped.eventType, count: dry.skipped.attempts })}</p>
+            <p>
+              {dry.skipped.reason ? (
+                <>
+                  {t("handlers.skipWaitText", { type: dry.skipped.eventType })}
+                  {dry.skipped.attempts > 0 ? ` ${t("handlers.skipWaitFailed", { count: dry.skipped.attempts })}` : null}
+                </>
+              ) : (
+                t("handlers.skipText", { type: dry.skipped.eventType, count: dry.skipped.attempts })
+              )}
+            </p>
             <p className="run-error">{dry.skipped.error}</p>
             <p className="field-description">{t("handlers.skipHint")}</p>
           </>

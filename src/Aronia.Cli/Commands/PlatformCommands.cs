@@ -137,7 +137,7 @@ internal static class PlatformCommands
 
     private static Command Handlers(CliContext context, Func<CliOutput> output)
     {
-        var list = new Command("ls", "List the event handlers: events, cursor and lag, parked events, the failing event one waits on, and handlers no longer declared (handlers.list).");
+        var list = new Command("ls", "List the event handlers: events, cursor and lag, parked events, the event one waits on, and handlers no longer declared (handlers.list).");
         Verb.Connected(list, context, output, async (parse, connection, ct) =>
         {
             var data = (await Exec.RunAsync(connection, "handlers.list", [], new ExecOptions(), ct).ConfigureAwait(false)).Data;
@@ -148,7 +148,7 @@ internal static class PlatformCommands
                 var events = string.Join(",", (handler!["events"]?.AsArray() ?? []).Select(e => (string?)e));
                 text.Append($"{handler["name"],-24} {((bool?)handler["declared"] == true ? events : "no longer declared"),-22} " +
                     $"behind {handler["pending"]}, parked {handler["parked"]}" +
-                    (handler["waitingOn"] is JsonObject waiting ? $", waiting on {waiting["eventType"]} {waiting["event"]} (attempt {waiting["attempts"]}: {waiting["error"]})" : "") + "\n");
+                    (handler["waitingOn"] is JsonObject waiting ? $", waiting on {waiting["eventType"]} {waiting["event"]} ({Attempted(waiting)}: {waiting["error"]})" : "") + "\n");
             }
             return Exec.Print(output(), data, text: data?["items"]?.AsArray().Count is 0 or null ? "No event handlers." : text.ToString().TrimEnd());
         });
@@ -175,7 +175,7 @@ internal static class PlatformCommands
             var text = new StringBuilder();
             foreach (var f in data?["items"]?.AsArray() ?? [])
             {
-                text.Append($"{f!["handler"]} {f["event"]} {f["eventType"]} {f["state"]} after {f["attempts"]} attempt(s): {f["error"]}\n");
+                text.Append($"{f!["handler"]} {f["event"]} {f["eventType"]} {f["state"]}, {Attempted(f.AsObject())}: {f["error"]}\n");
             }
             return Exec.Print(output(), data, text: text.Length == 0 ? "No failures." : text.ToString().TrimEnd());
         });
@@ -196,7 +196,7 @@ internal static class PlatformCommands
         });
 
         var skipHandler = new Argument<string>("handler") { Description = "The handler (aronia handlers ls)." };
-        var skip = new Command("skip", "Move a handler past the failing event it waits on (a blocking handler's above all); the event is parked, so it can still be replayed. Confirmed with the token from a dry run (handlers.skip).") { skipHandler };
+        var skip = new Command("skip", "Move a handler past the event it waits on, one it keeps failing on (a blocking handler's above all) or waits for another operation on; the event is parked, so it can still be replayed. Confirmed with the token from a dry run (handlers.skip).") { skipHandler };
         var skipWrite = Common.WriteOptions.Add(skip);
         Verb.Connected(skip, context, output, async (parse, connection, ct) =>
         {
@@ -216,6 +216,15 @@ internal static class PlatformCommands
         {
             list, failures, replay, skip, forget,
         };
+    }
+
+    /// <summary>How often a handler failed on an event, and whether its last attempt only waited for another operation.</summary>
+    private static string Attempted(JsonObject failure)
+    {
+        var attempts = (int?)failure["attempts"] ?? 0;
+        return (string?)failure["reason"] is null ? $"failed {attempts} time(s)"
+            : attempts == 0 ? "waited for another operation"
+            : $"waited for another operation, failed {attempts} time(s)";
     }
 
     private static Command Webhooks(CliContext context, Func<CliOutput> output)

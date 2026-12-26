@@ -2309,8 +2309,9 @@ the dry run answers.
   it once, if the nonce is this tab's, the same person's and under 15 minutes old (the approval page's pattern); the address loses the
   nonce at once. Signing out forgets it.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
-  catching up, waiting on a failing event, no longer declared), events, kinds, lag and oldest pending event, what it does on
-  failure, the event it waits on with its error and next attempt, and its parked events (`handlers.failures` with
+  catching up, waiting on a failing event or for another operation, no longer declared), events, kinds, lag and oldest pending event, what it does on
+  failure, the event it waits on with its error and next attempt (a wait for another operation, the failure's `reason`, is
+  worded as one, with a number of failures only where there were any; so are a parked event's line and Skip's dialog), and its parked events (`handlers.failures` with
   `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
   moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer
   declared) runs `handlers.forget`. The list and the parked events are read again every 10 s.

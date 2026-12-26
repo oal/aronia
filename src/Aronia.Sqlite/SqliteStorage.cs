@@ -41,7 +41,8 @@ public static class AroniaBuilderExtensions
             var options = sp.GetRequiredService<IOptions<SqliteStorageOptions>>().Value;
             var host = sp.GetService<HostInfo>();
             HostRules.Check(options, host, sp.GetService<IConfiguration>());
-            return new SqliteStorage(options, sp.GetService<QueryOptions>(), host, sp.GetService<TimeProvider>(), sp.GetService<ILogger<SqliteStorage>>(), sp.GetService<NewerDatabase>());
+            return new SqliteStorage(options, sp.GetService<QueryOptions>(), host, sp.GetService<TimeProvider>(), sp.GetService<ILogger<SqliteStorage>>(), sp.GetService<NewerDatabase>(),
+                sp.GetService<StorageOptions>());
         });
         services.AddSingleton<IStorage>(sp => sp.GetRequiredService<SqliteStorage>());
         services.AddSingleton<IWakeSignals>(sp => sp.GetRequiredService<SqliteStorage>().Signals);
@@ -69,7 +70,7 @@ public sealed class SqliteStorage : IStorage, IDisposable
     private readonly AsyncLocal<SqliteSession?> _ambient = new();
 
     public SqliteStorage(SqliteStorageOptions options, QueryOptions? query = null, HostInfo? host = null, TimeProvider? clock = null, ILogger<SqliteStorage>? logger = null,
-        NewerDatabase? newer = null)
+        NewerDatabase? newer = null, StorageOptions? storage = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
@@ -80,7 +81,11 @@ public sealed class SqliteStorage : IStorage, IDisposable
         _clock = clock ?? TimeProvider.System;
         _logger = logger ?? NullLogger<SqliteStorage>.Instance;
         _readLimit = (query?.StatementTimeout ?? QueryOptions.DefaultStatementTimeout) is { Ticks: > 0 } limit ? limit : null;
-        _connections = new SqliteConnections(_path, options, _logger);
+        var wait = (storage ?? new StorageOptions()).EntriesWait;
+        _connections = new SqliteConnections(_path, options, _logger)
+        {
+            WriterWaitMs = wait < TimeSpan.Zero ? Timeout.Infinite : (int)Math.Min(wait.TotalMilliseconds, int.MaxValue),
+        };
         _migrator = new Migrator(_path, options.Migrations, newer ?? new NewerDatabase(), _logger);
         _backups = new Backups(_path, Path.GetFullPath(options.Backup.Folder ?? Path.Combine(Path.GetDirectoryName(_path)!, "backups")), options.Backup.Keep);
         Query = new SqliteQueryStore(_connections, BeginAsync, _readLimit);

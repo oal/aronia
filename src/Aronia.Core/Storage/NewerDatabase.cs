@@ -18,8 +18,10 @@ public sealed class StorageOptions
     public bool AllowNewerDatabase { get; set; }
 
     /// <summary>
-    /// How long a write waits, without a connection, for an operation that holds every entry's lock (ADR 0022's <i>Many
-    /// entries</i>) before it answers <c>unavailable</c>/<c>entriesBusy</c> (default 30 seconds).
+    /// How long a write waits for what another transaction holds before it answers <c>unavailable</c> (default 30 seconds):
+    /// without a connection for an operation that holds every entry's lock (<c>entriesBusy</c>, ADR 0022's <i>Many
+    /// entries</i>), and on its connection for any other lock (<c>changesetBusy</c>, <c>writeBusy</c>, ADR 0022's <i>Waiting</i>).
+    /// On Postgres a wait on a connection is also held under nine tenths of the connection string's <c>Command Timeout</c>.
     /// </summary>
     public TimeSpan EntriesWait { get; set; } = TimeSpan.FromSeconds(30);
 }

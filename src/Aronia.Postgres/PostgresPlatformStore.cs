@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Npgsql;
+using Aronia.Problems;
 using Aronia.Operations;
 using Aronia.Storage;
 
@@ -412,7 +413,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         {
             return null;
         }
-        await ExecuteAsync("SELECT pg_advisory_xact_lock(hashtext('aronia.job:' || $1))", ct, Sql.Text(c.Key)).ConfigureAwait(false);
+        await LockAsync("pg_advisory_xact_lock(hashtext('aronia.job:' || $1))", () => Fail.WriteBusy("the job's queue"), ct, Sql.Text(c.Key)).ConfigureAwait(false);
         return await SingleAsync($"""
             UPDATE job_runs r SET state = 'running', attempts = attempts + 1, lease_until = $2, started_at = coalesce(started_at, $1), heartbeat_at = $1
             WHERE r.id = $3 AND {Claimable} AND {KeyFree}
@@ -620,7 +621,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             ct, Sql.Text(name), Sql.Text(xml), Sql.Time(at)).ConfigureAwait(false);
 
     public async ValueTask AcquireDataProtectionLockAsync(CancellationToken ct) =>
-        await ExecuteAsync("SELECT pg_advisory_xact_lock(hashtext('aronia.dataProtection:' || current_schema()))", ct).ConfigureAwait(false);
+        await LockAsync("pg_advisory_xact_lock(hashtext('aronia.dataProtection:' || current_schema()))", () => Fail.WriteBusy("the key ring"), ct).ConfigureAwait(false);
 
     // The environment
 
@@ -686,7 +687,8 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         await ExecuteAsync("DELETE FROM sync_sources", ct).ConfigureAwait(false);
 
     public async ValueTask LockSyncSourceAsync(string name, CancellationToken ct) =>
-        await ExecuteAsync("SELECT pg_advisory_xact_lock(hashtext('aronia.sync:' || current_schema() || ':' || $1))", ct, Sql.Text(name)).ConfigureAwait(false);
+        await LockAsync("pg_advisory_xact_lock(hashtext('aronia.sync:' || current_schema() || ':' || $1))", () => Fail.WriteBusy("a sync from this source"), ct,
+            Sql.Text(name)).ConfigureAwait(false);
 
     private const string SyncSourceColumns =
         "name, direction, source_id, source_name, source_kind, cursor, pending_changeset, caught_up, last_synced_at, last_published_at, updated_at";
