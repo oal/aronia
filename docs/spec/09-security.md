@@ -704,6 +704,8 @@ As built (M21-A):
   `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage`, `audit.read`,
   `graphql.register`, `sync.readPersonalData`) aren't about an entry, so a grant with limits never gives them, and a
   limited grant never counts as a role manager (`lastRoleManager`).
+  A platform permission isn't narrowed by another grant's limits either: `schema.apply` writes the entries of every
+  site a plan touches, one the actor's `viewer` grant leaves out too, and shows the actor none of their values.
 - **One decision.** `IOperationPolicy.AuthorizeEntries` (default: `GrantLimitRules.Decide`) takes the actor, the
   operation, the permissions it narrows and the places of the entries it changes, and refuses with
   `refused`/`missingPermission`, naming up to 20 entries in `errors` (`/entries/{id}`). The executor checks first that
