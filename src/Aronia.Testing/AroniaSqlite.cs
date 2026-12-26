@@ -53,10 +53,7 @@ public static class AroniaSqlite
         File.Copy(template, file);
         return new TestDatabase(name, ConnectionString(file), cms => cms.UseSqlite(file, o => o.AnyRoles = true), () =>
         {
-            foreach (var suffix in (string[])["", "-wal", "-shm", "-lock"])
-            {
-                File.Delete(file + suffix);
-            }
+            DeleteFiles(file);
             return Task.CompletedTask;
         });
     }
@@ -66,38 +63,31 @@ public static class AroniaSqlite
     private static async Task<string> CreateTemplateAsync(ContentModel model, Action<AroniaBuilder> configure)
     {
         var file = Path.Combine(Folder.Value, $"template-{model.ManifestHash.Replace("sha256:", "", StringComparison.Ordinal)[..16]}.db");
-        DeleteTemplate(file);
-        try
+        // An earlier attempt that failed may have left a half-made file.
+        DeleteFiles(file);
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+        services.AddAroniaCore(cms =>
         {
-            var services = new ServiceCollection();
-            services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
-            services.AddAroniaCore(cms =>
-            {
-                cms.UseSqlite(file);
-                configure(cms);
-            });
-            TestDatabase.PrepareTemplate(services);
-            await using (var provider = services.BuildServiceProvider())
-            {
-                await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
-            }
-            // A template carries no event handler's cursor: each test host gives its own handlers theirs when it starts.
-            // Closing the last connection also moves the write-ahead log into the file, which is all a copy takes.
-            await using var connection = new SqliteConnection(ConnectionString(file));
-            await connection.OpenAsync().ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "DELETE FROM consumers WHERE name LIKE 'handler:%'";
-            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-            return file;
-        }
-        catch
+            cms.UseSqlite(file);
+            configure(cms);
+        });
+        TestDatabase.PrepareTemplate(services);
+        await using (var provider = services.BuildServiceProvider())
         {
-            DeleteTemplate(file);
-            throw;
+            await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
         }
+        // A template carries no event handler's cursor: each test host gives its own handlers theirs when it starts.
+        // Closing the last connection also moves the write-ahead log into the file, which is all a copy takes.
+        await using var connection = new SqliteConnection(ConnectionString(file));
+        await connection.OpenAsync().ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM consumers WHERE name LIKE 'handler:%'";
+        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        return file;
     }
 
-    private static void DeleteTemplate(string file)
+    private static void DeleteFiles(string file)
     {
         foreach (var suffix in (string[])["", "-wal", "-shm", "-lock"])
         {

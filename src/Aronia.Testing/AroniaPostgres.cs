@@ -231,34 +231,27 @@ public sealed class AroniaPostgres : IAsyncDisposable
         var name = "aronia_template_" + model.ManifestHash.Replace("sha256:", "", StringComparison.Ordinal)[..16];
         await ExecuteAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", CancellationToken.None).ConfigureAwait(false);
         await ExecuteAsync($"CREATE DATABASE \"{name}\"", CancellationToken.None).ConfigureAwait(false);
-        try
+
+        // The template is prepared by the same startup code a host runs: migrations, then the schema plan.
+        var connectionString = new NpgsqlConnectionStringBuilder(AdminConnectionString) { Database = name, Pooling = false }.ConnectionString;
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+        services.AddAroniaCore(cms =>
         {
-            // The template is prepared by the same startup code a host runs: migrations, then the schema plan.
-            var connectionString = new NpgsqlConnectionStringBuilder(AdminConnectionString) { Database = name, Pooling = false }.ConnectionString;
-            var services = new ServiceCollection();
-            services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
-            services.AddAroniaCore(cms =>
-            {
-                cms.UsePostgres(connectionString);
-                configure(cms);
-            });
-            TestDatabase.PrepareTemplate(services);
-            await using (var provider = services.BuildServiceProvider())
-            {
-                await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
-            }
-            // A template carries no event handler's cursor: each test host gives its own handlers theirs when it starts.
-            await using (var connection = new NpgsqlConnection(connectionString))
-            {
-                await connection.OpenAsync().ConfigureAwait(false);
-                await using var command = new NpgsqlCommand("DELETE FROM aronia.consumers WHERE name LIKE 'handler:%'", connection);
-                await command.ExecuteNonQueryAsync().ConfigureAwait(false);
-            }
+            cms.UsePostgres(connectionString);
+            configure(cms);
+        });
+        TestDatabase.PrepareTemplate(services);
+        await using (var provider = services.BuildServiceProvider())
+        {
+            await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
         }
-        catch
+        // A template carries no event handler's cursor: each test host gives its own handlers theirs when it starts.
+        await using (var connection = new NpgsqlConnection(connectionString))
         {
-            await ExecuteAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", CancellationToken.None).ConfigureAwait(false);
-            throw;
+            await connection.OpenAsync().ConfigureAwait(false);
+            await using var command = new NpgsqlCommand("DELETE FROM aronia.consumers WHERE name LIKE 'handler:%'", connection);
+            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
         }
         return name;
     }
