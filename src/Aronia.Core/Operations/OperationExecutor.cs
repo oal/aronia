@@ -346,14 +346,70 @@ public sealed partial class OperationExecutor(
         }
         catch (Exception ex)
         {
-            var replacement = await RecordFailureAsync(activity, operation, input, options, caller, ex, started).ConfigureAwait(false);
+            var failure = ex;
+            try
+            {
+                if (await ReplayAfterFailureAsync(operation, input, options, caller, ex, cancellationToken).ConfigureAwait(false) is { } first)
+                {
+                    var replayed = Withhold(caller, first);
+                    activity?.SetTag("aronia.outcome", "ok");
+                    RecordExecution(operation, options, "ok", started);
+                    return replayed;
+                }
+            }
+            catch (ProblemException reused)
+            {
+                failure = reused;
+            }
+            var replacement = await RecordFailureAsync(activity, operation, input, options, caller, failure, started).ConfigureAwait(false);
             if (replacement is not null)
             {
                 throw replacement;
             }
+            if (!ReferenceEquals(failure, ex))
+            {
+                throw failure;
+            }
             throw;
         }
     }
+
+    /// <summary>
+    /// Looks an idempotency key up again for a call that failed: another call with it may have committed since this one
+    /// looked, and this one then failed on what that did (a changeset already abandoned, say). That call stored its result in
+    /// the transaction that made the change, so a new read sees both or neither. Returns the stored result, with a replay's
+    /// checks, and throws where the key was used for a different request. Otherwise null: the call's own failure stands.
+    /// </summary>
+    private async Task<OperationOutcome?> ReplayAfterFailureAsync(OperationDescriptor operation, object input, ExecutionOptions options, Caller caller,
+        Exception failure, CancellationToken cancellationToken)
+    {
+        if (failure is OperationCanceledException || cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        try
+        {
+            // Null for a dry run, a read and a call without a key.
+            return await LookupReplayAsync(operation, input, options, caller, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Problem.Reason == ReasonRef.From(ConflictReason.IdempotencyKeyReused).Reason)
+        {
+            throw;
+        }
+        catch (ProblemException)
+        {
+            // The call may not be made as things are now, or a claimed key has no result yet.
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogReplayLookupFailed(logger, ex, operation.Name);
+            return null;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Operation} failed, and looking its idempotency key up again failed too")]
+    private static partial void LogReplayLookupFailed(ILogger logger, Exception exception, string operation);
 
     private static Activity? StartActivity(OperationDescriptor operation, ExecutionOptions options)
     {
