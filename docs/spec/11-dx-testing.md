@@ -964,9 +964,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     left. Users, tokens, identity and secrets are never part of the feed. The target takes pages only from an environment whose
     name (or database id) it lists in `Aronia:Sync:PushFrom` (`Aronia__Sync__PushFrom__0=staging`), else `refused`/`syncPushNotAccepted`; a `development`
     target takes any while none is listed. What the name proves: [09](09-security.md#environments-and-policies).
-  - Events: `sync.applied` (audit class) for each page written, each set of entries set aside (`setAside`), each sync
-    changeset finished, and a published sync changeset a caller doesn't see settled as bookkeeping (without its changeset
-    id). `scripts/e2e-sync.sh` is the end-to-end proof (three hosts: pull with scrub, a conflict and
+  - Events: `sync.applied` (audit class) for each page written, each set of entries set aside (`setAside`), and each sync
+    changeset finished (without its changeset id when the caller doesn't see it). `scripts/e2e-sync.sh` is the end-to-end proof (three hosts: pull with scrub, a conflict and
     `--theirs`, fall-through and `sync files`, an entry deleted and restored there, restored mode and adopt with its confirm token, a push
     awaiting approval, approved, and a second push applying a change).
 - **Restored databases are detected.** Each database stores the environment identity it was created for. When a host

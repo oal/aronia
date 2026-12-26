@@ -558,7 +558,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 
 Problem-specific values go in extension members at the top level. A `fieldConflict` carries
 `fields: [{ field, current, yours }]` and the current `revision` (for a publish blocked by conflict markers, each
-item also names its `entry` and `locale`). A `changesetNotOpen` carries `changeset` (its id). A `breaksScheduled` carries `changeset: { id, title, kind, owner, publishAt }` (an agent's changeset has an empty title: its owner, `{ kind, id, client }`, names it) and the
+item also names its `entry` and `locale`). A `changesetNotOpen` of a write into a changeset carries `changeset` (its id). A `breaksScheduled` carries `changeset: { id, title, kind, owner, publishAt }` (an agent's changeset has an empty title: its owner, `{ kind, id, client }`, names it) and the
 `cause` (`code`, `reason`) the scheduled changeset would fail with; its `fix` unschedules it.
 
 Routing's own answers under either API are problems too: a path neither API has is `not_found`/`endpoint`, and a path

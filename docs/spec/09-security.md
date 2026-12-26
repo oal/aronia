@@ -916,7 +916,7 @@ run's changeset is seen or there is none, a stored problem about another changes
 what the problem names. `runs.get`, `runs.list` and `runs.cancel` apply this (one read of the changesets for a whole
 list, each run's own changeset and those its result and problem name included; none for an actor who reads every site),
 and a failed changeset's `failure` applies it when it is about another changeset too. A pending sync changeset that
-has ended and is settled as the system's own bookkeeping records the source row's update time, and a published one
+has ended and is settled as the system's own bookkeeping records the source row's update time, and finishing a published one
 emits `sync.applied` without its changeset id. A scheduled publish and a run use the stored actor's rights and work in
 their changeset even when its entries have changed since; a run's own reads and writes keep that changeset seen while
 it works. Webhooks deliver with the stored actor's rights and field rules; a preview token already made keeps reading
