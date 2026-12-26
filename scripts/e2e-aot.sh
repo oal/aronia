@@ -101,6 +101,19 @@ aronia login --env "$CMS" --json >"$WORK/login.json" || { cat "$WORK/login.json"
 aronia seed --env "$CMS" --json >"$WORK/seed.json" || { cat "$WORK/seed.json" >&2; fail "aronia seed failed"; }
 ok "migrated, the schema plan applied, seeded"
 
+step "The pre-deploy check on the native binary"
+set +e
+(cd samples/Example.Cms && env ASPNETCORE_ENVIRONMENT=Development "ConnectionStrings__aronia=$DATABASE" "$BINARY" schema check --json) >"$WORK/schema-check.json" 2>"$WORK/schema-check.err"
+CHECK=$?
+set -e
+if [[ "$STORAGE" == sqlite ]]; then
+  [[ $CHECK -eq 4 && "$(json '$.error.reason' <"$WORK/schema-check.json")" == databaseLocked ]] || { cat "$WORK/schema-check.json" "$WORK/schema-check.err" >&2; fail "schema check on the locked SQLite file was not databaseLocked"; }
+  ok "schema check exits 4 with databaseLocked and says to copy the file or stop the host"
+else
+  [[ $CHECK -eq 0 && "$(json '$.data.outcome' <"$WORK/schema-check.json")" == ok ]] || { cat "$WORK/schema-check.json" "$WORK/schema-check.err" >&2; fail "schema check on the native binary didn't pass"; }
+  ok "schema check on the native binary passed without starting the host"
+fi
+
 step "The Query API, search, GraphQL, the documents"
 read_api "/sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes" >"$WORK/article.json"
 ARTICLE="$(json '$.entry.id' <"$WORK/article.json")"
