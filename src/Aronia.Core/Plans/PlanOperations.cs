@@ -53,11 +53,46 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
                 var keys = name == "parent" ? ParentKeys : TargetKeys;
                 foreach (var unknown in (target as JsonObject)?.Select(p => p.Key).Where(k => !keys.Contains(k, StringComparer.Ordinal)) ?? [])
                 {
-                    yield return new ProblemError($"/plan/steps/{index}/{name}/{InputBinding.Escape(unknown)}", "badInput",
-                        $"'{unknown}' isn't a property of step {index}'s {name} (properties: {string.Join(", ", keys)})" +
+                    yield return new ProblemError($"/plan/steps/{index}/{name}/{InputBinding.Segment(unknown)}", "badInput",
+                        $"'{InputBinding.Shorten(unknown)}' isn't a property of step {index}'s {name} (properties: {string.Join(", ", keys)})" +
                         (unknown == "locale" ? $"; locale goes beside {name}, in the step" : ""));
                 }
+                foreach (var error in WrongTypes(target, keys, $"/plan/steps/{index}/{name}", $"Step {index}'s {name}"))
+                {
+                    yield return error;
+                }
             }
+            // "$key", "$asset", "$markdown" and "$html" stand for a field's value, never for all of a step's fields.
+            foreach (var directive in step.Fields?.Select(p => p.Key).Where(IsDirective) ?? [])
+            {
+                yield return new ProblemError($"/plan/steps/{index}/fields/{InputBinding.Segment(directive)}", "badInput",
+                    $"'{InputBinding.Shorten(directive)}' isn't a field: step {index}'s fields are given by name, and a name starting with '$' goes in a field's value");
+            }
+        }
+    }
+
+    internal static bool IsDirective(string field) => field.StartsWith('$');
+
+    /// <summary>A target is an id or an object, and what it names its entry by is a text. A <c>null</c> locale is one left out.</summary>
+    private static IEnumerable<ProblemError> WrongTypes(JsonNode? target, string[] keys, string pointer, string named)
+    {
+        if (target is JsonObject o)
+        {
+            foreach (var key in keys)
+            {
+                if (o.TryGetPropertyValue(key, out var value) && !PlanExecutor.TryString(value, out _) && (value is not null || key != "locale"))
+                {
+                    yield return new ProblemError($"{pointer}/{key}", "badInput", $"{named} {key} must be string, not {InputBinding.KindOf(value)}");
+                }
+                else if (key == "path" && PlanExecutor.TryString(value, out var path) && path.Length == 0)
+                {
+                    yield return new ProblemError($"{pointer}/{key}", "badInput", $"{named} {key} can't be empty: the site's front page is '/'");
+                }
+            }
+        }
+        else if (target is not null && !PlanExecutor.TryString(target, out _))
+        {
+            yield return new ProblemError(pointer, "badInput", $"{named} must be string or object, not {InputBinding.KindOf(target)}");
         }
     }
 }
@@ -609,7 +644,8 @@ internal static class PlanExecutor
             case "move":
             {
                 var id = Target(step.Move!, idOf);
-                var parent = step.Parent is null ? (Guid?)null : await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false);
+                var site = await MoveSiteAsync(ctx, step, index, id, changeset, ct).ConfigureAwait(false);
+                var parent = step.Parent is null ? (Guid?)null : await ParentAsync(ctx, step, site, idOf, ct).ConfigureAwait(false);
                 var moved = await ctx.StepAsync(new MoveEntryHandler(), new MoveEntry
                 {
                     Entry = new EntryRef(id),
@@ -643,6 +679,39 @@ internal static class PlanExecutor
                 throw Fail.Usage(UsageReason.BadInput, "A step names one of create, set, move, delete or unpublish.");
         }
     }
+
+    /// <summary>
+    /// The site of the page a <c>move</c> step moves, which is where its parent is (null for an entry of no site, which the move
+    /// refuses). A <c>site</c> the step names must be that one.
+    /// </summary>
+    private static async ValueTask<string?> MoveSiteAsync(OperationContext ctx, PlanStep step, int index, Guid id, Guid changeset, CancellationToken ct)
+    {
+        CheckMoveSite(ctx, step.Site);
+        // The plan read the pages its steps name. One it didn't find, or that the actor doesn't read, is loaded for the answer
+        // the move itself would give.
+        if (ctx.PlanEntries?.TryGetSite(id, out var site) != true || !ctx.Actor.ReadsSite(site))
+        {
+            site = (await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, layer: changeset).ConfigureAwait(false)).Entry.SiteId;
+        }
+        if (step.Site is { } named && site is not null && named != site)
+        {
+            throw WrongMoveSite(site, named, $"/steps/{index}/site");
+        }
+        return site;
+    }
+
+    /// <summary>A <c>move</c> step's <c>site</c> is one the host serves and the actor reads.</summary>
+    internal static void CheckMoveSite(OperationContext ctx, string? named)
+    {
+        if (named is not null && (ctx.Registry.FindServedSite(named) is null || !ctx.Actor.ReadsSite(named)))
+        {
+            throw CreateEntryHandler.UnservedSite(ctx, named);
+        }
+    }
+
+    internal static ProblemException WrongMoveSite(string site, string named, string pointer) =>
+        Fail.Usage(UsageReason.BadInput, $"The page is in the site '{site}', not '{named}': a page moves only within its site.", "Leave out 'site'.",
+            [new ProblemError(pointer, "badInput", $"The page is in the site '{site}', not '{named}'")]);
 
     /// <summary>
     /// What <c>entries.create</c> asks first (<see cref="EntryLimits.RequireSite"/>), for a create step before the plan looks at
@@ -723,7 +792,7 @@ internal static class PlanExecutor
     private static async ValueTask<EntryWriteResult> CreateAsync(OperationContext ctx, PlanStep step, Guid id, JsonObject? fields, Guid changeset, Func<string, Guid> idOf,
         CancellationToken ct, bool place = true)
     {
-        var parent = step.Parent is null ? (EntryRef?)null : new EntryRef(await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false));
+        var parent = step.Parent is null ? (EntryRef?)null : new EntryRef(await ParentAsync(ctx, step, step.Site, idOf, ct).ConfigureAwait(false));
         return await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry
         {
             Type = step.Create!,
@@ -979,8 +1048,8 @@ internal static class PlanExecutor
         if (ctx.Schema.FindType(step.Create!)?.Route?.Reference?.Field is { } anchorField && step.Fields?[anchorField] is { } anchorValue)
         {
             var anchor = ResolveKeys(anchorValue.DeepClone(), IdOf, names, null);
-            if ((anchor is JsonObject reference ? (string?)reference["id"] : anchor is JsonValue text ? (string?)text : null) is { } value
-                && Guid.TryParse(value, out var anchorId) && creates.TryGetValue(anchorId, out var anchorStep))
+            // A value of another type is no dependency: the create refuses it with the field's own problem.
+            if (TryId(anchor is JsonObject reference ? reference["id"] : anchor, out var anchorId) && creates.TryGetValue(anchorId, out var anchorStep))
             {
                 yield return anchorStep;
             }
@@ -1376,7 +1445,7 @@ internal static class PlanExecutor
     }
 
     private static ProblemException BadTarget(JsonNode node) =>
-        Fail.Usage(UsageReason.BadRef, $"'{node.ToJsonString()}' isn't a target: use {{ \"$key\": \"…\" }}, {{ \"id\": \"…\" }} or an id.");
+        Fail.Usage(UsageReason.BadRef, $"'{InputBinding.Shorten(node.ToJsonString())}' isn't a target: use {{ \"$key\": \"…\" }}, {{ \"id\": \"…\" }} or an id.");
 
     /// <summary>A step's target: <c>{ "$key": "…" }</c>, <c>{ "id": "…" }</c> or an id.</summary>
     internal static Guid Target(JsonNode node, Func<string, Guid> idOf) => node switch
@@ -1390,25 +1459,25 @@ internal static class PlanExecutor
     };
 
     /// <summary>
-    /// A step's parent: a target, or <c>{ "path": "/en/news" }</c> (a page published at that path in the step's site; with
-    /// a host per locale, in <c>"locale"</c> beside the path, else in the locale that has a page there). Without a <c>site</c>,
-    /// the first served site the actor reads. A site it doesn't read has no pages, as for paths in other operations' input.
+    /// A step's parent: a target, or <c>{ "path": "/en/news" }</c> (a page published at that path in the site given; with
+    /// a host per locale, in <c>"locale"</c> beside the path, else in the locale that has a page there). Without one, as for a
+    /// <c>create</c> step without a <c>site</c>, the first served site the actor reads. A site it doesn't read has no pages, as for paths in other operations' input.
     /// </summary>
-    private static async ValueTask<Guid> ParentAsync(OperationContext ctx, PlanStep step, Func<string, Guid> idOf, CancellationToken ct)
+    private static async ValueTask<Guid> ParentAsync(OperationContext ctx, PlanStep step, string? siteId, Func<string, Guid> idOf, CancellationToken ct)
     {
         if (step.Parent is JsonObject o && (string?)o["path"] is { } path)
         {
-            var site = (step.Site is not null ? ctx.Schema.FindSite(step.Site) : null)
+            var site = (siteId is not null ? ctx.Schema.FindSite(siteId) : null)
                 ?? ctx.Registry.ServedSites.FirstOrDefault(s => ctx.Actor.ReadsSite(s.Id))
                 ?? ctx.Registry.ServedSites.FirstOrDefault() ?? ctx.Schema.Sites[0];
-            var normalized = RoutePaths.Normalize(path) ?? path;
+            var normalized = RoutePaths.Normalize(path);
             var named = (string?)o["locale"];
             var holders = new List<Guid>();
-            IEnumerable<string> locales = !ctx.Actor.ReadsSite(site.Id) ? []
+            IEnumerable<string> locales = normalized is null || !ctx.Actor.ReadsSite(site.Id) ? []
                 : named is not null && !site.PathsNameLocale ? [named] : site.LocalesOfPath(normalized);
             foreach (var locale in locales)
             {
-                if ((await ctx.Content.FindRouteHoldersAsync(site.Id, locale, normalized, ct).ConfigureAwait(false)).FirstOrDefault() is { } holder && !holders.Contains(holder.EntryId))
+                if ((await ctx.Content.FindRouteHoldersAsync(site.Id, locale, normalized!, ct).ConfigureAwait(false)).FirstOrDefault() is { } holder && !holders.Contains(holder.EntryId))
                 {
                     holders.Add(holder.EntryId);
                 }
@@ -1416,8 +1485,8 @@ internal static class PlanExecutor
             return holders.Count switch
             {
                 1 => holders[0],
-                0 => throw Fail.NotFound(NotFoundReason.Route, $"No page is published at '{path}' in '{site.Id}'."),
-                _ => throw Fail.Usage(UsageReason.BadRef, $"'{path}' is a page in several locales of '{site.Id}'.", "Name the locale beside the path: { path, locale }."),
+                0 => throw Fail.NotFound(NotFoundReason.Route, $"No page is published at '{InputBinding.Shorten(path)}' in '{site.Id}'."),
+                _ => throw Fail.Usage(UsageReason.BadRef, $"'{InputBinding.Shorten(path)}' is a page in several locales of '{site.Id}'.", "Name the locale beside the path: { path, locale }."),
             };
         }
         return Target(step.Parent!, idOf);
@@ -1468,14 +1537,14 @@ internal static class PlanExecutor
             case JsonObject o when o.Count == 1 && o["$key"] is { } keyNode:
                 if (!TryString(keyNode, out var key))
                 {
-                    throw Fail.Usage(UsageReason.BadRef, $"'{o.ToJsonString()}' isn't a key reference: \"$key\" takes a plan key (a string).");
+                    throw Fail.Usage(UsageReason.BadRef, $"'{InputBinding.Shorten(o.ToJsonString())}' isn't a key reference: \"$key\" takes a plan key (a string).");
                 }
                 return JsonValue.Create(idOf(key).ToString());
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue escaping && escaping.TryGetValue<string>(out var path) && IsEscapingFileReference(path):
-                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{path}' must be a relative path inside the plan's folder.",
+                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{InputBinding.Shorten(path)}' must be a relative path inside the plan's folder.",
                     "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/hello.md). For Markdown that is literally such a path, write \\@ instead of @.");
             case JsonObject o when o.Count == 1 && o["$html"] is JsonValue escapingHtml && escapingHtml.TryGetValue<string>(out var htmlPath) && IsEscapingHtmlFileReference(htmlPath):
-                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{htmlPath}' must be a relative path inside the plan's folder.",
+                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{InputBinding.Shorten(htmlPath)}' must be a relative path inside the plan's folder.",
                     "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/page.html).");
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
                 // Markdown for a rich-text field: the field's normaliser converts it (Aronia.Content.Markdown), its key
@@ -1488,7 +1557,7 @@ internal static class PlanExecutor
             case JsonObject o:
                 if (o.Select(p => p.Key).FirstOrDefault(k => k.StartsWith('$')) is { } directive)
                 {
-                    throw Fail.Usage(UsageReason.NotSupported, $"The plan directive '{directive}' isn't supported here (files, '@path', are read by the CLI's plan apply, M5).");
+                    throw Fail.Usage(UsageReason.NotSupported, $"The plan directive '{InputBinding.Shorten(directive)}' isn't supported here (files, '@path', are read by the CLI's plan apply, M5).");
                 }
                 var copy = new JsonObject();
                 foreach (var (k, v) in o)

@@ -6,6 +6,36 @@ namespace Aronia.Cli.IntegrationTests;
 public sealed class PlanCheckCommandTests
 {
     [Fact]
+    public async Task A_value_of_the_wrong_type_in_a_plan_file_is_refused_with_a_pointer_to_it()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var plan = Path.Combine(cli.Home, "plan.yaml");
+        foreach (var (step, pointer) in new[]
+        {
+            ("set: 5", "/steps/0/set"),
+            ("set: { id: true }", "/steps/0/set/id"),
+            ("move: { $key: [a] }", "/steps/0/move/$key"),
+            ("move: a\n    parent: { path: 5 }", "/steps/0/parent/path"),
+            ("move: a\n    parent: { path: /en, locale: {} }", "/steps/0/parent/locale"),
+            ("move: a\n    after: [a]", "/steps/0/after"),
+            ("move: a\n    before: { id: null }", "/steps/0/before/id"),
+        })
+        {
+            File.WriteAllText(plan, $"version: 1\nsteps:\n  - {step}\n");
+            var applied = await cli.RunAsync("apply", plan, "--json");
+            Assert.NotEqual(0, applied.Exit);
+            Assert.Equal("badInput", (string?)applied.Problem["reason"]);
+            Assert.Equal("/plan" + pointer, (string?)applied.Problem["details"]!["errors"]![0]!["pointer"]);
+
+            var check = await cli.RunAsync("apply", plan, "--check", "--json");
+            Assert.Equal(5, check.Exit);
+            Assert.Contains(check.Data!["problems"]!.AsArray(), p => (string?)p!["path"] == pointer);
+        }
+    }
+
+    [Fact]
     public async Task Check_reports_a_good_plan_and_writes_or_uploads_nothing()
     {
         await using var host = await SampleHost.StartAsync();

@@ -24,13 +24,14 @@ internal sealed class PlanEntries
     /// <summary>Reads the entries with these ids (locked by the caller) in a fixed number of statements.</summary>
     public static async ValueTask<PlanEntries> ReadAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
-        var entries = ctx.PlanEntries is { } before ? new PlanEntries { LastKeys = before.LastKeys } : new PlanEntries();
+        var entries = ctx.PlanEntries is { } before ? new PlanEntries { LastKeys = before.LastKeys, Sites = before.Sites } : new PlanEntries();
         var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
         foreach (var id in ids)
         {
             if (inputs.TryGetValue(id, out var found))
             {
                 entries._rows[id] = found.Entry;
+                entries.Sites[id] = found.Entry.SiteId;
                 entries._inputs[id] = found;
                 entries._heads[id] = new EntryHead(id, found.Entry.Type, found.Entry.SiteId, found.Entry.Lifecycle, found.Entry.CreatedIn);
             }
@@ -38,6 +39,7 @@ internal sealed class PlanEntries
             {
                 // Locked, so nobody else creates it meanwhile: there is none until a step creates it (which forgets this).
                 entries._rows[id] = null;
+                entries.Sites.Remove(id);
             }
         }
         return entries;
@@ -51,6 +53,11 @@ internal sealed class PlanEntries
 
     /// <summary>The entry's row as <see cref="IContentStore.GetEntryAsync"/> reads it, when it is known (null: there is none).</summary>
     public bool TryGetRow(Guid id, out EntryRow? row) => _rows.TryGetValue(id, out row);
+
+    /// <summary>The site of an entry that was read (null: it has none). An entry never changes site, so writes keep this.</summary>
+    public bool TryGetSite(Guid id, out string? site) => Sites.TryGetValue(id, out site);
+
+    private Dictionary<Guid, string?> Sites { get; init; } = [];
 
     /// <summary>
     /// The entry's changes in open changesets, as <see cref="IContentStore.GetEntryChangesAsync"/> reads them: from the

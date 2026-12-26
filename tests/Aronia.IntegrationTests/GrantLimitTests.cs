@@ -673,13 +673,42 @@ public sealed class GrantLimitTests
         Func<JsonObject, JsonObject> move = at => new() { ["move"] = page, ["site"] = "docs", ["parent"] = at };
         var taken = await SaidAsync(inMain, "main", move, "/en/only-docs");
         Assert.Equal(await SaidAsync(inMain, "main", move, "/en/nowhere"), taken);
-        Assert.All(taken, s => Assert.StartsWith("not_found/route Step 0 (move '<id>'): No page is published at '<path>' in 'docs'.", s, StringComparison.Ordinal));
+        Assert.All(taken, s => Assert.StartsWith("usage/badInput Step 0 (move '<id>'): This host doesn't serve a site 'docs'.", s, StringComparison.Ordinal));
 
         // A create that names no site: the path is looked up in the site the actor reads, not in the first the host serves.
         Func<JsonObject, JsonObject> create = at => Step("landingPage", site: null, parent: at, key: "a");
         var elsewhere = await SaidAsync(readsDocs, "docs", create, "/only-main");
         Assert.Equal(await SaidAsync(readsDocs, "docs", create, "/en/nowhere"), elsewhere);
         Assert.All(elsewhere, s => Assert.True(s.Contains("in 'docs'", StringComparison.Ordinal), s));
+    }
+
+    [Fact]
+    public async Task A_plans_move_step_says_the_same_of_a_site_the_actor_doesnt_read_as_of_one_that_isnt_there()
+    {
+        await using var host = await StartAsync();
+        var docs = await DocsAsync(host);
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var page = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("mine", site: "main", parent: home));
+        using var person = await InAsync(host, MainOnly, Grant("editor", site: "main"));
+
+        async Task<string[]> SaidAsync(string site, JsonNode? parent)
+        {
+            var step = new JsonObject { ["move"] = page, ["site"] = site, ["parent"] = parent?.DeepClone() };
+            string[] said =
+            [
+                Answered(await person.PostJson("plans/apply?dryRun=true", Plan([step.DeepClone()])), page),
+                Answered(await person.PostJson("plans/apply", Plan([step.DeepClone()])), page),
+                (await person.PostJson("plans/check", Plan([step.DeepClone()]))).Expect(HttpStatusCode.OK).Json.ToJsonString(),
+            ];
+            return [.. said.Select(s => s.Replace("\\u0027", "'", StringComparison.Ordinal).Replace($"'{site}'", "'<site>'", StringComparison.Ordinal))];
+        }
+
+        foreach (var parent in new JsonNode?[] { null, home, docs.Home, new JsonObject { ["path"] = "/en" } })
+        {
+            var unknown = await SaidAsync("nope", parent);
+            Assert.Equal(unknown, await SaidAsync("docs", parent));
+            Assert.All(unknown, s => Assert.Contains("This host doesn't serve a site '<site>'.", s, StringComparison.Ordinal));
+        }
     }
 
     [Fact]

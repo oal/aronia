@@ -106,6 +106,7 @@ internal sealed class PlanChecker
     private readonly PlanNames _names;
     private readonly HashSet<string> _definedKeys = new(StringComparer.Ordinal);
     private readonly PlanReport _report;
+    private readonly HashSet<string> _refusedTargets = new(StringComparer.Ordinal);
     private readonly CancellationToken _ct;
     private readonly List<(int Step, PlanPath Path, string Key)> _undefined = [];
     private readonly List<(int Step, PlanPath Path, JsonNode Value)> _written = [];
@@ -214,6 +215,8 @@ internal sealed class PlanChecker
         {
             var pointer = error.Pointer.StartsWith("/plan/", StringComparison.Ordinal) ? error.Pointer["/plan".Length..] : error.Pointer;
             Add(StepOf(pointer), pointer, "usage", "badInput", error.Message);
+            // "/steps/3/parent", of a problem at it or inside it.
+            _refusedTargets.Add(string.Join('/', pointer.Split('/').Take(4)));
         }
         if (_names.Problem is { } duplicate)
         {
@@ -988,7 +991,7 @@ internal sealed class PlanChecker
         }
         catch (ProblemException ex)
         {
-            AddProblem(index, "/set", ex);
+            AddTargetProblem(index, "/set", ex);
         }
         if (step.Fields is not { Count: > 0 })
         {
@@ -1072,6 +1075,16 @@ internal sealed class PlanChecker
     private async ValueTask CheckMoveAsync(int index, PlanStep step, CancellationToken ct)
     {
         var target = step.Move!;
+        var siteRefused = false;
+        try
+        {
+            PlanExecutor.CheckMoveSite(_ctx, step.Site);
+        }
+        catch (ProblemException ex)
+        {
+            siteRefused = true;
+            AddProblem(index, "/site", ex);
+        }
         var key = KeyOf(target);
         if (key is not null)
         {
@@ -1089,9 +1102,13 @@ internal sealed class PlanChecker
         }
         if (targetError is not null)
         {
-            AddProblem(index, "/move", targetError);
+            AddTargetProblem(index, "/move", targetError);
         }
         var info = id is { } knownId ? KnownEntry(knownId) : null;
+        if (!siteRefused && step.Site is { } named && info?.SiteId is { } pageSite && named != pageSite)
+        {
+            AddProblem(index, "/site", PlanExecutor.WrongMoveSite(pageSite, named, $"/steps/{index}/site"));
+        }
         if (info is null && id is { } missingMove && !_heads.ContainsKey(missingMove))
         {
             Add(index, "/move", "not_found", "entry", $"There is no entry '{missingMove}'.");
@@ -1130,7 +1147,7 @@ internal sealed class PlanChecker
         }
         catch (ProblemException ex)
         {
-            AddProblem(index, path, ex);
+            AddTargetProblem(index, path, ex);
         }
         if (id is not { } targetId)
         {
@@ -1245,8 +1262,17 @@ internal sealed class PlanChecker
         }
         catch (ProblemException ex)
         {
-            AddProblem(index, path, ex);
+            AddTargetProblem(index, path, ex);
             return null;
+        }
+    }
+
+    /// <summary>A target that isn't one, unless a value in it was already refused for its type.</summary>
+    private void AddTargetProblem(int index, string path, ProblemException ex)
+    {
+        if (!_refusedTargets.Contains($"/steps/{index}{path}"))
+        {
+            AddProblem(index, path, ex);
         }
     }
 
@@ -1430,6 +1456,11 @@ internal sealed class PlanChecker
         foreach (var (key, value) in step.Fields)
         {
             Visit();
+            if (!asset && ApplyPlan.IsDirective(key))
+            {
+                // Refused with the step's targets (ApplyPlan.Validate).
+                continue;
+            }
             var top = EntryWrites.TopField(key);
             if (!byTop.TryGetValue(top, out var at))
             {
