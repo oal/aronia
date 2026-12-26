@@ -304,6 +304,10 @@ export function SlugEditor(p: FieldEditorProps) {
   useUnfinished(invalid && draft !== text);
   // `hello-` on the way to `hello-world` isn't a mistake yet.
   const bad = invalid && !(typing && isValidSlug(`${draft}a`));
+  // The message's room is taken as soon as the slug can't be saved and then kept, so leaving the field or coming back to
+  // it moves nothing that is being pressed.
+  const [held, setHeld] = useState(false);
+  if (invalid && !held) setHeld(true);
   const apply = (value: string) => {
     setDraft(value);
     p.onChange(value);
@@ -340,7 +344,11 @@ export function SlugEditor(p: FieldEditorProps) {
           }}
         />
       </div>
-      {bad ? <InputError id={errorId}>{t("editor.slug.invalid")}</InputError> : null}
+      {bad ? (
+        <InputError id={errorId}>{t("editor.slug.invalid")}</InputError>
+      ) : held ? (
+        <p className="field-local-error field-local-error-held">{t("editor.slug.invalid")}</p>
+      ) : null}
       {ctx.slugAuto && fromTitle.length > 0 ? (
         <p className="field-hint">{t("editor.slug.auto")}</p>
       ) : fromTitle.length > 0 && fromTitle !== draft && !p.readOnly ? (

@@ -392,7 +392,9 @@ by the text, `spark` among them.
   a writable shared field has "Shared by all languages" beside its globe (`.field-shared-text`, 12 px, `--text-3`),
   always, so focus changes nothing. It stays on the head's one line: in a head too narrow for it, and in write mode's
   empty picture place, the globe is alone. The full sentence is the globe's title. No "Optional".
-- **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo.
+- **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo. Focus never changes what takes room:
+  a message or hint that shows on focus or on leaving a field has its room beforehand (the rich text's `.rt-hint` at
+  `opacity: 0`, the slug's `.field-local-error-held`), or something pressed below moves before it is released.
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
   until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own. A list item reached
@@ -508,7 +510,7 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
 - **Places** after the first long one carry a quiet label (`--text-sm`, `--text-2`). Rich text sits on the page, its
   toolbar without a box, at full contrast (never dimmed: its labels would fail AA). A component list's items are blocks with their type in `--accent`, and the
   list ends in a line with a dashed underline (**Add to {label}**). An empty picture is a dashed `--radius-lg` box on
-  `--surface-2` saying what it is.
+  `--surface-2` saying what it is. A chosen one has its name and facts under it, never beside it.
 - **Back to where you were**: a pill in `--text` on `--surface` at the document's foot, sticky, with **Esc** as a `kbd`,
   only while there is somewhere to go back to.
 - **The `/` and `@` menus** (`.slash-menu`, every layout): one listbox at the caret, `min(340px, 100vw - 16px)` wide and

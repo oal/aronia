@@ -93,7 +93,7 @@ internal sealed record EnumModel(
     EquatableArray<EnumMemberModel> Members,
     LocationInfo? Location);
 
-internal sealed record EnumMemberModel(string Key, string Name, EquatableArray<string> RenamedFrom, string? Label = null);
+internal sealed record EnumMemberModel(string Key, string Name, EquatableArray<string> RenamedFrom, string? Label = null, LocationInfo? Location = null);
 
 /// <summary>A plain object type (a record with fields and no type key, such as <c>SeoMeta</c>).</summary>
 internal sealed record ObjectModel(
@@ -1619,7 +1619,7 @@ internal static class ModelParser
                 context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, memberDisplay.Location, "Display", $"{type.Name}.{member.Name}",
                     "an enum member takes only a Name (members keep their declared order)"));
             }
-            result.Add(new EnumMemberModel(key, member.Name, renamed.ToEquatableArray(), memberDisplay?.Name));
+            result.Add(new EnumMemberModel(key, member.Name, renamed.ToEquatableArray(), memberDisplay?.Name, LocationInfo.From(member.Locations.FirstOrDefault())));
         }
         var model = new EnumModel(type.Name, fullName, result.ToEquatableArray(), LocationInfo.From(type.Locations.FirstOrDefault()));
         context.Enums?.Add(fullName, model);

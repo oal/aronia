@@ -233,6 +233,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
             bound.Add((operation, matching[0]));
         }
 
+        var files = CSharpNames.FileNames(catalogs.Select(c => (c.Namespace + "." + c.ClassName, c.ClassName)));
         foreach (var catalog in catalogs)
         {
             var sb = new StringBuilder();
@@ -305,7 +306,7 @@ public sealed class OperationCatalogGenerator : IIncrementalGenerator
             }
             sb.Append("    }\n");
             sb.Append("}\n");
-            context.AddSource($"{catalog.ClassName}.Catalog.g.cs", sb.ToString());
+            context.AddSource($"{files[catalog.Namespace + "." + catalog.ClassName]}.Catalog.g.cs", sb.ToString());
         }
     }
 

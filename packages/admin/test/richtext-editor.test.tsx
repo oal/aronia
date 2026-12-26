@@ -634,6 +634,19 @@ describe("the / menu", () => {
     expect(body.textContent).toMatch(/^Type \/ to insert, or @ to link, # for a heading, - for a list/);
   });
 
+  it("puts the caret at the end of the text when the room under it is clicked", async () => {
+    const fake = host();
+    await open(fake);
+    const { editor } = editorOf("note");
+    act(() => {
+      editor.commands.setTextSelection(1);
+    });
+    expect(editor.isFocused).toBe(false);
+    fireEvent.mouseDown(document.querySelector('.rt[data-path="note"] .rt-hint')!);
+    await waitFor(() => expect(editor.isFocused).toBe(true));
+    expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 1);
+  });
+
   it("doesn't open in the middle of a word", async () => {
     const fake = host();
     await open(fake);

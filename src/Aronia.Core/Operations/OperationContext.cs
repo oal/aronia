@@ -369,6 +369,12 @@ public sealed class OperationContext
     public ContentSchema Schema { get; internal set; }
 
     /// <summary>
+    /// Set while a schema plan is applied: a published document whose computed values throw is noted here and written without them, so
+    /// that the plan is refused once, naming every entry, when it has gone through them all.
+    /// </summary>
+    internal Schema.UncomputedEntries? Uncomputed { get; set; }
+
+    /// <summary>
     /// The manifest a version written now is stamped with: this model's, or on a host running an older one the applied one's. It carries the newer
     /// model's values, whose keys mean what they do there (<see cref="SchemaHistory.Rekey(ContentTypeSchema, System.Text.Json.Nodes.JsonObject, string)"/>).
     /// </summary>
@@ -509,6 +515,12 @@ public sealed record ExecutionOptions(Actor Actor, bool DryRun = false)
 
     /// <summary>The confirm token from a dry run of the same call.</summary>
     public string? ConfirmToken { get; init; }
+
+    /// <summary>
+    /// For a call that names entries by path: its input as it was sent (<see cref="OperationExecutor.BindAndRunAsync"/>),
+    /// which the idempotency key is compared by instead of the input the paths resolved to.
+    /// </summary>
+    internal string? SentHash { get; init; }
 }
 
 /// <summary>What running an operation gave: the result, and how it came about.</summary>

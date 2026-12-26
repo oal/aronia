@@ -29,7 +29,7 @@ internal sealed class HeldRequest : IDisposable
     /// Sends the headers and waits for <c>100 Continue</c>, which Kestrel sends when the body is first read: whatever the
     /// endpoint does before that is done.
     /// </summary>
-    public static async Task<HeldRequest> StartAsync(AroniaTestHost host, string method, string path, string? token, CancellationToken ct, string contentType = "application/json", string? accept = null)
+    public static async Task<HeldRequest> StartAsync(AroniaTestHost host, string method, string path, string? token, CancellationToken ct, string contentType = "application/json", string? accept = null, string? idempotencyKey = null)
     {
         var client = new TcpClient();
         try
@@ -37,7 +37,7 @@ internal sealed class HeldRequest : IDisposable
             await client.ConnectAsync(host.Address!.Host, host.Address.Port, ct);
             var stream = client.GetStream();
             var head = $"{method} {path} HTTP/1.1\r\nHost: {host.Address.Authority}\r\nContent-Type: {contentType}\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\nConnection: close\r\n" +
-                (token is null ? "" : $"Authorization: Bearer {token}\r\n") + (accept is null ? "" : $"Accept: {accept}\r\n") + "\r\n";
+                (token is null ? "" : $"Authorization: Bearer {token}\r\n") + (accept is null ? "" : $"Accept: {accept}\r\n") + (idempotencyKey is null ? "" : $"Idempotency-Key: {idempotencyKey}\r\n") + "\r\n";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(head), ct);
             var got = new StringBuilder();
             var one = new byte[1];
@@ -186,6 +186,28 @@ public sealed class HeldRequestTests : IDisposable
         Assert.True((int)answered == status, text);
         Assert.Contains($"\"{reason}\"", text, StringComparison.Ordinal);
         Assert.Equal(1, await EntriesAsync(host));
+    }
+
+    [Fact]
+    public async Task A_refused_retry_by_path_is_recorded_about_no_entry()
+    {
+        await using var host = await StartAsync();
+        var token = await TokenAsync(host, "personal");
+        await Routes.PageAsync(host, "b", await Routes.PageAsync(host, "home"));
+        const string Unpublish = Api + "entries/main:%2Fb/unpublish";
+        using (var first = await HeldRequest.StartAsync(host, "POST", Unpublish, token, Ct, idempotencyKey: "one-key"))
+        {
+            var (answered, result) = await first.FinishAsync("{}", Ct);
+            Assert.True(answered == HttpStatusCode.OK, result);
+        }
+        using var retry = await HeldRequest.StartAsync(host, "POST", Unpublish, token, Ct, idempotencyKey: "one-key");
+        await HappensAsync(host, "demoted");
+
+        var (status, text) = await retry.FinishAsync("{}", Ct);
+
+        Assert.True(status == HttpStatusCode.Forbidden, text);
+        Assert.Equal(1, await Database.CountEventsAsync(host, "operation.refused"));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'operation.refused' AND entry_id IS NULL"));
     }
 
     [Fact]

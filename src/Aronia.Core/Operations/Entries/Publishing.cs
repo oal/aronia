@@ -548,7 +548,9 @@ internal static class Publishing
             {
                 ComputedValues.Set(type, fields, computed is not null && computed.TryGetValue(key, out var values)
                     ? values
-                    : ComputedValues.Projected(ctx.Registry, type, fields, entry.Id, key.Locale));
+                    : ctx.Uncomputed is { } uncomputed
+                        ? uncomputed.Project(ctx, type, fields, entry.Id)
+                        : ComputedValues.Projected(ctx.Registry, type, fields, entry.Id, key.Locale));
             }
             var (schema, model, storedFields) = StoredShape(ctx, type, fields);
             fields = storedFields;

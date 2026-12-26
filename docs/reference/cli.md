@@ -149,7 +149,7 @@ Subcommands: `abandon`, `add`, `approve`, `diff`, `ls`, `new`, `preview`, `publi
 
 ## `aronia cs abandon [changeset]`
 
-Abandon a changeset (changesets.abandon): its drafts are discarded and the entries created in it removed, for good. Confirmed first.
+Abandon a changeset (changesets.abandon): its drafts are discarded and the entries created in it removed, for good. Confirmed first; clears the write target when it was this changeset.
 
 | Option | Description |
 |---|---|
@@ -220,7 +220,7 @@ A preview link for changesets (preview.createToken): a preview token, and the li
 
 ## `aronia cs publish [changeset]`
 
-Publish a changeset (changesets.publish): every change in one transaction. Confirmed first.
+Publish a changeset (changesets.publish): every change in one transaction. Confirmed first; clears the write target when it was this changeset.
 
 | Option | Description |
 |---|---|
@@ -277,7 +277,7 @@ Take a scheduled changeset off the schedule (changesets.unschedule).
 
 ## `aronia cs use <changeset>`
 
-Set this project's write target in the environment: a changeset, or shared. Remembered per project and environment, outside the repository.
+Set this project's write target in the environment: a changeset, shared, or none. Remembered per project and environment, outside the repository.
 
 ## `aronia cs validate [changeset]`
 

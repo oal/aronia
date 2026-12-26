@@ -43,7 +43,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             sortKey ??= FractionalIndex.Between(await ctx.Content.GetLastChildKeyAsync(loaded.Entry.SiteId!, parent, ct).ConfigureAwait(false), null);
             var moved = loaded with { Placement = new PlacementRow(loaded.Entry.Id, parent, sortKey, loaded.Entry.SiteId!) };
             await EntryLimits.RequireMoveAsync(ctx, loaded, parent, ct).ConfigureAwait(false);
-            await CheckAsync(ctx, moved, ct).ConfigureAwait(false);
+            await CheckAsync(ctx, moved, parent != loaded.CurrentParent, ct).ConfigureAwait(false);
             await CheckDepthAsync(ctx, loaded, parent, null, ct).ConfigureAwait(false);
             await ApplyReKeysAsync(ctx, null, reKeys, ct).ConfigureAwait(false);
             await ctx.Content.SetDraftPlaceAsync(loaded.Entry.Id, parent, sortKey, ct).ConfigureAwait(false);
@@ -156,7 +156,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             // under a) take turns on its draft-routes lock, which the move's projection takes anyway, and the second sees the first.
             await ctx.Content.LockDraftRoutesAsync(changeset.Id, ct).ConfigureAwait(false);
         }
-        await CheckAsync(ctx, moved, ct, changeset.Id).ConfigureAwait(false);
+        await CheckAsync(ctx, moved, parent != loaded.CurrentParent, ct, changeset.Id).ConfigureAwait(false);
         await CheckDepthAsync(ctx, loaded, parent, changeset.Id, ct).ConfigureAwait(false);
         // A published page under another parent: the pages whose effective visibility it changes when the changeset
         // publishes (from what readers have now). Making them more public needs content.visibility and confirming.
@@ -494,12 +494,12 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
     /// The move's tree rules and cycle check against what is published now (publishing checks them again), as the layer has
     /// the tree: a changeset's own moves and creates first, then the shared draft's places and the published tree.
     /// </summary>
-    private static async ValueTask CheckAsync(OperationContext ctx, LoadedEntry moved, CancellationToken ct, Guid? changeset = null)
+    private static async ValueTask CheckAsync(OperationContext ctx, LoadedEntry moved, bool toAnotherParent, CancellationToken ct, Guid? changeset = null)
     {
         var plan = new EntryPlan(moved) { Move = moved.Placement };
         var outcomes = Publisher.Prepare(ctx, [plan], null);
         var layerParents = changeset is { } layer ? await LayerParentsAsync(ctx, layer, ct).ConfigureAwait(false) : null;
-        await Publisher.CheckMoveAsync(ctx, new FutureState(ctx), outcomes[0].After, ct, drafted: true, layerParents, changeset).ConfigureAwait(false);
+        await Publisher.CheckMoveAsync(ctx, new FutureState(ctx), outcomes[0].After, ct, drafted: true, layerParents, changeset, toAnotherParent).ConfigureAwait(false);
     }
 
     /// <summary>

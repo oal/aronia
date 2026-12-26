@@ -131,28 +131,15 @@ internal static partial class AuthoringEndpoints
             }
         }
 
-        var value = await executor.BindInputAsync(operation, input, actor, context.RequestAborted).ConfigureAwait(false);
-        if (value is Aronia.Media.IUploadInput && multipart)
-        {
-            // The file streams to disk and is probed before the executor runs, so the scope and permissions are checked first.
-            await executor.AuthorizeAsync(operation, value, actor, context.RequestAborted).ConfigureAwait(false);
-        }
-        using var staged = value is Aronia.Media.IUploadInput && multipart ? await StageUploadAsync(context).ConfigureAwait(false) : null;
-        if (staged is not null)
-        {
-            value = ((Aronia.Media.IUploadInput)value).WithUpload(staged);
-        }
-        else if (multipart)
-        {
-            throw Fail.Usage(UsageReason.BadInput, $"'{operation.Name}' takes JSON, not multipart/form-data.", "Send 'Content-Type: application/json'.");
-        }
         var options = new ExecutionOptions(actor, dryRun)
         {
             IdempotencyKey = context.Request.Headers["Idempotency-Key"].ToString() is { Length: > 0 } key ? key : null,
             ConfirmToken = context.Request.Headers["Aronia-Confirm-Token"].ToString() is { Length: > 0 } header ? header
                 : context.Request.Query["confirmToken"].ToString() is { Length: > 0 } query ? query : null,
         };
-        var outcome = await executor.RunAsync(operation, value, options, context.RequestAborted).ConfigureAwait(false);
+        var outcome = multipart
+            ? await UploadAsync(context, executor, operation, input, options).ConfigureAwait(false)
+            : await executor.BindAndRunAsync(operation, input, options, context.RequestAborted).ConfigureAwait(false);
         var result = outcome.Result;
 
         var response = context.Response;
@@ -197,6 +184,23 @@ internal static partial class AuthoringEndpoints
         }
         response.ContentType = "application/json; charset=utf-8";
         await JsonSerializer.SerializeAsync(response.Body, result, executor.Catalog.ResultInfo(operation), context.RequestAborted).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A multipart call: the file streams to disk and is probed before the executor runs, so the scope and permissions are
+    /// checked first.
+    /// </summary>
+    private static async Task<OperationOutcome> UploadAsync(HttpContext context, OperationExecutor executor, OperationDescriptor operation, JsonObject input,
+        ExecutionOptions options)
+    {
+        var value = await executor.BindInputAsync(operation, input, options.Actor, context.RequestAborted).ConfigureAwait(false);
+        if (value is not Aronia.Media.IUploadInput upload)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"'{operation.Name}' takes JSON, not multipart/form-data.", "Send 'Content-Type: application/json'.");
+        }
+        await executor.AuthorizeAsync(operation, value, options.Actor, context.RequestAborted).ConfigureAwait(false);
+        using var staged = await StageUploadAsync(context).ConfigureAwait(false);
+        return await executor.RunAsync(operation, upload.WithUpload(staged), options, context.RequestAborted).ConfigureAwait(false);
     }
 
     /// <summary>
