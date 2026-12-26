@@ -37,25 +37,73 @@ internal static class ContentCommands
         var locale = Common.Locale();
         var version = new Option<string?>("--version") { Description = "Read a published version (the same as ref@version).", HelpName = "id" };
         var changeset = Common.Changeset();
+        var shared = new Option<bool>("--shared") { Description = "Read the shared draft's view, even when the current target is a changeset or an agent runs the CLI." };
         var path = new Option<string?>("--path") { Description = "Return one field's value only (a field, or a path such as seo.title).", HelpName = "field" };
         var full = Common.Full();
         var select = new Option<string?>("--select", "-s") { Description = "Only these fields (comma-separated), returned whole, to keep the response small.", HelpName = "fields" };
-        var command = new Command("get", "Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or a changeset's view.")
+        var command = new Command("get", "Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or the view of a changeset that changes the entry (--changeset, else the current target, else an agent's own changeset).")
         {
-            reference, locale, version, changeset, path, select, full,
+            reference, locale, version, changeset, shared, path, select, full,
         };
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
             var entry = parse.GetValue(reference)!;
-            if (parse.GetValue(version) is { } v)
+            var requestedVersion = parse.GetValue(version);
+            if (requestedVersion is { } v)
             {
                 entry = $"{entry}@{v}";
             }
-            var input = new JsonObject { ["entry"] = entry };
-            Put(input, "locale", parse.GetValue(locale));
-            Put(input, "changeset", parse.GetValue(changeset));
-            var result = await Exec.RunAsync(connection, "entries.get", input, new ExecOptions(), ct).ConfigureAwait(false);
-            var data = result.Data;
+            var localeValue = parse.GetValue(locale);
+            var explicitChangeset = parse.GetValue(changeset);
+            var readShared = parse.GetValue(shared);
+            string? changesetUsed = null;
+            JsonNode? data;
+            if (IsVersionReference(entry, requestedVersion))
+            {
+                // A version is read as published. An explicit --changeset is still passed, as before; the
+                // current target or an agent's own changeset is not.
+                changesetUsed = explicitChangeset;
+                data = (await ReadEntryAsync(connection, entry, localeValue, changesetUsed, ct).ConfigureAwait(false)).Data;
+            }
+            else if (explicitChangeset is not null || readShared)
+            {
+                changesetUsed = await ChangesetForReadAsync(connection, explicitChangeset, readShared, ct).ConfigureAwait(false);
+                data = (await ReadEntryAsync(connection, entry, localeValue, changesetUsed, ct).ConfigureAwait(false)).Data;
+            }
+            else
+            {
+                var target = await ChangesetForReadAsync(connection, null, false, ct).ConfigureAwait(false);
+                if (target is null)
+                {
+                    data = (await ReadEntryAsync(connection, entry, localeValue, null, ct).ConfigureAwait(false)).Data;
+                }
+                else
+                {
+                    try
+                    {
+                        var sharedResult = await ReadEntryAsync(connection, entry, localeValue, null, ct).ConfigureAwait(false);
+                        var id = (string?)sharedResult.Data?["id"];
+                        if (id is not null && await ChangesetTouchesEntryAsync(connection, target, id, ct).ConfigureAwait(false))
+                        {
+                            changesetUsed = target;
+                            data = (await ReadEntryAsync(connection, entry, localeValue, target, ct).ConfigureAwait(false)).Data;
+                        }
+                        else
+                        {
+                            data = sharedResult.Data;
+                        }
+                    }
+                    catch (CliProblemException e) when (e.Problem.Code == "not_found" && e.Problem.Reason == "entry")
+                    {
+                        changesetUsed = target;
+                        data = (await ReadEntryAsync(connection, entry, localeValue, target, ct).ConfigureAwait(false)).Data;
+                    }
+                }
+            }
+            if (changesetUsed is not null)
+            {
+                output().Changeset = changesetUsed;
+            }
             if (parse.GetValue(path) is { } field)
             {
                 data = field.Split('.').Aggregate(data?["fields"], (node, key) => node?[key])?.DeepClone();
@@ -519,6 +567,37 @@ internal static class ContentCommands
             target = await ChangesetCommands.OwnAgentChangesetAsync(connection, ct).ConfigureAwait(false);
         }
         return target is null or "shared" ? null : target;
+    }
+
+    /// <summary>Reads an entry through a changeset, or the shared draft when <paramref name="changeset"/> is null.</summary>
+    private static Task<CallResult> ReadEntryAsync(Connection connection, string entry, string? locale, string? changeset, CancellationToken ct)
+    {
+        var input = new JsonObject { ["entry"] = entry };
+        Put(input, "locale", locale);
+        Put(input, "changeset", changeset);
+        return Exec.RunAsync(connection, "entries.get", input, new ExecOptions(), ct);
+    }
+
+    /// <summary>
+    /// Whether a changeset changes or drafts an entry, so its view is the one to read. A published or abandoned changeset
+    /// can stay the current target; its view would hide what the shared draft holds since, so it touches nothing.
+    /// </summary>
+    private static async Task<bool> ChangesetTouchesEntryAsync(Connection connection, string changeset, string entry, CancellationToken ct)
+    {
+        var result = await Exec.RunAsync(connection, "changesets.get", new JsonObject { ["changeset"] = changeset }, new ExecOptions(), ct).ConfigureAwait(false);
+        return (string?)result.Data?["state"] is not ("published" or "abandoned") && result.Data?["entries"]?.AsArray()
+            .Any(e => string.Equals((string?)e?["id"], entry, StringComparison.OrdinalIgnoreCase)) == true;
+    }
+
+    /// <summary>Whether a read asks for a published version, by <c>--version</c> or <c>id@version</c>.</summary>
+    private static bool IsVersionReference(string entry, string? version)
+    {
+        if (version is not null)
+        {
+            return true;
+        }
+        var at = entry.IndexOf('@', StringComparison.Ordinal);
+        return at > 0 && Guid.TryParse(entry[..at], out _) && Guid.TryParse(entry[(at + 1)..], out _);
     }
 
     private static Command Move(CliContext context, Func<CliOutput> output)

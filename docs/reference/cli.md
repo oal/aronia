@@ -391,13 +391,14 @@ Find entries (entries.find): by type, site, title text, status, locale, editor a
 
 ## `aronia get <ref>`
 
-Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or a changeset's view.
+Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or the view of a changeset that changes the entry (--changeset, else the current target, else an agent's own changeset).
 
 | Option | Description |
 |---|---|
 | `--locale`, `-l` `<locale>` | The locale to read or write. |
 | `--version` `<id>` | Read a published version (the same as ref@version). |
 | `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
+| `--shared` | Read the shared draft's view, even when the current target is a changeset or an agent runs the CLI. |
 | `--path` `<field>` | Return one field's value only (a field, or a path such as seo.title). |
 | `--select`, `-s` `<fields>` | Only these fields (comma-separated), returned whole, to keep the response small. |
 | `--full` | Return long rich-text fields whole in JSON output (they are shortened to a preview otherwise). |
@@ -479,13 +480,14 @@ Move a handler past the failing event it waits on (a blocking handler's above al
 
 ## `aronia history <ref> [version]`
 
-An entry's history (entries.versions), newest first: published versions and draft checkpoints (saves, the autosave history) with who and when. With a version, read that one (entries.getVersion).
+An entry's history (entries.versions), newest first: published versions and draft checkpoints (saves, the autosave history) with who and when. With a version, read that one (entries.getVersion). An entry that exists only in the current target's changeset, or an agent's own, is found there.
 
 | Option | Description |
 |---|---|
 | `--locale`, `-l` `<locale>` | Only one part's versions: invariant, or a locale. |
 | `--kind` `<kind>` | published or checkpoint (both when left out). |
 | `--changeset`, `-c` `<id>` | Only the checkpoints of this changeset's drafts. |
+| `--shared` | Don't look in the current target or an agent's own changeset for an entry that exists only there. |
 | `--limit` `<n>` | How many per page (1 to 100, default 20). |
 | `--cursor` `<cursor>` | The next page: meta.next of the previous one. |
 
