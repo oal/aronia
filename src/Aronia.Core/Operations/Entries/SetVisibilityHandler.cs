@@ -102,7 +102,8 @@ internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibilit
             live
                 ? $"The change lets more readers read {pages} on the live site now."
                 : $"The change lets more readers read {pages} once it publishes.",
-            "Run entries.setVisibility with dryRun=true, review its 'visibility.pages', then repeat the call with its confirmToken (Aronia-Confirm-Token).");
+            OperationContext.ConfirmHint(ctx.Operation, ctx.Actor,
+                "Run entries.setVisibility with dryRun=true, review its 'visibility.pages', then repeat the call with its confirmToken (Aronia-Confirm-Token)."));
     }
 
     /// <summary>
