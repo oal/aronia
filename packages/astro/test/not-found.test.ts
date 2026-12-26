@@ -1,11 +1,12 @@
 // A real Astro 7 server build (the Node adapter, an on-demand catch-all, a layout that reads a menu):
 // the site's 404 page (and a 410 page) carries every tag read to make it, and a failing 404 layout answers.
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "not-found-fixture");
@@ -40,11 +41,39 @@ function freePort(): Promise<number> {
 }
 
 async function start(built = "plain", env: Record<string, string> = {}) {
-  const port = await freePort();
-  const { output } = run([join(root, "dist", built, "server", "entry.mjs")], { HOST: "127.0.0.1", PORT: String(port), ...env });
-  const site = `http://127.0.0.1:${port}`;
-  await vi.waitFor(async () => void (await fetch(`${site}/`, { signal: AbortSignal.timeout(5_000) })), { timeout: 15_000, interval: 100 });
-  return { site, output };
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const port = await freePort();
+    // Each server answers with the instance that started it, so an answer from another process that took the port
+    // between `freePort` closing and this server binding is not taken for its own.
+    const instance = randomUUID();
+    const { child, output } = run([join(root, "dist", built, "server", "entry.mjs")], {
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      FIXTURE_INSTANCE: instance,
+      ...env,
+    });
+    const site = `http://127.0.0.1:${port}`;
+    let exited = false;
+    child.once("close", () => (exited = true));
+    const until = Date.now() + 15_000;
+    while (!exited && child.exitCode === null && Date.now() < until) {
+      try {
+        const response = await fetch(`${site}/`, { signal: AbortSignal.timeout(5_000) });
+        await response.arrayBuffer();
+        if (response.headers.get("x-fixture-instance") === instance) return { site, output };
+      } catch {
+        // Not listening yet, or another server answered on the port.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (exited || child.exitCode !== null) {
+      // Another process bound the port first: try another one.
+      if (/EADDRINUSE/.test(output())) continue;
+      throw new Error(`the fixture server exited:\n${output()}`);
+    }
+    throw new Error(`the fixture server didn't start:\n${output()}`);
+  }
+  throw new Error("the fixture server couldn't bind a free port.");
 }
 
 const get = (url: string, init: RequestInit = {}): Promise<Response> => fetch(url, { signal: AbortSignal.timeout(5_000), ...init });
