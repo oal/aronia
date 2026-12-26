@@ -126,7 +126,9 @@ These are deliberate. Each one is a common source of scope creep and of bugs in 
 - **A web analytics tool.** The optional [statistics module](10-platform.md#statistics) counts views, searches, missing pages and AI's fetches by
   entry, as totals an editor can act on. It has no unique visitors, sessions, funnels, campaigns or devices, and stores nothing about a person
   ([ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md)).
-- **Best bets, synonyms management, A/B testing, personalization, forms.** These are candidates for modules later.
+- **Best bets, synonyms management, A/B testing, personalization.** These are candidates for modules later.
+- **A form platform.** An optional forms package is planned ([plan](../plans/forms.md)): editors build forms as content, and submissions are kept for a limited time. It isn't
+  a helpdesk, a CRM or a place to keep submissions.
 - **Row-level security in Postgres.** The application owns its tables. Authorization is enforced in the domain
   core (row-level security that is added but never enforced only adds a second place to be wrong).
 
