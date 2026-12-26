@@ -36,6 +36,9 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
         return await ListAsync($"SELECT {BlobColumns} FROM blobs WHERE sha256 IN (SELECT value FROM json_each($1))", MapBlob, ct, Sql.TextArray(sha256s)).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<BlobRow>> GetBlobsForReadAsync(IReadOnlyCollection<string> sha256s, CancellationToken ct) =>
+        sha256s.Count == 0 ? [] : await ListAsync($"SELECT {BlobColumns} FROM blobs WHERE sha256 IN (SELECT value FROM json_each($1))", MapBlob, ct, Sql.TextArray(sha256s)).ConfigureAwait(false);
+
     public async ValueTask<bool> InsertBlobAsync(BlobRow b, CancellationToken ct) =>
         await ExecuteAsync(
             "INSERT INTO blobs (sha256, size, media_type, storage_key, width, height, duration, metadata, created_at, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (sha256) DO NOTHING",

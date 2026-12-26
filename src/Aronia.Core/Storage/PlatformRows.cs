@@ -195,6 +195,9 @@ public interface IPlatformStore
     /// <summary>Blobs by SHA-256, locked against the collector until the transaction ends (for writes that reference them).</summary>
     ValueTask<IReadOnlyList<BlobRow>> GetBlobsAsync(IReadOnlyCollection<string> sha256s, CancellationToken ct);
 
+    /// <summary>Blobs by SHA-256 without locking them, for a read-only operation (such as <c>plans.check</c>).</summary>
+    ValueTask<IReadOnlyList<BlobRow>> GetBlobsForReadAsync(IReadOnlyCollection<string> sha256s, CancellationToken ct);
+
     /// <summary>Records a blob; false when it was there already (content-addressed: the same bytes are stored once).</summary>
     ValueTask<bool> InsertBlobAsync(BlobRow blob, CancellationToken ct);
 

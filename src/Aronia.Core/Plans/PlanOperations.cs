@@ -286,6 +286,7 @@ internal static class PlanExecutor
         var warnings = new List<WriteWarning>();
         var tracking = plan.Publish ? null : new PlanWarnings();
         var assets = AssetIndex.Build(plan);
+        var assetTypes = await ResolveAssetTypesAsync(ctx, names, assets, changesetId, ct).ConfigureAwait(false);
         try
         {
             var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, locked, ct).ConfigureAwait(false);
@@ -326,7 +327,7 @@ internal static class PlanExecutor
             results = [.. results.Select(r => r.Outcome == "updated" ? r with { Outcome = "unchanged" } : r)];
             warnings.Clear();
         }
-        warnings.AddRange(AssetConflictWarnings(assets, ctx.Schema));
+        warnings.AddRange(AssetConflictWarnings(assets, assetTypes, names, ctx.Schema));
         if (!hasContent && createdHere)
         {
             // Nothing drifted: applying the plan again leaves no empty changeset behind.
@@ -1226,7 +1227,7 @@ internal static class PlanExecutor
     }
 
     /// <summary>An asset a plan names with <c>$asset</c>: the blob, the file name, the asset type (null: by the blob's kind), and the asset's other fields.</summary>
-    internal sealed record AssetValue(JsonObject Node, string Sha256, string? Name, string? Type, JsonObject Fields, string? Path = null);
+    internal sealed record AssetValue(JsonObject Node, string Sha256, string? Name, string? Type, JsonObject Fields);
 
     /// <summary>The asset type a <c>$asset</c> names, checked to be an asset type of the model.</summary>
     internal static ContentTypeSchema CheckAssetType(ContentSchema schema, string type) =>
@@ -1239,7 +1240,7 @@ internal static class PlanExecutor
     /// anywhere in field values (08 plans): the CLI uploads the file a plan names (<c>"$asset": "@files/hero.jpg"</c>)
     /// and sends its SHA-256 instead.
     /// </summary>
-    internal static IEnumerable<AssetValue> AssetValues(JsonNode? node, string? path = null)
+    internal static IEnumerable<AssetValue> AssetValues(JsonNode? node)
     {
         switch (node)
         {
@@ -1292,21 +1293,21 @@ internal static class PlanExecutor
                 {
                     fields[key] = value?.DeepClone();
                 }
-                yield return new AssetValue(o, sha, name, type, fields, path);
+                yield return new AssetValue(o, sha, name, type, fields);
                 break;
             case JsonObject o:
-                foreach (var (key, value) in o)
+                foreach (var (_, value) in o)
                 {
-                    foreach (var asset in AssetValues(value, path is null ? null : path + "/" + InputBinding.Segment(key)))
+                    foreach (var asset in AssetValues(value))
                     {
                         yield return asset;
                     }
                 }
                 break;
             case JsonArray a:
-                for (var i = 0; i < a.Count; i++)
+                foreach (var item in a)
                 {
-                    foreach (var asset in AssetValues(a[i], path is null ? null : path + "/" + i))
+                    foreach (var asset in AssetValues(item))
                     {
                         yield return asset;
                     }
@@ -1320,11 +1321,17 @@ internal static class PlanExecutor
 
     internal static Guid AssetId(string sha256, Func<string, Guid> idOf) => idOf("asset:" + sha256);
 
-    /// <summary>Upserts each <c>$asset</c>'s entry and puts a reference in its place; an update leaves out fields a later value sets too and uses the last name.</summary>
+    /// <summary>
+    /// Upserts each <c>$asset</c> value's asset entry (one per blob, deterministic id) and puts a reference in its place.
+    /// An update decides by the entry's own type: it leaves out each field a later value sets too and uses the last name.
+    /// </summary>
     private static async ValueTask<JsonNode?> ExpandAssetsAsync(OperationContext ctx, JsonObject fields, int stepIndex, string? locale, Guid changeset,
         Func<string, Guid> idOf, PlanNames names, AssetIndex assets, CancellationToken ct)
     {
-        if (!AssetValues(fields).Any()) return fields;
+        if (!AssetValues(fields).Any())
+        {
+            return fields;
+        }
         var defaultLocale = EntryLoader.DefaultLocale(ctx.Schema, null);
         var copy = (JsonObject)fields.DeepClone();
         var replacements = new Dictionary<JsonObject, Guid>(ReferenceEqualityComparer.Instance);
@@ -1339,24 +1346,37 @@ internal static class PlanExecutor
             var type = asset.Type ?? Media.MediaTypes.Category(blob.MediaType);
             var assetType = CheckAssetType(ctx.Schema, type);
             var id = AssetId(asset.Sha256, idOf);
-            var existing = await ExistingAsync(ctx, id, changeset, ct).ConfigureAwait(false) is not null;
-            var last = existing && occurrence is not null ? assets.LastSetters(asset.Sha256, assetType, defaultLocale) : null;
+            var existing = await ExistingAsync(ctx, id, changeset, ct).ConfigureAwait(false);
+            var entryType = existing is null ? assetType : ctx.Schema.FindTypeOrAlias(existing.Type) ?? assetType;
+            var last = existing is not null && occurrence is not null ? assets.LastSetters(asset.Sha256, entryType, defaultLocale) : null;
             var assetFields = new JsonObject();
             foreach (var (key, value) in asset.Fields)
             {
                 if (last is not null && occurrence is { } at && EntryWrites.TopField(key) != "blob")
                 {
-                    var canonical = CanonicalAssetField(assetType, key);
-                    var field = assetType.FindField(EntryWrites.TopField(canonical));
-                    if (last.TryGetValue((canonical, assetType.HasVariants && field?.Localized == true ? locale ?? defaultLocale : null), out var later) && later > at.Position) continue;
+                    var canonical = CanonicalAssetField(entryType, key);
+                    var field = entryType.FindField(EntryWrites.TopField(canonical));
+                    var fieldLocale = entryType.HasVariants && field?.Localized == true ? locale ?? defaultLocale : null;
+                    if (last.TryGetValue((canonical, fieldLocale), out var later) && later > at.Position)
+                    {
+                        continue;
+                    }
                 }
-                assetFields[key] = TakesKeys(assetType, key) ? ResolveKeys(value, idOf, names, key) : value?.DeepClone();
+                assetFields[key] = TakesKeys(entryType, key) ? ResolveKeys(value, idOf, names, key) : value?.DeepClone();
             }
-            assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = existing && occurrence is not null ? assets.LastName(asset.Sha256) : asset.Name };
-            if (!existing)
+            assetFields["blob"] = new JsonObject
+            {
+                ["sha256"] = asset.Sha256,
+                ["name"] = existing is not null && occurrence is not null ? assets.LastName(asset.Sha256) : asset.Name,
+            };
+            if (existing is null)
+            {
                 await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry { Type = type, Id = id, Fields = assetFields, Locale = locale, Changeset = changeset }, ct).ConfigureAwait(false);
+            }
             else
+            {
                 await UpdateAsync(ctx, id, locale, assetFields, changeset, _ => { }, ct).ConfigureAwait(false);
+            }
             replacements[asset.Node] = id;
         }
         return Replace(copy);
@@ -1370,46 +1390,129 @@ internal static class PlanExecutor
         };
     }
 
+    /// <summary>
+    /// The plan's <c>$asset</c> values for each file used more than once, in plan order, and what later values set.
+    /// </summary>
     internal sealed class AssetIndex(Dictionary<string, List<AssetOccurrence>> bySha, Dictionary<(int Step, string Sha, int Ordinal), AssetOccurrence> byStep)
     {
-        private readonly Dictionary<(string Sha, string Type), Dictionary<(string Key, string? Locale), int>> _last = [];
+        /// <summary>The last position of each field and locale for a repeated file, per schema type.</summary>
+        private readonly Dictionary<(string Sha, ContentTypeSchema Type), Dictionary<(string Key, string? Locale), int>> _last = [];
+
+        /// <summary>Each repeated file's values in plan order, by SHA-256.</summary>
         public IEnumerable<KeyValuePair<string, List<AssetOccurrence>>> Repeated => bySha;
+
+        /// <summary>The occurrence at a step's <c>$asset</c> ordinal for a file, or null when the file is used once.</summary>
         public AssetOccurrence? At(int step, string sha, int ordinal) => byStep.GetValueOrDefault((step, sha, ordinal));
+
+        /// <summary>The last value's file name for a repeated file.</summary>
         public string? LastName(string sha) => bySha[sha][^1].Value.Name;
+
+        /// <summary>The last position each field and locale of a repeated file is set at, per the given schema type.</summary>
         public Dictionary<(string Key, string? Locale), int> LastSetters(string sha, ContentTypeSchema type, string defaultLocale)
         {
-            if (_last.TryGetValue((sha, type.Key), out var found)) return found;
+            if (_last.TryGetValue((sha, type), out var found))
+            {
+                return found;
+            }
             var last = new Dictionary<(string Key, string? Locale), int>();
             foreach (var occurrence in bySha[sha])
+            {
                 foreach (var key in occurrence.Value.Fields.Select(p => CanonicalAssetField(type, p.Key)).Where(k => EntryWrites.TopField(k) != "blob"))
                 {
                     var field = type.FindField(EntryWrites.TopField(key));
                     last[(key, type.HasVariants && field?.Localized == true ? occurrence.Locale ?? defaultLocale : null)] = occurrence.Position;
                 }
-            return _last[(sha, type.Key)] = last;
+            }
+            _last[(sha, type)] = last;
+            return last;
         }
+
+        /// <summary>Indexes a plan's repeated <c>$asset</c> values by file and by step ordinal.</summary>
         public static AssetIndex Build(PlanDocument plan)
         {
             var bySha = new Dictionary<string, List<AssetOccurrence>>(StringComparer.Ordinal);
             var ordinals = new Dictionary<(int Step, string Sha), int>();
             for (var i = 0; i < plan.Steps.Count; i++)
             {
-                if (plan.Steps[i].Fields is not { } fields) continue;
-                try
+                if (plan.Steps[i].Fields is not { } fields)
                 {
-                    foreach (var value in AssetValues(fields, $"/steps/{i}/fields"))
-                    {
-                        var ordinal = ordinals.GetValueOrDefault((i, value.Sha256));
-                        ordinals[(i, value.Sha256)] = ordinal + 1;
-                        if (!bySha.TryGetValue(value.Sha256, out var values)) bySha[value.Sha256] = values = [];
-                        values.Add(new AssetOccurrence(i, plan.Steps[i].Locale, value, ordinal, values.Count));
-                    }
+                    continue;
                 }
-                catch (ProblemException) { }
+                foreach (var (value, path) in AssetValuesAt(fields, $"/steps/{i}/fields"))
+                {
+                    var ordinal = ordinals.GetValueOrDefault((i, value.Sha256));
+                    ordinals[(i, value.Sha256)] = ordinal + 1;
+                    if (!bySha.TryGetValue(value.Sha256, out var values))
+                    {
+                        bySha[value.Sha256] = values = [];
+                    }
+                    values.Add(new AssetOccurrence(i, path, plan.Steps[i].Locale, value, ordinal, values.Count));
+                }
             }
-            foreach (var single in bySha.Where(p => p.Value.Count < 2).Select(p => p.Key).ToList()) bySha.Remove(single);
+            foreach (var single in bySha.Where(p => p.Value.Count < 2).Select(p => p.Key).ToList())
+            {
+                bySha.Remove(single);
+            }
             return new AssetIndex(bySha, bySha.Values.SelectMany(v => v).ToDictionary(o => (o.Step, o.Value.Sha256, o.Ordinal)));
         }
+    }
+
+    /// <summary>The asset type of each repeated file, in bulk, for the conflict warning.</summary>
+    /// <remarks>
+    /// The entry's type when it exists in the plan's changeset or published, else the type its first value names, else
+    /// the uploaded blob's kind. A file whose type can't be known is left out.
+    /// </remarks>
+    internal static async ValueTask<IReadOnlyDictionary<string, ContentTypeSchema>> ResolveAssetTypesAsync(
+        OperationContext ctx, PlanNames names, AssetIndex index, Guid? layer, CancellationToken ct)
+    {
+        var types = new Dictionary<string, ContentTypeSchema>(StringComparer.Ordinal);
+        if (!index.Repeated.Any())
+        {
+            return types;
+        }
+        var ids = new Dictionary<Guid, string>();
+        foreach (var (sha, _) in index.Repeated)
+        {
+            if (names.TryIdOf("asset:" + sha) is { } id)
+            {
+                ids[id] = sha;
+            }
+        }
+        var heads = ids.Count == 0
+            ? new Dictionary<Guid, EntryHead>()
+            : await ctx.Content.GetEntryHeadsAsync([.. ids.Keys], ct).ConfigureAwait(false);
+        var blobs = new List<string>();
+        foreach (var (sha, values) in index.Repeated)
+        {
+            if (names.TryIdOf("asset:" + sha) is { } id && heads.TryGetValue(id, out var head)
+                && (head.CreatedIn is null || head.CreatedIn == layer)
+                && ctx.Schema.FindTypeOrAlias(head.Type) is { Manifest.AssetKind: not null } existingType)
+            {
+                types[sha] = existingType;
+                continue;
+            }
+            var first = values[0].Value;
+            if (first.Type is not null)
+            {
+                if (ctx.Schema.FindTypeOrAlias(first.Type) is { Manifest.AssetKind: not null } namedType)
+                {
+                    types[sha] = namedType;
+                }
+                continue;
+            }
+            blobs.Add(sha);
+        }
+        if (blobs.Count > 0)
+        {
+            foreach (var blob in await ctx.Platform.GetBlobsForReadAsync(blobs, ct).ConfigureAwait(false))
+            {
+                if (ctx.Schema.FindType(Media.MediaTypes.Category(blob.MediaType)) is { Manifest.AssetKind: not null } blobType)
+                {
+                    types[blob.Sha256] = blobType;
+                }
+            }
+        }
+        return types;
     }
 
     /// <summary>A field key with a renamed field's earlier key replaced by its current key, as <c>Drafts.CanonicalPath</c> does.</summary>
@@ -1417,67 +1520,141 @@ internal static class PlanExecutor
     {
         var end = key.IndexOfAny(['.', '[']);
         var head = end < 0 ? key : key[..end];
-        return type.FindField(head) is not null
-            ? key
-            : type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + key[head.Length..] : key;
+        if (type.FindField(head) is not null)
+        {
+            return key;
+        }
+        return type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + key[head.Length..] : key;
     }
 
-    internal sealed record AssetOccurrence(int Step, string? Locale, AssetValue Value, int Ordinal, int Position);
+    /// <summary>One <c>$asset</c> value in a plan, with the step, path, locale and ordinal it appears at.</summary>
+    internal sealed record AssetOccurrence(int Step, string Path, string? Locale, AssetValue Value, int Ordinal, int Position);
+
+    /// <summary>One file's <c>$asset</c> values that disagree about a field a later one overrides, with the warning to show.</summary>
     internal sealed record AssetConflict(int Step, string Path, string Message);
+
+    /// <summary>The warning code for differing <c>$asset</c> values of one file.</summary>
     internal const string AssetConflictCode = "assetValueConflict";
 
-    private static (string Key, bool Localized) AssetFieldInfo(ContentSchema schema, string? namedType, string field)
+    /// <summary>Yields the <c>$asset</c> values under a step's fields with each value's pointer; a malformed value is skipped so it doesn't hide later ones of the same step.</summary>
+    private static IEnumerable<(AssetValue Value, string Path)> AssetValuesAt(JsonNode? node, string path)
     {
-        var types = schema.Types.Where(t => t.Manifest.AssetKind is not null);
-        if (namedType is not null && schema.FindType(namedType) is { Manifest.AssetKind: not null } named) types = types.Prepend(named);
-        foreach (var type in types)
+        if (node is JsonObject asset && asset.ContainsKey("$asset"))
         {
-            var canonical = CanonicalAssetField(type, field);
-            if (type.FindField(EntryWrites.TopField(canonical)) is { } found) return (canonical, type.HasVariants && found.Localized);
+            AssetValue[] found;
+            try
+            {
+                found = [.. AssetValues(asset)];
+            }
+            catch (ProblemException)
+            {
+                yield break;
+            }
+            foreach (var value in found)
+            {
+                yield return (value, path);
+            }
+            yield break;
         }
-        return (field, false);
+        if (node is JsonObject o)
+        {
+            foreach (var (key, item) in o)
+            {
+                foreach (var found in AssetValuesAt(item, path + "/" + InputBinding.Segment(key)))
+                {
+                    yield return found;
+                }
+            }
+        }
+        else if (node is JsonArray a)
+        {
+            for (var i = 0; i < a.Count; i++)
+            {
+                foreach (var found in AssetValuesAt(a[i], path + "/" + i))
+                {
+                    yield return found;
+                }
+            }
+        }
     }
 
-    /// <summary>Once per file: its <c>$asset</c> values disagree in a field a later one overrides, naming the fields and a differing pair's paths.</summary>
-    internal static IReadOnlyList<AssetConflict> AssetConflicts(AssetIndex index, ContentSchema schema)
+    /// <summary>
+    /// Once per file: its <c>$asset</c> values disagree in a field a later one overrides, naming the fields and a
+    /// differing pair's paths. Values are compared after <c>$key</c> is resolved, as they are written.
+    /// </summary>
+    internal static IReadOnlyList<AssetConflict> AssetConflicts(AssetIndex index, IReadOnlyDictionary<string, ContentTypeSchema> types, PlanNames names, ContentSchema schema)
     {
         var conflicts = new List<AssetConflict>();
         var defaultLocale = EntryLoader.DefaultLocale(schema, null);
+        Guid IdOf(string key) => names.IdOf(key);
         foreach (var (sha, values) in index.Repeated)
         {
+            if (!types.TryGetValue(sha, out var type))
+            {
+                continue;
+            }
+            JsonNode? Written(JsonNode? value, string key)
+            {
+                if (!TakesKeys(type, key))
+                {
+                    return value?.DeepClone();
+                }
+                try
+                {
+                    return ResolveKeys(value, IdOf, names, key);
+                }
+                catch (ProblemException)
+                {
+                    // The check reports, and applying refuses, a key or directive that can't be resolved.
+                    return value?.DeepClone();
+                }
+            }
             var sets = new List<(AssetOccurrence At, string Key, string? Locale, JsonNode? Value)>();
             var last = new Dictionary<(string Key, string? Locale), (AssetOccurrence At, JsonNode? Value)>();
             foreach (var occurrence in values)
+            {
                 foreach (var (raw, value) in occurrence.Value.Fields)
                 {
-                    if (EntryWrites.TopField(raw) == "blob") continue;
-                    var (key, localized) = AssetFieldInfo(schema, occurrence.Value.Type, raw);
-                    if (EntryWrites.TopField(key) == "blob") continue;
-                    var locale = localized ? occurrence.Locale ?? defaultLocale : null;
-                    sets.Add((occurrence, key, locale, value));
-                    last[(key, locale)] = (occurrence, value);
+                    var key = CanonicalAssetField(type, raw);
+                    if (EntryWrites.TopField(key) == "blob")
+                    {
+                        continue;
+                    }
+                    var field = type.FindField(EntryWrites.TopField(key));
+                    var locale = type.HasVariants && field?.Localized == true ? occurrence.Locale ?? defaultLocale : null;
+                    var written = Written(value, raw);
+                    sets.Add((occurrence, key, locale, written));
+                    last[(key, locale)] = (occurrence, written);
                 }
+            }
             var disagreeing = new SortedSet<string>(StringComparer.Ordinal);
             var pairs = new Dictionary<string, (AssetOccurrence From, AssetOccurrence To)>();
             foreach (var set in sets)
             {
                 var final = last[(set.Key, set.Locale)];
-                if (final.At.Position == set.At.Position || JsonNode.DeepEquals(set.Value, final.Value)) continue;
+                if (final.At.Position == set.At.Position || JsonNode.DeepEquals(set.Value, final.Value))
+                {
+                    continue;
+                }
                 disagreeing.Add(set.Key);
                 pairs.TryAdd(set.Key, (set.At, final.At));
             }
-            if (disagreeing.Count == 0) continue;
-            var field = disagreeing.Min!;
-            var (from, to) = pairs[field];
+            if (disagreeing.Count == 0)
+            {
+                continue;
+            }
+            var conflicting = disagreeing.Min!;
+            var (from, to) = pairs[conflicting];
             var label = values.Select(v => v.Value.Name).LastOrDefault(n => n is not null) ?? $"{sha[..12]}…";
-            conflicts.Add(new AssetConflict(to.Step, to.Value.Path ?? "",
-                $"The $asset values for the file '{label}' differ in {string.Join(", ", disagreeing.Select(f => $"'{f}'"))}: {from.Value.Path} and {to.Value.Path}. The last one counts."));
+            conflicts.Add(new AssetConflict(to.Step, to.Path,
+                $"The $asset values for the file '{label}' differ in {string.Join(", ", disagreeing.Select(f => $"'{f}'"))}: {from.Path} and {to.Path}. The last one counts."));
         }
         return conflicts;
     }
 
-    internal static IReadOnlyList<WriteWarning> AssetConflictWarnings(AssetIndex index, ContentSchema schema) =>
-        [.. AssetConflicts(index, schema).Select(c => new WriteWarning(AssetConflictCode, c.Path, c.Message))];
+    /// <summary>The <c>assetValueConflict</c> warnings for a plan's repeated files, each once.</summary>
+    internal static IReadOnlyList<WriteWarning> AssetConflictWarnings(AssetIndex index, IReadOnlyDictionary<string, ContentTypeSchema> types, PlanNames names, ContentSchema schema) =>
+        [.. AssetConflicts(index, types, names, schema).Select(c => new WriteWarning(AssetConflictCode, c.Path, c.Message))];
 
     /// <summary>
     /// Whether <c>$key</c> (and the other directives of field values) are read in an asset's field: where a reference can

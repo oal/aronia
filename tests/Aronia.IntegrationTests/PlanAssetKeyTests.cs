@@ -54,6 +54,17 @@ public sealed class PlanAssetKeyTests : IDisposable
                 });
             }
             fields.First(f => (string?)f!["key"] == "special")!["requiresPermission"] = "SeoPermission";
+            var fileFields = SchemaPlanTests.Type(manifest, "file")["fields"]!.AsArray();
+            fileFields.Add(new JsonObject
+            {
+                ["key"] = "alt", ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true,
+                ["localized"] = false, ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false,
+            });
+            fileFields.Add(new JsonObject
+            {
+                ["key"] = "note", ["kind"] = "text", ["format"] = null, ["required"] = false, ["nullable"] = true,
+                ["localized"] = true, ["default"] = null, ["constraints"] = new JsonObject(), ["builtIn"] = false,
+            });
             manifest["hash"] = Hash;
             var model = TestModel.TestModel.Model;
             return new ContentModel(manifest.ToJsonString(), Hash, model.Types, model.Sites);
@@ -99,6 +110,20 @@ public sealed class PlanAssetKeyTests : IDisposable
             step["locale"] = locale;
         }
         return step;
+    }
+
+    private static JsonObject AssetOf(string sha, string? type, params (string Field, JsonNode? Value)[] fields)
+    {
+        var asset = new JsonObject { ["$asset"] = new JsonObject { ["sha256"] = sha, ["name"] = "kari.jpg" } };
+        if (type is not null)
+        {
+            asset["type"] = type;
+        }
+        foreach (var (field, value) in fields)
+        {
+            asset[field] = value?.DeepClone();
+        }
+        return asset;
     }
 
     private static async Task<JsonNode> ApplyRunAsync(AroniaTestHost host, JsonObject request, bool dryRun = false)
@@ -764,6 +789,136 @@ public sealed class PlanAssetKeyTests : IDisposable
         var reply = await writer.PostJson("plans/apply", Request(Steps()));
         var problem = reply.Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
         Assert.StartsWith("Step 1 (", (string?)problem["detail"], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_update_leaves_fields_out_by_the_entries_type_not_the_values_type(bool inChunks)
+    {
+        await using var host = await StartAsync(inChunks);
+        var sha = await UploadAsync(host);
+        JsonArray Steps() =>
+        [
+            PortraitWith(sha, "one", "en", FieldAsset(sha, "alt", "Base")),
+            PortraitWith(sha, "two", "en", AssetOf(sha, "file", ("alt", JsonValue.Create("One")))),
+            PortraitWith(sha, "three", "nb", FieldAsset(sha, "alt", "Two")),
+        ];
+        var first = inChunks ? await ApplyRunAsync(host, Request(Steps(), publish: true)) : await ApplyAsync(host, Request(Steps(), publish: true));
+        Assert.True((bool)first["published"]!);
+        Assert.Equal("One", (string?)(await AssetFieldsAsync(host, sha, "en"))["alt"]);
+        Assert.Equal("Two", (string?)(await AssetFieldsAsync(host, sha, "nb"))["alt"]);
+        var second = inChunks ? await ApplyRunAsync(host, Request(Steps(), publish: true)) : await ApplyAsync(host, Request(Steps(), publish: true));
+        Assert.False((bool)second["published"]!);
+        Assert.Null(second["changeset"]);
+        Assert.All(second["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
+        Assert.Equal("One", (string?)(await AssetFieldsAsync(host, sha, "en"))["alt"]);
+        Assert.Equal("Two", (string?)(await AssetFieldsAsync(host, sha, "nb"))["alt"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Warnings_use_the_assets_entry_type_when_types_differ(bool inChunks)
+    {
+        await using var host = await StartAsync(inChunks);
+        var sha = await UploadAsync(host);
+        var setup = Request([PortraitWith(sha, "base", null, AssetOf(sha, "image", ("alt", JsonValue.Create("Base"))))], publish: true);
+        _ = inChunks ? await ApplyRunAsync(host, setup) : await ApplyAsync(host, setup);
+        JsonArray Steps() =>
+        [
+            PortraitWith(sha, "one", "en", AssetOf(sha, null, ("alt", JsonValue.Create("One")), ("note", JsonValue.Create("X")))),
+            PortraitWith(sha, "two", "nb", AssetOf(sha, null, ("alt", JsonValue.Create("Two")), ("note", JsonValue.Create("Y")))),
+        ];
+        var check = (await host.Authoring.PostJson("plans/check", Request(Steps(), publish: true))).Expect(HttpStatusCode.OK).Json;
+        var checkedWarning = Assert.Single(check["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict")!;
+        Assert.Contains("'note'", (string)checkedWarning["message"]!, StringComparison.Ordinal);
+        Assert.DoesNotContain("'alt'", (string)checkedWarning["message"]!, StringComparison.Ordinal);
+        if (!inChunks)
+        {
+            var dry = await ApplyAsync(host, Request(Steps(), publish: true), dryRun: true);
+            var dryWarning = Assert.Single(dry["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict")!;
+            Assert.Equal((string?)checkedWarning["message"], (string?)dryWarning["message"]);
+        }
+        var first = inChunks ? await ApplyRunAsync(host, Request(Steps(), publish: true)) : await ApplyAsync(host, Request(Steps(), publish: true));
+        Assert.True((bool)first["published"]!);
+        var warning = Assert.Single(first["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict")!;
+        Assert.Equal((string?)checkedWarning["path"], (string?)warning["path"]);
+        Assert.Equal((string?)checkedWarning["message"], (string?)warning["message"]);
+        Assert.Equal("One", (string?)(await AssetFieldsAsync(host, sha, "en"))["alt"]);
+        Assert.Equal("Two", (string?)(await AssetFieldsAsync(host, sha, "nb"))["alt"]);
+        Assert.Equal("Y", (string?)(await AssetFieldsAsync(host, sha, "en"))["note"]);
+        var second = inChunks ? await ApplyRunAsync(host, Request(Steps(), publish: true)) : await ApplyAsync(host, Request(Steps(), publish: true));
+        Assert.False((bool)second["published"]!);
+        Assert.Null(second["changeset"]);
+    }
+
+    [Fact]
+    public async Task A_conflict_warning_compares_values_after_resolving_keys()
+    {
+        await using var host = await StartAsync(inChunks: false);
+        var sha = await UploadAsync(host);
+        var ola = IdOf("ola");
+        JsonArray Steps() =>
+        [
+            PortraitWith(sha, "one", null, AssetOf(sha, null, ("photographer", Key("ola")))),
+            PortraitWith(sha, "two", null, AssetOf(sha, null, ("photographer", JsonValue.Create(ola.ToString())))),
+            Author("ola"),
+        ];
+        var check = (await host.Authoring.PostJson("plans/check", Request(Steps(), publish: true))).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(check["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict");
+        var dry = await ApplyAsync(host, Request(Steps(), publish: true), dryRun: true);
+        Assert.DoesNotContain(dry["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict");
+        var first = await ApplyAsync(host, Request(Steps(), publish: true));
+        Assert.True((bool)first["published"]!);
+        Assert.DoesNotContain(first["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict");
+        Assert.Equal(ola.ToString(), (string?)(await AssetFieldsAsync(host, sha))["photographer"]!["id"]);
+        var second = await ApplyAsync(host, Request(Steps(), publish: true));
+        Assert.False((bool)second["published"]!);
+        Assert.Null(second["changeset"]);
+    }
+
+    [Fact]
+    public async Task A_file_whose_type_cannot_be_known_gives_no_conflict_warning()
+    {
+        await using var host = await StartAsync(inChunks: false);
+        var missing = new string('a', 64);
+        JsonArray Untyped() =>
+        [
+            PortraitWith(missing, "one", null, FieldAsset(missing, "alt", "One")),
+            PortraitWith(missing, "two", null, FieldAsset(missing, "alt", "Two")),
+        ];
+        var check = (await host.Authoring.PostJson("plans/check", Request(Untyped(), publish: true))).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)check["valid"]!, check.ToJsonString());
+        Assert.DoesNotContain(check["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict");
+        JsonArray Typed() =>
+        [
+            PortraitWith(missing, "one", null, AssetOf(missing, "image", ("alt", JsonValue.Create("One")))),
+            PortraitWith(missing, "two", null, AssetOf(missing, "image", ("alt", JsonValue.Create("Two")))),
+        ];
+        var typed = (await host.Authoring.PostJson("plans/check", Request(Typed(), publish: true))).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(typed["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict");
+    }
+
+    [Fact]
+    public async Task A_malformed_asset_value_does_not_hide_later_values_of_its_step_from_the_index()
+    {
+        await using var host = await StartAsync(inChunks: false);
+        var sha = await UploadAsync(host);
+        var step = new JsonObject
+        {
+            ["create"] = "author", ["key"] = "one",
+            ["fields"] = new JsonObject
+            {
+                ["name"] = new JsonObject { ["$asset"] = new JsonObject { ["sha256"] = "bad" } },
+                ["portrait"] = FieldAsset(sha, "alt", "One"),
+                ["attachment"] = FieldAsset(sha, "alt", "Two"),
+            },
+        };
+        var check = (await host.Authoring.PostJson("plans/check", Request([step], publish: true))).Expect(HttpStatusCode.OK).Json;
+        var warning = Assert.Single(check["warnings"]!.AsArray(), w => (string?)w!["code"] == "assetValueConflict")!;
+        Assert.Contains("/steps/0/fields/portrait", (string)warning["message"]!, StringComparison.Ordinal);
+        Assert.Contains("/steps/0/fields/attachment", (string)warning["message"]!, StringComparison.Ordinal);
     }
 
 }

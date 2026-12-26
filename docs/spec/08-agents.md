@@ -458,12 +458,14 @@ publish: true
   warnings that never make the plan invalid, with `publishOnly: false` and the warning `code` in `code` and `reason`:
   `assetValueConflict` when a `$asset` value sets a field a later value of the same file overrides with a different
   value (see the `plans.apply` warnings below), once per file with the fields and the paths of the overridden value and
-  the last that sets that field. `notChecked` lists plainly what it did
+  the last that sets that field; values are compared after `$key` is resolved. `notChecked` lists plainly what it did
   not check: routes and tree placement (including whether a parent takes this child type and whether a neighbour is a
   sibling), uniqueness, plan-wide permissions (`content.write`, `content.publish`, `content.visibility`,
   `content.backdate`), permissions on entries and field permissions, stored fields a step leaves alone, published
   content staying whole (required references stay live and visible, live children, invariant locale), references
-  outside the actor's grants, uploaded blobs and their media types, the state of a named changeset, whether a write
+  outside the actor's grants, uploaded blobs and their media types the host checks when applying (a repeated file whose
+  type cannot be known while its blob isn't uploaded and no type is named gives no `assetValueConflict` warning), the
+  state of a named changeset, whether a write
   changes anything (a set or create writing the stored value or the defaults a changeset shows for an unpublished part
   drafts nothing), and `publishedAt` on an existing entry (whether it equals the first publish, or whether a shared
   entry was ever published). `unresolvedKeys` lists the keys a plan uses that no create step defines (`step`, `path`, `key`, `id`),
@@ -596,11 +598,13 @@ publish: true
   the state each entry and locale it wrote is left in, once each and with the path `/steps/{index}{pointer}` of the
   last step that wrote it (a later step that fills the field leaves no warning); a plan that publishes skips them,
   because publishing refuses them. A plan whose `$asset` values for one file set a field (the same field after renamed
-  keys; for a localized field only in the same locale, with the default filled in) and a later value overrides it with a
-  different value warns `assetValueConflict` once per file, naming the fields and the paths of the overridden value and
-  the last that sets that field and saying the last one counts; a field one value leaves out is no conflict, and the
-  `blob` field and file names never warn. `plans.check`, a dry run and a real apply, whole or in chunks, give each such
-  warning once. A result (the dry run included) carries at most 100 warnings and a closing `moreWarnings` warning whose
+  keys; for a localized field only in the same locale, with the default filled in; compared after `$key` is resolved)
+  and a later value overrides it with a different value warns `assetValueConflict` once per file, naming the fields and
+  the paths of the overridden value and the last that sets that field and saying the last one counts; a field one value
+  leaves out is no conflict, and the `blob` field and file names never warn. The type is the asset entry's own when it
+  exists in the plan's changeset or published (renamed type keys resolved), else the first value's named type, else the
+  uploaded blob's kind; a file whose type can't be known gives no warning. `plans.check`, a dry run and a real apply,
+  whole or in chunks, give each such warning once. A result (the dry run included) carries at most 100 warnings and a closing `moreWarnings` warning whose
   `count` is the rest; a plan applied as a run collects each chunk's own warnings and reports `assetValueConflict` once
   at its end. `aronia cs validate` prints one
   line per problem with the entry's id and type, and the count when it stops at 100.
@@ -821,13 +825,15 @@ changes. A plan forwards the notes of a rich-text conversion (`markdownUnsupport
 create and set steps, at the step's path (`/steps/0/fields/body/content/1`) and with the step named in the message, on
 dry runs before the confirm token, in runs' chunks and their result, and in `aronia apply`'s warnings and text output;
 like all plan warnings, at most 100 are returned, with a closing `moreWarnings` warning carrying the count of the rest. When an
-`$asset` value updates an asset entry that already exists, it leaves out each field a later `$asset` value of the plan
-for the same file sets too: the same field after renamed keys, and for a localized field only when the later value's
-step has the same locale (with the default filled in), while a field that isn't localized counts across locales. The
-update uses the last value's file name in every case. A value that creates the entry writes all its own fields, as
-before; a later value still wins, so the end state is unchanged and applying the plan again leaves no draft for it. A
-plan indexes its `$asset` values for files used more than once once per apply and once per run (not per chunk). A wrong
-value that a later value overrides is no longer refused once the asset entry exists; `plans.check` still reports it. A
+`$asset` value updates an asset entry that already exists, it decides by the entry's own type (renamed type keys
+resolved), leaves out each field a later `$asset` value of the plan for the same file sets too: the same field after
+renamed keys, and for a localized field only when the later value's step has the same locale (with the default filled
+in), while a field that isn't localized counts across locales. The update uses the last value's file name in every
+case. A value that creates the entry writes all its own fields, as before; a later value still wins, so the end state
+is unchanged and applying the plan again leaves no draft for it. A plan indexes its `$asset` values for files used more
+than once once per apply and once per run (not per chunk), and resolves their types in bulk once per check, dry run,
+apply and run end (the dry run capped). A wrong value that a later value overrides is no longer refused once the asset
+entry exists; `plans.check` still reports it. A
 plan that makes its own changeset, doesn't publish and would leave in it nothing but what the shared drafts
 already have leaves no changeset, and its steps report `unchanged` (clearing a value that only the shared draft has is no
 change either: the changeset shows none); with `publish: true` it publishes them, once (a chunked run
