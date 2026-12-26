@@ -556,7 +556,7 @@ public sealed class GrantLimitTests
         {
             ["a set"] = id => new() { ["set"] = id, ["fields"] = new JsonObject { ["heading"] = "No" } },
             ["a set of nothing"] = id => new() { ["set"] = id },
-            ["a set of visibility"] = id => new() { ["set"] = id, ["visibility"] = new JsonArray() },
+            ["a set of visibility"] = id => new() { ["set"] = id, ["visibility"] = new JsonArray("public") },
             ["a move"] = id => new() { ["move"] = id },
             ["a delete"] = id => new() { ["delete"] = id },
             ["an unpublish"] = id => new() { ["unpublish"] = id },
@@ -677,7 +677,7 @@ public sealed class GrantLimitTests
 
         // A create that names no site: the path is looked up in the site the actor reads, not in the first the host serves.
         Func<JsonObject, JsonObject> create = at => Step("landingPage", site: null, parent: at, key: "a");
-        var elsewhere = await SaidAsync(readsDocs, "docs", create, "/en/only-main");
+        var elsewhere = await SaidAsync(readsDocs, "docs", create, "/only-main");
         Assert.Equal(await SaidAsync(readsDocs, "docs", create, "/en/nowhere"), elsewhere);
         Assert.All(elsewhere, s => Assert.True(s.Contains("in 'docs'", StringComparison.Ordinal), s));
     }
