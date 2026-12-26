@@ -69,6 +69,7 @@ public sealed class WebhookSiteLimitTests
     /// <summary>The data of the deliveries about the article and the hero, as this client is shown them.</summary>
     private static async Task<(JsonObject Article, JsonObject Hero)> ShownAsync(AroniaTestHost host, HttpClient client, string webhook, (string Article, string Hero) of)
     {
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true)
         {

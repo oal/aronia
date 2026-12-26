@@ -63,6 +63,7 @@ public sealed class WebhookAddressTests
         (await client.PostJson("changesets", new JsonObject { ["title"] = "No" })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
         Assert.Equal(1, await Database.CountEventsAsync(host, "operation.refused"));
 
+        await host.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.webhook_deliveries WHERE last_status IS NOT NULL") == 0)
         {

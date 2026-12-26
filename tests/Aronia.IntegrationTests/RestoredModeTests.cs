@@ -115,6 +115,7 @@ public sealed class RestoredModeTests
             // Only the adoption's own event comes after it; nothing from before (the restored publish) is delivered.
             Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.webhook_deliveries WHERE state = 'pending' AND type <> 'environment.adopted'"));
             await Entries.CreateAndPublishAsync(host, Entries.LandingPage("about", "About", site: "docs"));
+            await host.WaitForEventsAsync(Ct);
             var deadline = DateTime.UtcNow.AddSeconds(30);
             while (receiver.Requests.IsEmpty)
             {

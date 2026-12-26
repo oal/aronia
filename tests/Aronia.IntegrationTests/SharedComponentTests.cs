@@ -357,6 +357,7 @@ public sealed class SharedComponentTests
         (await Cs.PatchAsync(host, page, null, new JsonObject { ["heading"] = "Again" }, "en")).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
         JsonNode? delivery = null;
+        await host.WaitForEventsAsync(Ct);
         for (var deadline = DateTime.UtcNow.AddSeconds(30); delivery is null && DateTime.UtcNow < deadline; await Task.Delay(50, Ct))
         {
             await host.Services.GetRequiredService<WebhookDispatcher>().RunAsync(Ct);
@@ -487,6 +488,7 @@ public sealed class SharedComponentTests
             (await Cs.PatchAsync(host, page, null, new JsonObject { ["heading"] = $"Again {page}" }, "en")).Expect(HttpStatusCode.OK);
             (await host.Authoring.PostJson($"entries/{page}/publish")).Expect(HttpStatusCode.OK);
         }
+        await host.WaitForEventsAsync(Ct);
         List<JsonNode> deliveries = [];
         for (var deadline = DateTime.UtcNow.AddSeconds(30); deliveries.Count < 5 && DateTime.UtcNow < deadline; await Task.Delay(50, Ct))
         {

@@ -221,6 +221,7 @@ public sealed class M20AFixTests
 
     private static async Task WaitForFeedAsync(AroniaTestHost source, Func<IReadOnlyList<Sync.SyncItem>, bool> shows, string? since = null)
     {
+        await source.WaitForEventsAsync(Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (!shows((await source.ExecuteAsync(new Sync.GetSyncChanges { Limit = 500, Since = since })).Items))
         {

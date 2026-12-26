@@ -442,7 +442,8 @@ public sealed class BatchAndSearchTests
         Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=zebra")).Expect(HttpStatusCode.OK).Json));
         await transaction.CommitAsync(ct);
 
-        // Other tests' transactions on the shared server can hold events back for a moment: poll.
+        // Other tests' transactions on the shared server can hold events back: wait for them, then poll.
+        await host.WaitForEventsAsync(ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         List<string> giraffe = [], zebra = [];
         while (DateTime.UtcNow < deadline)

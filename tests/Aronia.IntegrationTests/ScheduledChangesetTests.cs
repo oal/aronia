@@ -195,6 +195,7 @@ public sealed class ScheduledChangesetTests
         await Database.ExecuteAsync(host, "UPDATE aronia.events SET payload = jsonb_set(payload, '{detail}', to_jsonb($1::text)) WHERE type = 'changeset.failed'", detail);
         async Task<JsonObject> StoredAsync() =>
             (await host.Authoring.GetJson($"webhooks/{webhook}/deliveries?payloads=true")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().SingleOrDefault() as JsonObject ?? [];
+        await host.WaitForEventsAsync(ct);
         for (var i = 0; (await StoredAsync()).Count == 0; i++)
         {
             Assert.True(i < 300, "the event is dispatched");

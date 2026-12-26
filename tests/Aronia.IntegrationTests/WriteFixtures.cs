@@ -33,6 +33,7 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         var token = (await _syncSource.ExecuteAsync(new Operations.Tokens.CreateToken { Name = "Sync", Scopes = ["content:read"] })).Secret;
         var author = await Entries.CreateAndPublishAsync(_syncSource, Entries.Author(Next("Synced")));
         host.Services.GetRequiredService<Sync.SyncOptions>().Sources["prod"] = new Sync.SyncSourceOptions { Url = _syncSource.Address!.ToString(), Token = token };
+        await _syncSource.WaitForEventsAsync(TestContext.Current.CancellationToken);
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (!(await _syncSource.ExecuteAsync(new Sync.GetSyncChanges { Limit = 500 })).Items.Any(i => i.Entry == Guid.Parse(author) && i.Live))
         {

@@ -1016,9 +1016,9 @@ test("SIGTERM forwards to process groups, waits for cleanup traps (also behind &
   const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
   const trap = path.join(aux, "trap.mjs"), started = path.join(aux, "started"), cleaned = path.join(aux, "cleaned"), pidFile = path.join(aux, "trap.pid");
   fs.writeFileSync(trap, `import fs from "node:fs";
-fs.writeFileSync(${JSON.stringify(started)}, "1");
 fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(cleaned)}, "1"); process.exit(0); }, 250));
+fs.writeFileSync(${JSON.stringify(started)}, "1");
 setInterval(() => {}, 1000);
 `);
   const gate = spawnGateChild({
@@ -1510,8 +1510,8 @@ test("a killed gate's slot stays held until its step has stopped", async (t) => 
   const started = path.join(aux, "started"), cleaned = path.join(aux, "cleaned"), saw = path.join(aux, "saw");
   const trap = path.join(aux, "trap.mjs"), probe = path.join(aux, "probe.mjs");
   fs.writeFileSync(trap, `import fs from "node:fs";
-fs.writeFileSync(${JSON.stringify(started)}, "1");
 process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(cleaned)}, "1"); process.exit(0); }, 900));
+fs.writeFileSync(${JSON.stringify(started)}, "1");
 setInterval(() => {}, 1000);
 `);
   fs.writeFileSync(probe, `import fs from "node:fs";
@@ -1541,8 +1541,8 @@ test("a killed gate keeps its inherited full-gate lock until the step has stoppe
   const started = path.join(aux, "started"), cleaned = path.join(aux, "cleaned");
   const trap = path.join(aux, "trap.mjs");
   fs.writeFileSync(trap, `import fs from "node:fs";
-fs.writeFileSync(${JSON.stringify(started)}, "1");
 process.on("SIGTERM", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(cleaned)}, "1"); process.exit(0); }, 900));
+fs.writeFileSync(${JSON.stringify(started)}, "1");
 setInterval(() => {}, 1000);
 `);
   const makeStop = () => { const fns = new Set(); return { stopped: false, onStop(f) { fns.add(f); return () => fns.delete(f); }, stop() { this.stopped = true; for (const f of [...fns]) f(); } }; };
@@ -1568,8 +1568,8 @@ test("SIGKILL or SIGHUP of the gate stops its step group and blocks the next gat
     const repo = makeRepo(t), aux = tempDir(t), shared = path.join(aux, "shared");
     const script = path.join(aux, `long-${signal}.mjs`), pidFile = path.join(aux, `pid-${signal}`), started = path.join(aux, `started-${signal}`);
     fs.writeFileSync(script, `import fs from "node:fs";
-fs.writeFileSync(${JSON.stringify(started)}, "1"); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
-process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);\n`);
+process.on("SIGTERM", () => {});
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); fs.writeFileSync(${JSON.stringify(started)}, "1"); setInterval(() => {}, 1000);\n`);
     const gate1 = spawnGateChild({
       root: repo, sharedDir: shared, logsDir: path.join(aux, `logs-${signal}-1`), minMemoryBytes: 0, slots: 1, versions,
       stopGraceMs: 350, fresh: true, handleSignals: false,
@@ -1599,7 +1599,7 @@ test("passes are recorded as each step finishes, survive interruption, and are r
   const tree = git(repo, ["rev-parse", "HEAD^{tree}"]).trim();
   const passStep = step("early-pass", "true");
   const long = path.join(aux, "long.mjs"), started = path.join(aux, "long.started"), pidFile = path.join(aux, "long.pid");
-  fs.writeFileSync(long, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(started)}, "1"); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000);\n`);
+  fs.writeFileSync(long, `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); fs.writeFileSync(${JSON.stringify(started)}, "1"); setTimeout(() => {}, 30000);\n`);
   const gate = spawnGateChild({
     root: repo, sharedDir: shared, logsDir: path.join(aux, "logs-int"), minMemoryBytes: 0, slots: 1, versions,
     fresh: true, handleSignals: false, selected: selectedOf([passStep, step("long-step", `node '${long}'`)]),
