@@ -22,7 +22,11 @@ internal sealed class GetSingletonHandler : IOperationHandler<GetSingleton, Entr
         {
             throw Fail.Usage(UsageReason.BadInput, $"A {type.Key} is named by its '{type.SingletonKey}'; send it as 'key'.");
         }
-        var id = await ctx.Content.FindSingletonAsync(type.Key, site, type.SingletonKey is null ? "" : op.Key!.Trim(), ct).ConfigureAwait(false)
+        // A site the actor doesn't read is answered as one without the singleton.
+        var found = ctx.ReadsEverySite || ctx.Actor.ReadsSite(site)
+            ? await ctx.Content.FindSingletonAsync(type.Key, site, type.SingletonKey is null ? "" : op.Key!.Trim(), ct).ConfigureAwait(false)
+            : null;
+        var id = found
             ?? throw Fail.NotFound(NotFoundReason.Singleton, $"The site '{site}' has no {type.Key}{(op.Key is null ? "" : $" '{op.Key}'")} yet.",
                 "Create it with entries.create (it can't be deleted afterwards).");
         if (op.Changeset is { } changeset)

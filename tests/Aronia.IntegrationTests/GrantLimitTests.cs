@@ -104,6 +104,32 @@ public sealed class GrantLimitTests
     }
 
     [Fact]
+    public async Task A_singleton_of_a_site_the_actor_does_not_read_answers_as_a_missing_one()
+    {
+        await using var host = await StartAsync();
+        const string Only = "only@example.com";
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = Only, ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+        using var person = host.CreateAuthoringClient(await TokenForAsync(host, Only));
+        (await host.Authoring.PutJson($"users/{Only}/roles", new JsonObject { ["roles"] = new JsonArray(), ["grants"] = new JsonArray(Grant("editor", site: "main")) })).Expect(HttpStatusCode.OK);
+
+        async Task<string> AnswerAsync(string url)
+        {
+            var problem = (await person.GetJson(url)).Problem(HttpStatusCode.NotFound, "not_found", "singleton");
+            problem.AsObject().Remove("traceId");
+            return problem.ToJsonString();
+        }
+
+        const string Url = "singletons/settings?site=docs";
+        var missing = await AnswerAsync(Url);
+        var id = (await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "settings", ["site"] = "docs", ["fields"] = new JsonObject() }))
+            .Expect(HttpStatusCode.Created).Json["entry"]!["id"]!.GetValue<string>();
+
+        Assert.Equal(missing, await AnswerAsync(Url));
+        Assert.DoesNotContain(id, missing, StringComparison.Ordinal);
+        Assert.Equal(id, (string?)(await host.Authoring.GetJson(Url)).Expect(HttpStatusCode.OK).Json["id"]);
+    }
+
+    [Fact]
     public async Task Someone_limited_to_a_site_is_told_of_no_other()
     {
         await using var host = await StartAsync(new()
