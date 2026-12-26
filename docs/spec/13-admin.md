@@ -1729,7 +1729,10 @@ versions, leases and where used).
 - **The list:** every changeset the actor can see, filtered by state, kind (named, agent, migration, sync), owner and
   author, with "waiting for my review" computed by the core (`changesets.list`). The core also filters by the site a
   changeset touches (`site`) and names each changeset's sites (`sites`, on the list's items and `changesets.get`), so the
-  list can follow the site switcher and a changeset show the sites it spans; shared entries belong to no site.
+  list can follow the site switcher and a changeset show the sites it spans; shared entries belong to no site. A
+  changeset whose entries are all in sites the actor doesn't read is left out by the core before paging, and a link to
+  it or to an unknown id shows the normal not-found page on the changeset and compare routes; Home, the list and the
+  working-in switch read the same lists, and the switch leaves a changeset it can't read for the shared draft.
 - **Create** with a title and description, and **work in** one (the working-in switch).
 - **A changeset's page** is the review page (its diff, validation, review state and history, authors, the approve and
   reject flow with step-up, as built in M8-C; [09](09-security.md#approvals)), plus its entries with add and remove
@@ -1745,8 +1748,9 @@ page; the working-in switch's **New changeset…** works in it where the person 
 - **The changeset panel** (`ChangesetActions.tsx`), offering what the state and `access.mine` allow
   (`model/review.ts`'s `changesetOffers`; hints only): **Publish…**, **Request review** (open; an optional comment),
   **Schedule…** and **Unschedule** (scheduled or failed), **Work in this changeset**, **Edit title and description**
-  (`changesets.update` with the version read) and **Abandon…** (its dry run, then a danger confirmation; the tab leaves
-  the changeset if it worked in it). A scheduled changeset shows when it publishes, in the browser's zone.
+  (`changesets.update` with the version read; with a limited grant it is offered only where the core's `mayRename`
+  says the actor may change it, else according to `access.mine`) and **Abandon…** (its dry run, then a danger
+  confirmation; the tab leaves the changeset if it worked in it). A scheduled changeset shows when it publishes, in the browser's zone.
 - **Publishing** (`PublishChangeset.tsx`) reads the changeset, runs `changesets.publish` as a dry run with that
   `contentHash`, lists each entry it publishes with its type, languages, addresses and a deletion or unpublish, says
   when it is approved as it is, and publishes with the dry run's confirm token and the same hash. `approvalRequired` and

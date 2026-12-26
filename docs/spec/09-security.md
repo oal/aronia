@@ -759,7 +759,7 @@ As built (M21-A):
   lists every site's origin in its Content-Security-Policy, which is made before anyone signs in: an address isn't a secret this limit keeps. A changeset holding entries of several sites names those of a site the actor doesn't read by id and
   type only, and a problem about one (in `changesets.validate`, a publish, `breaksScheduled`, or kept on a failed changeset
   or a run, where the site is stored with it) keeps its code and reason, without its detail, errors and addresses (a `treeCycle` keeps its pages, by
-  id and type).
+  id and type). A changeset whose entries are all in sites the actor doesn't read is not there for them ([Changesets and sites](#changesets-and-sites)).
 - **Shared entries are their own place.** An entry of no site (an author, a term, a shared component) belongs to no
   site, so a grant limited to a site never changes it, whichever site uses it: only a grant without a site limit does (a
   types grant on `author`, say, or no limit at all). Reading stays open to every grant (above). This is the rule, not a
@@ -847,6 +847,47 @@ With visibility (M20 and M21 together):
 
 Observed while testing and fixed separately (#49): a plan's keyless `create` step answered 500 ("lock on entry taken
 after first write"); its id is now made before the plan's locks (`PlanKeylessCreateTests`).
+
+### Changesets and sites
+
+A site limit narrows which changesets exist for an actor. An actor who reads only some sites sees a changeset when it
+has no entries, when it has an entry of a site they read, or when they own it or wrote to it. Shared entries belong to
+no site, and an actor reads them, so a changeset with a shared entry is one they see. Any other changeset answers as
+an unknown id: `not_found`/`changeset` with the same detail and hint, from every operation that takes it, including
+`changesets.*`, the entry reads and writes that name a `changeset`, `previewTokens.create` with it in a stack or a
+version overlay, and a plan whose `changeset.id` names it (`plans.check` reports it at `/changeset/id`, and applying
+answers the same refusal as `changesets.get`). A plan's steps that name entries the changeset holds find them only
+where the actor reads their sites, as other reads do. `changesets.list` leaves such a changeset out in SQL before
+its limit and cursor paging, so a page is full unless it is the last; `site`, `state`, `awaitingMyReview` and the
+`site` filter all follow the same rule. Leases on entries in changesets the reader doesn't see are left out of
+entries' answers, and a refusal that would break a scheduled changeset the actor doesn't see keeps the failure's code
+and reason and when it is due, without its title, id, entries or fix.
+
+Who sees a changeset is asked against the entries it has when the operation runs: adding or removing an entry changes
+it. When a changeset is published or abandoned, the sites of the entries it had are kept with it, with shared entries
+kept as no site, so an actor who didn't read those sites still doesn't see it. An empty changeset that has ended stays
+visible as it was before.
+
+`changesets.update` needs the actor to own the changeset, or a grant that gives `content.write` for one of the sites
+its entries belong to (its other limits aside). A changeset of shared entries alone takes a grant without a site limit
+that gives `content.write`. A changeset without entries takes no more than the operation itself. A visible changeset
+the actor may not change is refused with `refused`/`missingPermission`. A changeset read carries `mayRename` for an
+actor with a limited grant while the changeset takes writes: the answer for `changesets.update`, true when the actor
+owns it or may change content in one of its sites and false otherwise. It is null for an actor without site limits, whose
+`access.mine` already names the operations they may run.
+
+An approver whose grant is limited to sites outside a changeset's entries doesn't see it: `changesets.list` leaves it
+out, including `awaitingMyReview`, and `changesets.get` and `changesets.approve` answer as for an unknown id. They
+therefore can't approve it. Counting an approval also checks that the approver reads every site the changeset's
+entries are in and holds what approving asks at each entry, so losing a site's reading stops the approval counting.
+Someone whose grant reaches a site with one of its entries sees it and may review and approve it; four-eyes stays as
+it is (an author can't approve).
+
+Scheduled publishes, runs and webhooks act as before. A scheduled publish and a run use the stored actor's rights and
+work in their changeset even when its entries have changed since; a run's own reads and writes keep that changeset
+seen while it works. Webhooks deliver what they did before, and a preview token already made keeps reading its stack
+as before. The CLI's saved write target and the MCP tools and the assistant call these operations, so they inherit
+these answers.
 
 ## Environments and policies
 

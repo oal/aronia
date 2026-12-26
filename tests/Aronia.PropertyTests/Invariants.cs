@@ -126,6 +126,11 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             SELECT count(*) FROM aronia.published_documents pd JOIN aronia.entries e ON e.id = pd.entry_id
             WHERE pd.entry_id = ANY($1) AND pd.visibility <> e.effective_visibility
             """);
+        // A finished changeset keeps the sites it had; an unfinished one has none recorded yet.
+        await ZeroAsync(connection, ids, "a finished changeset has its closed sites and an unfinished one has none", connection.Of("""
+            SELECT count(*) FROM aronia.changesets
+            WHERE (state IN ('published', 'abandoned')) <> (closed_sites IS NOT NULL) AND cardinality($1::uuid[]) >= 0
+            """, "SELECT count(*) FROM changesets WHERE (state IN ('published', 'abandoned')) <> (closed_sites IS NOT NULL) AND $1 IS NOT NULL"));
     }
 
     /// <summary>

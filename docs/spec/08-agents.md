@@ -505,8 +505,10 @@ publish: true
     an `unpublish` locale is one of the entry's site locales and the type has variants; deleting or unpublishing an
     entry this plan creates (where it didn't exist before), or one created in the named changeset, is refused as
     applying does; deleting an entry the plan already deleted is accepted (applying answers unchanged); deleting and
-    then unpublishing is accepted as applying records both. A named `changeset.id` is checked against what that
-    changeset already holds: its changes and the entry and locale of its drafts for the plan's readable entries are
+    then unpublishing is accepted as applying records both. A named `changeset.id` the actor doesn't see is not there
+    for them: the check reports `not_found`/`changeset` at `/changeset/id`, and applying answers the same as
+    `changesets.get` ([09](09-security.md#changesets-and-sites)). A named `changeset.id` the actor sees is checked
+    against what that changeset already holds: its changes and the entry and locale of its drafts for the plan's readable entries are
     read in two bulk reads (drafts without their fields); the parts are compared as applying's `EnsureNotTakenDown`
     compares them: a drafted part blocks delete (any part) and unpublish (whole entry or that locale), a delete blocks
     a write of any part and an unpublish blocks a write of that part (unpublishing one locale leaves invariant fields

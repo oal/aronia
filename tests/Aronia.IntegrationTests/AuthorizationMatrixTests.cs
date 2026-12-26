@@ -30,6 +30,7 @@ public sealed partial class AuthorizationMatrixTests
     private const string Viewer = "viewer@example.com";
     private const string DocsAdmin = "docs-admin@example.com";
     private const string Tagger = "tagger@example.com";
+    private const string Split = "split@example.com";
 
     /// <summary>The built-in roles as 09 lists them (not read from the core, so the test checks the core against the spec).</summary>
     private static readonly Dictionary<string, string[]> Roles = new(StringComparer.Ordinal)
@@ -105,6 +106,12 @@ public sealed partial class AuthorizationMatrixTests
                 [$"Aronia:Access:Grants:{DocsAdmin}:Site"] = "docs",
                 [$"Aronia:Access:Grants:{Tagger}:Roles:0"] = "editor",
                 [$"Aronia:Access:Grants:{Tagger}:Types:0"] = "tag",
+                // Reads every site, changes content in main alone.
+                ["Aronia:Access:Grants:splitViewer:User"] = Split,
+                ["Aronia:Access:Grants:splitViewer:Roles:0"] = "viewer",
+                ["Aronia:Access:Grants:splitEditor:User"] = Split,
+                ["Aronia:Access:Grants:splitEditor:Roles:0"] = "editor",
+                ["Aronia:Access:Grants:splitEditor:Site"] = "main",
             });
 
     private static HttpClient Client(AroniaTestHost host, string? token) => host.CreateAuthoringClient(token);
@@ -445,4 +452,25 @@ public sealed partial class AuthorizationMatrixTests
 
     [GeneratedRegex(@"\{([A-Za-z0-9_]+)\}")]
     private static partial Regex RouteParameter();
+
+    [Fact]
+    public async Task Renaming_is_offered_and_allowed_only_for_a_changeset_the_limited_grant_may_change()
+    {
+        await using var host = await StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        using var admin = Client(host, await host.Services.IssueUserTokenAsync(Admin, "Admin", ["admin"], ct));
+        var mainPage = (string)(await admin.PostJson("entries", Entries.LandingPage("home", "Home", site: "main"))).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        var docsPage = (string)(await admin.PostJson("entries", Entries.LandingPage("help", "Help", site: "docs"))).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        var mainChangeset = (string)(await admin.PostJson("changesets", new JsonObject { ["title"] = "Main" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        var docsChangeset = (string)(await admin.PostJson("changesets", new JsonObject { ["title"] = "Docs" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        (await admin.PatchJson($"entries/{mainPage}", new JsonObject { ["changeset"] = mainChangeset, ["set"] = new JsonObject { ["heading"] = "Main" } })).Expect(HttpStatusCode.OK);
+        (await admin.PatchJson($"entries/{docsPage}", new JsonObject { ["changeset"] = docsChangeset, ["set"] = new JsonObject { ["heading"] = "Docs" } })).Expect(HttpStatusCode.OK);
+
+        using var split = Client(host, await host.Services.IssueUserTokenAsync(Split, "Split", ["admin"], ct));
+        Assert.True((bool)(await split.GetJson($"changesets/{mainChangeset}")).Expect(HttpStatusCode.OK).Json["mayRename"]!);
+        Assert.Equal("Renamed", (string?)(await split.PatchJson($"changesets/{mainChangeset}", new JsonObject { ["title"] = "Renamed" })).Expect(HttpStatusCode.OK).Json["title"]);
+        // It reads docs, but may change content in main alone: the docs changeset is visible and its rename is refused.
+        Assert.False((bool)(await split.GetJson($"changesets/{docsChangeset}")).Expect(HttpStatusCode.OK).Json["mayRename"]!);
+        (await split.PatchJson($"changesets/{docsChangeset}", new JsonObject { ["title"] = "Renamed" })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+    }
 }
