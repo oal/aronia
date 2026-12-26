@@ -1824,6 +1824,803 @@ public sealed class PlanExportFidelityTests
     }
 
     [Fact]
+    public async Task Two_values_naming_one_text_file_keep_their_own_text_and_the_second_writes_inline()
+    {
+        await using var host = await SampleHost.StartAsync<RichNoteModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "shared.md"), "Original line.\n", Ct);
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1,
+            ["namespace"] = Namespace,
+            ["changeset"] = new JsonObject { ["title"] = "Shared text" },
+            ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "landingPage", ["key"] = "front", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" } },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "art", ["site"] = "main",
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = "art", ["heading"] = "Art", ["publishedOn"] = "2026-01-02",
+                        ["sections"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["type"] = "quote", ["key"] = "q1",
+                                ["fields"] = new JsonObject { ["text"] = "Q1", ["attribution"] = "By", ["note"] = new JsonObject { ["$markdown"] = "@texts/shared.md" } },
+                            },
+                            new JsonObject
+                            {
+                                ["type"] = "quote", ["key"] = "q2",
+                                ["fields"] = new JsonObject { ["text"] = "Q2", ["attribution"] = "By", ["note"] = new JsonObject { ["$markdown"] = "@texts/shared.md" } },
+                            }),
+                    },
+                }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        var read = await GetAsync(cli, Id("art"));
+        var sections = (JsonArray)read["fields"]!["sections"]!.DeepClone();
+        var first = sections.OfType<JsonObject>().Single(s => (string?)s["key"] == "q1");
+        first["fields"]!["note"] = new JsonObject
+        {
+            ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "paragraph",
+                ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "Edited one." }),
+            }),
+        };
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["sections"] = sections } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+        var exported = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!;
+        var exportedSections = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!["sections"]!.AsArray();
+        var exportedFields = exportedSections.OfType<JsonObject>().ToDictionary(s => (string)s["key"]!, s => s["fields"]!);
+        Assert.Null(exportedFields["q1"]["note"]?["$markdown"]);
+        Assert.Equal("Edited one.", (string?)exportedFields["q1"]["note"]!["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("@texts/shared.md", (string?)exportedFields["q2"]["note"]!["$markdown"]);
+        Assert.Equal("Original line.\n", await File.ReadAllTextAsync(Path.Combine(folder, "texts", "shared.md"), Ct));
+        Assert.DoesNotContain(export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains("shared.md", StringComparison.Ordinal));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task Keyless_heroes_swapped_and_edited_keep_their_own_asset_values()
+    {
+        await using var host = await SampleHost.StartAsync<GalleryModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        static JsonObject Hero(string headline, string alt, string? text = null)
+        {
+            var fields = new JsonObject
+            {
+                ["headline"] = headline,
+                ["art"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = alt },
+            };
+            if (text is not null)
+            {
+                fields["text"] = text;
+            }
+            return new JsonObject { ["type"] = "hero", ["fields"] = fields };
+        }
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1, ["namespace"] = Namespace, ["changeset"] = new JsonObject { ["title"] = "Swapped" }, ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "landingPage", ["key"] = "front", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" } },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "art", ["site"] = "main",
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = "art", ["heading"] = "Art", ["publishedOn"] = "2026-01-02",
+                        ["sections"] = new JsonArray(
+                            Hero("One", "One", "Old one"),
+                            Hero("Two", "Two", "Old two")),
+                    },
+                }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        var read = await GetAsync(cli, Id("art"));
+        var sections = (JsonArray)read["fields"]!["sections"]!.DeepClone();
+        var swapped = new JsonArray(sections[1]!.DeepClone(), sections[0]!.DeepClone());
+        swapped[0]!["fields"]!["text"] = "New two";
+        swapped[1]!["fields"]!["text"] = "New one";
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["sections"] = swapped } }.ToJsonString())).Ok();
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var exported = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!;
+        var exportedSections = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!["sections"]!.AsArray();
+        Assert.Equal(["Two", "One"], exportedSections.Select(s => (string)s!["fields"]!["art"]!["alt"]!).ToArray());
+        Assert.All(exportedSections, s => Assert.Equal("@files/dot.png", (string?)s!["fields"]!["art"]!["$asset"]));
+    }
+
+    [Fact]
+    public async Task An_export_with_no_edits_leaves_nested_and_top_level_rich_text_and_comments_byte_for_byte()
+    {
+        await using var host = await SampleHost.StartAsync<RichNoteModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var steps = Page("front") + Journal + string.Join('\n', new[]
+        {
+            "  - create: article",
+            "    key: art",
+            "    site: main",
+            "    fields:",
+            "      slug: art",
+            "      heading: Art",
+            "      publishedOn: 2026-01-02",
+            "      # A comment inside the step.",
+            "      body: { $markdown: \"Hello _you_.\\n\\n> A quoted line\\n\\n- one\\n- two\" }",
+            "      sections:",
+            "        - type: quote",
+            "          key: q1",
+            "          fields:",
+            "            text: Q1",
+            "            attribution: By",
+            "            note:",
+            "              type: doc",
+            "              attrs: { schemaVersion: 1 }",
+            "              content:",
+            "                - type: paragraph",
+            "                  content:",
+            "                    - type: text",
+            "                      text: Nested JSON",
+        }) + "\n";
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(steps));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        Assert.Contains("# A comment inside the step.", await File.ReadAllTextAsync(plan, Ct), StringComparison.Ordinal);
+        Assert.DoesNotContain(export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains("Comments inside", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Exporting_one_entry_keeps_its_Markdown_when_another_plan_step_makes_the_asset()
+    {
+        await using var host = await SampleHost.StartAsync<MarkdownGalleryModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1, ["namespace"] = Namespace, ["changeset"] = new JsonObject { ["title"] = "Maker" }, ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "landingPage", ["key"] = "front", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" } },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "maker", ["site"] = "main",
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = "maker", ["heading"] = "Maker", ["publishedOn"] = "2026-01-02",
+                        ["hero"] = new JsonObject { ["$asset"] = "@files/dot.png", ["alt"] = "First" },
+                    },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "art", ["site"] = "main",
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = "art", ["heading"] = "Art", ["publishedOn"] = "2026-01-02",
+                        ["body"] = new JsonObject { ["$markdown"] = ":::quote{#q1 text=Q1 attribution=By}\n:::\n" },
+                    },
+                }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+        var assetId = (string)(await GetAsync(cli, Id("maker")))["fields"]!["hero"]!["id"]!;
+        var body = (JsonObject)(await GetAsync(cli, Id("art")))["fields"]!["body"]!.DeepClone();
+        foreach (var component in body["content"]!.AsArray().OfType<JsonObject>())
+        {
+            component["attrs"]!["fields"]!["art"] = assetId;
+        }
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["body"] = body } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+
+        (await cli.RunAsync("export", Id("art"), "--into", plan)).Ok();
+        var exported = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!;
+        var fields = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        var markdown = (string?)fields["body"]!["$markdown"];
+        Assert.NotNull(markdown);
+        Assert.Contains($"art={assetId}", markdown, StringComparison.Ordinal);
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_set_step_on_the_create_locale_keeps_the_asset_value_it_gave()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = await WriteAsync(folder, "seed.yaml", Plan(
+            Page("front") + Journal
+            + Article("art", """{ $asset: "@files/dot.png", alt: First }""")
+            + "  - set: { $key: art }\n    fields: { hero: { $asset: \"@files/dot.png\", alt: Second } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var assetId = (string)(await GetAsync(cli, Id("art")))["fields"]!["hero"]!["id"]!;
+        Assert.Equal("Second", (string?)(await GetAsync(cli, assetId))["fields"]!["alt"]);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var exported = await ReadPlanAsync(plan);
+        var step = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art");
+        Assert.Equal("Second", (string?)step["fields"]!["hero"]!["alt"]);
+        Assert.Equal("@files/dot.png", (string?)step["fields"]!["hero"]!["$asset"]);
+        await NothingChangesAsync(cli, plan);
+    }
+
+    private static string FidelityPlan(string model)
+    {
+        if (model == "gallery")
+        {
+            return Plan(string.Join('\n', new[]
+            {
+                "  # A page and the settings first.",
+                "  - create: author",
+                "    key: kari",
+                "    fields: { name: Kari }",
+                "  - create: image",
+                "    key: pic",
+                "    fields: { blob: { $blob: \"@files/dot.png\" }, alt: Dot }",
+                "  - create: landingPage",
+                "    key: front",
+                "    site: main",
+                "    fields: { slug: front, heading: Front }",
+                "  - set: { $key: front }",
+                "    locale: nb",
+                "    fields: { slug: front-nb, heading: Forside }",
+                "  - create: newsPage",
+                "    key: news",
+                "    site: main",
+                "    parent: { $key: front }",
+                "    fields: { slug: news, heading: News }",
+                "  - create: siteSettings",
+                "    key: settings",
+                "    site: main",
+                "    fields: { newsPage: { $key: news } }",
+                "  - create: article",
+                "    key: art-md",
+                "    site: main",
+                "    fields:",
+                "      slug: art-md",
+                "      heading: Art",
+                "      publishedOn: 2026-01-02",
+                "      # A comment inside the step.",
+                "      author: { $key: kari }",
+                "      summary: null",
+                "      body: { $markdown: \"Hello _you_.\\n\\n> A quoted line\\n\\n- one\\n- two\" }",
+                "  - create: article",
+                "    key: art-file",
+                "    site: main",
+                "    fields:",
+                "      slug: art-file",
+                "      heading: File",
+                "      publishedOn: 2026-01-02",
+                "      body: { $markdown: \"@texts/body.md\" }",
+                "  - create: article",
+                "    key: art-json",
+                "    site: main",
+                "    fields:",
+                "      slug: art-json",
+                "      heading: Json",
+                "      publishedOn: 2026-01-02",
+                "      hero: { $asset: \"@files/dot.png\", alt: Hero }",
+                "      body:",
+                "        type: doc",
+                "        attrs: { schemaVersion: 1 }",
+                "        content:",
+                "          - type: component",
+                "            attrs:",
+                "              key: q1",
+                "              componentType: quote",
+                "              fields:",
+                "                text: Q1",
+                "                attribution: By",
+                "                art: { $asset: \"@files/dot.png\", alt: In text }",
+                "  - create: article",
+                "    key: art-html",
+                "    site: main",
+                "    fields:",
+                "      slug: art-html",
+                "      heading: Html",
+                "      publishedOn: 2026-01-02",
+                "      body: { $html: \"<p>Hello <strong>HTML</strong>.</p>\" }",
+                "  - create: article",
+                "    key: art-shared",
+                "    site: main",
+                "    fields:",
+                "      slug: art-shared",
+                "      heading: Shared",
+                "      publishedOn: 2026-01-02",
+                "      body: { $markdown: \"@texts/shared.md\" }",
+                "  - create: article",
+                "    key: art-shared2",
+                "    site: main",
+                "    fields:",
+                "      slug: art-shared2",
+                "      heading: Shared two",
+                "      publishedOn: 2026-01-02",
+                "      body: { $markdown: \"@texts/shared.md\" }",
+                "  - create: landingPage",
+                "    key: page-locale",
+                "    site: main",
+                "    parent: { $key: front }",
+                "    fields: { slug: page-locale, heading: Locale, body: { $markdown: \"@texts/shared.md\" } }",
+                "  - set: { $key: page-locale }",
+                "    locale: nb",
+                "    fields: { slug: page-locale-nb, heading: Norsk, body: { $markdown: \"@texts/shared.md\" } }",
+            }) + "\n");
+        }
+        return Plan(string.Join('\n', new[]
+        {
+            "  - create: author",
+            "    key: kari",
+            "    fields: { name: Kari }",
+            "  - create: landingPage",
+            "    key: front",
+            "    site: main",
+            "    fields: { slug: front, heading: Front }",
+            "  - set: { $key: front }",
+            "    locale: nb",
+            "    fields: { slug: front-nb, heading: Forside }",
+            "  - create: newsPage",
+            "    key: news",
+            "    site: main",
+            "    parent: { $key: front }",
+            "    fields: { slug: news, heading: News }",
+            "  - create: siteSettings",
+            "    key: settings",
+            "    site: main",
+            "    fields: { newsPage: { $key: news } }",
+            "  - create: article",
+            "    key: art-nested",
+            "    site: main",
+            "    fields:",
+            "      slug: art-nested",
+            "      heading: Nested",
+            "      publishedOn: 2026-01-02",
+            "      summary: null",
+            "      # A comment inside the step.",
+            "      sections:",
+            "        - type: quote",
+            "          key: q1",
+            "          fields:",
+            "            text: Q1",
+            "            attribution: By",
+            "            note:",
+            "              type: doc",
+            "              attrs: { schemaVersion: 1 }",
+            "              content:",
+            "                - type: paragraph",
+            "                  content:",
+            "                    - type: text",
+            "                      text: Nested JSON",
+            "  - create: article",
+            "    key: art-nested-md",
+            "    site: main",
+            "    fields:",
+            "      slug: art-nested-md",
+            "      heading: Nested file",
+            "      publishedOn: 2026-01-02",
+            "      body: { $markdown: \"@texts/top.md\" }",
+            "      sections:",
+            "        - type: quote",
+            "          key: q2",
+            "          fields:",
+            "            text: Q2",
+            "            attribution: By",
+            "            note: { $markdown: \"@texts/note.md\" }",
+            "  - create: article",
+            "    key: art-809",
+            "    site: main",
+            "    fields:",
+            "      slug: art-809",
+            "      heading: Empty optional",
+            "      publishedOn: 2026-01-02",
+            "      body: { $markdown: \":::quote{#q809 text=Hello}\\n:::\\n\" }",
+            "  - create: article",
+            "    key: art-block",
+            "    site: main",
+            "    fields:",
+            "      slug: art-block",
+            "      heading: Block",
+            "      publishedOn: 2026-01-02",
+            "      body: { $markdown: \"Hello _you_.\\n\\n> A quoted line\\n\\n- one\\n- two\" }",
+            "  - create: landingPage",
+            "    key: page-locale",
+            "    site: main",
+            "    parent: { $key: front }",
+            "    fields: { slug: page-locale, heading: Locale, body: { $markdown: \"@texts/shared.md\" } }",
+            "  - set: { $key: page-locale }",
+            "    locale: nb",
+            "    fields: { slug: page-locale-nb, heading: Norsk, body: { $markdown: \"Hello _deg_.\\n\\n> Sitat\\n\\n- en\\n- to\" } }",
+        }) + "\n");
+    }
+
+    private static Task<AroniaTestHost> FidelityHostAsync(string model) => model switch
+    {
+        "gallery" => SampleHost.StartAsync<GalleryModel>(),
+        _ => SampleHost.StartAsync<RichNoteModel>(),
+    };
+
+    private static async Task<(CliSession Cli, string Folder, string Plan)> FidelitySessionAsync(AroniaTestHost host, string model)
+    {
+        var (cli, folder) = await SessionAsync(host);
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), "Body **text**.\n", Ct);
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "shared.md"), "Shared line.\n", Ct);
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "top.md"), "Top **file**.\n", Ct);
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "note.md"), "Note _file_.\n", Ct);
+        var plan = Path.Combine(folder, "plan.yaml");
+        await File.WriteAllTextAsync(plan, FidelityPlan(model), Ct);
+        return (cli, folder, plan);
+    }
+
+    private static void AssertOnlyChanged(JsonNode? before, JsonNode? after, string path, string allowed)
+    {
+        if (path == allowed || path.StartsWith(allowed + "/", StringComparison.Ordinal))
+        {
+            return;
+        }
+        if (before is JsonObject bo && after is JsonObject ao)
+        {
+            Assert.Equal(bo.Select(p => p.Key).Order(StringComparer.Ordinal), ao.Select(p => p.Key).Order(StringComparer.Ordinal));
+            foreach (var (key, value) in bo)
+            {
+                AssertOnlyChanged(value, ao[key], $"{path}/{key}", allowed);
+            }
+            return;
+        }
+        if (before is JsonArray ba && after is JsonArray aa)
+        {
+            Assert.Equal(ba.Count, aa.Count);
+            for (var i = 0; i < ba.Count; i++)
+            {
+                AssertOnlyChanged(ba[i], aa[i], $"{path}/{i}", allowed);
+            }
+            return;
+        }
+        Assert.True(JsonNode.DeepEquals(before, after), $"changed at {path}: {before?.ToJsonString()} -> {after?.ToJsonString()}");
+    }
+
+    [Theory]
+    [InlineData("gallery")]
+    [InlineData("richnote")]
+    public async Task Export_into_leaves_an_unchanged_plan_byte_for_byte_the_same(string model)
+    {
+        var host = await FidelityHostAsync(model);
+        await using var _ = host;
+        var (cli, folder, plan) = await FidelitySessionAsync(host, model);
+        using var session = cli;
+        (await cli.RunAsync("apply", plan)).Ok();
+        var before = await File.ReadAllTextAsync(plan, Ct);
+        var files = Directory.EnumerateFiles(Path.Combine(folder, "files"), "*").ToDictionary(f => Path.GetFileName(f), f => File.ReadAllBytes(f));
+        var texts = Directory.EnumerateFiles(Path.Combine(folder, "texts"), "*").ToDictionary(f => Path.GetFileName(f), f => File.ReadAllText(f));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        Assert.Equal(before, await File.ReadAllTextAsync(plan, Ct));
+        foreach (var (name, bytes) in files)
+        {
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(folder, "files", name), Ct));
+        }
+        foreach (var (name, text) in texts)
+        {
+            Assert.Equal(text, await File.ReadAllTextAsync(Path.Combine(folder, "texts", name), Ct));
+        }
+        Assert.DoesNotContain(export.Envelope["meta"]?["warnings"]?.AsArray().Select(w => (string)w!) ?? [], w => w.Contains("Comments inside", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("gallery", "art-md")]
+    [InlineData("richnote", "art-block")]
+    public async Task One_edit_changes_only_its_value_where_it_came_from_and_in_an_empty_environment(string model, string key)
+    {
+        var host = await FidelityHostAsync(model);
+        await using var _ = host;
+        var (cli, folder, plan) = await FidelitySessionAsync(host, model);
+        using var session = cli;
+        (await cli.RunAsync("apply", plan)).Ok();
+        var beforePlan = await File.ReadAllTextAsync(plan, Ct);
+        var beforeJson = Yaml.Parse(beforePlan, plan)!.AsObject();
+        var stepIndex = beforeJson["steps"]!.AsArray().OfType<JsonObject>().ToList().FindIndex(s => (string?)s["key"] == key);
+        Assert.True(stepIndex >= 0);
+        var entryId = Id(key);
+        var updated = await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = entryId, ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "Edited _value_." } } }.ToJsonString());
+        updated.Ok();
+        await ConfirmedAsync(cli, "publish", entryId);
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+
+        var after = Yaml.Parse(await File.ReadAllTextAsync(plan, Ct), plan)!.AsObject();
+        AssertOnlyChanged(beforeJson, after, "", $"/steps/{stepIndex}/fields/body");
+        Assert.False(JsonNode.DeepEquals(beforeJson["steps"]![stepIndex]!["fields"]!["body"], after["steps"]![stepIndex]!["fields"]!["body"]));
+        var body = (string?)after["steps"]![stepIndex]!["fields"]!["body"]!["$markdown"];
+        Assert.NotNull(body);
+        Assert.Contains("Edited", body, StringComparison.Ordinal);
+        Assert.Contains("value", body, StringComparison.Ordinal);
+        var applied = (await cli.RunAsync("apply", plan)).Ok();
+        Assert.All(applied.Data!["steps"]!.AsArray(), s => Assert.True((string?)s!["outcome"] == "unchanged", applied.Out));
+
+        var empty = await FidelityHostAsync(model);
+        await using var emptyUsing = empty;
+        var (to, _) = await SessionAsync(empty);
+        using var toSession = to;
+        (await to.RunAsync("apply", plan)).Ok();
+        foreach (var step in after["steps"]!.AsArray().OfType<JsonObject>())
+        {
+            if (step["create"] is not null)
+            {
+                var id = (string?)step["key"] is { } createKey ? Id(createKey) : (string)step["id"]!;
+                Assert.Equal((await GetAsync(cli, id))["fields"]!.ToJsonString(), (await GetAsync(to, id))["fields"]!.ToJsonString());
+            }
+        }
+        foreach (var step in after["steps"]!.AsArray().OfType<JsonObject>())
+        {
+            if (step["set"] is not null && (string?)step["set"]!["$key"] is { } setKey && (string?)step["locale"] is { } locale)
+            {
+                var id = Id(setKey);
+                var fromFields = (await cli.RunAsync("get", id, "--locale", locale, "--full")).Ok().Data!["fields"]!.ToJsonString();
+                var toFields = (await to.RunAsync("get", id, "--locale", locale, "--full")).Ok().Data!["fields"]!.ToJsonString();
+                Assert.Equal(fromFields, toFields);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Two_top_level_values_naming_one_text_file_keep_it_and_write_the_second_inline()
+    {
+        var host = await SampleHost.StartAsync();
+        await using var _ = host;
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "shared.md"), "Original line.\n", Ct);
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Journal
+            + "  - create: article\n    key: one\n    site: main\n    fields: { slug: one, heading: One, publishedOn: 2026-01-02, body: { $markdown: \"@texts/shared.md\" } }\n"
+            + "  - create: article\n    key: two\n    site: main\n    fields: { slug: two, heading: Two, publishedOn: 2026-01-02, body: { $markdown: \"@texts/shared.md\" } }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var updated = await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = Id("one"), ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "Edited first." } } }.ToJsonString());
+        updated.Ok();
+        await ConfirmedAsync(cli, "publish", Id("one"));
+
+        var export = (await cli.RunAsync("export", "--into", plan)).Ok();
+        var after = await ReadPlanAsync(plan);
+        var steps = after["steps"]!.AsArray().OfType<JsonObject>().Where(s => (string?)s["create"] == "article").ToDictionary(s => (string)s["key"]!, s => s["fields"]!);
+        Assert.Equal("@texts/shared.md", (string?)steps["one"]["body"]!["$markdown"]);
+        var inline = (string?)steps["two"]["body"]!["$markdown"];
+        Assert.NotNull(inline);
+        Assert.Contains("Original line.", inline, StringComparison.Ordinal);
+        Assert.Equal("Edited first.\n", await File.ReadAllTextAsync(Path.Combine(folder, "texts", "shared.md"), Ct));
+        Assert.Contains(export.Envelope["meta"]!["warnings"]!.AsArray().Select(w => (string)w!), w => w.Contains("shared.md", StringComparison.Ordinal) && w.Contains("inline", StringComparison.Ordinal));
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
+    public async Task A_refused_read_late_in_an_export_leaves_the_plan_and_its_text_files_as_they_were()
+    {
+        var host = await SampleHost.StartAsync();
+        await using var _ = host;
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        await File.WriteAllTextAsync(Path.Combine(folder, "texts", "body.md"), "Original body.\n", Ct);
+        (await cli.RunAsync("apply", await WriteAsync(folder, "seed.yaml", Plan(Page("front") + Page("old"))))).Ok();
+        var plan = await WriteAsync(folder, "plan.yaml", Plan(
+            Page("front") + Page("old") + Page("child", parent: "old") + Journal
+            + "  - create: article\n    key: art\n    site: main\n    fields: { slug: art, heading: Art, publishedOn: 2026-01-02, body: { $markdown: \"@texts/body.md\" } }\n"
+            + "  - move: { $key: child }\n    parent: { path: /old, locale: en }\n"));
+        (await cli.RunAsync("apply", plan)).Ok();
+        var updated = await cli.RunAsync("op", "entries.update", "--input",
+            new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "Changed body." } } }.ToJsonString());
+        updated.Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+        var beforePlan = await File.ReadAllTextAsync(plan, Ct);
+        cli.WrapHandler = inner => new RefusingAliasReads(inner);
+
+        var refused = await cli.RunAsync("export", "--into", plan);
+
+        Assert.NotEqual(0, refused.Exit);
+        Assert.Equal(beforePlan, await File.ReadAllTextAsync(plan, Ct));
+        Assert.Equal("Original body.\n", await File.ReadAllTextAsync(Path.Combine(folder, "texts", "body.md"), Ct));
+    }
+
+    private sealed class RefusingAliasReads(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            const string entries = "/api/authoring/v1/entries/";
+            var at = request.Method == HttpMethod.Get && request.RequestUri is { } uri ? uri.AbsolutePath.IndexOf(entries, StringComparison.Ordinal) : -1;
+            if (at >= 0)
+            {
+                var segment = request.RequestUri!.AbsolutePath[(at + entries.Length)..].Split('/')[0];
+                if (!Guid.TryParse(Uri.UnescapeDataString(segment), out _))
+                {
+                    var problem = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["code"] = "refused",
+                        ["reason"] = "missingPermission",
+                        ["detail"] = "Refused for the test.",
+                    };
+                    return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden) { Content = new StringContent(problem.ToJsonString(), Encoding.UTF8, "application/json") });
+                }
+            }
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task Random_keyless_asset_items_keep_their_values_through_an_export_and_apply()
+    {
+        await using var host = await SampleHost.StartAsync<GalleryModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        await File.WriteAllBytesAsync(Path.Combine(folder, "files", "two.png"), Convert.FromBase64String(Png2), Ct);
+        var random = new Random(803);
+        for (var round = 0; round < 4; round++)
+        {
+            var steps = Plan(string.Join('\n', new[]
+            {
+                "  - create: landingPage",
+                "    key: front",
+                "    site: main",
+                "    fields: { slug: front, heading: Front }",
+                "  - create: newsPage",
+                "    key: news",
+                "    site: main",
+                "    parent: { $key: front }",
+                "    fields: { slug: news, heading: News }",
+                "  - create: siteSettings",
+                "    key: settings",
+                "    site: main",
+                "    fields: { newsPage: { $key: news } }",
+                "  - create: article",
+                $"    key: art{round}",
+                "    site: main",
+                "    fields:",
+                $"      slug: art{round}",
+                "      heading: Art",
+                "      publishedOn: 2026-01-02",
+                "      sections:",
+                "        - type: hero",
+                "          fields: { headline: One, text: T1, art: { $asset: \"@files/dot.png\", alt: Dot } }",
+                "        - type: hero",
+                "          fields: { headline: Two, text: T2, art: { $asset: \"@files/two.png\", alt: Two } }",
+            }) + "\n");
+            var plan = await WriteAsync(folder, $"random-{round}.yaml", steps);
+            (await cli.RunAsync("apply", plan)).Ok();
+            var art = Id($"art{round}");
+            var read = await GetAsync(cli, art);
+            var sections = (JsonArray)read["fields"]!["sections"]!.DeepClone();
+            var action = random.Next(4);
+            if (action == 0 && sections.Count > 1)
+            {
+                sections = new JsonArray(sections[1]!.DeepClone(), sections[0]!.DeepClone());
+            }
+            else if (action == 1 && sections.Count > 1)
+            {
+                sections.RemoveAt(random.Next(sections.Count));
+            }
+            else if (action == 2)
+            {
+                var clone = (JsonObject)sections[random.Next(sections.Count)]!.DeepClone();
+                clone.Remove("key");
+                clone["fields"]!["headline"] = $"New {round}";
+                clone["fields"]!["text"] = $"Text {round}";
+                sections.Insert(random.Next(sections.Count + 1), clone);
+            }
+            var edit = (JsonObject)sections[random.Next(sections.Count)]!;
+            edit["fields"]!["headline"] = $"Edited {round}";
+            edit["fields"]!["text"] = $"Changed {round}";
+            (await cli.RunAsync("op", "entries.update", "--input",
+                new JsonObject { ["entry"] = art, ["set"] = new JsonObject { ["sections"] = sections } }.ToJsonString())).Ok();
+            await ConfirmedAsync(cli, "publish", art);
+
+            (await cli.RunAsync("export", "--into", plan)).Ok();
+            var exported = await ReadPlanAsync(plan);
+            var exportedSections = exported["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == $"art{round}")["fields"]!["sections"]!.AsArray();
+            Assert.All(exportedSections, s =>
+            {
+                var artValue = s!["fields"]!["art"]!;
+                Assert.Equal((string?)artValue["$asset"] == "@files/two.png" ? "Two" : "Dot", (string?)artValue["alt"]);
+            });
+            var dotId = AssetId(Convert.FromBase64String(Png));
+            var twoId = AssetId(Convert.FromBase64String(Png2));
+            var beforeArticle = (await GetAsync(cli, art))["fields"]!.ToJsonString();
+            var beforeAssets = new[] { (await GetAsync(cli, dotId))["fields"]!.ToJsonString(), (await GetAsync(cli, twoId))["fields"]!.ToJsonString() };
+            await NothingChangesAsync(cli, plan);
+            Assert.Equal(beforeArticle, (await GetAsync(cli, art))["fields"]!.ToJsonString());
+            Assert.Equal(string.Join('|', beforeAssets), string.Join('|', (await GetAsync(cli, dotId))["fields"]!.ToJsonString(), (await GetAsync(cli, twoId))["fields"]!.ToJsonString()));
+        }
+    }
+
+    [Fact]
+    public async Task An_edited_Markdown_field_with_a_component_empty_optional_field_stays_Markdown()
+    {
+        await using var host = await SampleHost.StartAsync<MarkdownGalleryModel>();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        var plan = Path.Combine(folder, "plan.json");
+        await File.WriteAllTextAsync(plan, new JsonObject
+        {
+            ["version"] = 1, ["namespace"] = Namespace, ["changeset"] = new JsonObject { ["title"] = "Optional" }, ["publish"] = true,
+            ["steps"] = new JsonArray(
+                new JsonObject { ["create"] = "landingPage", ["key"] = "front", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "front", ["heading"] = "front" } },
+                new JsonObject
+                {
+                    ["create"] = "newsPage", ["key"] = "news", ["site"] = "main", ["parent"] = new JsonObject { ["$key"] = "front" },
+                    ["fields"] = new JsonObject { ["slug"] = "news", ["heading"] = "News" },
+                },
+                new JsonObject
+                {
+                    ["create"] = "siteSettings", ["key"] = "settings", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["newsPage"] = new JsonObject { ["$key"] = "news" } },
+                },
+                new JsonObject
+                {
+                    ["create"] = "article", ["key"] = "art", ["site"] = "main",
+                    ["fields"] = new JsonObject
+                    {
+                        ["slug"] = "art", ["heading"] = "Art", ["publishedOn"] = "2026-01-02",
+                        ["body"] = new JsonObject { ["$markdown"] = ":::quote{text=Hello}\n:::\n" },
+                    },
+                }),
+        }.ToJsonString(), Ct);
+        (await cli.RunAsync("apply", plan)).Ok();
+        var body = (JsonObject)(await GetAsync(cli, Id("art")))["fields"]!["body"]!.DeepClone();
+        body["content"]!.AsArray()[0]!["attrs"]!["fields"]!["text"] = "Changed";
+        (await cli.RunAsync("op", "entries.update", "--input", new JsonObject { ["entry"] = Id("art"), ["set"] = new JsonObject { ["body"] = body } }.ToJsonString())).Ok();
+        await ConfirmedAsync(cli, "publish", Id("art"));
+
+        (await cli.RunAsync("export", "--into", plan)).Ok();
+        var fields = JsonNode.Parse(await File.ReadAllTextAsync(plan, Ct))!["steps"]!.AsArray().OfType<JsonObject>().Single(s => (string?)s["key"] == "art")["fields"]!;
+        var markdown = (string?)fields["body"]!["$markdown"];
+        Assert.NotNull(markdown);
+        Assert.Contains("text=Changed", markdown, StringComparison.Ordinal);
+        Assert.Null(fields["body"]!["type"]);
+        await NothingChangesAsync(cli, plan);
+    }
+
+    [Fact]
     public async Task The_samples_seed_exported_into_itself_changes_nothing()
     {
         await using var source = await SampleHost.StartAsync();

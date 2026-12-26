@@ -690,29 +690,33 @@ publish: true
   uses it any more. Each `$asset` value stays as its own step and field wrote it, with its reference form (`@files/…`,
   a SHA-256 or `{ sha256, name }`) and its extra fields (`alt`, say). A value that moved to another field, or a new
   reference to the asset in an exported entry, gets the first `$asset` value the plan wrote for that asset, in step
-  order. References to the
-  plan's entries are `{ $key }`, an asset the
-  plan names with `$asset` keeps that value, and a rich text field's form follows what the plan wrote for that field: a
-  field written as `{ $markdown: … }` (inline or a text file) stays Markdown when Markdown reads back as the same
-  document, with the asset's id in it (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of
-  `toMarkdown`, which the CLI compiles in with the parser and checks against the shared fixtures; internal links as key
-  links, `aronia:$key` (with their anchor when they have one), to an entry the plan has a key for (new entries' keys
-  included), else as `aronia:` refs, and an internal link with a query as `aronia:<id>?<query>#<anchor>`, components as
-  directives): into the plan's own text file where the step named one (`@texts/hello.md`, rewritten only when what it
-  says changed: another table separator, or a directive without the key its component has in that place, is the same),
-  inline otherwise. A JSON document that has a `$asset` directive stays JSON so each `$asset` keeps its form; a JSON
-  document without `$asset`, and a field the plan didn't have, are Markdown when Markdown can say it and JSON otherwise
-  (so a link's `newTab` is kept as JSON, not lost), as before. When no other exported field makes an asset that a
-  Markdown field names with its id, that field stays JSON with its `$asset` value, so the plan still applies to an empty
-  environment. Items of component lists, rich text and nested lists match the plan's items by their key (a component or
-  list item's `key`, or a rich-text component's `attrs.key`), then, for a keyless plan item, by what the plan wrote:
-  `$asset` matches only a reference to the asset it makes (its `@file` hash or stored hash, a SHA-256 or
-  `{ sha256 }`), `$key` the id the key stands for, `$markdown` and `$html` a document whose text reads back as the same
-  (inline or file, where it can be compared), and `$blob` a blob with the file's hash and its name and focal point;
-  `$localFile` is refused as `badPlan`, and other directives are compared as written. A full match (the exported item
-  has no other non-empty field) is assigned for every item before any partial match, equal candidates prefer the item
-  at the same place, one plan item is never matched to two items, and a keyless item that matches nothing may take the
-  keyless plan item at its place. Matching compares precomputed path/hash pairs, not every pair of deep values. Values
+  order. References to the plan's entries are `{ $key }`, and an asset the
+  plan names with `$asset` keeps its value. Values are merged by one rule at every level.
+  `Same(planNode, storedNode)` says whether applying the plan's node gives the stored node: it resolves every directive
+  (`$asset`, `$key`, `$markdown`, `$html`, `$blob`, `@files` and text files), and treats a missing value and `null`
+  alike. When `Same`, the plan's node stays untouched; otherwise the stored value is mapped one level down against the
+  matching parts of the plan's value, and what has no plan value is written as before (a reference to an asset the plan
+  makes with `$asset` gets the first `$asset` value written for it, else `{ $key }`, else its id). The value a field is
+  compared with is what the last step of that entry and locale that wrote the field says. An unchanged value therefore
+  keeps its form, and a step whose fields are all `Same` stays as it was written, comments included. A changed rich text
+  field at the top level keeps its form as before: `$markdown` (inline or a text file) stays Markdown when it reads back
+  as the same document (written with `Aronia.Content.MarkdownWriter`, the domain core's twin of `toMarkdown`, which the
+  CLI compiles in with the parser and checks against the shared fixtures; internal links as key links, `aronia:$key`
+  (with their anchor when they have one), to an entry the plan has a key for (new entries' keys included), else as
+  `aronia:` refs, and an internal link with a query as `aronia:<id>?<query>#<anchor>`, components as directives), into
+  the plan's own text file where the step named one (`@texts/hello.md`, rewritten only when what it says changed:
+  another table separator, or a directive without the key its component has in that place, is the same), inline
+  otherwise; a JSON document with a `$asset` directive stays JSON; a JSON document without `$asset` or a new field is
+  Markdown when Markdown can say it and JSON otherwise. Nested rich text that changed becomes a JSON document. Markdown
+  that names an asset no step left in the plan makes stays Markdown naming its id, as on main. Items of a list are
+  matched once by one scored assignment: the same key, else `Same`, else the same type with the most fields `Same`,
+  else the same place. Better scores go first over the whole list, equal scores prefer the nearest place, and no plan
+  item is used twice; an item matched only by its place lends its `$asset` values only to references to that same asset
+  and lends no text file. Other directives compare as written, and `$localFile` is refused as `badPlan`.
+  `@files`, `$blob` and text files are resolved once per value (a parsed text, a file's hash),
+  so large lists stay fast. Text files to write are collected and written only after everything that could fail has been
+  read, right before the plan; when two values name the same file, the first keeps it and one that says something
+  different is written inline with a warning, across fields and locales too. Values
   are written as a write takes them: a link without the `url` the host computes, a shared component as its `sys.ref`
   (a `$key`) without the fields read with it. Fields at their default are left out unless the plan set them, and so are
   empty values inside them (null, false, `""`, `[]`, a component's `sys: { ref: null }`); an object's keys keep the
